@@ -1,18 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test as plain } from "@playwright/test";
-import { link } from "./sign-in";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./sign-in";
 
-/** Each worker signs in once and keeps the session for its tests. */
-const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwright/test").BrowserContext["storageState"]>> }>({
-  session: [async ({ browser }, use) => {
-    const page = await browser.newPage();
-    await page.goto(link());
-    await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
-    await use(await page.context().storageState());
-    await page.close();
-  }, { scope: "worker" }],
-  storageState: ({ session }, use) => use(session),
-});
 test.describe.configure({ mode: "parallel" });
 
 type Row = { id: string };
@@ -100,6 +89,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.locator(".loading")).toHaveCount(0);
       await opened[name]?.[1](page);
+      // What opens beside a list leaves the list where it was, which can be further down.
+      await page.evaluate(() => window.scrollTo(0, 0));
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
         // The open page and the open view are in sight, also where their line scrolls.

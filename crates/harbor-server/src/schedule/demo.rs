@@ -151,6 +151,30 @@ const COACHES: &[Coach] = &[
         &[("Group fitness", 2, Some(450)), ("Yoga teacher", 1, None), ("Boxing coach", 1, Some(200))],
         ("session", 4_900),
     ),
+    (
+        "Tobias Fennimore",
+        "Plays the cello before class. Nobody minds.",
+        &["North Shore"],
+        &[("Yoga teacher", 2, None), ("Group fitness", 1, Some(290))],
+        ("session", 4_700),
+    ),
+    ("Marisol Quist", "Counts in three languages.", &["North Shore"], &[("Indoor cycling", 2, Some(240)), ("Group fitness", 1, Some(240))], ("session", 4_600)),
+    ("Anneke Rusk", "Quiet voice, long holds.", &["Lakeside"], &[("Yoga teacher", 2, None)], ("session", 4_800)),
+    (
+        "Dario Pell",
+        "Started as a member here and never went home.",
+        &["Lakeside"],
+        &[("Indoor cycling", 1, Some(150)), ("Group fitness", 2, Some(380))],
+        ("session", 4_500),
+    ),
+    ("Bea Thornquist", "Lifts early, boxes late.", &["Foundry"], &[("Boxing coach", 2, Some(420)), ("Group fitness", 2, Some(420))], ("session", 5_100)),
+    (
+        "Idris Calder",
+        "Climbs at the weekend and stretches for a living.",
+        &["Foundry"],
+        &[("Group fitness", 2, Some(170)), ("Yoga teacher", 1, None)],
+        ("session", 4_600),
+    ),
 ];
 
 const SPACES: &[(&str, &str, &str, i32)] = &[
@@ -206,12 +230,46 @@ const WEEK: &[Weekly] = &[
     ("Harbour", &[6, 7], "10:30", "Strength Hour", "Studio 2", "Jonas Whitlock", 75),
     ("Harbour", &[7], "17:00", "Slow Yoga", "Studio 1", "Keiko Varga", 60),
     ("North Shore", &[1, 3, 5], "06:30", "Ride 45", "Ride Room", "Silas Quill", 80),
-    ("North Shore", &[2, 4], "14:00", "Slow Yoga", "Studio", "Ines Calloway", 60),
-    ("North Shore", &[1, 2, 3, 4], "18:00", "Strength Hour", "Studio", "Silas Quill", 85),
+    ("North Shore", &[2, 4], "06:30", "Strength Hour", "Studio", "Silas Quill", 75),
+    ("North Shore", &[1, 2, 3, 4, 5], "09:00", "Morning Flow", "Studio", "Tobias Fennimore", 75),
+    ("North Shore", &[1, 3, 5], "10:30", "Mat Pilates", "Studio", "Tobias Fennimore", 65),
     ("North Shore", &[2, 4], "11:00", "Aqua Fit", "Pool", "Linnea Okafor", 50),
+    ("North Shore", &[1, 3, 5], "12:15", "Ride 45", "Ride Room", "Marisol Quist", 70),
+    ("North Shore", &[2, 4], "14:00", "Slow Yoga", "Studio", "Ines Calloway", 60),
+    ("North Shore", &[1, 2, 3, 4, 5], "17:30", "Ride 45", "Ride Room", "Marisol Quist", 100),
+    ("North Shore", &[1, 2, 3, 4], "18:00", "Strength Hour", "Studio", "Silas Quill", 85),
+    ("North Shore", &[2, 4], "19:30", "Slow Yoga", "Studio", "Tobias Fennimore", 60),
+    ("North Shore", &[6], "08:00", "Masters Swim", "Pool", "Omar Dahl", 55),
+    ("North Shore", &[6, 7], "09:00", "Ride 45", "Ride Room", "Marisol Quist", 95),
+    ("North Shore", &[6, 7], "09:30", "Morning Flow", "Studio", "Tobias Fennimore", 85),
+    ("North Shore", &[6, 7], "11:00", "Strength Hour", "Studio", "Marisol Quist", 70),
+    ("North Shore", &[7], "16:30", "Slow Yoga", "Studio", "Tobias Fennimore", 60),
+    ("Lakeside", &[1, 3, 5], "06:15", "Ride 45", "Ride Room", "Dario Pell", 85),
+    ("Lakeside", &[2, 4], "06:30", "Morning Flow", "Lake Studio", "Anneke Rusk", 70),
     ("Lakeside", &[2, 4, 6], "08:00", "Mat Pilates", "Lake Studio", "Wilhelmina Castellan Oyelaran", 70),
+    ("Lakeside", &[1, 3, 5], "08:30", "Morning Flow", "Lake Studio", "Anneke Rusk", 75),
+    ("Lakeside", &[1, 2, 3, 4, 5], "12:00", "Strength Hour", "Lake Studio", "Dario Pell", 80),
+    ("Lakeside", &[1, 3], "17:30", "Ride 45", "Ride Room", "Dario Pell", 100),
+    ("Lakeside", &[2, 4], "17:30", "Strength Hour", "Lake Studio", "Dario Pell", 95),
     ("Lakeside", &[5, 7], "17:30", "Ride 45", "Ride Room", "Silas Quill", 75),
+    ("Lakeside", &[1, 2, 3, 4], "18:45", "Slow Yoga", "Lake Studio", "Anneke Rusk", 100),
+    ("Lakeside", &[6, 7], "09:30", "Ride 45", "Ride Room", "Dario Pell", 90),
+    ("Lakeside", &[6, 7], "10:00", "Morning Flow", "Lake Studio", "Anneke Rusk", 80),
+    ("Lakeside", &[6], "11:30", "Mat Pilates", "Lake Studio", "Keiko Varga", 60),
+    ("Lakeside", &[7], "11:30", "Strength Hour", "Lake Studio", "Dario Pell", 65),
+    ("Foundry", &[1, 3, 5], "06:00", "Strength Hour", "Forge", "Bea Thornquist", 90),
+    ("Foundry", &[2, 4], "06:00", "Boxing Basics", "Ring", "Bea Thornquist", 80),
     ("Foundry", &[1, 3, 5], "09:00", "Boxing Basics", "Ring", "Wilhelmina Castellan Oyelaran", 80),
+    ("Foundry", &[2, 4], "09:00", "Mat Pilates", "Forge", "Idris Calder", 65),
+    ("Foundry", &[1, 2, 3, 4, 5], "12:00", "Strength Hour", "Forge", "Idris Calder", 85),
+    ("Foundry", &[1, 2, 3, 4, 5], "17:30", "Strength Hour", "Forge", "Bea Thornquist", 100),
+    ("Foundry", &[1, 2, 3, 4], "18:45", "Slow Yoga", "Forge", "Idris Calder", 75),
+    ("Foundry", &[1, 3], "19:00", "Boxing Basics", "Ring", "Bea Thornquist", 100),
+    ("Foundry", &[6, 7], "09:00", "Strength Hour", "Forge", "Bea Thornquist", 95),
+    ("Foundry", &[6, 7], "10:30", "Mat Pilates", "Forge", "Idris Calder", 75),
+    ("Foundry", &[6], "10:30", "Boxing Basics", "Ring", "Bea Thornquist", 90),
+    ("Foundry", &[6, 7], "12:00", "Strength Hour", "Forge", "Bea Thornquist", 70),
+    ("Foundry", &[7], "17:00", "Slow Yoga", "Forge", "Idris Calder", 60),
 ];
 
 const TERM: u64 = 7 * 10 - 1;
@@ -806,13 +864,13 @@ async fn join(tx: &mut PgConnection, offering: Uuid, team: Uuid, person: Uuid, s
     Ok(())
 }
 
-/// The session of an activity that comes after so many others.
-async fn coming(tx: &mut PgConnection, town: &Town, activity: &str, skip: i64) -> Result<Option<Uuid>> {
+/// The session of an activity at a club that comes after so many others.
+async fn coming(tx: &mut PgConnection, town: &Town, club: &str, activity: &str, skip: i64) -> Result<Option<Uuid>> {
     let row: Option<(Uuid,)> = sqlx::query_as(
         "SELECT id FROM bookings.session WHERE activity_id = $1 AND club_id = $2 AND state = 'published' AND starts_at > now() + interval '3 hours' ORDER BY starts_at OFFSET $3 LIMIT 1",
     )
     .bind(town.activity[activity])
-    .bind(town.sites["Harbour"].id)
+    .bind(town.sites[club].id)
     .bind(skip)
     .fetch_optional(tx)
     .await?;
@@ -822,13 +880,20 @@ async fn coming(tx: &mut PgConnection, town: &Town, activity: &str, skip: i64) -
 /// What makes a week look like a real one: something cancelled, cover asked for, holds and requests.
 async fn everyday(tx: &mut PgConnection, actor: &By, town: &Town) -> Result<()> {
     let site = &town.sites["Harbour"];
-    if let Some(id) = coming(tx, town, "Boxing Basics", 0).await? {
-        sessions::remove_staff(tx, id, town.coach["Priya Santoro"]).await?;
+    for (club, activity, skip, coach) in [
+        ("Harbour", "Boxing Basics", 0, "Priya Santoro"),
+        ("North Shore", "Mat Pilates", 1, "Tobias Fennimore"),
+        ("Lakeside", "Strength Hour", 2, "Dario Pell"),
+        ("Foundry", "Mat Pilates", 1, "Idris Calder"),
+    ] {
+        if let Some(id) = coming(tx, town, club, activity, skip).await? {
+            sessions::remove_staff(tx, id, town.coach[coach]).await?;
+        }
     }
     for (activity, skip, note) in
         [("Masters Swim", 1, "School play that evening. Happy to swap for any morning."), ("Mat Pilates", 1, "Dentist, sorry for the short notice.")]
     {
-        if let Some(id) = coming(tx, town, activity, skip).await? {
+        if let Some(id) = coming(tx, town, "Harbour", activity, skip).await? {
             sqlx::query(
                 "INSERT INTO bookings.cover_request (id, session_id, staff_id, note) SELECT gen_random_uuid(), session_id, id, $2 FROM bookings.session_staff WHERE session_id = $1 AND removed_at IS NULL",
             )
@@ -838,7 +903,7 @@ async fn everyday(tx: &mut PgConnection, actor: &By, town: &Town) -> Result<()> 
             .await?;
         }
     }
-    if let Some(id) = coming(tx, town, "Aqua Fit", 1).await? {
+    if let Some(id) = coming(tx, town, "Harbour", "Aqua Fit", 1).await? {
         let s = sessions::held(tx, actor, id).await?;
         sessions::call_off(tx, actor, &s, "The small pool is closed for repairs.").await?;
     }

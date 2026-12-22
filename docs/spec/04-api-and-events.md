@@ -6,7 +6,7 @@
 | --- | --- |
 | Address | Every route starts with `/v1`. JSON in and out. The description is served at `/v1/openapi.json` and generated from the code |
 | Who is calling | A staff session cookie, or a key in `X-Api-Key`. Member tokens arrive with member sign-in |
-| Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer |
+| Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer. Whatever moves money or changes what somebody owes is refused with `400` and `key_needed` when it has no key. The answer is kept for a day without its secrets: a gift card's code or an address to store a card is in the first answer only, and a repeat has `null` there and `shown_once` |
 | Record versions | A read returns `ETag`. A change sends it back in `If-Match`. A stale version gets `412` |
 | Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault |
 | Lists | `limit` and `after`. The answer carries `next` when there is more |
@@ -27,6 +27,8 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `content.publish` | Approving, publishing and calling off, at every club the record is for |
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
 | `memberships.read`, `memberships.write` | Reading memberships and what is planned, and selling, changing and undoing |
+| `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
+| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. For a key: refunds, credit and credit notes up to the limit |
 | `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
 | `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
 | `bookings.write` | Booking, cancelling, checking in and enrolling |
@@ -35,11 +37,15 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `export.read` | Taking all data out |
 | `audit.read` | Reading the audit log |
 | `staff.manage` | Inviting staff and giving roles, never more than one holds |
-| `settings.manage` | Sign-in providers, keys, session times and updates |
+| `settings.manage` | Sign-in providers, keys, session times, updates and how a club bills |
 
 The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, and `prove_again` for the most serious actions.
 
-Inviting staff, roles, providers and keys take a person. A key is refused there, whatever it was given.
+Inviting staff, roles, providers and keys take a person. So do approving, starting or resuming a billing run, approving a write off, changing the payment provider or who shares a bill, and giving back more than the club's limit, and those need a sign in from the last ten minutes. A key is refused there with `403`, whatever it was given.
+
+Changing the payer of a membership takes such a person too, now or for a later day, as a change of its own or because the membership goes to somebody else. So does taking such a change back. A key that sells a membership names the holder as the payer, or somebody who pays for a membership of the holder already.
+
+With `billing.write` a key sends bills, works out runs and takes payments, and gives nothing back. With `billing.refund` it gives back up to the club's limit, and no key goes above it. What a key does is in the audit log with its name and `made_by`, the person who made it.
 
 ## Events
 
@@ -97,6 +103,7 @@ A reader that keeps its own copy of members needs `person.merged`.
 | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled` | Somebody has a place, waits, moves up, or gives it back. A session that is called off writes one `booking.cancelled` for each person |
 | `booking.session_changed` | The time, room or instructor changed for somebody booked. One for each person, with what changed |
 | `booking.attended`, `booking.missed` | Somebody came or did not |
+| `booking.fee_waived` | The fee for a late cancel or a no show was let go. With `credit_note_id` when it was billed already |
 | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` | The same for a program |
 | `cover.asked`, `cover.taken`, `cover.withdrawn` | A session is offered to those who can take it, and who took it |
 | `instructor.qualification_expiring` | A qualification runs out soon. Written once |

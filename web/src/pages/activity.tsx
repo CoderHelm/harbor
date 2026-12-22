@@ -4,6 +4,7 @@ import api, { ask, type Schemas } from "../api";
 import { clock, count, date, dayOf, local, moment, today } from "../format";
 import { useAddress } from "./content/data";
 import { Addresses } from "./settings/email";
+import { moneyDetail, moneyWords } from "./billing/words";
 import { detail, done } from "./settings/words";
 import { Empty, Failed, Loading, More, Page } from "../ui";
 import { scheduleWords } from "./schedule/words";
@@ -31,6 +32,7 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "content.approved": return "Approved";
     case "content.sent_back": return "Sent back";
     case "content.published": return "Published";
+    case "content.taken_away": return "Took away";
     case "content.called_off": return "Called off";
     case "content.brought_back": return `Brought back version ${after.number} of`;
     case "release.started": return "Began the release";
@@ -48,7 +50,7 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "price_increase.left_out": return "Left a member out of a price increase";
     case "price_increase.put_back": return "Put a member back into a price increase";
     default: {
-      const said = done(e);
+      const said = done(e) ?? moneyWords(e, own);
       if (said) return said;
       const words = scheduleWords(e.action, after, (e.before ?? {}) as Record<string, unknown>, !!e.person_id && !own);
       return words ? words[0]!.toUpperCase() + words.slice(1) : typeof after.title === "string" ? after.title : e.action;
@@ -62,10 +64,10 @@ const says = (after: unknown) => (after && typeof after === "object" && "says" i
 /** The record or the release an entry is about. */
 function About({ entry: e }: { entry: AuditEntry }) {
   const address = useAddress();
-  const { title, kind, note } = ((e.after ?? e.before ?? {}) as Record<string, string | undefined>);
+  const { title, kind, reason } = ((e.after ?? e.before ?? {}) as Record<string, string | undefined>);
   if (!title || !/^(content|release|image)$/.test(e.subject_type)) return null;
   const to = e.subject_type === "content" ? address(kind ?? "", e.subject_id) : e.subject_type === "release" ? `/changes/releases/${e.subject_id}` : "/images";
-  return <> <Link className="link" to={to}>{title}</Link>{note && <small>{note}</small>}</>;
+  return <> <Link className="link" to={to}>{title}</Link>{reason && <small>{reason}</small>}</>;
 }
 
 /** The audit log in words, one row for each change. `own` leaves out the person when the page is about them. */
@@ -75,7 +77,8 @@ export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean
       <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
       <tbody>
         {entries.map((e) => {
-          const by = String((e.actor as { name?: string }).name ?? "Harbor");
+          const actor = e.actor as { name?: string; made_by?: { name?: string } | null };
+          const by = `${actor.name ?? "Harbor"}${actor.made_by?.name ? `, a key made by ${actor.made_by.name}` : ""}`;
           const changed = e.action === "person.updated" ? Object.keys((e.after ?? {}) as object) : [];
           return (
             <tr key={e.id}>
@@ -85,7 +88,7 @@ export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean
                 {!own && e.person_id && <> <Link className="link" to={`/members/${e.person_id}`}><Addresses text={e.person_name ?? "someone"} /></Link></>}
                 <About entry={e} />
                 {e.subject_type === "import" && <> <Link className="link" to={`/move/${e.subject_id}`}>View</Link></>}
-                {detail(e).map((d) => <small key={d}><Addresses text={d} /></small>)}
+                {[...detail(e), ...moneyDetail(e)].map((d) => <small key={d}><Addresses text={d} /></small>)}
                 {says(e.after) && <small><Addresses text={local(says(e.after)!)} /></small>}
                 {changed.map((f) => <small key={f}><Addresses text={`${fields[f] ?? f}: ${show(f, (e.before as Record<string, unknown>)?.[f])}, now ${show(f, (e.after as Record<string, unknown>)?.[f])}`} /></small>)}
                 <small className="by">By <Addresses text={by} /></small>

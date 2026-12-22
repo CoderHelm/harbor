@@ -621,5 +621,5 @@ pub async fn remove_role(State(app): State<App>, caller: Caller, Path(id): Path<
     sqlx::query("DELETE FROM platform.role WHERE id = $1").bind(id).execute(&mut *c.tx).await.map_err(same_name)?;
     audit(&mut c.tx, &caller.actor(), "role.removed", ("role", id), None, Some(json!({ "name": was.name, "permissions": was.permissions })), None).await?;
     event(&mut c.tx, &caller.actor(), "role.removed", ("role", id), was.version + 1, json!({})).await?;
-    c.finish(&app, Answer { status: StatusCode::OK, version: None, body: json!({}) }).await
+    c.finish(&app, Answer::unversioned(StatusCode::OK, &json!({}))?).await
 }

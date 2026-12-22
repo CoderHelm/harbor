@@ -31,6 +31,7 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Today | Who needs attention, how the clubs stand, what changed last | built |
 | Members | Find anyone by name, email, phone or card number | built |
 | Member | One page for the person: memberships and what can be done to them, household, balance, contacts, notes, blocks, history with what is planned | built |
+| Member, Payments | What the person owes and why, how they pay, every bill and payment, and taking money at the desk | built |
 | Member, Make one of two records | Two records side by side, what is kept of each, and why it is one person | built |
 | Members, Sell a membership | Who, which plan, from when, who pays, and the first payment beside it | built |
 | Members, Coming changes | What is about to happen, by day, with a way to stop it | built |
@@ -56,7 +57,12 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Schedule, Closures | Closed rooms and requests to rent one | built |
 | Schedule, Set up | What is taught, rooms, booking rules, levels | built |
 | Today, My day | A coach's own classes and the cover they could take | built |
-| Billing | Runs, failures, unpaid balances, matching | |
+| Billing, Runs | The preview of a month, why it differs from the month before, who to look at, the run as it goes, and whether anybody was missed | built |
+| Billing, Owed | Who owes what, what happens to them next, and money that is to be written off | built |
+| Billing, Invoices | Every bill and credit note, on a page that prints | built |
+| Billing, Payments | Every payment and refund | built |
+| Billing, Matching | What the provider paid out and what was brought to the bank, against the payments in it | built |
+| Billing, Setup | Numbering, tax, accounts, the payment provider, the steps when somebody owes, bills to companies, and the export | built |
 | Settings, Users and Roles | Who may come in, what each role can do, and a check of what one person can do and why | built |
 | Settings, Sign-in | Company directories, two step, how long a sign-in lasts | built |
 | Settings, API keys | Keys for other programs | built |

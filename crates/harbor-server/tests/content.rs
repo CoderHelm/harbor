@@ -121,6 +121,55 @@ async fn a_price_goes_from_draft_to_a_version_that_names_who(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_log_says_who_did_what_to_a_price_and_why(pool: PgPool) {
+    let c = Club::open(pool).await;
+    c.change(&c.price, json!({ "amount": usd(12_000), "clubs": [c.club] })).await;
+    let path = format!("/v1/content/{}", c.price);
+    let v = c.version(&c.price).await;
+    ok(at(&c.ada, v).send("POST", &format!("{path}/ask"), Some(json!({ "note": "For the new pool." }))).await);
+    let v = c.version(&c.price).await;
+    ok(at(&c.ben, v).send("POST", &format!("{path}/answer"), Some(json!({ "approved": false, "note": "Too much at once." }))).await);
+    c.change(&c.price, json!({ "amount": usd(11_000) })).await;
+    c.approve(&c.price).await;
+    ok(c.publish(&c.price, None).await);
+
+    // Two that go out together say so, and one of them goes away again later.
+    let (one, two) =
+        (c.write("news", json!({ "title": "One", "summary": "Come by." })).await, c.write("news", json!({ "title": "Two", "summary": "Come by." })).await);
+    let release = ok(c.ada.send("POST", "/v1/content/releases", Some(json!({ "name": "Spring", "add": [one, two] }))).await);
+    let id = release["id"].as_str().unwrap();
+    ok(at(&c.ada, release["version"].as_i64().unwrap()).send("POST", &format!("/v1/content/releases/{id}/publish"), None).await);
+    c.change(&one, json!({})).await;
+    let v = c.version(&one).await;
+    ok(at(&c.ada, v).send("PATCH", &format!("/v1/content/{one}/draft"), Some(json!({ "retires": true }))).await);
+    ok(c.publish(&one, None).await);
+
+    let log = ok(c.ada.get("/v1/audit-log?limit=200").await);
+    let last = |action: &str, about: &str| {
+        let entry = log["entries"].as_array().unwrap().iter().find(|e| e["action"] == action && e["subject_id"] == about);
+        entry.unwrap_or_else(|| panic!("no {action}")).clone()
+    };
+    for (action, by, amount, reason) in [
+        ("content.review_asked", "Ada", 12_000, json!("For the new pool.")),
+        ("content.sent_back", "Ben", 12_000, json!("Too much at once.")),
+        ("content.approved", "Ben", 11_000, Value::Null),
+        ("content.published", "Ada", 11_000, Value::Null),
+    ] {
+        let entry = last(action, &c.price);
+        let after = &entry["after"];
+        assert_eq!((&entry["actor"]["name"], &after["reason"]), (&json!(by), &reason), "{action}");
+        assert_eq!((&after["amount_minor"], &after["currency"], &after["club_id"]), (&json!(amount), &json!("USD"), &json!(c.club)), "{action}");
+        assert_eq!(after["part_of"], Value::Null, "{action}");
+    }
+    for news in [&one, &two] {
+        let after = &last("content.published", news)["after"];
+        assert_eq!((&after["part_of"], &after["count"], &after["amount_minor"]), (&json!(id), &json!(2), &Value::Null));
+    }
+    assert_eq!(last("release.published", id)["after"]["count"], 2);
+    assert_eq!(last("content.taken_away", &one)["after"]["title"], "One");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_plan_says_what_its_price_will_be_from_when_and_who_approves(pool: PgPool) {
     let c = Club::open(pool.clone()).await;
     // Dan approves at one club only, and this price is for every club.

@@ -31,6 +31,10 @@ A version whose day has not come can be called off. An earlier version can be br
 
 Drafts can be put in a release with a name and a day. They are checked as if all of them had gone out, and go out together or not at all. The calendar shows what starts and ends between two days, and which releases are planned.
 
+## Who did what
+
+Asking for a review, approving, sending back, publishing, taking away, calling off and bringing back each have a name of their own in the audit log, written together with the change. An entry has the amount of a price, the club when it is for one only, the reason somebody gave, and the release it went out with and how many went with it.
+
 ## Reading it from the rest of Harbor
 
 The module `catalog` answers what a plan costs somebody at a club on a day, what it lets them do, and which policy holds. It reads only versions in effect. Each answer names its version, so a membership or an invoice can store what it was made under.
