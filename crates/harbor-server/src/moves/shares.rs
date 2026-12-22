@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::{money, tax};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -44,7 +44,7 @@ pub struct SharedBill {
     pub payer: String,
     /// Such as `33 percent`, `13.33 USD` or `the rest`.
     pub pays: String,
-    /// Their part of the plan for one whole period, at the price of today.
+    /// Their part of the plan for one whole period, at the price of today, on the first day of a part that begins later.
     pub amount_minor: i64,
     pub whole_minor: i64,
     pub currency: String,
@@ -64,26 +64,73 @@ struct Held {
     name: String,
     own: bool,
     company_share: bool,
+    rest: bool,
+    made_at: Option<DateTime<Utc>>,
+    split_id: Option<Uuid>,
     share_ppm: Option<i32>,
     fixed_minor: Option<i64>,
     whole: i64,
     currency: String,
     starts_on: Option<NaiveDate>,
     ends_on: Option<NaiveDate>,
-    ended: bool,
-    later: bool,
+    today: NaiveDate,
+}
+
+/// What each of them pays, by the rule of a billing run: the parts in the order they were set up, then
+/// whoever has the rest, and what is still left goes to the membership's own payer. It is worked out for
+/// today, for the first day of a part that begins later, and for the last day of one that has ended.
+fn sums(held: &[Held], today: NaiveDate) -> Vec<i64> {
+    let wanted = |h: &Held| match (h.share_ppm, h.fixed_minor) {
+        // A company's side is rounded down, as on its bill.
+        (Some(ppm), _) if h.company_share => (i128::from(h.whole) * i128::from(ppm)).div_euclid(1_000_000) as i64,
+        (Some(ppm), _) => tax::part(h.whole, i64::from(ppm), 1_000_000),
+        (None, fixed) => fixed.unwrap_or(0),
+    };
+    let on = |h: &Held, day: NaiveDate| h.starts_on.is_none_or(|d| d <= day) && h.ends_on.is_none_or(|d| d >= day);
+    let one = |n: usize| {
+        let h = &held[n];
+        let day = match (h.starts_on, h.ends_on) {
+            (Some(first), _) if first > today => first,
+            (_, Some(last)) if last < today => last,
+            _ => today,
+        };
+        let mut all: Vec<usize> = (0..held.len()).filter(|o| held[*o].membership_id == h.membership_id && on(&held[*o], day)).collect();
+        // The own payer has a row without days as well, which is about today.
+        if all.iter().any(|o| held[*o].own && held[*o].starts_on.is_some()) {
+            all.retain(|o| !held[*o].own || held[*o].starts_on.is_some());
+        }
+        all.sort_by_key(|o| (held[*o].rest, held[*o].rest && held[*o].own, held[*o].made_at, held[*o].split_id));
+        let (mut left, mut paid) = (h.whole.max(0), 0);
+        for o in all {
+            let part = if held[o].rest { left } else { wanted(&held[o]).clamp(0, left) };
+            left -= part;
+            if o == n {
+                paid = part;
+            }
+        }
+        if h.own { paid + left } else { paid }
+    };
+    (0..held.len()).map(one).collect()
 }
 
 /// Every membership in a turn that more than one pays, with a row for each of them. A share that ended
-/// since the switch is on it too, because the current system may still have it.
+/// since the switch is on it too, because the current system may still have it, and so is one that begins later.
 pub(super) async fn told(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result<SharedBills> {
     let held: Vec<Held> = sqlx::query_as(
-        "SELECT * FROM (
-           SELECT w.membership_id, c.name AS plan, w.payer, w.person_id, w.name, w.own, w.sorted_by, w.company_share, w.share_ppm, w.fixed_minor, w.starts_on, w.ends_on,
+        "WITH w AS (
+           SELECT membership_id, payer, person_id, name, sorted_by, own, company_share, rest, share_ppm, fixed_minor, made_at, split_id, starts_on, ends_on FROM platform.who_pays($1)
+           UNION ALL
+           SELECT m.id, coalesce(p.id, co.id, a.id), p.id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name'), lower(coalesce(p.last_name || ' ' || p.first_name, co.name)),
+             true, false, false, s.share_ppm, s.amount_minor, s.created_at, s.id, s.starts_on, s.ends_on
+           FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id AND m.account_id = s.account_id JOIN billing.account a ON a.id = s.account_id
+           LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
+           WHERE m.club_id = $1 AND NOT (s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)))
+         SELECT * FROM (
+           SELECT w.membership_id, c.name AS plan, w.payer, w.person_id, w.name, w.own, w.sorted_by, w.company_share, w.rest, w.made_at, w.split_id, w.share_ppm, w.fixed_minor, w.starts_on, w.ends_on,
              (SELECT source_key FROM platform.import_record r WHERE r.source = $3 AND r.file = 'people' AND r.target_id = w.person_id LIMIT 1) AS old_id,
              coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= current_date AND (l.ends_on IS NULL OR l.ends_on >= current_date)), 0)::bigint AS whole,
-             o.currency::text AS currency, coalesce(w.ends_on < current_date, false) AS ended, coalesce(w.starts_on > current_date, false) AS later, count(*) OVER (PARTITION BY m.id) > 1 AS shared, lower(p.last_name || ' ' || p.first_name) AS member
-           FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id JOIN catalog.plan c ON c.id = m.plan_id
+             o.currency::text AS currency, current_date AS today, count(*) OVER (PARTITION BY m.id) > 1 AS shared, lower(p.last_name || ' ' || p.first_name) AS member
+           FROM w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id JOIN catalog.plan c ON c.id = m.plan_id
            LEFT JOIN people.person p ON p.id = o.person_id
            WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= least(current_date, $4::timestamptz::date))
              AND CASE WHEN $2 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id = o.person_id)
@@ -97,31 +144,24 @@ pub(super) async fn told(db: &mut PgConnection, about: &MoveRow, turn: &Turn) ->
     .bind(turn.id)
     .fetch_all(db)
     .await?;
-    let part = |h: &Held| match (h.share_ppm, h.fixed_minor) {
-        // A company's side is rounded down, as on its bill.
-        (Some(ppm), _) if h.company_share => (i128::from(h.whole) * i128::from(ppm)).div_euclid(1_000_000) as i64,
-        (Some(ppm), _) => tax::part(h.whole, i64::from(ppm), 1_000_000),
-        (None, fixed) => fixed.unwrap_or(0).min(h.whole),
-    };
-    let rest = |h: &Held| {
-        let others: i64 = held.iter().filter(|o| o.membership_id == h.membership_id && !o.own && !o.ended && !o.later).map(part).sum();
-        (h.whole - others).max(0)
-    };
+    let Some(today) = held.first().map(|h| h.today) else { return Ok(SharedBills { mark: String::new(), shares: Vec::new() }) };
+    let sums = sums(&held, today);
     let shares: Vec<SharedBill> = held
         .iter()
-        .map(|h| SharedBill {
+        .zip(sums)
+        .map(|(h, amount_minor)| SharedBill {
             membership_id: h.membership_id,
             plan: h.plan.clone(),
             payer_id: h.payer,
             person_id: h.person_id,
             old_id: h.old_id.clone(),
             payer: h.name.clone(),
-            pays: match (h.own, h.share_ppm, h.fixed_minor) {
+            pays: match (h.rest, h.share_ppm, h.fixed_minor) {
                 (true, ..) => "the rest".into(),
                 (_, Some(ppm), _) => format!("{} percent", f64::from(ppm) / 10_000.0),
                 (_, None, fixed) => format!("{} {}", money::format(fixed.unwrap_or(0), &h.currency), h.currency),
             },
-            amount_minor: if h.own { rest(h) } else { part(h) },
+            amount_minor,
             whole_minor: h.whole,
             currency: h.currency.clone(),
             from: h.starts_on,
@@ -380,4 +420,60 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path((id, part)): Pat
     let now: OpenPart = sqlx::query_as(crate::db::fixed(format!("{PARTS} AND x.id = $2"))).bind(id).bind(part).fetch_one(&mut **tx).await?;
     let answer = Answer::new(StatusCode::OK, 1, &now)?;
     change.finish(&app, answer).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(who: &str, share_ppm: Option<i32>, fixed_minor: Option<i64>, days: (Option<&str>, Option<&str>)) -> Held {
+        let day = |d: Option<&str>| d.map(|d| d.parse().unwrap());
+        Held {
+            membership_id: Uuid::nil(),
+            plan: "Solo".into(),
+            payer: Uuid::nil(),
+            person_id: None,
+            old_id: None,
+            name: who.into(),
+            own: who == "own",
+            company_share: false,
+            rest: share_ppm.is_none() && fixed_minor.is_none(),
+            made_at: None,
+            split_id: None,
+            share_ppm,
+            fixed_minor,
+            whole: 8_000,
+            currency: "USD".into(),
+            starts_on: day(days.0),
+            ends_on: day(days.1),
+            today: "2026-06-15".parse().unwrap(),
+        }
+    }
+
+    fn sum(rows: &[Held]) -> Vec<i64> {
+        sums(rows, "2026-06-15".parse().unwrap())
+    }
+
+    #[test]
+    fn the_parts_come_to_the_whole_whoever_has_the_rest() {
+        let always = (Some("2020-01-01"), None);
+        assert_eq!(
+            sum(&[held("own", None, None, (None, None)), held("cy", Some(330_000), None, always), held("foods", None, Some(1_333), always)]),
+            [4_027, 2_640, 1_333]
+        );
+        assert_eq!(sum(&[held("own", None, Some(2_000), (None, None)), held("cy", None, None, always)]), [2_000, 6_000]);
+        assert_eq!(sum(&[held("own", None, Some(2_000), (None, None)), held("cy", None, Some(1_000), always)]), [7_000, 1_000]);
+        assert_eq!(sum(&[held("own", None, None, (None, None)), held("cy", None, Some(9_000), always)]), [0, 8_000]);
+    }
+
+    #[test]
+    fn a_part_that_begins_later_or_has_ended_is_worked_out_for_its_own_day() {
+        let rows = [
+            held("own", None, Some(2_000), (None, None)),
+            held("own", None, Some(2_500), (Some("2026-07-01"), None)),
+            held("cy", None, None, (Some("2026-07-01"), None)),
+            held("ada", None, Some(500), (Some("2020-01-01"), Some("2026-06-10"))),
+        ];
+        assert_eq!(sum(&rows), [8_000, 2_500, 5_500, 500]);
+    }
 }

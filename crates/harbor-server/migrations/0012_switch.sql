@@ -415,17 +415,18 @@ $$;
 -- Everyone who pays for a membership of a club: its own payer, whoever else pays a part of the bill, and a
 -- company by its agreement, which has no account before its first bill. The own payer pays the rest, and has no days.
 CREATE FUNCTION platform.who_pays(club uuid) RETURNS TABLE (membership_id uuid, payer uuid, account_id uuid, person_id uuid, company_id uuid, name text, sorted_by text,
-  own boolean, company_share boolean, share_ppm int, fixed_minor bigint, collect text, starts_on date, ends_on date) LANGUAGE sql STABLE AS $$
+  own boolean, company_share boolean, rest boolean, share_ppm int, fixed_minor bigint, made_at timestamptz, split_id uuid, collect text, starts_on date, ends_on date) LANGUAGE sql STABLE AS $$
   SELECT x.membership_id, coalesce(p.id, co.id, x.account_id), x.account_id, p.id, co.id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name'),
-    lower(coalesce(p.last_name || ' ' || p.first_name, co.name)), x.own, x.company_share, x.share_ppm, x.fixed_minor, x.collect, x.starts_on, x.ends_on
+    lower(coalesce(p.last_name || ' ' || p.first_name, co.name)), x.own, x.company_share, x.rest, x.share_ppm, x.fixed_minor, x.made_at, x.split_id, x.collect, x.starts_on, x.ends_on
   FROM (
-    SELECT m.id AS membership_id, a.id AS account_id, a.person_id, a.company_id, true AS own, false AS company_share, NULL::int AS share_ppm, NULL::bigint AS fixed_minor, a.collect, NULL::date AS starts_on, NULL::date AS ends_on
+    SELECT m.id AS membership_id, a.id AS account_id, a.person_id, a.company_id, true AS own, false AS company_share, true AS rest, NULL::int AS share_ppm, NULL::bigint AS fixed_minor,
+        NULL::timestamptz AS made_at, NULL::uuid AS split_id, a.collect, NULL::date AS starts_on, NULL::date AS ends_on
       FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.club_id = $1
     UNION ALL
-    SELECT m.id, a.id, a.person_id, a.company_id, false, false, s.share_ppm, s.amount_minor, a.collect, s.starts_on, s.ends_on
+    SELECT m.id, a.id, a.person_id, a.company_id, false, false, false, s.share_ppm, s.amount_minor, s.created_at, s.id, a.collect, s.starts_on, s.ends_on
       FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account a ON a.id = s.account_id WHERE m.club_id = $1
     UNION ALL
-    SELECT m.id, a.id, NULL, s.company_id, false, true, s.basis_points * 100, NULL, coalesce(a.collect, 'invoice'), s.starts_on, s.ends_on
+    SELECT m.id, a.id, NULL, s.company_id, false, true, false, s.basis_points * 100, NULL, NULL, NULL, coalesce(a.collect, 'invoice'), s.starts_on, s.ends_on
       FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account o ON o.id = m.account_id
       LEFT JOIN billing.account a ON a.company_id = s.company_id AND a.club_id = m.club_id AND a.currency = o.currency WHERE m.club_id = $1
   ) x LEFT JOIN people.person p ON p.id = x.person_id LEFT JOIN people.company co ON co.id = x.company_id

@@ -8462,7 +8462,7 @@ export interface components {
         SharedBill: {
             /**
              * Format: int64
-             * @description Their part of the plan for one whole period, at the price of today.
+             * @description Their part of the plan for one whole period, at the price of today, on the first day of a part that begins later.
              */
             amount_minor: number;
             currency: string;
