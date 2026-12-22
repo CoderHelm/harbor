@@ -110,7 +110,7 @@ jobs:
             # A job that broke before or between its stories has no name to give but its own.
             if [ "$MONEY" != success ]; then echo "- Money"; fi
             if [ "$MEMBERSHIPS" != success ]; then echo "- Memberships"; fi
-            find said -name '*.log' -exec sed -nE 's/^test ([A-Za-z0-9_:]+) \.\.\. FAILED$/- `\1`/p' {} + | sort -u
+            find said -name '*.log' -exec sed -nE 's/^test ([A-Za-z0-9_:]+) \.\.\. FAILED$/- \1/p' {} + | sort -u
           } > names.md
           open=$(gh issue list --state open --limit 200 --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           if [ -n "$open" ]; then
