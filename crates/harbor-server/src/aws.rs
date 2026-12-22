@@ -11,13 +11,14 @@ use aws_sdk_eventbridge::types::PutEventsRequestEntry;
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::IntoResponse;
+use lambda_http::request::RequestContext;
 use lambda_runtime::{LambdaEvent, service_fn};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::sync::Mutex;
 
-use crate::address::Address;
+use crate::address::{Address, COUNTED_AS};
 use crate::app::{App, Job, Work, router};
 use crate::db;
 use crate::directory::{Accounts, Directory, Keep, Kept};
@@ -136,9 +137,18 @@ async fn api() -> Result<(), lambda_http::Error> {
             if let Err(e) = database.renew().await {
                 tracing::error!(error = %format!("{e:#}"), "the database pass could not be renewed");
             }
-            let from = Address::behind_the_edge(request.headers());
+            let gateway_saw = match request.extensions().get::<RequestContext>() {
+                Some(RequestContext::ApiGatewayV2(call)) => call.http.source_ip.as_deref(),
+                _ => None,
+            };
+            let from = Address::behind_the_edge(request.headers(), gateway_saw);
+            let answer = from.is_it(request.headers());
             request.extensions_mut().insert(from);
-            next.run(request).await
+            let mut response = next.run(request).await;
+            if let Some(answer) = answer {
+                response.headers_mut().insert(COUNTED_AS, answer);
+            }
+            response
         }
     }));
     lambda_http::run(service).await

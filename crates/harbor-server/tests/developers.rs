@@ -8,11 +8,11 @@ mod common;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::{HeaderMap, Request};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use common::{Browser, actor, app, folder, with_key};
-use harbor::address::Address;
+use harbor::address::{Address, COUNTED_AS};
 use harbor::app::{App, Job, router_with};
 use harbor::developer::parts::{NotYet, Shared};
 use harbor::developer::sample::Sample;
@@ -433,7 +433,9 @@ async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
         }
         // Not read, wherever it says it comes from.
         let mut r = r.header("x-harbor-address", "192.0.2.77").body(Body::empty()).unwrap();
-        let from = Address::behind_the_edge(r.headers());
+        // Who the gateway says called it is the same as what it writes last.
+        let edge = forwarded.last().and_then(|l| l.rsplit(", ").next());
+        let from = Address::behind_the_edge(r.headers(), edge);
         r.extensions_mut().insert(from);
         router_with(w.app.clone(), w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
     };
@@ -450,7 +452,39 @@ async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
     assert_eq!(ask(&["203.0.113.9, 203.0.113.10, 198.51.100.7"]).await, 200);
     // With nothing there, everybody counts as one.
     assert_eq!(ask(&[]).await, 200);
-    assert_eq!(Address::behind_the_edge(&HeaderMap::new()).0, "unknown");
+}
+
+#[test]
+fn entries_in_another_order_are_not_believed() {
+    let read = |line: &str, gateway_saw: Option<&str>| {
+        let headers = HeaderMap::from_iter([(HeaderName::from_static("x-forwarded-for"), HeaderValue::from_str(line).unwrap())]);
+        Address::behind_the_edge(&headers, gateway_saw).0
+    };
+    assert_eq!(read("192.0.2.1, 203.0.113.9, 198.51.100.7", Some("198.51.100.7")), "203.0.113.9");
+    assert_eq!(read("2001:db8::9, 2001:DB8:0::7", Some("2001:db8::7")), "2001:db8::9");
+    for (line, gateway_saw) in [
+        // Without the gateway's entry, the one before the last is the caller's own writing.
+        ("192.0.2.1, 203.0.113.9", Some("198.51.100.7")),
+        ("192.0.2.1, 203.0.113.9, 198.51.100.7", Some("203.0.113.9")),
+        ("192.0.2.1, 203.0.113.9, 198.51.100.7", None),
+        ("198.51.100.7", Some("198.51.100.7")),
+        ("me, 198.51.100.7", Some("198.51.100.7")),
+        ("192.0.2.1, nobody", Some("nobody")),
+    ] {
+        assert_eq!(read(line, gateway_saw), "unknown", "{line}");
+    }
+    assert_eq!(Address::behind_the_edge(&HeaderMap::new(), None).0, "unknown");
+}
+
+#[test]
+fn a_caller_learns_only_whether_a_named_address_is_theirs() {
+    let ask = |named: &str| {
+        Address("203.0.113.9".into()).is_it(&HeaderMap::from_iter([(HeaderName::from_static(COUNTED_AS), HeaderValue::from_str(named).unwrap())]))
+    };
+    assert_eq!(ask("203.0.113.9").unwrap(), "yes");
+    assert_eq!(ask("192.0.2.1").unwrap(), "no");
+    assert_eq!(ask("").unwrap(), "no");
+    assert!(Address("203.0.113.9".into()).is_it(&HeaderMap::new()).is_none());
 }
 
 // -------------------------------------------------------------------- signing in
