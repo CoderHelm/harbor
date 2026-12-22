@@ -3,6 +3,7 @@ import { type DragEvent, Fragment, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import api, { ask, Failure, once, type Schemas, sure } from "../api";
 import { ago, count, many, money, size } from "../format";
+import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { may, useSession } from "../session";
 import { Match } from "./match";
 import { Moves } from "./moving/list";
@@ -52,7 +53,7 @@ function Bring() {
   const [sent, setSent] = useState(0);
   const total = files.reduce((n, f) => n + f.size, 0);
   const sending = useMutation({ mutationFn: (chosen: File[]) => send(chosen, setSent), onSuccess: (id) => go(`/move/${id}`) });
-  const choose = (list: FileList | null) => {
+  const choose = (list: Iterable<File> | null) => {
     const chosen = [...(list ?? [])].filter((f) => !f.name.startsWith("."));
     if (!chosen.length || sending.isPending) return;
     setFiles(chosen);
@@ -65,16 +66,17 @@ function Bring() {
       <div className={over ? "drop over" : "drop"} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={drop}>
         {sending.isPending ? (
           <div role="status"><p><strong>Sending {many(files.length, "file")}</strong></p><progress value={sent} max={total || 1} aria-label="Sent" /><p className="quiet">{size(sent)} of {size(total)}</p></div>
-        ) : (
+        ) : DEMO ? <InventedFiles onChosen={choose} onOwn={() => picker.current?.click()} /> : (
           <>
             <h3>Drop your files here</h3>
             <p className="quiet">Excel, CSV, or one zip of them, as your old system exports them.</p>
             <Button kind="main" onClick={() => picker.current?.click()}>Choose files</Button>
-            <input ref={picker} type="file" multiple accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.xlsb,.ods,.json,.zip" hidden data-testid="files" onChange={(e) => { choose(e.target.files); e.target.value = ""; }} />
           </>
         )}
+        <input ref={picker} type="file" multiple accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.xlsb,.ods,.json,.zip" hidden data-testid="files" onChange={(e) => { choose(e.target.files); e.target.value = ""; }} />
       </div>
       {sending.error && <Failed error={sending.error} />}
+      {DEMO && <NoRealPeople />}
       <p className="quiet">Nothing is saved until you have checked it.</p>
     </Section>
   );

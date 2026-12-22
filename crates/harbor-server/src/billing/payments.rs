@@ -166,13 +166,14 @@ pub async fn send(app: &App, ask: Ask) -> Result<()> {
         }
     }
     match app.work {
-        Work::Queue => app.files.put(&format!("payments/asks/{}.json", ask.id), serde_json::to_vec(&ask)?).await?,
-        // On its own, so that a browser that goes away cannot stop it halfway.
-        Work::Here => {
-            tokio::spawn(ask_now(app.clone(), ask)).await.map_err(|e| Error::Broken(e.into()))??;
-        }
+        // Nothing leaves a copy of the demo, so its pretend provider answers right here.
+        Work::Queue if app.place.is_none() => app.files.put(&format!("payments/asks/{}.json", ask.id), serde_json::to_vec(&ask)?).await?,
         Work::Caller => {
             Box::pin(ask_now(app.clone(), ask)).await?;
+        }
+        // On its own, so that a browser that goes away cannot stop it halfway.
+        Work::Here | Work::Queue => {
+            tokio::spawn(ask_now(app.clone(), ask)).await.map_err(|e| Error::Broken(e.into()))??;
         }
     }
     Ok(())
@@ -180,7 +181,11 @@ pub async fn send(app: &App, ask: Ask) -> Result<()> {
 
 async fn ask_now(app: App, ask: Ask) -> Result<Taken> {
     stops::here().await;
-    let said = provider::answer(&app.files, &provider::local_keys(), &ask).await;
+    let said = if app.place.is_some() && ask.provider != provider::PRETEND {
+        Said::Refused { why: provider::ONLY_PRETEND.into() }
+    } else {
+        provider::answer(&app.files, &provider::local_keys(), &ask).await
+    };
     stops::here().await;
     record(app, Heard { ask, said }).await
 }
@@ -424,7 +429,7 @@ pub async fn loose_ends(app: &App, club: Uuid, run: Option<Uuid>) -> Result<()> 
     .fetch_all(&app.pool)
     .await?;
     for id in open {
-        again(app, id, false).await?;
+        Box::pin(again(app, id, false)).await?;
     }
     Ok(())
 }
@@ -1628,7 +1633,7 @@ pub async fn notice(State(app): State<App>, Path(id): Path<Uuid>, headers: Heade
     let headers = kept.iter().filter_map(|k| Some(((*k).to_string(), headers.get(*k)?.to_str().ok()?.to_string()))).collect();
     let what = What::Notice { headers, body: base64::prelude::BASE64_STANDARD.encode(&body) };
     let ask = Ask { id: Uuid::now_v7(), provider_account: id, provider: account.provider, key_name: account.key_name, settings: account.settings, what };
-    if app.work == Work::Queue {
+    if app.work == Work::Queue && app.place.is_none() {
         send(&app, ask).await?;
         return Ok(StatusCode::OK);
     }

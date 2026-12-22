@@ -11,7 +11,7 @@ use sqlx::{FromRow, PgConnection, Row as _};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{MoveRow, asks_now, feeds, hold, joins, one, proof, reasons};
+use super::{MoveRow, asks_now, decides, feeds, hold, joins, one, proof, reasons};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
@@ -415,6 +415,7 @@ pub async fn pass(
     Json(body): Json<PassOver>,
 ) -> Result<Answer> {
     caller.need("settings.manage")?;
+    decides(&caller)?;
     if !GATES.iter().any(|g| g.0 == gate) {
         return Err(Error::not_found("gate"));
     }

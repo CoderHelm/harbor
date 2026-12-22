@@ -89,6 +89,8 @@ test("a key is shown once", async ({ page }) => {
   const key = await page.getByLabel("Secret key", { exact: true }).inputValue();
   expect(key).toMatch(/^hbr_/);
   await page.getByRole("button", { name: "I have saved the key" }).click();
+  await expect(page).toHaveURL(/\/settings\/keys$/);
+  await expect(page.getByRole("heading", { level: 1, name: "API keys" })).toBeVisible();
   await expect(page.getByText(`Lobby screen ${unique}`)).toBeVisible();
   expect(await page.content()).not.toContain(key);
 });

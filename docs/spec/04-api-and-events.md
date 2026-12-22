@@ -42,6 +42,8 @@ Inviting staff, roles, providers and keys take a person. So do approving, starti
 
 With `billing.write` a key sends bills, works out runs and takes payments, and gives nothing back. With `billing.refund` it gives back up to the club's limit, and no key goes above it. What a key does is in the audit log with its name and `made_by`, the person who made it.
 
+In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
+
 ## Events
 
 Every change writes one row to `outbox_event` in the same transaction. Either both exist or neither does. On AWS each event is then put on the EventBridge bus named in the outputs of the stack, where a rule can send it to a queue, a function or another account.

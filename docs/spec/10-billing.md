@@ -157,6 +157,10 @@ If a provider takes another amount than it was asked for, Harbor records what wa
 
 The functions that reach the database have no way out to the internet. A question for a provider is a small file under `payments/asks/`. A function outside the network, which is the only one that may read the provider's keys, asks it and leaves the answer as a file that starts the worker. It cannot reach the database.
 
+### In the demo
+
+A copy of [the public demo](../demo.md#what-billing-does-in-a-demo) has only the pretend provider. Its questions are answered inside the program and none is written to `payments/asks/`. On AWS a demo is made without the function that calls providers and without the secret for their keys.
+
 ### Switching a provider on
 
 1. Put the keys in the secret whose name begins with `harbor-<name>-payments`, in AWS Secrets Manager. The names on the left are yours to choose:

@@ -38,6 +38,12 @@ test("a role reaches everything only where AWS allows no narrower choice", () =>
   }
 });
 
+test("photos can be stored, shown and replaced, and go with a copy of the demo", () => {
+  const may = (role) => statements(t.Resources[role]).filter((s) => [s.Resource].flat().some((r) => text(r).includes("/photos/*"))).flatMap((s) => s.Action).toSorted();
+  assert.deepEqual(may("ApiRole"), ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"]);
+  assert.deepEqual(may("KeeperRole"), ["s3:DeleteObject"]);
+});
+
 test("the deploy role cannot loosen itself or the boundary", () => {
   const denied = statements(t.Resources.DeployRole).filter((s) => s.Effect === "Deny");
   const actions = denied.flatMap((s) => s.Action);
@@ -140,6 +146,28 @@ test("the demo is off unless asked for, and leaves nothing of itself in a club's
   // Turning it on goes through the migration, which refuses a real club before anything else changes.
   assert.deepEqual(t.Resources.Migration.Properties.Demo, { Ref: "Demo" });
   for (const id of ["Api", "Worker", "Keeper"]) assert.equal(t.Resources[id].DependsOn, "Migration", id);
+});
+
+test("a demo has nothing that could reach a payment provider", () => {
+  const only = Object.entries(t.Resources).filter(([, r]) => r.Condition === "IsForAClub").map(([id]) => id);
+  for (const id of ["PaymentKeys", "Payments", "PaymentsHolding", "PaymentsPolicy", "PaymentsStuck", "Teller", "TellerFeed", "TellerLog", "TellerRole"]) assert.ok(only.includes(id), id);
+  // Whatever names one of them stands behind the same condition, or the demo could not be made.
+  const loose = (value) => {
+    if (Array.isArray(value)) return value.flatMap(loose);
+    if (!value || typeof value !== "object") return [];
+    if (value["Fn::If"]?.[0] === "IsForAClub") return loose(value["Fn::If"][2]);
+    const named = value.Ref ?? value["Fn::GetAtt"]?.[0];
+    return [...(only.includes(named) ? [named] : []), ...Object.values(value).flatMap(loose)];
+  };
+  for (const [id, r] of Object.entries(t.Resources)) {
+    if (r.Condition === "IsForAClub") continue;
+    assert.deepEqual(loose(r.Properties), [], id);
+    assert.ok(![r.DependsOn].flat().some((d) => only.includes(d)), id);
+  }
+  // The copies keep the books of the pretend provider, and they go with the copy.
+  const may = (role) => JSON.stringify(t.Resources[role].Properties.Policies.filter((p) => p["Fn::If"]?.[0] === "IsDemo"));
+  for (const role of ["ApiRole", "WorkerRole"]) assert.ok(may(role).includes("/payments/demo/*"), role);
+  assert.ok(text(statements(t.Resources.KeeperRole)).includes("/payments/demo/*"));
 });
 
 test("a zone in the account is enough for an address, and an own certificate still works", () => {
