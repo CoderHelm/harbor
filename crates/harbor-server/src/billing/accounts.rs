@@ -11,15 +11,17 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::corrections;
 use super::debts::{self, Debt};
-use super::invoices::{self, Line, New, hold, limit, put, reason};
+use super::fees::{self, BookingFee, Which};
+use super::invoices::{self, Line, New, Payer, hold, limit, put, reason};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
 use super::provider::{About, Notice, StorePage, What, sign_demo_notice};
 use super::settings::{self, Club};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin_change, event, expected_version};
+use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -106,7 +108,11 @@ pub struct BillingAccount {
     pub owes_minor: i64,
     pub credit_minor: i64,
     pub methods: Vec<Method>,
+    /// `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`.
+    pub way_to_pay: String,
     pub splits: Vec<SplitRow>,
+    /// Fees for late cancels and no shows that come with the next bill, and billed ones that are to be given back.
+    pub booking_fees: Vec<BookingFee>,
     pub debt: Option<Debt>,
     /// The latest first.
     pub entries: Vec<AccountEntry>,
@@ -122,7 +128,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
          FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1"
     );
     let b: Base = sqlx::query_as(fixed(sql)).bind(id).fetch_optional(&mut *db).await?.ok_or_else(|| Error::not_found("account"))?;
-    let methods = sqlx::query_as(
+    let methods: Vec<Method> = sqlx::query_as(
         "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < (now() AT TIME ZONE c.time_zone)::date, false) AS expired, m.is_default, m.provider
          FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = a.club_id WHERE m.account_id = $1 AND m.ended_at IS NULL ORDER BY m.is_default DESC, m.created_at DESC",
     )
@@ -138,7 +144,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     let splits = sqlx::query_as(fixed(splits)).bind(id).fetch_all(&mut *db).await?;
     let entries = sqlx::query_as(
         "SELECT x.kind, x.source_id, x.on, x.memo, x.amount_minor, x.credit_minor, x.owes_after_minor,
-           CASE WHEN x.kind IN ('invoice', 'credit_note') THEN (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = x.source_id)
+           CASE WHEN x.kind IN ('invoice', 'credit_note', 'correction') THEN (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = x.source_id)
              WHEN x.kind = 'payment' THEN (SELECT coalesce(m.label, p.how) FROM billing.payment p LEFT JOIN billing.payment_method m ON m.id = p.method_id WHERE p.id = x.source_id) END AS label
          FROM (SELECT kind, source_id, entry_date AS on, min(memo) AS memo, coalesce(sum(amount_minor) FILTER (WHERE ledger_code = 'receivable'), 0)::bigint AS amount_minor,
              coalesce(-sum(amount_minor) FILTER (WHERE ledger_code = 'credit'), 0)::bigint AS credit_minor, max(created_at) AS at, txn_id,
@@ -148,6 +154,11 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
+    let way_to_pay = match methods.first() {
+        Some(m) if m.is_default => "chosen",
+        Some(_) => "none_chosen",
+        None => "none_stored",
+    };
     Ok(BillingAccount {
         id: b.id,
         club_id: b.club_id,
@@ -162,8 +173,10 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         blocked_since: b.blocked_since,
         owes_minor: ledger::owes(db, id).await?,
         credit_minor: ledger::credit(db, id).await?,
+        way_to_pay: way_to_pay.into(),
         methods,
         splits,
+        booking_fees: fees::to_do(db, b.club_id, Which { account: Some(id), ..Which::default() }).await?,
         debt: debts::of(db, id).await?,
         entries,
         provider: b.provider,
@@ -503,7 +516,7 @@ pub struct StoreSetup {
     /// `asked`, `ready` once there is a page to open, `done` or `failed`.
     pub state: String,
     /// The provider's own page, where the card is typed in. Harbor never sees it.
-    pub url: Option<String>,
+    pub url: Option<Secret>,
     pub failure: Option<String>,
 }
 
@@ -642,32 +655,43 @@ pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
 pub struct MethodAction {
     /// `use` to make it the usual one, or `remove`.
     pub action: String,
+    /// With `remove`, the one to use from now on. When the usual one is removed without this, none is chosen and nothing is charged by itself.
+    #[serde(default)]
+    pub instead: Option<Uuid>,
 }
 
-/// Make a way to pay the usual one, or remove it.
+/// Makes one the usual way to pay. The payer must be held.
+async fn choose(tx: &mut PgConnection, payer: &Payer, id: Uuid, label: Option<&str>, actor: &serde_json::Value) -> Result<()> {
+    sqlx::query("UPDATE billing.payment_method SET is_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND is_default")
+        .bind(payer.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE billing.payment_method SET is_default = true, version = version + 1, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    audit(tx, actor, "payment_method.chosen", ("account", payer.id), payer.person_id, None, Some(json!({ "label": label }))).await?;
+    event(tx, actor, "payment_method.chosen", ("account", payer.id), 1, json!({ "payment_method_id": id })).await
+}
+
+/// Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen.
 #[utoipa::path(post, path = "/v1/billing/methods/{id}", operation_id = "changePaymentMethod", tag = "Billing", params(("id" = Uuid, Path)), request_body = MethodAction,
     responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<MethodAction>) -> Result<Answer> {
     caller.need("billing.write")?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/methods/{id}"));
     let tx = &mut change.tx;
-    let row: Option<(Uuid, Option<String>)> =
-        sqlx::query_as("SELECT account_id, label FROM billing.payment_method WHERE id = $1 AND ended_at IS NULL").bind(id).fetch_optional(&mut **tx).await?;
-    let (account, label) = row.ok_or_else(|| Error::not_found("way to pay"))?;
+    let account: Option<Uuid> = sqlx::query_scalar("SELECT account_id FROM billing.payment_method WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
+    let account = account.ok_or_else(|| Error::not_found("way to pay"))?;
     let payer = hold(tx, account).await?;
     caller.need_at("billing.write", payer.club_id)?;
-    let done = match body.action.as_str() {
-        "use" => {
-            sqlx::query("UPDATE billing.payment_method SET is_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND is_default")
-                .bind(account)
-                .execute(&mut **tx)
-                .await?;
-            sqlx::query("UPDATE billing.payment_method SET is_default = true, version = version + 1, updated_at = now() WHERE id = $1")
-                .bind(id)
-                .execute(&mut **tx)
-                .await?;
-            "payment_method.chosen"
-        }
+    // Read once the payer is held, because somebody else may just have removed it.
+    let label: Option<Option<String>> =
+        sqlx::query_scalar("SELECT label FROM billing.payment_method WHERE id = $1 AND ended_at IS NULL").bind(id).fetch_optional(&mut **tx).await?;
+    let label = label.ok_or_else(|| Error::not_found("way to pay"))?;
+    let actor = caller.actor();
+    match body.action.as_str() {
+        "use" => choose(tx, &payer, id, label.as_deref(), &actor).await?,
         "remove" => {
             let busy: Option<i32> =
                 sqlx::query_scalar("SELECT 1 FROM billing.payment WHERE method_id = $1 AND state IN ('sent', 'unknown', 'pending') LIMIT 1")
@@ -681,20 +705,28 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 .bind(id)
                 .execute(&mut **tx)
                 .await?;
-            "payment_method.removed"
+            audit(tx, &actor, "payment_method.removed", ("account", account), payer.person_id, None, Some(json!({ "label": label }))).await?;
+            event(tx, &actor, "payment_method.removed", ("account", account), 1, json!({ "payment_method_id": id })).await?;
+            if let Some(other) = body.instead {
+                let found: Option<Option<String>> =
+                    sqlx::query_scalar("SELECT label FROM billing.payment_method WHERE id = $1 AND account_id = $2 AND ended_at IS NULL")
+                        .bind(other)
+                        .bind(account)
+                        .fetch_optional(&mut **tx)
+                        .await?;
+                let label = found.ok_or_else(|| Error::invalid("instead", "Choose another way to pay that is stored for them."))?;
+                choose(tx, &payer, other, label.as_deref(), &actor).await?;
+            }
         }
         _ => return Err(Error::invalid("action", "Choose use or remove.")),
-    };
-    let actor = caller.actor();
-    audit(tx, &actor, done, ("account", account), payer.person_id, None, Some(json!({ "label": label }))).await?;
-    event(tx, &actor, done, ("account", account), 1, json!({ "payment_method_id": id })).await?;
+    }
     let account = one(tx, account).await?;
     let answer = Answer::new(StatusCode::OK, account.version, &account)?;
     change.finish(&app, answer).await
 }
 
 /// Puts account credit against what is owed.
-async fn use_credit(tx: &mut PgConnection, club: &Club, account: Uuid, currency: &str, actor: &serde_json::Value) -> Result<()> {
+pub(super) async fn use_credit(tx: &mut PgConnection, club: &Club, account: Uuid, currency: &str, actor: &serde_json::Value) -> Result<()> {
     let amount = ledger::credit(tx, account).await?.min(ledger::owes(tx, account).await?);
     if amount <= 0 {
         return Ok(());
@@ -710,6 +742,13 @@ async fn use_credit(tx: &mut PgConnection, club: &Club, account: Uuid, currency:
 pub struct GiveCredit {
     pub amount_minor: i64,
     pub reason: String,
+    /// The membership whose billed days it makes good, such as days that were frozen too late. What a correction of those days gives back
+    /// is then less by this much.
+    #[serde(default)]
+    pub membership_id: Option<Uuid>,
+    /// It is for something else than billed days. When neither is said, Harbor asks before it corrects any.
+    #[serde(default)]
+    pub something_else: bool,
 }
 
 /// Give somebody account credit. It pays what they owe first, and then the next bills.
@@ -727,8 +766,11 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need_at("billing.write", payer.club_id)?;
     let club = settings::club(tx, payer.club_id).await?;
     limit(&caller, &club, body.amount_minor)?;
-    let actor = caller.actor();
-    let p = Post { club: club.id, kind: "credit_given", source: Uuid::now_v7(), on: club.today, currency: &payer.currency, memo: why, actor: &actor };
+    let (source, actor) = (Uuid::now_v7(), caller.actor());
+    if body.membership_id.is_some() || body.something_else {
+        corrections::say(tx, id, source, body.membership_id, &actor).await?;
+    }
+    let p = Post { club: club.id, kind: "credit_given", source, on: club.today, currency: &payer.currency, memo: why, actor: &actor };
     post(tx, p, &[("goodwill", None, body.amount_minor), ("credit", Some(id), -body.amount_minor)]).await?;
     use_credit(tx, &club, id, &payer.currency, &actor).await?;
     audit(
@@ -763,7 +805,7 @@ pub struct GiftCard {
     pub id: Uuid,
     /// The whole code, once, when it is made. After that only its end is known.
     #[sqlx(default)]
-    pub code: Option<String>,
+    pub code: Option<Secret>,
     pub ends_with: String,
     pub left_minor: i64,
     pub currency: String,
@@ -811,6 +853,7 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
             period: None,
             days: None,
             once_key: None,
+            fixed: None,
         };
         let made = invoices::issue(tx, &club, &payer, New { lines: vec![line], due_on: None, period: None, run_id: None, taxed_on: club.today, actor: &actor })
             .await?;
@@ -850,7 +893,7 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
     audit(tx, &actor, "gift_card.sold", ("gift_card", id), payer.person_id, None, Some(json!({ "amount_minor": body.amount_minor, "how": body.how }))).await?;
     event(tx, &actor, "gift_card.sold", ("gift_card", id), 1, json!({ "account_id": payer.id })).await?;
     let mut card: GiftCard = sqlx::query_as(fixed(format!("{GIFT_CARDS} WHERE g.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
-    card.code = Some(code);
+    card.code = Some(Secret(code));
     let answer = Answer::new(StatusCode::CREATED, 1, &card)?;
     change.finish(&app, answer).await
 }

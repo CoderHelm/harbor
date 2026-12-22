@@ -1,0 +1,418 @@
+//! Days that were billed and cost something else now are settled by the next bill, once.
+#![allow(clippy::unwrap_used)]
+
+mod billing_help;
+mod common;
+
+use axum::http::StatusCode;
+use billing_help::{World, change, club, days_in_month, dispute, membership, month, on, send, world};
+use chrono::{Days, Months};
+use common::{app, with_key};
+use harbor::billing::{check, payments, runs, stops};
+use harbor_core::membership::What;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const PRICE: i64 = 12_900;
+
+/// What days of this month cost at a price: the running share at the last less the one before the first.
+fn share(price: i64, from: i64, to: i64) -> i64 {
+    price * to / days_in_month() - price * (from - 1) / days_in_month()
+}
+
+fn freeze(until: u64, fee_minor: i64) -> What {
+    What::Freeze { until: Some(on(until)), code: "ordinary".into(), fee_minor, extends: false, note: None }
+}
+
+async fn undo(w: &World, change: Uuid) {
+    let sql = "UPDATE memberships.membership_change SET state = 'undone', undone_at = now(), undone_by = made_by WHERE id = $1";
+    assert_eq!(sqlx::query(sql).bind(change).execute(&w.pool).await.unwrap().rows_affected(), 1);
+}
+
+async fn price(w: &World, n: usize, amount_minor: i64) -> What {
+    let plan_id = sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE account_id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap();
+    What::Price { plan_id, amount_minor, reason: "list_price".into(), note: None, approved_by: None, until: None }
+}
+
+/// Bills the month after this one, and gives what the preview said.
+async fn next_month(w: &World) -> Value {
+    let run = w.looked_at(month().0 + Months::new(1), false).await;
+    let seen = w.get(&format!("/v1/billing/runs/{run}")).await;
+    w.say_start(run).await;
+    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    w.sound().await;
+    seen
+}
+
+async fn found(w: &World, run: Uuid) -> check::RunCheck {
+    check::check(&mut w.pool.acquire().await.unwrap(), run).await.unwrap()
+}
+
+/// What an account has paid, less what it has left as credit, with what it still owes.
+async fn paid_for(w: &World, n: usize) -> i64 {
+    let taken: i64 = sqlx::query_scalar("SELECT coalesce(sum(taken_minor), 0)::bigint FROM billing.payment WHERE account_id = $1 AND state = 'paid'")
+        .bind(w.accounts[n])
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    taken + w.owes(n).await - w.credit(n).await
+}
+
+/// Every correction of a club, in order.
+async fn corrections(w: &World) -> Vec<(String, i64, i64)> {
+    sqlx::query_as("SELECT c.how, c.net_minor, c.tax_minor FROM billing.correction c JOIN billing.billed_days d ON d.id = c.billed_days_id WHERE d.club_id = $1 ORDER BY c.id")
+        .bind(w.club)
+        .fetch_all(&w.pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_freeze_of_billed_days_is_a_line_on_the_next_bill(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let run = w.billed().await;
+    change(&w, 0, on(11), freeze(20, 0)).await;
+    let back = share(PRICE, 11, 20);
+    let c = found(&w, run).await;
+    assert_eq!(c.corrected_next.iter().map(|l| (l.account_id, l.amount_minor)).collect::<Vec<_>>(), [(w.accounts[0], -back)]);
+    assert!(c.listed.is_empty(), "nobody has to do anything");
+
+    let seen = next_month(&w).await;
+    assert_eq!(seen["corrections"], json!({ "count": 1, "less_minor": -back, "more_minor": 0, "to_credit_minor": 0 }));
+    assert_eq!(seen["total_minor"], json!(PRICE * 2 - back));
+    assert_eq!((paid_for(&w, 0).await, paid_for(&w, 1).await), (PRICE * 2 - back, PRICE * 2));
+    assert_eq!(w.credit(0).await, 0);
+    let words = w.text("SELECT l.description FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE i.club_id = $1 AND l.correction_id IS NOT NULL").await;
+    assert_eq!(words, [format!("One Club, {} 11 to 20, frozen", month().0.format("%b"))]);
+
+    // Nothing is left for another run.
+    assert_eq!(next_month(&w).await["corrections"]["count"], 0);
+    assert_eq!(corrections(&w).await, [("bill".to_string(), -back, 0)]);
+    assert!(found(&w, run).await.corrected_next.is_empty());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_second_change_settles_only_what_is_new(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let first = change(&w, 0, on(11), freeze(20, 0)).await;
+    w.billed().await;
+    // No bill was left to take it off.
+    assert_eq!(w.credit(0).await, share(PRICE, 11, 20));
+    let raised = price(&w, 0, 15_900).await;
+    change(&w, 0, on(21), raised).await;
+    w.billed().await;
+    let more = share(15_900, 21, days_in_month()) - share(PRICE, 21, days_in_month());
+    assert_eq!(corrections(&w).await, [("credit".to_string(), -share(PRICE, 11, 20), 0), ("bill".to_string(), more, 0)]);
+    assert_eq!(paid_for(&w, 0).await, PRICE - share(PRICE, 11, 20) + more);
+    // The freeze was a mistake, so the days are owed again.
+    undo(&w, first).await;
+    w.billed().await;
+    assert_eq!(paid_for(&w, 0).await, PRICE + more);
+    w.sound().await;
+}
+
+/// Somebody whose days cost less and has a bill, one who has none to take it off, one whose days cost more, and one who left.
+async fn changed(app: harbor::app::App, name: &str) -> (World, [i64; 4]) {
+    let w = club(app, name, &["good"; 4]).await;
+    w.billed().await;
+    change(&w, 0, on(6), freeze(15, 1_000)).await;
+    change(&w, 1, on(1), freeze(28, 0)).await;
+    let raised = price(&w, 2, 15_900).await;
+    change(&w, 2, on(9), raised).await;
+    sqlx::query("UPDATE memberships.membership SET ends_on = $2 WHERE account_id = $1").bind(w.accounts[3]).bind(on(10)).execute(&w.pool).await.unwrap();
+    let owed = [
+        PRICE - share(PRICE, 6, 15) + share(1_000, 6, 15),
+        PRICE - share(PRICE, 1, 28),
+        share(PRICE, 1, 8) + share(15_900, 9, days_in_month()),
+        share(PRICE, 1, 10),
+    ];
+    (w, owed)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn killed_at_any_step_every_correction_is_made_once(pool: PgPool) {
+    let app = app(pool);
+    let mut steps = 0;
+    for n in 1.. {
+        let (w, owed) = changed(app.clone(), &format!("c{n}x")).await;
+        let run = w.started().await;
+        let finished = stops::run(n, runs::bill(&app, run, None)).await;
+        if finished.is_none() {
+            steps += 1;
+            if stops::run(1 + n % 5, runs::bill(&app, run, None)).await.is_none() {
+                assert!(runs::bill(&app, run, None).await.unwrap());
+            }
+        }
+        payments::loose_ends(&app, w.club, None).await.unwrap();
+        w.sound().await;
+        for (account, owed) in owed.iter().enumerate() {
+            assert_eq!(paid_for(&w, account).await, *owed, "stop {n}: account {account}");
+            assert_eq!(w.owes(account).await, 0, "stop {n}: account {account}");
+        }
+        assert_eq!(corrections(&w).await.len(), 4, "stop {n}");
+        // The one who left has no bill to come.
+        let left = found(&w, run).await.credit_left;
+        assert_eq!(left.iter().map(|l| (l.account_id, l.amount_minor)).collect::<Vec<_>>(), [(w.accounts[3], PRICE - owed[3])], "stop {n}");
+        if finished.is_some() {
+            break;
+        }
+    }
+    assert!(steps > 15, "it was killed at only {steps} places");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn workers_at_once_make_a_correction_once(pool: PgPool) {
+    let app = app(pool);
+    let (w, owed) = changed(app.clone(), "a").await;
+    let run = w.started().await;
+    let workers: Vec<_> = (0..4)
+        .map(|_| {
+            let app = app.clone();
+            tokio::spawn(async move { runs::bill(&app, run, None).await })
+        })
+        .collect();
+    for worker in workers {
+        assert!(worker.await.unwrap().unwrap());
+    }
+    payments::loose_ends(&app, w.club, None).await.unwrap();
+    w.sound().await;
+    assert_eq!(corrections(&w).await.len(), 4);
+    for (account, owed) in owed.iter().enumerate() {
+        assert_eq!(paid_for(&w, account).await, *owed);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_database_refuses_the_same_correction_again(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    change(&w, 0, on(11), freeze(20, 0)).await;
+    w.billed().await;
+    let copy = "INSERT INTO billing.correction (id, billed_days_id, account_id, tax_category, ledger_code, was_net_minor, was_tax_minor, net_minor, tax_minor, how, given_id, run_id, made_of)
+      SELECT gen_random_uuid(), billed_days_id, account_id, tax_category, ledger_code, was_net_minor, was_tax_minor, net_minor, tax_minor, 'given', run_id, run_id, made_of FROM billing.correction";
+    let e = sqlx::query(copy).execute(&w.pool).await.unwrap_err();
+    assert_eq!(e.as_database_error().unwrap().constraint(), Some("corrected_once"));
+    // One that is on no bill is refused when it is saved.
+    let alone = "INSERT INTO billing.correction (id, billed_days_id, account_id, tax_category, ledger_code, was_net_minor, was_tax_minor, net_minor, tax_minor, how, run_id, made_of)
+      SELECT gen_random_uuid(), billed_days_id, account_id, tax_category, ledger_code, was_net_minor + net_minor, 0, 5, 0, 'bill', run_id, made_of FROM billing.correction";
+    assert!(sqlx::query(alone).execute(&w.pool).await.unwrap_err().to_string().contains("on no bill"));
+    assert!(sqlx::query("DELETE FROM billing.correction").execute(&w.pool).await.is_err());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn money_a_person_gave_back_already_counts(pool: PgPool) {
+    let w = world(app(pool), &["good"; 4]).await;
+    let run = w.billed().await;
+    let back = share(PRICE, 11, 20);
+    let give = |n: usize, body: Value| {
+        let path = format!("/v1/billing/accounts/{}/credit", w.accounts[n]);
+        let w = &w;
+        async move { w.done("POST", &path, body).await }
+    };
+    // For these days, for something else, and without a word. The last one gets a credit note on the bill itself.
+    give(0, json!({ "amount_minor": back, "reason": "Frozen too late", "membership_id": membership(&w, 0).await })).await;
+    give(1, json!({ "amount_minor": 1_000, "reason": "Locker broken", "something_else": true })).await;
+    give(2, json!({ "amount_minor": 1_000, "reason": "Sorry" })).await;
+    let bill: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1").bind(w.accounts[3]).fetch_one(&w.pool).await.unwrap();
+    w.done("POST", &format!("/v1/invoices/{bill}/credit"), json!({ "amount_minor": 1_500, "reason": "Frozen too late" })).await;
+    for n in 0..4 {
+        change(&w, n, on(11), freeze(20, 0)).await;
+    }
+    let c = found(&w, run).await;
+    assert_eq!(c.listed.iter().map(|l| (l.account_id, l.reason.as_str())).collect::<Vec<_>>(), [(w.accounts[2], "credit_unclear")]);
+    let credit = c.listed[0].credit_id.unwrap();
+
+    w.billed().await;
+    let credits = |n: usize| w.credit(n);
+    assert_eq!((credits(0).await, credits(1).await, credits(2).await, credits(3).await), (back, back + 1_000, 1_000, back));
+
+    // Now somebody says that it was for those days.
+    w.done("POST", &format!("/v1/billing/credits/{credit}"), json!({ "membership_id": membership(&w, 2).await })).await;
+    w.billed().await;
+    w.billed().await;
+    assert_eq!(w.credit(2).await, back);
+    assert!(found(&w, run).await.listed.is_empty());
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_another_system_billed_are_only_named(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    change(&w, 0, month().0 - Days::new(5), freeze(3, 0)).await;
+    let run = w.billed().await;
+    assert_eq!(paid_for(&w, 0).await, share(PRICE, 4, days_in_month()));
+    let c = found(&w, run).await;
+    assert_eq!(c.old_days.iter().map(|l| (l.account_id, l.days, l.amount_minor)).collect::<Vec<_>>(), [(w.accounts[0], 5, 0)]);
+    w.billed().await;
+    assert!(corrections(&w).await.is_empty());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_is_corrected_while_the_payment_for_the_days_is_open(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "silent"]).await;
+    let run = w.billed().await;
+    let back = share(PRICE, 11, 20);
+    for n in 0..3 {
+        change(&w, n, on(11), freeze(20, 0)).await;
+    }
+    let (won, lost) = (w.last(0).await.0, w.last(1).await.0);
+    assert_eq!(w.notice(dispute(won, PRICE, "open"), "a").await, StatusCode::OK);
+    assert_eq!(w.notice(dispute(lost, PRICE, "lost"), "b").await, StatusCode::OK);
+    w.billed().await;
+    assert!(corrections(&w).await.is_empty());
+    let c = found(&w, run).await;
+    let listed: Vec<(Uuid, &str, i64)> = c.listed.iter().map(|l| (l.account_id, l.reason.as_str(), l.amount_minor)).collect();
+    assert_eq!(listed, [(w.accounts[0], "payment_open", -back), (w.accounts[1], "payment_open", -back), (w.accounts[2], "unknown", PRICE)]);
+
+    // The dispute is won, so the days are paid and can be put right.
+    assert_eq!(w.notice(dispute(won, PRICE, "won"), "c").await, StatusCode::OK);
+    w.billed().await;
+    assert_eq!(corrections(&w).await, [("credit".to_string(), -back, 0)]);
+    assert_eq!(w.credit(0).await, back);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_correction_is_taxed_as_the_days_were(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let rate = |rate_ppm: i64, starts_on: chrono::NaiveDate| json!({ "tax_rate": { "category": "sales", "name": "State", "rate_ppm": rate_ppm, "starts_on": starts_on } });
+    w.set(json!({ "tax_category": { "code": "sales", "name": "Sales tax" } })).await;
+    w.set(rate(80_000, month().0 - Months::new(12))).await;
+    sqlx::query("UPDATE billing.club_settings SET default_tax = 'sales' WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+    w.billed().await;
+    assert_eq!(paid_for(&w, 0).await, PRICE + 1_032);
+    w.set(rate(100_000, month().0 + Months::new(1))).await;
+    change(&w, 0, on(11), freeze(20, 0)).await;
+    let back = share(PRICE, 11, 20);
+    // 8 percent of what is left, to the nearest cent, was owed. 10 percent is for the next month only.
+    let tax = ((PRICE - back) * 80_000 + 500_000) / 1_000_000 - 1_032;
+    next_month(&w).await;
+    assert_eq!(corrections(&w).await, [("bill".to_string(), -back, tax)]);
+    assert_eq!(paid_for(&w, 0).await, PRICE + 1_032 - back + tax + PRICE + 1_290);
+}
+
+/// Many changes, taken back and made again, with runs between them that are killed anywhere. Each day is worked out here by itself.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whatever_changes_every_day_is_paid_once(pool: PgPool) {
+    #[derive(Clone, Copy)]
+    enum Did {
+        Froze(i64),
+        Free,
+        Price(i64),
+    }
+    let app = app(pool);
+    let w = world(app.clone(), &["good"; 6]).await;
+    w.billed().await;
+    let mut seed: u64 = 20_301;
+    let mut pick = |below: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % below
+    };
+    // By account, for each stretch of four days: what was done to it, and the change that did it.
+    let mut done: Vec<Vec<Option<(Did, Uuid)>>> = vec![vec![None; 7]; w.accounts.len()];
+    for round in 0..25 {
+        for _ in 0..3 {
+            let (n, slot) = (pick(6) as usize, pick(7) as usize);
+            if let Some((_, id)) = done[n][slot].take() {
+                undo(&w, id).await;
+                continue;
+            }
+            let (from, to) = (slot as u64 * 4 + 1, slot as u64 * 4 + 4);
+            let did = match pick(4) {
+                0 => Did::Froze(0),
+                1 => Did::Froze(1_000),
+                2 => Did::Free,
+                _ => Did::Price(9_000 + pick(9_000) as i64),
+            };
+            let what = match did {
+                Did::Froze(fee) => freeze(to, fee),
+                Did::Free => What::FreeDays { until: on(to) },
+                Did::Price(minor) => price(&w, n, minor).await,
+            };
+            done[n][slot] = Some((did, change(&w, n, on(from), what).await));
+        }
+        let run = w.started().await;
+        if stops::run(1 + pick(60) as usize, runs::bill(&app, run, None)).await.is_none() {
+            assert!(runs::bill(&app, run, None).await.unwrap());
+        }
+        payments::loose_ends(&app, w.club, None).await.unwrap();
+        for (n, slots) in done.iter().enumerate() {
+            let mut at = PRICE;
+            let mut owed = 0;
+            for day in 1..=days_in_month() {
+                let did = slots.get((day as usize - 1) / 4).copied().flatten().map(|d| d.0);
+                if let Some(Did::Price(minor)) = did {
+                    at = minor;
+                }
+                owed += match did {
+                    Some(Did::Froze(fee)) => share(fee, day, day),
+                    Some(Did::Free) => 0,
+                    _ => share(at, day, day),
+                };
+            }
+            assert_eq!((paid_for(&w, n).await, w.owes(n).await), (owed, 0), "round {round}, account {n}");
+        }
+        w.sound().await;
+    }
+    assert_eq!(
+        w.provider_took().await,
+        w.number("SELECT coalesce(sum(taken_minor), 0)::bigint FROM billing.payment WHERE club_id = $1 AND state = 'paid'").await
+    );
+}
+
+/// The sum the desk is told is the sum the next run takes, to the cent, with what the freeze gives back for days that were paid.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_sum_said_at_the_desk_is_the_sum_that_is_taken(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    sqlx::query("UPDATE memberships.policy SET freeze_fee_minor = 1500").execute(&w.pool).await.unwrap();
+    w.billed().await;
+    let before = w.provider_took().await;
+    let id = membership(&w, 0).await;
+    let desk = with_key(&w.app, &["memberships.read", "memberships.write", "people.read"]).await;
+    let today = harbor::billing::settings::today("America/New_York");
+    let until = month().0 + Months::new(2);
+    let ask = json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": today, "until": until, "reason": "Asked at the desk" });
+    let seen = desk.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(ask.clone())).await;
+    assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
+    let made = send(&desk, "POST", &format!("/v1/memberships/{id}/changes"), ask, seen.body["version"].as_i64()).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+
+    // The rest of this month was paid at the price and is owed at the fee.
+    let day = (today - month().0).num_days() + 1;
+    let too_much = share(PRICE, day, days_in_month()) - share(1_500, day, days_in_month());
+    assert_eq!((&seen.body["paid_ahead_minor"], &seen.body["paid_elsewhere_minor"]), (&json!(too_much), &json!(0)));
+    let next = &seen.body["after"]["next_payment"];
+    let parts: i64 = next["parts"].as_array().unwrap().iter().map(|p| p["amount_minor"].as_i64().unwrap()).sum();
+    assert_eq!(next["amount_minor"].as_i64(), Some(parts), "the parts add up: {next}");
+    assert_eq!(next["amount_minor"].as_i64(), Some((1_500 - too_much).max(0)), "{next}");
+    next_month(&w).await;
+    assert_eq!(Some(w.provider_took().await - before), next["amount_minor"].as_i64(), "taken is what was said");
+    assert_eq!(paid_for(&w, 0).await, PRICE - too_much + 1_500, "every day is paid once");
+}
+
+/// Billed to the tenth of the month elsewhere, so this run bills the rest of it, and the desk says so.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_desk_says_the_rest_of_a_month_that_was_billed_in_part(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let id = membership(&w, 0).await;
+    sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE id = $1").bind(id).bind(on(10)).execute(&w.pool).await.unwrap();
+    let desk = with_key(&w.app, &["memberships.read"]).await;
+    let said = desk.get(&format!("/v1/memberships/{id}")).await.body["outlook"]["next_payment"]["amount_minor"].as_i64();
+    let run = w.looked(false).await;
+    let owed = w.get(&format!("/v1/billing/runs/{run}")).await["net_minor"].as_i64();
+    assert_eq!(owed, Some(share(PRICE, 11, days_in_month())));
+    assert_eq!(said, owed);
+}
+
+/// Billed to the last day of last month and frozen since, without a date. Harbor's first bill must not end the freeze.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_freeze_that_came_without_dates_stays(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    sqlx::query("UPDATE memberships.membership SET state = 'frozen' WHERE id = $1").bind(membership(&w, 0).await).execute(&w.pool).await.unwrap();
+    w.billed().await;
+    w.billed().await;
+    next_month(&w).await;
+    assert_eq!((w.provider_took().await, corrections(&w).await.len()), (0, 0));
+}

@@ -271,6 +271,29 @@ async fn a_pack_pays_and_gets_back_what_the_rules_say(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_late_fee_is_kept_once_when_the_answer_was_lost(pool: PgPool) {
+    let t = Town::new(pool).await;
+    t.sql("UPDATE bookings.booking_rule SET late_cancel = 'fee', fee_minor = 1500").await.unwrap();
+    let s = t.add(&at(3, "18:00"), json!({})).await;
+    let b = book(&t, &s, t.members(1).await[0]).await;
+    t.sql(&format!("UPDATE bookings.session SET starts_at = now() + interval '5 hours', ends_at = now() + interval '6 hours' WHERE id = '{}'", id(&s)))
+        .await
+        .unwrap();
+    let path = format!("/v1/bookings/{}/cancel", id(&b));
+    let desk = common::with_key(&t.app, &["bookings.write"]).await.with("idempotency-key", "cancel 1");
+    let (one, two) = tokio::join!(desk.send("POST", &path, Some(json!({}))), desk.send("POST", &path, Some(json!({}))));
+    let three = desk.send("POST", &path, Some(json!({}))).await;
+    assert_eq!((one.status.as_u16(), one.body["fee_minor"].clone()), (200, json!(1500)), "{}", one.body);
+    for again in [two, three] {
+        assert_eq!((again.status, &again.body), (one.status, &one.body));
+    }
+    // Asked anew, it is cancelled already and costs nothing more.
+    t.refused(&path, json!({}), 409).await;
+    assert_eq!(t.events("booking.cancelled").await.len(), 1);
+    assert_eq!(t.number("SELECT sum(fee_minor)::bigint FROM bookings.booking").await, 1500);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_last_session_in_a_pack_is_used_once(pool: PgPool) {
     let t = Town::new(pool).await;
     let p = t.people(1, "1990-01-01", false).await[0];

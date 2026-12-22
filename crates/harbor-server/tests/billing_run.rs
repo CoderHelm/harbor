@@ -5,7 +5,7 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{club, month, send, world};
+use billing_help::{club, membership, month, send, world};
 use common::{app, with_key};
 use harbor::billing::{payments, runs, stops};
 use serde_json::json;
@@ -318,10 +318,6 @@ async fn runs_are_for_people_who_may(pool: PgPool) {
     }
 }
 
-async fn membership(w: &billing_help::World, n: usize) -> uuid::Uuid {
-    sqlx::query_scalar("SELECT id FROM memberships.membership WHERE account_id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap()
-}
-
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_database_refuses_to_bill_a_day_twice(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
@@ -329,7 +325,7 @@ async fn the_database_refuses_to_bill_a_day_twice(pool: PgPool) {
     w.billed().await;
     let id = membership(&w, 0).await;
     let days = |from: chrono::NaiveDate, to: chrono::NaiveDate, by: &'static str| {
-        sqlx::query("INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by) VALUES (gen_random_uuid(), $1, $2, $3, $4)")
+        sqlx::query("INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by, club_id, amount_minor, tax_rates, prices_include_tax, made_of) SELECT gen_random_uuid(), $1, $2, $3, $4, club_id, 0, '{}', false, '[]' FROM memberships.membership WHERE id = $1")
             .bind(id)
             .bind(from)
             .bind(to)

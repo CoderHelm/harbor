@@ -251,8 +251,8 @@ async fn run(command: Command) -> anyhow::Result<()> {
             if !mistakes {
                 harbor::demo_memberships::more(&app).await?;
             }
-            harbor::schedule::demo::seed(&app).await?;
             harbor::billing::demo::fill(&app).await?;
+            harbor::schedule::demo::seed(&app).await?;
             if moving {
                 harbor::moves::demo::fill(&app).await?;
             }

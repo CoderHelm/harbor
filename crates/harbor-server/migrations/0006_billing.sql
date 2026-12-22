@@ -12,10 +12,12 @@ CREATE TABLE billing.club_settings (
   credit_prefix       text NOT NULL DEFAULT 'CR-',
   -- days an invoice may stay unpaid when it is not charged at once
   terms_days          int NOT NULL DEFAULT 0 CHECK (terms_days BETWEEN 0 AND 365),
-  -- whether a part of a month costs a part of the price
   prices_include_tax  boolean NOT NULL DEFAULT false,
   default_ledger_code text NOT NULL DEFAULT 'income' REFERENCES billing.ledger_account (code),
   default_tax         text NOT NULL DEFAULT 'none',
+  -- where fees for late cancels and no shows go, and how they are taxed. The usual tax when empty
+  fee_ledger_code     text NOT NULL DEFAULT 'other_income' REFERENCES billing.ledger_account (code),
+  fee_tax             text,
   -- the most that may be given back on one payment without the permission billing.refund
   refund_limit_minor  bigint NOT NULL DEFAULT 10000 CHECK (refund_limit_minor >= 0),
   -- whether somebody else has to approve a billing run before it starts
@@ -106,7 +108,10 @@ ALTER TABLE billing.account
 CREATE UNIQUE INDEX account_company ON billing.account (company_id, club_id, currency) WHERE company_id IS NOT NULL;
 CREATE INDEX account_club ON billing.account (club_id);
 
-ALTER TABLE billing.payment_method ADD COLUMN ended_at timestamptz;
+ALTER TABLE billing.payment_method
+  -- set when it was removed: kept for the payments made with it, and never charged again
+  ADD COLUMN ended_at timestamptz,
+  ADD CONSTRAINT removed_is_not_the_default CHECK (ended_at IS NULL OR NOT is_default);
 
 -- Part of a membership paid by another person, or a fixed amount by anybody. A company that pays a share
 -- does so by an agreement. What is left stays with the membership's own payer.
@@ -205,7 +210,8 @@ CREATE TABLE billing.invoice (
   UNIQUE (club_id, kind, number),
   CHECK (total_minor = net_minor + tax_minor),
   CHECK (due_on >= issued_on),
-  CHECK ((kind = 'credit_note') = (credits_id IS NOT NULL)),
+  -- a credit note for days that cost less now stands for itself
+  CHECK (credits_id IS NULL OR kind = 'credit_note'),
   CHECK (kind = 'invoice' OR reason IS NOT NULL)
 );
 CREATE INDEX invoice_account ON billing.invoice (account_id, issued_on DESC);
@@ -227,10 +233,53 @@ CREATE TABLE billing.billed_days (
   -- the other system's own number for the bill
   reference      text,
   amount_minor   bigint,
+  -- what it takes to work out the same days again: the club that billed them, the tax rates by category,
+  -- whether prices had tax in them, and what the days were made of
+  club_id            uuid REFERENCES platform.club (id),
+  tax_rates          jsonb,
+  prices_include_tax boolean,
+  made_of            jsonb,
   saved_in       xid8 NOT NULL DEFAULT pg_current_xact_id(),
   created_at     timestamptz NOT NULL DEFAULT now(),
   CHECK (last_day >= first_day),
+  CHECK (billed_by <> 'harbor' OR num_nulls(amount_minor, club_id, tax_rates, prices_include_tax, made_of) = 0),
   CONSTRAINT billed_once EXCLUDE USING gist (membership_id WITH =, (coalesce(addon_id, membership_id)) WITH =, daterange(first_day, last_day, '[]') WITH &&)
+);
+
+CREATE INDEX billed_days_club ON billing.billed_days (club_id, membership_id) WHERE billed_by = 'harbor';
+
+-- What a payer's bill for some days changes by, because the days cost something else than when they were
+-- billed. Each begins at everything billed for them so far, so one change can never be settled twice.
+CREATE TABLE billing.correction (
+  id              uuid PRIMARY KEY,
+  billed_days_id  uuid NOT NULL REFERENCES billing.billed_days (id),
+  account_id      uuid NOT NULL REFERENCES billing.account (id),
+  tax_category    text NOT NULL,
+  ledger_code     text NOT NULL REFERENCES billing.ledger_account (code),
+  was_net_minor   bigint NOT NULL,
+  was_tax_minor   bigint NOT NULL,
+  net_minor       bigint NOT NULL,
+  tax_minor       bigint NOT NULL,
+  -- a line on a bill, a credit note, or money a person had given for these days already
+  how             text NOT NULL CHECK (how IN ('bill', 'credit', 'given')),
+  given_id        uuid,
+  run_id          uuid NOT NULL,
+  made_of         jsonb NOT NULL,
+  saved_in        xid8 NOT NULL DEFAULT pg_current_xact_id(),
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  CHECK (net_minor <> 0 OR tax_minor <> 0),
+  CHECK ((how = 'given') = (given_id IS NOT NULL))
+);
+CREATE INDEX correction_days ON billing.correction (billed_days_id);
+CREATE INDEX correction_account ON billing.correction (account_id);
+CREATE INDEX correction_given ON billing.correction (given_id) WHERE given_id IS NOT NULL;
+
+-- What a person said a credit was for. Without a membership it was for something else than billed days.
+CREATE TABLE billing.credit_about (
+  credit_id      uuid PRIMARY KEY,
+  membership_id  uuid REFERENCES memberships.membership (id),
+  actor          jsonb NOT NULL,
+  updated_at     timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE billing.invoice_line (
@@ -253,6 +302,7 @@ CREATE TABLE billing.invoice_line (
   -- the one thing this line may ever be billed for. A second line for it is refused. What is owed once,
   -- such as the price of leaving early, is billed when a line has the key 'once:' and the id of its change
   once_key       text UNIQUE,
+  correction_id  uuid UNIQUE REFERENCES billing.correction (id),
   UNIQUE (invoice_id, position),
   CHECK (membership_id IS NULL OR period_start IS NULL OR (once_key IS NOT NULL AND period_end IS NOT NULL AND billed_days_id IS NOT NULL))
 );
@@ -384,6 +434,9 @@ CREATE TABLE billing.run_item (
   odd             text[] NOT NULL,
   first           boolean NOT NULL DEFAULT false,
   invoice_id      uuid REFERENCES billing.invoice (id),
+  -- what goes back as credit because it is more than the bill comes to
+  credit_minor    bigint NOT NULL DEFAULT 0 CHECK (credit_minor >= 0),
+  credit_note_id  uuid REFERENCES billing.invoice (id),
   note            text,
   updated_at      timestamptz NOT NULL DEFAULT now(),
   UNIQUE (run_id, account_id)
@@ -656,7 +709,7 @@ BEGIN
   RAISE EXCEPTION '% is only added to', TG_TABLE_NAME;
 END $$;
 DO $$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['invoice', 'invoice_line', 'gift_card_move'] LOOP
+  FOREACH t IN ARRAY ARRAY['invoice', 'invoice_line', 'correction', 'gift_card_move'] LOOP
     EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE OR DELETE ON billing.%I FOR EACH ROW EXECUTE FUNCTION billing.only_changes_hands()', t || '_kept', t);
     EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON billing.%I FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to()', t || '_not_emptied', t);
   END LOOP;
@@ -686,6 +739,50 @@ BEGIN
 END $$;
 CREATE TRIGGER line_has_its_days BEFORE INSERT ON billing.invoice_line FOR EACH ROW WHEN (NEW.membership_id IS NOT NULL AND NEW.period_start IS NOT NULL)
   EXECUTE FUNCTION billing.line_has_its_days();
+
+CREATE FUNCTION billing.correction_follows() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE was record;
+BEGIN
+  -- held, so that two at once take turns and the second one finds the first
+  PERFORM 1 FROM billing.billed_days WHERE id = NEW.billed_days_id AND billed_by = 'harbor' FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'only days that Harbor billed are corrected';
+  END IF;
+  SELECT coalesce(sum(net_minor), 0) AS net, coalesce(sum(tax_minor), 0) AS tax INTO was FROM (
+    SELECT l.net_minor, l.tax_minor FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
+      WHERE l.billed_days_id = NEW.billed_days_id AND i.account_id = NEW.account_id AND l.tax_category = NEW.tax_category AND l.ledger_code = NEW.ledger_code
+    UNION ALL SELECT net_minor, tax_minor FROM billing.correction
+      WHERE billed_days_id = NEW.billed_days_id AND account_id = NEW.account_id AND tax_category = NEW.tax_category AND ledger_code = NEW.ledger_code) x;
+  IF (was.net, was.tax) <> (NEW.was_net_minor, NEW.was_tax_minor) THEN
+    RAISE EXCEPTION 'billed days % are corrected already', NEW.billed_days_id USING ERRCODE = 'unique_violation', CONSTRAINT = 'corrected_once';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER correction_follows BEFORE INSERT ON billing.correction FOR EACH ROW EXECUTE FUNCTION billing.correction_follows();
+
+-- A correction and the line that says so are saved together, with the same amounts.
+CREATE FUNCTION billing.line_is_its_correction() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM billing.correction c JOIN billing.billed_days d ON d.id = c.billed_days_id JOIN billing.invoice i ON i.id = NEW.invoice_id
+      WHERE c.id = NEW.correction_id AND c.saved_in = pg_current_xact_id() AND c.account_id = i.account_id AND d.membership_id = NEW.membership_id
+        AND c.tax_category = NEW.tax_category AND c.ledger_code = NEW.ledger_code
+        AND ((i.kind = 'invoice' AND c.how = 'bill' AND c.net_minor = NEW.net_minor AND c.tax_minor = NEW.tax_minor)
+          OR (i.kind = 'credit_note' AND c.how = 'credit' AND c.net_minor = -NEW.net_minor AND c.tax_minor = -NEW.tax_minor))) THEN
+    RAISE EXCEPTION 'a line does not match correction %', NEW.correction_id;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER line_is_its_correction BEFORE INSERT ON billing.invoice_line FOR EACH ROW WHEN (NEW.correction_id IS NOT NULL) EXECUTE FUNCTION billing.line_is_its_correction();
+
+CREATE FUNCTION billing.correction_is_billed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE correction_id = NEW.id) THEN
+    RAISE EXCEPTION 'correction % is on no bill', NEW.id;
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER correction_is_billed AFTER INSERT ON billing.correction DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.how <> 'given')
+  EXECUTE FUNCTION billing.correction_is_billed();
 
 -- A transaction balances within each club too, not only in total.
 CREATE OR REPLACE FUNCTION billing.transaction_balances() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -735,7 +832,7 @@ BEGIN
   RETURN NULL;
 END $$;
 CREATE CONSTRAINT TRIGGER settlement_not_overpaid AFTER INSERT ON billing.settlement DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION billing.invoice_not_overpaid();
-CREATE CONSTRAINT TRIGGER credit_not_overpaid AFTER INSERT ON billing.invoice DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = 'credit_note') EXECUTE FUNCTION billing.invoice_not_overpaid();
+CREATE CONSTRAINT TRIGGER credit_not_overpaid AFTER INSERT ON billing.invoice DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.credits_id IS NOT NULL) EXECUTE FUNCTION billing.invoice_not_overpaid();
 
 CREATE FUNCTION billing.refund_within_payment() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE taken bigint; back bigint;
@@ -797,3 +894,11 @@ $$;
 
 -- Whether Harbor may take money from a payer at a club. Asked again before every charge is sent.
 CREATE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$;
+
+-- Whether it may take money for something that happened at a moment. Nothing from before it took over is ever billed.
+CREATE FUNCTION platform.may_charge_for(club uuid, person uuid, happened_at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT platform.may_charge(club, person)
+$$;
+
+-- Why it may not, for the person who decides what becomes of it: 'before_harbor', 'went_back' or 'theirs'. Empty when it may.
+CREATE FUNCTION platform.why_not_charged(club uuid, person uuid, happened_at timestamptz) RETURNS text LANGUAGE sql STABLE AS $$ SELECT NULL::text $$;

@@ -39,8 +39,9 @@ export function WhatChanges({ effect: e }: { effect: Schemas["Effect"] }) {
   if (before && after.ends_on !== before.ends_on && !moments.some((m) => m.state === "ended")) rows.push(["Last day", after.ends_on ? date(after.ends_on) : "None. It goes on."]);
   if (before && after.commitment_ends_on !== before.commitment_ends_on && after.commitment_ends_on) rows.push(["Commitment", `Until ${date(after.commitment_ends_on)}`]);
   if (e.fee_minor !== 0) rows.push(["Fee", `${money(e.fee_minor, currency)}, once`]);
-  if (e.paid_ahead_minor > 0) rows.push(["To give back", `${money(e.paid_ahead_minor, currency)}, for days paid already`]);
-  if (e.paid_ahead_minor < 0) rows.push(["Still to pay", `${money(-e.paid_ahead_minor, currency)}, for days billed already`]);
+  if (e.paid_ahead_minor > 0) rows.push([next ? "Less on the next bill" : "Given back as credit", `${money(e.paid_ahead_minor, currency)}, for days billed already`]);
+  if (e.paid_ahead_minor < 0) rows.push(["More on the next bill", `${money(-e.paid_ahead_minor, currency)}, for days billed already`]);
+  if (e.paid_elsewhere_minor) rows.push([e.paid_elsewhere_minor > 0 ? "To give back by hand" : "To take by hand", `${money(Math.abs(e.paid_elsewhere_minor), currency)}, for days that another system billed`]);
   rows.push(["Next payment", next ? <><NextPayment of={next} currency={currency} />{moved && <small>It was {money(was.amount_minor, currency)} on {date(was.on)}.</small>}</> : "None"]);
   if (e.lost.length) rows.push(["Lost", <Lines key="lost">{e.lost.map(local)}</Lines>]);
   if (e.set_aside.length) rows.push(["Will not happen", <Lines key="aside">{e.set_aside.map((s) => `${s.title} on ${date(s.on)}. ${local(s.why)}`)}</Lines>]);

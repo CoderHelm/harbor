@@ -1,0 +1,38 @@
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useSearchParams } from "react-router";
+import api, { ask } from "../../api";
+import { useClub } from "../../club";
+import { date, dayOf, money } from "../../format";
+import { Failed, List, Loading, Page, Problem, Views } from "../../ui";
+import { PaymentPanel } from "./payment";
+import { how, NothingHere, paymentWord } from "./shared";
+
+const views: [string, string][] = [["", "All"], ["paid", "Paid"], ["declined", "Refused"], ["open", "Without an answer"], ["look", "To look at"]];
+
+export function Payments() {
+  const { id: club } = useClub();
+  const [params, setParams] = useSearchParams();
+  const [search, setSearch] = useState("");
+  const state = params.get("state") ?? "", open = params.get("open") ?? undefined;
+  const show = (id?: string) => setParams((p) => { if (id) p.set("open", id); else p.delete("open"); p.delete("refund"); return p; }, { replace: true, preventScrollReset: true });
+  const q = useInfiniteQuery({
+    queryKey: ["billing", "payments", club, state, search.trim()], initialPageParam: undefined as string | undefined, getNextPageParam: (p) => p.next ?? undefined,
+    queryFn: ({ pageParam }) => ask(api.GET("/v1/payments", { params: { query: { club_id: club || undefined, state: state || undefined, search: search.trim() || undefined, after: pageParam, limit: 50 } } })),
+  });
+  const rows = q.data?.pages.flatMap((p) => p.payments) ?? [];
+  return (
+    <Page title="Payments">
+      <Views label="Payments" items={views.map(([key, name]) => ({ to: key ? `?state=${key}` : ".", name, on: state === key }))} />
+      <div className="search"><input type="search" aria-label="Find a payment" placeholder="Name, reference or check number" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? (state || search ? <NothingHere /> : <p className="quiet">None yet.</p>) : (
+        <List label="Payments" first="Payer" rows={rows} id={(p) => p.id} name={(p) => p.payer ?? "Unknown"} sub={(p) => date(dayOf(p.created_at))} open={(p) => show(p.id)} current={open} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => q.fetchNextPage() } : undefined} columns={[
+          { name: "Paid with", cell: (p) => <>{p.label ?? how[p.how]}{p.reference && <small>{p.reference}</small>}</> },
+          { name: "Status", cell: (p) => <>{["declined", "unknown"].includes(p.state) ? <Problem>{paymentWord[p.state]}</Problem> : paymentWord[p.state]}{(p.look ?? p.decline_text) && <small>{p.look ?? p.decline_text}</small>}</> },
+          { name: "Amount", right: true, phone: true, cell: (p) => <>{money(p.taken_minor ?? p.amount_minor, p.currency)}{p.refunded_minor > 0 && <small>{money(p.refunded_minor, p.currency)} given back</small>}</> },
+        ]} />
+      )}
+      {open && <PaymentPanel key={open} id={open} refund={Number(params.get("refund")) || undefined} onClose={() => show()} />}
+    </Page>
+  );
+}

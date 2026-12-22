@@ -14,9 +14,10 @@ use uuid::Uuid;
 
 use super::changes::{SetPrice, account, agreement, by_hand, person_name, reason};
 use super::effect::{Outlook, outlook};
-use super::{store, terms};
+use super::{Known, store, terms};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::ahead;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
 
@@ -132,8 +133,10 @@ async fn prepare(db: &mut PgConnection, ask: &NewMembership) -> Result<Ready> {
     }
     person_name(db, ask.payer_id, "payer_id").await?;
     let account_id = account(db, ask.payer_id, ask.club_id, &terms.currency).await?;
-    let (pays,): (bool,) =
-        sqlx::query_as("SELECT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = $1)").bind(account_id).fetch_one(&mut *db).await?;
+    let (pays,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = $1 AND is_default)")
+        .bind(account_id)
+        .fetch_one(&mut *db)
+        .await?;
     let (amount_minor, why, note, approved_by) = match &ask.price {
         Some(p) if Some(p.price_minor) != terms.price_minor || p.price_reason != "list_price" => {
             by_hand(db, p).await?;
@@ -145,7 +148,7 @@ async fn prepare(db: &mut PgConnection, ask: &NewMembership) -> Result<Ready> {
         }
     };
     if amount_minor > 0 && !pays {
-        warnings.push("The payer has no way to pay stored at this club.".into());
+        warnings.push("No way to pay is chosen for the payer at this club.".into());
     }
     let shares = match ask.agreement_id {
         None => vec![],
@@ -186,6 +189,7 @@ async fn prepare(db: &mut PgConnection, ask: &NewMembership) -> Result<Ready> {
         free: vec![],
     };
     let first = harbor_core::membership::owed(&life, starts_on, starts_on, 1).into_iter().next();
+    let next = ahead::of(db, &Known { membership_id: Uuid::nil(), version: 1, billed_through: None, life: life.clone() }).await?.next;
     let quote = Quote {
         plan: terms.plan.clone(),
         cadence: terms.cadence.text().into(),
@@ -197,7 +201,7 @@ async fn prepare(db: &mut PgConnection, ask: &NewMembership) -> Result<Ready> {
         first_until: first.as_ref().map(|f| f.to).filter(|t| *t < NaiveDate::MAX),
         company_minor: first.as_ref().map_or(0, |f| f.lines.iter().map(|l| l.company_minor).sum()),
         company: life.shares.first().map(|s| s.company.clone()),
-        outlook: outlook(&life, starts_on, None),
+        outlook: outlook(&life, starts_on, next),
         commitment_ends_on: commitment,
         notice_days: terms.notice_days,
         cool_off_until: today + chrono::Duration::days(terms.cool_off_days),
