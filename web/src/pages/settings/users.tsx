@@ -109,7 +109,8 @@ const states: Record<string, string> = { active: "Active", invited: "Invited, an
 function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: string[]; clubs: Club[] }) {
   const client = useQueryClient();
   const [session, options] = [useSession(), useOptions()];
-  const [grants, setGrants] = useState<Grant[]>(who.roles);
+  const had: Grant[] = who.roles.map(({ role_id, clubs }) => ({ role_id, clubs }));
+  const [grants, setGrants] = useState(had);
   const [checked, setChecked] = useState(false);
   const [asking, setAsking] = useState<"off" | "step">();
   const settle = () => { for (const key of ["staff", "roles", "audit"]) client.invalidateQueries({ queryKey: [key] }); };
@@ -121,7 +122,7 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
   const out = useMutation({ mutationFn: () => { const key = once(); return sure(() => api.DELETE("/v1/staff/{id}/sessions", { params: path, headers: key })); }, onSuccess: () => { settle(); toast(`${who.name} is signed out everywhere.`); } });
   const step = useMutation({ mutationFn: () => { const key = once(); return sure(() => api.POST("/v1/staff/{id}/second-step", { params: path, headers: key })); }, onSuccess: () => { setAsking(undefined); settle(); toast("Two step is reset."); } });
   const me = session.data?.id === who.id, reads = may(session.data, ["audit.read"]);
-  const changed = JSON.stringify(grants) !== JSON.stringify(who.roles);
+  const changed = JSON.stringify(grants) !== JSON.stringify(had);
   const off = who.state === "off";
   const password = who.ways.some((w) => !w.provider_id);
   const administrator = roles.find((r) => r.everything);
@@ -138,7 +139,7 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
               <GrantEditor grants={grants} onChange={(g) => { setGrants(g); change.reset(); }} roles={roles} clubs={clubs} session={session.data} every={every} checked={checked} />
               {changed && <Changes name={who.name} {...changes(who, { ...who, roles: grants }, roles, every, clubs)} clubs={clubs} />}
               {change.error && !asking && <Failed error={change.error} />}
-              {changed && <div className="actions end"><Button onClick={() => { setGrants(who.roles); setChecked(false); }}>Undo changes</Button><Button kind="main" busy={change.isPending} onClick={save}>Save role</Button></div>}
+              {changed && <div className="actions end"><Button onClick={() => { setGrants(had); setChecked(false); }}>Undo changes</Button><Button kind="main" busy={change.isPending} onClick={save}>Save role</Button></div>}
             </div>
           )}
           {who.roles.some((g) => g.given_by) && <p className="quiet">{who.roles.filter((g) => g.given_by).map((g) => <span key={g.role_id} className="own-line">{roles.find((r) => r.id === g.role_id)?.name} at {shortClubs(g.clubs, clubs)}, given by {g.given_by}{g.given_at && `, ${moment(g.given_at)}`}</span>)}</p>}

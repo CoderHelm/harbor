@@ -157,6 +157,9 @@ async fn sight(db: &mut PgConnection, caller: &Caller, q: &mut AuditFind) -> Res
     Ok(Sight(parts))
 }
 
+/// Up to this many actions are looked up one by one. More of them are found soon enough among the newest lines.
+const FEW: usize = 40;
+
 /// One way into the log, along an index.
 enum Way {
     All,
@@ -256,7 +259,7 @@ impl Search<'_> {
             },
         };
         let each: Vec<Option<&'static str>> = match &self.actions {
-            Some(actions) if matches!(ways[..], [Way::All]) => actions.iter().map(|a| Some(*a)).collect(),
+            Some(actions) if matches!(ways[..], [Way::All]) && actions.len() <= FEW => actions.iter().map(|a| Some(*a)).collect(),
             _ => vec![None],
         };
         if ways.is_empty() || each.is_empty() {

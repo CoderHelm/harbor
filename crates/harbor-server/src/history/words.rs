@@ -42,9 +42,15 @@ pub fn row(action: &str, state: Option<&str>) -> Option<&'static Row> {
     own.or_else(|| all().find(|r| r.0 == action))
 }
 
-/// The actions that have all of these tags.
+/// Something is different after it. Reading leaves things as they are, and so does signing in or out.
+fn changes(row: &Row) -> bool {
+    !row.1.split(' ').any(|t| t == "look") && !["session.started", "session.ended", "session.proved_again"].contains(&row.0)
+}
+
+/// The actions that have all of these tags. `change` is every action that changed something or was refused.
 pub fn tagged(tags: &[&str]) -> Vec<&'static str> {
-    let mut found: Vec<&str> = all().filter(|r| tags.iter().all(|t| r.1.split(' ').any(|o| o == *t))).map(named).collect();
+    let mut found: Vec<&str> =
+        all().filter(|r| tags.iter().all(|t| if *t == "change" { changes(r) } else { r.1.split(' ').any(|o| o == *t) })).map(named).collect();
     found.sort_unstable();
     found.dedup();
     found
@@ -52,6 +58,7 @@ pub fn tagged(tags: &[&str]) -> Vec<&'static str> {
 
 /// What can be asked for, and what it is called on a list of choices.
 pub const TOPICS: &[(&str, &str)] = &[
+    ("change", "Changes only"),
     ("membership", "Memberships"),
     ("membership sell", "Memberships sold"),
     ("membership cancel", "Memberships cancelled"),
@@ -308,6 +315,17 @@ mod tests {
         }
         for (tags, _) in TOPICS {
             assert!(!tagged(&tags.split(' ').collect::<Vec<_>>()).is_empty(), "nothing has the tags {tags}");
+        }
+    }
+
+    #[test]
+    fn signing_in_and_looking_change_nothing() {
+        let found = tagged(&["change"]);
+        for one in ["session.started", "session.ended", "people.listed", "history.downloaded"] {
+            assert!(!found.contains(&one), "{one}");
+        }
+        for one in ["membership.cancelled", "sign_in.refused", "session.cancelled", "access.refused"] {
+            assert!(found.contains(&one), "{one}");
         }
     }
 

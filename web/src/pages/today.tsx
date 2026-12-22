@@ -68,4 +68,4 @@ function Months({ months }: { months: Schemas["Month"][] }) {
   );
 }
 
-const Latest = () => <Section title="Latest changes" aside={<Link to="/activity">All activity</Link>}><History find={{ limit: 5 }} most empty="None yet." /></Section>;
+const Latest = () => <Section title="Latest changes" aside={<Link to="/activity">All activity</Link>}><History find={{ limit: 5, what: "change" }} most empty="None yet." /></Section>;
