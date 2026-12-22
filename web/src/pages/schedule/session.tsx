@@ -2,11 +2,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { Failure, once, type Schemas } from "../../api";
+import { useClub } from "../../club";
 import { count, many } from "../../format";
 import { useMay } from "../../session";
 import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, SidePanel, type Someone, TextButton, toast } from "../../ui";
 import { ChangeForm } from "./class-form";
-import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, useOneClub, wrong } from "./data";
+import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, wrong } from "./data";
 import { dayOf, span } from "./plan";
 
 type Detail = Schemas["SessionDetail"];
@@ -17,7 +18,7 @@ const said: Record<string, string> = { attended: "Here", no_show: "Did not come"
 export function SessionPanel({ id, own, onClose }: { id: string; /** It is taught by whoever looks at it. */ own?: boolean; onClose: () => void }) {
   const q = useQuery({ queryKey: ["schedule", "session", id], queryFn: () => ask(api.GET("/v1/schedule/sessions/{id}", { params: { path: { id } } })) });
   const [doing, setDoing] = useState<"change" | "cancel" | "cover">();
-  const { clubs } = useOneClub();
+  const { clubs } = useClub();
   const writes = useMay("schedule.write"), looks = useMay("schedule.read");
   const s = q.data;
   if (!s) return <SidePanel title="Class" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={5} />}</SidePanel>;
@@ -29,7 +30,7 @@ export function SessionPanel({ id, own, onClose }: { id: string; /** It is taugh
       foot={writes && live && !over && <><Button onClick={() => setDoing("cancel")}>Cancel class</Button><Button onClick={() => setDoing("change")}>Change</Button>{s.state === "planned" && <PublishOne s={s} />}</>}
     >
       <Facts rows={[
-        ["Coach", s.staff.length ? <>{s.staff.map((x) => <span className="line" key={x.instructor_id}>{looks ? <Link className="link" to={`/coaches/${x.instructor_id}`}>{x.name}</Link> : x.name}{roles[x.role] && ` ${roles[x.role]}`}{x.cover_id && <small><Problem>Needs cover</Problem></small>}{x.reason && <small>No current qualification. {x.reason}</small>}</span>)}{writes && live && !over && s.staff.some((x) => !x.cover_id) && <TextButton onClick={() => setDoing("cover")}>Ask for cover</TextButton>}</> : live ? <><Problem>No coach</Problem>{writes && !over && <small><TextButton onClick={() => setDoing("change")}>Choose a coach</TextButton></small>}</> : null],
+        ["Coach", s.staff.length ? <>{s.staff.map((x) => <span className="line" key={x.instructor_id}>{looks ? <Link className="link" to={`/coaches/${x.instructor_id}`}>{x.name}</Link> : x.name}{roles[x.role] && ` ${roles[x.role]}`}{x.cover_id && <small><Problem>Needs cover</Problem></small>}{x.reason && <small>No current qualification. {x.reason}</small>}</span>)}{writes && live && !over && s.staff.some((x) => !x.cover_id) && <TextButton onClick={() => setDoing("cover")}>Ask for cover</TextButton>}</> : live && s.needs_coach ? <><Problem>No coach</Problem>{writes && !over && <small><TextButton onClick={() => setDoing("change")}>Choose a coach</TextButton></small>}</> : null],
         ["Room", s.space ?? "No room"],
         ["Status", s.state === "cancelled" ? <>Cancelled<small>{s.cancel_reason}</small></> : s.state === "planned" ? <>Planned<small>Only staff can see it.</small></> : "Published"],
         ["Free to cancel", live && s.state === "published" && !over && `Until ${clubMoment(s.free_until, zone)}`],

@@ -242,6 +242,25 @@ async fn publishing_shows_first_and_then_does_exactly_that(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn open_time_needs_no_coach_unless_it_asks_for_one(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let kind = t.made("/v1/qualifications", json!({ "name": "Lifeguard" })).await["id"].clone();
+    let court = t.activity(json!({ "kind": "open_time", "name": "Open Court" })).await;
+    let swim = t.activity(json!({ "kind": "open_time", "name": "Open Swim", "qualification_id": kind })).await;
+    let alone = |activity: &str| json!({ "activity_id": activity, "publish": false });
+    t.add(&at(3, "08:00"), alone(&court)).await;
+    t.add(&at(3, "10:00"), alone(&swim)).await;
+    t.add(&at(3, "12:00"), alone(&t.class)).await;
+    let look = t.made("/v1/schedule/publish", json!({ "club_id": t.club, "from": today(), "to": today() + chrono::Duration::days(7), "dry_run": true })).await;
+    let said: Vec<&Value> = look["items"].as_array().unwrap().iter().map(|i| &i["concerns"]).collect();
+    assert_eq!(said, [&json!(["It has no room"]), &json!(["Nobody teaches it yet", "It has no room"]), &json!(["Nobody teaches it yet", "It has no room"])]);
+
+    let every_week = json!({ "activity_id": court, "club_id": t.club, "weekdays": [weekday(2)], "at_time": "15:00", "starts_on": today() });
+    t.made("/v1/schedule/patterns", every_week).await;
+    assert_eq!(t.get(&format!("/v1/schedule/patterns?club_id={}", t.club)).await[0]["needs_coach"], false);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn everyone_booked_is_told_of_a_change_and_of_a_cancellation(pool: PgPool) {
     let t = Town::new(pool).await;
     let s = t.add(&at(5, "18:00"), json!({ "space_id": t.room, "staff": [{ "instructor_id": t.coaches[0] }] })).await;
@@ -433,6 +452,21 @@ async fn the_demo_schedule_is_whole_and_made_once(pool: PgPool) {
     assert!(count("SELECT count(*) FROM bookings.session WHERE waiting > 0").await > 5);
     let missing = count("SELECT count(*) FROM bookings.pattern p WHERE NOT EXISTS (SELECT 1 FROM bookings.session WHERE pattern_id = p.id)").await;
     assert!(missing <= 5, "only the next term's lessons are too far off to be made yet: {missing}");
+    let empty: Vec<(String, chrono::NaiveDate)> = sqlx::query_as(
+        "SELECT c.name, d.day FROM platform.club c CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date + n AS day FROM generate_series(0, 6) n) d
+         WHERE (SELECT count(*) FROM bookings.session s WHERE s.club_id = c.id AND s.on_date = d.day AND s.state = 'published') < 4",
+    )
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(empty, [], "every club has classes on every day");
+    // Each club has a class that needs a coach and one that people wait for.
+    for wanted in ["NOT EXISTS (SELECT 1 FROM bookings.session_staff WHERE session_id = s.id AND removed_at IS NULL)", "s.waiting > 0"] {
+        let sql = format!(
+            "SELECT count(DISTINCT s.club_id) FROM bookings.session s WHERE s.starts_at > now() AND s.offering_id IS NULL AND s.state = 'published' AND {wanted}"
+        );
+        assert_eq!(sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).fetch_one(&app.pool).await.unwrap(), 4, "{wanted}");
+    }
     let ny = time::zone("America/New_York").unwrap();
     assert_eq!(time::today(ny), today());
 }
