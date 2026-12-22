@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
-use crate::{blocks, companies, events, export, family, imports, mapping, memberships, merge, overview, people, plans, updates, web};
+use crate::{blocks, companies, events, export, family, imports, mapping, memberships, merge, overview, people, plans, schedule, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -51,6 +51,7 @@ pub enum Job {
     Memberships,
     PriceIncrease(Uuid),
     Tidy,
+    Schedule,
 }
 
 impl App {
@@ -106,12 +107,21 @@ impl App {
             }
             Job::Tidy => {
                 tidy(self).await?;
+                self.keep_schedule(deadline).await?;
                 if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
                     self.queue(Job::Memberships).await?;
                 }
             }
+            Job::Schedule => self.keep_schedule(deadline).await?,
         }
         self.publish().await;
+        Ok(())
+    }
+
+    async fn keep_schedule(&self, deadline: Option<Instant>) -> Result<()> {
+        if !schedule::upkeep(self, deadline).await? {
+            self.queue(Job::Schedule).await?;
+        }
         Ok(())
     }
 }
@@ -220,6 +230,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .merge(schedule::routes())
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {

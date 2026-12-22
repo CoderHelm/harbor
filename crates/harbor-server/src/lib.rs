@@ -27,5 +27,6 @@ pub mod merge;
 pub mod overview;
 pub mod people;
 pub mod plans;
+pub mod schedule;
 pub mod updates;
 pub mod web;

@@ -9,6 +9,7 @@ import { History } from "./memberships/history";
 import { Household } from "./memberships/household";
 import { Memberships } from "./memberships/membership";
 import { Merge } from "./memberships/merge";
+import { MemberBookings } from "./schedule/member";
 
 type Person = Schemas["Person"];
 const rights: Record<string, string> = { book_for: "book", pay_for: "pay", sign_for: "sign", pick_up: "pick up" };
@@ -29,8 +30,8 @@ export function Member() {
   if (view === "merge") return <Merge person={p.id} name={name} />;
   return (
     <Page title={name} initials={name} about={about} actions={<><Menu words="More" items={[{ name: "Sell a membership", to: `/members/join?person=${id}` }, { name: "Make two records one", line: true, to: `/members/${id}/merge` }, { name: "Block", do: () => setDoing("block") }]} /><Button kind="main" onClick={() => setDoing("edit")}>Edit details</Button></>}>
-      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, { to: `/members/${id}/history`, name: "History" }]} />
-      {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view ? <Empty title="There is nothing at this address" /> : (
+      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, { to: `/members/${id}/bookings`, name: "Bookings" }, { to: `/members/${id}/history`, name: "History" }]} />
+      {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view ? <Empty title="There is nothing at this address" /> : (
         <Columns aside={<Beside person={p} />}>
           <Blocked person={p.id} />
           <Attention person={p} />
