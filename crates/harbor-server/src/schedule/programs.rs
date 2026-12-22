@@ -170,7 +170,7 @@ pub struct SeasonForm {
     pub returning_opens_at: Option<DateTime<Utc>>,
     pub members_open_at: Option<DateTime<Utc>>,
     pub everyone_opens_at: Option<DateTime<Utc>>,
-    /// `planned`, `published` or `closed`. Publishing a season publishes its planned programs too.
+    /// `planned`, `published` or `closed`. Kept as it is when left out. Publishing a season publishes its planned programs too.
     pub state: Option<String>,
 }
 
@@ -204,10 +204,6 @@ async fn save_season(app: App, caller: Caller, id: Option<Uuid>, headers: Header
         return Err(Error::invalid("ends_on", "This is before the first day."));
     }
     openings(body.returning_opens_at, body.members_open_at, body.everyone_opens_at)?;
-    let state = body.state.clone().unwrap_or_else(|| "planned".into());
-    if !["planned", "published", "closed"].contains(&state.as_str()) {
-        return Err(Error::invalid("state", "A season is planned, published or closed."));
-    }
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("seasons {id:?} {expected:?}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
@@ -220,6 +216,10 @@ async fn save_season(app: App, caller: Caller, id: Option<Uuid>, headers: Header
     };
     if before.as_ref().map(|b| b.version) != expected {
         return Err(Error::stale());
+    }
+    let state = body.state.clone().or(before.as_ref().map(|b| b.state.clone())).unwrap_or_else(|| "planned".into());
+    if !["planned", "published", "closed"].contains(&state.as_str()) {
+        return Err(Error::invalid("state", "A season is planned, published or closed."));
     }
     if before.as_ref().is_some_and(|b| b.club_id != body.club_id) {
         return Err(Error::invalid("club_id", "A season stays with its club."));
@@ -281,8 +281,6 @@ async fn save_season(app: App, caller: Caller, id: Option<Uuid>, headers: Header
     let answer = Answer::new(status, after.version, &after)?;
     change.finish(&app, answer).await
 }
-
-// ------------------------------------------------------------------- offerings
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct OfferingForm {
@@ -548,8 +546,6 @@ pub async fn places(tx: &mut PgConnection, id: Uuid, part: Option<Uuid>, activit
     }
 }
 
-// ------------------------------------------------------------- places in sessions
-
 const SEAT: &str = "INSERT INTO bookings.booking (id, session_id, person_id, booked_by_id, enrolment_id, state, covered_by)";
 /// Who takes part in a session: those with its part, or in a game the two teams.
 const TAKES_PART: &str = "e.offering_id = s.offering_id AND e.state = 'enrolled' AND s.state <> 'cancelled' AND s.starts_at > now() AND (e.starts_on IS NULL OR s.on_date >= e.starts_on)
@@ -599,8 +595,6 @@ pub async fn unseat(tx: &mut PgConnection, enrolment: Uuid, team: Option<Uuid>) 
     .await?;
     Ok(())
 }
-
-// ------------------------------------------------------------------- enrolling
 
 #[derive(Serialize, FromRow, ToSchema, Clone, Debug)]
 pub struct Enrolment {
@@ -1037,8 +1031,6 @@ pub async fn read_offering(State(app): State<App>, caller: Caller, Path(id): Pat
     Ok(([(header::ETAG, change::etag(version)?)], Json(OfferingDetail { offering: o, season, enrolments, waitlist, next_sessions, teams, games }))
         .into_response())
 }
-
-// ------------------------------------------------------------ the season after
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct RollSeason {

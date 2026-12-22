@@ -6,6 +6,7 @@ import { age, date, every, local, money, month, phone, today } from "../format";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Page, Problem, Section, stateWord, TextButton, toast, Views } from "../ui";
 import { Log } from "./activity";
 import { RunBy } from "./moving/run-by";
+import { MemberBookings } from "./schedule/member";
 
 type Person = Schemas["Person"];
 type Membership = Person["memberships"][number];
@@ -26,9 +27,9 @@ export function Member() {
   const about = p.status === "closed" ? "This record is closed." : [live ? `${live.plan} member` : "No membership", since && (live ? since : `known ${since}`)].filter(Boolean).join(live ? " " : ", ");
   return (
     <Page title={name} initials={name} about={about} actions={<Button kind="main" onClick={() => setEditing(true)}>Edit details</Button>}>
-      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/history`, name: "History" }]} />
+      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/bookings`, name: "Bookings" }, { to: `/members/${id}/history`, name: "History" }]} />
       {!view && <RunBy person={id} club={p.home_club_id} />}
-      {view === "history" ? <Log person={id} /> : view ? <Empty title="There is nothing at this address" /> : (
+      {view === "history" ? <Log person={id} /> : view === "bookings" ? <MemberBookings person={p} /> : view ? <Empty title="There is nothing at this address" /> : (
         <Columns aside={<Beside person={p} />}>
           <Attention person={p} />
           <Memberships person={p} />

@@ -110,8 +110,6 @@ pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     change.finish(&app, answer).await
 }
 
-// --------------------------------------------------------------------- rentals
-
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Rental {
     pub id: Uuid,

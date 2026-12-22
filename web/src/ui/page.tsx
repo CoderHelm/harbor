@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, NavLink } from "react-router";
 import { Failure } from "../api";
 import { clock } from "../format";
@@ -46,10 +46,7 @@ export function Views({ label, items }: { label: string; items: { to: string; na
 }
 
 /** A heading with a black line under it, and what belongs to it. `aside` is its links, at the right. */
-export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
-  const id = useId();
-  return <section className="section" aria-labelledby={id}><header><h2 id={id}>{title}</h2>{aside && <div className="links">{aside}</div>}</header>{children}</section>;
-}
+export const Section = ({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) => <section className="section"><header><h2>{title}</h2>{aside && <div className="links">{aside}</div>}</header>{children}</section>;
 
 /** The page of one thing: its sections, and a narrow column of short facts beside them, each an Aside. */
 export const Columns = ({ aside, children }: { aside: ReactNode; children: ReactNode }) => <div className="columns"><div>{children}</div><aside aria-label="Details">{aside}</aside></div>;

@@ -70,7 +70,7 @@ export function SignIn() {
   const directory = options.data?.authorize_url && options.data.client_id;
   return (
     <div className="sign-in">
-      <div className="bar"><div className="wide"><Logo /></div></div>
+      <header className="bar"><div className="wide"><Logo /></div></header>
       <main>
         <h1>{working ? "Signing you in" : "Sign in"}</h1>
         {error !== undefined && <Failed error={error} />}

@@ -36,6 +36,7 @@ pub struct Teaching {
 }
 
 #[derive(Serialize, FromRow, ToSchema, Clone, Debug)]
+#[schema(as = ClassSession)]
 pub struct Session {
     pub id: Uuid,
     pub activity_id: Uuid,
@@ -114,11 +115,10 @@ pub async fn may_write(tx: &mut PgConnection, by: &By, club: Uuid, activity: Uui
     }
 }
 
-// ------------------------------------------------------------- what is in the way
-
 /// What already fills a space then, in words.
 pub async fn space_taken(db: &mut PgConnection, site: &Site, space: Uuid, from: DateTime<Utc>, to: DateTime<Utc>, except: Uuid) -> Result<Option<String>> {
-    let row: Option<(String, String, DateTime<Utc>, DateTime<Utc>, i32)> = sqlx::query_as(
+    type Taken = (String, String, DateTime<Utc>, DateTime<Utc>, i32);
+    let row: Option<Taken> = sqlx::query_as(
         "SELECT sp.name, coalesce(s.title, o.name, a.name, h.title), lower(u.during), coalesce(s.ends_at, upper(u.during)), coalesce(s.turnover_minutes, 0)
          FROM bookings.space_use u JOIN bookings.space sp ON sp.id = u.space_id
          LEFT JOIN bookings.session s ON s.id = u.source_id LEFT JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
@@ -139,7 +139,8 @@ pub async fn space_taken(db: &mut PgConnection, site: &Site, space: Uuid, from: 
 
 /// Where an instructor already is then, in words.
 pub async fn instructor_busy(db: &mut PgConnection, site: &Site, who: Uuid, from: DateTime<Utc>, to: DateTime<Utc>, except: Uuid) -> Result<Option<String>> {
-    let row: Option<(String, Option<String>, Option<String>, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+    type Busy = (String, Option<String>, Option<String>, DateTime<Utc>, DateTime<Utc>);
+    let row: Option<Busy> = sqlx::query_as(
         "SELECT i.name, coalesce(s.title, o.name, a.name), c.name, lower(u.during), upper(u.during)
          FROM bookings.instructor_use u JOIN bookings.instructor i ON i.id = u.instructor_id
          LEFT JOIN bookings.session_staff st ON st.id = u.source_id LEFT JOIN bookings.session s ON s.id = st.session_id
@@ -161,8 +162,6 @@ pub async fn instructor_busy(db: &mut PgConnection, site: &Site, who: Uuid, from
         }
     }))
 }
-
-// ------------------------------------------------------------------ making one
 
 #[derive(Serialize, Deserialize, ToSchema, Clone, Debug, PartialEq)]
 pub struct Assign {
@@ -238,8 +237,7 @@ async fn may_teach(
     site: &Site,
     a: &Assign,
     activity: Uuid,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
+    (from, to): (DateTime<Utc>, DateTime<Utc>),
     except: Uuid,
 ) -> Result<()> {
     if !["lead", "assistant", "cover"].contains(&a.role()) {
@@ -319,7 +317,7 @@ pub async fn make(tx: &mut PgConnection, actor: &By, site: &Site, m: &Make) -> R
         }
     }
     for a in &m.staff {
-        may_teach(tx, actor, site, a, m.activity_id, m.starts_at, ends, id).await?;
+        may_teach(tx, actor, site, a, m.activity_id, (m.starts_at, ends), id).await?;
     }
     sqlx::query(
         "INSERT INTO bookings.session (id, activity_id, club_id, space_id, pattern_id, pattern_date, offering_id, part_id, title, starts_at, ends_at, on_date,
@@ -421,8 +419,6 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     change.finish(&app, answer).await
 }
 
-// ----------------------------------------------------------------- changing one
-
 /// Only the fields you send are changed. Send an empty text to clear one.
 #[derive(Serialize, Deserialize, ToSchema, Default, Clone)]
 pub struct SessionChange {
@@ -506,7 +502,7 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
     }
     for a in &staff {
         if moved || !kept.contains(a) {
-            may_teach(tx, actor, site, a, before.activity_id, starts, ends, id).await?;
+            may_teach(tx, actor, site, a, before.activity_id, (starts, ends), id).await?;
         }
     }
     // People taken off go first, so that swapping two of them never meets itself.
@@ -643,8 +639,6 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
 }
-
-// --------------------------------------------------------------------- reading
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]

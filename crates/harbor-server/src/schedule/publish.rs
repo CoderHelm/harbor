@@ -42,6 +42,7 @@ pub struct Item {
 }
 
 #[derive(Serialize, ToSchema)]
+#[schema(as = PublishReview)]
 pub struct Review {
     pub items: Vec<Item>,
     pub seen: String,

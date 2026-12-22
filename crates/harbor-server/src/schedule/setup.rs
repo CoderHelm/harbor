@@ -197,8 +197,6 @@ async fn record(tx: &mut PgConnection, actor: &By, what: &str, id: Uuid, before:
     event(tx, actor, &format!("{what}.{}", if before.is_some() { "updated" } else { "created" }), (what, id), version, json!({})).await
 }
 
-// ---------------------------------------------------------------------- groups
-
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct GroupForm {
     pub name: String,
@@ -254,8 +252,6 @@ async fn save_group(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderM
     let answer = Answer::new(status, after.version, &after)?;
     change.finish(&app, answer).await
 }
-
-// ------------------------------------------------------------------ activities
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct ActivityForm {
@@ -464,8 +460,6 @@ pub async fn set_activity_club(
     change.finish(&app, answer).await
 }
 
-// ---------------------------------------------------------------------- spaces
-
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct SpaceForm {
     pub club_id: Uuid,
@@ -566,8 +560,6 @@ async fn save_space(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderM
     change.finish(&app, answer).await
 }
 
-// --------------------------------------------------------------- booking rules
-
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct RuleForm {
     pub name: String,
@@ -652,8 +644,6 @@ async fn save_rule(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMa
     let answer = Answer::new(status, after.version, &after)?;
     change.finish(&app, answer).await
 }
-
-// --------------------------------------------------- qualifications and levels
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct QualificationForm {

@@ -46,6 +46,7 @@ pub struct Sums {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
+#[schema(as = BillingProof)]
 pub struct Proof {
     pub id: Uuid,
     pub month: NaiveDate,

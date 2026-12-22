@@ -5,6 +5,15 @@ import { Members } from "./pages/members";
 import { Import, MoveData } from "./pages/move";
 import { MoveOf } from "./pages/moving";
 import { Plans } from "./pages/plans";
+import { Classes } from "./pages/schedule/classes";
+import { Closures } from "./pages/schedule/closures";
+import { Coach } from "./pages/schedule/coach";
+import { Coaches, CoverBoard, MyDay, Payroll } from "./pages/schedule/coaches";
+import { Program } from "./pages/schedule/program";
+import { Programs } from "./pages/schedule/programs";
+import { Rooms } from "./pages/schedule/rooms";
+import { ScheduleSetup } from "./pages/schedule/setup";
+import { Weekly } from "./pages/schedule/weekly";
 import { Today } from "./pages/today";
 import { Updates } from "./pages/updates";
 
@@ -24,6 +33,14 @@ export type Place = {
 /** Every page of Harbor. A new one adds its line here: the two bars, the menu of a phone, the search and the address all read this list. */
 export const places: Place[] = [
   { area: "Today", name: "Today", to: "/", page: Today, also: "overview home start" },
+  { area: "Today", name: "My day", to: "/my-day", page: MyDay, also: "coach teach own classes" },
+  { area: "Schedule", name: "Classes", to: "/schedule", page: Classes, also: "timetable calendar week check in" },
+  { area: "Schedule", name: "Weekly plan", to: "/weekly", page: Weekly, also: "pattern repeat series" },
+  { area: "Schedule", name: "Programs", to: "/programs", page: Programs, inner: { ":id": Program }, also: "seasons camps leagues lessons teams" },
+  { area: "Schedule", name: "Courts and pools", to: "/rooms", page: Rooms, also: "rooms studios spaces" },
+  { area: "Schedule", name: "Coaches", to: "/coaches", page: Coaches, inner: { cover: CoverBoard, pay: Payroll, ":id": Coach }, also: "instructors teachers cover payroll hours" },
+  { area: "Schedule", name: "Closures", to: "/closures", page: Closures, inner: { "*": Closures }, also: "holds rent rental requests" },
+  { area: "Schedule", name: "Set up", to: "/schedule-setup", page: ScheduleSetup, inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications" },
   { area: "Members", name: "Everyone", to: "/members", page: Members, inner: { ":id/*": Member }, also: "people find" },
   { area: "Plans", name: "Plans", to: "/plans", page: Plans, also: "prices memberships" },
   { area: "Settings", name: "Move data", to: "/move", page: MoveData, inner: { ":id": Import, "club/:id/*": MoveOf }, also: "import export files copy download" },

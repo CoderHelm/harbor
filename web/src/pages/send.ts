@@ -1,7 +1,7 @@
 import api, { ask, Failure, once, type Schemas } from "../api";
 
 /** Sends files straight to storage and has them checked. `delivery` is for exports that come again and again. */
-export async function send(files: File[], onPart: (done: number) => void, delivery?: Schemas["Delivery"]) {
+export async function send(files: File[], onPart: (done: number) => void, delivery?: Schemas["FeedDelivery"]) {
   const made = await ask(api.POST("/v1/imports", { headers: once(), body: { files: files.map((f) => ({ name: f.name, size: f.size })), delivery } }));
   let done = 0;
   for (const [n, file] of files.entries()) {
