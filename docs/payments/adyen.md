@@ -46,7 +46,7 @@ The credential has to have access to every merchant account you name. Leave out 
    ```
 
    On your own machine, put the same in a file and name it in `HARBOR_PAYMENT_KEYS`.
-2. In **Billing**, **Settings**, add Adyen. Type the name you chose, the merchant account, and which ways to pay it takes. Do it once more if bank debits have an account of their own.
+2. In **Billing**, **Setup**, **Payment provider**, add Adyen. Type the name you chose, the merchant account, and which ways to pay it takes. Do it once more if bank debits have an account of their own.
 3. Press **Try the connection**. Harbor asks Adyen for the stored methods of a payer who does not exist. That charges nothing, and shows that the key, the role and the merchant account fit together.
 4. In Adyen, send both webhooks to the address the settings page shows: `https://<your address>/v1/payments/notices/<id>`. Each merchant account has its own.
 

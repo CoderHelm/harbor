@@ -126,13 +126,16 @@ fn explain(kind: Kind, there: i64, here: i64, days: Option<(NaiveDate, NaiveDate
     })
 }
 
+/// The membership, the payer and the first day of what was paid for.
+type Charge<K> = (Option<K>, K, Option<NaiveDate>);
+
 /// Compares two runs of the same time. `known` holds what is known by membership.
 pub fn compare<K: Clone + Eq + Hash + Ord>(was: &[Was<K>], would: &[Would<K>], known: &HashMap<K, Vec<Reason>>) -> Vec<Compared<K>> {
     let mut out = Vec::new();
     let mut left: Vec<Option<&Would<K>>> = would.iter().map(Some).collect();
     // A declined charge and its later tries are one charge. Two that were paid are not.
-    let mut order: Vec<(Option<K>, K, Option<NaiveDate>)> = Vec::new();
-    let mut groups: HashMap<(Option<K>, K, Option<NaiveDate>), Vec<&Was<K>>> = HashMap::new();
+    let mut order: Vec<Charge<K>> = Vec::new();
+    let mut groups: HashMap<Charge<K>, Vec<&Was<K>>> = HashMap::new();
     for w in was {
         // Without a membership to go by, each row is a charge of its own.
         let key = (w.membership.clone(), w.payer.clone(), w.from);

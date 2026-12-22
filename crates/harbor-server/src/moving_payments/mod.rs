@@ -1,6 +1,5 @@
 //! Bringing a club's payments over from another system, and the switch itself.
 
-pub mod charging;
 pub mod history;
 pub mod last_run;
 pub mod links;

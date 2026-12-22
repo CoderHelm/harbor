@@ -2,13 +2,14 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { count, date, moment } from "../format";
+import { scheduleWords } from "./schedule/words";
 import { Empty, Failed, Loading, More, Page } from "../ui";
 
 type AuditEntry = Schemas["AuditEntry"];
 const fields: Record<string, string> = { first_name: "first name", last_name: "last name", preferred_name: "preferred name", birth_date: "birth date", category: "category", home_club: "home club" };
 const show = (field: string, v: unknown) => (v == null ? "empty" : field === "birth_date" ? date(String(v)) : String(v));
 
-function sentence(e: AuditEntry) {
+function sentence(e: AuditEntry, own?: boolean) {
   const after = (e.after ?? {}) as Record<string, number | string>;
   switch (e.action) {
     case "person.created": return "Added";
@@ -19,7 +20,7 @@ function sentence(e: AuditEntry) {
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "export.started": return "Took a copy of everything";
     case "update.asked": return `Asked for the update to ${after.version}`;
-    default: return e.action;
+    default: { const words = scheduleWords(e.action, after, (e.before ?? {}) as Record<string, unknown>, !!e.person_id && !own); return words ? words[0]!.toUpperCase() + words.slice(1) : e.action; }
   }
 }
 
@@ -35,7 +36,7 @@ export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean
             <tr key={e.id}>
               <td><time dateTime={e.occurred_at}>{moment(e.occurred_at)}</time></td>
               <td>
-                {own ? { "person.created": "Added", "note.added": "Wrote a note", "person.updated": "Changed" }[e.action] ?? sentence(e) : sentence(e)}
+                {own ? { "person.created": "Added", "note.added": "Wrote a note", "person.updated": "Changed" }[e.action] ?? sentence(e, own) : sentence(e)}
                 {!own && e.person_id && <> <Link className="link" to={`/members/${e.person_id}`}>{e.person_name ?? "someone"}</Link></>}
                 {e.subject_type === "import" && <> <Link className="link" to={`/move/${e.subject_id}`}>View</Link></>}
                 {changed.map((f) => <small key={f}>{fields[f] ?? f}: {show(f, (e.before as Record<string, unknown>)?.[f])}, now {show(f, (e.after as Record<string, unknown>)?.[f])}</small>)}

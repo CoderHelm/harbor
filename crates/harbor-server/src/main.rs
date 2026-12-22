@@ -165,6 +165,31 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id, state) in left {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
+            let turns: Vec<uuid::Uuid> =
+                sqlx::query_scalar("SELECT id FROM platform.move_turn WHERE state IN ('switching', 'returning')").fetch_all(&app.pool).await?;
+            for id in turns {
+                app.start(Job::Turn(id)).await?;
+            }
+            let follow = app.clone();
+            tokio::spawn(async move {
+                let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+                loop {
+                    every.tick().await;
+                    if let Err(e) = follow.run(Job::Follow, None).await {
+                        tracing::error!(error = %e, "looking for deliveries failed");
+                    }
+                }
+            });
+            // Weekly patterns keep making their sessions for as long as Harbor runs.
+            let keep = app.clone();
+            tokio::spawn(async move {
+                loop {
+                    if let Err(e) = keep.start(Job::Schedule).await {
+                        tracing::error!(error = %e, "the schedule could not be carried on");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                }
+            });
             harbor::billing::runs::carry_on(&app).await?;
             harbor::moving_payments::proving::carry_on(&app).await?;
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
@@ -184,6 +209,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             show_done(demo::fill(&app, people, mistakes).await?)?;
+            harbor::schedule::demo::seed(&app).await?;
         }
         Command::SignInLink { store, email, name, url } => {
             if !email.contains('@') {

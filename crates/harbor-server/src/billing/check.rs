@@ -24,7 +24,8 @@ pub struct RunCheck {
     pub memberships: i64,
     /// Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later.
     pub billed: Vec<Tally>,
-    /// Nothing to bill, for a reason: `frozen`, `free`, `paid_ahead`, or `billed_before` by another system.
+    /// Nothing to bill, for a reason: `frozen`, `free`, `paid_ahead`, `billed_before` by another system, or
+    /// `other_system` for somebody that one still charges.
     pub excused: Vec<Tally>,
     /// Somebody has to look at these.
     pub listed: Vec<LeftOver>,
@@ -56,6 +57,7 @@ struct Member {
     ends_on: Option<NaiveDate>,
     billed_through: Option<NaiveDate>,
     frozen: bool,
+    there: bool,
     note: Option<String>,
 }
 
@@ -83,6 +85,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
     let members = format!(
         "SELECT m.id, m.account_id, a.person_id, {PAYER} AS payer, p.name AS plan, m.starts_on, m.ends_on, m.billed_through,
            m.state = 'frozen' OR EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= $3 AND (f.ends_on IS NULL OR f.ends_on >= $2)) AS frozen,
+           coalesce(billing.harbor_from(m.id) > $3, false) AS there,
            (SELECT i.note FROM billing.run_item i WHERE i.run_id = $4 AND m.id = ANY(i.memberships) AND i.note IS NOT NULL LIMIT 1) AS note
          FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN catalog.plan p ON p.id = m.plan_id
          WHERE m.club_id = $1 AND m.starts_on <= $3 AND (m.ends_on IS NULL OR m.ends_on >= $2) ORDER BY payer, m.id"
@@ -154,6 +157,9 @@ fn place(m: &Member, known: &[Stretch], first: NaiveDate, last: NaiveDate) -> Pl
     let ahead = |day: NaiveDate| m.billed_through.is_some_and(|b| day <= b) && known.first().is_none_or(|s| day < s.first_day);
     let covered = |day: NaiveDate| known.iter().any(|s| s.first_day <= day && day <= s.last_day) || ahead(day);
     let missing = from.iter_days().take_while(|d| *d <= to).filter(|d| !covered(*d)).count() as i64;
+    if m.there && !known.iter().any(|s| s.billed_by == "harbor" && s.first_day <= to && s.last_day >= from) {
+        return Place::Excused("other_system");
+    }
     if missing > 0 {
         return Place::Listed("not_billed", missing, 0);
     }

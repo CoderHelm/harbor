@@ -6,9 +6,9 @@ How the cards, bank accounts, payment history and open balances of a club come i
 
 ## The rule everything hangs on
 
-**One system charges a club at a time.** As soon as memberships or cards from another system are loaded, Harbor marks the club as charged by the old system. Harbor then shows what it would bill, and the database refuses to save a charge or a bill. That ends when somebody hands the charging over, and never by itself.
+**One system charges a payer at a club, for everything they pay there.** As soon as memberships or cards from another system are loaded, the old system is on record as the one that charges the club. The database then refuses to save a charge or a bill of Harbor's. That ends when somebody confirms in the club's move that the old system has stopped, and never by itself.
 
-It is set for cards and for bank debits on their own, so one can move before the other.
+It can be confirmed for a few members before the rest of their club. Harbor then charges those members at that club, and nobody else. If one of them also pays at another club, the old system goes on charging them there.
 
 ## Which of these are you
 
@@ -41,7 +41,7 @@ If you have no reference for the payer either, ask the provider for a report of 
 
 ### Two merchant accounts
 
-A stored card works only in the merchant account it was stored in. If cards and bank debits have accounts of their own, add both under **Billing**, **Settings**. A card that is found in the wrong one is listed as such, and is not charged.
+A stored card works only in the merchant account it was stored in. If cards and bank debits have accounts of their own, add both under **Billing**, **Setup**, **Payment provider**. A card that is found in the wrong one is listed as such, and is not charged.
 
 ## B. You change your payment provider
 
@@ -121,11 +121,15 @@ Choose a day right after a run of the old system, never the middle of one.
 
 1. **Stop the old system's billing.** Take out its next run, its automatic retries and its payment links. This is the one step Harbor cannot check for you.
 2. Bring in the last files, look up what changed, and compare the last run once more.
-3. Press **Harbor charges from** and choose the first day. Harbor asks you to say that the old system has stopped. It refuses while anything on the list is open.
-4. Work out the run. Each membership is billed from the day after it is paid through, so a run in the middle of a month charges only what is not paid yet.
-5. Somebody else approves the first run. Compare it with the old system's last one on the same page.
-6. **Charge a few first.** The first run always starts with a small group you choose. Look at them in Harbor and at the provider.
-7. Press **Go on** for the rest. **Stop** works at any time: charges on their way finish, and no new ones begin.
+3. Switch in the club's move. Harbor now runs the club, and still charges nobody.
+4. Go through the bills that fell due since the last import, and say for each who billed it. What the old system billed, Harbor never bills again. What it did not, Harbor bills from the first of those days.
+5. **Confirm that the old system bills none of the payers on the list any more.** Harbor refuses while anything under [Look at what is left](#proving-it) is neither fixed nor taken on by name. It charges from the day you confirm, as the calendar at the club has it.
+6. Work out the run. Each membership is billed from the day after it is paid through, so a run in the middle of a month charges only what is not paid yet.
+7. Somebody else approves the first run. Compare it with the old system's last one on the same page.
+8. **Charge a few first.** The first run always starts with a small group you choose. Look at them in Harbor and at the provider.
+9. Press **Go on** for the rest. **Stop** works at any time: charges on their way finish, and no new ones begin.
+
+If some members come early, do the same for them alone. Only what is open about them counts then, and their first run also starts with a small group.
 
 A lost connection, a restart, a second press or two people at once do not charge anybody twice. The days a membership was billed for are kept once, whichever system billed them, and the database refuses a day it already has.
 
@@ -135,8 +139,8 @@ Open the run and look at the check. Every membership is in one of three lists: c
 
 ## Going back
 
-1. Press **Old system charges again** and say why. Harbor refuses while a run is not finished or a charge has no answer, since the old system might take the same money again.
-2. Download **what Harbor billed**. It has the old numbers of the members and memberships, the days, the amounts and what became of each.
+1. Press **Go back** in the club's move and say why. From then on Harbor charges none of them. It refuses while a charge has no answer yet, since the old system might take the same money again.
+2. Download **what Harbor billed**. It has the old number of each member, the days, the amounts and what became of each.
 3. Move the paid through dates in the old system by that list **before** you switch its billing on.
 
 Try this once with the test club.
@@ -146,9 +150,9 @@ Try this once with the test club.
 - **Past payments and bills are only for reading.** They never change a balance. What a payer owes comes from `balances.csv` and nothing else.
 - **They are held against each other.** If the open bills of a payer do not add up to their balance, the payer is listed, because one of the two is wrong.
 - **Parts that are due later are not late.** An installment agreed in the old system is one row in `invoices.csv` with its own day, and counts as late from that day.
-- **An old payment can be refunded from Harbor** once Harbor charges the club, if the provider's reference of the payment came along. Before that, refund it in the old system, so that both know.
+- **An old payment can be refunded from Harbor** once Harbor charges its payer, if the provider's reference of the payment came along. Before that, refund it in the old system, so that both know.
 - **Steps that chase a debt start over.** Harbor does not take over at which reminder somebody was.
-- **Open disputes** come with their payment. Harbor follows them once it charges the club.
+- **Open disputes** come with their payment. Harbor follows them once it charges the payer.
 
 ## Dates
 

@@ -66,7 +66,7 @@ When a club moves in the middle of a month, the periods its old system billed ar
 
 ### Who charges a club
 
-A club that comes from another system is marked as charged by it, for cards and for bank debits on their own. Until that is handed over, the database refuses to save a charge or a billed day for it. The first run after that has to be approved by somebody else and begins with a small group. [Moving payments](../moving/payments.md) has the whole path.
+Who charges is kept in one place, by payer and club, and the guided move is the only way to change it. Memberships or stored cards that come from another system put that system on record. Until somebody confirms that it has stopped, for the whole club or for some of its people, the database refuses to save a charge or a billed day of Harbor's. The confirmation looks at how every one of these payers will be charged, in the same transaction, and refuses while something open is not accepted by name. The first run after it has to be approved by somebody else and begins with a small group. How a club gets there is in [Moving payments](../moving/payments.md).
 
 ### Proving a move
 

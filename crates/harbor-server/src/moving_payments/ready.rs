@@ -1,12 +1,12 @@
 //! Whether a club's payments can move: what would be missed, taken twice, or refused.
 //! `payments_ready` is the one answer, for the switch itself and for whoever shows it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Days, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{FromRow, PgConnection};
@@ -50,12 +50,32 @@ pub struct PaymentsReady {
     pub blockers: Vec<Blocker>,
 }
 
+impl PaymentsReady {
+    /// Refuses while something is open that nobody took on by name.
+    pub fn or_refuse(self) -> Result<()> {
+        let open: i64 = self.blockers.iter().map(|b| b.count - b.accepted).sum();
+        match open {
+            0 => Ok(()),
+            1 => Err(Error::conflict("Harbor cannot charge these members yet. One thing about their payments is still to be looked at.")),
+            _ => Err(Error::conflict(format!("Harbor cannot charge these members yet. {open} things about their payments are still to be looked at."))),
+        }
+    }
+}
+
 /// One thing that stops the switch. Without an account it is about the whole club.
 struct Found {
     problem: &'static str,
     account: Option<Uuid>,
     membership: Option<Uuid>,
     note: Option<String>,
+    /// An exception that is older than this was about something else.
+    since: Option<DateTime<Utc>>,
+}
+
+impl Found {
+    fn new(problem: &'static str, account: Option<Uuid>, membership: Option<Uuid>) -> Found {
+        Found { problem, account, membership, note: None, since: None }
+    }
 }
 
 #[derive(FromRow)]
@@ -63,26 +83,21 @@ struct Member {
     id: Uuid,
     account_id: Uuid,
     method_id: Option<Uuid>,
-    kind: Option<String>,
     rule: Option<String>,
     invoice: bool,
-    billed_through: Option<NaiveDate>,
-    starts_on: NaiveDate,
-    once: bool,
     pays: bool,
     proof: Option<String>,
     merchant_differs: bool,
     provider_on: bool,
 }
 
-const MEMBERS: &str = "SELECT m.id, m.account_id, w.method_id, w.kind, w.rule, a.collect = 'invoice' AS invoice,
-    greatest(m.billed_through, (SELECT max(last_day) FROM billing.billed_days WHERE membership_id = m.id)) AS billed_through, m.starts_on, p.billing_cadence = 'once' AS once,
+const MEMBERS: &str = "SELECT m.id, m.account_id, w.method_id, w.rule, a.collect = 'invoice' AS invoice,
     coalesce((SELECT bool_or(l.amount_minor > 0) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= $2)), false) AS pays,
     x.proof, coalesce(x.merchant_account <> (v.settings ->> 'merchant_account'), false) AS merchant_differs, v.id IS NOT NULL AS provider_on
-  FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN catalog.plan p ON p.id = m.plan_id CROSS JOIN LATERAL billing.pays_with(m.id) w
+  FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id CROSS JOIN LATERAL billing.pays_with(m.id) w
     LEFT JOIN billing.payment_method x ON x.id = w.method_id
     LEFT JOIN billing.provider_account v ON v.club_id = m.club_id AND v.state = 'on' AND v.provider = x.provider AND x.kind = ANY(v.kinds)
-  WHERE m.club_id = $1 AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= $2) ORDER BY m.id";
+  WHERE m.club_id = $1 AND m.account_id = ANY($3) AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= $2) ORDER BY m.id";
 
 /// Findings of the last lookup that are safe to charge.
 const FINE: &str = "matched";
@@ -95,55 +110,55 @@ fn proof_problem(proof: Option<&str>) -> Option<&'static str> {
     }
 }
 
-async fn look(db: &mut PgConnection, club: Uuid, kind: Option<&str>, from: Option<NaiveDate>) -> Result<(Vec<Member>, Vec<Found>)> {
-    let first: NaiveDate = match from {
-        Some(day) => day,
-        None => sqlx::query_scalar("SELECT billing.today($1)").bind(club).fetch_one(&mut *db).await?,
-    };
-    let mut members: Vec<Member> = sqlx::query_as(MEMBERS).bind(club).bind(first).fetch_all(&mut *db).await?;
-    // One without a way to pay belongs to both kinds, since nobody knows which it will be.
-    members.retain(|m| kind.is_none_or(|k| m.kind.as_deref().is_none_or(|x| x == k)));
+/// The people a turn of the guided move brings over early. None for a turn of a whole club.
+pub async fn payers_of(db: &mut PgConnection, turn: Uuid) -> Result<Option<Vec<Uuid>>> {
+    let what: String = sqlx::query_scalar("SELECT what FROM platform.move_turn WHERE id = $1")
+        .bind(turn)
+        .fetch_optional(&mut *db)
+        .await?
+        .ok_or_else(|| Error::not_found("turn"))?;
+    if what != "people" {
+        return Ok(None);
+    }
+    Ok(Some(sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE turn_id = $1 AND ended_at IS NULL").bind(turn).fetch_all(db).await?))
+}
+
+/// What there is to look at. Without a list of payers it is everybody of the club whom Harbor does not charge yet.
+async fn look(db: &mut PgConnection, club: Uuid, payers: Option<&[Uuid]>) -> Result<(Vec<Member>, Vec<Found>)> {
+    let today: NaiveDate = sqlx::query_scalar("SELECT billing.today($1)").bind(club).fetch_one(&mut *db).await?;
+    let accounts: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT a.id FROM billing.account a WHERE a.club_id = $1 AND CASE WHEN $2::uuid[] IS NOT NULL THEN a.person_id = ANY($2)
+           ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = a.person_id AND h.club_id = a.club_id AND h.ended_at IS NULL AND h.charge_from IS NOT NULL) END",
+    )
+    .bind(club)
+    .bind(payers)
+    .fetch_all(&mut *db)
+    .await?;
+    let members: Vec<Member> = sqlx::query_as(MEMBERS).bind(club).bind(today).bind(&accounts).fetch_all(&mut *db).await?;
     let mut found = Vec::new();
-    for m in members.iter().filter(|m| m.pays) {
-        let mut say = |problem| found.push(Found { problem, account: Some(m.account_id), membership: Some(m.id), note: None });
-        if !m.invoice {
-            match m.rule.as_deref() {
-                Some("no_method") => say("no_method"),
-                Some("no_usual") => say("no_usual"),
-                Some("several_usual") => say("several_usual"),
-                Some("other_payer") => say("other_payer"),
-                _ if !m.provider_on => say("no_provider"),
-                _ if m.merchant_differs => say("wrong_account"),
-                _ => {
-                    if let Some(p) = proof_problem(m.proof.as_deref()) {
-                        say(p);
-                    }
-                }
-            }
-        }
-        if let (Some(from), false) = (from, m.once) {
-            match m.billed_through {
-                None if m.starts_on >= from => {}
-                None => say("no_paid_through"),
-                Some(b) if b + Days::new(1) < from => say("days_unbilled"),
-                Some(_) => {}
-            }
-        }
+    for m in members.iter().filter(|m| m.pays && !m.invoice) {
+        let problem = match m.rule.as_deref() {
+            Some("no_method") => Some("no_method"),
+            Some("no_usual") => Some("no_usual"),
+            Some("several_usual") => Some("several_usual"),
+            Some("other_payer") => Some("other_payer"),
+            _ if !m.provider_on => Some("no_provider"),
+            _ if m.merchant_differs => Some("wrong_account"),
+            _ => proof_problem(m.proof.as_deref()),
+        };
+        found.extend(problem.map(|p| Found::new(p, Some(m.account_id), Some(m.id))));
     }
     match last_run::hold(db, club, None).await? {
-        None if members.iter().any(|m| m.pays) => found.push(Found { problem: "no_last_run", account: None, membership: None, note: None }),
+        // Said of each of them, so that taking it on for a few does not cover the whole club later.
+        None if payers.is_some() => {
+            let paying: HashSet<Uuid> = members.iter().filter(|m| m.pays).map(|m| m.account_id).collect();
+            found.extend(paying.into_iter().map(|a| Found::new("no_last_run", Some(a), None)));
+        }
+        None if members.iter().any(|m| m.pays) => found.push(Found::new("no_last_run", None, None)),
         None => {}
         Some(run) => {
-            let ours: HashMap<Uuid, ()> = members.iter().map(|m| (m.id, ())).collect();
-            for c in run.compared.iter().filter(|c| c.reason.is_none()) {
-                // With one kind chosen, only what concerns its members counts.
-                if kind.is_some() && c.membership.is_some_and(|m| !ours.contains_key(&m)) {
-                    continue;
-                }
-                if let Some(problem) = last_run::problem(c.kind) {
-                    found.push(Found { problem, account: Some(c.payer), membership: c.membership, note: None });
-                }
-            }
+            let open = run.compared.iter().filter(|c| c.reason.is_none());
+            found.extend(open.filter_map(|c| Some(Found::new(last_run::problem(c.kind)?, Some(c.payer), c.membership))));
         }
     }
     // What the old bills leave open has to be what the balance says, or one of the two is wrong.
@@ -154,7 +169,7 @@ async fn look(db: &mut PgConnection, club: Uuid, kind: Option<&str>, from: Optio
     .bind(club)
     .fetch_all(&mut *db)
     .await?;
-    found.extend(differ.into_iter().map(|(a,)| Found { problem: "open_differs", account: Some(a), membership: None, note: None }));
+    found.extend(differ.into_iter().map(|(a,)| Found::new("open_differs", Some(a), None)));
     // Days the old system billed more than once, or that meet days billed since.
     let twice: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT DISTINCT m.account_id, m.id FROM (SELECT membership_id, period_from, period_to FROM billing.old_payment UNION SELECT membership_id, period_from, period_to FROM billing.old_invoice) x
@@ -162,58 +177,75 @@ async fn look(db: &mut PgConnection, club: Uuid, kind: Option<&str>, from: Optio
            AND NOT EXISTS (SELECT 1 FROM billing.billed_days d WHERE d.membership_id = m.id AND d.first_day = x.period_from AND d.last_day = x.period_to) ORDER BY 1, 2",
     )
     .bind(club)
-    .bind(first)
+    .bind(today)
     .fetch_all(&mut *db)
     .await?;
-    found.extend(twice.into_iter().map(|(a, m)| Found { problem: "days_billed_twice", account: Some(a), membership: Some(m), note: None }));
+    found.extend(twice.into_iter().map(|(a, m)| Found::new("days_billed_twice", Some(a), Some(m))));
+    let accounts: HashSet<Uuid> = accounts.into_iter().collect();
+    found.retain(|f| f.account.is_none_or(|a| accounts.contains(&a)));
     // Rows of the last files that were not taken. Nobody can say what they would have changed.
-    let refused: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT file, refused FROM (SELECT DISTINCT ON (b.source, c ->> 'file') c ->> 'file' AS file, (c ->> 'refused')::bigint AS refused FROM platform.import_batch b, jsonb_array_elements(b.counts) c
+    let refused: Vec<(String, i64, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT file, refused, finished_at FROM (SELECT DISTINCT ON (b.source, c ->> 'file') c ->> 'file' AS file, (c ->> 'refused')::bigint AS refused, b.finished_at FROM platform.import_batch b, jsonb_array_elements(b.counts) c
            WHERE b.state = 'done' AND jsonb_typeof(b.counts) = 'array' ORDER BY b.source, c ->> 'file', b.finished_at DESC) x
          WHERE refused > 0 AND file IN ('people', 'plans', 'memberships', 'membership_people', 'freezes', 'price_changes', 'payment_methods', 'balances', 'invoices', 'payments') ORDER BY 1",
     )
     .fetch_all(db)
     .await?;
     if !refused.is_empty() {
-        let note = refused.iter().map(|(f, n)| format!("{n} in {f}.csv")).collect::<Vec<_>>().join(", ");
-        found.push(Found { problem: "rows_refused", account: None, membership: None, note: Some(note) });
+        let note = refused.iter().map(|(f, n, _)| format!("{n} in {f}.csv")).collect::<Vec<_>>().join(", ");
+        let since = refused.iter().map(|r| r.2).max();
+        found.push(Found { note: Some(note), since, ..Found::new("rows_refused", None, None) });
     }
     Ok((members, found))
 }
 
-type Taken = HashMap<(Option<Uuid>, Option<Uuid>, String), Option<String>>;
+/// Who took a problem on, and when.
+type Taken = HashMap<(Option<Uuid>, Option<Uuid>, String), (Option<String>, DateTime<Utc>)>;
+
+#[derive(FromRow)]
+struct TakenOn {
+    account_id: Option<Uuid>,
+    membership_id: Option<Uuid>,
+    problem: String,
+    by_name: Option<String>,
+    created_at: DateTime<Utc>,
+}
 
 async fn accepted(db: &mut PgConnection, club: Uuid) -> Result<Taken> {
-    let rows: Vec<(Option<Uuid>, Option<Uuid>, String, Option<String>)> =
-        sqlx::query_as("SELECT account_id, membership_id, problem, accepted_by ->> 'name' FROM billing.switch_exception WHERE club_id = $1")
-            .bind(club)
-            .fetch_all(db)
-            .await?;
-    Ok(rows.into_iter().map(|(a, m, p, by)| ((a, m, p), by)).collect())
+    let rows: Vec<TakenOn> = sqlx::query_as(
+        "SELECT account_id, membership_id, problem, accepted_by ->> 'name' AS by_name, created_at FROM billing.switch_exception WHERE club_id = $1",
+    )
+    .bind(club)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|r| ((r.account_id, r.membership_id, r.problem), (r.by_name, r.created_at))).collect())
 }
 
 fn key(f: &Found) -> (Option<Uuid>, Option<Uuid>, String) {
     (f.account, f.membership, f.problem.into())
 }
 
-/// The state of a club's payments before Harbor takes over charging: counts, and everything
-/// that still stands in the way. With a kind, only what is paid that way counts. With a day,
-/// the paid through dates are held against it.
-pub async fn payments_ready(db: &mut PgConnection, club: Uuid, kind: Option<&str>, from: Option<NaiveDate>) -> Result<PaymentsReady> {
-    let (members, found) = look(db, club, kind, from).await?;
+fn taken_by<'a>(taken: &'a Taken, f: &Found) -> Option<&'a Option<String>> {
+    taken.get(&key(f)).filter(|(_, at)| f.since.is_none_or(|s| *at >= s)).map(|(by, _)| by)
+}
+
+/// The state of a club's payments before Harbor charges anybody: counts, and everything that
+/// still stands in the way. With a list of payers it is about those people alone.
+pub async fn payments_ready(db: &mut PgConnection, club: Uuid, payers: Option<&[Uuid]>) -> Result<PaymentsReady> {
+    let (members, found) = look(db, club, payers).await?;
     let taken = accepted(db, club).await?;
     let mut blockers: BTreeMap<&str, Blocker> = BTreeMap::new();
     for f in &found {
         let b = blockers.entry(f.problem).or_insert_with(|| Blocker { problem: f.problem.into(), count: 0, accepted: 0 });
         b.count += 1;
-        b.accepted += i64::from(taken.contains_key(&key(f)));
+        b.accepted += i64::from(taken_by(&taken, f).is_some());
     }
     let pays: Vec<&Member> = members.iter().filter(|m| m.pays).collect();
     let mut rules: BTreeMap<&str, i64> = BTreeMap::new();
     for m in &pays {
         *rules.entry(if m.invoice { "invoice" } else { m.rule.as_deref().unwrap_or("no_method") }).or_default() += 1;
     }
-    let distinct = |ids: Vec<Uuid>| ids.into_iter().collect::<std::collections::HashSet<_>>().len() as i64;
+    let distinct = |ids: Vec<Uuid>| ids.into_iter().collect::<HashSet<_>>().len() as i64;
     let mut blockers: Vec<Blocker> = blockers.into_values().collect();
     blockers.sort_by_key(|b| std::cmp::Reverse(b.count - b.accepted));
     Ok(PaymentsReady {
@@ -229,17 +261,24 @@ pub async fn payments_ready(db: &mut PgConnection, club: Uuid, kind: Option<&str
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ReadyFind {
-    /// `card` or `bank`. Both when left out.
-    pub kind: Option<String>,
-    /// The first day Harbor would bill.
-    pub from_on: Option<NaiveDate>,
+    /// A turn of the guided move. Only the people it brings over early count then.
+    pub turn: Option<Uuid>,
+}
+
+async fn of_turn(db: &mut PgConnection, turn: Option<Uuid>) -> Result<Option<Vec<Uuid>>> {
+    match turn {
+        Some(turn) => payers_of(db, turn).await,
+        None => Ok(None),
+    }
 }
 
 /// Whether Harbor can take over a club's payments, and what stands in the way.
 #[utoipa::path(get, path = "/v1/clubs/{id}/moving/ready", operation_id = "readPaymentsReady", tag = "Moving payments", params(("id" = Uuid, Path), ReadyFind), responses((status = 200, body = PaymentsReady)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<ReadyFind>) -> Result<Json<PaymentsReady>> {
     caller.need_at("billing.read", id)?;
-    Ok(Json(payments_ready(&mut *app.pool.acquire().await?, id, q.kind.as_deref(), q.from_on).await?))
+    let mut db = app.pool.acquire().await?;
+    let payers = of_turn(&mut db, q.turn).await?;
+    Ok(Json(payments_ready(&mut db, id, payers.as_deref()).await?))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -258,8 +297,7 @@ pub struct Open {
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct OpenFind {
-    pub kind: Option<String>,
-    pub from_on: Option<NaiveDate>,
+    pub turn: Option<Uuid>,
     pub problem: Option<String>,
     pub offset: Option<usize>,
     pub limit: Option<usize>,
@@ -270,7 +308,8 @@ pub struct OpenFind {
 pub async fn open(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<OpenFind>) -> Result<Json<Vec<Open>>> {
     caller.need_at("billing.read", id)?;
     let mut db = app.pool.acquire().await?;
-    let (_, found) = look(&mut db, id, q.kind.as_deref(), q.from_on).await?;
+    let payers = of_turn(&mut db, q.turn).await?;
+    let (_, found) = look(&mut db, id, payers.as_deref()).await?;
     let taken = accepted(&mut db, id).await?;
     let sql = format!("SELECT a.id, a.person_id, {PAYER} FROM billing.account a WHERE a.club_id = $1");
     let rows: Vec<(Uuid, Option<Uuid>, Option<String>)> = sqlx::query_as(fixed(sql)).bind(id).fetch_all(&mut *db).await?;
@@ -288,7 +327,7 @@ pub async fn open(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         .map(|f| {
             let (person_id, payer) = f.account.and_then(|a| names.get(&a).cloned()).unwrap_or_default();
             Open {
-                accepted_by: taken.get(&key(&f)).map(|by| by.clone().unwrap_or_default()),
+                accepted_by: taken_by(&taken, &f).map(|by| by.clone().unwrap_or_default()),
                 problem: f.problem.into(),
                 account_id: f.account,
                 membership_id: f.membership,
@@ -314,6 +353,8 @@ pub struct Accept {
 pub struct NewExceptions {
     /// Each one by itself. There is no way to accept all of a kind at once.
     pub accept: Vec<Accept>,
+    /// The turn of the guided move whose list this is about, for people who come early.
+    pub turn: Option<Uuid>,
     /// Why it is fine, or who takes care of it.
     pub note: String,
 }
@@ -356,23 +397,16 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     }
     let mut change = begin!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/moving/exceptions"));
     let tx = &mut change.tx;
-    let (_, found) = look(tx, id, None, None).await?;
-    // The day of the switch is chosen later, so these two are taken as they are said.
-    let by_day = ["days_unbilled", "no_paid_through"];
+    let payers = of_turn(tx, body.turn).await?;
+    let (_, found) = look(tx, id, payers.as_deref()).await?;
     let actor = caller.actor();
     for a in &body.accept {
-        let known = found.iter().any(|f| key(f) == (a.account_id, a.membership_id, a.problem.clone()));
-        let member: Option<i32> = sqlx::query_scalar("SELECT 1 FROM memberships.membership WHERE id = $1 AND account_id = $2 AND club_id = $3")
-            .bind(a.membership_id)
-            .bind(a.account_id)
-            .bind(id)
-            .fetch_optional(&mut **tx)
-            .await?;
-        if !known && !(by_day.contains(&a.problem.as_str()) && member.is_some()) {
+        if !found.iter().any(|f| key(f) == (a.account_id, a.membership_id, a.problem.clone())) {
             return Err(Error::invalid("accept", "One of these is not on the list any more. Load it again."));
         }
         sqlx::query(
-            "INSERT INTO billing.switch_exception (id, club_id, account_id, membership_id, problem, note, accepted_by) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING",
+            "INSERT INTO billing.switch_exception (id, club_id, account_id, membership_id, problem, note, accepted_by) VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (club_id, account_id, membership_id, problem) DO UPDATE SET note = excluded.note, accepted_by = excluded.accepted_by, created_at = now()",
         )
         .bind(Uuid::now_v7())
         .bind(id)

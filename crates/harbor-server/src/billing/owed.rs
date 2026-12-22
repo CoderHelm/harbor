@@ -90,8 +90,10 @@ pub fn month_of(day: NaiveDate) -> (NaiveDate, NaiveDate) {
 /// How to count what was billed before.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Since {
-    /// Only what has not been billed yet.
+    /// Only what has not been billed yet, from the day Harbor bills.
     LastBilled,
+    /// The same, whoever has to bill it.
+    AnySystem,
     /// The month by itself, as if nothing had been billed. Used to compare months.
     Never,
 }
@@ -99,7 +101,7 @@ pub enum Since {
 /// What each membership of a club owes for the month that `month` is in. `only` narrows it to some memberships.
 pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, prorate: bool, since: Since, only: Option<&[Uuid]>) -> Result<Vec<Owed>> {
     let (first, last) = month_of(month);
-    let terms: Vec<Terms> = sqlx::query_as(
+    let mut terms: Vec<Terms> = sqlx::query_as(
         "SELECT m.id, m.account_id, m.plan_id, p.name AS plan, p.billing_cadence AS cadence, a.currency::text AS currency, m.state, m.starts_on, m.ends_on,
            greatest(m.billed_through, (SELECT max(last_day) FROM billing.billed_days WHERE membership_id = m.id)) AS billed_through, billing.harbor_from(m.id) AS harbor_from, w.person_id, w.person
          FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id JOIN billing.account a ON a.id = m.account_id
@@ -114,6 +116,11 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, prorate: 
     .bind(only)
     .fetch_all(&mut *db)
     .await?;
+    let mut since = since;
+    if since == Since::AnySystem {
+        terms.iter_mut().for_each(|t| t.harbor_from = None);
+        since = Since::LastBilled;
+    }
     let ids: Vec<Uuid> = terms.iter().map(|t| t.id).collect();
     let mut prices: HashMap<Uuid, Vec<Price>> = HashMap::new();
     let lines: Vec<Price> =

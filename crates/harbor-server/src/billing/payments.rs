@@ -28,7 +28,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
-use crate::moving_payments::{charging, history, proving};
+use crate::moving_payments::{history, proving};
 
 #[derive(FromRow, Clone)]
 pub struct Pay {
@@ -376,9 +376,6 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
     .fetch_optional(&mut *tx)
     .await?;
     let Some(method) = method else { return Ok(Began::No("There is no way to pay on file.")) };
-    if !charging::ours(tx, payer.club_id, &method.kind).await? {
-        return Ok(Began::No("The old system still charges this club's members, so Harbor does not."));
-    }
     let sql = format!("{PROVIDER} WHERE club_id = $1 AND provider = $2 AND state = 'on' AND $3 = ANY(kinds)");
     let account: Option<ProviderAccount> =
         sqlx::query_as(fixed(sql)).bind(payer.club_id).bind(&method.provider).bind(&method.kind).fetch_optional(&mut *tx).await?;

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -574,6 +574,24 @@ impl FileCheck<'_> {
                 if earlier != line {
                     wrong.push(("person_id", format!("already has a balance at this club in line {earlier}. Add them into one row")));
                     self.doubled.push((earlier, line));
+                }
+            }
+            "class_series" if NaiveTime::parse_from_str(&get("at_time"), "%H:%M").is_err() => {
+                wrong.push(("at_time", "should be a time such as 18:30".into()));
+            }
+            "class_types" | "class_series" | "class_sessions" => {
+                let within = |column: &str, least: i64, most: i64| row.values.get(column).and_then(Value::as_i64).is_none_or(|n| (least..=most).contains(&n));
+                if !within("minutes", 5, 1440) {
+                    wrong.push(("minutes", "should be from 5 to 1440".into()));
+                }
+                if !within("capacity", 1, 10_000) {
+                    wrong.push(("capacity", "should be from 1 to 10000".into()));
+                }
+            }
+            "class_bookings" if get("state") != "cancelled" => {
+                let earlier = first(format!("{}\n{}", get("session_id"), get("person_id")));
+                if earlier != line {
+                    wrong.push(("person_id", format!("is already booked into this class in line {earlier}")));
                 }
             }
             "notes" if holds_card_number(&get("body")) => {

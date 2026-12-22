@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::billing::owed::{Before, billed_before};
 use crate::error::{Error, Result};
+use crate::imports::follow;
 
 const AT_A_TIME: i64 = 500;
 
@@ -18,10 +19,12 @@ pub async fn settle(app: &App, source: &str, deadline: Option<Instant>) -> Resul
     // `harbor` is the name for what is billed here.
     let called = if source == HARBOR_SOURCE { "another Harbor" } else { source };
     let mut tx = app.pool.begin().await?;
+    follow(&mut tx).await?;
     sqlx::query(
         "UPDATE memberships.membership m SET payment_method_id = x.id FROM (
            SELECT m.id AS membership, (SELECT target_id FROM platform.import_record WHERE source = $1 AND file = 'payment_methods' AND source_key = m.payment_method_was) AS id
-           FROM platform.import_record r JOIN memberships.membership m ON m.id = r.target_id WHERE r.source = $1 AND r.file = 'memberships') x
+           FROM platform.import_record r JOIN memberships.membership m ON m.id = r.target_id JOIN billing.account a ON a.id = m.account_id
+           WHERE r.source = $1 AND r.file = 'memberships' AND platform.runner(m.club_id, 'memberships', a.person_id) IS DISTINCT FROM 'here') x
          WHERE m.id = x.membership AND m.payment_method_id IS DISTINCT FROM x.id",
     )
     .bind(source)
@@ -35,7 +38,8 @@ pub async fn settle(app: &App, source: &str, deadline: Option<Instant>) -> Resul
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "SELECT memberships.lay_prices(ARRAY(SELECT DISTINCT c.membership_id FROM memberships.price_change c JOIN platform.import_record r ON r.target_id = c.id AND r.source = $1 AND r.file = 'price_changes'))",
+        "SELECT memberships.lay_prices(ARRAY(SELECT DISTINCT c.membership_id FROM memberships.price_change c JOIN platform.import_record r ON r.target_id = c.id AND r.source = $1 AND r.file = 'price_changes'
+           JOIN memberships.membership m ON m.id = c.membership_id JOIN billing.account a ON a.id = m.account_id WHERE platform.runner(m.club_id, 'memberships', a.person_id) IS DISTINCT FROM 'here'))",
     )
     .bind(source)
     .execute(&mut *tx)
@@ -48,11 +52,13 @@ pub async fn settle(app: &App, source: &str, deadline: Option<Instant>) -> Resul
     let mut after = (Uuid::nil(), NaiveDate::MIN, NaiveDate::MIN);
     loop {
         let mut tx = app.pool.begin().await?;
+        follow(&mut tx).await?;
         let days: Vec<(Uuid, NaiveDate, NaiveDate, String, i64)> = sqlx::query_as(
             "SELECT DISTINCT ON (membership_id, period_from, period_to) membership_id, period_from, period_to, source_key, amount_minor FROM (
                SELECT i.membership_id, i.period_from, i.period_to, r.source_key, i.amount_minor, 0 AS later FROM platform.import_record r JOIN billing.old_invoice i ON i.id = r.target_id WHERE r.source = $1 AND r.file = 'invoices'
                UNION ALL SELECT p.membership_id, p.period_from, p.period_to, r.source_key, p.amount_minor, 1 FROM platform.import_record r JOIN billing.old_payment p ON p.id = r.target_id WHERE r.source = $1 AND r.file = 'payments') x
              WHERE membership_id IS NOT NULL AND period_from IS NOT NULL AND ($2::uuid = '00000000-0000-0000-0000-000000000000' OR (membership_id, period_from, period_to) > ($2, $3, $4))
+               AND (SELECT platform.runner(m.club_id, 'memberships', a.person_id) FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = x.membership_id) IS DISTINCT FROM 'here'
                AND NOT EXISTS (SELECT 1 FROM billing.billed_days d WHERE d.membership_id = x.membership_id AND d.first_day = x.period_from AND d.last_day = x.period_to)
              ORDER BY membership_id, period_from, period_to, later, source_key LIMIT $5",
         )

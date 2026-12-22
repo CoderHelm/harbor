@@ -12,7 +12,6 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::charging;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::invoices::hold;
@@ -113,18 +112,18 @@ pub async fn disputed(
     why: Option<&str>,
 ) -> Result<bool> {
     let provider = payments::provider_account(tx, account).await?;
-    let old: Option<(Uuid, String)> = sqlx::query_as("SELECT id, kind FROM billing.old_payment WHERE provider = $1 AND payment_ref = $2")
+    let old: Option<(Uuid, Uuid)> = sqlx::query_as("SELECT id, account_id FROM billing.old_payment WHERE provider = $1 AND payment_ref = $2")
         .bind(&provider.provider)
         .bind(payment_ref)
         .fetch_optional(&mut *tx)
         .await?;
-    let Some((old, kind)) = old else { return Ok(false) };
+    let Some((old, payer)) = old else { return Ok(false) };
     sqlx::query("UPDATE billing.old_payment SET dispute = $2, updated_at = now() WHERE id = $1 AND (dispute IS NULL OR dispute = 'open')")
         .bind(old)
         .bind(state)
         .execute(&mut *tx)
         .await?;
-    if charging::ours(tx, provider.club_id, &kind).await? {
+    if payments::may_charge(tx, payer).await? {
         let payment = adopt(tx, old).await?;
         let (payer, pay) = payments::held(tx, payment).await?;
         payments::dispute_said(tx, &payer, &pay, provider_ref, amount, state, why).await?;
@@ -232,17 +231,17 @@ pub struct TakenOn {
     responses((status = 200, body = TakenOn), (status = 409, body = Problem)))]
 pub async fn take_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("billing.write")?;
-    let row: Option<(Uuid, Uuid, Option<Uuid>, String)> =
-        sqlx::query_as("SELECT a.club_id, a.id, a.person_id, p.kind FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id WHERE p.id = $1")
+    let row: Option<(Uuid, Uuid, Option<Uuid>)> =
+        sqlx::query_as("SELECT a.club_id, a.id, a.person_id FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id WHERE p.id = $1")
             .bind(id)
             .fetch_optional(&app.pool)
             .await?;
-    let (club, account, person, kind) = row.ok_or_else(|| Error::not_found("payment"))?;
+    let (club, account, person) = row.ok_or_else(|| Error::not_found("payment"))?;
     caller.need_at("billing.write", club)?;
     let mut change = begin!(app, caller, headers, json!({}), &format!("POST /v1/old-payments/{id}/take-on"));
     let tx = &mut change.tx;
-    if !charging::ours(tx, club, &kind).await? {
-        return Err(Error::conflict("The old system still charges this club. Give the money back there, so that both know of it."));
+    if !payments::may_charge(tx, account).await? {
+        return Err(Error::conflict("The old system still charges this payer. Give the money back there, so that both know of it."));
     }
     let payment_id = adopt(tx, id).await?;
     audit(tx, &caller.actor(), "old_payment.taken_on", ("account", account), person, None, Some(json!({ "payment_id": payment_id }))).await?;

@@ -32,10 +32,9 @@ pub async fn fill(app: &App) -> Result<()> {
         let (this, _) = month_of(club.today);
         // The second club is still charged by the system it comes from.
         if n != 1 {
-            sqlx::query("UPDATE billing.charging SET owner = 'harbor', from_on = $2, set_by = $3, version = version + 1, updated_at = now() WHERE club_id = $1 AND owner = 'old'")
+            sqlx::query("UPDATE platform.run_by r SET runner = 'here', charge_from = $2::date::timestamp AT TIME ZONE c.time_zone, version = r.version + 1 FROM platform.club c WHERE c.id = $1 AND r.club_id = c.id AND r.area = 'payments'")
                 .bind(id)
                 .bind(this)
-                .bind(staff())
                 .execute(&mut *tx)
                 .await?;
         }

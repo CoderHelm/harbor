@@ -10,8 +10,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
-use chrono::{Days, Months, NaiveDate};
-use harbor::app::App;
+use chrono::{Days, Months};
+use harbor::app::{App, Job};
 use harbor::billing::runs;
 use harbor::imports::{Import, run_folder};
 use harbor::moving_payments::proving;
@@ -272,6 +272,8 @@ pub struct Mover {
     pub desk: Client,
     /// Somebody else, who approves.
     pub boss: Client,
+    /// Who moves the club.
+    pub lead: Client,
     pub club: Uuid,
     pub provider: Uuid,
 }
@@ -314,14 +316,16 @@ pub async fn moved(app: App, files: Vec<(&'static str, String)>, holds: usize) -
     let done = bring(&app, &files).await;
     assert_eq!((done.state.as_str(), done.reconcile.as_ref().map(|r| r.agrees)), ("done", Some(true)), "{done:?}");
     let pool = app.pool.clone();
-    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&pool).await.unwrap();
+    let club: Uuid =
+        sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE file = 'clubs' AND source_key = 'C1'").fetch_one(&pool).await.unwrap();
     let fake = Fake::start().await;
     for n in 1..=holds {
         fake.holds(ACCOUNT, &format!("SHOP{n}"), &format!("TOK{n}"), &format!("100{n}"));
     }
     let provider = fake.switch_on(&pool, club, ACCOUNT, &["card", "bank"]).await;
     let (desk, boss) = (with_key(&app, EVERYTHING).await, with_key(&app, EVERYTHING).await);
-    Mover { app, pool, fake, desk, boss, club, provider }
+    let lead = with_key(&app, &["imports.run", "people.read", "settings.manage", "billing.read", "billing.write"]).await;
+    Mover { app, pool, fake, desk, boss, lead, club, provider }
 }
 
 pub async fn bring(app: &App, files: &[(&'static str, String)]) -> Import {
@@ -369,9 +373,8 @@ impl Mover {
     }
 
     /// What still stands in the way, as (problem, how many, how many of them accepted).
-    pub async fn blockers(&self, from: Option<NaiveDate>) -> Vec<(String, i64, i64)> {
-        let from = from.map(|f| format!("?from_on={f}")).unwrap_or_default();
-        let ready = self.get(&self.at(&format!("moving/ready{from}"))).await;
+    pub async fn blockers(&self) -> Vec<(String, i64, i64)> {
+        let ready = self.get(&self.at("moving/ready")).await;
         let mut out: Vec<(String, i64, i64)> = ready["blockers"]
             .as_array()
             .unwrap()
@@ -383,8 +386,87 @@ impl Mover {
         out
     }
 
+    async fn leads(&self, method: &str, path: &str, body: Value) -> Value {
+        let r = send(&self.lead, method, path, body, None).await;
+        assert!(r.status.is_success(), "{method} {path}: {} {}", r.status, r.body);
+        r.body
+    }
+
+    /// The guided move of the club.
+    async fn the_move(&self) -> String {
+        let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM platform.move").fetch_optional(&self.pool).await.unwrap();
+        if let Some(id) = known {
+            return format!("/v1/moves/{id}");
+        }
+        let on = month().1 + Days::new(20);
+        let body =
+            json!({ "name": "Tidewater North", "club_id": self.club, "source": "old", "size": "small", "switch_on": on, "billing_day": 1, "lead": "Rosa" });
+        format!("/v1/moves/{}", self.leads("POST", "/v1/moves", body).await["id"].as_str().unwrap())
+    }
+
+    /// Switches a club or some people. Nobody is charged by it.
+    pub async fn turn(&self, body: Value) -> String {
+        let path = self.the_move().await;
+        if body["what"] == "club" {
+            for gate in ["data", "billing", "payments", "staff", "back"] {
+                self.leads("PUT", &format!("{path}/gates/{gate}/pass"), json!({ "reason": "This is only a test club." })).await;
+            }
+        }
+        let turn: Uuid = self.leads("POST", &format!("{path}/turns"), body).await["id"].as_str().unwrap().parse().unwrap();
+        self.app.run(Job::Turn(turn), None).await.unwrap();
+        let state: String = sqlx::query_scalar("SELECT state FROM platform.move_turn WHERE id = $1").bind(turn).fetch_one(&self.pool).await.unwrap();
+        assert_eq!(state, "switched");
+        format!("{path}/turns/{turn}")
+    }
+
+    /// Confirms that the old system stopped, and that Harbor bills what fell due since.
+    pub async fn confirm(&self, turn: &str) -> Reply {
+        let due = self.lead.get(&format!("{turn}/unbilled")).await.body;
+        let open: Vec<&Value> = due.as_array().unwrap().iter().filter(|d| d["reason"].is_null()).map(|d| &d["membership_id"]).collect();
+        if !open.is_empty() {
+            self.leads("PUT", &format!("{turn}/unbilled"), json!({ "memberships": open, "reason": "They stopped before the first" })).await;
+        }
+        let payers = self.lead.get(&format!("{turn}/payers")).await.body.as_array().unwrap().len();
+        send(&self.lead, "POST", &format!("{turn}/confirm"), json!({ "payers": payers }), None).await
+    }
+
+    /// Goes through the switch of the whole club as far as it lets us.
     pub async fn take_over(&self) -> Reply {
-        self.ask("POST", &self.at("charging"), json!({ "owner": "harbor", "from_on": month().0, "old_system_stopped": true })).await
+        let known: Option<(Uuid, Uuid)> =
+            sqlx::query_as("SELECT move_id, id FROM platform.move_turn WHERE what = 'club' AND state = 'switched'").fetch_optional(&self.pool).await.unwrap();
+        let turn = match known {
+            Some((id, turn)) => format!("/v1/moves/{id}/turns/{turn}"),
+            None => self.turn(json!({ "what": "club" })).await,
+        };
+        self.confirm(&turn).await
+    }
+
+    pub async fn back(&self, turn: &str) {
+        self.leads("POST", &format!("{turn}/back"), json!({ "reason": "The new reader does not work" })).await;
+        self.app.run(Job::Turn(turn.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
+    }
+
+    /// Bills this month in the two steps of a first run.
+    pub async fn first_run(&self) -> Uuid {
+        let run = self.looked().await;
+        assert_eq!(self.act(&self.boss, run, json!({ "action": "approve" })).await.status, StatusCode::OK);
+        assert_eq!(self.act(&self.desk, run, json!({ "action": "start", "first": 1 })).await.status, StatusCode::OK);
+        self.bill(run).await;
+        let state: String = sqlx::query_scalar("SELECT state FROM billing.run WHERE id = $1").bind(run).fetch_one(&self.pool).await.unwrap();
+        if state == "paused" {
+            assert_eq!(self.act(&self.desk, run, json!({ "action": "resume" })).await.status, StatusCode::OK);
+            self.bill(run).await;
+        }
+        run
+    }
+
+    /// Who may be charged by Harbor, as `person at club`.
+    pub async fn chargeable(&self) -> Vec<String> {
+        self.texts(
+            "SELECT p.source_key || ' at ' || c.source_key FROM billing.account a JOIN platform.import_record p ON p.target_id = a.person_id AND p.file = 'people'
+             JOIN platform.import_record c ON c.target_id = a.club_id AND c.file = 'clubs' WHERE platform.may_charge(a.club_id, a.person_id) ORDER BY 1",
+        )
+        .await
     }
 
     /// Works this month out.

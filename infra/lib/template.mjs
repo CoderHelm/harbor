@@ -202,7 +202,7 @@ export function template({ version, files, source, helper, updater }) {
   custom("FilesEnd", { Kind: "files", Keep: ref("KeepFilesOnDelete") }, { DependsOn: ["Files", "HelperRole"] });
 
   // Copies of the demo are databases and files, so only a demo's owner may make and remove them.
-  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs"].map((p) => s3("files", `/${p}/*`)))];
+  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs", "moves"].map((p) => s3("files", `/${p}/*`)))];
   fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, DependsOn: ["Release", "BucketDoor"] });
   // Runs before the new program is put in place. Database changes always work with the release before.
   custom("Migration", { Kind: "migrate", Version: version, Program: program, Demo: ref("Demo") }, { DependsOn: ["Migrate", "DatabaseUsers", "MigrateRole", "Files"] });
@@ -226,7 +226,7 @@ export function template({ version, files, source, helper, updater }) {
   });
   fn("Worker", "worker", {
     ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration",
-    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs"].map((p) => s3("files", `/${p}/*`))), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*"))],
+    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*"))],
   });
   fn("Relay", "relay", {
     ...rust("relay", { HARBOR_BUS: ref("Bus") }), Timeout: 60, MemorySize: 256, DependsOn: "Release",
@@ -266,15 +266,17 @@ export function template({ version, files, source, helper, updater }) {
   feed("TellerFeed", "Teller", "Payments", 1, 10);
   feed("UpdaterFeed", "Updater", "UpdateRequests", 1, 2);
   feed("KeeperFeed", "Keeper", "Hosted", 10, 2, demoOnly);
-  const clock = (id, name, target, schedule, State = "ENABLED", rest = {}) => {
-    add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, State, Targets: [{ Id: "it", Arn: att(target) }] }, rest);
+  const clock = (id, name, target, schedule, { State = "ENABLED", job, rest = {} } = {}) => {
+    const it = { Id: "it", Arn: att(target), ...(job ? { Input: JSON.stringify({ job }) } : {}) };
+    add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, State, Targets: [it] }, rest);
     add(`${id}Allowed`, "AWS::Lambda::Permission", { FunctionName: ref(target), Action: "lambda:InvokeFunction", Principal: "events.amazonaws.com", SourceArn: att(id) }, rest);
   };
   // A demo has nothing to tidy and calls nobody. Its own clock looks in the bucket first, so it wakes the database only when a copy has ended.
-  const notInDemo = when("IsDemo", "DISABLED", "ENABLED");
-  clock("Tidy", "tidy", "Worker", "cron(20 9 * * ? *)", notInDemo);
-  clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", notInDemo);
-  clock("Keep", "keep", "Keeper", "rate(15 minutes)", "ENABLED", demoOnly);
+  const State = when("IsDemo", "DISABLED", "ENABLED");
+  clock("Tidy", "tidy", "Worker", "cron(20 9 * * ? *)", { State });
+  clock("Follow", "follow", "Worker", "rate(5 minutes)", { State, job: "follow" });
+  clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", { State });
+  clock("Keep", "keep", "Keeper", "rate(15 minutes)", { rest: demoOnly });
 
   // ------------------------------------------------------------------ sign in
   add("People", "AWS::Cognito::UserPool", {

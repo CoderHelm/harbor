@@ -1,39 +1,20 @@
 -- Bringing payments over from another system: who may charge, what each membership is paid
 -- with, what was paid before, and the proof that it all still works.
 
--- One system at a time charges the cards of a club, and one its bank debits. A club that never
--- had another system has no rows here, and Harbor charges for it.
-CREATE TABLE billing.charging (
-  club_id     uuid NOT NULL REFERENCES platform.club (id),
-  kind        text NOT NULL CHECK (kind IN ('card', 'bank')),
-  owner       text NOT NULL CHECK (owner IN ('old', 'harbor')),
-  -- the first day Harbor bills. Whatever came before belongs to the old system
-  from_on     date,
-  set_by      jsonb NOT NULL,
-  version     int NOT NULL DEFAULT 1,
-  updated_at  timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (club_id, kind),
-  CHECK ((owner = 'harbor') = (from_on IS NOT NULL))
-);
-
 CREATE FUNCTION billing.today(club uuid) RETURNS date LANGUAGE sql STABLE AS $$
-  SELECT (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE id = club
+  SELECT (now() AT TIME ZONE c.time_zone)::date FROM platform.club c WHERE c.id = club
 $$;
 
-CREATE FUNCTION billing.harbor_charges(club uuid, how text, day date) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT coalesce((SELECT owner = 'harbor' AND from_on <= day FROM billing.charging WHERE club_id = club AND kind = how), true)
-$$;
-
--- Memberships and stored cards that come from another system are still charged there.
+-- Memberships and stored cards that come from another system are still charged there, also when
+-- nobody has planned a move. A club that Harbor bills already goes on being billed by it.
 CREATE FUNCTION billing.brought_over() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  INSERT INTO billing.charging (club_id, kind, owner, set_by)
-    SELECT c.club_id, k.kind, 'old', '{"kind": "harbor", "name": "Harbor"}'
+  INSERT INTO platform.run_by (id, club_id, area, runner)
+    SELECT gen_random_uuid(), c.club_id, 'payments', 'there'
     FROM (
       SELECT m.club_id FROM added n JOIN memberships.membership m ON m.id = n.target_id WHERE n.file = 'memberships' AND n.source <> 'harbor'
       UNION SELECT a.club_id FROM added n JOIN billing.payment_method p ON p.id = n.target_id JOIN billing.account a ON a.id = p.account_id WHERE n.file = 'payment_methods' AND n.source <> 'harbor'
-    ) c, (VALUES ('card'), ('bank')) k(kind)
-    -- A club that Harbor bills already goes on being billed by it.
+    ) c
     WHERE NOT EXISTS (SELECT 1 FROM billing.run r WHERE r.club_id = c.club_id AND r.kind = 'bill' AND r.state IN ('running', 'paused', 'done'))
     ON CONFLICT DO NOTHING;
   RETURN NULL;
@@ -89,25 +70,49 @@ BEGIN
   rule := CASE WHEN marked > 1 THEN 'several_usual' WHEN any_left > 0 THEN 'no_usual' ELSE 'no_method' END;
 END $$;
 
--- The first day Harbor bills a membership. A far day while the old system still does.
+-- The first day Harbor bills a membership: the day it was confirmed that the other system stopped,
+-- or an earlier one that somebody said Harbor bills. A far day until then, and empty for a club
+-- that never had another system.
 CREATE FUNCTION billing.harbor_from(membership uuid) RETURNS date LANGUAGE sql STABLE AS $$
-  SELECT max(CASE c.owner WHEN 'old' THEN date '9999-12-31' ELSE c.from_on END)
-  FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
-    CROSS JOIN LATERAL billing.pays_with(m.id) w
-    JOIN billing.charging c ON c.club_id = m.club_id AND (w.kind IS NULL OR a.collect = 'invoice' OR c.kind = w.kind)
+  SELECT CASE WHEN o.charge_from IS NULL THEN date '9999-12-31' ELSE least((o.charge_from AT TIME ZONE c.time_zone)::date, (
+      SELECT min(split_part(r.key, ' ', 2)::date) FROM platform.move_reason r JOIN platform.move v ON v.id = r.move_id
+      WHERE v.club_id = m.club_id AND r.about = 'due' AND r.ended_at IS NULL AND split_part(r.key, ' ', 1) = m.id::text)) END
+  FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = m.club_id
+    CROSS JOIN LATERAL (
+      SELECT charge_from FROM (
+        SELECT h.charge_from, 1 AS first FROM platform.person_here h WHERE h.person_id = a.person_id AND h.club_id = m.club_id AND h.ended_at IS NULL AND h.since IS NOT NULL
+        UNION ALL SELECT r.charge_from, 2 FROM platform.run_by r WHERE r.club_id = m.club_id AND r.area = 'payments') x
+      ORDER BY first LIMIT 1) o
   WHERE m.id = membership
 $$;
 
-CREATE FUNCTION billing.only_the_owner_charges() RETURNS trigger LANGUAGE plpgsql AS $$
+-- Somebody who pays in person with the card in their hand is not charged by a system, and a payment
+-- the other system took is only written down.
+CREATE OR REPLACE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE payer uuid; r jsonb := to_jsonb(NEW);
 BEGIN
-  IF NOT billing.harbor_charges(NEW.club_id, NEW.how, billing.today(NEW.club_id)) THEN
-    RAISE EXCEPTION 'the old system still charges the % payments of club %', NEW.how, NEW.club_id;
+  IF TG_TABLE_NAME = 'invoice' AND (r ->> 'kind' <> 'invoice' OR r ->> 'period_start' IS NULL AND r ->> 'run_id' IS NULL)
+    OR TG_TABLE_NAME = 'payment' AND (r ->> 'how' NOT IN ('card', 'bank') OR r ->> 'cause' IN ('desk', 'history')) THEN
+    RETURN NEW;
+  END IF;
+  PERFORM platform.steady();
+  SELECT person_id INTO payer FROM billing.account WHERE id = NEW.account_id;
+  IF NOT platform.may_charge(NEW.club_id, payer) THEN
+    RAISE EXCEPTION 'this payer may still be billed by the current system' USING ERRCODE = 'HB014';
   END IF;
   RETURN NEW;
 END $$;
--- Somebody who pays in person with the card in their hand is not charged by a system.
-CREATE TRIGGER only_the_owner_charges BEFORE INSERT ON billing.payment FOR EACH ROW
-  WHEN (NEW.how IN ('card', 'bank') AND NEW.cause NOT IN ('desk', 'history')) EXECUTE FUNCTION billing.only_the_owner_charges();
+
+-- What was worked out before somebody else took over went by the old answer.
+CREATE FUNCTION billing.worked_out_before() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE billing.run SET state = 'dropped', updated_at = now(), version = version + 1 WHERE club_id = NEW.club_id AND kind = 'bill' AND state IN ('previewing', 'ready');
+  RETURN NULL;
+END $$;
+CREATE TRIGGER worked_out_before AFTER UPDATE ON platform.run_by FOR EACH ROW
+  WHEN (NEW.area = 'payments' AND (OLD.runner, OLD.charge_from) IS DISTINCT FROM (NEW.runner, NEW.charge_from)) EXECUTE FUNCTION billing.worked_out_before();
+CREATE TRIGGER worked_out_before AFTER UPDATE ON platform.person_here FOR EACH ROW
+  WHEN ((OLD.since, OLD.charge_from, OLD.ended_at) IS DISTINCT FROM (NEW.since, NEW.charge_from, NEW.ended_at)) EXECUTE FUNCTION billing.worked_out_before();
 
 CREATE FUNCTION billing.only_the_owner_bills() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -118,12 +123,13 @@ BEGIN
 END $$;
 CREATE TRIGGER only_the_owner_bills BEFORE INSERT ON billing.billed_days FOR EACH ROW WHEN (NEW.billed_by = 'harbor') EXECUTE FUNCTION billing.only_the_owner_bills();
 
--- Whether Harbor has yet to finish a run since it took a club over.
+-- Whether Harbor has yet to finish a run since it last took over a club, or some of its people.
 CREATE FUNCTION billing.first_run_due(club uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT EXISTS (SELECT 1 FROM billing.charging c WHERE c.club_id = club AND c.owner = 'harbor')
-    AND NOT EXISTS (
-      SELECT 1 FROM billing.run r WHERE r.club_id = club AND r.kind = 'bill' AND r.state = 'done'
-        AND r.finished_at >= (SELECT min(updated_at) FROM billing.charging WHERE club_id = club AND owner = 'harbor'))
+  SELECT EXISTS (
+    SELECT 1 FROM (
+      SELECT charge_from FROM platform.run_by WHERE club_id = club AND area = 'payments' AND charge_from IS NOT NULL
+      UNION ALL SELECT charge_from FROM platform.person_here WHERE club_id = club AND ended_at IS NULL AND charge_from IS NOT NULL) x
+    HAVING count(*) > 0 AND NOT EXISTS (SELECT 1 FROM billing.run r WHERE r.club_id = club AND r.kind = 'bill' AND r.state = 'done' AND r.finished_at >= max(x.charge_from)))
 $$;
 
 CREATE FUNCTION billing.first_run_is_held() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -253,6 +259,7 @@ CREATE TABLE memberships.price_change (
   CHECK (ends_on IS NULL OR ends_on >= starts_on),
   CONSTRAINT one_price_at_a_time EXCLUDE USING gist (membership_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&)
 );
+SELECT platform.place_guards();
 
 ALTER TABLE memberships.membership_price_line ADD COLUMN from_change boolean NOT NULL DEFAULT false;
 -- A line whose whole time is taken by a change ends the day before it starts, and has no days.

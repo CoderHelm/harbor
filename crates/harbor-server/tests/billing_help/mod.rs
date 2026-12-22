@@ -66,7 +66,7 @@ pub async fn club(app: App, name: &str, tokens: &[&str]) -> World {
     let pool = app.pool.clone();
     let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = $1").bind(format!("Tidewater {name}")).fetch_one(&pool).await.unwrap();
     // These clubs are Harbor's from the start.
-    sqlx::query("DELETE FROM billing.charging WHERE club_id = $1").bind(club).execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM platform.run_by WHERE club_id = $1").bind(club).execute(&pool).await.unwrap();
     let accounts: Vec<Uuid> = sqlx::query_scalar(
         "SELECT a.id FROM billing.account a JOIN people.person p ON p.id = a.person_id WHERE a.club_id = $1 ORDER BY length(p.first_name), p.first_name",
     )
