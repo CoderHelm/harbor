@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import vm from "node:vm";
+import { build } from "../build.mjs";
+import { SITE } from "../config.mjs";
+import { TEMPLATE } from "../infra/headers.mjs";
+import { page as render } from "../lib/markdown.mjs";
+import { PAGES } from "../lib/pages.mjs";
+
+const dir = mkdtempSync(join(tmpdir(), "harbor-site-"));
+after(() => rmSync(dir, { recursive: true, force: true }));
+const { pages } = build(dir);
+const file = (path) => join(dir, path.endsWith("/") ? `${path}index.html` : path);
+const html = new Map(pages.map((p) => [p, readFileSync(file(p), "utf8")]));
+const ids = (text) => new Set([...text.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
+
+test("every link inside the site leads somewhere", () => {
+  const lost = [];
+  for (const [page, text] of html) for (const [, raw] of [...text.matchAll(/(?:href|src|srcset)="([^"]+)"/g)].flatMap(([all, to]) => (all.startsWith("srcset") ? to.split(", ").map((t) => [0, t.split(" ")[0]]) : [[0, to]]))) {
+    const url = new URL(raw, SITE + page);
+    if (url.origin !== SITE) continue;
+    const path = decodeURIComponent(url.pathname);
+    if (!existsSync(file(path))) lost.push(`${page} to ${raw}`);
+    else if (url.hash && html.has(path) && !ids(html.get(path)).has(decodeURIComponent(url.hash.slice(1)))) lost.push(`${page} to ${raw}, which has no such heading`);
+  }
+  assert.deepEqual(lost, []);
+});
+
+test("a link to the repository names a file that is there", () => {
+  const lost = [];
+  for (const [page, text] of html) for (const [, path] of text.matchAll(/github\.com\/CoderHelm\/harbor\/blob\/main\/([^"#]+)/g)) if (!existsSync(join(import.meta.dirname, "../..", path))) lost.push(`${page} to ${path}`);
+  assert.deepEqual(lost, []);
+});
+
+test("no id is used twice on a page", () => {
+  for (const [page, text] of html) { const all = [...text.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]); assert.deepEqual(all.filter((x, n) => all.indexOf(x) !== n), [], page); }
+});
+
+test("a page loads nothing from anybody else, and runs nothing written into it", () => {
+  for (const [page, text] of html) {
+    assert.doesNotMatch(text, /<(script|img|iframe|source|video)[^>]+(src|srcset)="(https?:)?\/\//, page);
+    assert.doesNotMatch(text, /<script(?![^>]* src=)|<style|\son[a-z]+="| style="/, page);
+  }
+  for (const f of readdirSync(join(dir, "assets")).filter((f) => /\.(css|js)$/.test(f))) assert.doesNotMatch(readFileSync(join(dir, "assets", f), "utf8"), /url\(["']?https?:|@import|fetch\("https?:/, f);
+});
+
+test("every page has a title, a sentence about it, one heading and one address", () => {
+  const titles = new Set();
+  for (const [page, text] of html) {
+    titles.add(text.match(/<title>([^<]+)<\/title>/)[1]);
+    assert.match(text, /<meta name="description" content="[^"]{20,}"/, page);
+    assert.equal(text.match(/<h1[ >]/g)?.length, 1, page);
+    if (page !== "/404.html") assert.ok(text.includes(`<link rel="canonical" href="${SITE}${page}">`), page);
+  }
+  assert.equal(titles.size, html.size);
+  const map = readFileSync(join(dir, "sitemap.xml"), "utf8");
+  for (const page of pages) assert.equal(map.includes(`<loc>${SITE}${page}</loc>`), page !== "/404.html", page);
+});
+
+test("the words keep to the house style", () => {
+  for (const [page, text] of html) assert.doesNotMatch(text.replace(/<(pre|code|svg)[\s\S]*?<\/\1>/g, ""), /[\u2013\u2014\u2190-\u21ff\u2728]|\p{Extended_Pictographic}/u, page);
+});
+
+test("every picture and photograph is used, and every photograph says where it comes from", () => {
+  const all = [...html.values()].join(""), from = readFileSync(join(import.meta.dirname, "../photos/README.md"), "utf8");
+  for (const f of readdirSync(join(import.meta.dirname, "../photos")).filter((f) => f.endsWith(".webp"))) {
+    assert.ok(all.includes(`/assets/${f.replace(".webp", ".")}`), `${f} is on no page`);
+    assert.ok(from.includes(`\`${f.replace(/-\d+\.webp$/, "")}\``), `${f} is not in photos/README.md`);
+  }
+  for (const f of readdirSync(join(import.meta.dirname, "../static/shots"))) assert.ok(all.includes(`/assets/${f.replace(".webp", ".")}`), `${f} is on no page`);
+});
+
+test("every page of the docs has a Markdown twin, and llms.txt lists them all", () => {
+  const list = readFileSync(join(dir, "llms.txt"), "utf8"), lost = [];
+  for (const p of PAGES) {
+    const twin = `${p.path.slice(0, -1)}.md`;
+    assert.ok(list.includes(`(${SITE}${twin})`), twin);
+    const text = readFileSync(join(dir, twin), "utf8");
+    assert.match(text, /^# /, twin);
+    for (const [, path] of text.replace(/```[\s\S]*?```/g, "").matchAll(/\]\(https:\/\/harborforclubs\.com([^)#]+)/g)) if (!existsSync(file(path))) lost.push(`${twin} to ${path}`);
+  }
+  assert.deepEqual(lost, []);
+});
+
+test("notes, steps, boxes to tick, tabs and named columns are understood", () => {
+  const { html: out } = render('> [!WARNING]\n> Stop first.\n\n- [ ] One\n\n```sh tab="curl"\ncurl x\n```\n\n```js tab="Node.js"\nawait fetch("x") // y\n```\n\n| Name | What |\n| --- | --- |\n| a | b |\n', "docs/x.md", {});
+  assert.match(out, /<blockquote class="note warning">\s*<p><strong class="kind">Warning\.<\/strong> Stop first/);
+  assert.match(out, /<li class="box">One/);
+  assert.equal(out.match(/class="tabs"/g).length, 1);
+  assert.equal(out.match(/data-tab="/g).length, 2);
+  assert.match(out, /<span class="k">await<\/span> fetch\(<span class="s">&quot;x&quot;<\/span>\) <span class="c">/);
+  assert.match(out, /<td data-name="What">b/);
+  assert.throws(() => render("[a](nowhere.md)", "docs/x.md", {}), /no such file/);
+});
+
+test("security.txt has not run out", () => {
+  const until = new Date(readFileSync(join(dir, ".well-known/security.txt"), "utf8").match(/Expires: (.+)/)[1]);
+  assert.ok(until > new Date(Date.now() + 30 * 864e5), "give it a new date");
+});
+
+test("the front door sends each address to the right place", () => {
+  const code = TEMPLATE.match(/FunctionCode: !Sub \|\n([\s\S]*?)\n\n {2}Headers:/)[1].replaceAll("${DomainName}", "harborforclubs.com");
+  const ask = (host, uri) => vm.runInNewContext(`${code}; handler(event)`, { event: { request: { uri, headers: { host: { value: host } } } } });
+  const goes = (host, uri) => ask(host, uri).headers?.location?.value;
+  assert.equal(ask("harborforclubs.com", "/").uri, "/index.html");
+  assert.equal(ask("harborforclubs.com", "/docs/api/").uri, "/docs/api/index.html");
+  assert.equal(ask("harborforclubs.com", "/card.jpg").uri, "/card.jpg");
+  assert.equal(ask("harborforclubs.com", "/.well-known/security.txt").uri, "/.well-known/security.txt");
+  assert.equal(goes("harborforclubs.com", "/docs/api"), "https://harborforclubs.com/docs/api/");
+  assert.equal(goes("www.harborforclubs.com", "/docs/"), "https://harborforclubs.com/docs/");
+  assert.equal(goes("www.harborforclubs.com", "/"), "https://harborforclubs.com/");
+  assert.equal(goes("harborforclubs.com", "//example"), "https://harborforclubs.com//example/");
+});

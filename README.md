@@ -2,7 +2,7 @@
 
 Open source club management: members, households, memberships, billing, bookings and access. Rust and PostgreSQL, serverless in your own AWS account, with a documented way to move your data in and out.
 
-> **Harbor is being built and is not ready to run a club yet.** The [roadmap](docs/spec/08-roadmap.md) says exactly what works today.
+> **Harbor is being built and is not ready to run a club yet.** [Where it stands](docs/status.md) says exactly what works today.
 
 ## Why
 
@@ -24,12 +24,13 @@ It starts a database, loads an invented club and prints a link that signs you in
 
 ## Install it
 
-[Install in your AWS account](docs/install.md), from a browser or with one command. There is no release yet, and the install has not been tried in a real account.
+[Install in your AWS account](docs/install.md), from a browser or with one command. Read [where Harbor stands](docs/status.md) first.
 
 ## Read more
 
+- [Documentation](https://harborforclubs.com/docs/)
+- [Moving your data in](docs/moving-in.md)
 - [Specification](docs/spec/README.md)
-- [Moving your data](docs/spec/05-moving-your-data.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
 

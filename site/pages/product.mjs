@@ -1,0 +1,60 @@
+/**
+ * Harbor's own screens, drawn as text that can be read and not as pictures.
+ * The words in them are the product speaking, so they never say he, she, his or her about anybody.
+ */
+import { mark } from "./shell.mjs";
+
+const AREAS = ["Schedule", "Members", "Billing", "Plans", "Move data"];
+/** One screen: the black bar, the name of the area, the page, and a line under it that says whether it exists. */
+const screen = (area, says, body, { building = true, cls = "" } = {}) => `<figure class="screen ${cls}"><div class="glass">
+<div class="ui-bar" aria-hidden="true"><b>${mark}Harbor</b>${AREAS.map((a) => `<span${a === area ? ' class="on"' : ""}>${a}</span>`).join("")}<i>MM</i></div>
+<div class="ui">${body}</div></div>
+<figcaption>${building ? "<strong>Being built.</strong>" : "<strong>Works today.</strong>"} ${says}</figcaption></figure>`;
+const top = (title, sub, buttons = "") => `<div class="ui-top"><div><p class="ui-title">${title}</p><p class="ui-sub">${sub}</p></div>${buttons ? `<p class="ui-go">${buttons}</p>` : ""}</div>`;
+const pill = (text, kind = "") => `<span class="pill ${kind}">${text}</span>`;
+const bad = (text) => `<strong class="bad">${text}</strong>`;
+/** Rows of cells. A cell is text, or a text and the quieter line under it. The last cell stands on the right. */
+const cell = (c) => (Array.isArray(c) ? `<b>${c[0]}</b>${c[1] ? `<small>${c[1]}</small>` : ""}` : c);
+const list = (label, heads, rows, cls = "") => `<div class="ui-list ${cls}"><table aria-label="${label}"><thead><tr>${heads.map((h) => (h ? `<th>${h}</th>` : "<td></td>")).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${cell(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+const facts = (pairs) => `<dl class="ui-facts">${pairs.map(([k, v, small]) => `<div><dt>${k}</dt><dd>${v}${small ? `<small>${small}</small>` : ""}</dd></div>`).join("")}</dl>`;
+
+const NEW = "Shown in the new look that the product is moving to.";
+
+export const members = screen("Members", NEW, top("Members", "818 people at 3 clubs", pill("Add a person", "black"))
+  + `<p class="ui-views"><b>All</b><span>Owing 25</span><span>Frozen 26</span></p>`
+  + list("Members", ["Name", "Plan", "Joined", "Account"], [
+    [["Amara Okafor", "amara.okafor@example.com"], ["Pays for 2 people", ""], "Sep 2023", "Paid"],
+    [["Bartholomew Lindqvist", "b.lindqvist@example.com"], "All Clubs", "Dec 2025", "Paid"],
+    [["Hugo Ito", "hugo.ito@example.com"], "Off Peak", "Jan 2019", bad("Owes $79.00")],
+    [["Jon Bell", "jon.bell@example.com"], ["One Club", "Frozen until Jan 9"], "Sep 2022", "Paid"],
+    [["Mira Solberg", "mira@example.com"], "All Clubs", "Feb 2020", "Paid"],
+  ], "first"), { building: false });
+
+export const junia = screen("Members", NEW, `<div class="ui-top"><div class="ui-who"><span class="face" aria-hidden="true">JO</span><div><p class="ui-title">Junia Okafor</p><p class="ui-sub">9 years old. Member since September 2023</p></div></div><p class="ui-go">${pill("Edit")}</p></div>
+<div class="ui-two"><div><p class="ui-head">Membership</p>${facts([["Plan", "Junior Swim Team, $145.00 a month"], ["Paid by", "<u>Amara Okafor</u>"], ["Started", "Nov 15, 2025"]])}
+<p class="ui-head">Notes</p><p class="ui-note">Allergic to latex. Swim caps are in the drawer under the desk.<small>Front desk, Sep 17, 2026</small></p></div>
+<div class="ui-aside"><p><b>Household</b></p><p><u>Amara Okafor</u><small>May book, pay, sign and pick up</small></p><p><u>Emeka Okafor</u><small>May book and pick up</small></p><p><u>Theo Okafor</u>, 13</p></div></div>`, { building: false });
+
+export const schedule = screen("Schedule", "The day's classes, with what needs you in red.", top("Tuesday, December 22", "9 classes, 128 people booked", pill("Add a class", "black"))
+  + `<p class="ui-days" aria-hidden="true">${["Mon 21", "Tue 22", "Wed 23", "Thu 24", "Fri 25", "Sat 26", "Sun 27"].map((d) => { const [a, b] = d.split(" "); return `<span${b === "22" ? ' class="on"' : ""}>${a}<b>${b}</b></span>`; }).join("")}</p>`
+  + list("Classes on Tuesday", ["Time", "Class", "Coach", "Booked", ""], [
+    [["06:00", "45 min"], ["Ride 45", "Studio 1"], "Mateo", "20 of 20<small>3 waiting</small>", pill("View")],
+    [["07:15", "60 min"], ["Yoga flow", "Hall"], "Lena", "14 of 16", pill("View")],
+    [["09:30", "50 min"], ["Barre", "Studio 2"], bad("No coach"), "10 of 14", pill("Find cover")],
+    [["17:15", "45 min"], ["Kids swim", "Pool"], "Ines", "7 of 8", pill("Check in")],
+  ], "times"));
+
+export const desk = `<figure class="screen desk-screen"><div class="glass"><div class="ui ui-desk"><p class="ui-find">theo</p><div class="ui-who"><span class="face big" aria-hidden="true">TO</span><div><p class="ui-name">Theo Okafor</p><p class="ui-answer good">Come in</p><p class="ui-sub">One Club. Booked for Row 45 at 18:30, Studio 2.</p></div></div><p class="ui-go">${pill("Check in", "black")}${pill("Somebody else")}</p></div></div>
+<figcaption><strong>Being built.</strong> The front desk gives one of three answers, as words: Come in, Ask first, Please wait.</figcaption></figure>`;
+
+export const billing = screen("Billing", "Read the run before it happens. Nothing is charged until somebody approves it.", top("$77,515.00", "January run. 439 people will be charged on Jan 1", pill("Approve the run", "blue"))
+  + `<p class="ui-head">Why it changed</p>` + `<dl class="ui-sum">${[["December", "$74,180.00"], ["31 joined", "$4,126.00"], ["14 left", "-$1,806.00"], ["9 back from a freeze", "$1,161.00"], ["New price for Off Peak", "$612.50"], ["Fewer one time charges", "-$758.50"], ["January", "$77,515.00"]].map(([k, v], n, all) => `<div${n === 0 || n === all.length - 1 ? ' class="sum"' : ""}><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>`
+  + `<p class="ui-head">Look at first</p>` + list("People to look at", ["Who", "Why", ""], [[["12 people", ""], "No way to pay on file", pill("Send a link")], [["Hugo Ito", ""], "Refused twice in December", pill("Open")]], "short"));
+
+export const match = `<figure class="screen"><div class="glass"><div class="ui">${top("Agreements.csv", "10 columns, all matched. 1 word to settle")}${list("Columns of a file", ["Your column", "First values", "In Harbor"], [
+  [["Agreement No", ""], "A70000, A70007", "Membership number"], [["Member No", ""], "10403, 10406", "Person"], [["Begin Date", ""], "11/15/2025, 6/7/2026", "Start date, month first"], [["Payer No", ""], "10400, 10400", "Who pays"], [["Status", ""], "Current, <strong>Winter pause</strong>", pill("Say what it means")],
+], "match")}</div></div><figcaption><strong>Works today.</strong> ${NEW}</figcaption></figure>`;
+
+export const proof = `<figure class="screen"><div class="glass"><div class="ui">${top("Every row is accounted for", "6 rows were refused, each with a reason")}${list("Money in your files and in Harbor", ["Membership prices", "In your files", "In Harbor"], [
+  [["Tidewater Harbour", ""], "$43,995.00", "$43,995.00"], [["Tidewater Lakeside", ""], "$19,768.00", "$19,768.00"], [["Tidewater North Shore", ""], "$30,439.00", "$30,439.00"],
+], "money")}</div></div><figcaption><strong>Works today.</strong> ${NEW}</figcaption></figure>`;
