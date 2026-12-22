@@ -67,7 +67,7 @@ code, .code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .section > header + table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .section > header + table.headed > thead { position: static; width: auto; height: auto; clip-path: none; overflow: visible; } .headed thead th { padding-top: 14px; border-color: var(--line); }
 .section > header + :is(p, form, div) { margin-top: 16px; }
 .facts > div { display: grid; grid-template-columns: 160px minmax(0, 1fr); border-bottom: 1px solid var(--line); } .facts :is(dt, dd) { padding: 14px 0; } .facts dt { padding-right: 16px; color: var(--mute); } .facts dd { color: var(--ink); overflow-wrap: anywhere; }
-.aside { overflow-wrap: anywhere; } .aside + .aside { margin-top: 28px; } .aside h3 { margin-bottom: 6px; } .aside li + li { margin-top: 2px; } .aside a:not(.link) { color: inherit; font-weight: 400; } .aside a:not(.link):hover { text-decoration: underline; text-underline-offset: 3px; }
+.aside { overflow-wrap: anywhere; } .aside + .aside { margin-top: 28px; } .aside h3 { margin-bottom: 6px; } .aside li + li { margin-top: 2px; } .may { margin-top: 8px; } .aside a:not(.link) { color: inherit; font-weight: 400; } .aside a:not(.link):hover { text-decoration: underline; text-underline-offset: 3px; }
 .now { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 44px; padding: 22px 24px; border: 1px solid var(--edge); border-radius: 10px; } .now p { color: var(--mute); }
 .sum > div { display: flex; justify-content: space-between; gap: 24px; padding: 8px 0; } .sum dt { color: var(--mute); } .sum dd { white-space: nowrap; } .sum > :last-child { margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--ink); font-weight: 600; } .sum > :last-child dt { color: var(--ink); }
 
@@ -79,7 +79,7 @@ tbody > tr > * { padding: 17px 16px 17px 0; border-bottom: 1px solid var(--line)
 tbody th, .log td { overflow-wrap: anywhere; }
 tbody th { color: var(--ink); font-size: 1rem; font-weight: 600; } tr > :last-child { padding-right: 0; }
 .right { text-align: right; } td.right { white-space: nowrap; } td.right small { white-space: normal; }
-.list tbody tr { position: relative; } .opens { color: inherit; font-weight: inherit; text-align: left; } .opens::after { content: ""; position: absolute; inset: 0; } .list tbody tr:hover .opens, tr[aria-current] .opens { text-decoration: underline; text-underline-offset: 3px; }
+.list tbody tr { position: relative; } .opens { color: inherit; font-weight: inherit; text-align: left; } .opens::after { content: ""; position: absolute; inset: 0; } .list tbody tr:hover :is(.opens, span.link), .list tr:has(.opens:focus-visible) span.link, tr[aria-current] .opens { text-decoration: underline; text-underline-offset: 3px; }
 .opens:focus-visible { outline: none; } .opens:focus-visible::after { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 2px; } .list td :is(a, button) { position: relative; z-index: 1; }
 .old { opacity: .5; transition: opacity .15s .1s; }
 .group > * { padding-top: 28px; color: var(--ink); font-size: 1.0625rem; font-weight: 700; }
@@ -144,7 +144,8 @@ dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
   .wide { padding: 0 20px; } main.wide { padding-bottom: 64px; }
   .bar > div:first-child { gap: 20px; } .bar > div:first-child nav, .bar .only-large { display: none; } .bar .home { margin-right: auto; } .bar > div:first-child button { min-height: 44px; font-weight: 500; } .only-small { display: block; }
   #menu { display: block; padding-bottom: 20px; } #menu nav { display: block; } #menu nav a { display: flex; align-items: center; min-height: 48px; border-top: 1px solid #38383c; font-size: 1.0625rem; } #menu .menu-of { display: flex; border-top: 1px solid #38383c; } .named { width: 100%; min-height: 48px; text-align: left; font-size: 1.0625rem; font-weight: 500; }
-  .pages > div { gap: 22px; height: 52px; overflow-x: auto; scrollbar-width: none; } .pages nav { gap: 22px; } .pages :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; }
+  /* The club stays in sight, and the pages get a line of their own that scrolls */
+  .pages > div { flex-wrap: wrap; gap: 0 22px; height: auto; min-height: 52px; } .pages b { margin: 0; line-height: 52px; } .pages nav { order: 1; width: 100%; gap: 22px; overflow-x: auto; scrollbar-width: none; } .pages nav a:focus-visible { outline-offset: -2px; } .pages :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; }
   h1 { font-size: 1.75rem; line-height: 2.125rem; } .top { flex-wrap: wrap; gap: 16px; padding: 28px 0 24px; } .top > div:not(.actions) { flex: 1 0 100%; } .top p { font-size: 1rem; line-height: 1.5rem; } .top .actions { width: 100%; }
   .person { gap: 16px; } .person .initials { width: 64px; height: 64px; font-size: 1.25rem; } .person > div:not(.actions) { flex: 1 0 calc(100% - 80px); }
   .views { margin-inline: -20px; padding-inline: 20px; } .views a { padding-top: 10px; padding-bottom: 8px; }

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import api, { ask } from "../api";
-import { count, many } from "../format";
+import { count } from "../format";
 
 /** Counted by the server up to this many. */
 const MOST = 1000;
@@ -23,4 +23,3 @@ export const counting = (standing: string, club: string) => ({
 });
 export const useCount = (standing: string, club: string) => { const n = useQuery(counting(standing, club)).data; return n === undefined ? undefined : howMany(n); };
 export const useOverview = () => useQuery({ queryKey: ["overview"], queryFn: () => ask(api.GET("/v1/overview")) });
-export const memberships = (n: number) => many(n, "active membership");

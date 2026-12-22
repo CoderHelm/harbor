@@ -43,6 +43,11 @@ test("the overview leads to the people behind a number", async () => {
   await expect(page.getByLabel("Needs attention")).toContainText("Owes $");
 });
 
+test("an account with nothing to pay says so", async () => {
+  await page.goto("/members");
+  await expect(page.getByRole("cell", { name: "Nothing due" }).first()).toBeVisible();
+});
+
 test("anyone is found from the keyboard", async () => {
   await page.goto("/plans");
   await expect(page.getByRole("heading", { name: "Plans", exact: true })).toBeVisible();
