@@ -15,9 +15,9 @@ use uuid::Uuid;
 use crate::access::need_for;
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begun, event};
+use crate::change::{Answer, and, audit, begun, event};
 use crate::db::{fixed, lock_key};
-use crate::documents::{self, of_person, paper_of};
+use crate::documents::{self, club_of, of_person, paper_of};
 use crate::error::{Error, Problem, Result};
 use crate::export::Export;
 use crate::merge::pointing_at;
@@ -70,11 +70,12 @@ pub async fn prove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let how = words("how", &body.how, "Say in a few words how you know.")?;
     let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/relationships/{id}/proof"));
     let tx = &mut change.tx;
-    let tie: Option<(Uuid, bool)> = sqlx::query_as("SELECT to_person_id, 'sign_for' = ANY(rights) FROM people.relationship WHERE id = $1 FOR UPDATE")
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await?;
-    let (child, may) = tie.ok_or_else(|| Error::not_found("relationship"))?;
+    let tie: Option<(Uuid, Uuid, bool)> =
+        sqlx::query_as("SELECT from_person_id, to_person_id, 'sign_for' = ANY(rights) FROM people.relationship WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let (guardian, child, may) = tie.ok_or_else(|| Error::not_found("relationship"))?;
     of_person(tx, &caller, "documents.write", child, "relationship").await?;
     if !may {
         return Err(Error::conflict("They have no right to sign for this person."));
@@ -86,7 +87,7 @@ pub async fn prove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    audit(tx, &actor, "right_proof.noted", ("relationship", id), Some(child), None, Some(json!({ "how": how }))).await?;
+    audit(tx, &actor, "right_proof.noted", ("relationship", id), Some(child), None, Some(json!({ "how": how, "with_id": guardian }))).await?;
     event(tx, &actor, "right_proof.noted", ("relationship", id), 1, json!({ "person_id": child })).await?;
     change.finish(&app, Answer { status: StatusCode::OK, version: None, body: json!({ "how": how }) }).await
 }
@@ -125,7 +126,8 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     if done.rows_affected() == 0 {
         return Err(Error::conflict("It was taken back already."));
     }
-    audit(tx, &actor, "document.taken_back", ("document", id), Some(person), None, Some(json!({ "why": why, "said_by": body.said_by }))).await?;
+    let line = json!({ "reason": why, "with_id": body.said_by, "club_id": club_of(tx, id).await? });
+    audit(tx, &actor, "document.taken_back", ("document", id), Some(person), None, Some(line)).await?;
     event(tx, &actor, "document.taken_back", ("document", id), 2, json!({ "person_id": person })).await?;
     change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
 }
@@ -176,7 +178,7 @@ enum Before {
     Wrong(String),
 }
 
-async fn write_before(tx: &mut PgConnection, caller: &Caller, club: Option<Uuid>, signed_in: &str, p: &PaperBefore) -> Result<Before> {
+async fn write_before(tx: &mut PgConnection, caller: &Caller, club: Option<Uuid>, signed_in: &str, all: Uuid, p: &PaperBefore) -> Result<Before> {
     let wrong = |detail: &str| Ok(Before::Wrong(detail.into()));
     let person: Option<Uuid> = match (p.person_id, &p.system, &p.old_id) {
         (Some(id), _, _) => Some(id),
@@ -245,7 +247,7 @@ async fn write_before(tx: &mut PgConnection, caller: &Caller, club: Option<Uuid>
         ("document", id),
         Some(person),
         None,
-        Some(json!({ "title": title, "signed_on": p.signed_on, "signed_in": signed_in })),
+        Some(json!({ "title": title, "signed_on": p.signed_on, "signed_in": signed_in, "club_id": club, "part_of": all })),
     )
     .await?;
     event(&mut *tx, actor, "document.recorded", ("document", id), 1, json!({ "person_id": person, "club_id": club })).await?;
@@ -263,13 +265,18 @@ pub async fn before(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     }
     let signed_in = words("signed_in", &body.signed_in, "Say in which system they were signed.")?;
     let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/documents/signed-before");
+    let all = Uuid::now_v7();
     let mut said = PapersBeforeResult { written: 0, known: 0, problems: vec![] };
     for (row, paper) in body.papers.iter().enumerate() {
-        match write_before(&mut change.tx, &caller, body.club_id, &signed_in, paper).await? {
+        match write_before(&mut change.tx, &caller, body.club_id, &signed_in, all, paper).await? {
             Before::Written => said.written += 1,
             Before::Known => said.known += 1,
             Before::Wrong(detail) => said.problems.push(PaperBeforeProblem { row, detail }),
         }
+    }
+    if said.written > 0 {
+        let line = json!({ "signed_in": signed_in, "club_id": body.club_id, "part_of": all, "count": said.written });
+        audit(&mut change.tx, &caller.actor(), "documents.recorded", ("papers_before", all), None, None, Some(line)).await?;
     }
     change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&said)? }).await
 }
@@ -321,7 +328,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     .await?;
     // A rule has no id of its own. Its kind stands in what is written down.
     let actor = caller.actor();
-    audit(tx, &actor, "keep_rule.changed", ("keep_rule", Uuid::nil()), None, Some(serde_json::to_value(&was)?), Some(serde_json::to_value(&now)?)).await?;
+    audit(tx, &actor, "keep_rule.set", ("keep_rule", Uuid::nil()), None, Some(serde_json::to_value(&was)?), Some(serde_json::to_value(&now)?)).await?;
     event(tx, &actor, "keep_rule.changed", ("keep_rule", Uuid::nil()), now.version, json!({ "kind": now.kind })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, now.version, &now)?).await
 }
@@ -371,7 +378,7 @@ pub async fn place_hold(State(app): State<App>, caller: Caller, Path(id): Path<U
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    audit(tx, &actor, "hold.placed", ("hold", hold), Some(id), None, Some(json!({ "why": why }))).await?;
+    audit(tx, &actor, "hold.placed", ("hold", hold), Some(id), None, Some(json!({ "reason": why }))).await?;
     event(tx, &actor, "hold.placed", ("hold", hold), 1, json!({ "person_id": id })).await?;
     let made = hold_of(tx, id).await?;
     change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(made)? }).await
@@ -535,7 +542,8 @@ pub async fn forget(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::conflict("Somebody asked for this already."));
     }
     let said = forgetting(tx, id).await?;
-    audit(tx, &actor, "papers.forget_asked", ("person", id), Some(id), None, Some(json!({ "why": why, "goes": said.goes, "stays": said.stays.len() }))).await?;
+    audit(tx, &actor, "papers.forget_asked", ("person", id), Some(id), None, Some(json!({ "reason": why, "goes": said.goes, "stays": said.stays.len() })))
+        .await?;
     event(tx, &actor, "papers.forget_asked", ("person", id), 1, json!({ "person_id": id })).await?;
     change.finish(&app, Answer { status: StatusCode::ACCEPTED, version: None, body: serde_json::to_value(&said)? }).await
 }
@@ -574,16 +582,8 @@ pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .execute(&mut **tx)
         .await?;
     let said = forgetting(tx, id).await?;
-    audit(
-        tx,
-        &actor,
-        "papers.forget_agreed",
-        ("person", id),
-        Some(id),
-        None,
-        Some(json!({ "why": said.request.why, "goes": said.goes, "stays": said.stays.len() })),
-    )
-    .await?;
+    let line = json!({ "reason": said.request.why, "count": said.goes, "stays": said.stays.len(), "part_of": part_of(tx, id).await? });
+    audit(tx, &actor, "papers.forget_agreed", ("person", id), Some(id), None, Some(line)).await?;
     event(tx, &actor, "papers.forget_agreed", ("person", id), 2, json!({ "person_id": id })).await?;
     let answer = change.finish(&app, Answer { status: StatusCode::ACCEPTED, version: None, body: serde_json::to_value(&said)? }).await?;
     app.start(Job::Keep).await?;
@@ -608,13 +608,18 @@ pub async fn stop(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
 }
 
+/// What every line about the papers of one request has in common.
+async fn part_of(db: &mut PgConnection, person: Uuid) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar("SELECT part_of FROM documents.forget_request WHERE person_id = $1").bind(person).fetch_optional(db).await?)
+}
+
 /// Why something may go and who said so, for the line that stays in the audit log when it is gone.
 async fn because(db: &mut PgConnection, person: Uuid, kind: &str) -> Result<Value> {
     let request = forget_request(&mut *db, person).await?.filter(|r| r.approved_at.is_some());
     let years: i32 = sqlx::query_scalar("SELECT years FROM documents.keep_rule WHERE kind = $1").bind(kind).fetch_one(&mut *db).await?;
     Ok(match request {
-        Some(r) => json!({ "why": r.why, "asked_by": r.asked_by, "agreed_by": r.approved_by, "years_kept": years }),
-        None => json!({ "why": "Its time was up", "years_kept": years }),
+        Some(r) => json!({ "reason": r.why, "asked_by": r.asked_by, "agreed_by": r.approved_by, "years_kept": years, "part_of": part_of(db, person).await? }),
+        None => json!({ "reason": "Its time was up", "years_kept": years }),
     })
 }
 
@@ -645,7 +650,7 @@ pub async fn sweep(app: &App) -> Result<()> {
         .fetch_optional(&mut *tx)
         .await?;
         let Some((key, kind, what)) = still else { continue };
-        let because = because(&mut tx, person, &kind).await?;
+        let because = and(because(&mut tx, person, &kind).await?, json!({ "club_id": club_of(&mut tx, id).await? }))?;
         sqlx::query("DELETE FROM documents.answer WHERE document_id = $1").bind(id).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM documents.document WHERE id = $1").bind(id).execute(&mut *tx).await?;
         audit(&mut tx, &actor, "document.cleared", ("document", id), Some(person), Some(what), Some(because)).await?;
@@ -678,7 +683,7 @@ pub async fn sweep(app: &App) -> Result<()> {
         .execute(&mut *tx)
         .await?;
         if gone.rows_affected() > 0 {
-            let because = because(&mut tx, person, "health").await?;
+            let because = and(because(&mut tx, person, "health").await?, json!({ "club_id": club_of(&mut tx, id).await? }))?;
             audit(&mut tx, &actor, "health_answers.cleared", ("document", id), Some(person), None, Some(because)).await?;
             event(&mut tx, &actor, "health_answers.cleared", ("document", id), 3, json!({ "person_id": person })).await?;
         }
@@ -699,7 +704,7 @@ pub async fn sweep(app: &App) -> Result<()> {
         sqlx::query("SELECT id FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;
         let file: Option<(String, Value, Option<Value>)> = sqlx::query_as(
             "SELECT object_key, jsonb_build_object('kind', content_type, 'dated', created_at::date, 'file_sha256', file_sha256),
-               CASE WHEN removed_at IS NOT NULL THEN jsonb_build_object('why', removed_why, 'taken_off_by', removed_by->>'name', 'taken_off_on', removed_at::date) END
+               CASE WHEN removed_at IS NOT NULL THEN jsonb_build_object('reason', removed_why, 'taken_off_by', removed_by->>'name', 'taken_off_on', removed_at::date) END
              FROM documents.attachment WHERE id = $1 AND NOT documents.held(person_id)",
         )
         .bind(id)

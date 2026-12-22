@@ -164,6 +164,35 @@ pub async fn audit(
     Ok(())
 }
 
+/// Somebody looked at something that is not for everybody, or was refused. The same again within the hour adds no line.
+/// Call it inside a transaction.
+pub async fn looked(tx: &mut PgConnection, actor: &Value, action: &str, subject: (&str, Uuid), person: Uuid, after: Value) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(crate::db::lock_key(&format!("looked {action} {} {}", subject.1, actor["id"])))
+        .execute(&mut *tx)
+        .await?;
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM platform.audit_log WHERE person_id = $1 AND occurred_at > now() - interval '1 hour' AND action = $2 AND subject_id = $3
+           AND actor->>'kind' = $4->>'kind' AND actor->>'id' IS NOT DISTINCT FROM $4->>'id')",
+    )
+    .bind(person)
+    .bind(action)
+    .bind(subject.1)
+    .bind(actor)
+    .fetch_one(&mut *tx)
+    .await?;
+    if known { Ok(()) } else { audit(tx, actor, action, subject, Some(person), None, Some(after)).await }
+}
+
+/// A line's fields, with these beside them.
+pub fn and(line: impl serde::Serialize, more: Value) -> Result<Value> {
+    let mut line = serde_json::to_value(line)?;
+    if let (Some(line), Value::Object(more)) = (line.as_object_mut(), more) {
+        line.extend(more);
+    }
+    Ok(line)
+}
+
 pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&str, Uuid), sequence: i32, data: Value) -> Result<()> {
     // The actor's name stays in the audit log. An event carries ids only.
     let mut actor = actor.clone();

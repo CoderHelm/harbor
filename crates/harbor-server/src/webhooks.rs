@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
-use crate::change::{Answer, audit, begun, event, expected_version};
+use crate::change::{Answer, and, audit, begun, event, expected_version};
 use crate::error::{Error, Problem, Result};
 use crate::outside::check_url;
 
@@ -115,10 +115,16 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
         .execute(&mut **tx)
         .await?;
     let actor = caller.actor();
-    audit(tx, &actor, "webhook.added", ("webhook", id), None, None, Some(serde_json::to_value(&body)?)).await?;
+    audit(tx, &actor, "webhook.added", ("webhook", id), None, None, Some(line(&body, &body.url)?)).await?;
     event(tx, &actor, "webhook.added", ("webhook", id), 1, json!({})).await?;
     let made = WithSecret { endpoint: endpoint(tx, id).await?, secret: Some(secret), shown_before: false };
     change.finish_once(&app, Answer::new(StatusCode::CREATED, 1, &made)?, &["secret"]).await
+}
+
+/// A webhook in the audit log. The rest of its address may hold a key, so only where it goes is written down.
+fn line(of: impl Serialize, url: &str) -> Result<Value> {
+    let place = url.trim().split('/').take(3).collect::<Vec<_>>().join("/");
+    and(of, json!({ "url": place.split(['?', '#']).next() }))
 }
 
 async fn locked(tx: &mut PgConnection, id: Uuid, expected: i32) -> Result<Endpoint> {
@@ -155,7 +161,12 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     }
     let after = endpoint(tx, id).await?;
     let actor = caller.actor();
-    audit(tx, &actor, "webhook.changed", ("webhook", id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&after)?)).await?;
+    let action = match (before.switched_off_at, after.switched_off_at) {
+        (None, Some(_)) => "webhook.switched_off",
+        (Some(_), None) => "webhook.switched_on",
+        _ => "webhook.edited",
+    };
+    audit(tx, &actor, action, ("webhook", id), None, Some(line(&before, &before.url)?), Some(line(&after, &after.url)?)).await?;
     event(tx, &actor, "webhook.changed", ("webhook", id), after.version, json!({})).await?;
     change.finish(&app, Answer::new(StatusCode::OK, after.version, &after)?).await
 }
@@ -178,7 +189,7 @@ pub async fn new_secret(State(app): State<App>, caller: Caller, Path(id): Path<U
         .await?;
     let endpoint = endpoint(tx, id).await?;
     let (actor, version) = (caller.actor(), endpoint.version);
-    audit(tx, &actor, "webhook.secret_changed", ("webhook", id), None, None, None).await?;
+    audit(tx, &actor, "webhook.secret_renewed", ("webhook", id), None, None, None).await?;
     event(tx, &actor, "webhook.secret_changed", ("webhook", id), version, json!({})).await?;
     let made = WithSecret { endpoint, secret: Some(secret), shown_before: false };
     change.finish_once(&app, Answer::new(StatusCode::OK, version, &made)?, &["secret"]).await
@@ -291,7 +302,7 @@ pub async fn resend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::conflict("This webhook is switched off."));
     }
     let actor = caller.actor();
-    audit(tx, &actor, "webhook.sent_again", ("webhook_delivery", made), None, None, Some(json!({ "of": id }))).await?;
+    audit(tx, &actor, "webhook.sent_again", ("webhook_delivery", made), None, None, Some(json!({ "with_id": id }))).await?;
     let row: WebhookDelivery = sqlx::query_as(crate::db::fixed(format!("{DELIVERY} WHERE d.id = $1"))).bind(made).fetch_one(&mut **tx).await?;
     let answer = change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&row)? }).await?;
     app.start(Job::Send).await?;

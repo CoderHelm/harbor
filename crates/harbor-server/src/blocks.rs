@@ -101,7 +101,16 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     let what: Vec<&str> = SCOPE.iter().filter(|s| scope.contains(&s.0)).map(|s| s.1).collect();
     let until = made.ends_on.map_or(String::new(), |d| format!(" until {d}"));
     let says = format!("No {}{until}, at {}.", what.join(", "), made.club.as_deref().unwrap_or("every club"));
-    audit(tx, &actor, "block.added", ("block", block), Some(person), None, Some(json!({ "title": "Blocked", "says": says, "reason": reason }))).await?;
+    audit(
+        tx,
+        &actor,
+        "block.added",
+        ("block", block),
+        Some(person),
+        None,
+        Some(json!({ "title": "Blocked", "says": says, "reason": reason, "club_id": body.club_id })),
+    )
+    .await?;
     event(
         tx,
         &actor,
@@ -151,8 +160,16 @@ pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         .execute(&mut **tx)
         .await?;
     let made: Block = sqlx::query_as(crate::db::fixed(format!("{ROWS} WHERE b.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
-    audit(tx, &actor, "block.lifted", ("block", id), Some(person), None, Some(json!({ "title": "Block lifted", "says": format!("It was: {}", made.reason) })))
-        .await?;
+    audit(
+        tx,
+        &actor,
+        "block.lifted",
+        ("block", id),
+        Some(person),
+        None,
+        Some(json!({ "title": "Block lifted", "says": format!("It was: {}", made.reason), "club_id": club })),
+    )
+    .await?;
     event(tx, &actor, "person.unblocked", ("person", person), made.version, json!({ "block_id": id })).await?;
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
     change.finish(&app, answer).await

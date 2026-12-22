@@ -177,7 +177,11 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(key): Path<String
     audit(
         tx,
         &actor,
-        "message_kind.changed",
+        match (before.switched_on, now.switched_on) {
+            (false, true) => "message_kind.switched_on",
+            (true, false) => "message_kind.switched_off",
+            _ => "message_kind.set",
+        },
         subject,
         None,
         Some(json!({ "kind": key, "switched_on": before.switched_on })),

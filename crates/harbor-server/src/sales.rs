@@ -101,7 +101,16 @@ pub async fn choose_methods(State(app): State<App>, caller: Caller, headers: Hea
         .await?;
     let now = methods_at(tx, club.id).await?;
     let actor = caller.actor();
-    audit(tx, &actor, "pay_methods.changed", ("club", club.id), None, Some(json!({ "methods": before })), Some(json!({ "methods": body.methods }))).await?;
+    audit(
+        tx,
+        &actor,
+        "pay_methods.set",
+        ("club", club.id),
+        None,
+        Some(json!({ "methods": before })),
+        Some(json!({ "methods": body.methods, "club_id": club.id })),
+    )
+    .await?;
     event(tx, &actor, "pay_methods.changed", ("club", club.id), 1, json!({})).await?;
     change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&now)? }).await
 }
@@ -445,7 +454,9 @@ async fn finish_sale(app: App, mut change: crate::change::Change, caller: &Calle
     let tx = &mut change.tx;
     let actor = caller.actor();
     let made = read_sale(tx, sale.id).await?;
-    let after = json!({ "number": made.head.number, "total_minor": made.head.total_minor, "currency": made.head.currency, "reason": sale.reason });
+    let after = json!({
+        "number": made.head.number, "amount_minor": made.head.total_minor, "currency": made.head.currency, "reason": sale.reason, "club_id": sale.club.id, "with_id": sale.returns,
+    });
     audit(tx, &actor, what, ("sale", sale.id), sale.person, None, Some(after)).await?;
     event(tx, &actor, what, ("sale", sale.id), 1, json!({ "club_id": sale.club.id, "person_id": sale.person, "returns_id": sale.returns })).await?;
     change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await
@@ -718,7 +729,16 @@ pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap
         .execute(&mut **tx)
         .await
         .map_err(refused("drawer_open", "This drawer is open already."))?;
-    audit(tx, &actor, "drawer.opened", ("drawer", id), None, None, Some(json!({ "float_minor": body.float_minor }))).await?;
+    audit(
+        tx,
+        &actor,
+        "drawer.opened",
+        ("drawer", id),
+        None,
+        None,
+        Some(json!({ "amount_minor": body.float_minor, "currency": club.currency, "club_id": club.id })),
+    )
+    .await?;
     event(tx, &actor, "drawer.opened", ("drawer", id), 1, json!({ "club_id": club.id })).await?;
     let made: Drawer = sqlx::query_as(crate::db::fixed(format!("{DRAWER} WHERE d.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
     change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await
@@ -784,8 +804,8 @@ pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         "drawer.counted",
         ("drawer", id),
         None,
-        Some(json!({ "expected_minor": expected })),
-        Some(json!({ "counted_minor": body.counted_minor, "reason": note })),
+        Some(json!({ "amount_minor": expected, "currency": open.currency })),
+        Some(json!({ "amount_minor": body.counted_minor, "currency": open.currency, "reason": note, "club_id": club.id })),
     )
     .await?;
     event(tx, &actor, "drawer.counted", ("drawer", id), 2, json!({ "club_id": club.id, "difference_minor": difference })).await?;

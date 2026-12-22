@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::access::Club;
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begun, event, expected_version, refused};
+use crate::change::{Answer, and, audit, begun, event, expected_version, refused};
 use crate::error::{Error, Problem, Result};
 use crate::people::like;
 
@@ -262,7 +262,9 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     put_on_shelf(tx, id, &club, &body).await?;
     let after = shelf(tx, id, club.id).await?;
     let actor = caller.actor();
-    audit(tx, &actor, "item.changed", ("item", id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&after)?)).await?;
+    let (action, price) =
+        if before.price_minor == after.price_minor { ("item.edited", json!({})) } else { ("item.price_set", json!({ "amount_minor": after.price_minor })) };
+    audit(tx, &actor, action, ("item", id), None, Some(serde_json::to_value(&before)?), Some(and(&after, price)?)).await?;
     event(tx, &actor, "item.changed", ("item", id), after.version, json!({ "club_id": club.id })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, after.version, &after)?).await
 }
@@ -401,8 +403,16 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
     }
     let after = shelf(tx, id, body.club_id).await?;
     let action = format!("stock.{}", body.kind);
-    audit(tx, &actor, &action, ("item", id), None, Some(json!({ "on_hand": before.on_hand })), Some(json!({ "on_hand": after.on_hand, "reason": why })))
-        .await?;
+    audit(
+        tx,
+        &actor,
+        &action,
+        ("item", id),
+        None,
+        Some(json!({ "on_hand": before.on_hand })),
+        Some(json!({ "on_hand": after.on_hand, "reason": why, "club_id": body.club_id, "with_id": body.to_club_id })),
+    )
+    .await?;
     event(tx, &actor, &action, ("item", id), after.version, json!({ "club_id": body.club_id, "quantity": quantity })).await?;
     change.finish(&app, Answer::new(StatusCode::CREATED, after.version, &after)?).await
 }

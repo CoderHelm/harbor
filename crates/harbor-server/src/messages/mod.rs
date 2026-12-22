@@ -194,7 +194,16 @@ pub async fn change_adapter(
     sqlx::query("UPDATE messages.adapter SET switched_on = $2, version = version + 1 WHERE id = $1").bind(id).bind(body.switched_on).execute(&mut **tx).await?;
     let now: Adapter = sqlx::query_as(crate::db::fixed(format!("{ADAPTER} WHERE id = $1"))).bind(id).fetch_one(&mut **tx).await?;
     let actor = caller.actor();
-    audit(tx, &actor, "adapter.changed", ("message_adapter", id), None, None, Some(json!({ "switched_on": body.switched_on }))).await?;
+    audit(
+        tx,
+        &actor,
+        if body.switched_on { "adapter.switched_on" } else { "adapter.switched_off" },
+        ("message_adapter", id),
+        None,
+        None,
+        Some(json!({ "name": now.name })),
+    )
+    .await?;
     event(tx, &actor, "adapter.changed", ("message_adapter", id), now.version, json!({})).await?;
     let did = format!("switched {} a way for messages to leave Harbor: {}", if body.switched_on { "on" } else { "off" }, described(&now));
     tell_owners(tx, before, &caller, &did).await?;
@@ -237,8 +246,16 @@ pub async fn approve_links(State(app): State<App>, caller: Caller, Path(id): Pat
         .execute(&mut **tx)
         .await?;
     let now: Adapter = sqlx::query_as(crate::db::fixed(format!("{ADAPTER} WHERE id = $1"))).bind(id).fetch_one(&mut **tx).await?;
-    audit(tx, &actor, "adapter.changed", ("message_adapter", id), None, Some(json!({ "links_by": had.links_by })), Some(json!({ "links_by": now.links_by })))
-        .await?;
+    audit(
+        tx,
+        &actor,
+        if body.approved { "adapter.links_allowed" } else { "adapter.links_stopped" },
+        ("message_adapter", id),
+        None,
+        None,
+        Some(json!({ "name": now.name })),
+    )
+    .await?;
     event(tx, &actor, "adapter.changed", ("message_adapter", id), now.version, json!({})).await?;
     let did = format!("{} links to sign to leave Harbor by: {}", if body.approved { "allowed" } else { "no longer allows" }, described(&now));
     let ways = ways_to_tell(tx).await?;
@@ -369,7 +386,8 @@ pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    audit(tx, &actor, "consent.noted", ("consent", consent), Some(id), None, Some(serde_json::to_value(&body)?)).await?;
+    audit(tx, &actor, if body.agreed { "consent.given" } else { "consent.refused" }, ("consent", consent), Some(id), None, Some(serde_json::to_value(&body)?))
+        .await?;
     event(tx, &actor, "person.consent_noted", ("person", id), 1, json!({ "consent_id": consent })).await?;
     change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&body)? }).await
 }

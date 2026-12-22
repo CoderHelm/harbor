@@ -154,7 +154,7 @@ async fn letting_in_against_the_rules_needs_a_reason_and_can_be_taken_back(pool:
     assert_eq!(p.post(&undo, json!({})).await.status, 409);
     let page = p.staff.get(&format!("/v1/desk/entries?club_id={}", p.club)).await.body;
     assert_eq!((&page["in_today"], page["entries"].as_array().unwrap().len()), (&json!(0), 1), "taken back, it stays in the log");
-    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action IN ('entry.overruled', 'entry.undone')").await, 2);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action IN ('door.opened_by_hand', 'entry.undone')").await, 2);
     // The log itself cannot be changed, whoever asks.
     for sql in ["UPDATE access.entry SET let_in = false", "DELETE FROM access.entry", "TRUNCATE access.entry CASCADE"] {
         assert!(sqlx::query(sql).execute(&p.app.pool).await.is_err(), "{sql}");

@@ -52,6 +52,8 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Two links open at once make one paper. A shared screen goes back to the desk by itself after signing or five minutes of nothing, and keeps nothing of the signer.
 - Links nobody made are counted for each address and refused after a few.
 
+**Who did what.** Every change leaves a line in the audit log, saved with the change itself. Its action names what happened, such as `pass.given`, `document.sent` or `block.lifted`, and the line says why where a reason was asked for, at which club, how much money, and what else it was about. When a parent signs, the parent is the one who did it and the child is the one it is about. Opening a signed paper, an attached file or an answer about health leaves a line too, and so does being refused one, once an hour for the same person and the same thing. No line holds an answer about health, a code or a key.
+
 **That nothing changed.** On AWS signed files lie in a bucket of their own, where the storage refuses to change one or delete it before its day. Each file is checked against its fingerprint whenever it is opened. The audit log holds both fingerprints, and is sealed every hour. Each seal covers the one before, with a copy in the same bucket. Harbor looks at old seals again every hour and tells you when a row was changed, added late or removed. `harbor check-audit` looks at all of them. The newest hour is not sealed yet.
 
 **How long.** Each kind of paper has its number of years, counted from the last of these: the day of the paper, the day it runs out, the end of the last membership, and the 18th birthday. The numbers Harbor starts with are not legal advice.

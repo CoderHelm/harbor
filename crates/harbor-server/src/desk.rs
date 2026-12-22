@@ -344,11 +344,11 @@ async fn record(tx: &mut PgConnection, actor: &Value, e: NewEntry<'_>) -> Result
         audit(
             tx,
             actor,
-            if e.let_in { "entry.overruled" } else { "entry.turned_away" },
+            if e.let_in { "door.opened_by_hand" } else { "entry.turned_away" },
             ("entry", id),
             e.person,
             None,
-            Some(json!({ "reason": e.note, "was": e.decision.reason })),
+            Some(json!({ "reason": e.note, "was": e.decision.reason, "club_id": e.club })),
         )
         .await?;
     }
@@ -708,7 +708,7 @@ pub async fn undo_entry(State(app): State<App>, caller: Caller, Path(id): Path<U
     if let Some(guest) = guest {
         sqlx::query("UPDATE access.guest_pass SET used_at = NULL WHERE id = $1").bind(guest).execute(&mut **tx).await?;
     }
-    audit(tx, &actor, "entry.undone", ("entry", id), person, None, None).await?;
+    audit(tx, &actor, "entry.undone", ("entry", id), person, None, Some(json!({ "club_id": club }))).await?;
     event(tx, &actor, "entry.undone", ("entry", id), 2, json!({ "club_id": club, "person_id": person })).await?;
     let now = entry(tx, id).await?;
     change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&now)? }).await
@@ -842,7 +842,8 @@ pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMa
     .bind(&actor)
     .execute(&mut **tx)
     .await?;
-    audit(tx, &actor, "guest.added", ("guest_pass", id), body.host_person_id, None, Some(json!({ "valid_on": day, "reason": extra }))).await?;
+    audit(tx, &actor, "guest.added", ("guest_pass", id), body.host_person_id, None, Some(json!({ "valid_on": day, "reason": extra, "club_id": club.id })))
+        .await?;
     event(tx, &actor, "guest.added", ("guest_pass", id), 1, json!({ "club_id": club.id, "host_id": body.host_person_id })).await?;
     let made = guest(tx, id).await?;
     change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await
@@ -865,7 +866,7 @@ pub async fn cancel_guest(State(app): State<App>, caller: Caller, Path(id): Path
         return Err(Error::conflict("This guest pass was used or cancelled already."));
     }
     let actor = caller.actor();
-    audit(tx, &actor, "guest.cancelled", ("guest_pass", id), had.host_id, None, None).await?;
+    audit(tx, &actor, "guest.cancelled", ("guest_pass", id), had.host_id, None, Some(json!({ "club_id": had.club_id }))).await?;
     event(tx, &actor, "guest.cancelled", ("guest_pass", id), 2, json!({ "club_id": had.club_id })).await?;
     let now = guest(tx, id).await?;
     change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&now)? }).await
@@ -921,7 +922,7 @@ pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     .fetch_one(&mut *tx)
     .await?;
     let actor = caller.actor();
-    audit(&mut tx, &actor, "photo.changed", ("person", id), Some(id), None, None).await?;
+    audit(&mut tx, &actor, "photo.set", ("person", id), Some(id), None, None).await?;
     event(&mut tx, &actor, "person.photo_changed", ("person", id), version, json!({})).await?;
     tx.commit().await?;
     app.publish().await;

@@ -92,6 +92,19 @@ async fn a_parent_signs_for_a_child_and_the_door_opens(pool: PgPool) {
     assert_eq!(p.one::<Value>("SELECT signed_from FROM documents.document").await["address"], "203.0.113.9");
     let r = p.staff.get(&format!("/v1/documents/{}/health-answers", id(doc))).await;
     assert_eq!(r.status, 403, "a key for documents does not read health");
+    // Who opened it is written down once an hour for each of them, and so is who was refused. No line holds an answer.
+    p.staff.get(&format!("/v1/documents/{}/file", id(doc))).await;
+    let lines: Vec<(String, String, Uuid)> =
+        sqlx::query_as("SELECT action, actor->>'kind', person_id FROM platform.audit_log WHERE action IN ('document.opened', 'health_answers.refused', 'document.signed') ORDER BY id")
+            .fetch_all(&p.app.pool)
+            .await
+            .unwrap();
+    let line = |action: &str, kind: &str| (action.to_string(), kind.to_string(), p.leo);
+    assert_eq!(
+        lines,
+        [line("document.signed", "person"), line("document.opened", "key"), line("document.opened", "person"), line("health_answers.refused", "key")]
+    );
+    assert!(!p.one::<String>("SELECT string_agg(a::text, ' ') FROM platform.audit_log a").await.contains("inhaler"));
 
     // Nobody can change it: not through the database, and a changed file is not handed out.
     for sql in ["UPDATE documents.document SET signed_name = 'X'", "DELETE FROM documents.document", "UPDATE documents.answer SET value = 'true'"] {

@@ -17,9 +17,9 @@ use crate::access::{self, AtClub, Club};
 use crate::address::Address;
 use crate::app::App;
 use crate::auth::{self, Caller};
-use crate::change::{Answer, audit, begun, event};
+use crate::change::{Answer, audit, begun, event, looked};
 use crate::developer::limits::{self, Limit};
-use crate::documents::{FILES, Question, club_for, download, fill, locked_file, needed, print_of, values};
+use crate::documents::{self, FILES, Question, club_for, download, fill, locked_file, needed, print_of, values};
 use crate::error::{Error, Problem, Result};
 use crate::messages;
 use crate::messages::facts::{self, Facts, Happened, To, tame};
@@ -305,7 +305,17 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         .await?;
     }
     let sent = sent_to.is_some();
-    audit(tx, &actor, "sign_link.made", ("sign_link", link), Some(id), None, Some(json!({ "papers": says.len(), "handed": handed }))).await?;
+    let action = if sent { "document.sent" } else { "sign_link.made" };
+    audit(
+        tx,
+        &actor,
+        action,
+        ("sign_link", link),
+        Some(id),
+        None,
+        Some(json!({ "count": says.len(), "handed": handed, "with_id": signer, "club_id": club.id })),
+    )
+    .await?;
     event(tx, &actor, "sign_link.made", ("sign_link", link), 1, json!({ "person_id": id, "signer_id": signer, "handed": handed })).await?;
     let made = SigningLink { url: (!sent).then_some(url), shown_before: false, signer_person_id: signer, signer: name, papers: says, expires_at, sent };
     let answer = change.finish_once(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }, &["url"]).await?;
@@ -742,11 +752,11 @@ pub async fn send_code(State(app): State<App>, link: SignLink) -> Result<Json<Si
 #[utoipa::path(post, path = "/v1/sign/code/check", operation_id = "checkSignCode", tag = "Signing", params(("X-Harbor-Link" = String, Header)), request_body = SignCode,
     responses((status = 200, body = SignPass), (status = 401, body = Problem), (status = 422, body = Problem)))]
 pub async fn check_code(State(app): State<App>, link: SignLink, Json(body): Json<SignCode>) -> Result<Json<SignPass>> {
-    let mut db = app.pool.acquire().await?;
-    let row = find_link(&app, &mut db, &link).await?;
+    let mut tx = app.pool.begin().await?;
+    let row = find_link(&app, &mut tx, &link).await?;
     let code: String = body.code.chars().filter(char::is_ascii_digit).collect();
     let pass = auth::secret();
-    // One statement, saved at once: two tries at the same time are two tries.
+    // One statement: two tries at the same time are two tries.
     let right: Option<(bool,)> = sqlx::query_as(
         "UPDATE documents.sign_link SET code_tries = code_tries + 1, pass_hash = CASE WHEN code_hash = $2 THEN $3 ELSE pass_hash END, code_until = CASE WHEN code_hash = $2 THEN now() ELSE code_until END
          WHERE id = $1 AND code_hash IS NOT NULL AND code_until > now() AND code_tries < $4 RETURNING code_hash = $2",
@@ -755,8 +765,13 @@ pub async fn check_code(State(app): State<App>, link: SignLink, Json(body): Json
     .bind(auth::hash(&format!("{}{code}", row.id)))
     .bind(auth::hash(&pass))
     .bind(TRIES)
-    .fetch_optional(&mut *db)
+    .fetch_optional(&mut *tx)
     .await?;
+    if !matches!(right, Some((true,))) {
+        let outside = json!({ "kind": "outside", "name": "Whoever has the link" });
+        looked(&mut tx, &outside, "sign_code.refused", ("sign_link", row.id), row.signer_person_id, json!({})).await?;
+    }
+    tx.commit().await?;
     match right {
         Some((true,)) => Ok(Json(SignPass { pass })),
         Some((false,)) => Err(Error::invalid("code", "That is not the code. Look at the newest message.")),
@@ -1029,7 +1044,7 @@ pub async fn sign(State(app): State<App>, link: SignLink, address: Address, head
         .await?;
     let actor = json!({ "kind": "person", "id": link.signer_person_id, "name": now_reads.signer });
     // With both fingerprints in the audit log, its seals cover the paper as well.
-    let prints = json!({ "title": paper.title, "text_sha256": paper.text_sha256, "file_sha256": hex::encode(Sha256::digest(&bytes)) });
+    let prints = json!({ "title": paper.title, "text_sha256": paper.text_sha256, "file_sha256": hex::encode(Sha256::digest(&bytes)), "signed_as": item.signed_as, "club_id": item.club_id });
     audit(&mut tx, &actor, "document.signed", ("document", id), Some(body.person_id), None, Some(prints)).await?;
     event(&mut tx, &actor, "document.signed", ("document", id), 1, json!({ "person_id": body.person_id, "club_id": item.club_id })).await?;
     if finished.rows_affected() > 0 {
@@ -1061,8 +1076,11 @@ pub async fn copy(State(app): State<App>, link: SignLink, Path(id): Path<Uuid>) 
     if standing(&mut db, row.signer_person_id, person, asked_of(&signed_as), today).await? != Some(signed_as.as_str()) {
         return Err(Error::not_found("copy"));
     }
+    let name: String =
+        sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(row.signer_person_id).fetch_one(&mut *db).await?;
     drop(db);
     let (title, bytes) = locked_file(&app, id).await?;
+    documents::opened(&app, &json!({ "kind": "person", "id": row.signer_person_id, "name": name }), person, id).await?;
     download(&format!("{title}.pdf"), FILES, bytes)
 }
 

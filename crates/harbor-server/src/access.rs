@@ -389,7 +389,7 @@ pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     .map_err(refused("entry_credential_live", "Someone else has this card. Switch it off on their page first."))?;
     let actor = caller.actor();
     let card = made.id.unwrap_or_default();
-    audit(tx, &actor, "card.added", ("card", card), Some(id), None, Some(json!({ "kind": made.kind }))).await?;
+    audit(tx, &actor, "pass.given", ("card", card), Some(id), None, Some(json!({ "kind": made.kind }))).await?;
     event(tx, &actor, "card.added", ("card", card), 1, json!({ "person_id": id })).await?;
     change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await
 }
@@ -432,7 +432,7 @@ pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     .await?;
     let actor = caller.actor();
     let card = ended.id.unwrap_or_default();
-    audit(tx, &actor, "card.ended", ("card", card), Some(id), None, Some(json!({ "reason": why }))).await?;
+    audit(tx, &actor, "pass.taken_back", ("card", card), Some(id), None, Some(json!({ "reason": why }))).await?;
     event(tx, &actor, "card.ended", ("card", card), 2, json!({ "person_id": id })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, 2, &ended)?).await
 }
@@ -488,7 +488,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     .await?;
     let saved = saved.ok_or_else(Error::stale)?;
     let actor = caller.actor();
-    audit(tx, &actor, "entry_rules.changed", ("club", body.club_id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
+    audit(tx, &actor, "entry_rules.set", ("club", body.club_id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
     event(tx, &actor, "entry_rules.changed", ("club", body.club_id), saved.version, json!({})).await?;
     change.finish(&app, Answer::new(StatusCode::OK, saved.version, &saved)?).await
 }
@@ -577,7 +577,7 @@ pub async fn save_plan_access(
     }
     let actor = caller.actor();
     let before = before.into_iter().map(|b| b.0).collect::<Vec<_>>();
-    audit(tx, &actor, "plan_access.changed", ("plan", id), None, Some(json!({ "stretches": before })), Some(serde_json::to_value(&body)?)).await?;
+    audit(tx, &actor, "plan_access.set", ("plan", id), None, Some(json!({ "stretches": before })), Some(serde_json::to_value(&body)?)).await?;
     event(tx, &actor, "plan_access.changed", ("plan", id), 1, json!({})).await?;
     let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&body)? };
     change.finish(&app, answer).await
@@ -681,7 +681,7 @@ pub async fn close_point(State(app): State<App>, caller: Caller, Path(id): Path<
     sqlx::query("UPDATE access.point SET closed_at = now(), version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
     point.version += 1;
     let actor = caller.actor();
-    audit(tx, &actor, "point.closed", ("point", id), None, None, None).await?;
+    audit(tx, &actor, "point.closed", ("point", id), None, None, Some(json!({ "name": point.name, "club_id": point.club_id }))).await?;
     event(tx, &actor, "point.closed", ("point", id), point.version, json!({ "club_id": point.club_id })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, point.version, &point)?).await
 }

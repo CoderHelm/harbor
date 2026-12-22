@@ -588,6 +588,8 @@ CREATE TABLE documents.forget_request (
   asked_at      timestamptz NOT NULL DEFAULT now(),
   approved_by   jsonb,
   approved_at   timestamptz,
+  -- stands in every line of the audit log about what goes because of it
+  part_of       uuid NOT NULL DEFAULT gen_random_uuid(),
   CHECK ((approved_by IS NULL) = (approved_at IS NULL))
 );
 

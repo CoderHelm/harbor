@@ -152,7 +152,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
         .await?;
     let code = new_code(tx, id).await?;
     let actor = caller.actor();
-    audit(tx, &actor, "machine.added", ("machine", id), None, None, Some(json!({ "name": body.name.trim(), "kind": body.kind }))).await?;
+    audit(tx, &actor, "machine.added", ("machine", id), None, None, Some(json!({ "name": body.name.trim(), "kind": body.kind, "club_id": club }))).await?;
     event(tx, &actor, "machine.added", ("machine", id), 1, json!({ "club_id": club })).await?;
     change.finish_once(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&code)? }, &["code"]).await
 }
@@ -171,7 +171,7 @@ pub async fn code(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     }
     let code = new_code(tx, id).await?;
     let actor = caller.actor();
-    audit(tx, &actor, "machine.code_made", ("machine", id), None, None, None).await?;
+    audit(tx, &actor, "machine.code_made", ("machine", id), None, None, Some(json!({ "name": had.name, "club_id": had.club_id }))).await?;
     event(tx, &actor, "machine.code_made", ("machine", id), 2, json!({ "club_id": had.club_id })).await?;
     change.finish_once(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&code)? }, &["code"]).await
 }
@@ -207,7 +207,7 @@ pub async fn switch_off(State(app): State<App>, caller: Caller, Path(id): Path<U
         return Err(Error::conflict("This machine is off already."));
     }
     let actor = caller.actor();
-    audit(tx, &actor, "machine.switched_off", ("machine", id), None, None, Some(json!({ "reason": why }))).await?;
+    audit(tx, &actor, "machine.switched_off", ("machine", id), None, None, Some(json!({ "name": had.name, "reason": why, "club_id": had.club_id }))).await?;
     event(tx, &actor, "machine.switched_off", ("machine", id), 1_000_000, json!({ "club_id": had.club_id })).await?;
     let now = machine(tx, id).await?;
     change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&now)? }).await
@@ -289,7 +289,7 @@ pub async fn pair(State(app): State<App>, code: Code) -> Result<Json<Paired>> {
     let club = Club::read(&mut tx, club).await?;
     let public_key = hex::encode(signing(&mut tx).await?.pair.public_key().as_ref());
     let actor = json!({ "kind": "machine", "id": id, "name": name });
-    audit(&mut tx, &actor, "machine.paired", ("machine", id), None, None, None).await?;
+    audit(&mut tx, &actor, "machine.paired", ("machine", id), None, None, Some(json!({ "club_id": club.id }))).await?;
     event(&mut tx, &actor, "machine.paired", ("machine", id), 3, json!({ "club_id": club.id })).await?;
     tx.commit().await?;
     app.publish().await;

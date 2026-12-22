@@ -88,7 +88,7 @@ pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             .fetch_one(&mut **tx)
             .await?;
     let (actor, id) = (caller.actor(), Uuid::nil());
-    audit(tx, &actor, "message_setup.changed", ("message_setup", id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
+    audit(tx, &actor, "message_setup.set", ("message_setup", id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
     event(tx, &actor, "message_setup.changed", ("message_setup", id), saved.version, json!({})).await?;
     change.finish(&app, Answer::new(StatusCode::OK, saved.version, &saved)?).await
 }
@@ -166,7 +166,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
             .await?;
     }
     let (actor, at) = (caller.actor(), ("club", body.club_id));
-    audit(tx, &actor, "message_rules.changed", at, None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
+    audit(tx, &actor, "message_rules.set", at, None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
     event(tx, &actor, "message_rules.changed", at, saved.version, json!({})).await?;
     change.finish(&app, Answer::new(StatusCode::OK, saved.version, &saved)?).await
 }
@@ -212,7 +212,7 @@ pub async fn save_person_language(
         .execute(&mut **tx)
         .await?;
     let actor = caller.actor();
-    audit(tx, &actor, "person.updated", ("person", id), Some(id), None, Some(serde_json::to_value(&body)?)).await?;
+    audit(tx, &actor, "language.set", ("person", id), Some(id), None, Some(serde_json::to_value(&body)?)).await?;
     event(tx, &actor, "person.updated", ("person", id), 1, json!({ "changed": ["language"] })).await?;
     change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&body)? }).await
 }
@@ -451,7 +451,7 @@ pub async fn stop_news(State(app): State<App>, Path(code): Path<String>) -> Resu
             .execute(&mut *tx)
             .await?;
         sqlx::query("UPDATE messages.stop_link SET used_at = now() WHERE code_hash = $1").bind(auth::hash(&code)).execute(&mut *tx).await?;
-        audit(&mut tx, &actor, "consent.noted", ("consent", id), Some(person), None, Some(json!({ "channel": channel, "purpose": "news", "agreed": false })))
+        audit(&mut tx, &actor, "consent.refused", ("consent", id), Some(person), None, Some(json!({ "channel": channel, "purpose": "news", "agreed": false })))
             .await?;
         event(&mut tx, &actor, "person.consent_noted", ("person", person), 1, json!({ "consent_id": id })).await?;
     }

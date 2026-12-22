@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::access::{AtClub, Club, need_for};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begun, event, expected_version, refused};
+use crate::change::{Answer, audit, begun, event, expected_version, looked, refused};
 use crate::demo_desk;
 use crate::error::{Error, Problem, Result};
 use crate::keeping::{self, Signer};
@@ -806,13 +806,60 @@ pub(crate) fn download(name: &str, allowed: &[&str], bytes: Vec<u8>) -> Result<R
     Ok((headers, bytes).into_response())
 }
 
+/// Whose paper this is, for somebody who may read it. When they may not, that they tried is written down.
+async fn may_read(app: &App, caller: &Caller, permission: &str, refused: &str, id: Uuid) -> Result<Uuid> {
+    let mut db = app.pool.acquire().await?;
+    let may = match caller.need_any(&[permission]) {
+        Ok(()) => paper_of(&mut db, caller, permission, id).await,
+        Err(e) => Err(e),
+    };
+    drop(db);
+    match may {
+        Ok(person) => Ok(person),
+        Err(e) => Err(tried(app, caller, refused, "document", id, e).await),
+    }
+}
+
+/// Writes down who was refused what, and gives the refusal back as it was.
+async fn tried(app: &App, caller: &Caller, action: &str, what: &str, id: Uuid, refusal: Error) -> Error {
+    if !matches!(refusal, Error::Told(_)) {
+        return refusal;
+    }
+    let write = async {
+        let mut tx = app.pool.begin().await?;
+        let person: Option<Uuid> =
+            sqlx::query_scalar(crate::db::fixed(format!("SELECT person_id FROM documents.{what} WHERE id = $1"))).bind(id).fetch_optional(&mut *tx).await?;
+        let Some(person) = person else { return Ok(()) };
+        let club = club_of(&mut tx, id).await?;
+        looked(&mut tx, &caller.actor(), action, (what, id), person, json!({ "club_id": club })).await?;
+        Ok::<_, Error>(tx.commit().await?)
+    };
+    if let Err(e) = write.await {
+        tracing::error!(error = %e, action, "a refusal was not written down");
+    }
+    refusal
+}
+
+/// The club a paper was signed or filed for.
+pub(crate) async fn club_of(db: &mut PgConnection, id: Uuid) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar::<_, Option<Uuid>>("SELECT club_id FROM documents.document WHERE id = $1").bind(id).fetch_optional(db).await?.flatten())
+}
+
+/// Writes down who opened a paper.
+pub(crate) async fn opened(app: &App, actor: &Value, person: Uuid, id: Uuid) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let club = club_of(&mut tx, id).await?;
+    looked(&mut tx, actor, "document.opened", ("document", id), person, json!({ "club_id": club })).await?;
+    Ok(tx.commit().await?)
+}
+
 /// The PDF of a signed or filed document.
 #[utoipa::path(get, path = "/v1/documents/{id}/file", operation_id = "readDocumentFile", tag = "Documents", params(("id" = Uuid, Path)),
     responses((status = 200, content_type = "application/pdf", body = Vec<u8>), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn file(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
-    caller.need_any(&["documents.read"])?;
-    paper_of(&mut *app.pool.acquire().await?, &caller, "documents.read", id).await?;
+    let person = may_read(&app, &caller, "documents.read", "document.refused", id).await?;
     let (title, bytes) = locked_file(&app, id).await?;
+    opened(&app, &caller.actor(), person, id).await?;
     download(&format!("{title}.pdf"), FILES, bytes)
 }
 
@@ -830,14 +877,14 @@ pub struct AnswerRow {
 #[utoipa::path(get, path = "/v1/documents/{id}/health-answers", operation_id = "readHealthAnswers", tag = "Documents", params(("id" = Uuid, Path)),
     responses((status = 200, body = Vec<AnswerRow>), (status = 403, body = Problem)))]
 pub async fn health_answers(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<AnswerRow>>> {
-    caller.need_any(&["health.read"])?;
+    let person = may_read(&app, &caller, "health.read", "health_answers.refused", id).await?;
     let mut tx = app.pool.begin().await?;
-    let person = paper_of(&mut tx, &caller, "health.read", id).await?;
     let rows = sqlx::query_as("SELECT label, type, value FROM documents.answer WHERE document_id = $1 AND health ORDER BY question")
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
-    audit(&mut tx, &caller.actor(), "health_answers.read", ("document", id), Some(person), None, None).await?;
+    let club = club_of(&mut tx, id).await?;
+    looked(&mut tx, &caller.actor(), "health_answers.read", ("document", id), person, json!({ "club_id": club })).await?;
     tx.commit().await?;
     Ok(Json(rows))
 }
@@ -897,21 +944,31 @@ pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 #[utoipa::path(get, path = "/v1/attachments/{id}/file", operation_id = "readAttachment", tag = "Documents", params(("id" = Uuid, Path)),
     responses((status = 200, content_type = "application/octet-stream", body = Vec<u8>), (status = 404, body = Problem)))]
 pub async fn attachment(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
-    caller.need_any(&["documents.read"])?;
     let row: Option<(String, String, String, bool, Uuid)> =
         sqlx::query_as("SELECT name, object_key, file_sha256, private, person_id FROM documents.attachment WHERE id = $1 AND removed_at IS NULL")
             .bind(id)
             .fetch_optional(&app.pool)
             .await?;
-    let (name, key, print, private, person) = row.ok_or_else(|| Error::not_found("file"))?;
+    let Some((name, key, print, private, person)) = row else {
+        caller.need_any(&["documents.read"])?;
+        return Err(Error::not_found("file"));
+    };
     let mut db = app.pool.acquire().await?;
-    of_person(&mut db, &caller, "documents.read", person, "file").await?;
-    if private {
-        of_person(&mut db, &caller, "health.read", person, "file").await?;
-        audit(&mut db, &caller.actor(), "attachment.read", ("attachment", id), Some(person), None, None).await?;
+    let may = async {
+        caller.need_any(&["documents.read"])?;
+        of_person(&mut db, &caller, "documents.read", person, "file").await?;
+        if private { of_person(&mut db, &caller, "health.read", person, "file").await } else { Ok(()) }
     }
+    .await;
     drop(db);
-    download(&name, FILES, same(&app, id, &key, &print).await?)
+    if let Err(e) = may {
+        return Err(tried(&app, &caller, "attachment.refused", "attachment", id, e).await);
+    }
+    let bytes = same(&app, id, &key, &print).await?;
+    let mut tx = app.pool.begin().await?;
+    looked(&mut tx, &caller.actor(), "attachment.opened", ("attachment", id), person, json!({ "private": private })).await?;
+    tx.commit().await?;
+    download(&name, FILES, bytes)
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -938,7 +995,7 @@ pub async fn detach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let (person, kind) = had.ok_or_else(|| Error::not_found("file"))?;
     of_person(tx, &caller, "documents.write", person, "file").await?;
     // Not its name, which may say what is in it and would stay here for good.
-    audit(tx, &actor, "attachment.removed", ("attachment", id), Some(person), None, Some(json!({ "kind": kind, "why": why }))).await?;
+    audit(tx, &actor, "attachment.removed", ("attachment", id), Some(person), None, Some(json!({ "kind": kind, "reason": why }))).await?;
     event(tx, &actor, "attachment.removed", ("attachment", id), 2, json!({ "person_id": person })).await?;
     change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
 }
@@ -1162,7 +1219,16 @@ pub async fn file_letters(
             continue;
         }
         let actor = json!({ "kind": "harbor", "name": "Harbor" });
-        audit(&mut *tx, &actor, "letter.filed", ("document", id), Some(person), None, Some(json!({ "title": title }))).await?;
+        audit(
+            &mut *tx,
+            &actor,
+            "letter.filed",
+            ("document", id),
+            Some(person),
+            None,
+            Some(json!({ "title": title, "club_id": club.as_ref().map(|c| c.id), "with_id": event_id })),
+        )
+        .await?;
         event(&mut *tx, &actor, "letter.filed", ("document", id), 1, json!({ "person_id": person, "because": event_id })).await?;
     }
     Ok(())

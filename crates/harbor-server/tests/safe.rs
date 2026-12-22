@@ -103,6 +103,9 @@ async fn a_forwarded_link_is_worth_nothing_without_the_code(pool: PgPool) {
         assert_eq!(check(wrong.clone()).await.status, 422);
     }
     assert_eq!(check(first).await.status, 422, "after five tries the right one is too late");
+    let tried: Vec<(Uuid, Value)> =
+        sqlx::query_as("SELECT person_id, after FROM platform.audit_log WHERE action = 'sign_code.refused'").fetch_all(&p.app.pool).await.unwrap();
+    assert_eq!(tried, [(p.ada, json!({}))], "one line, and never the code");
     phone.send("POST", "/v1/sign/code", None).await;
     let second = code(&p).await;
     let pass = check(format!("{} {}", &second[..3], &second[3..])).await;
@@ -297,7 +300,7 @@ async fn papers_are_kept_as_long_as_they_must_be_and_no_longer(pool: PgPool) {
     assert_eq!(lines.len(), 2);
     for (what, because) in &lines {
         assert_eq!((&what["kind"], &what["title"], what["dated"].is_string()), (&json!("waiver"), &json!("Waiver"), true));
-        assert_eq!((&because["asked_by"], &because["agreed_by"], &because["why"]), (&json!("Ben"), &json!("Eva"), &json!("Asked by email")));
+        assert_eq!((&because["asked_by"], &because["agreed_by"], &because["reason"]), (&json!("Ben"), &json!("Eva"), &json!("Asked by email")));
     }
     assert!(!p.one::<String>("SELECT string_agg(a::text, ' ') FROM platform.audit_log a").await.contains("inhaler"));
     // The log was only added to, so its seals still fit.
@@ -402,6 +405,25 @@ async fn no_file_somebody_added_can_run_at_harbors_address(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_line_says_what_happened_and_holds_no_key(pool: PgPool) {
+    let p = place(pool).await;
+    let owner = common::with_key(&p.app, &["webhooks.manage"]).await;
+    let mut hook = json!({ "name": "Books", "url": "https://books.example.com/in/4f9a7?key=9c1e", "events": [] });
+    let made = owner.send("POST", "/v1/webhooks", Some(hook.clone())).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let path = format!("/v1/webhooks/{}", id(&made.body["endpoint"]));
+    hook["on"] = json!(false);
+    let off = owner.with("if-match", "\"1\"").send("PUT", &path, Some(hook)).await;
+    assert_eq!(off.status, 200, "{}", off.body);
+    let lines: Vec<(String, Value)> =
+        sqlx::query_as("SELECT action, after FROM platform.audit_log WHERE subject_type = 'webhook' ORDER BY id").fetch_all(&p.app.pool).await.unwrap();
+    assert_eq!(lines.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["webhook.added", "webhook.switched_off"]);
+    assert!(lines.iter().all(|l| l.1["url"] == "https://books.example.com"), "{lines:?}");
+    let all = p.one::<String>("SELECT string_agg(a::text, ' ') FROM platform.audit_log a").await;
+    assert!(!all.contains("4f9a7") && !all.contains("9c1e") && !all.contains("hbs_"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_changed_audit_log_is_noticed(pool: PgPool) {
     let p = place(pool).await;
     let db = &p.app.pool;
@@ -464,7 +486,8 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
 
     sqlx::query("UPDATE platform.api_key SET permissions = permissions || ARRAY['health.read', 'export.read']").execute(db).await.unwrap();
     assert_eq!(p.staff.get(&file).await.status, 200);
-    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.read'").await, 1);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.opened'").await, 1);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.refused'").await, 1);
     let r = p.post(&export, json!({})).await;
     assert_eq!(r.status, 202, "{}", r.body);
     p.app.run(Job::Export(id(&r.body)), None).await.unwrap();
