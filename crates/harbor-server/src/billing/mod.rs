@@ -36,6 +36,9 @@ pub async fn daily(app: &App) {
         Ok(clubs) => clubs,
         Err(e) => return tracing::error!(error = %e, "the daily billing work could not start"),
     };
+    if let Err(e) = crate::moving_payments::nobody::daily(app).await {
+        tracing::error!(error = %e, "could not look for clubs that nobody charges");
+    }
     for club in clubs {
         for (what, done) in [
             ("asking again about payments", payments::loose_ends(app, club, None).await),

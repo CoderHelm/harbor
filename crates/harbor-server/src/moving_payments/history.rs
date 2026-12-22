@@ -127,16 +127,17 @@ pub async fn disputed(tx: &mut PgConnection, account: Uuid, payment_ref: &str, b
         .fetch_optional(&mut *tx)
         .await?;
     let Some((old, payer)) = old else { return Ok(false) };
+    let state = back.outcome();
     sqlx::query("UPDATE billing.old_payment SET dispute = $2, updated_at = now() WHERE id = $1 AND (dispute IS NULL OR dispute = 'open')")
         .bind(old)
-        .bind(if back.state == "back" { "won" } else { back.state })
+        .bind(state)
         .execute(&mut *tx)
         .await?;
     if payments::may_charge(tx, payer).await? {
         let payment = adopt(tx, old).await?;
         let (payer, pay) = payments::held(tx, payment).await?;
         payments::dispute_said(tx, &payer, &pay, back).await?;
-    } else if back.state == "lost" {
+    } else if state == "lost" {
         // What the bank says about an account holds for whoever charges it later.
         let method: Option<(Uuid, String)> =
             sqlx::query_as("SELECT m.id, m.kind FROM billing.old_payment p JOIN billing.payment_method m ON m.id = p.method_id WHERE p.id = $1")

@@ -238,7 +238,9 @@ pub enum About {
         payment_ref: String,
         provider_ref: String,
         amount_minor: i64,
-        /// `open`, `won` or `lost`, or `back` when the money came back and the bank can still object.
+        /// `open`, `won` or `lost`. `back` when the money came back and the bank can still object,
+        /// `lost_again` when it had come back before it was lost, or `ended` when only the time to
+        /// answer is over.
         state: String,
         reason: Option<String>,
         #[serde(default)]

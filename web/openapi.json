@@ -13408,6 +13408,40 @@
           }
         }
       }
+    },
+    "/v1/billing/nobody-charges": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Clubs with memberships that nobody charges, as far as Harbor knows.",
+        "operationId": "listNobodyCharges",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NobodyCharges"
+                  }
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": ""
+          }
+        }
+      }
     }
   },
   "components": {
@@ -23855,7 +23889,8 @@
           "totals",
           "clubs",
           "months",
-          "attention"
+          "attention",
+          "nobody_charges"
         ],
         "properties": {
           "attention": {
@@ -23879,6 +23914,13 @@
           },
           "totals": {
             "$ref": "#/components/schemas/Totals"
+          },
+          "nobody_charges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NobodyCharges"
+            },
+            "description": "Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well."
           }
         }
       },
@@ -31224,6 +31266,48 @@
           "not_charged_elsewhere": {
             "type": "boolean",
             "description": "Yes, the other system has not charged this fee and will not."
+          }
+        }
+      },
+      "NobodyCharges": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "club",
+          "why",
+          "since",
+          "memberships",
+          "monthly_minor",
+          "currency"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "memberships": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Live memberships with a price that Harbor does not charge."
+          },
+          "monthly_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What they come to in a month. A yearly price counts for a twelfth."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "why": {
+            "type": "string",
+            "description": "`nobody_said` when the memberships came from another system and no move is planned, or\n`not_confirmed` when Harbor took over and nobody confirmed that the other system stopped."
           }
         }
       }

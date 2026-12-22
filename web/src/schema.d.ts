@@ -4168,6 +4168,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/nobody-charges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Clubs with memberships that nobody charges, as far as Harbor knows. */
+        get: operations["listNobodyCharges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -7664,6 +7681,8 @@ export interface components {
             clubs: components["schemas"]["ClubStanding"][];
             months: components["schemas"]["Month"][];
             totals: components["schemas"]["Totals"];
+            /** @description Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well. */
+            nobody_charges: components["schemas"]["NobodyCharges"][];
         };
         PackLeft: {
             /** Format: date */
@@ -9978,6 +9997,29 @@ export interface components {
         BillFee: {
             /** @description Yes, the other system has not charged this fee and will not. */
             not_charged_elsewhere: boolean;
+        };
+        NobodyCharges: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /**
+             * Format: int64
+             * @description Live memberships with a price that Harbor does not charge.
+             */
+            memberships: number;
+            /**
+             * Format: int64
+             * @description What they come to in a month. A yearly price counts for a twelfth.
+             */
+            monthly_minor: number;
+            /** Format: date-time */
+            since: string;
+            /**
+             * @description `nobody_said` when the memberships came from another system and no move is planned, or
+             *     `not_confirmed` when Harbor took over and nobody confirmed that the other system stopped.
+             */
+            why: string;
         };
     };
     responses: never;
@@ -18836,6 +18878,33 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listNobodyCharges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NobodyCharges"][];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -973,3 +973,35 @@ async fn a_fee_from_before_harbor_charges_is_left_to_the_old_system(pool: PgPool
     .unwrap();
     assert_eq!((why("1 minute").await, why("2 days").await), (vec![Some("went_back".into())], vec![Some("theirs".into())]));
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_club_nobody_charges_is_said_from_the_first_day(pool: PgPool) {
+    let m = moved(app(pool), files(3), 3).await;
+    let daily = "SELECT count(*) FROM platform.outbox_event WHERE type = 'billing.nobody_charges'";
+    let said = async |why: &str| {
+        let all = m.get("/v1/billing/nobody-charges").await;
+        let one = &all[0];
+        assert_eq!((all.as_array().unwrap().len(), &one["why"], &one["memberships"], &one["monthly_minor"]), (1, &json!(why), &json!(3), &json!(PRICE * 3)));
+        assert_eq!(m.get("/v1/overview").await["nobody_charges"], all);
+        assert_eq!(&m.get(&format!("/v1/billing?club_id={}", m.club)).await["nobody_charges"], one);
+    };
+    said("nobody_said").await;
+    for _ in 0..2 {
+        harbor::billing::daily(&m.app).await;
+    }
+    assert_eq!(m.number(daily).await, 1, "once a day");
+
+    // A move is planned, so the other system is known to charge until the switch.
+    sqlx::query("INSERT INTO platform.move (id, name, club_id, size, switch_on, billing_day) VALUES (gen_random_uuid(), 'Tidewater', $1, 'small', current_date + 30, 1)")
+        .bind(m.club)
+        .execute(&m.pool)
+        .await
+        .unwrap();
+    assert_eq!(m.get("/v1/billing/nobody-charges").await, json!([]));
+    // Harbor took over, and nobody confirmed it.
+    sqlx::query("UPDATE platform.run_by SET runner = 'here' WHERE club_id = $1 AND area = 'payments'").bind(m.club).execute(&m.pool).await.unwrap();
+    said("not_confirmed").await;
+    sqlx::query("UPDATE platform.run_by SET charge_from = now() WHERE club_id = $1 AND area = 'payments'").bind(m.club).execute(&m.pool).await.unwrap();
+    assert_eq!(m.get("/v1/billing/nobody-charges").await, json!([]));
+    assert_eq!(m.get("/v1/overview").await["nobody_charges"], json!([]));
+}

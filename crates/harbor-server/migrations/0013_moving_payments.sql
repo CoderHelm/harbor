@@ -195,6 +195,30 @@ BEGIN
 END $$;
 CREATE TRIGGER one_charge_at_a_time BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (NEW.state IN ('sent', 'unknown', 'pending')) EXECUTE FUNCTION billing.one_charge_at_a_time();
 
+-- A bank or provider can tell of one taking back under two names. What is open or lost never comes
+-- to more than was taken, so the second one counts nothing and names the first.
+ALTER TABLE billing.dispute
+  ADD COLUMN counted_minor bigint,
+  ADD COLUMN same_as uuid REFERENCES billing.dispute (id),
+  -- it came back once and was taken again, so hearing late that it came back changes nothing
+  ADD COLUMN taken_again boolean NOT NULL DEFAULT false;
+UPDATE billing.dispute SET counted_minor = amount_minor;
+ALTER TABLE billing.dispute ALTER COLUMN counted_minor SET NOT NULL, ADD CHECK (counted_minor BETWEEN 0 AND amount_minor);
+CREATE FUNCTION billing.taken_back_once() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE taken bigint; back bigint;
+BEGIN
+  NEW.counted_minor := coalesce(NEW.counted_minor, NEW.amount_minor);
+  SELECT p.taken_minor INTO taken FROM billing.payment p WHERE p.id = NEW.payment_id FOR NO KEY UPDATE;
+  IF NEW.state <> 'won' THEN
+    SELECT coalesce(sum(d.counted_minor), 0) INTO back FROM billing.dispute d WHERE d.payment_id = NEW.payment_id AND d.state <> 'won' AND d.id <> NEW.id;
+    IF back + NEW.counted_minor > coalesce(taken, 0) THEN
+      RAISE EXCEPTION 'more would be taken back than was paid' USING ERRCODE = '23514';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER taken_back_once BEFORE INSERT OR UPDATE ON billing.dispute FOR EACH ROW EXECUTE FUNCTION billing.taken_back_once();
+
 -- What a refund takes off a gift card.
 ALTER TABLE billing.gift_card_move DROP CONSTRAINT gift_card_move_kind_check;
 ALTER TABLE billing.gift_card_move ADD CONSTRAINT gift_card_move_kind_check CHECK (kind IN ('sold', 'used', 'taken_back'));

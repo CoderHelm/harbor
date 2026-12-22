@@ -327,6 +327,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::compare::list, billing::compare::create).layer(DefaultBodyLimit::max(billing::compare::MAX_BYTES)))
         .routes(routes!(billing::failures::list))
         .routes(routes!(billing::failures::unplaced))
+        .routes(routes!(moving_payments::nobody::list))
         .routes(routes!(billing::failures::decide))
         .routes(routes!(billing::debts::find))
         .routes(routes!(billing::debts::promise))

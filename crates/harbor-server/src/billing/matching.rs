@@ -101,7 +101,7 @@ async fn place(tx: &mut PgConnection, account: Uuid, line: &SentLine, except: Op
             -1,
         ),
         "dispute" => (
-            "SELECT d.id, d.amount_minor, true FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.provider_account_id = $1 AND d.provider_ref = $2",
+            "SELECT d.id, coalesce((SELECT counted_minor FROM billing.dispute WHERE id = d.same_as), d.counted_minor), true FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.provider_account_id = $1 AND d.provider_ref = $2",
             -1,
         ),
         _ => return Ok(unknown),

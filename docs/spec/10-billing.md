@@ -144,7 +144,10 @@ If a provider takes another amount than it was asked for, Harbor records what wa
 - **Credit first.** Account credit is used before a card is charged, by runs, steps, installments and staff alike.
 - **A refund takes back credit that came from the same money** before it lowers what was paid: credit the payment left, credit from credit notes on its invoices, credit from corrected days, and a refund that was returned. If the payer has spent that credit, they owe it again, and the payment says so.
 - **Gift cards.** A refund for a gift card covers at most what is left on it, and the card gets smaller by that much.
+- **Taken back once.** What banks and the provider take back from one payment, less what came back, never comes to more than was taken. The database holds to it. A second notice for the same money is kept under its own name and counts nothing, and a person sees it when the amounts do not fit. When the first one turns out to be won, the second one counts.
+- **Collected after all.** A provider can go on trying to collect a card payment for ten days. Until then nobody can write it off as not collected, unless they confirm that the provider says so. If the money comes later all the same, it counts, a new charge that has not left is stopped, and a person sees it when something else was paid meanwhile.
 - **A payment cancelled at the provider** counts as not taken. It is owed again, and a person decides whether it is charged again.
+- **Nobody charges** is never quiet. When a club's memberships came from another system and no move is planned, or a switch was never confirmed, Today and Billing say so, with the number of memberships and what they come to in a month. The daily work sends `billing.nobody_charges` for as long as it lasts.
 - **None means none.** A payer whose preview showed no way to pay is not charged with something that was found later.
 - The database lets one charge for a payer through at a time, also when two come at once.
 
@@ -231,7 +234,7 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 
 ## Events
 
-`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived` and others by the same pattern. They carry ids and no names or amounts.
+`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges` and others by the same pattern. They carry ids and no names or amounts.
 
 ## Not here yet
 

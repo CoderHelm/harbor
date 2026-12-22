@@ -13,6 +13,7 @@ use super::{owed, runs, settings};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::Result;
+use crate::moving_payments::nobody::{self, NobodyCharges};
 
 #[derive(FromRow, Serialize, ToSchema)]
 pub struct Waits {
@@ -40,6 +41,8 @@ pub struct BillingOverview {
     /// The first day of the month to bill next.
     pub next_month: chrono::NaiveDate,
     pub has_provider: bool,
+    /// Set when nobody charges the members of this club, as far as Harbor knows.
+    pub nobody_charges: Option<NobodyCharges>,
     #[serde(flatten)]
     pub waits: Waits,
     pub runs: Vec<RunRow>,
@@ -81,8 +84,9 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
         .bind(club.id)
         .fetch_one(&mut *db)
         .await?;
+    let nobody_charges = nobody::found(&mut db, Some(&[club.id])).await?.pop();
     drop(db);
     let Json(runs) = runs::list(State(app), caller, Query(RunFind { club_id: Some(club.id), kind: Some("bill".into()) })).await?;
     let next_month = last.map_or(first, |l| l + chrono::Months::new(1)).max(first);
-    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, waits, runs }))
+    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, nobody_charges, waits, runs }))
 }

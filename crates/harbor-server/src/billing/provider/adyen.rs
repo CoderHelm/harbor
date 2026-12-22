@@ -294,7 +294,9 @@ fn about(item: &Value) -> About {
         "CHARGEBACK_REVERSED" => dispute(item, false, if status.as_deref() == Some("Won") { "won" } else { "back" }),
         "PREARBITRATION_WON" | "SCHEME_ARBITRATION_WON" | "ISSUER_RESPONSE_TIMEFRAME_EXPIRED" => dispute(item, false, "won"),
         "PREARBITRATION_ISSUER_WITHDRAWN" if status.as_deref() == Some("Won") => dispute(item, false, "won"),
-        "DISPUTE_DEFENSE_PERIOD_ENDED" | "PREARBITRATION_LOST" | "SCHEME_ARBITRATION_LOST" => dispute(item, false, "lost"),
+        // Only the time to answer is over. No money moves with it.
+        "DISPUTE_DEFENSE_PERIOD_ENDED" => dispute(item, false, "ended"),
+        "PREARBITRATION_LOST" | "SCHEME_ARBITRATION_LOST" => dispute(item, false, "lost_again"),
         "NOTIFICATION_OF_CHARGEBACK" | "NOTIFICATION_OF_FRAUD" | "REQUEST_FOR_INFORMATION" => {
             let (kind, code) = match kind.as_str() {
                 "NOTIFICATION_OF_FRAUD" => ("fraud_report", "nofReasonCode"),

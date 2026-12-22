@@ -122,6 +122,9 @@ async fn the_end_of_the_time_to_answer_takes_nothing_by_itself(pool: PgPool) {
             told(&w, named(payment, "D1", PRICE, state)).await;
         }
         assert_eq!(stand(&w).await, (owes, 0), "{states:?}");
+        if states.ends_with(&["back", "ended"]) {
+            assert!(look(&w, payment).await.contains("time to answer"), "a person looks at it");
+        }
         w.sound().await;
     }
 }

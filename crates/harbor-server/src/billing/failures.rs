@@ -173,6 +173,8 @@ pub struct Failure {
     /// The last moment to answer the bank, at the provider.
     pub answer_by: Option<DateTime<Utc>>,
     pub happened_at: DateTime<Utc>,
+    /// Until when the provider can still collect a payment it could not collect at first.
+    pub collects_until: Option<DateTime<Utc>>,
     /// Whether charging by itself is held back until somebody decides.
     pub held: bool,
     /// What the payer can be told.
@@ -198,7 +200,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
     let clubs = caller.clubs("billing.read")?;
     let sql = format!(
         "SELECT f.payment_id, p.club_id, f.account_id, a.person_id, {PAYER} AS payer, m.label AS method, p.amount_minor, p.currency::text AS currency, f.kind, f.code, f.cause, f.next, f.answer_by,
-           f.updated_at AS happened_at, f.lifted_at IS NULL AND f.next IN ('person', 'stop') AS held, p.how
+           f.updated_at AS happened_at, f.lifted_at IS NULL AND f.next IN ('person', 'stop') AS held, p.how,
+           (SELECT d.created_at + interval '10 days' FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.provider_ref LIKE 'capture:%') AS collects_until
          FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id JOIN billing.account a ON a.id = f.account_id LEFT JOIN billing.payment_method m ON m.id = f.method_id
          WHERE ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($3::uuid IS NULL OR f.account_id = $3)
            AND ($4::boolean IS NULL OR (f.lifted_at IS NULL AND f.next IN ('person', 'stop')) = $4)
@@ -263,6 +266,9 @@ pub struct Decide {
     pub action: String,
     /// For `allow` after the payer had taken the permission back: how and when they agreed again.
     pub reason: String,
+    /// For `not_collected` within ten days: the provider said that it will not try again.
+    #[serde(default)]
+    pub provider_says_final: bool,
 }
 
 /// Decide about a payment that waits for a person.
@@ -304,13 +310,18 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             }
         }
         "not_collected" => {
-            let open: Option<(String, i64)> = sqlx::query_as(
-                "SELECT provider_ref, amount_minor FROM billing.dispute WHERE payment_id = $1 AND state = 'open' AND provider_ref LIKE 'capture:%'",
+            let open: Option<(String, i64, bool)> = sqlx::query_as(
+                "SELECT provider_ref, amount_minor, created_at > now() - interval '10 days' FROM billing.dispute WHERE payment_id = $1 AND state = 'open' AND provider_ref LIKE 'capture:%'",
             )
             .bind(id)
             .fetch_optional(&mut **tx)
             .await?;
-            let (provider_ref, amount) = open.ok_or_else(|| Error::conflict("The provider has not said that it could not collect this payment."))?;
+            let (provider_ref, amount, trying) = open.ok_or_else(|| Error::conflict("The provider has not said that it could not collect this payment."))?;
+            if trying && !body.provider_says_final {
+                return Err(Error::conflict(
+                    "The provider can still collect this within 10 days. Wait until then, or confirm that the provider says it will not try again.",
+                ));
+            }
             let taken = payments::TakenBack { provider_ref: &provider_ref, amount, state: "lost", reason: None, code: "capture_failed" };
             payments::dispute_said(tx, &payer, &pay, taken).await?;
         }
