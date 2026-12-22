@@ -9193,7 +9193,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Memberships on which Harbor and the last complete import do not agree who pays, to set right in Harbor or to explain.",
+        "summary": "Memberships on which Harbor and the last complete import do not agree who pays or how much, to set right in Harbor or to explain.",
         "operationId": "listPayersApart",
         "parameters": [
           {
@@ -9221,10 +9221,64 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PayersApart"
-                  }
+                  "$ref": "#/components/schemas/Apart"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say for these memberships that Harbor is right and the import is not. Each is kept by itself, with your name and the reason. A key cannot say it.",
+        "operationId": "sayHarborIsRight",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HarborIsRight"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Apart"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -14319,6 +14373,40 @@
           }
         }
       },
+      "Apart": {
+        "type": "object",
+        "description": "Where Harbor and the last complete import do not agree.",
+        "required": [
+          "newer",
+          "memberships"
+        ],
+        "properties": {
+          "compared_with": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ComparedImport",
+                "description": "Nothing as long as no complete import was loaded."
+              }
+            ]
+          },
+          "memberships": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PayersApart"
+            }
+          },
+          "newer": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewerImport"
+            },
+            "description": "The newest of each kind."
+          }
+        }
+      },
       "ApiKey": {
         "type": "object",
         "required": [
@@ -16286,6 +16374,36 @@
           },
           "with_tax": {
             "type": "boolean"
+          }
+        }
+      },
+      "ComparedImport": {
+        "type": "object",
+        "description": "The import that Harbor was held against.",
+        "required": [
+          "id",
+          "name",
+          "taken_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "loaded_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "taken_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the export was made, or when it came where that is not known."
           }
         }
       },
@@ -18524,6 +18642,33 @@
           "role_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "HarborIsRight": {
+        "type": "object",
+        "required": [
+          "keys",
+          "reason"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `key` of each membership. Several have to differ for the same cause."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "turn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The switch whose list they are on, as in the question. Without it, the whole club."
           }
         }
       },
@@ -22997,7 +23142,7 @@
         "properties": {
           "about": {
             "type": "string",
-            "description": "`refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who\nneeds no payment method, `gone` for a record that is missing from a complete export, `who_pays` for a\nmembership where Harbor is right about who pays and the last import is not."
+            "description": "`refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who\nneeds no payment method, `gone` for a record that is missing from a complete export."
           },
           "key": {
             "type": "string"
@@ -23396,6 +23541,33 @@
           },
           "reason": {
             "type": "string"
+          }
+        }
+      },
+      "NewerImport": {
+        "type": "object",
+        "description": "An import that came later and was not compared.",
+        "required": [
+          "id",
+          "name",
+          "taken_at",
+          "why"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "taken_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "why": {
+            "type": "string",
+            "description": "`not_loaded` when it is complete and was only checked, `changes` when it holds only what changed."
           }
         }
       },
@@ -24646,7 +24818,7 @@
       },
       "PayersApart": {
         "type": "object",
-        "description": "A membership that Harbor would bill to others than the last complete import says.",
+        "description": "A membership for which Harbor would ask others, or for another amount, than the last complete import says.",
         "required": [
           "key",
           "membership_id",
@@ -24655,7 +24827,7 @@
           "payer",
           "says",
           "from",
-          "whole_minor",
+          "harbor_minor",
           "currency",
           "import",
           "harbor"
@@ -24673,18 +24845,39 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WhoPays"
-            }
+            },
+            "description": "By Harbor, from its own price."
+          },
+          "harbor_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What a whole period costs in Harbor."
           },
           "import": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WhoPays"
             },
-            "description": "By the import. Empty when it does not say."
+            "description": "By the import, from its own price. Empty when it does not say."
+          },
+          "import_currency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "In what the import counts. Nothing when it does not say."
+          },
+          "import_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What a whole period costs by the import, whoever pays it. Nothing when it does not say."
           },
           "key": {
             "type": "string",
-            "description": "Send this as the key of a reason about `who_pays` to say that Harbor is right. It is another one as soon as\neither side changes."
+            "description": "Names it when somebody says that Harbor is right. It is another one as soon as either side changes."
           },
           "membership_id": {
             "type": "string",
@@ -24724,12 +24917,7 @@
           },
           "says": {
             "type": "string",
-            "description": "`other` when the import names other payers or parts, `unclear` when it does not say clearly who pays,\n`unread` when it has the membership and Harbor could not read it, and `missing` when it does not have it."
-          },
-          "whole_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "What Harbor charges for a whole period, whoever pays it."
+            "description": "What is not the same: `payer`, `price`, `payer_and_price` or `currency`. `ended` when it costs nothing any more by\nthe import, `unclear` when that does not say clearly who pays, `unread` when it has the membership and Harbor\ncould not read it, and `missing` when it does not have it."
           }
         }
       },

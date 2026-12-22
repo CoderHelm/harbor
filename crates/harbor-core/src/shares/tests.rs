@@ -249,10 +249,19 @@ fn the_first_bill_of_everybody_to_the_cent() {
 #[test]
 fn two_sides_are_apart_from_the_first_day_that_somebody_pays_another_amount() {
     let part = |who, pays, from: &str, to: &str| Part { who, pays, from: (!from.is_empty()).then(|| d(from)), to: (!to.is_empty()).then(|| d(to)) };
-    let price = [(d("2030-01-01"), None, 10_000)];
     let half = [part("ben", Pays::Share(500_000), "", "")];
     let first = d("2030-04-01");
-    let differ = |one: (&'static str, &[Part<&'static str>]), other: (&'static str, &[Part<&'static str>]), until| apart(&price, one, other, first, until);
+    type One<'a> = (&'static str, &'a [Part<&'static str>], &'a Prices);
+    let between = |one: One, other: One, until| {
+        let (a, b): (Vec<_>, Vec<_>) = (one.2.turns().collect(), other.2.turns().collect());
+        let (one_on, other_on) = (|day| one.2.on(day), |day| other.2.on(day));
+        let one = Side { own: one.0, parts: one.1, price: &one_on, turns: &a };
+        apart(&one, &Side { own: other.0, parts: other.1, price: &other_on, turns: &b }, first, until)
+    };
+    let price = Prices { usual: 10_000, changes: Vec::new() };
+    let differ = |one: (&'static str, &[Part<&'static str>]), other: (&'static str, &[Part<&'static str>]), until| {
+        between((one.0, one.1, &price), (other.0, other.1, &price), until)
+    };
     assert_eq!(differ(("ada", &half), ("ada", &half), None), None);
     // The same said in another way.
     assert_eq!(differ(("ada", &half), ("ben", &[part("ada", Pays::Amount(5_000), "", "")]), None), None);
@@ -265,8 +274,14 @@ fn two_sides_are_apart_from_the_first_day_that_somebody_pays_another_amount() {
     assert_eq!(differ(("ada", &half), ("ada", &ends), Some(d("2030-05-31"))), None);
     // Half of the price and 50.00 are the same until the price changes.
     let fixed = [part("ben", Pays::Amount(5_000), "", "")];
-    let rises = [(d("2030-01-01"), None, 10_000), (d("2030-07-01"), None, 1_000)];
-    assert_eq!(apart(&rises, ("ada", &half), ("ada", &fixed), first, None), Some((d("2030-07-01"), vec![("ada", 5_500, 6_000), ("ben", 5_500, 5_000)])));
+    let rises = Prices { usual: 10_000, changes: vec![(d("2030-07-01"), None, 11_000)] };
+    let apart_then = Some((d("2030-07-01"), vec![("ada", 5_500, 6_000), ("ben", 5_500, 5_000)]));
+    assert_eq!(between(("ada", &half, &rises), ("ada", &fixed, &rises), None), apart_then);
+    // Another price on one side is as wrong as another payer, and each side is divided from its own.
+    let more = Prices { usual: 12_000, changes: Vec::new() };
+    assert_eq!(between(("ada", &half, &more), ("ada", &half, &price), None), Some((first, vec![("ada", 6_000, 5_000), ("ben", 6_000, 5_000)])));
+    assert_eq!(between(("ada", &[], &rises), ("ada", &[], &price), None), Some((d("2030-07-01"), vec![("ada", 11_000, 10_000)])));
+    assert_eq!(between(("ada", &[], &rises), ("ada", &[], &price), Some(d("2030-06-30"))), None);
 }
 
 /// An agreement counts from its own day, also inside a month, and a whole month is the same either way.

@@ -41,7 +41,7 @@ The `type` of an error says when a session needs something: `signed_out`, `locke
 
 Inviting staff, roles, providers and keys take a person. A key is refused there, whatever it was given.
 
-In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, saying that nobody shares a bill, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
+In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, saying that nobody shares a bill or that Harbor is right about a payer or a price, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
 
 ## Events
 

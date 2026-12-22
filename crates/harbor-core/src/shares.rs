@@ -62,30 +62,34 @@ pub fn share<T: Copy>(amount: i64, own: T, parts: &[Part<T>], day: NaiveDate) ->
 /// What each payer pays on one side and on the other.
 pub type Sides<T> = Vec<(T, i64, i64)>;
 
-/// The first day from `from` on that two sides do not divide a price alike. A side is the membership's own payer and
-/// the parts. The prices are the lines that make up the price together, with their first and last day.
-pub fn apart<T: Copy + Ord>(
-    prices: &[(NaiveDate, Option<NaiveDate>, i64)],
-    one: (T, &[Part<T>]),
-    other: (T, &[Part<T>]),
-    from: NaiveDate,
-    until: Option<NaiveDate>,
-) -> Option<(NaiveDate, Sides<T>)> {
-    let after = |d: Option<NaiveDate>| d.and_then(|d| d.checked_add_days(Days::new(1)));
-    let turns = one.1.iter().chain(other.1).flat_map(|p| [p.from, after(p.to)]).chain(prices.iter().flat_map(|p| [Some(p.0), after(p.1)])).flatten();
+/// What one side says about a membership: its own payer, the parts, and what it costs on a day.
+pub struct Side<'a, T> {
+    pub own: T,
+    pub parts: &'a [Part<T>],
+    pub price: &'a dyn Fn(NaiveDate) -> i64,
+    /// The days on which that price may change.
+    pub turns: &'a [NaiveDate],
+}
+
+/// The first day from `from` on that two sides do not ask the same people for the same amounts. Each is worked out
+/// from its own price.
+pub fn apart<T: Copy + Ord>(one: &Side<T>, other: &Side<T>, from: NaiveDate, until: Option<NaiveDate>) -> Option<(NaiveDate, Sides<T>)> {
+    let parts = one.parts.iter().chain(other.parts).flat_map(|p| [p.from, p.to.and_then(|d| d.checked_add_days(Days::new(1)))]).flatten();
+    let turns = parts.chain(one.turns.iter().chain(other.turns).copied());
     let days: BTreeSet<NaiveDate> = turns.filter(|d| *d > from).chain([from]).filter(|d| until.is_none_or(|u| *d <= u)).collect();
-    days.into_iter().find_map(|day| {
-        let price: i64 = prices.iter().filter(|p| p.0 <= day && p.1.is_none_or(|to| day <= to)).map(|p| p.2).sum();
-        let mut sums: BTreeMap<T, (i64, i64)> = BTreeMap::new();
-        for (who, n) in share(price, one.0, one.1, day) {
-            sums.entry(who).or_default().0 += n;
-        }
-        for (who, n) in share(price, other.0, other.1, day) {
-            sums.entry(who).or_default().1 += n;
-        }
-        let differ = sums.values().any(|(a, b)| a != b);
-        differ.then(|| (day, sums.into_iter().filter(|(_, s)| *s != (0, 0)).map(|(who, (a, b))| (who, a, b)).collect()))
-    })
+    days.into_iter().map(|day| (day, both(one, other, day))).find(|(_, sides)| sides.iter().any(|(_, a, b)| a != b))
+}
+
+/// What everybody pays on a day, by one side and by the other.
+pub fn both<T: Copy + Ord>(one: &Side<T>, other: &Side<T>, day: NaiveDate) -> Sides<T> {
+    let mut sums: BTreeMap<T, (i64, i64)> = BTreeMap::new();
+    for (who, n) in share((one.price)(day), one.own, one.parts, day) {
+        sums.entry(who).or_default().0 += n;
+    }
+    for (who, n) in share((other.price)(day), other.own, other.parts, day) {
+        sums.entry(who).or_default().1 += n;
+    }
+    sums.into_iter().filter(|(_, s)| *s != (0, 0)).map(|(who, (a, b))| (who, a, b)).collect()
 }
 
 /// The key in `Known` for memberships whose payers were loaded from this source before.
@@ -144,6 +148,7 @@ pub fn next_day(membership: &Row) -> Option<NaiveDate> {
 }
 
 /// What a membership costs on a day, with the changes that are known already.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prices {
     pub usual: i64,
     /// First day, last day and price. Without a last day it is the usual price from then on.
@@ -157,7 +162,7 @@ impl Prices {
         passing.or_else(|| begun().filter(|c| c.1.is_none()).max_by_key(|c| c.0)).map_or(self.usual, |c| c.2)
     }
 
-    fn turns(&self) -> impl Iterator<Item = NaiveDate> + '_ {
+    pub fn turns(&self) -> impl Iterator<Item = NaiveDate> + '_ {
         self.changes.iter().flat_map(|c| [Some(c.0), c.1.and_then(|d| d.checked_add_days(Days::new(1)))]).flatten()
     }
 }
@@ -212,11 +217,25 @@ pub struct Listed {
     pub key: String,
 }
 
-/// Who pays for one membership. The first of `who` is its own payer, and a part names one of them by their place.
+/// Who pays for one membership, and how much.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paying {
-    pub who: Vec<Listed>,
-    pub parts: Vec<Part<usize>>,
+    pub own: Listed,
+    pub parts: Vec<Part<Listed>>,
+    pub currency: String,
+    pub prices: Prices,
+    /// The last day it costs anything.
+    pub last: Option<NaiveDate>,
+}
+
+impl Paying {
+    pub fn price_on(&self, day: NaiveDate) -> i64 {
+        if self.last.is_some_and(|last| last < day) { 0 } else { self.prices.on(day) }
+    }
+
+    pub fn turns(&self) -> Vec<NaiveDate> {
+        self.prices.turns().chain(self.last.and_then(|d| d.checked_add_days(Days::new(1)))).collect()
+    }
 }
 
 /// What the files say about who pays, by the membership's id.
@@ -227,17 +246,18 @@ pub fn paying(files: &[CheckedFile]) -> HashMap<&str, Paying> {
         Payer::Company(key) => Listed { file: "companies".into(), key: key.into() },
     };
     let one = |m: &Row| {
-        let mut who = vec![listed(Payer::Person(m.text("payer_person_id").unwrap_or_default()))];
-        let mut place = |p: Payer| {
-            let l = listed(p);
-            who.iter().position(|w| *w == l).unwrap_or_else(|| {
-                who.push(l);
-                who.len() - 1
-            })
-        };
+        let mut prices = about.prices(m);
+        prices.changes.sort_unstable();
         let parts = about.payers(m).iter().filter_map(|r| part_of(r));
-        let parts = parts.map(|p| Part { who: place(p.who), pays: p.pays, from: p.from, to: p.to }).collect();
-        Paying { who, parts }
+        // One that has ended without a last day costs nothing any more.
+        let ended = || day(m, "starts_on").filter(|_| m.text("state") == Some("ended")).and_then(|d| d.pred_opt());
+        Paying {
+            own: listed(Payer::Person(m.text("payer_person_id").unwrap_or_default())),
+            parts: parts.map(|p| Part { who: listed(p.who), pays: p.pays, from: p.from, to: p.to }).collect(),
+            currency: m.text("currency").unwrap_or_default().into(),
+            prices,
+            last: day(m, "ends_on").or_else(ended),
+        }
     };
     rows(files, "memberships").iter().map(|m| (m.id.as_str(), one(m))).collect()
 }

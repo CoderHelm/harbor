@@ -72,6 +72,7 @@ pub fn routes() -> Vec<Route> {
         ("sharedBillsFile", May("billing.read", Every), none()),
         ("stopSwitch", May("imports.run", Every), none()),
         ("listPayersApart", May("billing.read", Every), none()),
+        ("sayHarborIsRight", May("billing.write", Every), json!({"keys": [], "reason": "x"})),
         ("listUnbilled", May("billing.read", Every), none()),
         ("sayWhoBilled", May("billing.write", Every), json!({"memberships": [], "reason": "x"})),
         // Who runs a club is shown to whoever works there.
