@@ -74,12 +74,8 @@ test("a language is chosen once and kept", async ({ page }) => {
 });
 
 test("a picture opens larger and closes", async ({ page }) => {
-  await page.route("**/docs/moving-in/", async (route) => {
-    const answer = await route.fetch();
-    await route.fulfill({ response: answer, body: (await answer.text()).replace("</h1>", '</h1><figure><a class="shot" href="/card.jpg"><img src="/card.jpg" width="600" height="315" alt="A sample"></a></figure>') });
-  });
   await page.goto("/docs/moving-in/");
-  await page.locator("a.shot").click();
+  await page.locator("a.shot:visible").first().click();
   await expect(page.getByRole("dialog", { name: "Picture" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Picture" })).toBeHidden();
