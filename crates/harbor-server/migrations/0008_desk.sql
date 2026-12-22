@@ -361,7 +361,7 @@ ON CONFLICT (code) DO NOTHING;
 
 CREATE TABLE documents.template_kind (code text PRIMARY KEY, name text NOT NULL, signed boolean NOT NULL);
 INSERT INTO documents.template_kind VALUES
-  ('waiver', 'Waiver', true), ('contract', 'Contract', true), ('form', 'Form', true), ('letter', 'Letter', false), ('message', 'Message', false);
+  ('waiver', 'Waiver', true), ('contract', 'Contract', true), ('form', 'Form', true), ('letter', 'Letter', false);
 
 CREATE TABLE documents.template (
   id          uuid PRIMARY KEY,
@@ -438,13 +438,17 @@ CREATE TABLE documents.sign_link (
   -- desk: opened on a screen at the desk, with the staff member there
   handed            text NOT NULL CHECK (handed IN ('email', 'by_hand', 'desk')),
   sent_to           text,
+  -- copy: it only shows what was signed with the link before it
+  purpose           text NOT NULL DEFAULT 'sign' CHECK (purpose IN ('sign', 'copy')),
+  after_link        uuid REFERENCES documents.sign_link (id),
   expires_at        timestamptz NOT NULL,
   opened_at         timestamptz,
   finished_at       timestamptz,
   -- the right it leaned on ended or changed
   ended_at          timestamptz,
   created_at        timestamptz NOT NULL DEFAULT now(),
-  CHECK ((handed = 'email') = (sent_to IS NOT NULL))
+  CHECK ((handed = 'email') = (sent_to IS NOT NULL)),
+  CHECK (purpose = 'sign' OR after_link IS NOT NULL)
 );
 CREATE INDEX sign_link_signer ON documents.sign_link (signer_person_id, created_at DESC);
 
@@ -580,26 +584,82 @@ CREATE TABLE messages.adapter (
 INSERT INTO messages.adapter (id, name, kind, channel, links_by) VALUES
   ('0193c1f0-7a10-7000-8000-00000000da01', 'Outbox on this machine', 'outbox', 'email', '{"kind": "system", "name": "Harbor"}');
 
+-- What every message needs to know: where Harbor is, and the pages members are sent to.
+CREATE TABLE messages.setup (
+  one         boolean PRIMARY KEY DEFAULT true CHECK (one),
+  address     text,
+  links       jsonb NOT NULL DEFAULT '{}',
+  language    text NOT NULL DEFAULT 'en',
+  version     int NOT NULL DEFAULT 1,
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO messages.setup DEFAULT VALUES;
+
 CREATE TABLE messages.club_rule (
   club_id       uuid PRIMARY KEY REFERENCES platform.club (id),
+  -- empty sends nothing to anybody. Nothing that happened before it sets a message off
+  sends_from    timestamptz,
   quiet_from    time NOT NULL DEFAULT '21:00',
   quiet_until   time NOT NULL DEFAULT '08:00',
+  -- what can wait beyond this many goes into one message the next morning
+  most_a_day    int NOT NULL DEFAULT 4 CHECK (most_a_day BETWEEN 1 AND 50),
+  -- days ahead that a new price is written about
+  price_days    int NOT NULL DEFAULT 30 CHECK (price_days BETWEEN 1 AND 365),
+  language      text,
+  -- as it stands under every message
+  postal        text,
+  phone         text,
   version       int NOT NULL DEFAULT 1,
   updated_at    timestamptz NOT NULL DEFAULT now()
 );
 
--- Which event sends what, and how.
-CREATE TABLE messages.trigger (
+-- What was chosen for a kind of message. Without a row it is as Harbor ships it.
+CREATE TABLE messages.kind_rule (
+  kind        text PRIMARY KEY,
+  switched_on boolean NOT NULL,
+  email       boolean NOT NULL,
+  sms         boolean NOT NULL,
+  any_hour    boolean NOT NULL,
+  -- how far ahead a reminder goes
+  ahead       int CHECK (ahead > 0),
+  version     int NOT NULL DEFAULT 1,
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- A kind of message a club made for an event of its own choice.
+CREATE TABLE messages.own_kind (
+  kind        text PRIMARY KEY CHECK (kind LIKE 'own_%'),
+  name        text NOT NULL CHECK (name <> ''),
+  event_type  text NOT NULL,
+  news        boolean NOT NULL,
+  ended_at    timestamptz,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- The texts a club wrote. Where there is none, the one that ships with Harbor is used.
+CREATE TABLE messages.text_version (
   id            uuid PRIMARY KEY,
-  event_type    text NOT NULL,
-  template_id   uuid NOT NULL REFERENCES documents.template (id),
-  adapter_id    uuid NOT NULL REFERENCES messages.adapter (id),
-  -- service: about what they hold, sent unless they said no. news: sent only to those who said yes
-  purpose       text NOT NULL DEFAULT 'service' CHECK (purpose IN ('service', 'news')),
-  any_hour      boolean NOT NULL DEFAULT false,
-  ended_at      timestamptz,
+  kind          text NOT NULL,
+  -- empty is the text of every club that has none of its own
+  club_id       uuid REFERENCES platform.club (id),
+  language      text NOT NULL CHECK (language ~ '^[a-z]{2}(-[A-Z]{2})?$'),
+  number        int NOT NULL,
+  -- subject, preview, blocks and the text message. Empty goes back to the text one step more general
+  text          jsonb,
+  published_at  timestamptz,
+  published_by  jsonb,
   version       int NOT NULL DEFAULT 1,
-  created_at    timestamptz NOT NULL DEFAULT now()
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE NULLS NOT DISTINCT (kind, club_id, language, number)
+);
+CREATE UNIQUE INDEX text_version_draft ON messages.text_version (kind, club_id, language) NULLS NOT DISTINCT WHERE published_at IS NULL;
+CREATE TRIGGER text_version_fixed BEFORE UPDATE OR DELETE ON messages.text_version FOR EACH ROW EXECUTE FUNCTION documents.published_is_fixed();
+
+CREATE TABLE messages.person_language (
+  person_id   uuid PRIMARY KEY REFERENCES people.person (id),
+  -- empty is the language of the club
+  language    text CHECK (language ~ '^[a-z]{2}(-[A-Z]{2})?$'),
+  updated_at  timestamptz NOT NULL DEFAULT now()
 );
 
 -- Every yes and no, never changed. The newest one stands.
@@ -620,21 +680,32 @@ CREATE TABLE messages.message (
   person_id     uuid REFERENCES people.person (id),
   -- who it is about, when a guardian is the one written to
   about_id      uuid REFERENCES people.person (id),
-  trigger_id    uuid REFERENCES messages.trigger (id),
+  staff_id      uuid REFERENCES platform.staff_user (id),
+  club_id       uuid REFERENCES platform.club (id),
+  kind          text NOT NULL,
   event_id      uuid,
-  adapter_id    uuid NOT NULL REFERENCES messages.adapter (id),
+  adapter_id    uuid REFERENCES messages.adapter (id),
   channel       text NOT NULL,
   address       text,
   subject       text NOT NULL,
+  preview       text NOT NULL DEFAULT '',
   body          text NOT NULL,
+  html          text,
+  news          boolean NOT NULL DEFAULT false,
+  -- the code that stops news with one click, until the message has gone
+  stop_code     text,
+  -- a reminder about a time holds only while that is still the time
+  holds         jsonb,
   test          boolean NOT NULL DEFAULT false,
   -- it holds a link that signs or pays, so it goes only by a way approved for that
   has_link      boolean NOT NULL DEFAULT false,
   -- tells the owners about a way out, and goes by the way it was written for even when that is off now
   notice        boolean NOT NULL DEFAULT false,
-  -- waiting, sending, sent. unsure: it was handed on and nobody can say whether it left, so it is not sent again
-  state         text NOT NULL CHECK (state IN ('waiting', 'sending', 'sent', 'failed', 'not_sent', 'unsure')),
+  -- waiting, sending, sent. unsure: it was handed on and nobody can say whether it left, so it is not sent again.
+  -- kept: over the day's limit, for the next morning. gathered: it went in that one message
+  state         text NOT NULL CHECK (state IN ('waiting', 'sending', 'sent', 'failed', 'not_sent', 'unsure', 'kept', 'gathered', 'came_back')),
   why           text,
+  gathered_in   uuid REFERENCES messages.message (id),
   due_at        timestamptz NOT NULL,
   tries         int NOT NULL DEFAULT 0,
   sending_since timestamptz,
@@ -642,10 +713,53 @@ CREATE TABLE messages.message (
   reference     text,
   created_at    timestamptz NOT NULL DEFAULT now()
 );
--- one event, one trigger, one reader: one message
-CREATE UNIQUE INDEX message_once ON messages.message (event_id, trigger_id, person_id, about_id) NULLS NOT DISTINCT WHERE event_id IS NOT NULL;
-CREATE INDEX message_due ON messages.message (due_at) WHERE state IN ('waiting', 'sending');
+-- one event, one kind, one reader: one message
+CREATE UNIQUE INDEX message_once ON messages.message (event_id, kind, channel, person_id, about_id, staff_id) NULLS NOT DISTINCT WHERE event_id IS NOT NULL;
+CREATE INDEX message_due ON messages.message (due_at) WHERE state IN ('waiting', 'sending', 'kept');
 CREATE INDEX message_person ON messages.message (person_id, id DESC);
+CREATE INDEX message_kind ON messages.message (kind, created_at DESC);
+CREATE INDEX message_reference ON messages.message (reference) WHERE reference IS NOT NULL;
+
+-- A reminder is made once for one thing and one time, whoever looks and however often.
+CREATE TABLE messages.reminded (
+  kind        text NOT NULL,
+  subject_id  uuid NOT NULL,
+  due         text NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (kind, subject_id, due)
+);
+
+-- An address nothing is sent to any more, until somebody lifts it.
+CREATE TABLE messages.address_stop (
+  id          uuid PRIMARY KEY,
+  channel     text NOT NULL CHECK (channel IN ('email', 'sms')),
+  address     text NOT NULL,
+  why         text NOT NULL CHECK (why IN ('came_back', 'complained', 'asked')),
+  -- what the other side said
+  said        text,
+  lifted_at   timestamptz,
+  lifted_by   jsonb,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX address_stop_live ON messages.address_stop (channel, lower(address)) WHERE lifted_at IS NULL;
+
+-- Behind the link that stops news. It works without signing in, for as long as the message exists.
+CREATE TABLE messages.stop_link (
+  code_hash   text PRIMARY KEY,
+  person_id   uuid NOT NULL REFERENCES people.person (id),
+  channel     text NOT NULL,
+  club_id     uuid REFERENCES platform.club (id),
+  used_at     timestamptz,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- What the records of a sender's domain said when they were last read.
+CREATE TABLE messages.sender_check (
+  adapter_id  uuid PRIMARY KEY REFERENCES messages.adapter (id),
+  asked_at    timestamptz NOT NULL DEFAULT now(),
+  read_at     timestamptz,
+  found       jsonb
+);
 
 CREATE TABLE platform.webhook_endpoint (
   id                uuid PRIMARY KEY,
@@ -754,7 +868,9 @@ CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id ON documents.link_i
   FOR EACH ROW WHEN (NEW.person_id <> OLD.person_id) EXECUTE FUNCTION platform.keep_the_one_there('link_id', 'person_id', 'template_version_id');
 CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id, about_id ON messages.message
   FOR EACH ROW WHEN (NEW.event_id IS NOT NULL AND (NEW.person_id, NEW.about_id) IS DISTINCT FROM (OLD.person_id, OLD.about_id))
-  EXECUTE FUNCTION platform.keep_the_one_there('event_id', 'trigger_id', 'person_id', 'about_id');
+  EXECUTE FUNCTION platform.keep_the_one_there('event_id', 'kind', 'channel', 'person_id', 'about_id', 'staff_id');
+CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id ON messages.person_language
+  FOR EACH ROW WHEN (NEW.person_id <> OLD.person_id) EXECUTE FUNCTION platform.keep_the_one_there('person_id');
 
 -- Whoever said no on either record has said no, whichever of the two was asked last.
 CREATE FUNCTION messages.a_no_stays() RETURNS trigger LANGUAGE plpgsql AS $$

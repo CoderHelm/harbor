@@ -5,6 +5,7 @@
  *   api function > file in the bucket > queue > worker function > Aurora PostgreSQL
  *   any change   > file in the bucket > queue > relay function  > event bus
  *   a message    > file in the bucket > queue > courier function > email or a webhook
+ *   email that came back > the account's event bus > the same queue > courier function
  *
  * The api, worker and migrate functions sit in a network whose only way out is the
  * bucket. The relay, courier, helper and updater functions sit outside it and
@@ -64,7 +65,7 @@ export function template({ version, files, source, helper, updater }) {
   add("FilesPolicy", "AWS::S3::BucketPolicy", tlsOnly("files"), { DependsOn: "Files", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
 
   // ------------------------------------------------------------------- queues
-  const queue = (id, name, visible, tries) => {
+  const queue = (id, name, visible, tries, more = []) => {
     add(`${id}Holding`, "AWS::SQS::Queue", { QueueName: sub(`${NAME}-${name}-holding`), MessageRetentionPeriod: 14 * DAY, SqsManagedSseEnabled: true, Tags: tags });
     add(id, "AWS::SQS::Queue", {
       QueueName: sub(`${NAME}-${name}`), VisibilityTimeout: visible, MessageRetentionPeriod: 4 * DAY, SqsManagedSseEnabled: true,
@@ -75,7 +76,7 @@ export function template({ version, files, source, helper, updater }) {
       PolicyDocument: policy({
         Effect: "Allow", Principal: { Service: "s3.amazonaws.com" }, Action: "sqs:SendMessage", Resource: att(id),
         Condition: { ArnEquals: { "aws:SourceArn": sub(s3("files")) }, StringEquals: { "aws:SourceAccount": ref("AWS::AccountId") } },
-      }),
+      }, ...more),
     });
     add(`${id}Stuck`, "AWS::CloudWatch::Alarm", {
       AlarmName: sub(`${NAME}-${name}-stuck`), AlarmDescription: `Harbor gave up on work in ${name}. It is kept for 14 days in the holding queue.`,
@@ -86,10 +87,23 @@ export function template({ version, files, source, helper, updater }) {
   queue("Jobs", "jobs", 960, 3);
   queue("Events", "events", 360, 5);
   // A wake file rests here until something is due, so it is received a few times on the way.
-  queue("Outgoing", "outgoing", 180, 10);
+  queue("Outgoing", "outgoing", 180, 10, [{
+    Effect: "Allow", Principal: { Service: "events.amazonaws.com" }, Action: "sqs:SendMessage", Resource: att("Outgoing"),
+    Condition: { ArnEquals: { "aws:SourceArn": sub(arn("events", `rule/${NAME}-mail`)) } },
+  }]);
   queue("UpdateRequests", "update-requests", 960, 2);
   add("Alerts", "AWS::SNS::Topic", { TopicName: sub(`${NAME}-alerts`), Subscription: [{ Protocol: "email", Endpoint: ref("AdminEmail") }], Tags: tags });
   add("Bus", "AWS::Events::EventBus", { Name: sub(NAME), Tags: tags });
+  // What came back of the email this install sent. Amazon SES tells it to the account's own bus.
+  add("Mail", "AWS::SES::ConfigurationSet", { Name: sub(NAME), ReputationOptions: { ReputationMetricsEnabled: true }, DeliveryOptions: { TlsPolicy: "OPTIONAL" } });
+  add("MailWord", "AWS::SES::ConfigurationSetEventDestination", {
+    ConfigurationSetName: ref("Mail"),
+    EventDestination: { Name: "came-back", Enabled: true, MatchingEventTypes: ["bounce", "complaint"], EventBridgeDestination: { EventBusArn: sub(arn("events", "event-bus/default")) } },
+  });
+  add("MailRule", "AWS::Events::Rule", {
+    Name: sub(`${NAME}-mail`), EventPattern: { source: ["aws.ses"], detail: { eventType: ["Bounce", "Complaint"], mail: { tags: { "ses:configuration-set": [sub(NAME)] } } } },
+    Targets: [{ Id: "courier", Arn: att("Outgoing") }],
+  }, { DependsOn: "OutgoingPolicy" });
 
   // ------------------------------------------------------------------ network
   add("Network", "AWS::EC2::VPC", { CidrBlock: "10.46.0.0/22", EnableDnsSupport: true, EnableDnsHostnames: true, Tags: [...tags, { Key: "Name", Value: sub(NAME) }] });
@@ -212,11 +226,11 @@ export function template({ version, files, source, helper, updater }) {
       allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/*")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/sent/*"))],
   });
   fn("Courier", "courier", {
-    ...rust("courier", { HARBOR_QUEUE: ref("Outgoing") }), Timeout: 30, MemorySize: 256, DependsOn: "Release",
+    ...rust("courier", { HARBOR_QUEUE: ref("Outgoing"), HARBOR_MAIL: ref("Mail") }), Timeout: 30, MemorySize: 256, DependsOn: "Release",
     statements: [
       inQueue("Outgoing"), allow("sqs:ChangeMessageVisibility", att("Outgoing")), canTellMissing,
       allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/outgoing/*")), allow("s3:PutObject", [s3("files", "/sent/*"), s3("files", "/jobs/*")]),
-      allow("ses:SendEmail", arn("ses", "identity/*")),
+      allow("ses:SendEmail", [arn("ses", "identity/*"), arn("ses", `configuration-set/${NAME}`)]),
     ],
   });
   fn("Relay", "relay", {

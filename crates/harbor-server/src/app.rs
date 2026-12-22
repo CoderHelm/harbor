@@ -64,6 +64,10 @@ pub enum Job {
     /// Reads what became of something sent.
     Word(Uuid),
     Schedule,
+    /// Looks for what comes up, and reminds of it.
+    Remind,
+    /// Reads what the domain of a sender says about it.
+    Sender(Uuid),
 }
 
 impl App {
@@ -164,6 +168,7 @@ impl App {
             }
             Job::Tidy => {
                 tidy(self).await?;
+                messages::remind::run(self).await?;
                 routing::route(self).await?;
                 developer::tidy(&self.pool).await?;
                 self.keep_schedule(deadline).await?;
@@ -174,6 +179,8 @@ impl App {
             Job::Route => routing::route(self).await?,
             Job::Send => routing::send(self).await?,
             Job::Word(id) => routing::take_word(self, id).await?,
+            Job::Remind => messages::remind::run(self).await?,
+            Job::Sender(id) => routing::check_sender(self, id).await?,
             Job::Schedule => self.keep_schedule(deadline).await?,
         }
         self.publish().await;
@@ -361,13 +368,25 @@ fn front_desk() -> OpenApiRouter<App> {
         .routes(routes!(messages::adapters, messages::add_adapter))
         .routes(routes!(messages::change_adapter))
         .routes(routes!(messages::approve_links))
-        .routes(routes!(messages::triggers, messages::add_trigger))
-        .routes(routes!(messages::end_trigger))
-        .routes(routes!(messages::read_quiet, messages::save_quiet))
+        .routes(routes!(messages::setup::word))
+        .routes(routes!(messages::setup::read_check, messages::setup::check))
+        .routes(routes!(messages::setup::read, messages::setup::save))
+        .routes(routes!(messages::setup::read_rule, messages::setup::save_rule))
+        .routes(routes!(messages::setup::person_language, messages::setup::save_person_language))
+        .routes(routes!(messages::setup::stops))
+        .routes(routes!(messages::setup::lift))
+        .routes(routes!(messages::setup::read_stop, messages::setup::stop_news))
+        .routes(routes!(messages::editor::list, messages::editor::add))
+        .routes(routes!(messages::editor::save))
+        .routes(routes!(messages::editor::end))
+        .routes(routes!(messages::editor::read))
+        .routes(routes!(messages::editor::save_draft))
+        .routes(routes!(messages::editor::publish))
+        .routes(routes!(messages::editor::back))
+        .routes(routes!(messages::editor::preview))
+        .routes(routes!(messages::editor::test))
         .routes(routes!(messages::consents, messages::add_consent))
         .routes(routes!(messages::list))
-        .routes(routes!(messages::preview))
-        .routes(routes!(messages::test))
         .routes(routes!(webhooks::list, webhooks::add))
         .routes(routes!(webhooks::read, webhooks::change))
         .routes(routes!(webhooks::new_secret))

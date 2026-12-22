@@ -101,3 +101,13 @@ test("only the courier sends email, and signed copies cannot be deleted by any f
   const most = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [s.Action].flat());
   for (const a of ["ses:SendEmail", "sqs:ChangeMessageVisibility"]) assert.ok(most.includes(a), a);
 });
+
+test("only this install's own bounces reach its courier", () => {
+  const rule = t.Resources.MailRule.Properties;
+  assert.deepEqual(rule.EventPattern.source, ["aws.ses"]);
+  assert.match(text(rule.EventPattern.detail.mail.tags["ses:configuration-set"]), /harbor-\$\{Stage\}/);
+  const says = t.Resources.OutgoingPolicy.Properties.PolicyDocument.Statement;
+  assert.deepEqual(says.map((s) => s.Principal.Service), ["s3.amazonaws.com", "events.amazonaws.com"]);
+  assert.match(text(says[1].Condition), /rule\/harbor-\$\{Stage\}-mail/);
+  for (const id of ["Jobs", "Events", "UpdateRequests"]) assert.equal(t.Resources[`${id}Policy`].Properties.PolicyDocument.Statement.length, 1);
+});

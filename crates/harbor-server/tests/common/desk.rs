@@ -158,6 +158,19 @@ impl Place {
         assert_eq!(r.status, 200, "{}", r.body);
         id
     }
+    /// The first club writes to people from now on, at any hour.
+    pub async fn sends(&self) {
+        let links = json!({ "account": "https://example.com/account", "website": "https://example.com" });
+        let setup = json!({ "address": "https://harbor.example.com", "links": links, "language": "en", "version": 1 });
+        let r = self.staff.send("PUT", "/v1/message-setup", Some(setup)).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let r = self.staff.send("PUT", "/v1/message-rules", Some(self.rule())).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    pub fn rule(&self) -> Value {
+        json!({ "club_id": self.club, "sends_from": "2020-01-01T00:00:00Z", "quiet_from": "00:00:00", "quiet_until": "00:00:00", "most_a_day": 50, "price_days": 30,
+            "postal": "12 Harbor Street, New York, NY 10004", "version": 0 })
+    }
     pub async fn if_match(&self, version: i32, method: &str, path: &str, body: Value) -> super::Reply {
         let mut c = Client::new(&self.app);
         c.headers.clone_from(&self.staff.headers);

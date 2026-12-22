@@ -1,0 +1,386 @@
+//! What there is to say about something that happened: who hears of it, and the words to fill in.
+//! Health answers, card numbers and birth dates are never among them.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, NaiveDate, Utc};
+use serde_json::{Value, json};
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+use super::kinds::About;
+use super::text::Values;
+use crate::access::Club;
+use crate::documents::{home_club, long};
+use crate::error::Result;
+
+/// Something that happened, as a message sees it.
+#[derive(Clone)]
+pub struct Happened {
+    pub id: Uuid,
+    pub kind: String,
+    pub occurred_at: DateTime<Utc>,
+    pub subject_type: String,
+    pub subject_id: Uuid,
+    pub data: Value,
+}
+impl Happened {
+    pub fn id_in(&self, name: &str) -> Option<Uuid> {
+        self.data[name].as_str().and_then(|v| Uuid::try_parse(v).ok())
+    }
+    fn subject(&self, kind: &str, name: &str) -> Option<Uuid> {
+        if self.subject_type == kind { Some(self.subject_id) } else { self.id_in(name) }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum To {
+    /// The person, or for a child whoever may sign for them.
+    Person(Uuid),
+    /// Someone Harbor knows only by an address.
+    Address(String),
+    Staff,
+}
+
+pub struct Facts {
+    pub club: Option<Uuid>,
+    pub to: To,
+    /// Who it is about.
+    pub about: Option<Uuid>,
+    pub values: Values,
+    pub links: HashMap<String, String>,
+    /// What must still be so when it goes.
+    pub holds: Option<Value>,
+}
+impl Facts {
+    pub fn new(club: Option<Uuid>, to: To, about: Option<Uuid>) -> Self {
+        Self { club, to, about, values: Values::new(), links: HashMap::new(), holds: None }
+    }
+    pub fn say(&mut self, word: &'static str, value: impl Into<Option<String>>) {
+        if let Some(v) = value.into() {
+            self.values.insert(word, v);
+        }
+    }
+}
+
+/// A sum the way it is read. Codes stand behind it where a sign would leave a doubt.
+pub fn money(minor: i64, currency: &str) -> String {
+    let sum = harbor_core::money::format(minor.abs(), currency);
+    let minus = if minor < 0 { "-" } else { "" };
+    match currency {
+        "USD" => format!("{minus}${sum}"),
+        "EUR" => format!("{minus}€{sum}"),
+        "GBP" => format!("{minus}£{sum}"),
+        _ => format!("{minus}{sum} {currency}"),
+    }
+}
+
+/// A day and a time on the club's clock.
+fn moment(club: &Club, country: &str, when: DateTime<Utc>) -> String {
+    let how = if ["US", "CA", "AU", "NZ", "PH", "IN"].contains(&country) { "%A, %B %-d at %-I:%M %p" } else { "%A, %-d %B at %H:%M" };
+    club.clock(when).format(how).to_string()
+}
+
+/// Something a person typed. Mailboxes make a link of what looks like an address, so it no longer does.
+pub fn tame(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut before = ' ';
+    for c in name.chars() {
+        if before == '.' && c.is_alphanumeric() {
+            out.push(' ');
+        }
+        out.push(if c.is_control() || matches!(c, '/' | '\\' | '@' | '*') { ' ' } else { c });
+        before = c;
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+async fn first_name(db: &mut PgConnection, person: Uuid) -> Result<String> {
+    let name: Option<(String,)> =
+        sqlx::query_as("SELECT coalesce(preferred_name, first_name) FROM people.person WHERE id = $1").bind(person).fetch_optional(db).await?;
+    Ok(tame(&name.unwrap_or_default().0))
+}
+
+/// Everything there is to say about it, or nothing when it is gone or concerns nobody.
+pub async fn gather(db: &mut PgConnection, about: About, e: &Happened) -> Result<Option<Facts>> {
+    match about {
+        About::Person => person(db, e).await,
+        About::Membership | About::Price => membership(db, e).await,
+        About::Booking => booking(db, e).await,
+        About::Course => course(db, e).await,
+        About::Sale => sale(db, e).await,
+        About::Guest => guest(db, e).await,
+        About::Method => method(db, e).await,
+        About::Staff | About::Day => staff(db, e).await,
+        About::Paper => crate::signing::facts(db, e).await,
+        // A text around others, a code and a payment are filled in by whoever sends them.
+        About::Frame | About::Code | About::Payment => Ok(None),
+    }
+}
+
+async fn person(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    let Some(id) = e.subject("person", "person_id") else { return Ok(None) };
+    let known: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM people.person WHERE id = $1 AND status = 'active'").bind(id).fetch_optional(&mut *db).await?;
+    if known.is_none() {
+        return Ok(None);
+    }
+    let club = match e.id_in("club_id") {
+        Some(c) => Some(c),
+        None => home_club(db, id).await?,
+    };
+    Ok(Some(Facts::new(club, To::Person(id), Some(id))))
+}
+
+/// A membership is written about once, to the one who pays for it, however many it covers.
+async fn membership(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    #[derive(FromRow)]
+    struct Row {
+        club_id: Uuid,
+        payer: Option<Uuid>,
+        plan: String,
+        starts_on: NaiveDate,
+        ends_on: Option<NaiveDate>,
+        commitment_ends_on: Option<NaiveDate>,
+        currency: String,
+        price: i64,
+        frozen_from: Option<NaiveDate>,
+        frozen_until: Option<NaiveDate>,
+        people: Vec<String>,
+        next_price: Option<i64>,
+        next_on: Option<NaiveDate>,
+    }
+    let Some(id) = e.subject("membership", "membership_id") else { return Ok(None) };
+    let row: Option<Row> = sqlx::query_as(
+        "WITH d AS (SELECT (now() AT TIME ZONE c.time_zone)::date AS today, m.id FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id WHERE m.id = $1)
+         SELECT m.club_id, a.person_id AS payer, pl.name AS plan, m.starts_on, m.ends_on, m.commitment_ends_on, a.currency::text AS currency, f.starts_on AS frozen_from, f.ends_on AS frozen_until,
+           coalesce((SELECT sum(amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= d.today AND (l.ends_on IS NULL OR l.ends_on >= d.today)), 0)::bigint AS price,
+           ARRAY(SELECT coalesce(p.preferred_name, p.first_name) FROM memberships.membership_person mp JOIN people.person p ON p.id = mp.person_id
+             WHERE mp.membership_id = m.id AND (mp.ends_on IS NULL OR mp.ends_on >= d.today) ORDER BY (mp.role = 'holder') DESC, p.birth_date, p.id) AS people,
+           n.on_day AS next_on, (SELECT sum(amount_minor)::bigint FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= n.on_day AND (l.ends_on IS NULL OR l.ends_on >= n.on_day)) AS next_price
+         FROM d JOIN memberships.membership m ON m.id = d.id JOIN catalog.plan pl ON pl.id = m.plan_id JOIN billing.account a ON a.id = m.account_id
+         LEFT JOIN LATERAL (SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = m.id AND (ends_on IS NULL OR ends_on >= d.today) ORDER BY starts_on LIMIT 1) f ON true
+         LEFT JOIN LATERAL (SELECT min(starts_on) AS on_day FROM memberships.membership_price_line WHERE membership_id = m.id AND starts_on > d.today) n ON true",
+    )
+    .bind(id)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some(r) = row else { return Ok(None) };
+    let Some(payer) = r.payer else { return Ok(None) };
+    let mut f = Facts::new(Some(r.club_id), To::Person(payer), Some(payer));
+    f.say("for_whom", names(r.people.iter().map(|n| tame(n)).collect()));
+    f.say("plan", tame(&r.plan));
+    f.say("price", (r.price > 0).then(|| money(r.price, &r.currency)));
+    f.say("starts_on", long(r.starts_on));
+    f.say("ends_on", r.ends_on.map(long));
+    f.say("commitment_ends_on", r.commitment_ends_on.map(long));
+    f.say("frozen_from", r.frozen_from.map(long));
+    f.say("frozen_until", r.frozen_until.map(long));
+    f.say("old_price", money(r.price, &r.currency));
+    f.say("new_price", r.next_price.map(|p| money(p, &r.currency)));
+    f.say("changes_on", r.next_on.map(long));
+    Ok(Some(f))
+}
+
+pub fn names(all: Vec<String>) -> Option<String> {
+    match all.as_slice() {
+        [] => None,
+        [one] => Some(one.clone()),
+        [most @ .., last] => Some(format!("{} and {last}", most.join(", "))),
+    }
+}
+
+async fn booking(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    #[derive(FromRow)]
+    struct Row {
+        person_id: Uuid,
+        club_id: Uuid,
+        country: String,
+        name: String,
+        room: Option<String>,
+        note: Option<String>,
+        cancel_reason: Option<String>,
+        starts_at: DateTime<Utc>,
+        free_until: DateTime<Utc>,
+        coaches: Vec<String>,
+    }
+    let Some(id) = e.subject("booking", "booking_id") else { return Ok(None) };
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT b.person_id, s.club_id, c.country::text AS country, coalesce(s.title, o.name, a.name) AS name, sp.name AS room, s.note, s.cancel_reason, s.starts_at,
+           s.starts_at - make_interval(mins => r.cancel_minutes) AS free_until,
+           ARRAY(SELECT i.name FROM bookings.session_staff st JOIN bookings.instructor i ON i.id = st.instructor_id WHERE st.session_id = s.id AND st.removed_at IS NULL AND st.role <> 'assistant' ORDER BY st.id) AS coaches
+         FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN platform.club c ON c.id = s.club_id JOIN bookings.activity_at a ON a.id = s.activity_id AND a.club_id = s.club_id
+         JOIN bookings.booking_rule r ON r.id = a.rule_id LEFT JOIN bookings.offering o ON o.id = s.offering_id LEFT JOIN bookings.space sp ON sp.id = s.space_id WHERE b.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some(r) = row else { return Ok(None) };
+    // Nobody needs to hear about a class that is over.
+    if r.starts_at <= Utc::now() {
+        return Ok(None);
+    }
+    let club = Club::read(&mut *db, r.club_id).await?;
+    let mut f = Facts::new(Some(r.club_id), To::Person(r.person_id), Some(r.person_id));
+    f.say("for_whom", first_name(db, r.person_id).await?);
+    f.say("class", tame(&r.name));
+    f.say("starts", moment(&club, &r.country, r.starts_at));
+    f.say("room", r.room.map(|n| tame(&n)));
+    f.say("coach", names(r.coaches.iter().map(|n| tame(n)).collect()));
+    f.say("note", r.note.map(|n| tame(&n)));
+    f.say("reason", r.cancel_reason.map(|n| tame(&n)));
+    f.say("cancel_by", (r.free_until > Utc::now()).then(|| moment(&club, &r.country, r.free_until)));
+    f.holds = Some(json!({ "booking": id, "starts_at": r.starts_at, "reminder": e.kind == "booking.starts_soon" }));
+    if e.kind == "booking.promoted" && !f.values.contains_key("cancel_by") {
+        // A late place can still be given up until the class begins.
+        f.say("cancel_by", moment(&club, &r.country, r.starts_at));
+    }
+    Ok(Some(f))
+}
+
+async fn course(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    #[derive(FromRow)]
+    struct Row {
+        person_id: Uuid,
+        club_id: Uuid,
+        course: String,
+        season: String,
+        description: Option<String>,
+        reason: Option<String>,
+        starts_on: NaiveDate,
+        ends_on: NaiveDate,
+        parts: Vec<String>,
+    }
+    let Some(id) = e.subject("enrolment", "enrolment_id") else { return Ok(None) };
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT e.person_id, n.club_id, o.name AS course, n.name AS season, o.description, e.reason, coalesce(greatest(e.starts_on, p.first), p.first, n.starts_on) AS starts_on, coalesce(p.last, n.ends_on) AS ends_on,
+           coalesce(p.names, '{}') AS parts
+         FROM bookings.enrolment e JOIN bookings.offering o ON o.id = e.offering_id JOIN bookings.season n ON n.id = o.season_id
+         LEFT JOIN LATERAL (SELECT array_agg(op.name ORDER BY op.starts_on NULLS LAST, op.id) AS names, min(op.starts_on) AS first, max(op.ends_on) AS last FROM bookings.enrolment_part ep
+           JOIN bookings.offering_part op ON op.id = ep.part_id WHERE ep.enrolment_id = e.id) p ON true WHERE e.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some(r) = row else { return Ok(None) };
+    let club = Club::read(&mut *db, r.club_id).await?;
+    if r.ends_on < club.today() {
+        return Ok(None);
+    }
+    let mut f = Facts::new(Some(r.club_id), To::Person(r.person_id), Some(r.person_id));
+    f.say("for_whom", first_name(db, r.person_id).await?);
+    f.say("course", tame(&r.course));
+    f.say("season", tame(&r.season));
+    f.say("part", (!r.parts.is_empty()).then(|| r.parts.iter().map(|p| tame(p)).collect::<Vec<_>>().join(", ")));
+    f.say("starts_on", long(r.starts_on));
+    f.say("ends_on", long(r.ends_on));
+    f.say("about_course", r.description.map(|d| tame(&d)));
+    f.say("reason", r.reason.filter(|_| e.data["by_club"] == true).map(|d| tame(&d)));
+    f.holds = Some(json!({ "enrolment": id, "reminder": e.kind == "enrolment.starts_soon" }));
+    Ok(Some(f))
+}
+
+async fn sale(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    #[derive(FromRow)]
+    struct Row {
+        club_id: Uuid,
+        person_id: Option<Uuid>,
+        number: i64,
+        kind: String,
+        currency: String,
+        tax_minor: i64,
+        total_minor: i64,
+        reason: Option<String>,
+        sold_on: NaiveDate,
+        items: Vec<String>,
+        methods: Vec<String>,
+    }
+    let Some(id) = e.subject("sale", "sale_id") else { return Ok(None) };
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT s.club_id, s.person_id, s.number, s.kind, s.currency::text AS currency, s.tax_minor, s.total_minor, s.reason, s.sold_on,
+           ARRAY(SELECT CASE WHEN quantity > 1 THEN quantity || ' x ' ELSE '' END || name FROM desk.sale_line WHERE sale_id = s.id ORDER BY id) AS items,
+           ARRAY(SELECT DISTINCT m.name FROM desk.sale_payment p JOIN desk.pay_method m ON m.code = p.method WHERE p.sale_id = s.id ORDER BY 1) AS methods
+         FROM desk.sale s WHERE s.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some(r) = row else { return Ok(None) };
+    let Some(person) = r.person_id else { return Ok(None) };
+    let mut f = Facts::new(Some(r.club_id), To::Person(person), Some(person));
+    f.say("number", r.number.to_string());
+    f.say("items", (!r.items.is_empty()).then(|| r.items.iter().map(|i| tame(i)).collect::<Vec<_>>().join(", ")));
+    f.say("amount", money(r.total_minor, &r.currency));
+    f.say("tax", (r.tax_minor > 0).then(|| money(r.tax_minor, &r.currency)));
+    f.say("method", (!r.methods.is_empty()).then(|| r.methods.join(" and ")));
+    f.say("paid_on", long(r.sold_on));
+    f.say("reason", r.reason.filter(|_| r.kind == "return").map(|t| tame(&t)));
+    Ok(Some(f))
+}
+
+async fn guest(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    let Some(id) = e.subject("guest_pass", "guest_id") else { return Ok(None) };
+    let row: Option<(Uuid, Option<Uuid>, String, Option<String>, NaiveDate)> = sqlx::query_as(
+        "SELECT club_id, host_person_id, name, contact, valid_on FROM access.guest_pass WHERE id = $1 AND cancelled_at IS NULL AND used_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some((club, host, name, Some(contact), on)) = row else { return Ok(None) };
+    let mut f = Facts::new(Some(club), To::Address(contact), None);
+    let name = tame(&name);
+    f.say("first_name", name.split_whitespace().next().map(Into::into));
+    f.say("guest", name);
+    if let Some(host) = host {
+        f.say("host", first_name(db, host).await?);
+    }
+    f.say("comes_on", long(on));
+    Ok(Some(f))
+}
+
+/// The card is named by what it is. No digit of it and no other detail is in a message.
+async fn method(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    let Some(id) = e.subject("payment_method", "payment_method_id") else { return Ok(None) };
+    let row: Option<(Uuid, Option<Uuid>, String, Option<NaiveDate>)> = sqlx::query_as(
+        "SELECT a.club_id, a.person_id, m.kind, m.expires_on FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE m.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let Some((club, Some(person), kind, ends)) = row else { return Ok(None) };
+    let mut f = Facts::new(Some(club), To::Person(person), Some(person));
+    f.say("method", if kind == "card" { "card" } else { "bank account" }.to_string());
+    f.say("runs_out", ends.map(|d| d.format("%B %Y").to_string()));
+    Ok(Some(f))
+}
+
+async fn staff(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    let club = e.subject("club", "club_id");
+    let mut f = Facts::new(club, To::Staff, None);
+    if e.subject_type == "staff_user" {
+        let role: Option<(String,)> = sqlx::query_as("SELECT role FROM platform.staff_user WHERE id = $1").bind(e.subject_id).fetch_optional(&mut *db).await?;
+        f.say("role", role.map(|r| r.0));
+        f.about = Some(e.subject_id);
+    }
+    f.say("to_do", e.data["to_do"].as_array().map(|all| all.iter().filter_map(Value::as_str).map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n")));
+    Ok(Some(f))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_never_a_link() {
+        assert_eq!(tame("Ada www.example.com/x"), "Ada www. example. com x");
+        assert_eq!(tame("J. St.John\n# Moss"), "J. St. John # Moss");
+        assert_eq!(tame("me@example.com **free**"), "me example. com free");
+    }
+
+    #[test]
+    fn sums_and_names_read_well() {
+        assert_eq!((money(18900, "USD"), money(-500, "EUR"), money(1200, "JPY")), ("$189.00".into(), "-€5.00".into(), "1200 JPY".into()));
+        let list = |n: &[&str]| names(n.iter().map(|s| (*s).into()).collect());
+        assert_eq!(list(&["Ada", "Leo", "Mia"]).as_deref(), Some("Ada, Leo and Mia"));
+        assert_eq!(list(&[]), None);
+    }
+}

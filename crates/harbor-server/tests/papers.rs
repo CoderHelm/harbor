@@ -154,11 +154,14 @@ async fn an_event_files_its_letter_once(pool: PgPool) {
     let p = place(pool).await;
     let m = member(&p.app.pool, p.ada, &[p.ada, p.leo], p.club, p.plan, "frozen").await;
     let letter = p.template("letter", "Your freeze", "Dear {{first_name}},\n\nYour {{plan}} plan is frozen until {{frozen_until}}.", json!([])).await;
-    p.made("/v1/letter-rules", json!({ "event_type": "membership.frozen", "template_id": letter })).await;
-    assert_eq!(p.post("/v1/letter-rules", json!({ "event_type": "membership.frozen", "template_id": letter })).await.status, 409);
+    p.made("/v1/letter-rules", json!({ "event_type": "membership.state_changed:frozen", "template_id": letter })).await;
+    assert_eq!(p.post("/v1/letter-rules", json!({ "event_type": "membership.state_changed:frozen", "template_id": letter })).await.status, 409);
+    assert_eq!(p.post("/v1/letter-rules", json!({ "event_type": "membership.nonsense", "template_id": letter })).await.status, 422);
     p.app.run(Job::Route, None).await.unwrap();
     let mut tx = p.app.pool.begin().await.unwrap();
-    harbor::change::event(&mut tx, &json!({}), "membership.frozen", ("membership", m), 2, json!({})).await.unwrap();
+    for (version, to) in [(2, "frozen"), (3, "active")] {
+        harbor::change::event(&mut tx, &json!({}), "membership.state_changed", ("membership", m), version, json!({ "to": to })).await.unwrap();
+    }
     tx.commit().await.unwrap();
     let (a, b) = tokio::join!(p.app.run(Job::Route, None), p.app.run(Job::Route, None));
     a.unwrap();

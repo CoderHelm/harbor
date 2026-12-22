@@ -346,13 +346,13 @@ pub async fn retire_template(State(app): State<App>, caller: Caller, Path(id): P
     let had = read_template(tx, id, true).await?;
     let used: (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM documents.requirement WHERE template_id = $1 AND ended_at IS NULL)
-           OR EXISTS (SELECT 1 FROM documents.letter_rule WHERE template_id = $1 AND ended_at IS NULL) OR EXISTS (SELECT 1 FROM messages.trigger WHERE template_id = $1 AND ended_at IS NULL)",
+           OR EXISTS (SELECT 1 FROM documents.letter_rule WHERE template_id = $1 AND ended_at IS NULL)",
     )
     .bind(id)
     .fetch_one(&mut **tx)
     .await?;
     if used.0 {
-        return Err(Error::conflict("Something still uses it: a paper to sign, a letter or a message. End that first."));
+        return Err(Error::conflict("Something still uses it: a paper to sign or a letter. End that first."));
     }
     sqlx::query("UPDATE documents.template SET retired_at = now(), version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
     let actor = caller.actor();
@@ -927,6 +927,7 @@ pub async fn letter_rules(State(app): State<App>, caller: Caller) -> Result<Json
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewLetterRule {
+    /// Such as `membership.joined`. A change of state may name the new one, such as `membership.state_changed:ended`.
     pub event_type: String,
     pub template_id: Uuid,
 }
@@ -937,7 +938,7 @@ pub struct NewLetterRule {
 pub async fn add_letter_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewLetterRule>) -> Result<Answer> {
     caller.need("documents.write")?;
     let kind = body.event_type.trim();
-    if !kind.contains('.') {
+    if !crate::events::MADE.contains(&kind.split(':').next().unwrap_or_default()) {
         return Err(Error::invalid("event_type", "Choose what sets it off."));
     }
     let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/letter-rules");
@@ -982,16 +983,17 @@ pub async fn file_letters(
     tx: &mut PgConnection,
     app: &App,
     event_id: Uuid,
-    event_type: &str,
+    (event_type, to): (&str, Option<&str>),
     person: Uuid,
     membership: Option<Uuid>,
     club: Option<Uuid>,
 ) -> Result<()> {
     let versions: Vec<Version> = sqlx::query_as(crate::db::fixed(format!(
         "{VERSION} WHERE id IN (SELECT DISTINCT ON (v.template_id) v.id FROM documents.letter_rule r JOIN documents.template_version v ON v.template_id = r.template_id
-           WHERE r.event_type = $1 AND r.ended_at IS NULL AND v.published_at IS NOT NULL ORDER BY v.template_id, v.number DESC)"
+           WHERE r.event_type IN ($1, $1 || ':' || $2) AND r.ended_at IS NULL AND v.published_at IS NOT NULL ORDER BY v.template_id, v.number DESC)"
     )))
     .bind(event_type)
+    .bind(to)
     .fetch_all(&mut *tx)
     .await?;
     for v in versions {
@@ -1051,28 +1053,7 @@ pub async fn event_types(State(app): State<App>, caller: Caller) -> Result<Json<
         caller.need("webhooks.manage")?;
     }
     let seen: Vec<String> = sqlx::query_scalar("SELECT DISTINCT type FROM platform.outbox_event").fetch_all(&app.pool).await?;
-    let known = [
-        "person.created",
-        "person.updated",
-        "person.note_added",
-        "membership.started",
-        "membership.frozen",
-        "membership.cancelled",
-        "membership.ended",
-        "document.signed",
-        "letter.filed",
-        "entry.let_in",
-        "entry.refused",
-        "guest.added",
-        "sale.made",
-        "sale.returned",
-        "payment.taken",
-        "drawer.counted",
-        "machine.paired",
-        "machine.switched_off",
-        "import.finished",
-    ];
-    Ok(Json(seen.into_iter().chain(known.map(String::from)).collect::<BTreeSet<_>>().into_iter().collect()))
+    Ok(Json(seen.into_iter().chain(crate::events::MADE.iter().map(|e| (*e).to_string())).collect::<BTreeSet<_>>().into_iter().collect()))
 }
 
 #[cfg(test)]

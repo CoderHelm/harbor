@@ -9,6 +9,8 @@ use uuid::Uuid;
 use crate::access::Club;
 use crate::app::App;
 use crate::documents::{Question, fill, print_of, values};
+use crate::messages::facts::{Happened, gather};
+use crate::messages::prepare;
 use crate::pdf::{self, Paper};
 
 fn staff() -> Value {
@@ -40,8 +42,6 @@ const WAIVER: &str = "Swimming, climbing and court games can hurt you, even when
 # What we ask of you\n\n- Tell us about anything a coach should know.\n- Children under 12 come with a grown-up, except in a coached group.\n\n\
 # If something goes wrong\n\nIf {{first_name}} needs a doctor and we cannot reach you, you agree that we call one. This paper does not take away any right the law gives you.";
 const HOUSE: &str = "Welcome to {{club}}. These few rules keep it pleasant for everybody.\n\n- Bring your card or your code. We ask who you are when you have neither.\n- Wash before you swim, and wipe down what you used.\n- Lockers are for the day.\n- Guests come with a member, and check in at the desk.\n\nSigned on {{today}}.";
-const HELLO: &str = "Hello {{first_name}},\n\nWelcome to {{club}}. Your {{plan}} plan starts on {{starts_on}}.\n\nCome to the desk the first time and we will take your photo and show you around. Bring something to swim in.\n\nSee you soon,\nTidewater";
-const FROZEN: &str = "Hello {{first_name}},\n\nYour {{plan}} plan is frozen from {{frozen_from}} until {{frozen_until}}. You are not charged while it is, and it starts again by itself.\n\nTidewater";
 const ENDED: &str = "Dear {{full_name}},\n\nThis confirms that your {{plan}} membership of {{club}} ends on {{ends_on}}. You can come until then as always.\n\nYour balance today is {{balance}}. Nothing more is charged after the last day.\n\nThank you for your time with us.\n\nTidewater";
 
 pub async fn front_desk(app: &App) -> anyhow::Result<()> {
@@ -190,8 +190,6 @@ async fn papers(db: &PgPool) -> anyhow::Result<Uuid> {
     for (name, kind, title, body, questions) in [
         ("Waiver for juniors", "waiver", "Waiver for juniors", WAIVER, questions),
         ("House rules", "form", "House rules", HOUSE, vec![]),
-        ("Welcome", "message", "Welcome to Tidewater, {{first_name}}", HELLO, vec![]),
-        ("Your freeze", "message", "Your plan is frozen", FROZEN, vec![]),
         ("Membership has ended", "letter", "Your membership has ended", ENDED, vec![]),
     ] {
         let (id, version) = (Uuid::now_v7(), Uuid::now_v7());
@@ -212,19 +210,11 @@ async fn papers(db: &PgPool) -> anyhow::Result<Uuid> {
         .bind(made[0].0)
         .execute(db)
         .await?;
-    sqlx::query("INSERT INTO documents.letter_rule (id, event_type, template_id) VALUES ($1, 'membership.ended', $2)")
+    sqlx::query("INSERT INTO documents.letter_rule (id, event_type, template_id) VALUES ($1, 'membership.state_changed:ended', $2)")
         .bind(Uuid::now_v7())
-        .bind(made[4].0)
+        .bind(made[2].0)
         .execute(db)
         .await?;
-    for (event, template) in [("membership.started", made[2].0), ("membership.frozen", made[3].0)] {
-        sqlx::query("INSERT INTO messages.trigger (id, event_type, template_id, adapter_id) SELECT $1, $2, $3, id FROM messages.adapter LIMIT 1")
-            .bind(Uuid::now_v7())
-            .bind(event)
-            .bind(template)
-            .execute(db)
-            .await?;
-    }
     Ok(made[0].1)
 }
 
@@ -434,20 +424,57 @@ async fn sales(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
 
 /// What was sent, and what went wrong with some of it.
 async fn sending(db: &PgPool) -> anyhow::Result<()> {
+    sqlx::query("UPDATE messages.setup SET address = 'http://127.0.0.1:4600', links = '{\"account\": \"https://tidewater.example.com/account\", \"book\": \"https://tidewater.example.com/classes\", \"website\": \"https://tidewater.example.com\"}'")
+        .execute(db)
+        .await?;
     sqlx::query(
-        "INSERT INTO messages.message (id, person_id, about_id, trigger_id, event_id, adapter_id, channel, address, subject, body, state, why, due_at, sent_at, created_at)
-         SELECT (lpad(to_hex((extract(epoch FROM p.at) * 1000)::bigint), 12, '0') || '70008' || left(md5(p.id::text), 15))::uuid, p.id, p.id, t.id, gen_random_uuid(), t.adapter_id, 'email', c.value, replace(v.title, '{{first_name}}', p.first_name), replace(replace(replace(replace(replace(replace(v.body, '{{first_name}}', p.first_name), '{{club}}', m.club), '{{plan}}', m.plan), '{{starts_on}}', m.starts), '{{frozen_from}}', to_char(p.at, 'YYYY-MM-DD')), '{{frozen_until}}', to_char(p.at + interval '30 days', 'YYYY-MM-DD')),
-           CASE WHEN p.n % 11 = 0 THEN 'not_sent' WHEN p.n % 17 = 0 THEN 'failed' ELSE 'sent' END, CASE WHEN p.n % 11 = 0 THEN 'They did not agree to it.' WHEN p.n % 17 = 0 THEN 'The mailbox does not exist.' END,
-           p.at, CASE WHEN p.n % 11 <> 0 AND p.n % 17 <> 0 THEN p.at END, p.at
-         FROM (SELECT id, first_name, row_number() OVER (ORDER BY joined_on DESC, id) AS n, now() - row_number() OVER (ORDER BY joined_on DESC, id) * interval '7 hours' AS at FROM people.person WHERE birth_date < current_date - interval '18 years') p
-         JOIN people.person_contact c ON c.person_id = p.id AND c.kind = 'email' JOIN messages.trigger t ON t.event_type = CASE WHEN p.n % 4 = 0 THEN 'membership.frozen' ELSE 'membership.started' END
-         JOIN documents.template_version v ON v.template_id = t.template_id
-         JOIN LATERAL (SELECT c.name AS club, pl.name AS plan, ms.starts_on::text AS starts FROM memberships.membership_person mp JOIN memberships.membership ms ON ms.id = mp.membership_id
-           JOIN platform.club c ON c.id = ms.club_id JOIN catalog.plan pl ON pl.id = ms.plan_id WHERE mp.person_id = p.id ORDER BY ms.starts_on DESC, ms.id LIMIT 1) m ON true
-         WHERE p.n <= 60",
+        "INSERT INTO messages.club_rule (club_id, sends_from, postal, phone) SELECT id, now() - interval '200 days', name || ', ' || (12 + 30 * row_number() OVER (ORDER BY id)) || ' Harbor Street, New York, NY 10004', '+1 212 555 0134' FROM platform.club",
     )
     .execute(db)
     .await?;
+    let mut tx = db.begin().await?;
+    let kinds = prepare::live(&mut tx).await?;
+    let members: Vec<(Uuid,)> =
+        sqlx::query_as("SELECT id FROM memberships.membership WHERE state IN ('active', 'frozen') ORDER BY starts_on DESC, id LIMIT 60")
+            .fetch_all(&mut *tx)
+            .await?;
+    for (n, (membership,)) in members.into_iter().enumerate() {
+        let state: String = sqlx::query_scalar("SELECT state FROM memberships.membership WHERE id = $1").bind(membership).fetch_one(&mut *tx).await?;
+        let key = if state == "frozen" { "membership_frozen" } else { "membership_started" };
+        let Some(kind) = kinds.iter().find(|k| k.key == key) else { continue };
+        let e = Happened {
+            id: Uuid::now_v7(),
+            kind: kind.event.clone(),
+            occurred_at: chrono::Utc::now(),
+            subject_type: "membership".into(),
+            subject_id: membership,
+            data: json!({}),
+        };
+        let Some(facts) = gather(&mut tx, kind.about, &e).await? else { continue };
+        let around = prepare::around(&mut tx, facts.club).await?;
+        prepare::send(&mut tx, kind, &facts, &around, Some(&e)).await?;
+        let (state, why) = match n {
+            n if n % 11 == 5 => ("not_sent", Some("They did not agree to it.")),
+            n if n % 17 == 9 => ("came_back", Some("550 5.1.1 The mailbox does not exist.")),
+            _ => ("sent", None),
+        };
+        sqlx::query(
+            "UPDATE messages.message SET id = (lpad(to_hex((extract(epoch FROM t.at) * 1000)::bigint), 12, '0') || '70008' || left(md5($1::text), 15))::uuid, created_at = t.at, due_at = t.at, html = NULL,
+               state = $3, why = $4, sent_at = CASE WHEN $3 <> 'not_sent' THEN t.at END FROM (SELECT now() - $2 * interval '7 hours' AS at) t WHERE event_id = $1 AND state <> 'not_sent'",
+        )
+        .bind(e.id)
+        .bind(n as i32 + 1)
+        .bind(state)
+        .bind(why)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "INSERT INTO messages.address_stop (id, channel, address, why, said, created_at) SELECT gen_random_uuid(), channel, address, 'came_back', why, sent_at FROM messages.message WHERE state = 'came_back' ON CONFLICT DO NOTHING",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     for (name, url, events, off) in [
         ("Books and payroll", "https://books.example.com/harbor", vec!["sale.made", "sale.returned", "payment.taken"], false),
         ("Lobby screen", "https://screen.example.com/hooks/entries", vec!["entry.let_in"], false),

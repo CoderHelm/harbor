@@ -1,0 +1,799 @@
+{
+  "welcome": {
+    "subject": "Welcome to {{club}}, {{first_name}}",
+    "preview": "Three things that make the first visit easy.",
+    "body": [
+      "Hello {{first_name}},",
+      "We are glad you are here. Three things make the first visit easy:",
+      "- Finish your account, so that you can book and see what you pay.\n- Come to the desk the first time. We take a photo and give you what you need for the door.\n- Ask us anything. Somebody is at the desk whenever the club is open.",
+      "[Finish your account](account)",
+      "See you soon at {{club}}."
+    ],
+    "sms": "Welcome to {{club}}, {{first_name}}. Come to the desk the first time and we will show you around."
+  },
+  "sign_in_code": {
+    "subject": "Your code for {{club}}",
+    "preview": "It works for {{minutes}} minutes.",
+    "body": [
+      "Hello {{first_name}},",
+      "Your code to sign in is",
+      "# {{code}}",
+      "It works once, for {{minutes}} minutes. We never ask for it by phone or in a message, so do not give it to anybody.",
+      "You did not ask for it? Then you can delete this email. Nobody can get in without the code."
+    ],
+    "sms": "{{code}} is your code for {{club}}. It works for {{minutes}} minutes. Do not give it to anybody."
+  },
+  "password_changed": {
+    "subject": "Your password was changed",
+    "preview": "If that was not you, tell us now.",
+    "body": [
+      "Hello {{first_name}},",
+      "The password of your account at {{club}} was changed today.",
+      "**Was that you?** Then there is nothing to do.",
+      "**Was it not?** Call the club or come to the desk right away, and we will lock the account."
+    ],
+    "sms": "Your password at {{club}} was changed. Was it not you? Call the club right away."
+  },
+  "new_device": {
+    "subject": "A new device signed in to your account",
+    "preview": "If that was not you, tell us now.",
+    "body": [
+      "Hello {{first_name}},",
+      "Somebody signed in to your account at {{club}} today with a device we have not seen before.",
+      "**Was that you?** Then there is nothing to do.",
+      "**Was it not?** Call the club or come to the desk right away, and we will lock the account."
+    ],
+    "sms": "A new device signed in to your account at {{club}}. Was it not you? Call the club right away."
+  },
+  "membership_started": {
+    "subject": "Your {{plan}} membership at {{club}}",
+    "preview": "What you signed up for, in one place.",
+    "body": [
+      "Hello {{first_name}},",
+      "Thank you for joining. This is what we agreed:",
+      "| Plan | {{plan}}",
+      "| For | {{for_whom}}",
+      "| Price | {{price}}",
+      "| First day | {{starts_on}}",
+      "| Commitment until | {{commitment_ends_on}}",
+      "[See your membership](account)",
+      "Is something not as you expected? Reply to this email or tell us at the desk. It is easiest to put right in the first days."
+    ],
+    "sms": "Your {{plan}} membership at {{club}} starts on {{starts_on}}. See you soon."
+  },
+  "membership_changed": {
+    "subject": "Your membership has changed",
+    "preview": "This is how it looks now.",
+    "body": [
+      "Hello {{first_name}},",
+      "The change to your membership is in place. This is how it looks now:",
+      "| Plan | {{plan}}",
+      "| For | {{for_whom}}",
+      "| Price | {{price}}",
+      "| Club | {{club}}",
+      "[See your membership](account)",
+      "Did you not ask for this? Tell us at the desk or reply to this email."
+    ],
+    "sms": "Your membership at {{club}} has changed. It is now {{plan}}."
+  },
+  "membership_frozen": {
+    "subject": "Your membership is frozen until {{frozen_until}}",
+    "preview": "It starts again by itself.",
+    "body": [
+      "Hello {{first_name}},",
+      "Your membership rests for a while, as you asked. It starts again by itself, so there is nothing you need to do.",
+      "| Plan | {{plan}}",
+      "| Frozen from | {{frozen_from}}",
+      "| Last frozen day | {{frozen_until}}",
+      "Do you want to come back earlier? Tell us and we will end the freeze that day.",
+      "[See your membership](account)"
+    ],
+    "sms": "Your membership at {{club}} is frozen until {{frozen_until}}. It starts again by itself."
+  },
+  "freeze_ends_soon": {
+    "subject": "Your freeze ends on {{frozen_until}}",
+    "preview": "Your membership starts again the day after.",
+    "body": [
+      "Hello {{first_name}},",
+      "The last frozen day of your {{plan}} membership is {{frozen_until}}. From the day after you can come as before, and you pay as before.",
+      "Do you need more time? Tell us before that day.",
+      "[See your membership](account)"
+    ],
+    "sms": "Your freeze at {{club}} ends on {{frozen_until}}. Need more time? Tell us before that day."
+  },
+  "renews_soon": {
+    "subject": "Your commitment ends on {{commitment_ends_on}}",
+    "preview": "What happens after that day.",
+    "body": [
+      "Hello {{first_name}},",
+      "The time you committed to for your {{plan}} membership ends on {{commitment_ends_on}}.",
+      "**If you do nothing,** the membership carries on, and you can end it with the usual notice.",
+      "**If you want to change or end it,** tell us before that day.",
+      "| Plan | {{plan}}",
+      "| Price | {{price}}",
+      "[See your membership](account)"
+    ],
+    "sms": "Your commitment at {{club}} ends on {{commitment_ends_on}}. If you do nothing, your membership carries on."
+  },
+  "price_will_change": {
+    "subject": "Your price changes on {{changes_on}}",
+    "preview": "From {{old_price}} to {{new_price}}.",
+    "body": [
+      "Hello {{first_name}},",
+      "The price of your {{plan}} membership at {{club}} changes.",
+      "| Price now | {{old_price}}",
+      "| New price | {{new_price}}",
+      "| From | {{changes_on}}",
+      "You do not need to do anything if you agree. If this does not suit you, talk to us before {{changes_on}}. We will go through what else there is, or end your membership.",
+      "[See your membership](account)"
+    ],
+    "sms": "Your price at {{club}} changes from {{old_price}} to {{new_price}} on {{changes_on}}. Questions? Ask at the desk."
+  },
+  "membership_cancelled": {
+    "subject": "Your membership ends on {{ends_on}}",
+    "preview": "You can come until then, as always.",
+    "body": [
+      "Hello {{first_name}},",
+      "We have written down that your membership ends. Keep this email as your confirmation.",
+      "| Plan | {{plan}}",
+      "| Last day | {{ends_on}}",
+      "Until then everything stays as it is. After the last day nothing more is charged for this membership.",
+      "Did you change your mind? Tell us before {{ends_on}}, and it simply carries on.",
+      "Thank you for the time you spent with us."
+    ],
+    "sms": "Your membership at {{club}} ends on {{ends_on}}. You can come until then, as always."
+  },
+  "membership_ended": {
+    "subject": "Your membership has ended",
+    "preview": "Thank you for the time you spent with us.",
+    "body": [
+      "Hello {{first_name}},",
+      "Your {{plan}} membership at {{club}} has ended. Nothing more is charged for it.",
+      "| Last day | {{ends_on}}",
+      "Thank you for the time you spent with us. If you want to come back, the desk will have you in again within a few minutes."
+    ],
+    "sms": "Your membership at {{club}} has ended. Nothing more is charged for it. Thank you."
+  },
+  "trial_ends_soon": {
+    "subject": "Your trial ends on {{changes_on}}",
+    "preview": "What happens after that day.",
+    "body": [
+      "Hello {{first_name}},",
+      "We hope you like it here. Your trial at {{club}} ends soon.",
+      "| Trial ends | {{changes_on}}",
+      "| Then | {{plan}}",
+      "| Price | {{new_price}}",
+      "**Do you want to stay?** Then there is nothing to do.",
+      "**Do you not?** Tell us before {{changes_on}}, and you pay nothing.",
+      "[See your membership](account)"
+    ],
+    "sms": "Your trial at {{club}} ends on {{changes_on}}. After that it is {{new_price}}. To stop, tell us before that day."
+  },
+  "receipt": {
+    "subject": "Your receipt for {{amount}}",
+    "preview": "Paid on {{paid_on}}. Thank you.",
+    "body": [
+      "Hello {{first_name}},",
+      "Thank you. Your payment has arrived.",
+      "| Sum | {{amount}}",
+      "| For | {{items}}",
+      "| Paid on | {{paid_on}}",
+      "| Paid with | {{method}}",
+      "| Bill | {{number}}",
+      "[See your payments](account)"
+    ],
+    "sms": "{{club}} received {{amount}} from you. Thank you."
+  },
+  "desk_receipt": {
+    "subject": "Your receipt for {{amount}}",
+    "preview": "Receipt {{number}} from {{club}}.",
+    "body": [
+      "Hello {{first_name}},",
+      "Thank you. This is your receipt from the desk at {{club}}.",
+      "| For | {{items}}",
+      "| Tax in it | {{tax}}",
+      "| Sum | {{amount}}",
+      "| Paid with | {{method}}",
+      "| Day | {{paid_on}}",
+      "| Receipt | {{number}}",
+      "To bring something back, show this email at the desk."
+    ],
+    "sms": "Your receipt from {{club}}: {{amount}}, number {{number}}."
+  },
+  "desk_payment": {
+    "subject": "Thank you for your payment of {{amount}}",
+    "preview": "Receipt {{number}} from {{club}}.",
+    "body": [
+      "Hello {{first_name}},",
+      "Thank you. We took your payment at the desk and it is on your account.",
+      "| Sum | {{amount}}",
+      "| Paid with | {{method}}",
+      "| Day | {{paid_on}}",
+      "| Receipt | {{number}}"
+    ],
+    "sms": "{{club}} received {{amount}} from you at the desk. Receipt {{number}}. Thank you."
+  },
+  "desk_return": {
+    "subject": "You got {{amount}} back",
+    "preview": "Receipt {{number}} from {{club}}.",
+    "body": [
+      "Hello {{first_name}},",
+      "We took back what you brought to the desk and gave you your money.",
+      "| For | {{items}}",
+      "| Sum | {{amount}}",
+      "| Paid back as | {{method}}",
+      "| Day | {{paid_on}}",
+      "| Receipt | {{number}}"
+    ],
+    "sms": "You got {{amount}} back from {{club}}. Receipt {{number}}."
+  },
+  "payment_coming": {
+    "subject": "{{amount}} will be taken on {{pays_on}}",
+    "preview": "Nothing to do if this is right.",
+    "body": [
+      "Hello {{first_name}},",
+      "This is a note before your next payment to {{club}}.",
+      "| Sum | {{amount}}",
+      "| For | {{items}}",
+      "| Day | {{pays_on}}",
+      "| From your | {{method}}",
+      "If this is right there is nothing to do. If it is not, tell us before {{pays_on}}.",
+      "[See your payments](account)"
+    ],
+    "sms": "{{club}} will take {{amount}} from your {{method}} on {{pays_on}}."
+  },
+  "payment_differs": {
+    "subject": "Your next payment is {{amount}}, not {{usual_amount}}",
+    "preview": "It will be taken on {{pays_on}}.",
+    "body": [
+      "Hello {{first_name}},",
+      "Your next payment to {{club}} is not the usual sum.",
+      "| This time | {{amount}}",
+      "| Usually | {{usual_amount}}",
+      "| Day | {{pays_on}}",
+      "| For | {{items}}",
+      "If this is right there is nothing to do. If it is not, tell us before {{pays_on}} and we will look at it together.",
+      "[See your payments](account)"
+    ],
+    "sms": "Your payment to {{club}} on {{pays_on}} is {{amount}}, not the usual {{usual_amount}}. Questions? Tell us before that day."
+  },
+  "payment_short": {
+    "subject": "We could not take {{amount}}",
+    "preview": "The bank says there was not enough in the account.",
+    "body": [
+      "Hello {{first_name}},",
+      "Your payment to {{club}} did not go through. The bank says there was not enough in the account that day. This happens, and it is easy to put right.",
+      "| Sum | {{amount}}",
+      "| For | {{items}}",
+      "| We try again on | {{next_try}}",
+      "You can wait until we try again, or pay now in another way.",
+      "[Pay now](pay)"
+    ],
+    "sms": "Your payment of {{amount}} to {{club}} did not go through: not enough in the account. Please ask at the desk or see your email."
+  },
+  "payment_method_finished": {
+    "subject": "Your {{method}} no longer works",
+    "preview": "Please give us a new way to pay.",
+    "body": [
+      "Hello {{first_name}},",
+      "We could not take your payment. The bank says your {{method}} can no longer be used, so trying again would not help.",
+      "| Sum | {{amount}}",
+      "| For | {{items}}",
+      "Please give us another card or bank account. It takes about a minute, and the payment is then taken from it.",
+      "[Give a new way to pay](card)"
+    ],
+    "sms": "Your {{method}} no longer works at {{club}}, so {{amount}} is still open. Please give us a new one. See your email."
+  },
+  "payment_needs_you": {
+    "subject": "Your bank wants you to confirm {{amount}}",
+    "preview": "It takes a minute.",
+    "body": [
+      "Hello {{first_name}},",
+      "Your bank wants to be sure it is you before it pays {{club}}. Open the payment, and your bank will ask you there.",
+      "| Sum | {{amount}}",
+      "| For | {{items}}",
+      "[Confirm the payment](pay)",
+      "You do not know this payment? Then do not confirm it, and tell us."
+    ],
+    "sms": "Your bank wants you to confirm {{amount}} to {{club}}. See your email for the link."
+  },
+  "payment_taken_back": {
+    "subject": "Your bank returned your payment of {{amount}}",
+    "preview": "The sum is open again.",
+    "body": [
+      "Hello {{first_name}},",
+      "Your bank first paid {{amount}} to {{club}} and has now taken it back. The sum is therefore open again.",
+      "| Sum | {{amount}}",
+      "| For | {{items}}",
+      "Did you ask your bank for this? Then please talk to us, so that we can sort out why. If you did not, your bank can tell you the reason, and you can pay in another way.",
+      "[Pay now](pay)"
+    ],
+    "sms": "Your bank returned {{amount}} you paid to {{club}}. The sum is open again. Please ask at the desk or see your email."
+  },
+  "payment_failed": {
+    "subject": "We could not take {{amount}}",
+    "preview": "Your bank did not say why.",
+    "body": [
+      "Hello {{first_name}},",
+      "Your payment to {{club}} did not go through. Your bank did not tell us why. It can tell you.",
+      "| Sum | {{amount}}",
+      "| For | {{items}}",
+      "| We try again on | {{next_try}}",
+      "You can also pay in another way now.",
+      "[Pay now](pay)"
+    ],
+    "sms": "Your payment of {{amount}} to {{club}} did not go through. Please ask at the desk or see your email."
+  },
+  "bank_on_its_way": {
+    "subject": "Your bank payment of {{amount}} is on its way",
+    "preview": "Banks take a few working days.",
+    "body": [
+      "Hello {{first_name}},",
+      "We asked your bank for the payment below. Banks take a few working days, and there is nothing you need to do.",
+      "| Sum | {{amount}}",
+      "| For | {{items}}",
+      "Please keep enough in the account until it has been taken."
+    ],
+    "sms": "{{club}} asked your bank for {{amount}}. It takes a few working days."
+  },
+  "method_ends_soon": {
+    "subject": "Your {{method}} runs out in {{runs_out}}",
+    "preview": "Please give us the new one.",
+    "body": [
+      "Hello {{first_name}},",
+      "The {{method}} you pay {{club}} with runs out in {{runs_out}}. When your bank has sent you the new one, please give it to us, so that your next payment goes through.",
+      "[Give the new one](card)",
+      "Have you done that already? Then there is nothing to do."
+    ],
+    "sms": "The {{method}} you pay {{club}} with runs out in {{runs_out}}. Please give us the new one at the desk."
+  },
+  "still_owed": {
+    "subject": "{{owes}} is still open at {{club}}",
+    "preview": "Please pay it, or talk to us.",
+    "body": [
+      "Hello {{first_name}},",
+      "Your account at {{club}} still has something to pay.",
+      "| Still to pay | {{owes}}",
+      "| For | {{items}}",
+      "[Pay now](pay)",
+      "Is it too much at once, or is it not right? Talk to us. We can agree on parts, and we would rather hear from you than guess."
+    ],
+    "sms": "{{owes}} is still open at {{club}}. Please pay it or talk to us at the desk."
+  },
+  "installments": {
+    "subject": "You pay {{amount}} in parts",
+    "preview": "The parts and their days.",
+    "body": [
+      "Hello {{first_name}},",
+      "We agreed that you pay in parts. This is what comes when:",
+      "| Altogether | {{amount}}",
+      "| Parts | {{parts}}",
+      "| Taken from your | {{method}}",
+      "Does one of the days not suit you? Tell us a few days before."
+    ],
+    "sms": "You pay {{amount}} to {{club}} in parts: {{parts}}."
+  },
+  "refund_started": {
+    "subject": "{{amount}} is on its way back to you",
+    "preview": "Banks take a few working days.",
+    "body": [
+      "Hello {{first_name}},",
+      "We sent your money back. Banks take a few working days until you see it.",
+      "| Sum | {{amount}}",
+      "| For | {{items}}",
+      "| Back to your | {{method}}"
+    ],
+    "sms": "{{club}} sent {{amount}} back to you. It takes a few working days."
+  },
+  "refund_done": {
+    "subject": "Your refund of {{amount}} is done",
+    "preview": "It has arrived at your bank.",
+    "body": [
+      "Hello {{first_name}},",
+      "Your refund from {{club}} is done.",
+      "| Sum | {{amount}}",
+      "| For | {{items}}",
+      "| Back to your | {{method}}",
+      "Do you not see it after five working days? Then show this email to your bank, or ask us."
+    ],
+    "sms": "Your refund of {{amount}} from {{club}} is done."
+  },
+  "pay_link": {
+    "subject": "Your link to pay {{amount}}",
+    "preview": "For {{items}}.",
+    "body": [
+      "Hello {{first_name}},",
+      "Here is the link to pay {{club}}. You do not need to sign in.",
+      "| Sum | {{amount}}",
+      "| For | {{items}}",
+      "[Pay {{amount}}](pay)",
+      "The link is for you only. Do you not know what this is for? Call the club before you pay."
+    ],
+    "sms": "Your link to pay {{amount}} to {{club}} is in your email."
+  },
+  "card_link": {
+    "subject": "Your link to store a way to pay",
+    "preview": "It takes about a minute.",
+    "body": [
+      "Hello {{first_name}},",
+      "With this link you give {{club}} a card or a bank account for what you pay from now on. The numbers go straight to the payment company. We never see them.",
+      "[Store a way to pay](card)",
+      "The link is for you only. Did you not ask for it? Call the club first."
+    ],
+    "sms": "Your link to store a way to pay at {{club}} is in your email."
+  },
+  "booking_made": {
+    "subject": "Booked: {{class}}, {{starts}}",
+    "preview": "You can cancel for free until {{cancel_by}}.",
+    "body": [
+      "Hello {{first_name}},",
+      "The place is booked. See you there.",
+      "| For | {{for_whom}}",
+      "| Class | {{class}}",
+      "| When | {{starts}}",
+      "| Where | {{room}}",
+      "| Coach | {{coach}}",
+      "| Good to know | {{note}}",
+      "Can you not make it? Cancel by {{cancel_by}}, and somebody else can have the place.",
+      "[See your bookings](book)"
+    ],
+    "sms": "Booked at {{club}}: {{class}}, {{starts}}."
+  },
+  "booking_waiting": {
+    "subject": "On the waiting list: {{class}}, {{starts}}",
+    "preview": "We write to you as soon as a place comes free.",
+    "body": [
+      "Hello {{first_name}},",
+      "The class is full, so you are on the waiting list. When a place comes free it is yours, and we write to you.",
+      "| For | {{for_whom}}",
+      "| Class | {{class}}",
+      "| When | {{starts}}",
+      "Does it no longer suit you? Take yourself off the list, so that you do not get a place you cannot use.",
+      "[See your bookings](book)"
+    ],
+    "sms": "You are on the waiting list at {{club}} for {{class}}, {{starts}}. We write when a place comes free."
+  },
+  "booking_place": {
+    "subject": "You have a place: {{class}}, {{starts}}",
+    "preview": "Cancel by {{cancel_by}} if you cannot come.",
+    "body": [
+      "Hello {{first_name}},",
+      "A place came free, and it is yours. You are booked.",
+      "| For | {{for_whom}}",
+      "| Class | {{class}}",
+      "| When | {{starts}}",
+      "| Where | {{room}}",
+      "**Can you not come?** Cancel by {{cancel_by}}. After that it counts as used.",
+      "[See your bookings](book)"
+    ],
+    "sms": "You have a place at {{club}}: {{class}}, {{starts}}. Cannot come? Cancel by {{cancel_by}}."
+  },
+  "booking_cancelled": {
+    "subject": "Cancelled: {{class}}, {{starts}}",
+    "preview": "Your place has been given up.",
+    "body": [
+      "Hello {{first_name}},",
+      "The booking below is cancelled.",
+      "| For | {{for_whom}}",
+      "| Class | {{class}}",
+      "| When | {{starts}}",
+      "Would you like another time?",
+      "[Book a class](book)"
+    ],
+    "sms": "Cancelled at {{club}}: {{class}}, {{starts}}."
+  },
+  "class_cancelled": {
+    "subject": "No class: {{class}}, {{starts}}",
+    "preview": "Please do not come for it. You pay nothing.",
+    "body": [
+      "Hello {{first_name}},",
+      "We are sorry, this class does not take place.",
+      "| Class | {{class}}",
+      "| When | {{starts}}",
+      "| Why | {{reason}}",
+      "It costs you nothing, and if it was taken from a pack you have it back.",
+      "[Find another class](book)"
+    ],
+    "sms": "{{club}}: {{class}} on {{starts}} does not take place. We are sorry. It costs you nothing."
+  },
+  "booking_changed": {
+    "subject": "Changed: {{class}} is now {{starts}}",
+    "preview": "Please check that it still suits you.",
+    "body": [
+      "Hello {{first_name}},",
+      "Something changed about a class you booked. This is how it is now:",
+      "| For | {{for_whom}}",
+      "| Class | {{class}}",
+      "| When | {{starts}}",
+      "| Where | {{room}}",
+      "| Coach | {{coach}}",
+      "You keep the place. Does it no longer suit you? Then cancel, or tell us at the desk.",
+      "[See your bookings](book)"
+    ],
+    "sms": "{{club}}: {{class}} is now {{starts}}, {{room}}. You keep your place."
+  },
+  "coach_changed": {
+    "subject": "{{coach}} takes {{class}} on {{starts}}",
+    "preview": "Time and place stay the same.",
+    "body": [
+      "Hello {{first_name}},",
+      "Another coach takes a class you booked. Time and place stay the same.",
+      "| Class | {{class}}",
+      "| When | {{starts}}",
+      "| Coach | {{coach}}",
+      "[See your bookings](book)"
+    ],
+    "sms": "{{club}}: {{coach}} takes {{class}} on {{starts}}. Time and place stay the same."
+  },
+  "booking_reminder": {
+    "subject": "Coming up: {{class}}, {{starts}}",
+    "preview": "Where to be and what to bring.",
+    "body": [
+      "Hello {{first_name}},",
+      "We look forward to seeing you.",
+      "| For | {{for_whom}}",
+      "| Class | {{class}}",
+      "| When | {{starts}}",
+      "| Where | {{room}}",
+      "| Coach | {{coach}}",
+      "| Good to know | {{note}}",
+      "Can you not make it? Please cancel, so that somebody else can come.",
+      "[See your bookings](book)"
+    ],
+    "sms": "{{club}}: {{class}}, {{starts}}. See you there. Cannot come? Please cancel."
+  },
+  "course_joined": {
+    "subject": "{{for_whom}} has a place: {{course}}",
+    "preview": "It starts on {{starts_on}}.",
+    "body": [
+      "Hello {{first_name}},",
+      "The place is booked. This is what we wrote down:",
+      "| For | {{for_whom}}",
+      "| Course | {{course}}",
+      "| Season | {{season}}",
+      "| Chosen | {{part}}",
+      "| First day | {{starts_on}}",
+      "| Last day | {{ends_on}}",
+      "| Good to know | {{about_course}}",
+      "We write again a few days before it starts.",
+      "[See your bookings](book)"
+    ],
+    "sms": "{{for_whom}} has a place at {{club}}: {{course}}, from {{starts_on}}."
+  },
+  "course_waiting": {
+    "subject": "On the waiting list: {{course}}",
+    "preview": "We write as soon as a place comes free.",
+    "body": [
+      "Hello {{first_name}},",
+      "The course is full, so the name is on the waiting list. When a place comes free we write to you.",
+      "| For | {{for_whom}}",
+      "| Course | {{course}}",
+      "| Season | {{season}}",
+      "| First day | {{starts_on}}",
+      "[See other courses](book)"
+    ],
+    "sms": "{{for_whom}} is on the waiting list at {{club}} for {{course}}."
+  },
+  "course_place": {
+    "subject": "A place came free: {{course}}",
+    "preview": "It starts on {{starts_on}}.",
+    "body": [
+      "Hello {{first_name}},",
+      "Good news. A place came free, and it is booked.",
+      "| For | {{for_whom}}",
+      "| Course | {{course}}",
+      "| First day | {{starts_on}}",
+      "| Last day | {{ends_on}}",
+      "Do you no longer want it? Tell us soon, so that the next on the list can have it.",
+      "[See your bookings](book)"
+    ],
+    "sms": "A place came free at {{club}}: {{course}} for {{for_whom}}, from {{starts_on}}. Do you no longer want it? Tell us soon."
+  },
+  "course_starts_soon": {
+    "subject": "{{course}} starts on {{starts_on}}",
+    "preview": "What to bring and where to be.",
+    "body": [
+      "Hello {{first_name}},",
+      "Only a few more days. This is what you need to know:",
+      "| For | {{for_whom}}",
+      "| Course | {{course}}",
+      "| Chosen | {{part}}",
+      "| First day | {{starts_on}}",
+      "| Last day | {{ends_on}}",
+      "| What to bring | {{about_course}}",
+      "On the first day come to the desk ten minutes early, and we will take you there."
+    ],
+    "sms": "{{club}}: {{course}} starts on {{starts_on}}. Come to the desk ten minutes early on the first day."
+  },
+  "course_cancelled": {
+    "subject": "Cancelled: {{course}}",
+    "preview": "What happens now.",
+    "body": [
+      "Hello {{first_name}},",
+      "The place below is cancelled.",
+      "| For | {{for_whom}}",
+      "| Course | {{course}}",
+      "| Season | {{season}}",
+      "| Why | {{reason}}",
+      "Do you have questions about what you paid? Reply to this email or ask at the desk.",
+      "[See other courses](book)"
+    ],
+    "sms": "Cancelled at {{club}}: {{course}} for {{for_whom}}."
+  },
+  "course_balance": {
+    "subject": "{{amount}} for the course is due on {{pays_on}}",
+    "preview": "The rest of what you agreed to pay.",
+    "body": [
+      "Hello {{first_name}},",
+      "You paid a part when you booked. The rest is due soon.",
+      "| Rest | {{amount}}",
+      "| For | {{items}}",
+      "| Due on | {{pays_on}}",
+      "[Pay now](pay)"
+    ],
+    "sms": "{{club}}: the rest of {{amount}} for {{items}} is due on {{pays_on}}."
+  },
+  "paper_to_sign": {
+    "subject": "Please sign for {{club}}",
+    "preview": "It takes about two minutes.",
+    "body": [
+      "Hello {{first_name}},",
+      "{{club}} asks you to read and sign:",
+      "{{papers}}",
+      "Open the link on your phone. It takes about two minutes, and there is nothing to install.",
+      "[Read and sign](sign)",
+      "The link works until {{works_until}} and is for you only. You can also have it on paper. Just ask at the desk."
+    ],
+    "sms": "{{club}} asks you to sign. The link is for you only and works until {{works_until}}: {{link_sign}}"
+  },
+  "guardian_asked": {
+    "subject": "Please sign for {{for_whom}}",
+    "preview": "It takes about two minutes.",
+    "body": [
+      "Hello {{first_name}},",
+      "Somebody under 18 cannot sign for themselves, so we ask you to do it for {{for_whom}}:",
+      "{{papers}}",
+      "Open the link on your phone. It takes about two minutes, and there is nothing to install.",
+      "[Read and sign](sign)",
+      "The link works until {{works_until}} and is for you only. Are you not the one who may sign for {{for_whom}}? Then please do not, and tell us."
+    ],
+    "sms": "{{club}} asks you to sign for {{for_whom}}. The link is for you only and works until {{works_until}}: {{link_sign}}"
+  },
+  "paper_reminder": {
+    "subject": "Still to sign for {{club}}",
+    "preview": "It saves you time at the door.",
+    "body": [
+      "Hello {{first_name}},",
+      "We are still waiting for your signature. If you sign now, nobody has to stop at the desk for it.",
+      "{{papers}}",
+      "[Read and sign](sign)",
+      "This is a new link. It works until {{works_until}} and is for you only."
+    ],
+    "sms": "{{club}} is still waiting for your signature. The link works until {{works_until}}: {{link_sign}}"
+  },
+  "paper_signed": {
+    "subject": "Your signed copy from {{club}}",
+    "preview": "Open and keep it.",
+    "body": [
+      "Hello {{first_name}},",
+      "Thank you. You signed:",
+      "{{papers}}",
+      "Open your copy and keep it. The club has the same one, and nobody can change it.",
+      "[Open your copy](sign)",
+      "The link works until {{works_until}}. After that, ask at the desk whenever you need another copy.",
+      "Did you not sign this? Tell us right away."
+    ],
+    "sms": "Your signed copy from {{club}} is ready until {{works_until}}: {{link_sign}}"
+  },
+  "sign_code": {
+    "subject": "Your code to sign for {{club}}",
+    "preview": "It works for {{minutes}} minutes.",
+    "body": [
+      "Hello {{first_name}},",
+      "To be sure that it is you who signs, type this code on the page:",
+      "# {{code}}",
+      "It works once, for {{minutes}} minutes. We never ask for it by phone, so do not give it to anybody.",
+      "You are not signing anything? Then you can delete this email."
+    ],
+    "sms": "{{code}} is your code to sign for {{club}}. It works for {{minutes}} minutes. Do not give it to anybody."
+  },
+  "guest_pass": {
+    "subject": "You are invited to {{club}} on {{comes_on}}",
+    "preview": "{{host}} is expecting you.",
+    "body": [
+      "Hello {{guest}},",
+      "{{host}} invited you to {{club}}. Your name is at the desk.",
+      "| Day | {{comes_on}}",
+      "| Invited by | {{host}}",
+      "Come to the desk and say your name. If it is your first visit you may have a short paper to sign, so come a few minutes early."
+    ],
+    "sms": "{{host}} invited you to {{club}} on {{comes_on}}. Say your name at the desk."
+  },
+  "member_referred": {
+    "subject": "Somebody you sent has joined",
+    "preview": "Thank you.",
+    "body": [
+      "Hello {{first_name}},",
+      "Somebody you told about {{club}} is now a member. Thank you. It means a lot to us.",
+      "Come by the desk the next time you are here."
+    ],
+    "sms": "Somebody you told about {{club}} is now a member. Thank you."
+  },
+  "staff_invited": {
+    "subject": "You have access to Harbor",
+    "preview": "Sign in with this email address.",
+    "body": [
+      "Hello {{first_name}},",
+      "You can now sign in to Harbor, where the club keeps its members, classes and payments.",
+      "| Role | {{role}}",
+      "[Open Harbor](office)",
+      "Use the email address this message was sent to. Did you not expect it? Ask whoever looks after Harbor at your club."
+    ],
+    "sms": "You can now sign in to Harbor. The address is in your email."
+  },
+  "staff_role_changed": {
+    "subject": "Your access to Harbor has changed",
+    "preview": "What you may do from now on.",
+    "body": [
+      "Hello {{first_name}},",
+      "What you may do in Harbor has changed.",
+      "| Role now | {{role}}",
+      "[Open Harbor](office)",
+      "Does something you need no longer work? Ask whoever looks after Harbor at your club."
+    ],
+    "sms": "Your access to Harbor has changed. Your role is now {{role}}."
+  },
+  "staff_day": {
+    "subject": "Today at {{club}}",
+    "preview": "What needs somebody this morning.",
+    "body": [
+      "Good morning {{first_name}},",
+      "This needs somebody today:",
+      "{{to_do}}",
+      "[Open Harbor](office)"
+    ],
+    "sms": ""
+  },
+  "staff_dispute": {
+    "subject": "A payment of {{amount}} is disputed",
+    "preview": "The bank wants an answer.",
+    "body": [
+      "Hello {{first_name}},",
+      "Somebody asked their bank for a payment back. The bank waits for the club's answer. Without one the money is lost.",
+      "| Sum | {{amount}}",
+      "| Payment of | {{who_paid}}",
+      "| For | {{items}}",
+      "| Paid on | {{paid_on}}",
+      "[Open Harbor](office)",
+      "Please do not write to the member about it before you have spoken to whoever looks after payments."
+    ],
+    "sms": ""
+  },
+  "gathered": {
+    "subject": "News from {{club}} for you",
+    "preview": "Everything from yesterday in one message.",
+    "body": [
+      "Hello {{first_name}},",
+      "Quite a lot happened, so here it is in one message instead of many:",
+      "{{messages}}",
+      "[See your account](account)"
+    ],
+    "sms": ""
+  },
+  "footer": {
+    "subject": "Under every message",
+    "preview": "",
+    "body": [
+      "You get this from {{club}} because you have to do with the club. You can reply to it.",
+      "@address",
+      "[Stop news from {{club}}](stop)"
+    ],
+    "sms": "Reply STOP to end."
+  },
+  "sms_help": {
+    "subject": "Answer to HELP",
+    "preview": "",
+    "body": ["This is {{club}}. Call us at {{phone}} or come to the desk. Reply STOP to end."],
+    "sms": "This is {{club}}. Call us at {{phone}} or come to the desk. Reply STOP to end."
+  }
+}

@@ -29,8 +29,20 @@ pub struct Parcel {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Way {
-    Http { url: String, headers: Vec<(String, String)>, body: String },
-    Email { from: String, to: String, subject: String, text: String },
+    Http {
+        url: String,
+        headers: Vec<(String, String)>,
+        body: String,
+    },
+    Email {
+        from: String,
+        to: String,
+        subject: String,
+        text: String,
+        html: Option<String>,
+        /// Such as the two that let a mailbox stop news by itself.
+        headers: Vec<(String, String)>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +191,18 @@ impl Parcel {
     }
 }
 
+/// Whether somebody who knows the secret signed this body in the last five minutes.
+pub fn signed_by(secret: &str, signature: &str, body: &[u8], now: i64) -> bool {
+    let mut parts = signature.split(',');
+    let Some(at) = parts.next().and_then(|t| t.strip_prefix("t=")).and_then(|t| t.parse::<i64>().ok()) else { return false };
+    if now.abs_diff(at) > 300 {
+        return false;
+    }
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes());
+    let said = [format!("{at}.").as_bytes(), body].concat();
+    parts.filter_map(|p| p.strip_prefix("v1=")).filter_map(|m| hex::decode(m).ok()).any(|m| ring::hmac::verify(&key, &said, &m).is_ok())
+}
+
 /// Signs a body: HMAC with SHA-256 over the time, a dot and the body, once for each secret.
 pub fn sign(secrets: &[&str], at: i64, body: &str) -> String {
     let marks = secrets.iter().map(|s| {
@@ -222,6 +246,17 @@ mod tests {
         let (end, _, problem) = post("https://localhost:9/x", &[], "{}", false);
         assert_eq!((end, problem.as_deref()), (End::Never, Some(PRIVATE)));
         assert_eq!(post("http://localhost:9/x", &[], "{}", true).0, End::Later);
+    }
+
+    #[test]
+    fn a_signature_fits_one_body_one_secret_and_five_minutes() {
+        let secret = crate::auth::secret();
+        let signed = sign(&[&secret], 1_700_000_000, "{}");
+        assert!(signed_by(&secret, &signed, b"{}", 1_700_000_100));
+        assert!(!signed_by(&secret, &signed, b"{ }", 1_700_000_100));
+        assert!(!signed_by(&crate::auth::secret(), &signed, b"{}", 1_700_000_100));
+        assert!(!signed_by(&secret, &signed, b"{}", 1_700_000_301));
+        assert!(["", "t=", "t=1700000000", "v1=00,t=1700000000"].iter().all(|s| !signed_by(&secret, s, b"{}", 1_700_000_000)));
     }
 
     #[test]

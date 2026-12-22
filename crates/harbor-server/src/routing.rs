@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::documents;
 use crate::error::Result;
-use crate::messages;
+use crate::messages::{self, facts, prepare};
 use crate::outside::{End, Outcome, Parcel, Way, sign};
 use crate::webhooks;
 
@@ -19,13 +19,19 @@ const WAITS: [i64; 7] = [1, 5, 30, 120, 360, 720, 1440];
 const LOST_MINUTES: i64 = 15;
 const AT_ONCE: i64 = 40;
 
-/// An event some rule or webhook is waiting for.
+/// An event some rule or webhook is waiting for. `$1` are those that some message is on for.
 const WANTED: &str = "EXISTS (SELECT 1 FROM platform.webhook_endpoint w WHERE w.switched_off_at IS NULL AND (w.events = '{}' OR e.type = ANY(w.events)))
-  OR EXISTS (SELECT 1 FROM messages.trigger t WHERE t.ended_at IS NULL AND t.event_type = e.type) OR EXISTS (SELECT 1 FROM documents.letter_rule l WHERE l.ended_at IS NULL AND l.event_type = e.type)";
+  OR e.type = ANY($1) OR EXISTS (SELECT 1 FROM documents.letter_rule l WHERE l.ended_at IS NULL AND split_part(l.event_type, ':', 1) = e.type)";
+
+/// Links in a message are kept no longer than it takes to send it.
+const CLEARED: &str = "body = regexp_replace(body, '(/[a-z]+)#\\S+', '\\1', 'g'), html = NULL, stop_code = NULL";
 
 /// Passes over what nobody waits for, and says whether anything is left to look at.
 pub async fn anything_wanted(app: &App) -> Result<bool> {
+    let kinds = prepare::live(&mut *app.pool.acquire().await?).await?;
+    let events: Vec<String> = kinds.into_iter().filter(|k| k.on && !k.event.is_empty()).map(|k| k.event).collect();
     sqlx::query(crate::db::fixed(format!("UPDATE platform.outbox_event e SET routed_at = now() WHERE routed_at IS NULL AND NOT ({WANTED})")))
+        .bind(events)
         .execute(&app.pool)
         .await?;
     Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.outbox_event WHERE routed_at IS NULL)").fetch_one(&app.pool).await?)
@@ -73,6 +79,19 @@ async fn sets_off(tx: &mut PgConnection, app: &App, e: &Happened) -> Result<()> 
         "sequence": e.sequence, "actor": e.actor, "data": e.data,
     });
     webhooks::line_up(tx, e.id, &e.kind, &body).await?;
+    let happened = facts::Happened {
+        id: e.id,
+        kind: e.kind.clone(),
+        occurred_at: e.occurred_at,
+        subject_type: e.subject_type.clone(),
+        subject_id: e.subject_id,
+        data: e.data.clone(),
+    };
+    prepare::prepare(tx, &happened).await?;
+    // A letter about a letter would never end.
+    if e.kind == "letter.filed" {
+        return Ok(());
+    }
     let id_in = |name: &str| e.data[name].as_str().and_then(|v| Uuid::try_parse(v).ok());
     let membership = if e.subject_type == "membership" { Some(e.subject_id) } else { id_in("membership_id") };
     let club = id_in("club_id");
@@ -86,11 +105,7 @@ async fn sets_off(tx: &mut PgConnection, app: &App, e: &Happened) -> Result<()> 
         _ => vec![],
     };
     for person in people {
-        messages::prepare(tx, e.id, &e.kind, person, membership, club).await?;
-        // A letter about a letter would never end.
-        if e.kind != "letter.filed" {
-            documents::file_letters(tx, app, e.id, &e.kind, person, membership, club).await?;
-        }
+        documents::file_letters(tx, app, e.id, (&e.kind, e.data["to"].as_str()), person, membership, club).await?;
     }
     Ok(())
 }
@@ -98,6 +113,14 @@ async fn sets_off(tx: &mut PgConnection, app: &App, e: &Happened) -> Result<()> 
 /// Sends everything that is due, and arranges to be woken for what is due later.
 pub async fn send(app: &App) -> Result<()> {
     give_up_on_the_lost(app).await?;
+    loop {
+        let mut tx = app.pool.begin().await?;
+        let more = prepare::gather_kept(&mut tx).await?;
+        tx.commit().await?;
+        if !more {
+            break;
+        }
+    }
     loop {
         let mut parcels = messages_due(app).await?;
         parcels.extend(deliveries_due(app).await?);
@@ -115,8 +138,8 @@ pub async fn send(app: &App) -> Result<()> {
         }
     }
     let next: Option<DateTime<Utc>> = sqlx::query_scalar(
-        "SELECT min(at) FROM (SELECT CASE m.state WHEN 'waiting' THEN m.due_at ELSE m.sending_since + make_interval(mins => $1) END AS at FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
-             WHERE m.state = 'sending' OR (m.state = 'waiting' AND (a.switched_on OR m.notice))
+        "SELECT min(at) FROM (SELECT CASE m.state WHEN 'sending' THEN m.sending_since + make_interval(mins => $1) ELSE m.due_at END AS at FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
+             WHERE m.state IN ('sending', 'kept') OR (m.state = 'waiting' AND (a.switched_on OR m.notice))
            UNION ALL SELECT CASE state WHEN 'waiting' THEN due_at ELSE sending_since + make_interval(mins => $1) END FROM platform.webhook_delivery WHERE state IN ('waiting', 'sending')) x",
     )
     .bind(LOST_MINUTES as i32)
@@ -131,7 +154,7 @@ pub async fn send(app: &App) -> Result<()> {
 /// A message with no word back may have been read already, so it is never sent again. A webhook may
 /// come twice, and says which event it is about, so it is.
 async fn give_up_on_the_lost(app: &App) -> Result<()> {
-    sqlx::query("UPDATE messages.message SET state = 'unsure', why = 'It was handed on, and no word came back.' WHERE state = 'sending' AND sending_since < now() - make_interval(mins => $1)")
+    sqlx::query(crate::db::fixed(format!("UPDATE messages.message SET state = 'unsure', why = 'It was handed on, and no word came back.', {CLEARED} WHERE state = 'sending' AND sending_since < now() - make_interval(mins => $1)")))
         .bind(LOST_MINUTES as i32)
         .execute(&app.pool)
         .await?;
@@ -157,32 +180,41 @@ async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
         tries: i32,
         kind: String,
         settings: Value,
-        purpose: Option<String>,
+        html: Option<String>,
+        news: bool,
+        stop_code: Option<String>,
+        holds: Option<Value>,
         barred: bool,
     }
     let mut tx = app.pool.begin().await?;
     let due: Vec<Due> = sqlx::query_as(
-        "SELECT m.id, m.person_id, m.channel, m.address, m.subject, m.body, m.tries, a.kind, a.settings, t.purpose, m.has_link AND a.links_by IS NULL AS barred FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
-         LEFT JOIN messages.trigger t ON t.id = m.trigger_id WHERE m.state = 'waiting' AND m.due_at <= now() AND (a.switched_on OR m.notice) ORDER BY m.due_at LIMIT $1 FOR UPDATE OF m SKIP LOCKED",
+        "SELECT m.id, m.person_id, m.channel, m.address, m.subject, m.body, m.tries, a.kind, a.settings, m.html, m.news, m.stop_code, m.holds, m.has_link AND a.links_by IS NULL AS barred FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
+         WHERE m.state = 'waiting' AND m.due_at <= now() AND (a.switched_on OR m.notice) ORDER BY m.due_at LIMIT $1 FOR UPDATE OF m SKIP LOCKED",
     )
     .bind(AT_ONCE)
     .fetch_all(&mut *tx)
     .await?;
+    let home = prepare::setup(&mut tx).await?.address;
     let mut out = Vec::new();
     for m in due {
-        // The way out may have lost its approval while it waited.
-        if m.barred {
-            sqlx::query("UPDATE messages.message SET state = 'not_sent', why = 'It holds a link, and this way may not carry links.', body = regexp_replace(body, '/sign#\\S+', '/sign', 'g') WHERE id = $1")
+        // Much can change while a message waits, so all of it is asked again.
+        let why = if m.barred {
+            Some("It holds a link, and this way may not carry links.".to_string())
+        } else if !prepare::still(&mut tx, m.holds.as_ref()).await? {
+            Some("It was no longer so when it was due.".into())
+        } else if let Some(person) = m.person_id
+            && !messages::agreed(&mut tx, person, &m.channel, if m.news { "news" } else { "service" }).await?
+        {
+            Some("They did not agree to it.".into())
+        } else {
+            messages::setup::stopped(&mut tx, &m.channel, &m.address).await?
+        };
+        if let Some(why) = why {
+            sqlx::query(crate::db::fixed(format!("UPDATE messages.message SET state = 'not_sent', why = $2, {CLEARED} WHERE id = $1")))
                 .bind(m.id)
+                .bind(why)
                 .execute(&mut *tx)
                 .await?;
-            continue;
-        }
-        // They may have said no while it waited.
-        if let Some(person) = m.person_id
-            && !messages::agreed(&mut tx, person, &m.channel, m.purpose.as_deref().unwrap_or("service")).await?
-        {
-            sqlx::query("UPDATE messages.message SET state = 'not_sent', why = 'They did not agree to it.' WHERE id = $1").bind(m.id).execute(&mut *tx).await?;
             continue;
         }
         sqlx::query("UPDATE messages.message SET state = 'sending', sending_since = now(), tries = tries + 1 WHERE id = $1")
@@ -190,12 +222,24 @@ async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
             .execute(&mut *tx)
             .await?;
         let text = |name: &str| m.settings[name].as_str().unwrap_or_default().to_string();
+        // Mailboxes show a button of their own for these two, and one press of it is enough.
+        let stop: Vec<(String, String)> = match (&home, &m.stop_code) {
+            (Some(home), Some(code)) if m.channel == "email" => vec![
+                ("List-Unsubscribe".into(), format!("<{home}/v1/unsubscribe/{code}>")),
+                ("List-Unsubscribe-Post".into(), "List-Unsubscribe=One-Click".into()),
+            ],
+            _ => vec![],
+        };
         let way = if m.kind == "webhook" {
-            let body = json!({ "id": m.id, "channel": m.channel, "to": m.address, "subject": m.subject, "text": m.body }).to_string();
+            let mut body = json!({ "id": m.id, "channel": m.channel, "to": m.address, "subject": m.subject, "text": m.body, "html": m.html });
+            if !stop.is_empty() {
+                body["headers"] = stop.iter().cloned().map(|(k, v)| (k, Value::String(v))).collect::<serde_json::Map<_, _>>().into();
+            }
+            let body = body.to_string();
             let at = Utc::now().timestamp();
             Way::Http { url: text("url"), headers: headers(m.id, sign(&[&text("secret")], at, &body)), body }
         } else {
-            Way::Email { from: text("from"), to: m.address, subject: m.subject, text: m.body }
+            Way::Email { from: text("from"), to: m.address, subject: m.subject, text: m.body, html: m.html, headers: stop }
         };
         out.push((Parcel { id: m.id, number: m.tries + 1, is_message: true, way }, m.kind == "outbox"));
     }
@@ -255,12 +299,50 @@ async fn hand_over(app: &App, parcel: Parcel, outbox: bool) -> Result<()> {
     Ok(())
 }
 
-/// Reads what the function outside wrote about a parcel.
+/// What the function outside writes down.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Word {
+    Went(Outcome),
+    /// Something came back about an address.
+    Heard(messages::setup::MessageWord),
+    Looked {
+        adapter: Uuid,
+        found: Vec<messages::records::SenderRecord>,
+    },
+}
+
+/// Looks up the records of a sender's domain, or asks the function that can.
+pub async fn check_sender(app: &App, adapter: Uuid) -> Result<()> {
+    let (domain, dkim, ses) = messages::setup::sender(&mut *app.pool.acquire().await?, adapter).await?;
+    if app.calls_out() {
+        let found = messages::setup::look_up(domain, dkim, ses).await;
+        return messages::setup::save_check(app, adapter, &found).await;
+    }
+    app.files.put(&format!("outgoing/look-{adapter}.json"), serde_json::to_vec(&Lookup { adapter, domain, dkim, ses })?).await?;
+    Ok(())
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Lookup {
+    pub adapter: Uuid,
+    pub domain: String,
+    pub dkim: Option<String>,
+    pub ses: bool,
+}
+
+/// Reads what the function outside wrote.
 pub async fn take_word(app: &App, word: Uuid) -> Result<()> {
     let key = format!("sent/{word}.json");
     // No file means this was read before.
     if let Some(bytes) = app.files.get(&key).await? {
-        finish(app, &serde_json::from_slice(&bytes)?).await?;
+        match serde_json::from_slice(&bytes)? {
+            Word::Went(outcome) => finish(app, &outcome).await?,
+            Word::Heard(word) => {
+                messages::setup::heard(app, "email", &word).await?;
+            }
+            Word::Looked { adapter, found } => messages::setup::save_check(app, adapter, &found).await?,
+        }
         app.files.remove(&key).await?;
     }
     Ok(())
@@ -280,7 +362,8 @@ pub async fn finish(app: &App, o: &Outcome) -> Result<()> {
         // Once it is sent, the link in it is no longer kept here.
         sqlx::query(
             "UPDATE messages.message SET state = $3, why = $4, reference = $5, due_at = coalesce($6, due_at), sent_at = CASE WHEN $3 = 'sent' THEN now() END,
-               body = CASE WHEN $3 = 'waiting' THEN body ELSE regexp_replace(body, '/sign#\\S+', '/sign', 'g') END WHERE id = $1 AND tries = $2 AND state IN ('sending', 'unsure')",
+               body = CASE WHEN $3 = 'waiting' THEN body ELSE regexp_replace(body, '(/[a-z]+)#\\S+', '\\1', 'g') END, html = CASE WHEN $3 = 'waiting' THEN html END,
+               stop_code = CASE WHEN $3 = 'waiting' THEN stop_code END WHERE id = $1 AND tries = $2 AND state IN ('sending', 'unsure')",
         )
         .bind(o.id)
         .bind(o.number)

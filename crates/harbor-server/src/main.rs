@@ -188,6 +188,9 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     if let Err(e) = keep.start(Job::Schedule).await {
                         tracing::error!(error = %e, "the schedule could not be carried on");
                     }
+                    if let Err(e) = keep.start(Job::Remind).await {
+                        tracing::error!(error = %e, "nobody was reminded");
+                    }
                     tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                 }
             });

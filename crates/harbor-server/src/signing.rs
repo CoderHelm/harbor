@@ -20,6 +20,8 @@ use crate::change::{Answer, audit, begun, event};
 use crate::documents::{Question, download, fill, home_club, locked_file, needed, print_of, values};
 use crate::error::{Error, Problem, Result};
 use crate::messages;
+use crate::messages::facts::{self, Facts, Happened, To, tame};
+use crate::messages::prepare::{self, write_now};
 use crate::pdf::{self, Line};
 use crate::people::age;
 
@@ -210,19 +212,17 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     }
     let (link, token, actor) = (Uuid::now_v7(), auth::secret(), caller.actor());
     let expires_at = Utc::now() + if body.at_desk { Duration::hours(1) } else { Duration::days(7) };
+    // A link that Harbor sends leads to Harbor's own address, whatever a program asked for.
+    let own = if handed == "email" { prepare::setup(tx).await?.address } else { Some(address.to_string()) };
+    let address = own.ok_or_else(|| Error::conflict("Harbor does not know its own address yet. Write it down under Messages, Setup."))?;
     // After the #, so the code never reaches a server log.
     let url = format!("{address}/sign#{token}");
     let name: String = sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(signer).fetch_one(&mut **tx).await?;
     let says: Vec<String> = papers.iter().map(|p| p.says.clone()).collect();
     let sent_to = if handed == "email" {
-        let text = format!(
-            "Hello {},\n\n{} asks you to sign:\n\n{}\n\nOpen this on your phone. It takes about two minutes, and there is nothing to install.\n\n{url}\n\nThe link works until {} and is for you only.",
-            name.split_whitespace().next().unwrap_or_default(),
-            club.name,
-            says.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n"),
-            crate::documents::long(club.clock(expires_at).date()),
-        );
-        Some(messages::write_link(tx, signer, id, &format!("Please sign for {}", club.name), &text).await?)
+        let whom = names_of(tx, papers.iter().map(|p| p.person)).await?;
+        let mail = letter(signer, id, &whom, &says, &club, expires_at, Some(url.clone()));
+        Some(write_now(tx, if signer == id { "paper_to_sign" } else { "guardian_asked" }, &mail).await?)
     } else {
         None
     };
@@ -258,6 +258,86 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         app.start(crate::app::Job::Send).await?;
     }
     Ok(answer)
+}
+
+/// The people papers are for, by first name.
+async fn names_of(db: &mut PgConnection, people: impl Iterator<Item = Uuid>) -> Result<Vec<String>> {
+    let all: Vec<Uuid> = people.collect();
+    Ok(sqlx::query_scalar("SELECT coalesce(preferred_name, first_name) FROM people.person WHERE id = ANY($1) ORDER BY birth_date DESC NULLS LAST, id")
+        .bind(all)
+        .fetch_all(db)
+        .await?)
+}
+
+/// What a message about papers can say.
+fn letter(signer: Uuid, about: Uuid, whom: &[String], papers: &[String], club: &Club, until: DateTime<Utc>, url: Option<String>) -> Facts {
+    let mut f = Facts::new(Some(club.id), To::Person(signer), Some(about));
+    f.say("papers", papers.iter().map(|p| format!("- {}", tame(p))).collect::<Vec<_>>().join("\n"));
+    f.say("for_whom", facts::names(whom.iter().map(|n| tame(n)).collect()));
+    f.say("works_until", crate::documents::long(club.clock(until).date()));
+    if let Some(url) = url {
+        f.links.insert("sign".into(), url);
+    }
+    f
+}
+
+/// A reminder brings a new link for what is still open, and a finished one brings a link to the signed copies.
+pub async fn facts(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    #[derive(FromRow)]
+    struct Before {
+        signer_person_id: Uuid,
+        made_by: Value,
+        club_id: Uuid,
+        people: Vec<Uuid>,
+        papers: Vec<String>,
+    }
+    let copy = e.kind == "sign_link.finished";
+    let before: Option<Before> = sqlx::query_as(
+        "SELECT l.signer_person_id, l.made_by, i.club_id, i.people, i.papers FROM documents.sign_link l
+         CROSS JOIN LATERAL (SELECT (array_agg(li.club_id))[1] AS club_id, array_agg(li.person_id ORDER BY p.birth_date DESC NULLS LAST) AS people,
+             array_agg(v.title || ' for ' || p.first_name || ' ' || p.last_name ORDER BY p.birth_date DESC NULLS LAST) AS papers
+           FROM documents.link_item li JOIN documents.template_version v ON v.id = li.template_version_id JOIN people.person p ON p.id = li.person_id
+           WHERE li.link_id = l.id AND li.club_id IS NOT NULL AND (li.document_id IS NOT NULL) = $2) i
+         WHERE l.id = $1 AND l.purpose = 'sign' AND l.ended_at IS NULL AND (l.finished_at IS NOT NULL) = $2 AND i.club_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM documents.sign_link n WHERE n.after_link = l.id AND n.purpose = $3)",
+    )
+    .bind(e.subject_id)
+    .bind(copy)
+    .bind(if copy { "copy" } else { "sign" })
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some(b) = before else { return Ok(None) };
+    let club = Club::read(&mut *db, b.club_id).await?;
+    let until = Utc::now() + if copy { Duration::days(30) } else { Duration::days(7) };
+    let whom = names_of(&mut *db, b.people.iter().copied()).await?;
+    let (_, to) = messages::reader(&mut *db, b.signer_person_id, "email", Some(&club)).await?;
+    let mut url = None;
+    if let (Some(to), Some(address)) = (to, prepare::setup(&mut *db).await?.address) {
+        let (link, token) = (Uuid::now_v7(), auth::secret());
+        sqlx::query("INSERT INTO documents.sign_link (id, token_hash, signer_person_id, made_by, handed, sent_to, purpose, after_link, expires_at) VALUES ($1, $2, $3, $4, 'email', $5, $6, $7, $8)")
+            .bind(link)
+            .bind(auth::hash(&token))
+            .bind(b.signer_person_id)
+            .bind(&b.made_by)
+            .bind(to)
+            .bind(if copy { "copy" } else { "sign" })
+            .bind(e.subject_id)
+            .bind(until)
+            .execute(&mut *db)
+            .await?;
+        if !copy {
+            sqlx::query(
+                "INSERT INTO documents.link_item (link_id, person_id, template_version_id, signed_as, club_id, renew_months)
+                 SELECT $1, person_id, template_version_id, signed_as, club_id, renew_months FROM documents.link_item WHERE link_id = $2 AND document_id IS NULL",
+            )
+            .bind(link)
+            .bind(e.subject_id)
+            .execute(&mut *db)
+            .await?;
+        }
+        url = Some(format!("{address}/sign#{token}"));
+    }
+    Ok(Some(letter(b.signer_person_id, b.people[0], &whom, &b.papers, &club, until, url)))
 }
 
 /// What a club chose about links to sign.
@@ -341,6 +421,8 @@ pub struct SignPage {
 #[derive(FromRow)]
 struct LinkRow {
     id: Uuid,
+    /// The link whose papers it shows.
+    shows: Uuid,
     signer_person_id: Uuid,
     handed: String,
     sent_to: Option<String>,
@@ -360,7 +442,7 @@ impl LinkRow {
 
 async fn find_link(db: &mut PgConnection, link: &SignLink) -> Result<LinkRow> {
     let row = sqlx::query_as(
-        "UPDATE documents.sign_link SET opened_at = coalesce(opened_at, now()) WHERE token_hash = $1 AND expires_at > now() AND ended_at IS NULL RETURNING id, signer_person_id, handed, sent_to, made_by",
+        "UPDATE documents.sign_link SET opened_at = coalesce(opened_at, now()) WHERE token_hash = $1 AND expires_at > now() AND ended_at IS NULL RETURNING id, CASE purpose WHEN 'copy' THEN after_link ELSE id END AS shows, signer_person_id, handed, sent_to, made_by",
     )
     .bind(&link.0)
     .fetch_optional(db)
@@ -395,7 +477,7 @@ async fn page(db: &mut PgConnection, link: &LinkRow) -> Result<SignPage> {
          FROM documents.link_item i JOIN documents.template_version v ON v.id = i.template_version_id JOIN people.person p ON p.id = i.person_id LEFT JOIN documents.document d ON d.id = i.document_id
          WHERE i.link_id = $1 ORDER BY p.birth_date DESC NULLS LAST, i.person_id, v.title",
     )
-    .bind(link.id)
+    .bind(link.shows)
     .fetch_all(&mut *db)
     .await?;
     let (mut papers, mut at) = (Vec::new(), None);
@@ -504,7 +586,7 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
     }
     let item: Option<Item> =
         sqlx::query_as("SELECT signed_as, club_id, renew_months, document_id FROM documents.link_item WHERE link_id = $1 AND person_id = $2 AND template_version_id = $3 FOR UPDATE")
-            .bind(link.id)
+            .bind(link.shows)
             .bind(body.person_id)
             .bind(body.template_version_id)
             .fetch_optional(&mut *tx)
@@ -629,7 +711,7 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
         .await?;
     // Long enough to save a copy. A screen at the desk is somebody else's a moment later.
     let open_for = if link.handed == "desk" { 5 } else { 30 };
-    sqlx::query("UPDATE documents.sign_link SET finished_at = now(), expires_at = least(expires_at, now() + make_interval(mins => $2)) WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM documents.link_item WHERE link_id = $1 AND document_id IS NULL)")
+    let finished = sqlx::query("UPDATE documents.sign_link SET finished_at = now(), expires_at = least(expires_at, now() + make_interval(mins => $2)) WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM documents.link_item WHERE link_id = $1 AND document_id IS NULL)")
         .bind(link.id)
         .bind(open_for)
         .execute(&mut *tx)
@@ -637,6 +719,9 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
     let actor = json!({ "kind": "person", "id": link.signer_person_id, "name": now_reads.signer });
     audit(&mut tx, &actor, "document.signed", ("document", id), Some(body.person_id), None, Some(json!({ "title": paper.title }))).await?;
     event(&mut tx, &actor, "document.signed", ("document", id), 1, json!({ "person_id": body.person_id, "club_id": item.club_id })).await?;
+    if finished.rows_affected() > 0 {
+        event(&mut tx, &actor, "sign_link.finished", ("sign_link", link.id), 2, json!({ "signer_id": link.signer_person_id, "club_id": item.club_id })).await?;
+    }
     let page = page(&mut tx, &link).await?;
     tx.commit().await?;
     app.publish().await;
@@ -651,7 +736,7 @@ pub async fn copy(State(app): State<App>, link: SignLink, Path(id): Path<Uuid>) 
     let mut db = app.pool.acquire().await?;
     let own: Option<(Uuid, String, Option<Uuid>)> =
         sqlx::query_as("SELECT person_id, signed_as, club_id FROM documents.link_item WHERE link_id = $1 AND document_id = $2")
-            .bind(row.id)
+            .bind(row.shows)
             .bind(id)
             .fetch_optional(&mut *db)
             .await?;
@@ -676,6 +761,7 @@ mod tests {
     fn a_paper_says_exactly_how_the_link_came() {
         let link = |handed: &str, to: Option<&str>| LinkRow {
             id: Uuid::nil(),
+            shows: Uuid::nil(),
             signer_person_id: Uuid::nil(),
             handed: handed.into(),
             sent_to: to.map(Into::into),

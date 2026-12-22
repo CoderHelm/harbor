@@ -12,6 +12,7 @@ use axum::http::{HeaderMap, StatusCode};
 use common::desk::{Place, id, place};
 use harbor::app::{Job, Work};
 use harbor::outside::{ALLOW_PRIVATE, End, Outcome, sign};
+use harbor::routing::Word;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -113,61 +114,48 @@ async fn a_webhook_is_signed_and_tried_until_it_answers(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_message_goes_once_to_the_one_who_agreed(pool: PgPool) {
     let p = place(pool).await;
+    p.sends().await;
     let (r, url) = receiver().await;
-    let template = p.template("message", "Hello {{first_name}}", "{{signer}}, this is about {{full_name}}.", json!([])).await;
-    let way = p.made("/v1/message-adapters", json!({ "name": "Own sender", "kind": "webhook", "url": url })).await;
-    let way = way["adapter"]["id"].clone();
-    let rule =
-        |purpose: &str, any: bool| json!({ "event_type": "person.updated", "template_id": template, "adapter_id": way, "purpose": purpose, "any_hour": any });
-    let first = p.made("/v1/message-triggers", rule("service", true)).await;
-    assert_eq!(p.post("/v1/message-triggers", rule("service", true)).await.status, 409);
+    p.made("/v1/message-adapters", json!({ "name": "Own sender", "kind": "webhook", "channel": "email", "url": url })).await;
 
     // About a child, it goes to the one who may sign for them.
-    happens(&p, "person.updated", p.leo).await;
-    go(&p).await;
-    go(&p).await;
+    happens(&p, "person.created", p.leo).await;
+    let (one, two) = tokio::join!(p.app.run(Job::Route, None), p.app.run(Job::Route, None));
+    one.unwrap();
+    two.unwrap();
     sqlx::query("UPDATE platform.outbox_event SET routed_at = NULL").execute(&p.app.pool).await.unwrap();
     go(&p).await;
     let got = r.got.lock().unwrap().clone();
     assert_eq!(got.len(), 1);
     let sent: Value = serde_json::from_str(&got[0].2).unwrap();
-    assert_eq!((&sent["to"], &sent["subject"], &sent["text"]), (&json!("ada@example.com"), &json!("Hello Leo"), &json!("Ada Moss, this is about Leo Moss.")));
+    assert_eq!(sent["to"], "ada@example.com");
+    assert!(sent["text"].as_str().unwrap().contains("Ada") && sent["html"].as_str().unwrap().starts_with("<!DOCTYPE html>"));
 
     // No means no, even for what was waiting already.
-    let consent = |agreed: bool, purpose: &str| json!({ "channel": "email", "purpose": purpose, "agreed": agreed, "how": "Said at the desk" });
+    let consent = |agreed: bool| json!({ "channel": "email", "purpose": "service", "agreed": agreed, "how": "Said at the desk" });
     let path = format!("/v1/people/{}/consents", p.ada);
-    sqlx::query("UPDATE messages.adapter SET switched_on = false WHERE kind = 'webhook'").execute(&p.app.pool).await.unwrap();
-    happens(&p, "person.updated", p.ada).await;
+    happens(&p, "person.created", p.ada).await;
+    sqlx::query("UPDATE messages.adapter SET switched_on = false WHERE kind = 'outbox'").execute(&p.app.pool).await.unwrap();
+    sqlx::query("UPDATE messages.club_rule SET quiet_from = (now() AT TIME ZONE 'America/New_York')::time - interval '1 minute', quiet_until = (now() AT TIME ZONE 'America/New_York')::time + interval '1 hour'")
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
     go(&p).await;
-    p.made(&path, consent(false, "service")).await;
-    sqlx::query("UPDATE messages.adapter SET switched_on = true").execute(&p.app.pool).await.unwrap();
+    p.made(&path, consent(false)).await;
+    sqlx::query("UPDATE messages.message SET due_at = now() WHERE state = 'waiting'").execute(&p.app.pool).await.unwrap();
     go(&p).await;
-    let log = p.staff.get(&format!("/v1/messages?person_id={}", p.ada)).await.body;
+    let log = p.staff.get(&format!("/v1/messages?person_id={}&kind=welcome", p.ada)).await.body;
     assert_eq!((&log["messages"][0]["state"], &log["messages"][0]["why"]), (&json!("not_sent"), &json!("They did not agree to it.")));
-    // News needs a yes. The newest word counts.
-    p.post(&format!("/v1/message-triggers/{}/end", id(&first)), json!({})).await;
-    p.made("/v1/message-triggers", rule("news", true)).await;
-    for (say, count) in [(None, 1), (Some(true), 2), (Some(false), 2)] {
-        if let Some(agreed) = say {
-            p.made(&path, consent(agreed, "news")).await;
-        }
-        happens(&p, "person.updated", p.ada).await;
-        go(&p).await;
-        assert_eq!(r.got.lock().unwrap().len(), count);
-    }
+    assert_eq!(r.got.lock().unwrap().len(), 1);
     assert!(sqlx::query("UPDATE messages.consent SET agreed = true").execute(&p.app.pool).await.is_err());
-
-    let shown = p.post("/v1/messages/preview", json!({ "template_id": template, "person_id": p.leo, "purpose": "news" })).await.body;
-    assert_eq!((&shown["reader"], &shown["would_send"]), (&json!("Ada Moss"), &json!(false)));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_may_have_arrived_is_not_sent_again(pool: PgPool) {
     let mut p = place(pool).await;
-    let template = p.template("message", "Hello", "Hello {{first_name}}.", json!([])).await;
-    let way = p.made("/v1/message-adapters", json!({ "name": "SES", "kind": "ses", "from": "Tidewater <desk@example.com>" })).await["adapter"]["id"].clone();
-    p.made("/v1/message-triggers", json!({ "event_type": "person.updated", "template_id": template, "adapter_id": way, "any_hour": true })).await;
-    happens(&p, "person.updated", p.ada).await;
+    p.sends().await;
+    p.made("/v1/message-adapters", json!({ "name": "SES", "kind": "ses", "from": "Tidewater <desk@example.com>" })).await;
+    happens(&p, "person.created", p.ada).await;
     // As on AWS: this side cannot call out, so it leaves a file for the function that can.
     p.app.work = Work::Queue;
     go(&p).await;
@@ -185,7 +173,7 @@ async fn what_may_have_arrived_is_not_sent_again(pool: PgPool) {
     let word = Uuid::now_v7();
     let outcome = Outcome { id, number: 1, is_message: true, end: End::Taken, status: None, problem: None, reference: Some("ses-1".into()), took_ms: 12 };
     for _ in 0..2 {
-        p.app.files.put(&format!("sent/{word}.json"), serde_json::to_vec(&outcome).unwrap()).await.unwrap();
+        p.app.files.put(&format!("sent/{word}.json"), serde_json::to_vec(&Word::Went(outcome.clone())).unwrap()).await.unwrap();
         p.app.run(Job::Word(word), None).await.unwrap();
         p.app.run(Job::Word(word), None).await.unwrap();
         assert_eq!(state().await, "sent");
@@ -195,9 +183,11 @@ async fn what_may_have_arrived_is_not_sent_again(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_link_to_sign_is_written_to_the_signer_and_kept_by_nobody(pool: PgPool) {
     let p = place(pool).await;
+    p.sends().await;
     let waiver = p.template("waiver", "Waiver", "At your own risk.", json!([])).await;
     p.made("/v1/document-requirements", json!({ "template_id": waiver })).await;
-    p.made(&format!("/v1/people/{}/sign-links", p.leo), json!({ "address": "https://harbor.example.com/", "send": true })).await;
+    p.made(&format!("/v1/people/{}/sign-links", p.leo), json!({ "address": "https://elsewhere.example.com/", "send": true })).await;
+    assert!(p.one::<String>("SELECT body FROM messages.message").await.contains("https://harbor.example.com/sign#"), "whatever address a program names");
     let token = p.one::<String>("SELECT substring(body FROM '/sign#(\\S+)') FROM messages.message").await;
     let log = p.staff.get("/v1/messages").await;
     assert!(token.len() > 20 && !String::from_utf8(log.bytes).unwrap().contains(&token));
@@ -205,5 +195,5 @@ async fn a_link_to_sign_is_written_to_the_signer_and_kept_by_nobody(pool: PgPool
     let id: Uuid = p.one("SELECT id FROM messages.message").await;
     let letter = String::from_utf8(p.app.files.get(&format!("outbox/{id}.json")).await.unwrap().unwrap()).unwrap();
     assert!(letter.contains(&token) && letter.contains("ada@example.com"));
-    assert!(!p.one::<String>("SELECT body FROM messages.message").await.contains(&token));
+    assert!(!p.one::<String>("SELECT concat(body, html) FROM messages.message").await.contains(&token));
 }

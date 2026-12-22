@@ -52,6 +52,7 @@ async fn letter(p: &Place) -> String {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_link_to_sign_never_leaves_by_a_way_nobody_approved(pool: PgPool) {
     let p = place(pool).await;
+    p.sends().await;
     let db = &p.app.pool;
     waiver(&p).await;
     sqlx::query("INSERT INTO platform.staff_user (id, email, name) VALUES ($1, 'owner@example.com', 'Marta Quill')")
@@ -61,7 +62,7 @@ async fn a_link_to_sign_never_leaves_by_a_way_nobody_approved(pool: PgPool) {
         .unwrap();
     // To write messages is not to decide where they go.
     let writer = with_key(&p.app, &["messages.send"]).await;
-    let own = json!({ "name": "Mine", "kind": "webhook", "channel": "email", "url": "https://example.com/mail" });
+    let own = json!({ "name": "Mine", "kind": "webhook", "channel": "email", "url": "https://mail.invalid/mail" });
     assert_eq!(writer.send("POST", "/v1/message-adapters", Some(own.clone())).await.status, 403);
     let ways = writer.get("/v1/message-adapters").await.body;
     let outbox = format!("/v1/message-adapters/{}", id(&ways[0]));
@@ -100,6 +101,8 @@ async fn a_link_to_sign_never_leaves_by_a_way_nobody_approved(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_paper_says_how_its_link_was_handed_over(pool: PgPool) {
     let p = place(pool).await;
+    p.sends().await;
+    p.sends().await;
     waiver(&p).await;
     // Sent: whoever made it never sees it.
     let sent = ask(&p, p.leo, json!({ "send": true })).await;
@@ -138,6 +141,7 @@ async fn a_paper_says_how_its_link_was_handed_over(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_link_shows_nothing_once_the_right_is_over(pool: PgPool) {
     let p = place(pool).await;
+    p.sends().await;
     let db = &p.app.pool;
     waiver(&p).await;
     let phone = opened(&p, p.leo).await;
