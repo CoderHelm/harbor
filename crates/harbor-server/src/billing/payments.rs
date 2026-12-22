@@ -299,15 +299,25 @@ async fn again(app: &App, id: Uuid, anew: bool) -> Result<()> {
         let (kind, what) = if anew { ("charge", What::Charge(charge)) } else { ("charge_state", What::ChargeState(charge)) };
         question(&mut tx, &account, kind, id, what).await?
     } else {
-        let row: Option<(i64, String, DateTime<Utc>, Option<String>, Option<Uuid>)> = sqlx::query_as(
-            "SELECT r.amount_minor, r.currency::text, r.created_at, p.provider_ref, p.provider_account_id FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id
+        #[derive(FromRow)]
+        struct Back {
+            amount_minor: i64,
+            currency: String,
+            created_at: DateTime<Utc>,
+            provider_ref: Option<String>,
+            provider_account_id: Option<Uuid>,
+        }
+        let row: Option<Back> = sqlx::query_as(
+            "SELECT r.amount_minor, r.currency::text AS currency, r.created_at, p.provider_ref, p.provider_account_id FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id
              WHERE r.id = $1 AND r.state = ANY($2) FOR UPDATE OF r",
         )
         .bind(id)
         .bind(&open)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((amount_minor, currency, asked_at, Some(payment_ref), Some(account))) = row else { return Ok(()) };
+        let Some(Back { amount_minor, currency, created_at: asked_at, provider_ref: Some(payment_ref), provider_account_id: Some(account) }) = row else {
+            return Ok(());
+        };
         let refund = RefundAsk { reference: id, payment_ref, amount_minor, currency, asked_at };
         let account = provider_account(&mut tx, account).await?;
         let (kind, what) = if anew { ("refund", What::Refund(refund)) } else { ("refund_state", What::RefundState(refund)) };

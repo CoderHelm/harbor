@@ -38,6 +38,15 @@ pub struct LastRun {
 }
 
 #[derive(FromRow)]
+struct PaidBefore {
+    membership_id: Uuid,
+    cause: String,
+    period_from: Option<NaiveDate>,
+    period_to: Option<NaiveDate>,
+    amount_minor: i64,
+}
+
+#[derive(FromRow)]
 struct Known {
     id: Uuid,
     ends_on: Option<NaiveDate>,
@@ -155,15 +164,15 @@ async fn known(db: &mut PgConnection, club: Uuid, first: NaiveDate, last: NaiveD
     let frozen: Vec<(Uuid, NaiveDate, Option<NaiveDate>)> =
         sqlx::query_as("SELECT f.membership_id, f.starts_on, f.ends_on FROM memberships.membership_freeze f JOIN memberships.membership m ON m.id = f.membership_id WHERE m.club_id = $1").bind(club).fetch_all(&mut *db).await?;
     frozen.into_iter().for_each(|(id, from, to)| add(id, Reason::Frozen { from, to }));
-    let paid: Vec<(Uuid, String, Option<NaiveDate>, Option<NaiveDate>, i64)> = sqlx::query_as(
-        "SELECT p.membership_id, p.cause, p.period_from, p.period_to, p.amount_minor - p.refunded_minor FROM billing.old_payment p JOIN memberships.membership m ON m.id = p.membership_id
+    let paid: Vec<PaidBefore> = sqlx::query_as(
+        "SELECT p.membership_id, p.cause, p.period_from, p.period_to, p.amount_minor - p.refunded_minor AS amount_minor FROM billing.old_payment p JOIN memberships.membership m ON m.id = p.membership_id
          WHERE m.club_id = $1 AND p.result = 'paid' AND p.period_to >= $2 AND (p.cause <> 'recurring' OR p.period_from < $2)",
     )
     .bind(club)
     .bind(first)
     .fetch_all(&mut *db)
     .await?;
-    for (id, cause, from, to, amount_minor) in paid {
+    for PaidBefore { membership_id: id, cause, period_from: from, period_to: to, amount_minor } in paid {
         match (cause.as_str(), to) {
             ("joining", _) => add(id, Reason::PaidOnJoining { amount_minor }),
             ("desk", _) => add(id, Reason::PaidAtDesk { amount_minor }),

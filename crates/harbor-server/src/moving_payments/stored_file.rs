@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use chrono::NaiveDate;
 use harbor_core::paying::{Joined, Match, Payer, join, read_output};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -27,8 +26,9 @@ pub const MAX_BYTES: usize = 32 * 1024 * 1024;
     responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn to_send(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<axum::response::Response> {
     caller.need_at("billing.write", id)?;
-    let rows: Vec<(String, String, Option<String>, String, String, Option<String>, Option<NaiveDate>)> = sqlx::query_as(
-        "SELECT a.id::text, coalesce((SELECT min(source_key) FROM platform.import_record WHERE file = 'payment_methods' AND target_id = m.id), m.id::text), m.payer_ref, m.token_ref, m.kind, m.last_four, m.expires_on
+    let rows: Vec<(String, String, String, String, String, String, String)> = sqlx::query_as(
+        "SELECT a.id::text, coalesce((SELECT min(source_key) FROM platform.import_record WHERE file = 'payment_methods' AND target_id = m.id), m.id::text), coalesce(m.payer_ref, ''), m.token_ref, m.kind, coalesce(m.last_four, ''),
+           coalesce(m.expires_on::text, '')
          FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND m.ended_at IS NULL ORDER BY 1, 2",
     )
     .bind(id)
@@ -38,8 +38,7 @@ pub async fn to_send(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let broken = |e: csv::Error| Error::Broken(e.into());
     csv.write_record(["shopperReference", "echodata", "old_payer_reference", "old_stored_reference", "kind", "last_four", "expires_on"]).map_err(broken)?;
     for (account, echo, payer, token, kind, four, expires) in rows {
-        csv.write_record([account, echo, payer.unwrap_or_default(), token, kind, four.unwrap_or_default(), expires.map(|d| d.to_string()).unwrap_or_default()])
-            .map_err(broken)?;
+        csv.write_record([account, echo, payer, token, kind, four, expires]).map_err(broken)?;
     }
     super::history::file("cards-to-move.csv", csv)
 }

@@ -53,7 +53,9 @@ pub struct LeftOver {
     pub note: Option<String>,
 }
 
+#[derive(FromRow)]
 struct About {
+    id: Uuid,
     account_id: Uuid,
     person_id: Option<Uuid>,
     payer: Option<String>,
@@ -101,11 +103,9 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
          FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
          WHERE {AT_CLUB} AND m.starts_on <= $3 AND (m.ends_on IS NULL OR m.ends_on >= $2) AND NOT (m.state = 'ended' AND m.ends_on IS NULL) ORDER BY payer, m.id"
     );
-    let rows: Vec<(Uuid, Uuid, Option<Uuid>, Option<String>, Option<NaiveDate>, Option<String>)> =
-        sqlx::query_as(fixed(members)).bind(club).bind(first).bind(last).bind(run).fetch_all(&mut *db).await?;
-    let ids: Vec<Uuid> = rows.iter().map(|r| r.0).collect();
-    let mut abouts: HashMap<Uuid, About> =
-        rows.into_iter().map(|(id, account_id, person_id, payer, harbor_from, note)| (id, About { account_id, person_id, payer, harbor_from, note })).collect();
+    let abouts: Vec<About> = sqlx::query_as(fixed(members)).bind(club).bind(first).bind(last).bind(run).fetch_all(&mut *db).await?;
+    let ids: Vec<Uuid> = abouts.iter().map(|a| a.id).collect();
+    let mut abouts: HashMap<Uuid, About> = abouts.into_iter().map(|a| (a.id, a)).collect();
     let mut by: HashMap<Uuid, Vec<Stretch>> = HashMap::new();
     let mut out = RunCheck { memberships: 0, billed: Vec::new(), excused: Vec::new(), endless_freezes: Vec::new(), listed: Vec::new() };
     let (mut billed, mut excused) = (BTreeMap::new(), BTreeMap::new());

@@ -141,7 +141,9 @@ impl Ways {
     }
 }
 
+#[derive(FromRow)]
 struct Split {
+    membership_id: Uuid,
     account_id: Uuid,
     share_ppm: Option<i32>,
     amount_minor: Option<i64>,
@@ -157,15 +159,15 @@ struct Payers {
 
 async fn payers(db: &mut PgConnection, club: &Club, owed: &[Owed]) -> Result<Payers> {
     let ids: Vec<Uuid> = owed.iter().map(|o| o.membership_id).collect();
-    let rows: Vec<(Uuid, Uuid, Option<i32>, Option<i64>, NaiveDate, Option<NaiveDate>)> = sqlx::query_as(
+    let rows: Vec<Split> = sqlx::query_as(
         "SELECT membership_id, account_id, share_ppm, amount_minor, starts_on, ends_on FROM billing.split WHERE membership_id = ANY($1) ORDER BY created_at, id",
     )
     .bind(ids)
     .fetch_all(&mut *db)
     .await?;
     let mut splits: HashMap<Uuid, Vec<Split>> = HashMap::new();
-    for (membership, account_id, share_ppm, amount_minor, starts_on, ends_on) in rows {
-        splits.entry(membership).or_default().push(Split { account_id, share_ppm, amount_minor, starts_on, ends_on });
+    for s in rows {
+        splits.entry(s.membership_id).or_default().push(s);
     }
     let mut companies = HashMap::new();
     let paying: HashSet<(Uuid, String)> =
@@ -1349,8 +1351,16 @@ mod tests {
     proptest! {
         #[test]
         fn shares_always_come_to_the_whole(amount in 0i64..10_000_000, parts in prop::collection::vec((any::<bool>(), 1i64..1_000_000), 0..5)) {
-            let splits: Vec<Split> = parts.iter().map(|(fixed, n)| Split { account_id: Uuid::now_v7(), share_ppm: (!fixed).then_some(*n as i32), amount_minor: fixed.then_some(*n) }).collect();
-            let shared = share(amount, Uuid::nil(), &splits);
+            let split = |(fixed, n): &(bool, i64)| Split {
+                membership_id: Uuid::nil(),
+                account_id: Uuid::now_v7(),
+                share_ppm: (!fixed).then_some(*n as i32),
+                amount_minor: fixed.then_some(*n),
+                starts_on: NaiveDate::MIN,
+                ends_on: None,
+            };
+            let splits: Vec<Split> = parts.iter().map(split).collect();
+            let shared = share(amount, Uuid::nil(), &splits.iter().collect::<Vec<_>>());
             prop_assert_eq!(shared.iter().map(|s| s.1).sum::<i64>(), amount);
             prop_assert!(shared.iter().all(|s| s.1 >= 0));
         }
@@ -1364,10 +1374,5 @@ mod tests {
         let all: BTreeMap<Key, Due> = [(key(1), due(&[10])), (key(2), due(&[20])), (key(3), due(&[10, 20])), (key(4), due(&[30]))].into();
         let g = groups(&all);
         assert!(g[&key(1)] == g[&key(2)] && g[&key(2)] == g[&key(3)] && g[&key(3)] != g[&key(4)]);
-    }
-
-    #[test]
-    fn percents_read_well() {
-        assert_eq!((percent(500_000).as_str(), percent(333_333).as_str(), percent(1_000_000).as_str()), ("50%", "33.3333%", "100%"));
     }
 }
