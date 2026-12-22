@@ -1,0 +1,178 @@
+name: Demo
+
+# Puts Harbor on the public demo: main once a day at a quiet hour, because a deploy ends every copy
+# that is open, and each release as soon as it is out. By hand you choose which of the two.
+#
+# A build of main is called v0.0 and the number of the run, so that it is never taken for a release.
+# See docs/running/from-github.md for the roles and how to turn this on.
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  # Nothing of the run that started this is used: the release is the newest one, and its signature is checked.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      what:
+        description: What to put there
+        type: choice
+        options: [main, release]
+        default: main
+
+permissions: {}
+
+jobs:
+  choose:
+    name: Choose
+    if: contains(vars.DEPLOYS, 'demo') && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # which commit is green
+    outputs:
+      commit: ${{ steps.choose.outputs.commit }}
+      version: ${{ steps.choose.outputs.version }}
+      from: ${{ steps.choose.outputs.from }}
+    steps:
+      - id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE: ${{ github.event_name == 'workflow_run' || inputs.what == 'release' }}
+        run: |
+          if [ "$RELEASE" = true ]; then
+            version=$(gh release view --json tagName --jq .tagName)
+            [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::The newest release is not a version"; exit 1; }
+            { echo "from=release"; echo "version=$version"; echo "commit=refs/tags/$version"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          commit=$(gh run list --workflow ci.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha')
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::No commit of main is green"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            # A little more than a day, because the newest commit may have waited for CI yesterday.
+            made=$(date -d "$(gh api "repos/$GH_REPO/commits/$commit" --jq .commit.committer.date)" +%s)
+            [ $(( $(date +%s) - made )) -lt 93600 ] || { echo "Nothing new since yesterday. The open copies stay."; exit 0; }
+          fi
+          { echo "from=main"; echo "version=v0.0.$GITHUB_RUN_NUMBER"; echo "commit=$commit"; } >> "$GITHUB_OUTPUT"
+
+  # Runs the project's code, and holds no permission.
+  build:
+    name: Build main
+    needs: choose
+    if: needs.choose.outputs.from == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.choose.outputs.commit }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci && npm run build
+        working-directory: web
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.15.2
+          use-cache: false
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-zigbuild@0.25.1
+      - run: rustup toolchain install stable --profile minimal --target aarch64-unknown-linux-musl && rustup default stable
+      - run: infra/package.sh "$VERSION" dist
+        env:
+          VERSION: ${{ needs.choose.outputs.version }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: main
+          path: dist
+          retention-days: 7
+
+  deploy:
+    name: Deploy
+    needs: [choose, build]
+    if: ${{ !cancelled() && needs.choose.outputs.version != '' && (needs.build.result == 'success' || needs.choose.outputs.from == 'release') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: demo
+    concurrency:
+      group: deploy-demo
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # the role in AWS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.choose.outputs.from == 'main'
+        with:
+          name: main
+          path: dist
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: needs.choose.outputs.from == 'release'
+      - name: The release, signed by its own workflow
+        if: needs.choose.outputs.from == 'release'
+        run: infra/fetch-release.sh "$VERSION" dist
+        env:
+          VERSION: ${{ needs.choose.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE }}
+          role-duration-seconds: 7200
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - env:
+          HOST: ${{ secrets.HARBOR_HOST }}
+          ZONE: ${{ secrets.HARBOR_ZONE }}
+          EMAIL: ${{ secrets.HARBOR_EMAIL }}
+          CERTIFICATE: ${{ secrets.HARBOR_CERTIFICATE }}
+          SERVICE_ROLE: ${{ secrets.HARBOR_SERVICE_ROLE }}
+          BOUNDARY: ${{ secrets.HARBOR_BOUNDARY }}
+        run: |
+          node infra/deploy-demo.mjs --yes --dist dist --host "$HOST" --zone "$ZONE" --role "$SERVICE_ROLE" --boundary "$BOUNDARY" \
+            ${EMAIL:+--email "$EMAIL"} ${CERTIFICATE:+--certificate "$CERTIFICATE"}
+
+  # Runs a browser and its packages, so it has the address and no way into AWS.
+  visit:
+    name: Visit
+    needs: [choose, deploy]
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: demo
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: web
+      - name: A visitor starts the demo and looks around
+        run: node visit.mjs
+        working-directory: web
+        env:
+          HOST: ${{ secrets.HARBOR_HOST }}
+          VERSION: ${{ needs.choose.outputs.version }}
+      - name: Harbor counts a visitor by their own address
+        if: ${{ !cancelled() && hashFiles('infra/check-address.mjs') != '' }}
+        run: node infra/quiet.mjs node infra/check-address.mjs --host "$HOST"
+        env:
+          HOST: ${{ secrets.HARBOR_HOST }}

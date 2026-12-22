@@ -8,6 +8,9 @@
  * Once a stack was updated through a role, CloudFormation also deletes the stack through it, and
  * a role cannot delete itself. So both are kept when the stack is deleted, `uninstall` removes
  * them after, and AWS picks their names so that one left behind is never in the way.
+ *
+ * With RolesBoundary filled in, a pipeline outside the stack does the updates (infra/deploys). Then
+ * the stack makes neither: its roles carry that boundary, and nothing in it can start an update.
  */
 import { allow, arn, assumedBy, iam, NAME, policy, ref, s3, sub, tags } from "./names.mjs";
 
@@ -81,11 +84,11 @@ export function access() {
 
   return {
     Boundary: {
-      Type: "AWS::IAM::ManagedPolicy", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain",
+      Type: "AWS::IAM::ManagedPolicy", Condition: "UpdatesItself", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain",
       Properties: { Path: sub("/harbor-update/${Stage}/"), Description: "The most any role of this Harbor install can do.", PolicyDocument: boundary },
     },
     DeployRole: {
-      Type: "AWS::IAM::Role", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain",
+      Type: "AWS::IAM::Role", Condition: "UpdatesItself", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain",
       Properties: {
         Path: sub("/harbor-update/${Stage}/"), Description: "CloudFormation uses this to apply an update started from Harbor.",
         AssumeRolePolicyDocument: assumedBy("cloudformation.amazonaws.com"), Policies: [{ PolicyName: "deploy", PolicyDocument: deploy }], Tags: tags,
