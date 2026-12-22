@@ -96,6 +96,16 @@ test("a key is tried, refused, corrected, and then the app is followed", async (
   await works("found");
   // Not loaded: this Harbor is shared with the other tests.
   await expect(page.getByRole("button", { name: "Start reading" })).toBeEnabled();
+  const now = (await (await page.request.get("/v1/apps")).json()) as object[], soon = new Date(Date.now() + 3_600_000).toISOString();
+  await page.route("**/v1/apps", (route) => route.fulfill({ json: now.map((a) => ({ ...a, keeps: true, read_at: new Date().toISOString(), next_at: soon })) }));
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Read now" })).toBeVisible();
+  await works("following");
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Stop reading" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.unroute("**/v1/apps");
+  await page.reload();
   await page.getByRole("button", { name: "Remove the connection" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove it" }).click();
   await expect(page.getByLabel("Search the apps")).toBeVisible();

@@ -5,7 +5,7 @@ import { ago, moment } from "../../format";
 import { Button, Dialog, Facts, Failed, Problem, Section, TextButton } from "../../ui";
 import { useApp } from "./apps";
 import { useConnection } from "./database";
-import { type Move, useDo } from "./use";
+import { type Move, useDo, when } from "./use";
 
 /** How the current system's database is read: by Harbor itself, or by a program where the database already lets it in, with a key that can only hand over files. */
 export function Connect({ move: m, source, minutes }: { move: Move; source: string; minutes?: number }) {
@@ -14,7 +14,7 @@ export function Connect({ move: m, source, minutes }: { move: Move; source: stri
   if (app) {
     return (
       <Section title={`From ${app.name}`} aside={<Link to={`/move/club/${m.id}/files/app`}>Open</Link>}>
-        <Facts rows={[["Harbor reads", app.keeps ? "By itself" : "Not by itself"], ["Last read", app.read_at && `${moment(app.read_at)}, ${ago(app.read_at)}`], ["Problem", app.problem && <Problem key="p">{app.problem}</Problem>]]} />
+        <Facts rows={[["Harbor reads", app.keeps ? "By itself" : "Not by itself"], ["Last read", app.read_at && when(app.read_at)], ["Problem", app.problem && <Problem key="p">{app.problem}</Problem>]]} />
       </Section>
     );
   }

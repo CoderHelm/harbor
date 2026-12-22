@@ -4,7 +4,6 @@
 pub(crate) mod read;
 pub(crate) mod wire;
 
-use std::collections::BTreeMap;
 use std::path::Path as FilePath;
 use std::sync::Arc;
 

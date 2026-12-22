@@ -14983,13 +14983,13 @@
           },
           "settings": {
             "type": "object",
+            "description": "What was typed in besides the key.",
             "additionalProperties": {
               "type": "string"
             },
             "propertyNames": {
               "type": "string"
-            },
-            "description": "What was typed in besides the key."
+            }
           },
           "source": {
             "type": "string",
@@ -17114,13 +17114,13 @@
           },
           "settings": {
             "type": "object",
+            "description": "What the connector asks for besides the key.",
             "additionalProperties": {
               "type": "string"
             },
             "propertyNames": {
               "type": "string"
-            },
-            "description": "What the connector asks for besides the key."
+            }
           }
         }
       },

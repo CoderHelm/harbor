@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use harbor_core::check::{Checked, Folder, Known, Severity, check};
+use harbor_core::check::{Checked, Folder, Known, Problem, Severity, check};
 use harbor_core::connectors::proof::{Pretend, Recorded};
 use harbor_core::connectors::{Connector, Gathered, PRETEND_ANSWERS, Settings, Stop, Wire};
 use serde::{Deserialize, Serialize};
@@ -158,8 +158,17 @@ fn found(at: DateTime<Utc>, whole: bool, folder: &Folder, rows: Vec<(String, u64
     };
     let files = rows.into_iter().map(|(file, rows)| AppFoundFile { refused: refused(&file), rows, file }).collect();
     let problems = checked.iter().flat_map(|c| &c.problems).filter(|p| p.severity == Severity::Refused).take(SHOWN);
-    let problems = problems.map(|p| format!("{} {}: {}", p.file, p.old_id.as_deref().unwrap_or_default(), p.message)).collect();
+    let problems = problems.map(in_words).collect();
     Ok(AppFound { at, whole, files, problems })
+}
+
+/// A refusal for somebody who never saw the files, because Harbor made them.
+fn in_words(p: &Problem) -> String {
+    let file = p.file.replace('_', " ");
+    let file = file.get(..1).map(str::to_uppercase).unwrap_or_default() + file.get(1..).unwrap_or_default();
+    let what = p.old_id.as_ref().map_or_else(|| file.clone(), |id| format!("{file}, {id}"));
+    let no_day = p.column.as_deref() == Some("billed_through") && p.message.contains("is not a date");
+    format!("{what}: {}", if no_day { "The app does not say until which day this is paid." } else { &p.message })
 }
 
 async fn deliver(files: &Files, source: &str, at: DateTime<Utc>, whole: bool, folder: Folder) -> anyhow::Result<()> {

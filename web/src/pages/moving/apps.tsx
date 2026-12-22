@@ -2,9 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { ago, count, month, moment } from "../../format";
-import { Aside, Button, Columns, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Problem, Search, Section, TextButton } from "../../ui";
-import { failure, match, type Move, other, useDo } from "./use";
+import { count, month } from "../../format";
+import { Aside, Button, Columns, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, Now, Problem, Search, Section, TextButton } from "../../ui";
+import { failure, match, type Move, other, useDo, when } from "./use";
 
 type App = Schemas["Connector"];
 type Connection = Schemas["AppConnection"];
@@ -14,6 +14,7 @@ const title = (file: string) => words(file.charAt(0).toUpperCase() + file.slice(
 const does = (a: App) => (a.acts ? "Works together with Harbor" : "Brings your data over");
 const tried = (a: App) => (a.tried ? `Tried with a real account, ${month(`${a.tried}-01`)}` : "Tried with test data only");
 const listed = (all: string[]) => new Intl.ListFormat("en").format(all);
+const brings = (a: App) => (a.gives.length ? title(listed(a.gives.map(words))) : "What its exports hold");
 
 /** The apps Harbor reads by itself. Asked again quickly while one of them is being read. */
 export const useApp = (source: string) => useQuery({
@@ -44,11 +45,10 @@ function Pick({ apps, to }: { apps: App[]; to: string }) {
       {apps.length > 0 && <Search label="Search the apps" hint="Name of your app" value={text} onChange={setText} />}
       {shown.length ? (
         <List
-          label="Apps" first="App" rows={shown} id={(a) => a.code} name={(a) => a.name} sub={does} to={(a) => `${to}/app/${a.code}`}
+          label="Apps" first="App" rows={shown} id={(a) => a.code} name={(a) => a.name} sub={(a) => `${does(a)}. ${tried(a)}`} to={(a) => `${to}/app/${a.code}`}
           columns={[
-            { name: "Brings", cell: (a) => title(listed(a.gives.map(words))) },
+            { name: "Brings", cell: brings },
             { name: "How", phone: true, right: true, cell: (a) => (a.by === "api" ? "With a key" : "With its exports") },
-            { name: "Tried", cell: tried },
           ]}
         />
       ) : <p className="quiet">{apps.length ? "No app has that name here." : "There is no app in this list yet."} Any system that can export its members works as well: <Link to={to}>send its files</Link>, or connect its database.</p>}
@@ -61,7 +61,7 @@ function Pick({ apps, to }: { apps: App[]; to: string }) {
 function Beside({ app: a }: { app: App }) {
   return (
     <>
-      <Aside title="What it brings"><p>{title(listed(a.gives.map(words)))}.</p><p>{tried(a)}.</p></Aside>
+      <Aside title="What it brings"><p>{brings(a)}.</p><p>{tried(a)}.</p></Aside>
       {a.lacks.length > 0 && <Aside title="What it cannot bring">{a.lacks.map((l) => <p key={l.what}><strong>{l.what}.</strong> {l.why}</p>)}</Aside>}
     </>
   );
@@ -128,7 +128,7 @@ function Connected({ app: a, connection: c, files }: { app?: App; connection: Co
       <Section title="What we found" aside={quiet && <TextButton onClick={() => act.mutate("try")}>Look again</TextButton>}>
         {c.doing === "trying" ? <p role="status">Harbor is reading there now. A large club takes some minutes, and nothing is loaded yet.</p> : !found ? <p className="quiet">Nothing was counted yet.</p> : (
           <>
-            <p>Read on {moment(found.at)}. Nothing was loaded. Compare the numbers with what {c.name} shows itself.</p>
+            <p>{when(found.at)}. Nothing was loaded. Compare the numbers with what {c.name} shows itself.</p>
             <List
               label="What we found" first="What" rows={found.files} id={(f) => f.file} name={(f) => title(f.file)}
               columns={[{ name: "Rows", phone: true, right: true, cell: (f) => count(f.rows) }, { name: "Refused", right: true, cell: (f) => (f.refused ? <Problem>{count(f.refused)}</Problem> : "None") }]}
@@ -140,15 +140,14 @@ function Connected({ app: a, connection: c, files }: { app?: App; connection: Co
       <Section title="Keep current">
         {c.keeps || c.read_at || c.doing === "reading" ? (
           <Facts rows={[
-            ["Harbor reads", c.keeps ? "By itself" : <Problem key="off">Not by itself</Problem>], ["Last read", c.read_at && `${moment(c.read_at)}, ${ago(c.read_at)}`],
-            ["Now", !quiet && "Reading"], ["Next", quiet && c.next_at && moment(c.next_at)], ["What came", <Link key="files" to={files}>Deliveries</Link>],
+            ["Harbor reads", c.keeps ? "By itself" : "Not by itself"], ["Last read", c.read_at && when(c.read_at)],
+            ["Now", !quiet && "Reading"], ["Next", quiet && c.next_at && when(c.next_at)], ["What came", <Link key="files" to={files}>Deliveries</Link>],
           ]} />
         ) : <p>Harbor brings everything once, and after that what changed, until the day you switch. Every delivery is checked like any other file.</p>}
         {act.error !== null && <Failed error={act.error} />}
         <div className="actions">
           <Button kind={c.keeps ? undefined : "main"} busy={act.isPending} disabled={!quiet || (!c.keeps && !found)} onClick={() => act.mutate(c.keeps ? "read" : "keep")}>{c.keeps ? "Read now" : "Start reading"}</Button>
-          {c.keeps && <Button onClick={() => act.mutate("stop")}>Stop</Button>}
-          <Button onClick={() => setLeaving(true)}>Remove the connection</Button>
+          {c.keeps ? <Menu words="More" items={[{ name: "Stop reading", do: () => act.mutate("stop") }, { name: "Remove the connection", do: () => setLeaving(true), line: true }]} end={false} /> : <Button onClick={() => setLeaving(true)}>Remove the connection</Button>}
         </div>
       </Section>
       {leaving && <Remove connection={c} onClose={() => setLeaving(false)} />}

@@ -41,8 +41,8 @@ Harbor reads everything twice: once to count, and once when you press **Start re
 | Close the page before you press **Connect** | Nothing was saved. Start again |
 | Close the page while Harbor reads | Harbor goes on. You find the result under **Files** |
 | Stop after **What we found** | Nothing is loaded. The key stays until you press **Remove the connection** |
-| Press **Stop** later | Harbor stops asking your app. The part it is reading right now may still arrive. What was loaded stays. Press **Start reading** to go on |
-| Press **Remove the connection** | Harbor forgets the key. What was loaded stays. You can also delete the key in your current app |
+| Press **More**, then **Stop reading** later | Harbor stops asking your app. The part it is reading right now may still arrive. What was loaded stays. Press **Start reading** to go on |
+| Press **Remove the connection** (under **More** once Harbor reads by itself) | Harbor forgets the key. What was loaded stays. You can also delete the key in your current app |
 
 None of this changes anything in your current app.
 
