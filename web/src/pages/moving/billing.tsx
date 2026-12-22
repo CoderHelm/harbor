@@ -135,7 +135,7 @@ function Payers({ move: m }: { move: Move }) {
             <List
               label="Payers to settle" first="Payer" rows={rows.slice(0, most)} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.name}</Link> : p.name)} sub={(p) => p.label}
               columns={[
-                { name: "Status", phone: true, cell: (p) => (p.reason ? <>Excused<small>{p.reason}, {p.reason_by}</small></> : p.state === "invoice" ? words.invoice : <Problem>{words[p.state] ?? p.state}</Problem>) },
+                { name: "Status", phone: true, wraps: true, cell: (p) => (p.reason ? <>Excused<small>{p.reason}, {p.reason_by}</small></> : p.state === "invoice" ? words.invoice : <Problem>{words[p.state] ?? p.state}</Problem>) },
                 { name: "Excuse", quiet: true, right: true, cell: (p) => !p.reason && p.state !== "invoice" && <TextButton onClick={() => setAbout(p)}>Excuse<span className="hidden"> {p.name}</span></TextButton> },
               ]}
             />

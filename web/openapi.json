@@ -13462,9 +13462,9 @@
           "methods",
           "way_to_pay",
           "splits",
+          "booking_fees",
           "entries",
-          "version",
-          "booking_fees"
+          "version"
         ],
         "properties": {
           "blocked_since": {
@@ -13885,13 +13885,13 @@
         "type": "object",
         "description": "A fee for a late cancel or a no show that something is still to be done about.",
         "required": [
-          "amount_minor",
           "booking_id",
-          "on",
-          "person",
           "person_id",
+          "person",
           "what",
+          "on",
           "missed",
+          "amount_minor",
           "reason"
         ],
         "properties": {
@@ -25188,16 +25188,16 @@
       "RunCheck": {
         "type": "object",
         "required": [
+          "memberships",
           "billed",
-          "booking_fees",
-          "booking_fees_minor",
+          "excused",
+          "endless_freezes",
+          "listed",
           "corrected_next",
           "credit_left",
-          "endless_freezes",
-          "excused",
-          "listed",
-          "memberships",
-          "old_days"
+          "old_days",
+          "booking_fees",
+          "booking_fees_minor"
         ],
         "properties": {
           "billed": {
@@ -26239,11 +26239,11 @@
           "prices_include_tax",
           "default_ledger_code",
           "default_tax",
+          "fee_ledger_code",
           "refund_limit_minor",
           "approve_runs",
           "grace_days",
-          "version",
-          "fee_ledger_code"
+          "version"
         ],
         "properties": {
           "address": {
