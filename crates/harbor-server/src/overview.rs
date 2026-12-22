@@ -1,15 +1,14 @@
 use axum::Json;
-use axum::extract::{Query, State};
-use chrono::{DateTime, NaiveDate, Utc};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use axum::extract::State;
+use chrono::NaiveDate;
+use serde::Serialize;
 use sqlx::FromRow;
-use utoipa::{IntoParams, ToSchema};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Totals {
@@ -100,73 +99,4 @@ pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Ove
     ).bind(&mine).fetch_all(&app.pool).await?;
     let attention = counts.into_iter().filter(|c| c.1 > 0).map(|(code, count)| Attention { code, count }).collect();
     Ok(Json(Overview { totals, clubs, months, attention }))
-}
-
-#[derive(Serialize, FromRow, ToSchema)]
-pub struct AuditEntry {
-    pub id: Uuid,
-    pub occurred_at: DateTime<Utc>,
-    #[schema(value_type = Object)]
-    pub actor: Value,
-    pub action: String,
-    pub subject_type: String,
-    pub subject_id: Uuid,
-    /// The name of the member of staff, role, key or provider it is about.
-    pub subject_name: Option<String>,
-    pub person_id: Option<Uuid>,
-    pub person_name: Option<String>,
-    #[schema(value_type = Option<Object>)]
-    pub before: Option<Value>,
-    #[schema(value_type = Option<Object>)]
-    pub after: Option<Value>,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct AuditPage {
-    pub entries: Vec<AuditEntry>,
-    pub next: Option<Uuid>,
-}
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct AuditFind {
-    pub person_id: Option<Uuid>,
-    /// The id of the last entry you have.
-    pub after: Option<Uuid>,
-    pub limit: Option<i64>,
-}
-
-/// Who did what, newest first.
-#[utoipa::path(get, path = "/v1/audit-log", operation_id = "readAuditLog", tag = "Audit", params(AuditFind), responses((status = 200, body = AuditPage)))]
-pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<AuditFind>) -> Result<Json<AuditPage>> {
-    // Someone at some clubs sees what was done to people there. The rest reaches every club.
-    let mine = caller.clubs("audit.read")?;
-    let limit = q.limit.unwrap_or(50).clamp(1, 200);
-    if let Some(after) = q.after {
-        let known: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM platform.audit_log WHERE id = $1").bind(after).fetch_optional(&app.pool).await?;
-        known.ok_or_else(|| Error::invalid("after", "Start from the first page again."))?;
-    }
-    let mut entries: Vec<AuditEntry> = sqlx::query_as(
-        "SELECT a.id, a.occurred_at, a.actor, a.action, a.subject_type, a.subject_id,
-           COALESCE(CASE a.subject_type
-             WHEN 'staff_user' THEN (SELECT name FROM platform.staff_user WHERE id = a.subject_id)
-             WHEN 'role' THEN (SELECT name FROM platform.role WHERE id = a.subject_id)
-             WHEN 'sign_in_provider' THEN (SELECT name FROM platform.sign_in_provider WHERE id = a.subject_id)
-             WHEN 'api_key' THEN (SELECT name FROM platform.api_key WHERE id = a.subject_id) END, a.after->>'name', a.before->>'name') AS subject_name, a.person_id,
-           (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id) AS person_name, a.before, a.after
-         FROM platform.audit_log a
-         WHERE ($1::uuid IS NULL OR a.person_id = $1) AND ($4::uuid[] IS NULL OR people.at_clubs(a.person_id, $4))
-           AND ($2::uuid IS NULL OR (a.occurred_at, a.id) < (SELECT occurred_at, id FROM platform.audit_log WHERE id = $2))
-         ORDER BY a.occurred_at DESC, a.id DESC LIMIT $3",
-    )
-    .bind(q.person_id)
-    .bind(q.after)
-    .bind(limit + 1)
-    .bind(mine)
-    .fetch_all(&app.pool)
-    .await?;
-    let more = entries.len() as i64 > limit;
-    entries.truncate(limit as usize);
-    let next = entries.last().filter(|_| more).map(|e| e.id);
-    Ok(Json(AuditPage { entries, next }))
 }

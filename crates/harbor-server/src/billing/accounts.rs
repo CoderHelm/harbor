@@ -231,7 +231,20 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let tx = &mut change.tx;
     let club = settings::club(tx, body.club_id).await?;
     let person = seen(tx, &caller, body.person_id).await?;
+    let was: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.account WHERE (person_id = $1 OR company_id = $2) AND club_id = $3 AND currency = $4")
+        .bind(person)
+        .bind(body.company_id)
+        .bind(club.id)
+        .bind(&club.currency)
+        .fetch_optional(&mut **tx)
+        .await?;
     let id = account_for(tx, (club.id, &club.currency), person, body.company_id).await?;
+    if was.is_some() {
+        change.nothing_new();
+    } else {
+        audit(tx, &caller.actor(), "account.opened", ("account", id), person, None, None).await?;
+    }
+    let tx = &mut change.tx;
     let account = one(tx, id).await?;
     let answer = Answer::new(StatusCode::CREATED, account.version, &account)?;
     change.finish(&app, answer).await
@@ -377,8 +390,10 @@ pub async fn company_billing(
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/companies/{id}/billing {expected}"));
     let tx = &mut change.tx;
-    let version: Option<i32> = sqlx::query_scalar("SELECT version FROM people.company WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
-    if version.ok_or_else(|| Error::not_found("company"))? != expected {
+    let held: Option<(i32, String)> =
+        sqlx::query_as("SELECT version, name FROM people.company WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
+    let (version, name) = held.ok_or_else(|| Error::not_found("company"))?;
+    if version != expected {
         return Err(Error::stale());
     }
     sqlx::query("UPDATE people.company SET address = $2, tax_number = $3, bill_email = $4, version = version + 1, updated_at = now() WHERE id = $1")
@@ -389,7 +404,7 @@ pub async fn company_billing(
         .execute(&mut **tx)
         .await?;
     let actor = caller.actor();
-    audit(tx, &actor, "company.billing_changed", ("company", id), None, None, Some(serde_json::to_value(&body)?)).await?;
+    audit(tx, &actor, "company.billing_changed", ("company", id), None, None, Some(json!({ "name": name }))).await?;
     event(tx, &actor, "company.changed", ("company", id), expected + 1, json!({})).await?;
     let company: PayingCompany = sqlx::query_as(fixed(format!("{COMPANIES} WHERE c.id = $2"))).bind(None::<Vec<Uuid>>).bind(id).fetch_one(&mut **tx).await?;
     let answer = Answer::new(StatusCode::OK, company.version, &company)?;
@@ -471,6 +486,7 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         kind: body.kind.clone(),
         return_url: format!("{}/billing/stored/{setup}", origin.unwrap_or("http://127.0.0.1:4600")),
     };
+    audit(tx, &caller.actor(), "payment_method.setup_begun", ("account", id), payer.person_id, None, None).await?;
     let ask = question(tx, &provider, "store_page", setup, What::StorePage(page)).await?;
     let row = setup_row(tx, setup).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &row)?;
@@ -782,7 +798,16 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    audit(tx, &actor, "gift_card.sold", ("gift_card", id), payer.person_id, None, Some(json!({ "amount_minor": body.amount_minor, "how": body.how }))).await?;
+    audit(
+        tx,
+        &actor,
+        "gift_card.sold",
+        ("gift_card", id),
+        payer.person_id,
+        None,
+        Some(json!({ "amount_minor": body.amount_minor, "currency": payer.currency, "how": body.how })),
+    )
+    .await?;
     event(tx, &actor, "gift_card.sold", ("gift_card", id), 1, json!({ "account_id": payer.id })).await?;
     let mut card: GiftCard = sqlx::query_as(fixed(format!("{GIFT_CARDS} WHERE g.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
     card.code = Some(Secret(code));
@@ -866,7 +891,16 @@ pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Pat
     let p = Post { club: club.id, kind: "gift_card", source, on: club.today, currency: &payer.currency, memo: "Gift card", actor: &actor };
     post(tx, p, &[("gift_cards", None, amount), ("receivable", Some(id), left - amount), ("credit", Some(id), -left)]).await?;
     debts::look(tx, &club, id).await?;
-    audit(tx, &actor, "gift_card.used", ("account", id), payer.person_id, None, Some(json!({ "amount_minor": amount, "gift_card": now.ends_with }))).await?;
+    audit(
+        tx,
+        &actor,
+        "gift_card.used",
+        ("account", id),
+        payer.person_id,
+        None,
+        Some(json!({ "amount_minor": amount, "currency": payer.currency, "gift_card": now.ends_with })),
+    )
+    .await?;
     event(tx, &actor, "gift_card.used", ("account", id), 1, json!({ "gift_card_id": card })).await?;
     let account = one(tx, id).await?;
     let answer = Answer::new(StatusCode::OK, account.version, &account)?;

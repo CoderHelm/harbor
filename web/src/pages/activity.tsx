@@ -1,92 +1,108 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { Link } from "react-router";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { type FormEvent, useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { clock, count, date, dayOf, local, moment, today } from "../format";
-import { Addresses } from "./settings/email";
-import { moneyDetail, moneyWords } from "./billing/words";
-import { detail, done } from "./settings/words";
-import { Empty, Failed, Loading, More, Page } from "../ui";
-import { scheduleWords } from "./schedule/words";
+import { useClub } from "../club";
+import { local, today } from "../format";
+import { may, useSession } from "../session";
+import { Button, Choose, DateField, Empty, Failed, Page, PersonField, TextButton } from "../ui";
+import { addDays } from "../ui/dates";
+import { type Find, History } from "./history";
 
-type AuditEntry = Schemas["AuditEntry"];
-const fields: Record<string, string> = { first_name: "first name", last_name: "last name", preferred_name: "preferred name", birth_date: "birth date", category: "category", home_club: "home club" };
-const show = (field: string, v: unknown) => (v == null ? "empty" : field === "birth_date" ? date(String(v)) : String(v));
+const words = ["person_id", "subject_type", "subject_id", "by", "what", "club_id", "from", "to"] as const;
+const sums = ["at_least_minor", "at_most_minor"] as const;
+type Name = { id: string; name: string };
+const last = (days: number) => ({ from: addDays(today(), 1 - days), to: today() });
+const spans = [["today", "Today", last(1)], ["yesterday", "Yesterday", { from: addDays(today(), -1), to: addDays(today(), -1) }], ["week", "Last 7 days", last(7)], ["month", "Last 30 days", last(30)]] as const;
 
-function sentence(e: AuditEntry, own?: boolean) {
-  const after = (e.after ?? {}) as Record<string, number | string>;
-  switch (e.action) {
-    case "person.created": return "Added";
-    case "person.updated": return "Changed";
-    case "note.added": return "Wrote a note about";
-    case "session.started": return "Signed in";
-    case "import.started": return "Sent files to move in";
-    case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
-    case "export.started": return "Took a copy of everything";
-    case "update.asked": return `Asked for the update to ${after.version}`;
-    case "membership.joined": return `Sold ${after.plan ?? "a membership"} to`;
-    case "membership.changed": return "Changed the membership of";
-    case "membership.change_undone": return "Took back a change for";
-    case "membership.state_changed": return `Membership ${String(after.state) === "frozen" ? "frozen" : after.state === "ended" ? "ended" : "active"} for`;
-    case "price_increase.drafted": return `Prepared a price increase for ${after.plan}`;
-    case "price_increase.committed": return `Planned a price increase on ${after.plan} for ${count(Number(after.count ?? 0))} members`;
-    case "price_increase.dropped": return `Dropped a price increase for ${after.plan}`;
-    case "price_increase.left_out": return "Left a member out of a price increase";
-    case "price_increase.put_back": return "Put a member back into a price increase";
-    default: {
-      const said = done(e) ?? moneyWords(e, own);
-      if (said) return said;
-      const words = scheduleWords(e.action, after, (e.before ?? {}) as Record<string, unknown>, !!e.person_id && !own);
-      return words ? words[0]!.toUpperCase() + words.slice(1) : typeof after.title === "string" ? after.title : e.action;
-    }
-  }
-}
+/** Everything that was done, with a question at the top. What was understood of it stands in the filters. */
+export function Activity() {
+  const [params, setParams] = useSearchParams();
+  const { id: here } = useClub();
+  const asked = params.get("q") ?? "";
+  const find: Find = {};
+  for (const k of words) { const v = params.get(k); if (v) find[k] = v; }
+  for (const k of sums) { const v = params.get(k); if (v) find[k] = Number(v); }
+  if (!params.has("club_id") && here) find.club_id = here;
+  const answer = useQuery({ queryKey: ["audit", "ask", asked], queryFn: () => ask(api.GET("/v1/audit-log/ask", { params: { query: { q: asked } } })), enabled: asked !== "" });
 
-/** What a change to a membership said it would do. */
-const says = (after: unknown) => (after && typeof after === "object" && "says" in after && typeof after.says === "string" ? after.says : undefined);
+  // What was understood goes into the address, where the filters read it and a person can change it.
+  const got = answer.data;
+  useEffect(() => {
+    if (!got || params.has("read")) return;
+    const next = new URLSearchParams({ q: asked, read: "1" });
+    for (const [k, v] of Object.entries(got.find)) if (v !== null && v !== undefined) next.set(k, String(v));
+    setParams(next, { replace: true });
+  }, [got, asked, params, setParams]);
 
-/** The audit log in words, one row for each change. `own` leaves out the person when the page is about them. */
-export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean }) {
+  /** Another filter by hand. The answer in words was for the question as it was. */
+  const change = (to: Partial<Record<keyof Find, string | null>>) => {
+    const next = new URLSearchParams(params);
+    next.delete("q");
+    next.delete("read");
+    for (const [k, v] of Object.entries(to)) if (v || k === "club_id") next.set(k, v ?? ""); else next.delete(k);
+    setParams(next);
+  };
   return (
-    <table className="log">
-      <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
-      <tbody>
-        {entries.map((e) => {
-          const actor = e.actor as { name?: string; made_by?: { name?: string } | null };
-          const by = `${actor.name ?? "Harbor"}${actor.made_by?.name ? `, a key made by ${actor.made_by.name}` : ""}`;
-          const changed = e.action === "person.updated" ? Object.keys((e.after ?? {}) as object) : [];
-          return (
-            <tr key={e.id}>
-              <td><time dateTime={e.occurred_at}>{dayOf(e.occurred_at) === today() ? clock(e.occurred_at) : moment(e.occurred_at)}</time></td>
-              <td>
-                <Addresses text={own ? { "person.created": "Added", "note.added": "Wrote a note", "person.updated": "Changed" }[e.action] ?? sentence(e, own) : sentence(e)} />
-                {!own && e.person_id && <> <Link className="link" to={`/members/${e.person_id}`}><Addresses text={e.person_name ?? "someone"} /></Link></>}
-                {e.subject_type === "import" && <> <Link className="link" to={`/move/${e.subject_id}`}>View</Link></>}
-                {[...detail(e), ...moneyDetail(e)].map((d) => <small key={d}><Addresses text={d} /></small>)}
-                {says(e.after) && <small><Addresses text={local(says(e.after)!)} /></small>}
-                {changed.map((f) => <small key={f}><Addresses text={`${fields[f] ?? f}: ${show(f, (e.before as Record<string, unknown>)?.[f])}, now ${show(f, (e.after as Record<string, unknown>)?.[f])}`} /></small>)}
-                <small className="by">By <Addresses text={by} /></small>
-              </td>
-              <td><Addresses text={by} /></td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <Page title="Activity" about="Who did what, and when. Nobody can change or delete it.">
+      <Question key={asked} asked={asked} busy={answer.isFetching} ask={(q) => setParams(q ? { q } : {})} />
+      {answer.error ? <Failed error={answer.error} /> : got && <Answer got={got} choose={change} />}
+      <Filters find={find} about={got?.shown.find((s) => s.field === "about")?.label} change={change} />
+      {asked && !params.has("read") ? null : <History find={find} empty={<Empty title="Nothing was found" action={params.size > 0 && <Button onClick={() => setParams({})}>Show everything</Button>} />} />}
+      <Take find={find} />
+    </Page>
   );
 }
 
-/** All of it, or what is about one person. */
-export function Log({ person }: { person?: string }) {
-  const q = useInfiniteQuery({
-    queryKey: ["audit", person], initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => ask(api.GET("/v1/audit-log", { params: { query: { person_id: person, after: pageParam } } })),
-    getNextPageParam: (last) => last.next ?? undefined,
-  });
-  const entries = q.data?.pages.flatMap((p) => p.entries) ?? [];
-  if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
-  if (!q.data) return <Loading rows={8} />;
-  if (!entries.length) return <Empty title={person ? "Nothing has changed since this person was moved in" : "Nothing has happened yet"} />;
-  return <><Entries entries={entries} own={Boolean(person)} />{q.hasNextPage && <More busy={q.isFetchingNextPage} load={() => q.fetchNextPage()} />}</>;
+function Question({ asked, busy, ask }: { asked: string; busy: boolean; ask: (question: string) => void }) {
+  const [text, setText] = useState(asked);
+  const send = (e: FormEvent) => { e.preventDefault(); ask(text.trim()); };
+  return (
+    <form className="ask" role="search" onSubmit={send}>
+      <input type="search" aria-label="Ask who did something" placeholder="Who cancelled Wren Holt's membership?" maxLength={300} value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" spellCheck={false} />
+      <Button type="submit" kind="main" busy={busy}>Ask</Button>
+    </form>
+  );
 }
 
-export const Activity = () => <Page title="Activity" about="Every change, by people and programs. Nobody can edit it."><Log /></Page>;
+function Answer({ got, choose }: { got: Schemas["AuditAnswer"]; choose: (to: Partial<Record<keyof Find, string | null>>) => void }) {
+  const pick = (c: Schemas["AuditChoiceOf"]) => choose(c.field === "person_id" || c.field === "by" ? { [c.field]: c.value } : { subject_type: c.field, subject_id: c.value });
+  if (!got.answer && !got.missed.length && !got.unsure.length) return null;
+  return (
+    <div className="answer" role="status">
+      {got.answer && <h2>{local(got.answer)}</h2>}
+      {got.missed.length > 0 && <p className="quiet">Not understood: {got.missed.map((w) => `“${w}”`).join(", ")}.</p>}
+      {got.unsure.map((u) => <div key={u.word}><p>Who is “{u.word}”?</p><div className="links">{u.choices.map((c) => <TextButton key={c.value} onClick={() => pick(c)}>{c.label}</TextButton>)}</div></div>)}
+    </div>
+  );
+}
+
+function Filters({ find, about, change }: { find: Find; about?: string; change: (to: Partial<Record<keyof Find, string | null>>) => void }) {
+  const choices = useQuery({ queryKey: ["audit-filters"], queryFn: () => ask(api.GET("/v1/audit-log/filters")), staleTime: 300_000, placeholderData: keepPreviousData }).data;
+  const people = may(useSession().data, ["people.read"]);
+  const [whom, setWhom] = useState<Name | null>(null);
+  const [other, setOther] = useState(false);
+  const id = find.person_id ?? find.subject_id;
+  // A name comes with the choice or with the answer, and for a link from elsewhere the lines say it.
+  const chosen = id ? { id, name: (whom?.id === id && whom.name) || about || "Chosen on another page" } : null;
+  const span = spans.find(([, , s]) => s.from === find.from && s.to === find.to)?.[0] ?? (find.from || find.to || other ? "other" : "");
+  const options = (all?: Schemas["AuditChoice"][], value?: string | null) => <>{all?.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}{value && !all?.some((c) => c.value === value) && <option value={value}>{value.replaceAll(" ", ", ")}</option>}</>;
+  return (
+    <div className="filters" role="group" aria-label="Filters">
+      <Choose label="Who" value={find.by ?? ""} onChange={(e) => change({ by: e.target.value })}><option value="">Anyone</option>{find.by && choices && !choices.by.some((c) => c.value === find.by) ? <option value={find.by}>A member</option> : options(choices?.by)}</Choose>
+      {people && <div className="about"><PersonField label="To whom" value={chosen} onChange={(p) => { setWhom(p); change({ person_id: p?.id ?? null, subject_type: null, subject_id: null }); }} /></div>}
+      <Choose label="What" value={find.what ?? ""} onChange={(e) => change({ what: e.target.value })}><option value="">Anything</option>{options(choices?.what, find.what)}</Choose>
+      <Choose label="Club" value={find.club_id ?? ""} onChange={(e) => change({ club_id: e.target.value })}><option value="">All clubs</option>{options(choices?.clubs)}</Choose>
+      <Choose label="When" value={span} onChange={(e) => { const s = spans.find(([k]) => k === e.target.value); setOther(e.target.value === "other"); if (e.target.value !== "other") change({ from: s?.[2].from ?? null, to: s?.[2].to ?? null }); }}>
+        <option value="">Any time</option>{spans.map(([k, name]) => <option key={k} value={k}>{name}</option>)}<option value="other">Other days</option>
+      </Choose>
+      {span === "other" && <><DateField label="From" value={find.from ?? null} max={find.to ?? undefined} onChange={(d) => change({ from: d })} /><DateField label="To" value={find.to ?? null} min={find.from ?? undefined} onChange={(d) => change({ to: d })} /></>}
+    </div>
+  );
+}
+
+/** The same lines as a file. The browser takes it, so a long one does not wait in this page. */
+function Take({ find }: { find: Find }) {
+  const query = new URLSearchParams(Object.entries(find).filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
+  return <p className="more"><a className="link" href={`/v1/audit-log.csv?${query}`} download>Download these lines</a></p>;
+}

@@ -299,7 +299,7 @@ pub async fn extend(tx: &mut PgConnection, actor: &By, site: &Site, id: Uuid) ->
 
 /// Keeps every pattern the asked number of weeks ahead. The one waiting longest goes first.
 pub async fn extend_all(app: &App, deadline: Option<Instant>) -> Result<bool> {
-    let actor = By::from(json!({ "kind": "system", "name": "Harbor" }));
+    let actor = By::from(json!({ "kind": "harbor", "name": "Harbor" }));
     let all: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT id, club_id FROM bookings.pattern WHERE makes AND (ends_on IS NULL OR (ends_on >= current_date - 1 AND made_through IS DISTINCT FROM ends_on)
            OR EXISTS (SELECT 1 FROM bookings.pattern_gap g WHERE g.pattern_id = pattern.id AND g.on_date >= current_date))
@@ -393,7 +393,8 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         headers.remove("idempotency-key");
     }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PATCH /v1/schedule/patterns/{id} {expected}"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, mut actor) = (&mut change.tx, By::from(caller.actor()));
+    actor.part_of = Some(Uuid::now_v7());
     let (site, before) = held(tx, &caller, id, body.staff.as_deref()).await?;
     if before.version != expected {
         return Err(Error::stale());
@@ -448,7 +449,12 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             ..Default::default()
         };
         // Said with its date, so it is clear which week is in the way.
-        sessions::alter(tx, &actor, &site, &s, &c, false).await?;
+        let now = sessions::alter(tx, &actor, &site, &s, &c, false).await?;
+        let (old, mut new) = super::differences(&s, &now)?;
+        if new != json!({}) {
+            (new["called"], new["was_on"], new["part_of"]) = (json!(s.name), json!(s.starts_local), json!(actor.part_of));
+            audit(tx, &actor, "session.changed", ("session", session), None, Some(old), Some(new)).await?;
+        }
         out.changed += 1;
         out.booked += i64::from(s.taken + s.waiting);
     }
@@ -457,7 +463,9 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Answer::new(StatusCode::OK, before.version, &out);
     }
     let after = one(tx, id).await?;
-    let (old, new) = super::differences(&before, &after)?;
+    let (old, mut new) = super::differences(&before, &after)?;
+    new["part_of"] = json!(actor.part_of);
+    new["count"] = json!(out.changed + out.cancelled);
     audit(tx, &actor, "pattern.changed", ("pattern", id), None, Some(old), Some(new)).await?;
     event(tx, &actor, "pattern.updated", ("pattern", id), after.version, json!({ "club_id": site.id, "from": from })).await?;
     let version = after.version;
@@ -497,7 +505,8 @@ pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, m
         headers.remove("idempotency-key");
     }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/patterns/{id}/end"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, mut actor) = (&mut change.tx, By::from(caller.actor()));
+    actor.part_of = Some(Uuid::now_v7());
     let (site, before) = held(tx, &caller, id, None).await?;
     if body.last_day < before.starts_on {
         return Err(Error::invalid("last_day", "This is before the pattern began."));
@@ -518,7 +527,7 @@ pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, m
         return Answer::new(StatusCode::OK, before.version, &out);
     }
     let after = one(tx, id).await?;
-    let about = json!({ "name": after.name, "last_day": body.last_day, "reason": reason, "cancelled": out.cancelled });
+    let about = json!({ "name": after.name, "last_day": body.last_day, "reason": reason, "count": out.cancelled, "part_of": actor.part_of });
     audit(tx, &actor, "pattern.ended", ("pattern", id), None, None, Some(about)).await?;
     event(tx, &actor, "pattern.ended", ("pattern", id), after.version, json!({ "club_id": site.id, "last_day": body.last_day })).await?;
     let version = after.version;

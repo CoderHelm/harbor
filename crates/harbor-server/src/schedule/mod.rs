@@ -119,16 +119,23 @@ pub fn routes() -> OpenApiRouter<App> {
 pub struct By {
     actor: Value,
     pub quiet: bool,
+    /// The larger action this is a part of. Its line in the audit log stands for all of them.
+    pub part_of: Option<Uuid>,
 }
 
 impl By {
     pub fn quietly(actor: Value) -> Self {
-        Self { actor, quiet: true }
+        Self { actor, quiet: true, part_of: None }
+    }
+
+    /// Harbor, which does this because of what this person did.
+    fn harbor(&self) -> Value {
+        json!({ "kind": "clock", "name": "Harbor", "started_by": self.actor })
     }
 }
 impl From<Value> for By {
     fn from(actor: Value) -> Self {
-        Self { actor, quiet: false }
+        Self { actor, quiet: false, part_of: None }
     }
 }
 impl std::ops::Deref for By {

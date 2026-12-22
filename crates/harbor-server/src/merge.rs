@@ -160,6 +160,8 @@ const TAKE: &[&str] = &["first_name", "last_name", "preferred_name", "birth_date
 const BY_HAND: &[&str] = &[
     "people.person",
     "people.person_merge",
+    // A line in the audit log stays as it was written.
+    "platform.audit_private",
     "people.person_contact",
     "people.household_member",
     "people.relationship",
@@ -329,8 +331,8 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    let says = format!("With a second record of {} {}.", both.other.first_name, both.other.last_name);
-    let after = json!({ "title": "Two records made one", "says": says, "reason": reason, "gone_id": gone, "moved": moved, "settled": both.settles });
+    let other = format!("{} {}", both.other.first_name, both.other.last_name);
+    let after = json!({ "other": other, "reason": reason, "with_id": gone, "moved": moved, "settled": both.settles });
     audit(tx, &actor, "person.merged", ("person", id), Some(id), None, Some(after)).await?;
     event(tx, &actor, "person.merged", ("person", id), version, json!({ "kept_id": id, "gone_id": gone })).await?;
     let answer = Answer::new(StatusCode::OK, version, &Merged { id, version, moved })?;

@@ -17,7 +17,7 @@ pub mod reading;
 pub mod settle;
 mod store;
 mod terms;
-mod words;
+pub mod words;
 
 /// What one membership owes for the dates asked about.
 #[derive(Clone, Debug, Serialize)]

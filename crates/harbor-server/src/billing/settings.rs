@@ -394,6 +394,23 @@ pub async fn tax_category(db: &mut PgConnection, club: Uuid, code: &str, field: 
     found.map(|_| ()).ok_or_else(|| Error::invalid(field, "There is no such tax category at this club."))
 }
 
+impl SettingsPart {
+    /// What the audit log says about it. The settings of a provider stay out.
+    fn about(&self) -> Value {
+        match self {
+            Self::Account { code, name, .. } => json!({ "part": "Account", "code": code, "name": name }),
+            Self::TaxCategory { code, name } => json!({ "part": "Tax category", "code": code, "name": name }),
+            Self::TaxRate { name, rate_ppm, starts_on, .. } => json!({ "part": "Tax rate", "name": name, "rate_ppm": rate_ppm, "starts_on": starts_on }),
+            Self::EndTaxRate { ends_on, .. } => json!({ "part": "Tax rate", "ends_on": ends_on }),
+            Self::Plan { plan_id, ledger_code, tax_category } => {
+                json!({ "part": "Plan", "plan_id": plan_id, "ledger_code": ledger_code, "tax_category": tax_category })
+            }
+            Self::Steps(steps) => json!({ "part": "What happens to a debt", "steps": steps.len() }),
+            Self::Provider { provider, name, on, .. } => json!({ "part": "Payment provider", "provider": provider, "name": name, "on": on }),
+        }
+    }
+}
+
 /// One part of a club's billing settings to add or replace. Send exactly one.
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -650,7 +667,7 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         }
     }
     let actor = caller.actor();
-    audit(tx, &actor, "billing_settings.updated", ("club", id), None, None, Some(serde_json::to_value(&body)?)).await?;
+    audit(tx, &actor, "billing_settings.updated", ("club", id), None, None, Some(body.about())).await?;
     let after = all(&app, tx, id).await?;
     event(tx, &actor, "billing_settings.updated", ("club", id), after.settings.version, json!({})).await?;
     let answer = Answer::new(StatusCode::OK, after.settings.version, &after)?;

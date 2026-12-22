@@ -16,6 +16,7 @@ use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::history::looked;
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct PersonRow {
@@ -124,6 +125,9 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
         Some((l, f, i)) => (Some(l), Some(f), Some(i)),
         None => (None, None, None),
     };
+    if after.is_some() && search.is_none() {
+        looked(&app, &caller.actor(), "people.listed", ("people", caller.id()), None, None).await?;
+    }
     let pattern = search.as_deref().map(like);
     let phone = digits.as_deref().map(like);
     let sql = format!(
@@ -668,6 +672,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if new.is_empty() {
         // Nothing was different, so the version stays as it was.
         sqlx::query("UPDATE people.person SET version = $2 WHERE id = $1").bind(id).bind(before.version).execute(&mut **tx).await?;
+        change.nothing_new();
         let answer = Answer::new(StatusCode::OK, before.version, &before)?;
         return change.finish(&app, answer).await;
     }

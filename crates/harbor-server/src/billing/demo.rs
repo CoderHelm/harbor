@@ -15,6 +15,7 @@ use super::provider::{Payout, PayoutLine};
 use super::settings::{self, Club};
 use super::{debts, matching, runs};
 use crate::app::App;
+use crate::demo_staff::who;
 use crate::error::Result;
 
 /// Fills in what is missing. Clubs that have billed anything are left alone.
@@ -60,7 +61,7 @@ pub async fn fill(app: &App) -> Result<()> {
 }
 
 fn staff() -> Value {
-    json!({ "kind": "staff", "name": "Petra Holm" })
+    who("Ines Duarte")
 }
 
 async fn decide(tx: &mut PgConnection, club: &Club, n: usize) -> Result<()> {
@@ -272,7 +273,7 @@ async fn after(app: &App, club: &Club) -> Result<()> {
                 .bind(case)
                 .bind(due)
                 .bind(&club.currency)
-                .bind(json!({ "kind": "staff", "name": "Omar Haddad" }))
+                .bind(who("Omar Dahl"))
                 .execute(&mut *tx)
                 .await?;
         }

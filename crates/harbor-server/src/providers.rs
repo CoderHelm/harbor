@@ -16,6 +16,7 @@ use crate::change::{self, Answer, Begin, audit, event};
 use crate::directory::{self, Question};
 use crate::error::{Error, Problem, Result};
 use crate::signin;
+use crate::staff::{self, Grant};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct GroupRule {
@@ -503,7 +504,7 @@ pub async fn add_group(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     if was.row.kind == "google" {
         return Err(Error::conflict("Google does not send groups. Give roles to people one by one under Staff."));
     }
-    let role = crate::staff::may_hand_out(&mut c.tx, &caller, body.role_id, body.clubs.as_deref()).await?;
+    staff::may_hand_out(&mut c.tx, &caller, body.role_id, body.clubs.as_deref()).await?;
     sqlx::query("INSERT INTO platform.group_rule (provider_id, group_value, label, role_id, clubs) VALUES ($1, $2, $3, $4, $5)")
         .bind(id)
         .bind(&group)
@@ -517,7 +518,9 @@ pub async fn add_group(State(app): State<App>, caller: Caller, Path(id): Path<Uu
             Some(d) if d.is_check_violation() => Error::invalid("clubs", "Choose at least one club, or every club."),
             _ => e.into(),
         })?;
-    let after = json!({ "group": group, "label": body.label.trim(), "role": role, "clubs": body.clubs });
+    let label = body.label.trim();
+    let given = staff::named(&mut c.tx, &[Grant { role_id: body.role_id, clubs: body.clubs.clone() }]).await?;
+    let after = json!({ "group": if label.is_empty() { &group } else { label }, "group_value": group, "roles": given });
     audit(&mut c.tx, &caller.actor(), "group_rule.added", ("sign_in_provider", id), None, None, Some(after)).await?;
     event(&mut c.tx, &caller.actor(), "sign_in.group_rule_added", ("sign_in_provider", id), was.row.version, json!({ "role_id": body.role_id })).await?;
     let now = one(&mut c.tx, id).await?;
@@ -536,23 +539,15 @@ pub async fn remove_group(State(app): State<App>, caller: Caller, Path((id, rule
         Begin::Repeat(a) => return Ok(a),
     };
     let was: Option<(String, Uuid, Option<Vec<Uuid>>)> =
-        sqlx::query_as("DELETE FROM platform.group_rule WHERE id = $1 AND provider_id = $2 RETURNING group_value, role_id, clubs")
+        sqlx::query_as("DELETE FROM platform.group_rule WHERE id = $1 AND provider_id = $2 RETURNING coalesce(nullif(label, ''), group_value), role_id, clubs")
             .bind(rule)
             .bind(id)
             .fetch_optional(&mut *c.tx)
             .await?;
     let (group, role_id, clubs) = was.ok_or_else(|| Error::not_found("group rule"))?;
-    let role = crate::staff::may_hand_out(&mut c.tx, &caller, role_id, clubs.as_deref()).await?;
-    audit(
-        &mut c.tx,
-        &caller.actor(),
-        "group_rule.removed",
-        ("sign_in_provider", id),
-        None,
-        Some(json!({ "group": group, "role": role, "clubs": clubs })),
-        None,
-    )
-    .await?;
+    staff::may_hand_out(&mut c.tx, &caller, role_id, clubs.as_deref()).await?;
+    let taken = staff::named(&mut c.tx, &[Grant { role_id, clubs }]).await?;
+    audit(&mut c.tx, &caller.actor(), "group_rule.removed", ("sign_in_provider", id), None, Some(json!({ "group": group, "roles": taken })), None).await?;
     let now = one(&mut c.tx, id).await?;
     event(&mut c.tx, &caller.actor(), "sign_in.group_rule_removed", ("sign_in_provider", id), now.row.version, json!({ "role_id": role_id })).await?;
     let answer = Answer::new(StatusCode::OK, now.row.version, &now)?;

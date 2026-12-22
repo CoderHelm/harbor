@@ -18,6 +18,22 @@ export const month = (text: string, long = false) => (long ? monthLong : monthSh
 const momentFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 export const moment = (text: string) => momentFormat.format(new Date(text));
 
+const formats = new Map<string, Intl.DateTimeFormat>();
+function inZone(zone: string | undefined, options: Intl.DateTimeFormatOptions) {
+  const key = `${zone} ${Object.keys(options)}`;
+  if (!formats.has(key)) formats.set(key, new Intl.DateTimeFormat(undefined, { ...options, timeZone: zone }));
+  return formats.get(key)!;
+}
+/** A moment where a club is: the time today, and with the day before that. The zone is said when it is not the one of this device. */
+export function stamp(text: string, zone?: string | null) {
+  const at = new Date(text), there = zone ?? undefined;
+  const day = inZone(there, { dateStyle: "short" });
+  const full: Intl.DateTimeFormatOptions = { ...(day.format(at) === day.format(new Date()) ? {} : { year: "numeric", month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" };
+  const clock = { hour: "numeric", minute: "2-digit", day: "numeric" } as const;
+  const away = there && inZone(there, clock).format(at) !== inZone(undefined, clock).format(at);
+  return inZone(there, away ? { ...full, timeZoneName: "short" } : full).format(at);
+}
+
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 export function ago(text: string) {
   const seconds = (new Date(text).getTime() - Date.now()) / 1000;
@@ -36,9 +52,11 @@ export function age(born: string) {
   return now.getFullYear() - y - (had ? 0 : 1);
 }
 
+const utcTime = new Intl.DateTimeFormat(undefined, { timeStyle: "short", timeZone: "UTC" });
 /** Harbor writes days as 2030-01-31 and money as 129.00 USD. People read both the way their own device does. */
 export const local = (text: string) =>
   text
+    .replace(/\b(\d{4}-\d{2}-\d{2}) at (\d{2}:\d{2})\b/g, (_, on: string, at: string) => `${date(on)} at ${utcTime.format(new Date(`${on}T${at}:00Z`))}`)
     .replace(/\b\d{4}-\d{2}-\d{2}\b/g, date)
     .replace(/(-?\d+(?:\.\d+)?) ([A-Z]{3})\b/g, (_, amount: string, currency: string) => new Intl.NumberFormat(undefined, { style: "currency", currency }).format(Number(amount)));
 

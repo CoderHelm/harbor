@@ -277,7 +277,7 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let built = Built { life, idle: vec![] };
     let version = store::write(tx, id, &built.life, None, ready.today).await?;
     let q = &ready.quote;
-    let after = json!({ "state": state, "plan": q.plan, "price_minor": q.price_minor, "currency": q.currency, "on": q.starts_on, "reason": body.reason });
+    let after = json!({ "state": state, "plan": q.plan, "price_minor": q.price_minor, "currency": q.currency, "cadence": q.cadence, "on": q.starts_on, "ends_on": built.life.ends_on, "reason": body.reason });
     audit(tx, &actor, "membership.joined", ("membership", id), Some(body.holder_id), None, Some(after)).await?;
     let data = json!({ "account_id": ready.account_id, "plan_id": body.plan_id, "club_id": body.club_id, "starts_on": q.starts_on, "state": state });
     event(tx, &actor, "membership.joined", ("membership", id), version, data).await?;

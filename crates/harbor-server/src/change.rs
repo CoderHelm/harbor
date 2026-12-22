@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::error::{Error, Result};
+use crate::history::{self, Line};
 
 /// Routes that move money or change what somebody owes. They refuse to run without an `Idempotency-Key`, because a program that
 /// repeats one after a timeout would otherwise do it twice.
@@ -157,6 +158,10 @@ pub struct Change {
     pub tx: Transaction<'static, Postgres>,
     /// The caller and the key they sent, when they sent one.
     key: Option<(String, String)>,
+    route: String,
+    actor: Value,
+    /// The request asked for what was so already, and there is nothing to tell.
+    nothing_new: bool,
 }
 
 pub enum Begin {
@@ -170,7 +175,7 @@ pub enum Begin {
 pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
     let fingerprint = auth::hash(&format!("{route}\n{}", serde_json::to_string(request)?));
     let mut tx = app.pool.begin().await?;
-    let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None })) };
+    let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None, route: route.into(), actor: caller.actor(), nothing_new: false })) };
     let who = caller.id().to_string();
     // The insert waits here while another request holds the same key.
     let fresh = sqlx::query(
@@ -187,7 +192,7 @@ pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &im
     .await?
     .rows_affected();
     if fresh > 0 {
-        return Ok(Begin::New(Change { tx, key: Some((who, key.to_string())) }));
+        return Ok(Begin::New(Change { tx, key: Some((who, key.to_string())), route: route.into(), actor: caller.actor(), nothing_new: false }));
     }
     let (hash, status, version, body): (String, i32, Option<i32>, Value) =
         sqlx::query_as("SELECT request_hash, status_code, etag, response FROM platform.request_key WHERE caller = $1 AND key = $2")
@@ -214,6 +219,11 @@ macro_rules! begin_change {
 pub(crate) use begin_change;
 
 impl Change {
+    /// For a request that turned out to change nothing. Every other one has to leave a line in the audit log.
+    pub fn nothing_new(&mut self) {
+        self.nothing_new = true;
+    }
+
     /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.
     pub async fn finish(mut self, app: &App, answer: Answer) -> Result<Answer> {
         if let Some((who, key)) = &self.key {
@@ -226,12 +236,19 @@ impl Change {
                 .execute(&mut *self.tx)
                 .await?;
         }
+        if !self.nothing_new && !history::told(&mut self.tx).await? {
+            if cfg!(debug_assertions) {
+                return Err(Error::Broken(anyhow::anyhow!("{} left no line in the audit log", self.route)));
+            }
+            history::gap(&mut self.tx, &self.actor, &self.route).await?;
+        }
         self.tx.commit().await?;
         app.publish().await;
         Ok(answer)
     }
 }
 
+/// Writes down who did what. docs/routes.md says what a line needs.
 pub async fn audit(
     tx: &mut PgConnection,
     actor: &Value,
@@ -241,28 +258,16 @@ pub async fn audit(
     before: Option<Value>,
     after: Option<Value>,
 ) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO platform.audit_log (id, actor, action, subject_type, subject_id, person_id, before, after)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(actor)
-    .bind(action)
-    .bind(subject.0)
-    .bind(subject.1)
-    .bind(person)
-    .bind(before)
-    .bind(after)
-    .execute(tx)
-    .await?;
+    history::write(tx, Line { actor, action, subject, person, before, after }).await?;
     Ok(())
 }
 
 pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&str, Uuid), sequence: i32, data: Value) -> Result<()> {
-    // The actor's name stays in the audit log. An event carries ids only.
+    // The actor's name and device stay in the audit log. An event carries ids only.
     let mut actor = actor.clone();
     if let Some(a) = actor.as_object_mut() {
         a.remove("name");
+        a.remove("from");
     }
     sqlx::query(
         "INSERT INTO platform.outbox_event (id, type, subject_type, subject_id, sequence, actor, data)

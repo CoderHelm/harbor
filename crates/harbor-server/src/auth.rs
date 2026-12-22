@@ -15,7 +15,9 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::app::App;
+use crate::change::audit;
 use crate::error::{Error, Result};
+use crate::history::refused::Sender;
 use crate::signin;
 
 /// Everything a role or a key can be allowed to do.
@@ -117,15 +119,12 @@ pub enum Caller {
         email: String,
         session: Uuid,
         proved_at: DateTime<Utc>,
+        /// "Safari on a Mac".
+        device: String,
         access: Arc<Access>,
     },
     /// `made_by` is the person who made the key.
-    Key {
-        id: Uuid,
-        name: String,
-        made_by: Option<Value>,
-        access: Arc<Access>,
-    },
+    Key { id: Uuid, name: String, made_by: Option<Value>, access: Arc<Access> },
 }
 
 impl Caller {
@@ -230,7 +229,7 @@ impl Caller {
 
     pub fn actor(&self) -> Value {
         match self {
-            Caller::Staff { id, name, .. } => json!({ "kind": "staff", "id": id, "name": name }),
+            Caller::Staff { id, name, device, .. } => json!({ "kind": "staff", "id": id, "name": name, "from": device }),
             Caller::Key { id, name, made_by, .. } => {
                 let by = made_by.as_ref().map(|b| json!({ "id": b["id"], "name": b["name"] }));
                 json!({ "kind": "key", "id": id, "name": name, "made_by": by })
@@ -336,7 +335,15 @@ pub async fn identify(app: &App, method: &Method, headers: &HeaderMap) -> Result
     let live = signin::live(app, &token).await?;
     signin::seen(app, live.id, headers).await?;
     let access = access_of(&mut *app.pool.acquire().await?, live.staff, live.identity).await?;
-    Ok(Caller::Staff { id: live.staff, name: live.name, email: live.email, session: live.id, proved_at: live.proved_at, access: access.into() })
+    Ok(Caller::Staff {
+        id: live.staff,
+        name: live.name,
+        email: live.email,
+        session: live.id,
+        proved_at: live.proved_at,
+        device: live.device,
+        access: access.into(),
+    })
 }
 
 #[derive(FromRow)]
@@ -371,7 +378,11 @@ pub struct Someone(pub Caller);
 impl FromRequestParts<App> for Someone {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        identify(app, &parts.method, &parts.headers).await.map(Someone)
+        let caller = identify(app, &parts.method, &parts.headers).await?;
+        if let Some(sender) = parts.extensions.get::<Sender>() {
+            sender.is(&caller);
+        }
+        Ok(Someone(caller))
     }
 }
 
@@ -420,7 +431,7 @@ pub async fn first_administrator(db: &mut PgConnection, staff: Uuid) -> Result<b
     .rows_affected();
     if made > 0 {
         let actor = json!({ "kind": "harbor", "name": "Harbor" });
-        crate::change::audit(db, &actor, "staff.first_administrator", ("staff_user", staff), None, None, None).await?;
+        audit(db, &actor, "staff.first_administrator", ("staff_user", staff), None, None, None).await?;
     }
     Ok(made > 0)
 }
@@ -438,6 +449,7 @@ pub async fn sign_in_link(pool: &PgPool, email: &str, name: &str) -> Result<(Str
         .bind(expires)
         .execute(&mut *tx)
         .await?;
+    audit(&mut tx, &command(), "staff.link_made", ("staff_user", staff), None, None, None).await?;
     tx.commit().await?;
     Ok((token, expires))
 }
@@ -448,6 +460,11 @@ pub fn known(permissions: &[String]) -> Result<()> {
         Some(bad) => Err(Error::invalid("permissions", format!("{bad} is not a permission. Use any of {}.", PERMISSIONS.join(", ")))),
         None => Ok(()),
     }
+}
+
+/// Whoever runs the program itself.
+fn command() -> Value {
+    json!({ "kind": "command", "name": "Command line" })
 }
 
 /// A new key, and its id. Only its fingerprint is kept.
@@ -479,8 +496,11 @@ pub async fn make_key(
 
 /// A key for every club that does not expire, from the command line.
 pub async fn create_key(pool: &PgPool, name: &str, permissions: &[String]) -> Result<String> {
-    let by = json!({ "kind": "command", "name": "Command line" });
-    Ok(make_key(&mut *pool.acquire().await?, name, permissions, None, None, &by).await?.1)
+    let mut tx = pool.begin().await?;
+    let (id, key) = make_key(&mut tx, name, permissions, None, None, &command()).await?;
+    audit(&mut tx, &command(), "key.made", ("api_key", id), None, None, Some(json!({ "name": name, "permissions": permissions }))).await?;
+    tx.commit().await?;
+    Ok(key)
 }
 
 #[cfg(test)]
@@ -488,7 +508,15 @@ mod tests {
     use super::*;
 
     fn staff(access: Access) -> Caller {
-        Caller::Staff { id: Uuid::nil(), name: String::new(), email: String::new(), session: Uuid::nil(), proved_at: Utc::now(), access: access.into() }
+        Caller::Staff {
+            id: Uuid::nil(),
+            name: String::new(),
+            email: String::new(),
+            session: Uuid::nil(),
+            proved_at: Utc::now(),
+            device: String::new(),
+            access: access.into(),
+        }
     }
 
     #[test]

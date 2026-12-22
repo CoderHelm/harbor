@@ -1,11 +1,11 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import { Link } from "react-router";
-import api, { ask, type Schemas } from "../api";
+import type { Schemas } from "../api";
 import { useClub } from "../club";
 import { count, many, money, month } from "../format";
 import { may, useSession } from "../session";
 import { Empty, Failed, LinkButton, List, Loading, Page, Section } from "../ui";
-import { Entries } from "./activity";
+import { History } from "./history";
 import { attention, counting, problemOf, useOverview } from "./people";
 
 const title = () => new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(new Date());
@@ -68,11 +68,4 @@ function Months({ months }: { months: Schemas["Month"][] }) {
   );
 }
 
-function Latest() {
-  const q = useQuery({ queryKey: ["audit", "latest"], queryFn: () => ask(api.GET("/v1/audit-log", { params: { query: { limit: 5 } } })) });
-  return (
-    <Section title="Latest changes" aside={<Link to="/activity">All activity</Link>}>
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.entries.length ? <p className="quiet">None yet.</p> : <Entries entries={q.data.entries} />}
-    </Section>
-  );
-}
+const Latest = () => <Section title="Latest changes" aside={<Link to="/activity">All activity</Link>}><History find={{ limit: 5 }} most empty="None yet." /></Section>;

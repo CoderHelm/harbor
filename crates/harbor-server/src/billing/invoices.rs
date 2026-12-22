@@ -221,7 +221,16 @@ pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'
         left -= settle(tx, id, credit, "credit", Some(source)).await?;
         post(tx, posted("credit_used", source, "Account credit used"), &[("credit", Some(payer.id), credit), ("receivable", Some(payer.id), -credit)]).await?;
     }
-    audit(tx, new.actor, "invoice.issued", ("invoice", id), payer.person_id, None, Some(json!({ "total_minor": total, "currency": payer.currency }))).await?;
+    audit(
+        tx,
+        new.actor,
+        "invoice.issued",
+        ("invoice", id),
+        payer.person_id,
+        None,
+        Some(json!({ "total_minor": total, "currency": payer.currency, "part_of": new.run_id })),
+    )
+    .await?;
     event(tx, new.actor, "invoice.issued", ("invoice", id), 1, json!({ "account_id": payer.id })).await?;
     stops::here().await;
     Ok(Made { id, total, open: left })
@@ -591,7 +600,7 @@ pub async fn give_back(tx: &mut PgConnection, club: &Club, payer: &Payer, lines:
     posted.extend(income.iter().map(|(code, net)| (*code, None, *net)));
     let p = Post { club: club.id, kind: "correction", source: id, on: club.today, currency: &payer.currency, memo: "Billed days that cost less now", actor };
     post(tx, p, &posted).await?;
-    let about = json!({ "amount_minor": priced.total(), "currency": payer.currency });
+    let about = json!({ "amount_minor": priced.total(), "currency": payer.currency, "part_of": run });
     audit(tx, actor, "credit_note.issued", ("invoice", id), payer.person_id, None, Some(about)).await?;
     event(tx, actor, "credit_note.issued", ("invoice", id), 1, json!({ "account_id": payer.id })).await?;
     Ok(id)

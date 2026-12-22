@@ -362,7 +362,23 @@ pub async fn leave_out(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     }
     sqlx::query("UPDATE memberships.price_increase SET version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
     let action = if body.left_out { "price_increase.left_out" } else { "price_increase.put_back" };
-    audit(tx, &caller.actor(), action, ("price_increase", id), None, None, Some(json!({ "membership_id": body.membership_id, "why": why }))).await?;
+    let (person, plan): (Option<Uuid>, String) = sqlx::query_as(
+        "SELECT (SELECT person_id FROM memberships.membership_person WHERE membership_id = m.id ORDER BY role = 'holder' DESC, starts_on DESC, id LIMIT 1), p.name
+         FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.id = $1",
+    )
+    .bind(body.membership_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    audit(
+        tx,
+        &caller.actor(),
+        action,
+        ("price_increase", id),
+        person,
+        None,
+        Some(json!({ "with_id": body.membership_id, "plan": plan, "why": body.left_out.then_some(why) })),
+    )
+    .await?;
     let answer = Answer::new(StatusCode::OK, expected + 1, &show(tx, id).await?)?;
     change.finish(&app, answer).await
 }
@@ -404,7 +420,7 @@ async fn settle_draft(app: &App, caller: &Caller, id: Uuid, headers: &HeaderMap,
     }
     let actor = caller.actor();
     let action = if go { "price_increase.committed" } else { "price_increase.dropped" };
-    let about = json!({ "plan": shown.about.plan, "on": shown.about.effective_on, "count": shown.about.waiting });
+    let about = json!({ "plan": shown.about.plan, "on": shown.about.effective_on, "count": shown.about.waiting, "part_of": go.then_some(id) });
     audit(tx, &actor, action, ("price_increase", id), None, None, Some(about)).await?;
     event(tx, &actor, action, ("price_increase", id), expected + 1, json!({ "effective_on": shown.about.effective_on, "count": shown.about.waiting })).await?;
     let answer = Answer::new(StatusCode::ACCEPTED, expected + 1, &shown)?;

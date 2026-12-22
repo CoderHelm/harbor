@@ -6,7 +6,7 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -212,6 +212,8 @@ pub async fn journal(State(app): State<App>, caller: Caller, Query(q): Query<Jou
 pub async fn journal_file(State(app): State<App>, caller: Caller, Query(q): Query<JournalFind>) -> Result<Response> {
     caller.need_at("billing.read", q.club_id)?;
     let rows = journal_rows(&app, &q).await?;
+    let about = json!({ "from": q.from, "to": q.to });
+    crate::history::looked(&app, &caller.actor(), "journal.downloaded", ("club", q.club_id), None, Some(about)).await?;
     let mut w = csv::Writer::from_writer(Vec::new());
     let wrote = |e: csv::Error| Error::Broken(e.into());
     w.write_record(["date", "account", "name", "debit", "credit", "currency"]).map_err(wrote)?;

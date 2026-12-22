@@ -26,6 +26,7 @@ use crate::change::{self, Answer, Begin, Secret, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::files::Upload;
+use crate::history::looked;
 use crate::hosted;
 
 /// The most a folder may hold, unpacked.
@@ -1316,7 +1317,10 @@ pub struct LoadChoice {
 #[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 409, body = Problem)))]
 pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
-    begin_load(&mut *app.pool.acquire().await?, id, body.overwrite).await?;
+    let mut tx = app.pool.begin().await?;
+    begin_load(&mut tx, id, body.overwrite).await?;
+    audit(&mut tx, &caller.actor(), "import.loading", ("import", id), None, None, Some(json!({ "overwrite": body.overwrite }))).await?;
+    tx.commit().await?;
     app.start(Job::Load(id)).await?;
     Ok((StatusCode::ACCEPTED, Json(fetch(&app, id).await?)))
 }
@@ -1361,6 +1365,7 @@ pub async fn problems_file(State(app): State<App>, caller: Caller, Path(id): Pat
     caller.need("imports.run")?;
     let all: Vec<ImportProblem> =
         sqlx::query_as(fixed(format!("{PROBLEMS} WHERE batch_id = $1 ORDER BY file, line, id"))).bind(id).fetch_all(&app.pool).await?;
+    looked(&app, &caller.actor(), "import.problems_downloaded", ("import", id), None, None).await?;
     let mut out = csv::Writer::from_writer(Vec::new());
     let broken = |e: csv::Error| Error::Broken(e.into());
     out.write_record(["file", "line", "id", "column", "result", "reason"]).map_err(broken)?;

@@ -591,8 +591,13 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::stale());
     }
     let after = alter(tx, &actor, &site, &before, &body, true).await?;
-    let (old, new) = differences(&before, &after)?;
-    audit(tx, &actor, "session.changed", ("session", id), None, Some(old), Some(new)).await?;
+    let (old, mut new) = differences(&before, &after)?;
+    if new == json!({}) {
+        change.nothing_new();
+    } else {
+        (new["called"], new["was_on"]) = (json!(before.name), json!(before.starts_local));
+        audit(tx, &actor, "session.changed", ("session", id), None, Some(old), Some(new)).await?;
+    }
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
 }
@@ -611,13 +616,22 @@ pub async fn call_off(tx: &mut PgConnection, actor: &By, s: &Session, reason: &s
     if s.ends_at <= Utc::now() && !actor.quiet {
         return Err(Error::conflict("This session has already taken place."));
     }
-    let told = bookings::release(tx, actor, s.id).await?;
+    // Everyone booked has a line of their own, under the one for the session or for the larger action.
+    let part_of = actor.part_of.unwrap_or_else(Uuid::now_v7);
+    let told = bookings::release(tx, actor, s, reason, part_of).await?;
     sqlx::query("UPDATE bookings.cover_request SET state = 'withdrawn' WHERE session_id = $1 AND state = 'open'").bind(s.id).execute(&mut *tx).await?;
     sqlx::query("UPDATE bookings.session SET state = 'cancelled', cancel_reason = $2, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(s.id)
         .bind(reason)
         .execute(&mut *tx)
         .await?;
+    if !actor.quiet {
+        let mut about = json!({ "name": s.name, "starts_local": s.starts_local, "reason": reason, "part_of": part_of });
+        if actor.part_of.is_none() {
+            about["count"] = json!(told);
+        }
+        audit(tx, actor, "session.cancelled", ("session", s.id), None, None, Some(about)).await?;
+    }
     event(tx, actor, "session.cancelled", ("session", s.id), s.version + 1, json!({ "club_id": s.club_id, "bookings": told })).await
 }
 
@@ -634,8 +648,6 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let before = held(tx, &actor, id).await?;
     call_off(tx, &actor, &before, &reason).await?;
     let after = one(tx, id).await?;
-    let about = json!({ "name": before.name, "starts_local": before.starts_local, "reason": reason, "booked": before.taken, "waiting": before.waiting });
-    audit(tx, &actor, "session.cancelled", ("session", id), None, None, Some(about)).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
 }

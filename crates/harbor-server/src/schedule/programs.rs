@@ -347,7 +347,7 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
     }
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("programs {id:?} {expected:?}"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, mut actor) = (&mut change.tx, By::from(caller.actor()));
     let within_season = season(tx, body.season_id).await?;
     caller.need_of("schedule.write", within_season.club_id, "season")?;
     lock_schedule(tx, within_season.club_id).await?;
@@ -425,9 +425,11 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
     .await
     .said()?;
     let mut kind = if before.is_some() { "program.updated" } else { "program.created" };
+    let mut called_off = 0;
     if state == "cancelled" {
         let reason = filled("reason", body.reason.as_deref().unwrap_or_default())?;
-        call_off(tx, &actor, new_id, &reason).await?;
+        actor.part_of = Some(Uuid::now_v7());
+        called_off = call_off(tx, &actor, new_id, &reason).await?;
         kind = "program.cancelled";
     } else if let Some(b) = &before
         && b.capacity != body.capacity
@@ -450,21 +452,29 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
         promote(tx, &actor, new_id).await?;
     }
     let after = offering(tx, new_id).await?;
-    let (old, new) = match &before {
+    let (old, mut new) = match &before {
         Some(b) => {
             let (old, new) = differences(b, &after)?;
             (Some(old), new)
         }
         None => (None, json!({ "name": after.name, "season": within_season.name })),
     };
-    audit(tx, &actor, if before.is_some() { "program.changed" } else { "program.added" }, ("offering", new_id), None, old, Some(new)).await?;
+    let word = match (&before, state.as_str()) {
+        (Some(_), "cancelled") => "program.cancelled",
+        (Some(_), _) => "program.changed",
+        (None, _) => "program.added",
+    };
+    if let Some(all) = actor.part_of {
+        (new["part_of"], new["count"], new["reason"]) = (json!(all), json!(called_off), json!(body.reason));
+    }
+    audit(tx, &actor, word, ("offering", new_id), None, old, Some(new)).await?;
     event(tx, &actor, kind, ("offering", new_id), after.version, json!({ "season_id": after.season_id, "state": after.state })).await?;
     let answer = Answer::new(if before.is_some() { StatusCode::OK } else { StatusCode::CREATED }, after.version, &after)?;
     change.finish(&app, answer).await
 }
 
-/// Ends everything about a program: its patterns, its sessions and its enrollments.
-async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str) -> Result<()> {
+/// Ends everything about a program: its patterns, its sessions and its enrollments. Says how many sessions.
+async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str) -> Result<usize> {
     sqlx::query("UPDATE bookings.pattern SET ends_on = greatest(starts_on, current_date - 1), version = version + 1 WHERE offering_id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -473,10 +483,12 @@ async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str) -> 
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
+    let sessions = ahead.len();
     for (session,) in ahead {
         let s = sessions::held(tx, actor, session).await?;
         sessions::call_off(tx, actor, &s, reason).await?;
     }
+    let (name,): (String,) = sqlx::query_as("SELECT name FROM bookings.offering WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
     let all: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
         "UPDATE bookings.enrolment SET state = 'cancelled', reason = $2, version = version + 1, updated_at = now() WHERE offering_id = $1 AND state <> 'cancelled' RETURNING id, person_id, version",
     )
@@ -486,8 +498,10 @@ async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str) -> 
     .await?;
     for (enrolment, person, version) in all {
         event(tx, actor, "enrolment.cancelled", ("enrolment", enrolment), version, json!({ "offering_id": id, "person_id": person, "by_club": true })).await?;
+        let about = json!({ "name": name, "reason": reason, "with_id": id, "part_of": actor.part_of });
+        audit(tx, actor, "enrolment.cancelled", ("enrolment", enrolment), Some(person), None, Some(about)).await?;
     }
-    Ok(())
+    Ok(sessions)
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -864,7 +878,7 @@ pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         ("enrolment", made.id),
         Some(body.person_id),
         None,
-        Some(json!({ "name": o.name, "state": made.state, "reason": made.reason })),
+        Some(json!({ "name": o.name, "state": made.state, "reason": made.reason, "with_id": o.id })),
     )
     .await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &made)?;
@@ -900,6 +914,8 @@ pub async fn promote(tx: &mut PgConnection, actor: &By, id: Uuid) -> Result<()> 
         .await
         .said()?;
         seat_person(tx, w.id).await?;
+        let about = json!({ "name": o.name, "with_id": id });
+        audit(tx, &actor.harbor(), "enrolment.promoted", ("enrolment", w.id), Some(w.person_id), None, Some(about)).await?;
         event(tx, actor, "enrolment.promoted", ("enrolment", w.id), w.version + 1, json!({ "offering_id": id, "person_id": w.person_id })).await?;
     }
     Ok(())
@@ -943,8 +959,16 @@ pub async fn cancel_enrolment(
         .await?;
     let after = enrolment(tx, id).await?;
     event(tx, &actor, "enrolment.cancelled", ("enrolment", id), after.version, json!({ "offering_id": o.id, "person_id": after.person_id })).await?;
-    audit(tx, &actor, "enrolment.cancelled", ("enrolment", id), Some(after.person_id), None, Some(json!({ "name": o.name, "reason": optional(&body.reason) })))
-        .await?;
+    audit(
+        tx,
+        &actor,
+        "enrolment.cancelled",
+        ("enrolment", id),
+        Some(after.person_id),
+        None,
+        Some(json!({ "name": o.name, "reason": optional(&body.reason), "with_id": o.id })),
+    )
+    .await?;
     promote(tx, &actor, o.id).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
@@ -996,7 +1020,7 @@ pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<U
     if added.rows_affected() == 0 {
         return Err(Error::conflict(format!("They already passed {level}.")));
     }
-    audit(tx, &actor, "level.passed", ("person", body.person_id), Some(body.person_id), None, Some(json!({ "name": level }))).await?;
+    audit(tx, &actor, "level.passed", ("person", body.person_id), Some(body.person_id), None, Some(json!({ "name": level, "with_id": id }))).await?;
     event(tx, &actor, "person.level_passed", ("person", body.person_id), 1, json!({ "level_id": body.level_id, "offering_id": id })).await?;
     let after = enrolment(tx, enrolled).await?;
     let answer = Answer::new(StatusCode::CREATED, after.version, &after)?;
