@@ -16,6 +16,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 
 ## Works
 
+- **A public demo.** [Look around](https://demo.harborforclubs.com) in an invented company with four clubs. No account is needed, and each visitor gets a copy of their own for three hours.
 - **Moving in.** Send the spreadsheets your old system exports, match their columns on screen, check every row, load, and see that every row and every amount is accounted for.
 - **Moving out.** One button or one command writes everything back as plain files.
 - **People and families.** One record for each person, with households, who may do what for whom, contacts, notes and the keys they had in the old system.
