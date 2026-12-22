@@ -125,7 +125,7 @@ function BookingMenu({ s, p, over, missed }: { s: Detail; p: Place; over: boolea
   return (
     <>
       {items.length > 0 && <Menu label={`More for ${p.first_name} ${p.last_name}`} words="More" look="button plain small" items={items} />}
-      {doing === "cancel" && <CancelBooking p={p} name={s.name} late={new Date(s.free_until) <= new Date() && p.state === "booked"} onClose={() => setDoing(undefined)} />}
+      {doing === "cancel" && <CancelBooking p={p} s={s} late={new Date(s.free_until) <= new Date() && p.state === "booked"} onClose={() => setDoing(undefined)} />}
       {doing === "spot" && <SpotForm p={p} s={s} free={free} onClose={() => setDoing(undefined)} />}
     </>
   );
@@ -146,16 +146,17 @@ function Room({ s, free, value, onChoose }: { s: Detail; free: Detail["spots"]; 
   );
 }
 
-export function CancelBooking({ p, name, late, onClose }: { p: { id: string; first_name: string }; name: string; late: boolean; onClose: () => void }) {
+export function CancelBooking({ p, s, late, onClose }: { p: { id: string; first_name: string }; s: Pick<Detail, "name" | "starts_local" | "minutes">; late: boolean; onClose: () => void }) {
   const [waive, setWaive] = useState("");
   const cancel = useChange((_: void, key) => ask(api.POST("/v1/bookings/{id}/cancel", { params: { path: { id: p.id } }, headers: key, body: { waive: waive || null } })), (b) => {
     onClose();
     return b.penalty === "fee" ? "Cancelled late. A fee is noted." : b.penalty === "lose_session" ? "Cancelled late. The session was used." : "Booking cancelled.";
   });
   return (
-    <Dialog title={`Cancel ${name} for ${p.first_name}?`} onClose={onClose}>
+    <Dialog title={`Cancel ${s.name} for ${p.first_name}?`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!cancel.isPending) cancel.mutate(); }}>
         {cancel.error && !wrong(cancel.error, "waive") && <Failed error={cancel.error} />}
+        <p><b>{longDay(dayOf(s.starts_local))}, {span(s)}</b></p>
         {late ? <><p>The time to cancel for free is over, so this costs what the booking rule says.</p><Field label="Let it go without a cost" optional hint="Say why, and nothing is charged." value={waive} error={wrong(cancel.error, "waive")} onChange={(e) => setWaive(e.target.value)} /></> : <p>It costs nothing.</p>}
         <footer><Button onClick={onClose}>Keep booking</Button><Button type="submit" kind="main" busy={cancel.isPending}>Cancel booking</Button></footer>
       </form>
@@ -203,6 +204,7 @@ function CancelForm({ s, onClose }: { s: Detail; onClose: () => void }) {
     <Dialog title={`Cancel ${s.name}?`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!cancel.isPending) cancel.mutate(); }}>
         {cancel.error && !wrong(cancel.error, "reason") && <Failed error={cancel.error} />}
+        <p><b>{longDay(dayOf(s.starts_local))}, {span(s)}</b></p>
         <p>{s.taken + s.waiting > 0 ? `${many(s.taken, "person loses their place", "people lose their place")}${s.waiting ? ` and ${many(s.waiting, "person leaves", "people leave")} the waitlist` : ""}. Sessions used from a pack come back.` : "Nobody is booked."}</p>
         <Field label="Reason" hint="People who are booked can read it." value={reason} error={wrong(cancel.error, "reason")} onChange={(e) => setReason(e.target.value)} />
         <footer><Button onClick={onClose}>Keep class</Button><Button type="submit" kind="main" busy={cancel.isPending}>Cancel class</Button></footer>

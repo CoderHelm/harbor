@@ -27,23 +27,26 @@ export function MemberBookings({ person }: { person: { id: string; first_name: s
   const { upcoming, past, packs, levels } = q.data;
   const to = (b: Booking) => `/schedule?day=${dayOf(b.starts_local)}&class=${b.session_id}`;
   const when = (b: Booking) => <>{longDay(dayOf(b.starts_local))}<small>{span(b)}</small></>;
+  const moment = (b: Booking) => <span className="on-phone">{longDay(dayOf(b.starts_local))}, {span(b)}</span>;
+  const place = (b: Booking) => (b.state === "waiting" ? `Number ${b.waitlist_position} on the waitlist` : b.spot ? `Spot ${b.spot}` : "Booked");
+  const until = (b: Booking) => b.state !== "waiting" && !b.enrolment_id && `Free to cancel until ${clubMoment(b.free_until, clubs.find((c) => c.name === b.club)?.time_zone)}`;
   if (!upcoming.length && !past.length && !packs.length && !levels.length) return <><Empty title="Nothing booked yet" action={books && <Button onClick={() => setTiming(true)}>Book time with a coach</Button>}>To book {person.first_name} into a class, open it in the <Link className="link" to="/schedule">timetable</Link>.</Empty>{book}</>;
   return (
     <>
       <Section title="Coming up" aside={<>{books && <TextButton onClick={() => setTiming(true)}>Book time with a coach</TextButton>}<Link to="/schedule">Timetable</Link></>}>
-        {upcoming.length ? <List label="Coming up" first="Class" rows={upcoming} id={(b) => b.id} name={(b) => b.name} to={to} sub={(b) => [b.instructor, b.space, b.club].filter(Boolean).join(", ")} columns={[
+        {upcoming.length ? <List label="Coming up" first="Class" rows={upcoming} id={(b) => b.id} name={(b) => b.name} to={to} sub={(b) => <>{moment(b)}{[b.instructor, b.space, b.club].filter(Boolean).join(", ")}<span className="on-phone">{[place(b), until(b)].filter(Boolean).join(". ")}</span></>} columns={[
           { name: "When", cell: when },
-          { name: "Place", cell: (b) => (b.state === "waiting" ? `Number ${b.waitlist_position} on the waitlist` : <>{b.spot ? `Spot ${b.spot}` : "Booked"}{!b.enrolment_id && <small>Free to cancel until {clubMoment(b.free_until, clubs.find((c) => c.name === b.club)?.time_zone)}</small>}</>) },
-          { name: "Do", quiet: true, right: true, phone: true, cell: (b) => books && !b.enrolment_id && <Button small onClick={() => setCancelling(b)}>Cancel</Button> },
+          { name: "Place", cell: (b) => <>{place(b)}{until(b) && <small>{until(b)}</small>}</> },
+          { name: "Do", quiet: true, right: true, phone: true, cell: (b) => books && !b.enrolment_id && <Button small aria-label={`Cancel ${b.name}, ${longDay(dayOf(b.starts_local))}, ${span(b)}`} onClick={() => setCancelling(b)}>Cancel</Button> },
         ]} /> : <p className="quiet">Nothing booked.</p>}
       </Section>
       {packs.length > 0 && <Section title="Packs"><List label="Packs" first="Pack" rows={packs} id={(p) => p.id} name={(p) => p.name} sub={(p) => p.expires_on && `Until ${date(p.expires_on)}`} columns={[{ name: "Left", right: true, phone: true, cell: (p) => (p.used >= p.sessions ? <Problem>None left</Problem> : `${p.sessions - p.used} of ${p.sessions} left`) }]} /></Section>}
       {levels.length > 0 && <Section title="Levels passed"><List label="Levels passed" first="Level" rows={levels} id={(l) => l.group + l.name} name={(l) => l.name} sub={(l) => l.group} columns={[{ name: "When", phone: true, cell: (l) => <>{date(l.passed_on)}<small>{l.recorded_by}</small></> }]} /></Section>}
-      {past.length > 0 && <Section title="Earlier"><List label="Earlier" first="Class" rows={past} id={(b) => b.id} name={(b) => b.name} to={to} sub={(b) => b.club} columns={[
+      {past.length > 0 && <Section title="Earlier"><List label="Earlier" first="Class" rows={past} id={(b) => b.id} name={(b) => b.name} to={to} sub={(b) => <>{moment(b)}{b.club}</>} columns={[
         { name: "When", cell: when }, { name: "What happened", phone: true, cell: (b) => <>{states[b.state]}{b.late && <small>Late</small>}</> },
       ]} /></Section>}
       {book}
-      {cancelling && <CancelBooking p={{ id: cancelling.id, first_name: person.first_name }} name={cancelling.name} late={cancelling.state === "booked" && new Date(cancelling.free_until) <= new Date()} onClose={() => setCancelling(undefined)} />}
+      {cancelling && <CancelBooking p={{ id: cancelling.id, first_name: person.first_name }} s={cancelling} late={cancelling.state === "booked" && new Date(cancelling.free_until) <= new Date()} onClose={() => setCancelling(undefined)} />}
     </>
   );
 }
