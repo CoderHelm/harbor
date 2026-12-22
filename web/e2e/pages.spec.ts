@@ -16,11 +16,18 @@ const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwri
 test.describe.configure({ mode: "parallel" });
 
 type Row = { id: string };
-const places: Record<string, string | ((get: (path: string) => Promise<unknown>) => Promise<string>)> = {
-  today: "/", members: "/members", plans: "/plans", "move data": "/move", activity: "/activity", updates: "/updates", "a wrong address": "/nowhere",
+type Get = (path: string) => Promise<unknown>;
+const record = (kind: string, page: string, view = "") => async (get: Get) => `${page}/${kind}/${((await get(`/v1/content?kind=${kind}&limit=1`)) as { items: Row[] }).items[0]!.id}${view}`;
+const places: Record<string, string | ((get: Get) => Promise<string>)> = {
+  today: "/", members: "/members", "move data": "/move", activity: "/activity", updates: "/updates", "a wrong address": "/nowhere",
   "a member who owes": async (get) => `/members/${((await get("/v1/people?standing=owes&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
+  plans: "/plans", prices: "/prices", "price rules": "/prices/offer", rules: "/rules", paperwork: "/paperwork", website: "/website", images: "/images",
+  "waiting for review": "/changes", releases: "/changes/releases", calendar: "/changes/calendar",
+  "a release": async (get) => `/changes/releases/${((await get("/v1/content/releases")) as Row[])[0]!.id}`,
+  "a plan": record("plan", "/plans"), "a price rule": record("offer", "/prices"), "a freeze rule": record("freeze_policy", "/rules"), "a document": record("document", "/paperwork"), "a form": record("form", "/paperwork"),
+  "a message": record("message", "/paperwork"), "a page": record("page", "/website"), "a club": record("club_details", "/website"), "the versions of a plan": record("plan", "/plans", "/history"), "a change to look at": record("freeze_policy", "/rules", "/changes"),
   "an import": async (get) => `/move/${((await get("/v1/imports")) as Row[]).at(-1)!.id}`,
 };
 

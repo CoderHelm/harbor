@@ -31,10 +31,14 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Today | Who needs attention, how the clubs stand, what changed last | built |
 | Members | Find anyone by name, email, phone or card number | built |
 | Member | One page for the person: membership, household, balance, contacts, notes, history | built |
-| Plans | What is sold and how many hold it | built |
-| Content | Everything the clubs sell, the rules for it and what they say, in one list for each kind | the API is built, the screen is next |
-| Content editor | One form for every kind, beside what a member would see and pay at a club, on a day | the API is built, the screen is next |
-| Reviews, releases, calendar, images | What waits for a second person, what goes out together and when, and the image library | the API is built, the screen is next |
+| Plans, What you sell | Plans, packs, services, fees, shop items and what they allow, with price, members and status | built |
+| Plans, Prices | Prices, price rules and offers, accounting | built |
+| Plans, Rules | Freezes, cancellations, unpaid balances, bookings | built |
+| Plans, Paperwork | Documents, forms, who signs what, messages | built |
+| Plans, Changes | What waits for a second person, releases, and a calendar of what goes out when | built |
+| Website, Pages and news | Pages, news, clubs and hours | built |
+| Website, Images | The image library, each image with words for people who cannot see it | built |
+| One record | One form for every kind, beside what somebody would see and pay at a club, on a day. What changed, every version, publish now or from a day | built |
 | Settings, Move data | Bring files, check, preview, load, reconcile, take data out | built |
 | Settings, Activity | The audit log in words | built |
 | Settings, Updates | The running version and the next one | built |
