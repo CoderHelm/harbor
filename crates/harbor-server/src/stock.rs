@@ -66,11 +66,10 @@ pub async fn matching(db: &mut PgConnection, club: Uuid, pattern: &str, limit: i
     .await?)
 }
 
-/// Writes one movement. The count follows by itself.
+/// Writes one movement of an item at a club. The count follows by itself.
 pub async fn move_stock(
     tx: &mut PgConnection,
-    item: Uuid,
-    club: Uuid,
+    (item, club): (Uuid, Uuid),
     kind: &str,
     quantity: i32,
     why: Option<&str>,
@@ -199,7 +198,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     set_barcodes(tx, id, &barcodes).await?;
     put_on_shelf(tx, id, &club, &body).await?;
     if let Some(n) = body.on_hand.filter(|n| *n > 0 && body.counted) {
-        move_stock(tx, id, club.id, "delivery", n, Some("First count"), (None, None), &actor).await?;
+        move_stock(tx, (id, club.id), "delivery", n, Some("First count"), (None, None), &actor).await?;
     }
     let made = shelf(tx, id, club.id).await?;
     audit(tx, &actor, "item.added", ("item", id), None, None, Some(serde_json::to_value(&made)?)).await?;
@@ -359,7 +358,7 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
         _ => return Err(Error::invalid("kind", "Use delivery, recount, adjustment, write_off or transfer.")),
     };
     let transfer = (body.kind == "transfer").then(Uuid::now_v7);
-    move_stock(tx, id, body.club_id, &body.kind, quantity, why, (None, transfer), &actor).await?;
+    move_stock(tx, (id, body.club_id), &body.kind, quantity, why, (None, transfer), &actor).await?;
     if transfer.is_some() {
         let to = body.to_club_id.filter(|c| *c != body.club_id).ok_or_else(|| Error::invalid("to_club_id", "Choose the club it goes to."))?;
         let to = Club::read(tx, to).await?;
@@ -384,7 +383,7 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
                 .await
                 .map_err(refused("item_club_pkey", "The other club just added this item. Try again."))?;
         }
-        move_stock(tx, id, to.id, "transfer", body.quantity, why, (None, transfer), &actor).await?;
+        move_stock(tx, (id, to.id), "transfer", body.quantity, why, (None, transfer), &actor).await?;
     }
     let after = shelf(tx, id, body.club_id).await?;
     let action = format!("stock.{}", body.kind);

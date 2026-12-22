@@ -15,8 +15,10 @@ fn staff() -> Value {
     json!({ "kind": "staff", "id": Uuid::nil(), "name": "Marta Quill" })
 }
 
-const ITEMS: &[(&str, &str, &str, i64, i32, i32, Option<i32>, bool)] = &[
-    // name, category, barcode, price, tax rate, on hand, low at, counted
+/// Name, category, barcode, price, tax rate, on hand, low at, counted.
+type Item = (&'static str, &'static str, &'static str, i64, i32, i32, Option<i32>, bool);
+
+const ITEMS: &[Item] = &[
     ("Water, half litre", "Drinks", "0850001000016", 250, 0, 96, Some(24), true),
     ("Electrolyte drink", "Drinks", "0850001000023", 395, 888, 41, Some(12), true),
     ("Coffee", "Drinks", "", 350, 888, 0, None, false),

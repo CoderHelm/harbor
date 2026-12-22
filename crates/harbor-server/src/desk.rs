@@ -736,17 +736,17 @@ async fn guests_this_month(db: &mut PgConnection, host: Uuid, today: NaiveDate) 
 
 /// Uses a pass once.
 async fn use_pass(tx: &mut PgConnection, id: Uuid, club: &Club, let_in: bool) -> Result<Decision> {
-    let pass: Option<(Uuid, NaiveDate, Option<DateTime<Utc>>, Option<DateTime<Utc>>)> =
-        sqlx::query_as("SELECT club_id, valid_on, used_at, cancelled_at FROM access.guest_pass WHERE id = $1 FOR UPDATE")
+    let pass: Option<(NaiveDate, bool, bool)> =
+        sqlx::query_as("SELECT valid_on, used_at IS NOT NULL, cancelled_at IS NOT NULL FROM access.guest_pass WHERE id = $1 AND club_id = $2 FOR UPDATE")
             .bind(id)
+            .bind(club.id)
             .fetch_optional(&mut *tx)
             .await?;
-    let (at, day, used, cancelled) = pass.filter(|p| p.0 == club.id).ok_or_else(|| Error::not_found("guest pass"))?;
-    debug_assert_eq!(at, club.id);
-    if cancelled.is_some() {
+    let (day, used, cancelled) = pass.ok_or_else(|| Error::not_found("guest pass"))?;
+    if cancelled {
         return Err(Error::conflict("This guest pass was cancelled."));
     }
-    if used.is_some() {
+    if used {
         return Err(Error::conflict("This guest pass was used already."));
     }
     if day != club.today() {

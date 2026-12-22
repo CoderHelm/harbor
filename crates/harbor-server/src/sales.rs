@@ -395,7 +395,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             .execute(&mut **tx)
             .await?;
         if item.counted {
-            stock::move_stock(tx, l.item_id, club.id, "sale", -l.quantity, None, (Some(sale.id), None), &actor).await?;
+            stock::move_stock(tx, (l.item_id, club.id), "sale", -l.quantity, None, (Some(sale.id), None), &actor).await?;
         }
     }
     let paid = settle(tx, &sale, &body.payments, false).await?;
@@ -511,7 +511,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         .await
         .map_err(refused("sale_line_returned", "Someone else just returned this."))?;
         if l.to_shelf && stock::shelf(tx, was.item_id, club.id).await?.counted {
-            stock::move_stock(tx, was.item_id, club.id, "return", l.quantity, Some(&why), (Some(sale.id), None), &actor).await?;
+            stock::move_stock(tx, (was.item_id, club.id), "return", l.quantity, Some(&why), (Some(sale.id), None), &actor).await?;
         }
     }
     let paid = settle(tx, &sale, &body.payments, true).await?;
