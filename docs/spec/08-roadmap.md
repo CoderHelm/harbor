@@ -1,0 +1,22 @@
+# 8. Roadmap
+
+Harbor is young. It is **not ready to run a club yet**. This page is the honest state of it.
+
+Work is ordered so that data can arrive first. Everything after that can then be tried with a club's own members.
+
+| Milestone | What it brings | Done when |
+| --- | --- | --- |
+| **1. Data in, data out** | People, households, relationships, plans, memberships, balances. Import, preview, reconcile, export. The first back office screens | An export loads into an empty install and comes back the same. Someone who has never seen Harbor can move a sample club using the screens alone |
+| **2. Staff and clubs** | OpenID Connect sign-in, roles by club, settings, API keys in the screens, webhooks | Two staff members with different roles see and can do different things, proven by tests on every route |
+| **3. Membership changes** | Join, freeze, cancel, change plan, transfer, versioned catalog with prices and policies | Every change can be scheduled, seen before it applies, and undone before its date |
+| **4. Billing** | Invoices, monthly runs, a payment adapter, refunds, retries, follow up, and the comparison run for a move | A stopped run carries on and charges nobody twice, proven by killing it at every step |
+| **5. Bookings** | Timetables, classes, appointments, courses, camps, waitlists, instructors | A thousand simultaneous requests for one last place sell it once |
+| **6. Front desk and access** | Check in, desk sales, codes and cards, the desk service with its allow list | Doors keep working with the network cable pulled out |
+| **7. Documents and messages** | Templates, signatures, forms, message adapters | A guardian signs a waiver on a phone with no staff help |
+| **8. First stable release** | Upgrade path, signed releases, load tests, an outside security review | A club has run a full billing month on it |
+
+Milestone 1 is being built now. Milestones ship when their "done when" is true, so there are no dates here.
+
+## How to help
+
+The most useful thing today is trying the import with the shape of data your system exports. Open an issue with the column names and what did not fit. **Never attach real member data.**

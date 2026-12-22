@@ -1,0 +1,99 @@
+# 5. Moving your data
+
+Changing a member system is frightening because it touches money and doors on the same day. Harbor treats the move as a feature with its own screens, commands and tests. The aim is that nothing about the final day is being done for the first time.
+
+## Principles
+
+- **Plain files.** A move is a folder of CSV files with [documented columns](../import-format-v1.md). If your old system can export a spreadsheet, you can move.
+- **Your old ids stay.** Every row carries its key from the old system. Harbor makes its own id and remembers the pair, so an old card number or a saved link can still be resolved.
+- **Check before writing.** A check reads the whole folder and lists every problem in plain words, with the file and the line. It touches nothing.
+- **Preview before loading.** The preview compares the folder with Harbor and says how many rows are new, changed, the same, edited here since, or refused.
+- **Run it as often as you like.** The same folder twice changes nothing. A newer folder applies only what changed. That is how the two systems are kept together for weeks.
+- **A bad row never blocks a good one.** It is refused with a reason, along with rows that depend on it, and listed for fixing. Good rows load.
+- **Work done in Harbor is not lost.** If staff changed a record after it was loaded, a later import leaves it alone and reports it. Overwriting is a deliberate choice.
+- **Nothing is deleted.** A row that disappears from a newer folder is reported.
+- **Every row is accounted for.** After a load, reconcile proves that rows in the files equal rows loaded plus rows refused, and that money agrees by club and currency.
+- **No card numbers.** Payment methods move as the payment provider's references. A value that looks like a card number is refused, and never written to the database or a log.
+
+## The format
+
+A folder, or a zip of it, with a small `harbor.json` and up to thirteen CSV files. Only `clubs.csv` and `people.csv` are needed to start.
+
+| File | What it brings |
+| --- | --- |
+| `clubs.csv` | Locations, time zones, currencies |
+| `people.csv` | Everyone, including children and people who only pay |
+| `contacts.csv` | Emails, phones, addresses. Several per person, and an address can be shared |
+| `households.csv`, `household_members.csv` | Families |
+| `relationships.csv` | Who may book, pay, view, sign or pick up for whom |
+| `plans.csv` | What people hold |
+| `memberships.csv` | Each membership with its payer, state, dates and price |
+| `membership_people.csv` | Everyone a membership covers |
+| `freezes.csv` | Past, current and coming freezes |
+| `payment_methods.csv` | References held by the payment provider |
+| `balances.csv` | What each payer owes, or has in credit, on a date |
+| `notes.csv` | Staff notes with their dates |
+
+Bookings, documents, entries, packs and gift cards join the format as those modules are built. New files and new optional columns are additions, so a version 1 folder keeps working.
+
+## The steps of a move
+
+| Step | What you do | You are done when |
+| --- | --- | --- |
+| 1. Map | Download the blank files. Match your old system's columns to them. Decide what to leave behind, such as old leads | Every file you need has a source |
+| 2. Check | Run the check and fix the export, not the files by hand | No refusals you cannot explain |
+| 3. Trial load | Load into a test install | Reconcile passes |
+| 4. Look | Staff open twenty members they know well, on both systems | They agree on every one |
+| 5. Keep current | Export and import on a schedule, daily or hourly | Each run is quiet |
+| 6. Prove billing | Work out a month in Harbor without charging and compare it line by line with the old system | Every difference is fixed or explained, two months in a row |
+| 7. Rehearse | Do the switch from start to finish on the test install, and switch back | The rehearsal fits in the time you have |
+| 8. Switch | One club at a time: stop changes in the old system, run the last import, reconcile, open | Reconcile passes and the desk is open |
+| 9. Keep the old copy | Leave the old system readable until a full billing month has closed | Finance has signed it off |
+
+Choose the smallest or newest club to go first. Move billing on its own date, right after a run closes and never in the middle of one.
+
+### Switching back
+
+Until step 9, switching back must stay possible. Export from Harbor writes the same files, including everything changed since the switch, so the old system can be brought up to date. Rehearse this once. A plan to go back that has not been tried is not a plan.
+
+## How a load works
+
+```mermaid
+flowchart TD
+  a[Folder or zip] --> b[Check every row and every link between files]
+  b --> c{Seen before?}
+  c -- no --> d[Create]
+  c -- same content --> e[Leave alone]
+  c -- changed in the file only --> f[Update]
+  c -- changed in Harbor too --> g[Keep Harbor's and report]
+  b -- problem --> h[Refuse with a reason]
+  d --> i[Reconcile]
+  e --> i
+  f --> i
+  g --> i
+  h --> i
+```
+
+- Files load in the order of their links: clubs, people, then everything that points at them.
+- Rows are written in batches. Each batch is one transaction together with the record of what was loaded, so a stopped load carries on from where it was.
+- Two loads from the same source cannot run at once.
+- A row is recognized by the source name, the file and the old id. A fingerprint of its content says whether it changed.
+- A balance is a ledger transaction against an opening balance account. A changed balance posts the difference, because ledger lines are never edited.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `harbor import format` | Prints the format reference |
+| `harbor import template <folder>` | Writes blank files with the right headings |
+| `harbor import check <folder>` | Lists every problem. Needs no database |
+| `harbor import preview <folder>` | Says what a load would do |
+| `harbor import run <folder>` | Loads it |
+| `harbor import reconcile <folder>` | Proves the load, or says exactly where it differs |
+| `harbor export <folder>` | Writes everything back out in the same format |
+
+The back office has the same steps under **Move data** for people who do not use a terminal.
+
+## Leaving Harbor
+
+`harbor export` is complete and free of any lock. A test in this repository exports an install, loads it into an empty one and exports again, and fails if the two exports differ.

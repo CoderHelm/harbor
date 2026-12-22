@@ -1,0 +1,107 @@
+# 3. Data model
+
+## Conventions
+
+- One PostgreSQL schema per module.
+- Ids are `uuid` version 7. Times are `timestamptz` in UTC. A business date, such as a billing date, is a `date` in the club's time zone.
+- Money is `amount_minor bigint` with `currency char(3)`.
+- A record that can change has `version int`, raised on each change. The API returns it as the `ETag` and expects it back in `If-Match`.
+- Rows are not deleted. A record that stops applying gets an end date or a closed state. Erasing a person on request is the one planned exception, covered on the [security page](07-security.md).
+- A list of allowed values is a `CHECK`. A list the club can extend is a table.
+- No key from another system is ever a primary key.
+
+## Tables
+
+Tables marked **built** exist today. The others are the agreed shape for work on the [roadmap](08-roadmap.md) and may gain detail when they are built.
+
+### People
+
+| Table | One row is | |
+| --- | --- | --- |
+| `person` | A human being, for life | built |
+| `person_contact` | An email, a phone or an address | built |
+| `person_external_ref` | A person's key in another system | built |
+| `household`, `household_member` | People who share a home, and each person in it | built |
+| `relationship_kind`, `relationship` | A kind of tie, and one person's standing toward another with its rights | built |
+| `person_note` | A note staff wrote | built |
+| `login_identity`, `login_invite` | A member's login, and an invitation to take over a profile | |
+| `company`, `company_agreement`, `company_member` | A company, what it agreed to pay, who it covers | |
+| `person_field`, `person_field_value` | A field the club adds, and its values | |
+| `consent`, `block` | A yes or no to contact, and a stop on entering, booking, buying or signing in | |
+
+Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
+
+### Catalog
+
+| Table | One row is | |
+| --- | --- | --- |
+| `plan` | A membership plan and its terms | built |
+| `product_kind`, `product`, `product_version` | What is sold, and how it stood in one published version | |
+| `price`, `price_rule`, `promotion` | Dated amounts and what changes them | |
+| `entitlement_kind`, `product_entitlement` | What a purchase lets a person do | |
+| `policy` | A freeze, cancellation, unpaid balance or booking rule | |
+| `accounting_map` | The account and tax category for a product at a club | |
+| `document_template`, `form`, `document_requirement`, `message_trigger` | Paperwork and messages | |
+
+When versioned products arrive, each existing plan becomes version one of a product and memberships keep pointing at it.
+
+### Memberships
+
+| Table | One row is | |
+| --- | --- | --- |
+| `membership` | A plan held by a payer at a club | built |
+| `membership_person` | A person it covers | built |
+| `membership_price_line` | One part of what it costs, with a reason | built |
+| `membership_freeze` | A freeze and its dates | built |
+| `membership_addon`, `membership_change` | An extra, and a dated change | |
+| `entitlement_grant`, `entitlement_usage` | What a person may use, and each use | |
+
+### Billing
+
+| Table | One row is | |
+| --- | --- | --- |
+| `account` | Who pays, at which club | built |
+| `payment_method` | A stored way to pay: the provider's reference and never a card number | built |
+| `ledger_account`, `ledger_entry` | The chart of accounts, and one line of a balanced transaction | built |
+| `invoice`, `invoice_line`, `payment`, `payment_allocation`, `refund`, `dispute` | Bills and the money against them | |
+| `billing_run`, `billing_run_item` | A monthly run, and one membership in it | |
+| `order`, `order_line`, `gift_card`, `installment_plan`, `installment` | Sales and ways of paying over time | |
+| `debt_case`, `debt_step` | An unpaid balance and each step taken | |
+| `tax_rate`, `terminal`, `drawer_count`, `bank_deposit`, `stock_item`, `stock_movement` | The front desk and finance | |
+
+### Bookings
+
+`activity_group`, `activity`, `resource`, `season`, `offering`, `offering_part`, `session_series`, `session`, `enrollment`, `booking`, `waitlist_entry`, `instructor`, `qualification`, `instructor_availability`, `session_staff`, `level`, `person_level`, `team`, `team_member`, `resource_hold`. None are built yet.
+
+A weekly pattern (`session_series`) makes dated sessions. A course, a camp or a league season is an `offering` that people enroll in. A room held for upkeep is a `resource_hold`, so nobody needs to invent a fake class to block a room.
+
+### Access and documents
+
+`desk`, `door`, `machine`, `entry_credential`, `entry`, `allow_list_version`, `file`, `document`, `signature`, `form_answer`, `message_log`. None are built yet.
+
+### Platform
+
+| Table | One row is | |
+| --- | --- | --- |
+| `club` | A location, with its time zone and currency | built |
+| `staff_user`, `staff_session`, `sign_in_link` | A staff member, a signed in browser, a link that works once | built |
+| `api_key` | A key a system calls with, stored as a hash | built |
+| `audit_log` | Who did what, with before and after | built |
+| `outbox_event` | An event, saved with its change | built |
+| `request_key` | A change request already seen, with its answer | built |
+| `import_batch`, `import_file`, `import_record`, `import_rejection` | A load, its files, what each row became, and each refused row | built |
+| `legal_entity`, `role`, `role_grant`, `setting`, `webhook_subscription`, `webhook_delivery` | The rest of running an organization | |
+
+## What the database itself refuses
+
+These hold even if the program has a bug.
+
+- Changing or deleting a ledger line or an audit entry.
+- Committing a ledger transaction whose lines do not sum to zero in each currency.
+- A negative or zero length range of dates.
+- Two primary emails for one person, or one person twice in the same household at once.
+- A person related to themselves.
+- A price override or a free membership without a reason.
+- The same row from the same old system loaded as two records.
+
+Append only and balanced ledgers are held by two small triggers. They are the only triggers in the schema: a role with fewer grants would do part of the same job, but only for clubs that set one up.

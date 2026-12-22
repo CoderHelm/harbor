@@ -1,0 +1,22 @@
+# Harbor specification
+
+Harbor is an open source system of record for clubs: gyms, sports centers, swim and racquet clubs, and anyone who runs memberships, classes, courses and a front desk.
+
+This folder says what Harbor is, how it is built and in what order. When code and spec disagree, one of them is a bug: fix it in the same pull request.
+
+| Page | What it settles |
+| --- | --- |
+| [1. Product](01-product.md) | Who it is for, what it does, the rules every feature follows |
+| [2. Architecture](02-architecture.md) | Rust, PostgreSQL, one program, and why |
+| [3. Data model](03-data-model.md) | The modules, their tables and what the database itself refuses |
+| [4. API and events](04-api-and-events.md) | How other software reads, changes and reacts |
+| [5. Moving your data](05-moving-your-data.md) | Getting out of an old system safely, and out of Harbor too |
+| [6. The back office](06-back-office.md) | What staff see, and the standard every screen meets |
+| [7. Security and privacy](07-security.md) | Sign-in, permissions, personal data, reporting a problem |
+| [8. Roadmap](08-roadmap.md) | What is built, what is next, and when each part counts as done |
+
+The import file format is a contract with its own page: [Import format, version 1](../import-format-v1.md). It is generated from the code.
+
+## Changing the spec
+
+Open a pull request that edits the page. Say what changes for someone running Harbor and what happens to data they already have. A change to the API, an event or the import format also follows the compatibility rules on the page that covers it.

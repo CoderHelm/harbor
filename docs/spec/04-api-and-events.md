@@ -1,0 +1,54 @@
+# 4. API and events
+
+## API rules
+
+| Subject | Rule |
+| --- | --- |
+| Address | Every route starts with `/v1`. JSON in and out. The description is served at `/v1/openapi.json` and generated from the code |
+| Who is calling | A staff session cookie, or a key in `X-Api-Key`. Member tokens arrive with member sign-in |
+| Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs gets `409` |
+| Record versions | A read returns `ETag`. A change sends it back in `If-Match`. A stale version gets `412` |
+| Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault |
+| Lists | `limit` and `after`. The answer carries `next` when there is more |
+| Formats | Times in ISO 8601 UTC, dates as `YYYY-MM-DD`, money as `amount_minor` and `currency` |
+| Compatibility | Within `/v1` fields are only added. Removing or changing one needs `/v2`, with the old version kept for at least twelve months |
+
+A read only GraphQL endpoint for screens that need many related records is planned. Changes will always go through the routes above, so there is one path to audit.
+
+## Permissions
+
+A key names what it may do. Staff roles use the same names.
+
+| Permission | Allows |
+| --- | --- |
+| `people.read`, `people.write` | Reading and changing people, households and notes |
+| `imports.run` | Checking and running imports |
+| `export.read` | Taking all data out |
+| `audit.read` | Reading the audit log |
+
+## Events
+
+Every change writes one row to `outbox_event` in the same transaction. Either both exist or neither does.
+
+```json
+{
+  "id": "0193c1f0-7a10-7000-8000-000000000001",
+  "type": "person.updated",
+  "version": 1,
+  "occurred_at": "2030-01-15T14:02:11Z",
+  "subject": { "type": "person", "id": "0193c1f0-7a10-7000-8000-0000000000aa" },
+  "sequence": 4,
+  "actor": { "kind": "staff", "id": "0193c1f0-7a10-7000-8000-0000000000bb" },
+  "data": { "changed": ["preferred_name"] }
+}
+```
+
+- Delivery is at least once. A reader ignores an `id` it has handled.
+- Order is not promised. A reader keeps the highest `sequence` it has applied for a subject and drops anything older.
+- An event carries ids and the names of fields that changed. It carries no name, email, address or card detail. A reader that needs more asks the API with its own key.
+- A version of an event only gains optional fields.
+- An import writes one `import.finished` event, and not one per row. A reader that needs the rows asks for an export or reads the API.
+
+### Webhooks
+
+Planned. Each delivery is a `POST` of the event, signed with HMAC SHA-256 over the time and the body. An answer in the 200s within ten seconds counts as delivered. Anything else is tried again with growing gaps for about a day, and staff can send any delivery again.
