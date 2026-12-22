@@ -37,8 +37,8 @@ test("a link signs in once, and never stays in the address", async ({ browser })
 
 test("the overview leads to the people behind a number", async () => {
   await page.goto("/");
-  await page.getByRole("link", { name: /unpaid balance/ }).click();
-  await expect(page.getByLabel("Standing")).toHaveValue("owes");
+  await page.getByRole("link", { name: /owe money/ }).click();
+  await expect(page.getByLabel("Status")).toHaveValue("owes");
   await page.locator("tbody tr").first().getByRole("link").click();
   await expect(page.getByLabel("Needs attention")).toContainText("Owes $");
 });
@@ -56,26 +56,27 @@ test("anyone is found from the keyboard", async () => {
 
 test("a person is added, put right and written about, and it is all on record", async () => {
   await page.goto("/members");
-  await page.getByRole("button", { name: "Add a person" }).click();
+  await page.getByRole("button", { name: "Add a member" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Add person" }).click();
+  await dialog.getByRole("button", { name: "Add member" }).click();
   await expect(dialog.getByText("This is needed.")).toBeVisible();
   const last = `Test${Date.now()}`;
   await dialog.getByLabel("First name").fill("Wren");
   await dialog.getByLabel("Last name").fill(last);
-  await dialog.getByRole("button", { name: "Add person" }).click();
+  await dialog.getByRole("button", { name: "Add member" }).click();
   await expect(page.getByRole("heading", { name: `Wren ${last}` })).toBeVisible();
   await page.getByRole("button", { name: "Edit" }).click();
   await dialog.getByLabel("Goes by").fill("Wrenny");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Goes by Wrenny")).toBeVisible();
-  await page.getByPlaceholder("Write a note").fill("Prefers mornings.");
-  await page.getByRole("button", { name: "Save note" }).click();
-  // The saved one, and not what is still in the box.
+  await page.getByRole("button", { name: "Add a note" }).click();
+  await dialog.getByLabel("Note", { exact: true }).fill("Prefers mornings.");
+  await dialog.getByRole("button", { name: "Save note" }).click();
   await expect(page.locator(".notes").getByText("Prefers mornings.")).toBeVisible();
-  await expect(page.getByText("preferred name:")).toBeVisible();
+  await page.getByRole("link", { name: "History" }).click();
+  await expect(page.getByText("preferred name:")).toContainText("Wrenny");
   await page.goto("/activity");
-  await expect(page.getByRole("listitem").filter({ hasText: "wrote a note about" }).first()).toContainText(`Wren ${last}`);
+  await expect(page.getByRole("row").filter({ hasText: "Wrote a note about" }).first()).toContainText(`Wren ${last}`);
 });
 
 test("files are checked before anything is saved, and every row is accounted for", async () => {
@@ -132,7 +133,8 @@ test("everything can be taken out", async () => {
 
 test("signing out ends the session", async () => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: /^Account of/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await page.goto("/members");
   await expect(page).toHaveURL(/sign-in/);
