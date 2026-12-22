@@ -156,6 +156,16 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id, state) in left {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
+            // Weekly patterns keep making their sessions for as long as Harbor runs.
+            let keep = app.clone();
+            tokio::spawn(async move {
+                loop {
+                    if let Err(e) = keep.start(Job::Schedule).await {
+                        tracing::error!(error = %e, "the schedule could not be carried on");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                }
+            });
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             axum::serve(listener, router(app)).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
@@ -174,6 +184,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             load(&app, &folder, "Tidewater demo", false).await?;
+            harbor::schedule::demo::seed(&app).await?;
         }
         Command::SignInLink { store, email, name, url } => {
             if !email.contains('@') {

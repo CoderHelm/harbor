@@ -1,0 +1,160 @@
+//! What the schedule asks of the catalog, memberships and documents: who may book, when, and what it costs.
+//! No other file here reads their tables.
+
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+use crate::error::Result;
+
+/// The booking rule of one activity at one club.
+#[derive(FromRow, Clone)]
+pub struct Terms {
+    pub who: String,
+    pub opens_days: i32,
+    pub closes_minutes: i32,
+    pub cancel_minutes: i32,
+    pub waitlist_cutoff_minutes: i32,
+    pub late_cancel: String,
+    pub no_show: String,
+    pub fee_minor: Option<i64>,
+}
+
+impl Terms {
+    pub fn opens(&self, starts: DateTime<Utc>) -> DateTime<Utc> {
+        starts - Duration::days(self.opens_days.into())
+    }
+    pub fn closes(&self, starts: DateTime<Utc>) -> DateTime<Utc> {
+        starts - Duration::minutes(self.closes_minutes.into())
+    }
+    /// Cancelling after this has a cost.
+    pub fn free_until(&self, starts: DateTime<Utc>) -> DateTime<Utc> {
+        starts - Duration::minutes(self.cancel_minutes.into())
+    }
+    /// After this nobody moves up on their own, so nobody is booked into something about to start without knowing.
+    pub fn waitlist_until(&self, starts: DateTime<Utc>) -> DateTime<Utc> {
+        starts - Duration::minutes(self.waitlist_cutoff_minutes.into())
+    }
+}
+
+pub async fn terms(db: &mut PgConnection, activity: Uuid, club: Uuid) -> Result<Terms> {
+    Ok(sqlx::query_as(
+        "SELECT r.who, r.opens_days, r.closes_minutes, r.cancel_minutes, r.waitlist_cutoff_minutes, r.late_cancel, r.no_show, r.fee_minor
+         FROM bookings.activity_at a JOIN bookings.booking_rule r ON r.id = a.rule_id WHERE a.id = $1 AND a.club_id = $2",
+    )
+    .bind(activity)
+    .bind(club)
+    .fetch_one(db)
+    .await?)
+}
+
+/// What lets a person in.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cover {
+    /// Nothing is needed.
+    Open,
+    Membership(String),
+    Pack {
+        id: Uuid,
+        name: String,
+        left: i32,
+    },
+}
+
+/// The membership or pack that covers this, or nothing.
+pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, date: NaiveDate) -> Result<Option<Cover>> {
+    let Some(needs) = needs else { return Ok(Some(Cover::Open)) };
+    let plan: Option<(String,)> = sqlx::query_as(
+        "SELECT p.name FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN catalog.plan p ON p.id = m.plan_id
+         WHERE mp.person_id = $1 AND (mp.ends_on IS NULL OR mp.ends_on >= $3) AND m.state IN ('active', 'pending', 'frozen')
+           AND m.starts_on <= $3 AND (m.ends_on IS NULL OR m.ends_on >= $3)
+           -- a freeze counts on the date of the session and not on the day of booking
+           AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= $3 AND (f.ends_on IS NULL OR f.ends_on >= $3))
+           AND (EXISTS (SELECT 1 FROM bookings.entitlement WHERE code = $2 AND every_plan)
+             OR EXISTS (SELECT 1 FROM bookings.plan_entitlement WHERE plan_id = m.plan_id AND entitlement = $2))
+         ORDER BY m.starts_on LIMIT 1",
+    )
+    .bind(person)
+    .bind(needs)
+    .bind(date)
+    .fetch_optional(&mut *db)
+    .await?;
+    if let Some((name,)) = plan {
+        return Ok(Some(Cover::Membership(name)));
+    }
+    // The pack that runs out first is used first.
+    let pack: Option<(Uuid, String, i32)> = sqlx::query_as(
+        "SELECT id, name, sessions - used FROM bookings.pack
+         WHERE person_id = $1 AND entitlement = $2 AND used < sessions AND (expires_on IS NULL OR expires_on >= $3) ORDER BY expires_on NULLS LAST, id LIMIT 1",
+    )
+    .bind(person)
+    .bind(needs)
+    .bind(date)
+    .fetch_optional(db)
+    .await?;
+    Ok(pack.map(|(id, name, left)| Cover::Pack { id, name, left }))
+}
+
+/// Takes one session from a pack. Answers whether there was one left.
+pub async fn take(db: &mut PgConnection, pack: Uuid) -> Result<bool> {
+    let taken = sqlx::query("UPDATE bookings.pack SET used = used + 1 WHERE id = $1 AND used < sessions").bind(pack).execute(db).await?;
+    Ok(taken.rows_affected() > 0)
+}
+
+pub async fn give_back(db: &mut PgConnection, pack: Uuid) -> Result<()> {
+    sqlx::query("UPDATE bookings.pack SET used = used - 1 WHERE id = $1").bind(pack).execute(db).await?;
+    Ok(())
+}
+
+pub async fn is_member(db: &mut PgConnection, person: Uuid, date: NaiveDate) -> Result<bool> {
+    let (is,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+           WHERE mp.person_id = $1 AND (mp.ends_on IS NULL OR mp.ends_on >= $2) AND m.state IN ('active', 'pending', 'frozen')
+             AND m.starts_on <= $2 AND (m.ends_on IS NULL OR m.ends_on >= $2))",
+    )
+    .bind(person)
+    .bind(date)
+    .fetch_one(db)
+    .await?;
+    Ok(is)
+}
+
+/// Why this person may not book at all on this date.
+pub async fn blocks(db: &mut PgConnection, person: Uuid, date: NaiveDate) -> Result<Vec<String>> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT reason FROM bookings.booking_block WHERE person_id = $1 AND starts_on <= $2 AND (ends_on IS NULL OR ends_on >= $2) ORDER BY starts_on, id",
+    )
+    .bind(person)
+    .bind(date)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|r| r.0).collect())
+}
+
+pub async fn has_document(db: &mut PgConnection, person: Uuid, name: &str, date: NaiveDate) -> Result<bool> {
+    let (has,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM bookings.document_on_file WHERE person_id = $1 AND lower(name) = lower($2) AND (expires_on IS NULL OR expires_on >= $3))",
+    )
+    .bind(person)
+    .bind(name)
+    .bind(date)
+    .fetch_one(db)
+    .await?;
+    Ok(has)
+}
+
+/// Whether one person holds the right to book for another.
+pub async fn books_for(db: &mut PgConnection, holder: Uuid, person: Uuid) -> Result<bool> {
+    if holder == person {
+        return Ok(true);
+    }
+    let (may,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM people.relationship WHERE from_person_id = $1 AND to_person_id = $2 AND 'book_for' = ANY(rights)
+           AND (starts_on IS NULL OR starts_on <= current_date) AND (ends_on IS NULL OR ends_on >= current_date))",
+    )
+    .bind(holder)
+    .bind(person)
+    .fetch_one(db)
+    .await?;
+    Ok(may)
+}

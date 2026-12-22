@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
-use crate::{events, export, imports, mapping, overview, people, plans, updates, web};
+use crate::{events, export, imports, mapping, overview, people, plans, schedule, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -48,6 +48,7 @@ pub enum Job {
     Load(Uuid),
     Export(Uuid),
     Tidy,
+    Schedule,
 }
 
 impl App {
@@ -91,9 +92,20 @@ impl App {
                 }
             }
             Job::Export(id) => export::run(self, id).await?,
-            Job::Tidy => tidy(self).await?,
+            Job::Tidy => {
+                tidy(self).await?;
+                self.keep_schedule(deadline).await?;
+            }
+            Job::Schedule => self.keep_schedule(deadline).await?,
         }
         self.publish().await;
+        Ok(())
+    }
+
+    async fn keep_schedule(&self, deadline: Option<Instant>) -> Result<()> {
+        if !schedule::upkeep(self, deadline).await? {
+            self.queue(Job::Schedule).await?;
+        }
         Ok(())
     }
 }
@@ -167,6 +179,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .merge(schedule::routes())
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
