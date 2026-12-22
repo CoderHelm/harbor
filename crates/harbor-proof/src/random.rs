@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::bank::{Back, Book, Charge, Event, Next, State};
 use crate::reader::{AtReader, READER};
 use crate::relay::Cut;
-use crate::world::{Member, PRICE, World, list, number, string, token};
+use crate::world::{FINANCE, Member, PRICE, World, list, number, string, token};
 
 const DESK: &str = "V400m-100000001";
 /// Whom the steps are about: a card, a card and a spare one, a bank account, a card, and a company
@@ -274,14 +274,14 @@ impl World {
             Step::Refund(n, still_owed) => {
                 if let Some((payment, bill)) = self.paid_month(n).await? {
                     let body = json!({ "reason": "Asked at the desk", "owes_less": !still_owed });
-                    if self.post(&format!("/v1/payments/{payment}/refunds"), body).await?.went()? && !still_owed {
+                    if self.post_as(FINANCE, &format!("/v1/payments/{payment}/refunds"), body).await?.went()? && !still_owed {
                         self.not_owed(m, n, bill);
                     }
                 }
             }
             Step::CreditNote(n) => {
                 if let Some((_, bill)) = self.paid_month(n).await?
-                    && self.post(&format!("/v1/invoices/{bill}/credit"), json!({ "reason": "Agreed with the manager" })).await?.went()?
+                    && self.post_as(FINANCE, &format!("/v1/invoices/{bill}/credit"), json!({ "reason": "Agreed with the manager" })).await?.went()?
                 {
                     self.not_owed(m, n, bill);
                 }

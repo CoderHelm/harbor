@@ -1,7 +1,8 @@
 //! Stories of somebody who signs in. Money that goes back, a run and the provider's account need a
 //! person who proved a moment ago who they are.
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
+use harbor_proof::bank::Next;
 use harbor_proof::person::Press;
 use harbor_proof::world::{Member, PRICE, World};
 use serde_json::{Value, json};
@@ -103,5 +104,77 @@ async fn nothing_moves_money_without_the_key_of_one_press() -> Result<()> {
     }
     let after = w.book().await?;
     ensure!(before.charges.len() == after.charges.len() && after.refunds.is_empty(), "money moved without a key");
+    w.proven().await
+}
+
+/// Everything a key can be given for money. What it may not do with it, it may never do.
+const ALL: [&str; 4] = ["billing.read", "billing.write", "billing.refund", "settings.manage"];
+
+#[tokio::test]
+async fn a_key_never_lets_a_run_go() -> Result<()> {
+    let mut w = World::open(vec![Member::card(); 3]).await?;
+    let key = w.key(&ALL).await?;
+    let run = w.preview_to_approve().await?;
+    w.refused_to_a_key(&key, &w.press_on_run(&run, "approve").await?).await?;
+    w.act_as(1, &run, json!({ "action": "approve" })).await?;
+    w.refused_to_a_key(&key, &w.press_on_run(&run, "start").await?).await?;
+    ensure!(w.book().await?.charges.is_empty(), "a key charged somebody");
+    w.act(&run, json!({ "action": "start", "first": 1 })).await?;
+    w.run_in(&run, &["paused"]).await?;
+    w.quiet().await?;
+    let before = w.book().await?.charges.len();
+    w.refused_to_a_key(&key, &w.press_on_run(&run, "resume").await?).await?;
+    ensure!(w.book().await?.charges.len() == before, "a key charged somebody");
+    w.act(&run, json!({ "action": "resume" })).await?;
+    w.finished(&run).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_key_never_changes_the_provider() -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    let key = w.key(&ALL).await?;
+    w.refused_to_a_key(&key, &w.press_to_rename_provider("Front desk")).await?;
+    ensure!(w.provider_name().await?.is_empty(), "a key changed the provider's account");
+    w.bill().await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_key_never_gives_up_on_a_debt() -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    let key = w.key(&ALL).await?;
+    w.next(0, vec![Next::Refuse("51".into())]).await?;
+    w.bill().await?;
+    let list = format!("/v1/billing/debts?club_id={}&limit=200", w.club);
+    let debt = w.get(&list).await?["debts"][0]["id"].as_str().context("nobody is shown to owe anything")?.to_string();
+    w.post(&format!("/v1/billing/debts/{debt}/write-off"), json!({ "reason": "Asked at the desk" })).await?.done()?;
+    let asked = w.get(&list).await?["debts"][0]["write_off"]["id"].as_str().context("nobody is shown to have asked")?.to_string();
+    w.refused_to_a_key(&key, &Press::new(format!("/v1/billing/write-offs/{asked}"), json!({ "approve": true }))).await?;
+    // The debt is still there, so it is tried again and paid.
+    w.days(8).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_key_does_with_money_only_what_it_was_given() -> Result<()> {
+    let mut w = World::open(vec![Member::card(); 2]).await?;
+    let path = format!("/v1/clubs/{}/billing", w.club);
+    let version = w.get(&path).await?["settings"]["version"].as_i64().context("the settings have no version")?;
+    w.limit_refunds(version, 5_000).await?;
+    w.bill().await?;
+    let payment = paid_by_first(&w).await?;
+    let reads = w.key(&["billing.read"]).await?;
+    w.refused_to_a_key(&reads, &Press::cash(w.account(0), PRICE)).await?;
+    w.refused_to_a_key(&reads, &Press::part_of_a_refund(&payment, 4_000)).await?;
+    ensure!(w.book().await?.refunds.is_empty(), "a key that only reads gave money back");
+    let takes = w.key(&["billing.read", "billing.write"]).await?;
+    ensure!(!w.press_with_key(&takes, &Press::refund(&payment)).await?.went()?, "a key gave back more than the limit");
+    // The second one would be within the limit by itself, and is not together with the first.
+    w.press_with_key(&takes, &Press::part_of_a_refund(&payment, 4_000)).await?.done()?;
+    ensure!(!w.press_with_key(&takes, &Press::part_of_a_refund(&payment, 4_000)).await?.went()?, "a key went past the limit in two steps");
+    w.days(1).await?;
+    let back: i64 = w.book().await?.refunds.iter().map(|r| r.amount).sum();
+    ensure!(back == 4_000, "{back} went back");
     w.proven().await
 }

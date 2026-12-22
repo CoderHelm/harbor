@@ -164,6 +164,8 @@ pub enum Event {
     /// Whether notices about a dispute name the payment in `originalReference`, which a
     /// merchant has to switch on for some of them.
     NameOriginals(bool),
+    /// The provider gives back whatever it is asked for, also more than was paid.
+    RefundsUnchecked,
     /// What happens at a card reader when it is next asked for a payment.
     AtReader {
         device: String,
@@ -206,6 +208,7 @@ pub struct Bank {
     keys: HashMap<String, Answered>,
     keys_refused: bool,
     name_originals: bool,
+    refunds_unchecked: bool,
     /// Notices that were not taken yet, in the order they were made.
     pub outbox: Vec<Notice>,
     made: u64,
@@ -225,6 +228,7 @@ impl Default for Bank {
             keys: HashMap::new(),
             keys_refused: false,
             name_originals: true,
+            refunds_unchecked: false,
             outbox: Vec::new(),
             made: 0,
             batches: 0,
@@ -446,7 +450,7 @@ impl Bank {
         let before: i64 = self.book.refunds.iter().filter(|r| r.payment == payment && matches!(r.state, Back::Asked | Back::Given)).map(|r| r.amount).sum();
         let why = if c.state != State::Taken {
             "Transaction hasn't been captured, refund not possible"
-        } else if amount <= 0 || before + amount > c.amount {
+        } else if amount <= 0 || before + amount > c.amount && !self.refunds_unchecked {
             "Requested refund amount too high"
         } else {
             ""
@@ -610,6 +614,7 @@ impl Bank {
             Event::Next { token, what } => self.next.entry(token).or_default().extend(what),
             Event::KeysRefused(refused) => self.keys_refused = refused,
             Event::NameOriginals(named) => self.name_originals = named,
+            Event::RefundsUnchecked => self.refunds_unchecked = true,
             Event::Payout => self.pay_out(now)?,
             Event::AtReader { device, what } => self.at_reader(device, what),
             Event::NobodyAtReader { device } => self.nobody_at_reader(&device),

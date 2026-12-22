@@ -2,9 +2,12 @@
 //! key is never asked to prove who holds it.
 
 use anyhow::{Context, Result, ensure};
+use chrono::TimeDelta;
 use serde_json::{Value, json};
 
-use crate::world::{Reply, World, number, string};
+use crate::world::{FINANCE, Reply, World, list, number, string};
+
+const AT_THE_DESK: [(&str, &str); 2] = [("Finance", "finance@example.com"), ("Manager", "manager@example.com")];
 
 pub struct Person {
     cookie: String,
@@ -20,19 +23,58 @@ pub struct Press {
 }
 
 impl Press {
-    fn new(path: String, body: Value) -> Self {
+    pub fn new(path: String, body: Value) -> Self {
         Self { method: "POST", path, body, version: None, key: uuid::Uuid::new_v4().to_string() }
     }
 
     pub fn refund(payment: &str) -> Self {
         Self::new(format!("/v1/payments/{payment}/refunds"), json!({ "reason": "Asked at the desk", "owes_less": false }))
     }
+
+    pub fn part_of_a_refund(payment: &str, amount: i64) -> Self {
+        Self::new(format!("/v1/payments/{payment}/refunds"), json!({ "reason": "Asked at the desk", "owes_less": false, "amount_minor": amount }))
+    }
+
+    pub fn cash(account: &str, amount: i64) -> Self {
+        Self::new("/v1/payments".into(), json!({ "account_id": account, "amount_minor": amount, "how": "cash" }))
+    }
 }
 
 impl World {
-    /// Signs somebody in with a link that works once. The first one becomes an administrator.
+    /// Lets the second one at the desk in, with the same role as the first. A Harbor that knows no
+    /// roles lets everybody do everything.
+    pub(crate) async fn invite(&self) -> Result<()> {
+        let roles = self.send(FINANCE, "GET", "/v1/roles", &[], None).await?;
+        if !roles.body["roles"].is_array() {
+            return Ok(());
+        }
+        let all = list(&roles.body["roles"]).iter().find(|r| r["everything"] == true).context("no role may do everything")?;
+        let (name, email) = AT_THE_DESK[1];
+        let who = json!({ "name": name, "email": email, "way": "link", "roles": [{ "role_id": all["id"], "clubs": null }] });
+        self.post_as(FINANCE, "/v1/staff", who).await?.done().map(drop)
+    }
+
+    /// The session of one of the two at the desk. They sign in again well before it is too old.
+    pub(crate) async fn signed_in(&self, n: usize) -> Result<String> {
+        let mut sessions = self.sessions.lock().await;
+        let now = self.clock.now()?;
+        if let Some((cookie, _)) = sessions[n].as_ref().filter(|(_, at)| now - *at < TimeDelta::minutes(5)) {
+            return Ok(cookie.clone());
+        }
+        let cookie = self.sign_in_as(n).await?.cookie;
+        sessions[n] = Some((cookie.clone(), now));
+        Ok(cookie)
+    }
+
+    /// The first of the two at the desk signs in, in a session of its own.
     pub async fn sign_in(&self) -> Result<Person> {
-        let said = self.command(&["sign-in-link", "finance@example.com", "--name", "Finance"]).await?;
+        self.sign_in_as(0).await
+    }
+
+    /// With a link that works once. The first one ever becomes an administrator.
+    async fn sign_in_as(&self, n: usize) -> Result<Person> {
+        let (name, email) = AT_THE_DESK[n];
+        let said = self.command(&["sign-in-link", email, "--name", name]).await?;
         let token = said.lines().find_map(|l| l.split_once("/sign-in#")).context("there was no link")?.1.trim().to_string();
         let at = self.http.post(format!("{}/v1/session", self.doors[0])).header("x-harbor-request", "1").json(&json!({ "token": token }));
         let said = at.send().await?;
@@ -73,7 +115,9 @@ impl World {
         }
         let said = r.send().await?;
         let status = said.status().as_u16();
-        Ok(Reply { to: format!("{} {}", press.method, press.path), status, body: serde_json::from_slice(&said.bytes().await?).unwrap_or(Value::Null) })
+        let body = serde_json::from_slice(&said.bytes().await?).unwrap_or(Value::Null);
+        self.quiet().await?;
+        Ok(Reply { to: format!("{} {}", press.method, press.path), status, body })
     }
 
     pub async fn press(&self, who: &Person, press: &Press) -> Result<Reply> {
@@ -97,5 +141,37 @@ impl World {
         let again = self.press(who, press).await?.done()?;
         ensure!(first["id"] == again["id"], "the same press did two things: {first} and {again}");
         Ok(first)
+    }
+
+    /// A new key that may do only this.
+    pub async fn key(&self, may: &[&str]) -> Result<String> {
+        let said = self.command(&[&["api-key", "Another program"][..], may].concat()).await?;
+        Ok(said.lines().last().context("no key was made")?.trim().to_string())
+    }
+
+    /// The same press by a program with a key.
+    pub async fn press_with_key(&self, key: &str, press: &Press) -> Result<Reply> {
+        let mut r = self.http.request(press.method.parse()?, format!("{}{}", self.doors[0], press.path));
+        r = r.header("x-api-key", key).header("idempotency-key", &press.key).json(&press.body);
+        if let Some(version) = press.version {
+            r = r.header("if-match", format!("\"{version}\""));
+        }
+        let said = r.send().await?;
+        let status = said.status().as_u16();
+        let body = serde_json::from_slice(&said.bytes().await?).unwrap_or(Value::Null);
+        self.quiet().await?;
+        Ok(Reply { to: format!("{} {}", press.method, press.path), status, body })
+    }
+
+    pub async fn refused_to_a_key(&self, key: &str, press: &Press) -> Result<()> {
+        let said = self.press_with_key(key, press).await?;
+        ensure!(said.status == 403, "a key was not refused: {} was answered {}: {}", said.to, said.status, said.body);
+        Ok(())
+    }
+
+    /// How much one may give back of a payment without the permission for more.
+    pub async fn limit_refunds(&self, version: i64, most: i64) -> Result<()> {
+        let path = format!("/v1/clubs/{}/billing", self.club);
+        self.post_version(FINANCE, "PATCH", &path, version, json!({ "refund_limit_minor": most })).await?.done().map(drop)
     }
 }

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::checks::{Bar, Payer};
 use crate::old::{Account, Charged, KEY as OLD_KEY, export, next_month};
 use crate::relay::Cut;
-use crate::world::{KEY, MERCHANT, Member, PRICE, World, list, shopper, string, token};
+use crate::world::{FINANCE, KEY, MERCHANT, Member, PRICE, World, list, shopper, string, token};
 
 pub struct Before {
     pub accounts: Vec<Account>,
@@ -168,7 +168,7 @@ impl World {
     async fn cards_are_looked_up(&self) -> Result<()> {
         let path = format!("/v1/clubs/{}/proving", self.club);
         // One that is running already is as good.
-        self.post(&path, json!({ "action": "start" })).await?.went()?;
+        self.post_as(FINANCE, &path, json!({ "action": "start" })).await?.went()?;
         for _ in 0..600 {
             let now = self.get(&path).await?;
             match string(&now, "/last/state").as_str() {
@@ -200,7 +200,7 @@ impl World {
         if open(&self.get(&path).await?).is_none() {
             let people: Vec<&String> = who.unwrap_or_default().iter().map(|n| &self.told[*n].person).collect();
             let body = if who.is_some() { json!({ "what": what, "who": { "people": people } }) } else { json!({ "what": what }) };
-            self.post(&format!("{path}/turns"), body).await?.done()?;
+            self.post_as(FINANCE, &format!("{path}/turns"), body).await?.done()?;
         }
         for _ in 0..600 {
             let now = self.get(&path).await?;
@@ -213,6 +213,44 @@ impl World {
         bail!("the switch did not happen in a minute")
     }
 
+    /// Harbor runs these people from now on, and nobody has confirmed yet that the old system stopped.
+    pub async fn switch(&mut self, who: Option<&[usize]>) -> Result<String> {
+        self.cards_are_looked_up().await.context("looking the cards up")?;
+        self.turned(who).await.context("switching")
+    }
+
+    /// Takes back a switch that nobody confirmed. The old system never stopped.
+    pub async fn unswitch(&self, turn: &str) -> Result<()> {
+        let the_move = format!("/v1/moves/{}", self.before()?.the_move);
+        self.post_as(FINANCE, &format!("{the_move}/turns/{turn}/back"), json!({ "reason": "Somebody else has to come too" })).await?.done()?;
+        for _ in 0..600 {
+            if list(&self.get(&the_move).await?["turns"]).iter().any(|t| t["id"] == turn && t["state"] == "back") {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("going back did not end in a minute")
+    }
+
+    /// What a key asks of a switch. The answer to each has to be that it may not.
+    pub async fn a_key_may_not_switch(&self, n: usize, turn: Option<&str>) -> Result<()> {
+        let the_move = format!("/v1/moves/{}", self.before()?.the_move);
+        let mut asks = vec![(format!("{the_move}/turns"), json!({ "what": "people", "who": { "people": [self.told[n].person] } }))];
+        if let Some(turn) = turn {
+            let taken_on = json!([{ "account_id": self.account(n), "membership_id": null, "problem": "no_method" }]);
+            asks = vec![
+                (format!("{the_move}/turns/{turn}/confirm"), json!({ "payers": 1 })),
+                (format!("{the_move}/turns/{turn}/back"), json!({ "reason": "The desk could not work" })),
+                (format!("/v1/clubs/{}/moving/exceptions", self.club), json!({ "accept": taken_on, "note": "Looked at", "turn": turn })),
+            ];
+        }
+        for (path, body) in asks {
+            let said = self.post(&path, body).await?;
+            ensure!(said.status == 403, "a key was not refused: {} was answered {}: {}", said.to, said.status, said.body);
+        }
+        Ok(())
+    }
+
     /// Hands some payers over, or the whole club, and can be begun again after it was cut off.
     pub async fn hand_over(&mut self, who: Option<&[usize]>, stop: Stop) -> Result<()> {
         self.cards_are_looked_up().await.context("looking the cards up")?;
@@ -220,7 +258,7 @@ impl World {
         if who.is_none() {
             for gate in ["data", "billing", "payments", "staff", "back"] {
                 let why = json!({ "reason": "This story is about the payments only" });
-                self.send(0, "PUT", &format!("{the_move}/gates/{gate}/pass"), &[], Some(why)).await?.went()?;
+                self.send(FINANCE, "PUT", &format!("{the_move}/gates/{gate}/pass"), &[], Some(why)).await?.went()?;
             }
         }
         let turn = self.turned(who).await.context("switching")?;
@@ -236,7 +274,7 @@ impl World {
         self.take_on_what_is_open(who.map(|_| turn.as_str())).await?;
         let off = self.get(&format!("{the_move}/turns/{turn}/payers")).await?;
         let confirm = json!({ "payers": list(&off).len() });
-        self.post(&format!("{the_move}/turns/{turn}/confirm"), confirm).await?.done()?;
+        self.post_as(FINANCE, &format!("{the_move}/turns/{turn}/confirm"), confirm).await?.done()?;
         let now = self.clock.now()?;
         for n in &theirs {
             self.told[*n].with_harbor = true;
@@ -255,7 +293,7 @@ impl World {
             let through = self.before()?.accounts[n].through;
             let to: NaiveDate = string(u, "/to").parse()?;
             let body = json!({ "memberships": [u["membership_id"]], "reason": "The report of its last run", "through": (through >= to).then_some(through) });
-            self.send(0, "PUT", path, &[], Some(body)).await?.done()?;
+            self.send(FINANCE, "PUT", path, &[], Some(body)).await?.done()?;
         }
         Ok(())
     }
@@ -274,11 +312,15 @@ impl World {
         ensure!(strange.is_empty(), "nobody agreed that these may be open before a handover: {strange:?}");
         let accept: Vec<Value> =
             left.iter().map(|o| json!({ "account_id": o["account_id"], "membership_id": o["membership_id"], "problem": o["problem"] })).collect();
-        self.post(&format!("{club}/exceptions"), json!({ "accept": accept, "note": "Looked at with the member", "turn": turn })).await?.done().map(drop)
+        self.post_as(FINANCE, &format!("{club}/exceptions"), json!({ "accept": accept, "note": "Looked at with the member", "turn": turn }))
+            .await?
+            .done()
+            .map(drop)
     }
 
     /// Hands over while the power goes at one of the statements, and then again. Gives whether it went.
     pub async fn hand_over_through_a_power_cut(&mut self, who: Option<&[usize]>, cut: Cut) -> Result<bool> {
+        self.signed_in(0).await?;
         let relay = self.relay.clone();
         relay.cut(Some(cut));
         let done = tokio::select! {
@@ -323,6 +365,7 @@ impl World {
 
     /// How many statements a handover takes.
     pub async fn statements_to_hand_over(&mut self, who: Option<&[usize]>) -> Result<u64> {
+        self.signed_in(0).await?;
         let before = self.relay.statements();
         self.hand_over(who, Stop::Really).await?;
         Ok(self.relay.statements() - before)
@@ -332,7 +375,7 @@ impl World {
     pub async fn ask_to_give_back(&self) -> Result<bool> {
         let old = self.before()?;
         let (turn, _) = old.turns.last().context("nobody was handed over")?;
-        self.post(&format!("/v1/moves/{}/turns/{turn}/back", old.the_move), json!({ "reason": "The desk could not work" })).await?.went()
+        self.post_as(FINANCE, &format!("/v1/moves/{}/turns/{turn}/back", old.the_move), json!({ "reason": "The desk could not work" })).await?.went()
     }
 
     /// Gives the ones of the latest handover back. The old system learns what Harbor billed before
@@ -340,7 +383,7 @@ impl World {
     pub async fn give_back(&mut self) -> Result<()> {
         let (turn, theirs) = self.old_mut()?.turns.pop().context("nobody was handed over")?;
         let the_move = format!("/v1/moves/{}", self.before()?.the_move);
-        self.post(&format!("{the_move}/turns/{turn}/back"), json!({ "reason": "The desk could not work" })).await?.done()?;
+        self.post_as(FINANCE, &format!("{the_move}/turns/{turn}/back"), json!({ "reason": "The desk could not work" })).await?.done()?;
         for n in self.with_companies(Some(&theirs)) {
             self.only_the_old_system_charges(n)?;
         }
@@ -405,7 +448,7 @@ impl World {
             self.run_in(&run, &["ready"]).await?;
             let version = crate::world::number(&self.get(&format!("/v1/billing/runs/{run}")).await?, "/version");
             for (who, action) in [(1, "approve"), (0, "start")] {
-                self.post_version(who, "POST", &format!("/v1/billing/runs/{run}"), version, json!({ "action": action })).await?.went()?;
+                self.post_version(FINANCE + who, "POST", &format!("/v1/billing/runs/{run}"), version, json!({ "action": action })).await?.went()?;
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }

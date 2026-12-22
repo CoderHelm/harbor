@@ -96,12 +96,7 @@ case ",$features," in
 esac
 case ",$features," in
   *,people,*)
-    # The functions let people in through the company's directory, which has no stand-in here.
-    if [ "${PROOF_PATH:-}" = aws ]; then
-      echo "== people: not on this path, nobody can sign in by link there"
-    else
-      prove people --test people -- "$story"
-    fi
+    prove people --test people -- "$story"
     ;;
 esac
 echo "==$said"

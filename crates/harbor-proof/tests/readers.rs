@@ -134,6 +134,8 @@ async fn money_from_the_reader_is_given_back_once() -> Result<()> {
     let (mut w, reader) = somebody_owes().await?;
     w.at_reader(DESK, vec![pays()]).await?;
     let payment = id(&w.pay_at_reader(&reader, 0, PRICE).await?.done()?);
+    // Only Harbor is left to refuse the second one.
+    w.bank(Event::RefundsUnchecked).await?;
     assert!(w.refund(0, &payment, false).await?);
     w.refund(0, &payment, false).await?;
     w.days(8).await?;

@@ -234,6 +234,9 @@ async fn gateway(State(cloud): State<Arc<Cloud>>, method: Method, uri: Uri, head
             out = out.header(name, value.as_str().unwrap_or_default());
         }
     }
+    for cookie in said["cookies"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        out = out.header("set-cookie", cookie);
+    }
     out.body(body.into()).unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
 }
 
@@ -260,6 +263,8 @@ impl Cloud {
                 ("HARBOR_DB_CA", setting("PROOF_CA")?),
                 ("HARBOR_EDGE_KEY", EDGE.to_string()),
                 ("HARBOR_URL", "https://harbor.invalid".to_string()),
+                // Staff come in through their company's directory there. That has no stand-in, so links are on.
+                ("HARBOR_SIGN_IN", json!({ "links": true }).to_string()),
             ])
         };
         let function = |seconds, seats, env| Function {

@@ -183,3 +183,17 @@ async fn a_handover_goes_on_after_the_power_was_cut_anywhere() -> Result<()> {
     ensure!(cut_off * 10 >= tried * 8, "the power went only {cut_off} times of {tried}");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_key_never_changes_who_charges() -> Result<()> {
+    let mut w = World::open_beside(members(2)).await?;
+    w.a_key_may_not_switch(0, None).await?;
+    let turn = w.switch(Some(&[0])).await?;
+    w.a_key_may_not_switch(0, Some(&turn)).await?;
+    w.hand_over(Some(&[0]), Stop::Really).await?;
+    w.a_key_may_not_switch(0, Some(&turn)).await?;
+    w.until("2031-04-02", true).await?;
+    w.old_run().await?;
+    w.harbor_run().await?;
+    w.proven().await
+}

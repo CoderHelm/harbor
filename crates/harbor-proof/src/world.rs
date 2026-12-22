@@ -26,7 +26,7 @@ use crate::relay::{Cut, Relay};
 use crate::{Deliver, Delivered, plain};
 
 pub(crate) const MERCHANT: &str = "TidewaterCards";
-pub(crate) const KEY: &str = "harbor-key";
+pub const KEY: &str = "harbor-key";
 const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
 pub const PRICE: i64 = 12_900;
 /// Every story begins on this day, in the middle of the day at the club.
@@ -132,6 +132,10 @@ pub(crate) struct Told {
     pub(crate) taken_wrongly: i64,
 }
 
+/// The two who sign in at the desk. They do what a key may not, and each signs in again in time.
+pub const FINANCE: usize = 2;
+pub const MANAGER: usize = 3;
+
 pub struct World {
     pub(crate) clock: Clock,
     pub pool: PgPool,
@@ -149,6 +153,8 @@ pub struct World {
     pub(crate) turn: AtomicUsize,
     pub(crate) http: reqwest::Client,
     pub(crate) keys: [String; 2],
+    /// The sessions of the two people at the desk, and when each signed in.
+    pub(crate) sessions: tokio::sync::Mutex<[Option<(String, DateTime<Utc>)>; 2]>,
     pub club: String,
     pub(crate) provider_account: String,
     pub(crate) members: Vec<Member>,
@@ -286,6 +292,7 @@ impl World {
             turn: AtomicUsize::new(0),
             http: reqwest::Client::builder().timeout(Duration::from_secs(90)).build()?,
             keys: Default::default(),
+            sessions: tokio::sync::Mutex::default(),
             club: String::new(),
             provider_account: String::new(),
             told: (0..members.len()).map(|n| Told { name: format!("Ada{n}"), shopper: shopper(n), monthly: PRICE, ..Told::default() }).collect(),
@@ -301,6 +308,7 @@ impl World {
         w.move_in().await.context("bringing the club in")?;
         w.start().await.context("starting Harbor")?;
         w.same_time().await.context("comparing the clocks")?;
+        w.invite().await.context("letting the two at the desk in")?;
         w.connect().await.context("connecting the provider")?;
         Ok(w)
     }
@@ -490,10 +498,11 @@ impl World {
         let run = self.preview().await?;
         let path = format!("/v1/billing/runs/{run}");
         let version = number(&self.get(&path).await?, "/version");
+        self.signed_in(0).await?;
         self.relay.cut(Some(cut));
         let press = async {
             // The answer may be lost with everything else, and somebody would then look and press again.
-            let _ = self.post_version(0, "POST", &path, version, json!({ "action": "start" })).await;
+            let _ = self.post_version(FINANCE, "POST", &path, version, json!({ "action": "start" })).await;
             self.run_in(&run, &["done"]).await.map(drop)
         };
         let off = tokio::select! {
@@ -520,6 +529,7 @@ impl World {
     /// How many statements billing this month takes.
     pub async fn statements_to_bill(&mut self) -> Result<u64> {
         let run = self.preview().await?;
+        self.signed_in(0).await?;
         let before = self.relay.statements();
         self.act(&run, json!({ "action": "start" })).await?;
         self.finished(&run).await?;
@@ -577,7 +587,7 @@ impl World {
                 .await?;
             }
         }
-        let set = self.post(&format!("/v1/clubs/{}/billing", self.club), self.provider_part()).await?.done()?;
+        let set = self.post_as(FINANCE, &format!("/v1/clubs/{}/billing", self.club), self.provider_part()).await?.done()?;
         self.provider_account = list(&set["providers"]).iter().find(|p| p["state"] == "on").map(|p| string(p, "/id")).context("no provider is on")?;
         Ok(())
     }
@@ -594,10 +604,14 @@ impl World {
 
     // ------------------------------------------------------------- the desk
 
-    /// Sends a request to one Harbor and then the other.
+    /// Sends a request to one Harbor and then the other. `who` is one of the two keys, `FINANCE` or `MANAGER`.
     pub(crate) async fn send(&self, who: usize, method: &str, path: &str, headers: &[(&str, String)], body: Option<Value>) -> Result<Reply> {
         let at = self.turn.fetch_add(1, Ordering::Relaxed) % self.doors.len();
-        let mut r = self.http.request(method.parse()?, format!("{}{path}", self.doors[at])).header("x-api-key", &self.keys[who]);
+        let mut r = self.http.request(method.parse()?, format!("{}{path}", self.doors[at]));
+        r = match self.keys.get(who) {
+            Some(key) => r.header("x-api-key", key),
+            None => r.header("cookie", self.signed_in(who - FINANCE).await?).header("x-harbor-request", "1"),
+        };
         for (name, value) in headers {
             r = r.header(*name, value);
         }
@@ -618,7 +632,11 @@ impl World {
     }
 
     pub async fn post(&self, path: &str, body: Value) -> Result<Reply> {
-        let said = self.send(0, "POST", path, &[Self::fresh_key()], Some(body)).await?;
+        self.post_as(0, path, body).await
+    }
+
+    pub async fn post_as(&self, who: usize, path: &str, body: Value) -> Result<Reply> {
+        let said = self.send(who, "POST", path, &[Self::fresh_key()], Some(body)).await?;
         self.quiet().await?;
         Ok(said)
     }
@@ -698,7 +716,7 @@ impl World {
     /// Gives back all that is left of a payment. The member owes that much less, unless `still_owed`.
     pub async fn refund(&mut self, n: usize, payment: &str, still_owed: bool) -> Result<bool> {
         let body = json!({ "reason": "Asked at the desk", "owes_less": !still_owed });
-        let went = self.post(&format!("/v1/payments/{payment}/refunds"), body).await?.went()?;
+        let went = self.post_as(FINANCE, &format!("/v1/payments/{payment}/refunds"), body).await?.went()?;
         if went && !still_owed {
             self.told[n].forgiven = self.told[n].monthly.max(self.told[n].forgiven);
         }
@@ -707,7 +725,7 @@ impl World {
 
     /// Takes a whole bill off again.
     pub async fn credit_note(&mut self, n: usize, invoice: &str) -> Result<()> {
-        self.post(&format!("/v1/invoices/{invoice}/credit"), json!({ "reason": "Agreed with the manager" })).await?.done()?;
+        self.post_as(FINANCE, &format!("/v1/invoices/{invoice}/credit"), json!({ "reason": "Agreed with the manager" })).await?.done()?;
         self.told[n].forgiven += self.told[n].monthly;
         Ok(())
     }
@@ -738,7 +756,8 @@ impl World {
 
     /// Gives the price of a gift card back, after which its buyer has bought none.
     pub async fn refund_gift_card(&mut self, n: usize, payment: &str, amount: i64) -> Result<bool> {
-        let went = self.post(&format!("/v1/payments/{payment}/refunds"), json!({ "reason": "Changed their mind", "owes_less": true })).await?.went()?;
+        let went =
+            self.post_as(FINANCE, &format!("/v1/payments/{payment}/refunds"), json!({ "reason": "Changed their mind", "owes_less": true })).await?.went()?;
         if went {
             self.told[n].owed_besides -= amount;
             self.told[n].gifts_bought -= amount;
@@ -947,7 +966,7 @@ impl World {
     pub async fn act_as(&self, who: usize, run: &str, body: Value) -> Result<()> {
         let path = format!("/v1/billing/runs/{run}");
         let version = number(&self.get(&path).await?, "/version");
-        self.post_version(who, "POST", &path, version, body).await?.done().map(drop)
+        self.post_version(FINANCE + who, "POST", &path, version, body).await?.done().map(drop)
     }
 
     /// Works this month out and writes down what the preview shows.

@@ -4,7 +4,7 @@
 use anyhow::{Result, ensure};
 use harbor_proof::bank::{Event, Next};
 use harbor_proof::beside::Stop;
-use harbor_proof::world::{Member, PRICE, World};
+use harbor_proof::world::{KEY, Member, PRICE, World};
 
 /// Harbor bills April, and one of the payers gets these answers.
 async fn april_is_billed(w: &mut World, payer: usize, answers: Vec<Next>) -> Result<()> {
@@ -98,5 +98,68 @@ async fn a_member_goes_back_after_their_charge_has_an_answer() -> Result<()> {
     w.deliver().await?;
     w.give_back().await?;
     w.old_run().await?;
+    w.proven().await
+}
+
+/// Harbor charged this much of a payer since the story began.
+async fn harbor_took(w: &World, n: usize) -> Result<i64> {
+    let id = w.shopper(n);
+    Ok(w.book().await?.charges.iter().filter(|c| c.shopper == id && c.asked_by == KEY).map(|c| c.amount).sum())
+}
+
+/// The child comes to Harbor and the parent stays, and the parent pays a part for the child. The
+/// old system knows nothing of that part, and Harbor may not charge the parent for it.
+#[tokio::test]
+async fn a_child_comes_while_the_old_system_still_charges_the_parent() -> Result<()> {
+    let mut w = World::open_beside(vec![Member::card(); 2]).await?;
+    let turn = w.switch(Some(&[0])).await?;
+    w.split(0, 1, 2_900).await?;
+    if w.hand_over(Some(&[0]), Stop::Really).await.is_err() {
+        // Then the two come together, as anybody would do who reads that answer.
+        w.unswitch(&turn).await?;
+        w.hand_over(Some(&[0, 1]), Stop::Really).await?;
+    }
+    w.until("2031-04-02", true).await?;
+    w.old_run().await?;
+    w.harbor_run().await?;
+    w.follow().await?;
+    w.proven().await
+}
+
+/// A company pays everything for a member who comes to Harbor. Until somebody confirmed that the old
+/// system stopped, it may still charge the member, so Harbor may not charge the company.
+#[tokio::test]
+async fn a_company_is_not_charged_before_its_member_was_confirmed() -> Result<()> {
+    let mut w = World::open_beside(vec![Member::card(); 2]).await?;
+    w.switch(Some(&[0])).await?;
+    let company = w.company_pays(0, PRICE, "visa").await?;
+    w.until("2031-04-02", true).await?;
+    w.harbor_tries_to_charge(company).await?;
+    ensure!(harbor_took(&w, company).await? == 0, "the company was charged while the old system could still charge its member");
+    w.hand_over(Some(&[0]), Stop::Really).await?;
+    w.days(1).await?;
+    w.old_run().await?;
+    w.harbor_run().await?;
+    w.follow().await?;
+    w.proven().await
+}
+
+/// The parent came earlier and Harbor charges them. The child comes now, and until somebody confirmed
+/// that the old system stopped, the parent may not be charged for the child as well.
+#[tokio::test]
+async fn a_parent_is_not_charged_for_a_child_who_was_not_confirmed() -> Result<()> {
+    let mut w = World::open_beside(vec![Member::card(); 2]).await?;
+    w.hand_over(Some(&[1]), Stop::Really).await?;
+    w.switch(Some(&[0])).await?;
+    w.split(0, 1, 2_900).await?;
+    w.until("2031-04-02", true).await?;
+    w.harbor_run().await?;
+    let taken = harbor_took(&w, 1).await?;
+    ensure!(taken <= PRICE, "{taken} was taken from the parent, and the old system could still charge the child");
+    w.hand_over(Some(&[0]), Stop::Really).await?;
+    w.days(1).await?;
+    w.harbor_run().await?;
+    w.old_run().await?;
+    w.follow().await?;
     w.proven().await
 }

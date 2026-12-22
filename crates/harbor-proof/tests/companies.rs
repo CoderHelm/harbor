@@ -3,7 +3,7 @@
 use anyhow::{Result, ensure};
 use harbor_proof::bank::{Event, Next, State};
 use harbor_proof::relay::Cut;
-use harbor_proof::world::{Member, PRICE, World};
+use harbor_proof::world::{FINANCE, Member, PRICE, World};
 
 const PART: i64 = 10_000;
 
@@ -105,7 +105,7 @@ async fn a_company_gets_its_money_back_once() -> Result<()> {
     let bill = w.bill_of(&payment).await?;
     ensure!(w.refund(company, &payment, false).await?, "the refund was refused");
     w.refund(company, &payment, false).await?;
-    w.post(&format!("/v1/invoices/{bill}/credit"), serde_json::json!({ "reason": "Agreed with the manager" })).await?.went()?;
+    w.post_as(FINANCE, &format!("/v1/invoices/{bill}/credit"), serde_json::json!({ "reason": "Agreed with the manager" })).await?.went()?;
     w.deliver().await?;
     w.rest().await?;
     w.proven().await
