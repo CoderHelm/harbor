@@ -272,13 +272,12 @@ impl Outside {
 
     /// The key of an app, typed a moment ago or kept for this very place.
     async fn key(&self, id: Uuid, place: &str, typed: Option<String>) -> Told<Secret> {
-        let kept = async || -> anyhow::Result<Option<String>> {
-            let kept = self.keep.get(&id.to_string()).await?.and_then(|k| serde_json::from_str::<Kept>(&k).ok());
-            Ok(kept.filter(|k| k.place == place).map(|k| k.password))
-        };
         let key = match typed {
             Some(key) => Some(key),
-            None => kept().await?,
+            None => {
+                let kept = self.keep.get(&id.to_string()).await?.and_then(|k| serde_json::from_str::<Kept>(&k).ok());
+                kept.filter(|k| k.place == place).map(|k| k.password)
+            }
         };
         key.map(Secret::new).ok_or_else(|| Trouble { text: "Harbor does not have the key for this app. Type it again.".into(), pause: true })
     }
@@ -326,13 +325,13 @@ pub async fn act_in_the_demo(files: &Files, id: Uuid, question: Question) -> any
         return Ok(false);
     }
     let key = Secret::new(key.unwrap_or_else(|| PRETEND_KEY.into()));
-    let read = async || -> Told<Answer> {
+    let read = async {
         let (it, place) = app_at(&connector, &settings)?;
         let asked = Asked { connection, it: &*it, settings: &settings, place, since, go_on: false, until: None };
         let (in_app, more) = asked.answer(files, &key, source.as_deref()).await?.map_err(|s| stopped(&s, &key))?;
-        Ok(Answer { in_app, more, ..Answer::default() })
+        Told::Ok(Answer { in_app, more, ..Answer::default() })
     };
-    let answer = read().await.unwrap_or_else(|t| Answer { trouble: Some(t), ..Answer::default() });
+    let answer = read.await.unwrap_or_else(|t| Answer { trouble: Some(t), ..Answer::default() });
     files.put(&reply(id), serde_json::to_vec(&answer)?).await?;
     Ok(true)
 }

@@ -359,7 +359,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<Str
     let sealed = match typed {
         // Nothing of a copy is kept outside of it, and its key goes nowhere.
         Some(key) if app.place.is_some() => Some(key.to_string()),
-        Some(key) => Some(when_ready(async || outside::seal_key(&app.files, id, key).await, async || app.read(Uuid::now_v7(), Question::Ready).await).await?),
+        Some(key) => Some(when_ready(|| outside::seal_key(&app.files, id, key), || app.read(Uuid::now_v7(), Question::Ready)).await?),
         None => None,
     };
     let mut change = begin_change!(app, caller, headers, (&source, &body, sealed.is_some()), "saveAppConnection");

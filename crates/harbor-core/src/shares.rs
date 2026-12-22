@@ -153,12 +153,14 @@ pub fn next_day(membership: &Row) -> Option<NaiveDate> {
     Some(day(membership, "billed_through").and_then(|d| d.checked_add_days(Days::new(1))).map_or(starts, |d| d.max(starts)))
 }
 
+/// First day, last day and price. Without a last day it is the usual price from then on.
+pub type PriceChange = (NaiveDate, Option<NaiveDate>, i64);
+
 /// What a membership costs on a day, with the changes that are known already.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prices {
     pub usual: i64,
-    /// First day, last day and price. Without a last day it is the usual price from then on.
-    pub changes: Vec<(NaiveDate, Option<NaiveDate>, i64)>,
+    pub changes: Vec<PriceChange>,
 }
 
 impl Prices {
@@ -176,7 +178,7 @@ impl Prices {
 /// What is said about memberships outside their own row.
 struct About<'a> {
     payers: HashMap<&'a str, Vec<&'a Row>>,
-    prices: HashMap<&'a str, Vec<(NaiveDate, Option<NaiveDate>, i64)>>,
+    prices: HashMap<&'a str, Vec<PriceChange>>,
 }
 
 impl<'a> About<'a> {
@@ -185,7 +187,7 @@ impl<'a> About<'a> {
         for r in rows(files, FILE) {
             payers.entry(r.text("membership_id").unwrap_or_default()).or_default().push(r);
         }
-        let mut prices: HashMap<&str, Vec<(NaiveDate, Option<NaiveDate>, i64)>> = HashMap::new();
+        let mut prices: HashMap<&str, Vec<PriceChange>> = HashMap::new();
         for r in rows(files, "price_changes") {
             if let (Some(id), Some(from)) = (r.text("membership_id"), day(r, "starts_on")) {
                 prices.entry(id).or_default().push((from, day(r, "ends_on"), minor(r)));

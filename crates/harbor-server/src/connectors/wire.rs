@@ -7,7 +7,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use harbor_core::connectors::{About, Call, Connector, Later, Settings, SignIn, Stop, Wire};
 use reqwest::header::RETRY_AFTER;
-use reqwest::{RequestBuilder, StatusCode};
+use reqwest::{RequestBuilder, StatusCode, Url};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
@@ -103,13 +103,16 @@ impl<'a> Web<'a> {
             return Err(Stop::NotListed(call.path));
         }
         let (at, mut slowed, mut renewed) = (call.path.clone(), false, false);
+        let mut url = Url::parse(&format!("{}{}", self.base, call.path)).map_err(|_| broke(&at, "Its address is not one Harbor can call."))?;
+        if !call.query.is_empty() {
+            url.query_pairs_mut().extend_pairs(&call.query);
+        }
         for tries in 1..=TRIES {
-            let url = format!("{}{}", self.base, call.path);
             let mut request = match &call.post {
-                Some(body) => self.http.post(url).json(body),
-                None => self.http.get(url),
+                Some(body) => self.http.post(url.clone()).json(body),
+                None => self.http.get(url.clone()),
             };
-            request = request.query(&call.query).header("accept", "application/json");
+            request = request.header("accept", "application/json");
             for (name, value) in &call.headers {
                 request = request.header(name, value);
             }
@@ -187,7 +190,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio_rustls::rustls::pki_types::PrivateKeyDer;
-    use tokio_rustls::rustls::{ServerConfig, crypto::ring};
+    use tokio_rustls::rustls::{ServerConfig, crypto::aws_lc_rs};
 
     use super::*;
 
@@ -196,7 +199,7 @@ mod tests {
     /// An app that gives these answers one after the other, and keeps what it was asked.
     async fn app(answers: Vec<String>) -> (Near, Arc<Mutex<Vec<String>>>) {
         let CertifiedKey { cert, signing_key } = generate_simple_self_signed(vec!["tidewater.harbour-cloud.example".to_string()]).unwrap();
-        let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+        let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()
@@ -239,12 +242,13 @@ mod tests {
     #[tokio::test]
     async fn the_key_goes_to_the_app_and_into_no_words() {
         let echo = format!("{{\"error\":\"{KEY} is not known\"}}");
+        let echo = echo.as_str();
         for (status, body) in [
             ("200 OK", "<html>"),
-            ("401 No", echo.as_str()),
-            ("403 No", &echo),
-            ("404 No", &echo),
-            ("400 No", &echo),
+            ("401 No", echo),
+            ("403 No", echo),
+            ("404 No", echo),
+            ("400 No", echo),
             ("302 There\r\nlocation: https://elsewhere.example/", ""),
         ] {
             let (said, asked) = ask(vec![says(status, body)], PRETEND, "/v2/sites").await;
