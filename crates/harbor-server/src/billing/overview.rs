@@ -1,0 +1,88 @@
+//! What the billing page opens with: where the money is and what waits for somebody.
+
+use axum::Json;
+use axum::extract::{Query, State};
+use chrono::Days;
+use serde::Serialize;
+use sqlx::FromRow;
+use utoipa::ToSchema;
+
+use super::matching::MatchFind;
+use super::runs::{RunFind, RunRow};
+use super::{owed, runs, settings};
+use crate::app::App;
+use crate::auth::Caller;
+use crate::error::Result;
+
+#[derive(FromRow, Serialize, ToSchema)]
+pub struct Waits {
+    /// Debts that are open, and what is due on them.
+    pub debts: i64,
+    pub debts_minor: i64,
+    /// Debts whose steps have come to one that needs a person.
+    pub needs_person: i64,
+    pub write_offs: i64,
+    /// Payments and refunds the provider has not answered for.
+    pub unanswered: i64,
+    /// Payments somebody should look at.
+    pub look: i64,
+    /// Payout lines and deposits that do not match.
+    pub unmatched: i64,
+    /// Taken this month, less what was given back.
+    pub collected_minor: i64,
+    /// Taken and not in the bank yet.
+    pub on_the_way_minor: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BillingOverview {
+    pub currency: String,
+    /// The first day of the month to bill next.
+    pub next_month: chrono::NaiveDate,
+    pub has_provider: bool,
+    #[serde(flatten)]
+    pub waits: Waits,
+    pub runs: Vec<RunRow>,
+}
+
+/// A club's billing at a glance.
+#[utoipa::path(get, path = "/v1/billing", operation_id = "readBilling", tag = "Billing", params(MatchFind), responses((status = 200, body = BillingOverview)))]
+pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchFind>) -> Result<Json<BillingOverview>> {
+    caller.need_at("billing.read", q.club_id)?;
+    let mut db = app.pool.acquire().await?;
+    let club = settings::club(&mut db, q.club_id).await?;
+    let first = owed::month_of(club.today).0;
+    let waits = sqlx::query_as(
+        "SELECT d.debts, d.debts_minor, d.needs_person,
+           (SELECT count(*) FROM billing.write_off w JOIN billing.debt_case c ON c.id = w.case_id WHERE c.club_id = $1 AND w.state = 'asked') AS write_offs,
+           (SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state IN ('sent', 'unknown'))
+             + (SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = $1 AND r.state IN ('sent', 'unknown')) AS unanswered,
+           (SELECT count(*) FROM billing.payment WHERE club_id = $1 AND look IS NOT NULL) AS look,
+           (SELECT count(*) FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
+              WHERE v.club_id = $1 AND l.problem IS NOT NULL AND l.settled_by IS NULL) + (SELECT count(*) FROM billing.deposit WHERE club_id = $1 AND state = 'waiting') AS unmatched,
+           (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line
+              WHERE club_id = $1 AND entry_date >= $2 AND kind IN ('payment', 'refund') AND ledger_code IN ('clearing', 'undeposited', 'bank', 'unmatched')) AS collected_minor,
+           (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code IN ('clearing', 'undeposited')) AS on_the_way_minor
+         FROM (SELECT count(*) AS debts, coalesce(sum(billing.overdue(account_id, $3)), 0)::bigint AS debts_minor,
+             count(*) FILTER (WHERE promises_broken > 0 OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step s ON s.id = x.step_id WHERE x.case_id = debt_case.id AND s.action = 'person')) AS needs_person
+           FROM billing.debt_case WHERE club_id = $1 AND state = 'open') d",
+    )
+    .bind(club.id)
+    .bind(first)
+    .bind(club.today + Days::new(1))
+    .fetch_one(&mut *db)
+    .await?;
+    let last: Option<chrono::NaiveDate> =
+        sqlx::query_scalar("SELECT max(period_start) FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state = 'done'")
+            .bind(club.id)
+            .fetch_one(&mut *db)
+            .await?;
+    let has_provider: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = $1 AND state = 'on')")
+        .bind(club.id)
+        .fetch_one(&mut *db)
+        .await?;
+    drop(db);
+    let Json(runs) = runs::list(State(app), caller, Query(RunFind { club_id: Some(club.id), kind: Some("bill".into()) })).await?;
+    let next_month = last.map_or(first, |l| l + chrono::Months::new(1)).max(first);
+    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, waits, runs }))
+}
