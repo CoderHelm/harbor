@@ -686,13 +686,13 @@ CREATE CONSTRAINT TRIGGER invoice_line_adds_up AFTER INSERT ON billing.invoice_l
 
 -- Nobody pays or is credited more than an invoice is for. The lock makes two at once take turns.
 CREATE FUNCTION billing.invoice_not_overpaid() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE invoice uuid; open bigint; total bigint;
+DECLARE the_invoice uuid; open bigint; total bigint;
 BEGIN
-  IF TG_TABLE_NAME = 'invoice' THEN invoice := NEW.credits_id; ELSE invoice := NEW.invoice_id; END IF;
-  PERFORM 1 FROM billing.invoice WHERE id = invoice FOR UPDATE;
-  SELECT s.open_minor, s.total_minor INTO open, total FROM billing.invoice_standing s WHERE s.id = invoice;
+  IF TG_TABLE_NAME = 'invoice' THEN the_invoice := NEW.credits_id; ELSE the_invoice := NEW.invoice_id; END IF;
+  PERFORM 1 FROM billing.invoice WHERE id = the_invoice FOR UPDATE;
+  SELECT s.open_minor, s.total_minor INTO open, total FROM billing.invoice_standing s WHERE s.id = the_invoice;
   IF open < 0 OR open > total THEN
-    RAISE EXCEPTION 'invoice % would be settled for more than it is', invoice;
+    RAISE EXCEPTION 'invoice % would be settled for more than it is', the_invoice;
   END IF;
   RETURN NULL;
 END $$;
