@@ -257,7 +257,7 @@ async fn sign(app: &App, home: &Club, version: Uuid) -> anyhow::Result<()> {
             signing: vec![
                 ("Signed by".into(), name.clone()),
                 ("When".into(), at.format("%Y-%m-%d %H:%M UTC").to_string()),
-                ("How".into(), "With a link sent to them, which works once".into()),
+                ("How".into(), "With a link that Harbor sent by email".into()),
             ],
             signature: Some((&name, None)),
             made_at: at,
@@ -268,7 +268,7 @@ async fn sign(app: &App, home: &Club, version: Uuid) -> anyhow::Result<()> {
         app.files.put(&key, bytes.clone()).await?;
         sqlx::query(
             "INSERT INTO documents.document (id, person_id, club_id, template_version_id, kind, title, body, text_sha256, object_key, file_sha256, size_bytes, signer_person_id, signed_name, signed_as, signed_through, good_until, created_at)
-             VALUES ($1, $2, $3, $4, 'waiver', $5, $6, $7, $8, $9, $10, $11, $12, 'guardian', 'link', ($13::timestamptz + interval '12 months')::date, $13)",
+             VALUES ($1, $2, $3, $4, 'waiver', $5, $6, $7, $8, $9, $10, $11, $12, 'guardian', 'email', ($13::timestamptz + interval '12 months')::date, $13)",
         )
         .bind(id)
         .bind(child)

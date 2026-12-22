@@ -22,19 +22,19 @@ export function useWay(club: string, payers: Payer[], onAccount = true) {
   return { ways, way, setWay, method, payers, payment, error: methods.error, none: methods.data && !ways.length };
 }
 
-export function WayFields({ its, club, due, wrong }: { its: ReturnType<typeof useWay>; club: Club; due: number; wrong: (field: string) => string | undefined }) {
+export function WayFields({ its, club, due, back, wrong }: { its: ReturnType<typeof useWay>; club: Club; due: number; back?: boolean; wrong: (field: string) => string | undefined }) {
   const { ways, way, setWay, method, payers } = its;
   if (its.error) return <Failed error={its.error} />;
   if (its.none) return <p className="problem">No way to pay is switched on for this desk.</p>;
   const left = way.given === null ? null : way.given - due;
   return (
     <>
-      <fieldset className="ways"><legend>Paid with</legend>{ways.map((m) => <label key={m.code}><input type="radio" name="method" checked={m === method} onChange={() => setWay({ ...way, method: m.code, reference: "" })} />{m.name}</label>)}</fieldset>
+      <fieldset className="ways"><legend>{back ? "Given back with" : "Paid with"}</legend>{ways.map((m) => <label key={m.code}><input type="radio" name="method" checked={m === method} onChange={() => setWay({ ...way, method: m.code, reference: "" })} />{m.name}</label>)}</fieldset>
       {method?.asks && <Field label={method.asks} value={way.reference} error={wrong("reference")} onChange={(e) => setWay({ ...way, reference: e.target.value })} autoComplete="off" />}
       {method?.code === "on_account" && (payers.length > 1
         ? <Choose label="Whose account" value={way.payer || payers[0]!.person_id} onChange={(e) => setWay({ ...way, payer: e.target.value })}>{payers.map((p) => <option key={p.person_id} value={p.person_id}>{p.name}</option>)}</Choose>
         : <p>Goes on {payers[0]?.name}'s account.</p>)}
-      {method?.code === "cash" && (
+      {method?.code === "cash" && !back && (
         <div className="cash">
           <MoneyField label="Cash given" optional currency={club.currency} value={way.given} onChange={(given) => setWay({ ...way, given })} />
           <p role="status">{left !== null && (left < 0 ? <><span>Still to give</span><strong>{money(-left, club.currency)}</strong></> : <><span>Change</span><strong>{money(left, club.currency)}</strong></>)}</p>

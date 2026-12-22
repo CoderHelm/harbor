@@ -419,18 +419,32 @@ CREATE TABLE documents.requirement (
   CHECK (age_to >= age_from)
 );
 
+-- What a club chose about signing. A club without a row has these defaults.
+CREATE TABLE documents.club_rule (
+  club_id        uuid PRIMARY KEY REFERENCES platform.club (id),
+  -- staff may copy a link and pass it on themselves
+  links_by_hand  boolean NOT NULL DEFAULT true,
+  version        int NOT NULL DEFAULT 1,
+  updated_at     timestamptz NOT NULL DEFAULT now()
+);
+
 -- One link for one signer. It can cover several documents, such as one for each child.
 CREATE TABLE documents.sign_link (
   id                uuid PRIMARY KEY,
   token_hash        text NOT NULL UNIQUE,
   signer_person_id  uuid NOT NULL REFERENCES people.person (id),
   made_by           jsonb NOT NULL,
-  -- signed on a screen at the desk, with the staff member there
-  at_desk           boolean NOT NULL DEFAULT false,
+  -- email: Harbor sent it and showed it to nobody. by_hand: whoever made it passed it on.
+  -- desk: opened on a screen at the desk, with the staff member there
+  handed            text NOT NULL CHECK (handed IN ('email', 'by_hand', 'desk')),
+  sent_to           text,
   expires_at        timestamptz NOT NULL,
   opened_at         timestamptz,
   finished_at       timestamptz,
-  created_at        timestamptz NOT NULL DEFAULT now()
+  -- the right it leaned on ended or changed
+  ended_at          timestamptz,
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  CHECK ((handed = 'email') = (sent_to IS NOT NULL))
 );
 CREATE INDEX sign_link_signer ON documents.sign_link (signer_person_id, created_at DESC);
 
@@ -453,7 +467,7 @@ CREATE TABLE documents.document (
   -- the signature as it was drawn, when it was drawn: lines of points
   drawn               jsonb,
   signed_as           text CHECK (signed_as IN ('self', 'guardian', 'payer')),
-  signed_through      text CHECK (signed_through IN ('link', 'desk')),
+  signed_through      text CHECK (signed_through IN ('email', 'by_hand', 'desk')),
   signed_from         jsonb,
   witnessed_by        jsonb,
   sign_link_id        uuid REFERENCES documents.sign_link (id),
@@ -477,6 +491,41 @@ CREATE TABLE documents.link_item (
   document_id         uuid UNIQUE REFERENCES documents.document (id),
   PRIMARY KEY (link_id, person_id, template_version_id)
 );
+
+-- What a link stood on can end at the desk, by an import or when two records become one. The tables themselves
+-- end the link, in the same transaction. A right that runs out by its own date is looked at with each request.
+CREATE FUNCTION documents.right_ends() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.from_person_id = OLD.from_person_id AND NEW.to_person_id = OLD.to_person_id AND 'sign_for' = ANY (NEW.rights)
+      AND (NEW.starts_on IS NULL OR NEW.starts_on <= current_date) AND (NEW.ends_on IS NULL OR NEW.ends_on >= current_date) THEN
+      RETURN NULL;
+    END IF;
+  END IF;
+  UPDATE documents.sign_link l SET ended_at = now() WHERE l.signer_person_id = OLD.from_person_id AND l.ended_at IS NULL
+    AND EXISTS (SELECT 1 FROM documents.link_item i WHERE i.link_id = l.id AND i.person_id = OLD.to_person_id AND i.signed_as = 'guardian');
+  RETURN NULL;
+END $$;
+CREATE TRIGGER right_ends_links AFTER UPDATE OR DELETE ON people.relationship
+  FOR EACH ROW WHEN ('sign_for' = ANY (OLD.rights)) EXECUTE FUNCTION documents.right_ends();
+
+-- A mailbox that is no longer theirs opens nothing any more.
+CREATE FUNCTION documents.email_ends() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE documents.sign_link l SET ended_at = now() WHERE l.signer_person_id = OLD.person_id AND l.ended_at IS NULL AND lower(l.sent_to) = lower(OLD.value)
+    AND NOT EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = l.signer_person_id AND c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = lower(l.sent_to));
+  RETURN NULL;
+END $$;
+CREATE TRIGGER email_ends_links AFTER UPDATE OR DELETE ON people.person_contact
+  FOR EACH ROW WHEN (OLD.kind = 'email' AND OLD.ended_at IS NULL) EXECUTE FUNCTION documents.email_ends();
+
+CREATE FUNCTION documents.person_closes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE documents.sign_link SET ended_at = now() WHERE signer_person_id = NEW.id AND ended_at IS NULL;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER person_closes_links AFTER UPDATE OF status ON people.person
+  FOR EACH ROW WHEN (NEW.status <> 'active' AND OLD.status = 'active') EXECUTE FUNCTION documents.person_closes();
 
 CREATE TABLE documents.answer (
   document_id   uuid NOT NULL REFERENCES documents.document (id),
@@ -522,10 +571,14 @@ CREATE TABLE messages.adapter (
   -- the sender for email, or the address and secret of a webhook
   settings    jsonb NOT NULL DEFAULT '{}',
   switched_on boolean NOT NULL DEFAULT true,
+  -- the owner who lets it carry links that sign or pay for whoever holds them
+  links_by    jsonb,
   version     int NOT NULL DEFAULT 1,
-  created_at  timestamptz NOT NULL DEFAULT now()
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT links_stay_inside CHECK (kind <> 'webhook' OR links_by IS NULL)
 );
-INSERT INTO messages.adapter (id, name, kind, channel) VALUES ('0193c1f0-7a10-7000-8000-00000000da01', 'Outbox on this machine', 'outbox', 'email');
+INSERT INTO messages.adapter (id, name, kind, channel, links_by) VALUES
+  ('0193c1f0-7a10-7000-8000-00000000da01', 'Outbox on this machine', 'outbox', 'email', '{"kind": "system", "name": "Harbor"}');
 
 CREATE TABLE messages.club_rule (
   club_id       uuid PRIMARY KEY REFERENCES platform.club (id),
@@ -575,6 +628,10 @@ CREATE TABLE messages.message (
   subject       text NOT NULL,
   body          text NOT NULL,
   test          boolean NOT NULL DEFAULT false,
+  -- it holds a link that signs or pays, so it goes only by a way approved for that
+  has_link      boolean NOT NULL DEFAULT false,
+  -- tells the owners about a way out, and goes by the way it was written for even when that is off now
+  notice        boolean NOT NULL DEFAULT false,
   -- waiting, sending, sent. unsure: it was handed on and nobody can say whether it left, so it is not sent again
   state         text NOT NULL CHECK (state IN ('waiting', 'sending', 'sent', 'failed', 'not_sent', 'unsure')),
   why           text,
@@ -642,11 +699,79 @@ CREATE INDEX outbox_unrouted ON platform.outbox_event (id) WHERE routed_at IS NU
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['access.entry', 'access.entry_undone', 'desk.sale', 'desk.sale_line', 'desk.sale_payment', 'desk.stock_movement',
-    'documents.document', 'documents.answer', 'messages.consent', 'platform.webhook_try'] LOOP
+  FOREACH t IN ARRAY ARRAY['access.entry_undone', 'desk.sale_line', 'desk.stock_movement', 'documents.answer', 'platform.webhook_try'] LOOP
     EXECUTE format('CREATE TRIGGER only_added_to BEFORE UPDATE OR DELETE OR TRUNCATE ON %s FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to()', t);
   END LOOP;
 END $$;
+
+-- Two records of one person can become one. What is only added to then follows, and nothing else in it changes.
+CREATE FUNCTION platform.only_the_person_moves() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF to_jsonb(NEW) - TG_ARGV IS DISTINCT FROM to_jsonb(OLD) - TG_ARGV THEN
+    RAISE EXCEPTION '%.% is only added to', TG_TABLE_SCHEMA, TG_TABLE_NAME;
+  END IF;
+  RETURN NEW;
+END $$;
+
+-- Looked at when all is saved: the record it left was made one with the record it went to.
+CREATE FUNCTION platform.moved_with_a_merge() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE c text; was text; is_now text; merged text;
+BEGIN
+  FOREACH c IN ARRAY TG_ARGV LOOP
+    was := to_jsonb(OLD) ->> c;
+    is_now := to_jsonb(NEW) ->> c;
+    CONTINUE WHEN was IS NOT DISTINCT FROM is_now;
+    EXECUTE format('SELECT to_jsonb(t) ->> ''merged_into'' FROM %s t WHERE t.id = $1', CASE c WHEN 'account_id' THEN 'billing.account' ELSE 'people.person' END) INTO merged USING was::uuid;
+    IF merged IS DISTINCT FROM is_now OR is_now IS NULL THEN
+      RAISE EXCEPTION '%.% moves only when two records become one', TG_TABLE_SCHEMA, TG_TABLE_NAME;
+    END IF;
+  END LOOP;
+  RETURN NULL;
+END $$;
+
+DO $$
+DECLARE t record;
+BEGIN
+  FOR t IN SELECT * FROM (VALUES ('access.entry', '''person_id'''), ('desk.sale', '''person_id'''), ('desk.sale_payment', '''account_id'''),
+    ('documents.document', '''person_id'', ''signer_person_id'''), ('messages.consent', '''person_id''')) x (name, columns) LOOP
+    EXECUTE format('CREATE TRIGGER only_added_to BEFORE DELETE OR TRUNCATE ON %s FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to()', t.name);
+    EXECUTE format('CREATE TRIGGER only_the_person_moves BEFORE UPDATE ON %s FOR EACH ROW EXECUTE FUNCTION platform.only_the_person_moves(%s)', t.name, t.columns);
+    EXECUTE format('CREATE CONSTRAINT TRIGGER moved_with_a_merge AFTER UPDATE ON %s DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION platform.moved_with_a_merge(%s)', t.name, t.columns);
+  END LOOP;
+END $$;
+
+-- Where both records have the same thing and it can be there once, the kept record's stays and the other stays behind.
+CREATE FUNCTION platform.keep_the_one_there() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE there boolean; mine text; new_one text;
+BEGIN
+  SELECT string_agg(format('t.%I', c), ', '), string_agg(format('($1).%I', c), ', ') INTO mine, new_one FROM unnest(TG_ARGV) c;
+  EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.%I t WHERE ROW(%s) IS NOT DISTINCT FROM ROW(%s))', TG_TABLE_SCHEMA, TG_TABLE_NAME, mine, new_one) INTO there USING NEW;
+  RETURN CASE WHEN there THEN NULL ELSE NEW END;
+END $$;
+CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id ON people.person_photo
+  FOR EACH ROW WHEN (NEW.person_id <> OLD.person_id) EXECUTE FUNCTION platform.keep_the_one_there('person_id');
+CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id ON documents.link_item
+  FOR EACH ROW WHEN (NEW.person_id <> OLD.person_id) EXECUTE FUNCTION platform.keep_the_one_there('link_id', 'person_id', 'template_version_id');
+CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id, about_id ON messages.message
+  FOR EACH ROW WHEN (NEW.event_id IS NOT NULL AND (NEW.person_id, NEW.about_id) IS DISTINCT FROM (OLD.person_id, OLD.about_id))
+  EXECUTE FUNCTION platform.keep_the_one_there('event_id', 'trigger_id', 'person_id', 'about_id');
+
+-- Whoever said no on either record has said no, whichever of the two was asked last.
+CREATE FUNCTION messages.a_no_stays() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO messages.consent (id, person_id, channel, purpose, agreed, how, actor)
+  SELECT encode(set_bit(set_bit(overlay(uuid_send(gen_random_uuid()) PLACING substring(int8send(floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint) FROM 3) FROM 1 FOR 6), 52, 1), 53, 1), 'hex')::uuid,
+    s.person_id, s.channel, s.purpose, false, 'Said no on another record of the same person', '{"kind": "system", "name": "Harbor"}'
+  FROM (
+    SELECT x.person_id, x.channel, x.purpose, bool_and(x.agreed) AS both_yes FROM (
+      SELECT DISTINCT ON (c.person_id, c.channel, c.purpose, n.id IS NULL) c.person_id, c.channel, c.purpose, c.agreed
+      FROM messages.consent c LEFT JOIN came n ON n.id = c.id WHERE c.person_id IN (SELECT person_id FROM came)
+      ORDER BY c.person_id, c.channel, c.purpose, n.id IS NULL, c.id DESC) x
+    GROUP BY 1, 2, 3) s
+  WHERE NOT s.both_yes AND (SELECT agreed FROM messages.consent c WHERE c.person_id = s.person_id AND c.channel = s.channel AND c.purpose = s.purpose ORDER BY id DESC LIMIT 1);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER a_no_stays AFTER UPDATE ON messages.consent REFERENCING NEW TABLE AS came FOR EACH STATEMENT EXECUTE FUNCTION messages.a_no_stays();
 
 -- Whose account a person may charge to: their own, someone who holds the right to pay for them, or who pays for a plan that covers them.
 CREATE FUNCTION desk.payers(person uuid) RETURNS uuid[] LANGUAGE sql STABLE AS $$

@@ -101,8 +101,29 @@ pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &im
 }
 
 impl Change {
+    /// The same as `finish`, for an answer with something that is shown once. What is kept for a
+    /// repeat has these fields empty and says that it was shown before.
+    pub async fn finish_once(mut self, app: &App, answer: Answer, once: &[&str]) -> Result<Answer> {
+        let mut kept = answer.body.clone();
+        for field in once {
+            kept[field] = Value::Null;
+        }
+        kept["shown_before"] = true.into();
+        self.keep(&Answer { status: answer.status, version: answer.version, body: kept }).await?;
+        self.tx.commit().await?;
+        app.publish().await;
+        Ok(answer)
+    }
+
     /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.
     pub async fn finish(mut self, app: &App, answer: Answer) -> Result<Answer> {
+        self.keep(&answer).await?;
+        self.tx.commit().await?;
+        app.publish().await;
+        Ok(answer)
+    }
+
+    async fn keep(&mut self, answer: &Answer) -> Result<()> {
         if let Some((who, key)) = &self.key {
             sqlx::query("UPDATE platform.request_key SET status_code = $3, etag = $4, response = $5 WHERE caller = $1 AND key = $2")
                 .bind(who)
@@ -113,9 +134,7 @@ impl Change {
                 .execute(&mut *self.tx)
                 .await?;
         }
-        self.tx.commit().await?;
-        app.publish().await;
-        Ok(answer)
+        Ok(())
     }
 }
 

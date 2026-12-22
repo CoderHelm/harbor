@@ -197,10 +197,10 @@ async fn a_link_to_sign_is_written_to_the_signer_and_kept_by_nobody(pool: PgPool
     let p = place(pool).await;
     let waiver = p.template("waiver", "Waiver", "At your own risk.", json!([])).await;
     p.made("/v1/document-requirements", json!({ "template_id": waiver })).await;
-    let made = p.made(&format!("/v1/people/{}/sign-links", p.leo), json!({ "address": "https://harbor.example.com/", "send": true })).await;
-    let token = made["url"].as_str().unwrap().split_once('#').unwrap().1.to_string();
+    p.made(&format!("/v1/people/{}/sign-links", p.leo), json!({ "address": "https://harbor.example.com/", "send": true })).await;
+    let token = p.one::<String>("SELECT substring(body FROM '/sign#(\\S+)') FROM messages.message").await;
     let log = p.staff.get("/v1/messages").await;
-    assert!(!String::from_utf8(log.bytes).unwrap().contains(&token));
+    assert!(token.len() > 20 && !String::from_utf8(log.bytes).unwrap().contains(&token));
     p.app.run(Job::Send, None).await.unwrap();
     let id: Uuid = p.one("SELECT id FROM messages.message").await;
     let letter = String::from_utf8(p.app.files.get(&format!("outbox/{id}.json")).await.unwrap().unwrap()).unwrap();

@@ -98,7 +98,10 @@ pub struct NewMachine {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct PairCode {
     pub machine_id: Uuid,
-    pub code: String,
+    /// Shown once.
+    pub code: Option<String>,
+    /// This is the answer to a repeat. What is shown once is no longer in it.
+    pub shown_before: bool,
     pub expires_at: DateTime<Utc>,
 }
 
@@ -118,7 +121,7 @@ async fn new_code(tx: &mut PgConnection, id: Uuid) -> Result<PairCode> {
         .bind(expires_at)
         .execute(tx)
         .await?;
-    Ok(PairCode { machine_id: id, code, expires_at })
+    Ok(PairCode { machine_id: id, code: Some(code), shown_before: false, expires_at })
 }
 
 /// Add a machine. The answer has a code that pairs it once, within 15 minutes.
@@ -150,7 +153,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     let actor = caller.actor();
     audit(tx, &actor, "machine.added", ("machine", id), None, None, Some(json!({ "name": body.name.trim(), "kind": body.kind }))).await?;
     event(tx, &actor, "machine.added", ("machine", id), 1, json!({ "club_id": club })).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&code)? }).await
+    change.finish_once(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&code)? }, &["code"]).await
 }
 
 /// A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired.
@@ -169,7 +172,7 @@ pub async fn code(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let actor = caller.actor();
     audit(tx, &actor, "machine.code_made", ("machine", id), None, None, None).await?;
     event(tx, &actor, "machine.code_made", ("machine", id), 2, json!({ "club_id": had.club_id })).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&code)? }).await
+    change.finish_once(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&code)? }, &["code"]).await
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

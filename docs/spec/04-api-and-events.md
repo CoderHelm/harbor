@@ -6,7 +6,7 @@
 | --- | --- |
 | Address | Every route starts with `/v1`. JSON in and out. The description is served at `/v1/openapi.json` and generated from the code |
 | Who is calling | A staff session cookie, a secret key in `X-Api-Key`, a publishable key in `X-Harbor-Key` for `/v1/public`, or a member's token for `/v1/me`. See [developers](09-developers.md) |
-| Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer |
+| Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer, without a secret or a link that is shown once: there it says `shown_before`. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer |
 | Record versions | A read returns `ETag`. A change sends it back in `If-Match`. A stale version gets `412` |
 | Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault |
 | Lists | `limit` and `after`. The answer carries `next` when there is more |

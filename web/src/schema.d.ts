@@ -703,7 +703,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Take money toward what someone owes. Never more than they owe. */
-        post: operations["takePayment"];
+        post: operations["takeDeskPayment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -825,6 +825,24 @@ export interface paths {
         put?: never;
         /** Stop asking for a paper. */
         post: operations["endRequirement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/document-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How a club hands over links to sign. */
+        get: operations["readSigningRule"];
+        /** Change how a club hands over links to sign. Send back the version you read, or 0 when it never chose. */
+        put: operations["changeSigningRule"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1873,6 +1891,26 @@ export interface paths {
         get?: never;
         /** Switch a way out on or off. What waits for one that is off goes out when it is on again. */
         put: operations["changeMessageAdapter"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-adapters/{id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Let a way out carry links that sign for whoever holds them, or take that back. Only a person who signed in
+         *     can, and never for a program of your own: it would read every link.
+         */
+        put: operations["approveMessageLinks"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3343,6 +3381,8 @@ export interface components {
             id: string;
             /** @description `outbox` keeps messages as files on this machine, `ses` is Amazon SES, `webhook` hands them to a program of yours. */
             kind: string;
+            /** @description The owner who lets it carry links that sign for whoever holds them. Empty when nobody did. */
+            links_by?: string | null;
             name: string;
             switched_on: boolean;
             /** @description The address of a webhook. */
@@ -3971,10 +4011,14 @@ export interface components {
             /** Format: uuid */
             id: string;
             kind: string;
+            /** @description Who made the link. */
+            link_by?: string | null;
+            /** @description Where Harbor sent it. */
+            sent_to?: string | null;
             /** @description `self`, `guardian` or `payer`. */
             signed_as?: string | null;
             signed_name?: string | null;
-            /** @description `link` or `desk`. */
+            /** @description `email` when Harbor sent the link, `by_hand` when staff passed it on, `desk` on a screen at the desk. */
             signed_through?: string | null;
             title: string;
             witnessed_by?: string | null;
@@ -4540,6 +4584,9 @@ export interface components {
             passed_on: string;
             recorded_by: string;
         };
+        LinkApproval: {
+            approved: boolean;
+        };
         LinkSignIn: {
             /** @description The code from the link. */
             token: string;
@@ -4615,6 +4662,8 @@ export interface components {
             adapter: components["schemas"]["Adapter"];
             /** @description Signs what a webhook is sent. Shown once. */
             secret?: string | null;
+            /** @description This is the answer to a repeat. What is shown once is no longer in it. */
+            shown_before: boolean;
         };
         Mapping: {
             /** @description What a table can be, and what its columns can be. */
@@ -5301,7 +5350,7 @@ export interface components {
             at_desk?: boolean;
             /** Format: uuid */
             club_id?: string | null;
-            /** @description Also write to the signer with the link. */
+            /** @description Write to the signer with the link. Harbor then shows it to nobody else. */
             send?: boolean;
             /**
              * Format: uuid
@@ -5483,11 +5532,14 @@ export interface components {
         };
         /** @description The code to type into a machine, once. */
         PairCode: {
-            code: string;
+            /** @description Shown once. */
+            code?: string | null;
             /** Format: date-time */
             expires_at: string;
             /** Format: uuid */
             machine_id: string;
+            /** @description This is the answer to a repeat. What is shown once is no longer in it. */
+            shown_before: boolean;
         };
         /** @description What a machine is given once, when it is paired. */
         Paired: {
@@ -5545,6 +5597,8 @@ export interface components {
         Papers: {
             attachments: components["schemas"]["Attachment"][];
             documents: components["schemas"]["DocumentRow"][];
+            /** @description Whether staff may copy a link and pass it on, or Harbor always sends it. */
+            links_by_hand: boolean;
             needed: components["schemas"]["Needed"][];
         };
         PartForm: {
@@ -6394,9 +6448,19 @@ export interface components {
         SalePayment: {
             /** Format: int64 */
             amount_minor: number;
+            /**
+             * Format: int64
+             * @description How much of it can still go back the same way.
+             */
+            left_minor: number;
             method: string;
             name: string;
             payer?: string | null;
+            /**
+             * Format: uuid
+             * @description Whose account was charged.
+             */
+            payer_id?: string | null;
             reference?: string | null;
         };
         Scan: {
@@ -6632,11 +6696,22 @@ export interface components {
             papers: string[];
             /** @description Whether a message with it is on its way. */
             sent: boolean;
+            /** @description This is the answer to a repeat. What is shown once is no longer in it. */
+            shown_before: boolean;
             signer: string;
             /** Format: uuid */
             signer_person_id: string;
-            /** @description Shown once. It opens the papers for whoever holds it. */
-            url: string;
+            /** @description Shown once, and never when Harbor sends it. It opens the papers for whoever holds it. */
+            url?: string | null;
+        };
+        /** @description What a club chose about links to sign. */
+        SigningRule: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description Staff may copy a link and pass it on. Otherwise Harbor sends it, or it is signed at the desk. */
+            links_by_hand: boolean;
+            /** Format: int32 */
+            version: number;
         };
         /** @description What is kept of a table to show it on screen and to try a recipe on. */
         Sketch: {
@@ -7075,7 +7150,9 @@ export interface components {
         WithSecret: {
             endpoint: components["schemas"]["Endpoint"];
             /** @description Proves a call came from this Harbor. Shown once. */
-            secret: string;
+            secret?: string | null;
+            /** @description This is the answer to a repeat. What is shown once is no longer in it. */
+            shown_before: boolean;
         };
         WordChoice: {
             label: string;
@@ -9062,7 +9139,7 @@ export interface operations {
             };
         };
     };
-    takePayment: {
+    takeDeskPayment: {
         parameters: {
             query?: never;
             header?: never;
@@ -9357,6 +9434,58 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSigningRule: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningRule"];
+                };
+            };
+        };
+    };
+    changeSigningRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SigningRule"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningRule"];
+                };
+            };
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12760,6 +12889,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Adapter"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    approveMessageLinks: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkApproval"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Adapter"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             412: {

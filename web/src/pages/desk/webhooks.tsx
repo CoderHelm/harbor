@@ -42,7 +42,7 @@ function EndpointDialog({ endpoint: e, onClose }: { endpoint?: Endpoint; onClose
     const form = new FormData(ev.currentTarget), get = (n: string) => String(form.get(n) ?? "").trim();
     save.go({ name: get("name"), url: get("url"), events: all ? [] : form.getAll("events").map(String), on: e ? form.has("on") : true });
   };
-  if (made) return <SecretDialog secret={made.secret} onClose={() => go(`/webhooks/${made.endpoint.id}`)}><p>The program at {made.endpoint.url} needs it to check the signature.</p></SecretDialog>;
+  if (made) return <SecretDialog secret={made.secret ?? undefined} onClose={() => go(`/webhooks/${made.endpoint.id}`)}><p>The program at {made.endpoint.url} needs it to check the signature.</p></SecretDialog>;
   return (
     <Dialog title={e ? `Edit ${e.name}` : "Add an address"} wide onClose={onClose}>
       <form onSubmit={submit} noValidate>
@@ -61,7 +61,7 @@ export function Webhook() {
   const { id = "" } = useParams();
   const [query, setQuery] = useSearchParams();
   const [open, setOpen] = useState<"edit" | "secret">();
-  const [secret, setSecret] = useState<string>();
+  const [secret, setSecret] = useState<Schemas["WithSecret"]>();
   const show = query.get("show") ?? "", one = query.get("delivery") ?? undefined;
   const q = useQuery({ queryKey: ["webhooks", id], queryFn: () => ask(api.GET("/v1/webhooks/{id}", { params: { path: { id } } })) });
   const sent = useInfiniteQuery({
@@ -72,7 +72,7 @@ export function Webhook() {
     refetchInterval: (s) => (s.state.data?.pages[0]?.deliveries.some((d) => ["waiting", "sending"].includes(d.state)) ? 3_000 : false),
   });
   const test = useChange((_: null, key) => ask(api.POST("/v1/webhooks/{id}/test", { params: { path: { id } }, headers: key })), { fresh: ["webhooks"], done: (d) => go(d.id) });
-  const rotate = useChange((version: number, key) => ask(api.POST("/v1/webhooks/{id}/secret", { params: { path: { id }, header: { "If-Match": `"${version}"` } }, headers: key })), { fresh: ["webhooks"], done: (made) => { setOpen(undefined); setSecret(made.secret); } });
+  const rotate = useChange((version: number, key) => ask(api.POST("/v1/webhooks/{id}/secret", { params: { path: { id }, header: { "If-Match": `"${version}"` } }, headers: key })), { fresh: ["webhooks"], done: (made) => { setOpen(undefined); setSecret(made); } });
   const go = (d?: string) => setQuery((s) => { if (d) s.set("delivery", d); else s.delete("delivery"); return s; }, { replace: true });
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such address" action={<LinkButton to="/webhooks">Go to webhooks</LinkButton>} /></Page>;
   if (q.error) return <Page title="Webhook"><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -96,7 +96,7 @@ export function Webhook() {
       {one && <DeliveryPanel key={one} id={one} off={Boolean(e.switched_off_at)} onAgain={go} onClose={() => go()} />}
       {open === "edit" && <EndpointDialog endpoint={e} onClose={() => setOpen(undefined)} />}
       {open === "secret" && <Sure title="Change the secret?" does="Change it" busy={rotate.busy} onDo={() => rotate.go(e.version)} onClose={() => setOpen(undefined)}><p>Both the old and the new one sign for 24 hours, so nothing is missed while you change it on the other side.</p>{rotate.error && <Failed error={rotate.error} />}</Sure>}
-      {secret && <SecretDialog secret={secret} onClose={() => setSecret(undefined)} />}
+      {secret && <SecretDialog secret={secret.secret ?? undefined} onClose={() => setSecret(undefined)} />}
     </Page>
   );
 }

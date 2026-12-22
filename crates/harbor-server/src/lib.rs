@@ -11,13 +11,14 @@ pub mod app;
 pub mod auth;
 #[cfg(feature = "aws")]
 pub mod aws;
+pub mod balance;
 pub mod change;
 pub mod db;
 pub mod demo;
 pub mod demo_desk;
 pub mod desk;
-pub mod documents;
 pub mod developer;
+pub mod documents;
 pub mod error;
 pub mod events;
 pub mod export;

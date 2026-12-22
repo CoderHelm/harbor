@@ -165,10 +165,9 @@ function Machines({ club }: { club?: Club }) {
       {adding && club && <MachineDialog club={club} onClose={() => setAdding(false)} onMade={(c) => { setAdding(false); setCode(c); }} />}
       {code && (
         <Dialog title="Pair the machine" onClose={() => setCode(undefined)}>
-          <p>Run this on the machine. The code works once, for 15 minutes.</p>
-          <p className="pair-code"><code>{code.code}</code></p>
-          <p><code className="command">harbor-desk pair {window.location.origin} {code.code}</code></p>
-          <footer><Button onClick={() => navigator.clipboard.writeText(`harbor-desk pair ${window.location.origin} ${code.code}`).then(() => toast("Copied."))}>Copy</Button><Button kind="main" onClick={() => setCode(undefined)}>Done</Button></footer>
+          <p>{code.code ? "Run this on the machine. The code works once, for 15 minutes." : "The code was shown once already. Make a new one if you lost it."}</p>
+          {code.code && <><p className="pair-code"><code>{code.code}</code></p><p><code className="command">harbor-desk pair {window.location.origin} {code.code}</code></p></>}
+          <footer>{code.code && <Button onClick={() => navigator.clipboard.writeText(`harbor-desk pair ${window.location.origin} ${code.code}`).then(() => toast("Copied."))}>Copy</Button>}<Button kind="main" onClick={() => setCode(undefined)}>Done</Button></footer>
         </Dialog>
       )}
     </>

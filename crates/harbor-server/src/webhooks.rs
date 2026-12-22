@@ -92,7 +92,9 @@ fn checked(body: &EndpointFields) -> Result<()> {
 pub struct WithSecret {
     pub endpoint: Endpoint,
     /// Proves a call came from this Harbor. Shown once.
-    pub secret: String,
+    pub secret: Option<String>,
+    /// This is the answer to a repeat. What is shown once is no longer in it.
+    pub shown_before: bool,
 }
 
 /// Tell another program what happens. The answer has the secret that signs each call.
@@ -115,8 +117,8 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     let actor = caller.actor();
     audit(tx, &actor, "webhook.added", ("webhook", id), None, None, Some(serde_json::to_value(&body)?)).await?;
     event(tx, &actor, "webhook.added", ("webhook", id), 1, json!({})).await?;
-    let made = WithSecret { endpoint: endpoint(tx, id).await?, secret };
-    change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await
+    let made = WithSecret { endpoint: endpoint(tx, id).await?, secret: Some(secret), shown_before: false };
+    change.finish_once(&app, Answer::new(StatusCode::CREATED, 1, &made)?, &["secret"]).await
 }
 
 async fn locked(tx: &mut PgConnection, id: Uuid, expected: i32) -> Result<Endpoint> {
@@ -178,7 +180,8 @@ pub async fn new_secret(State(app): State<App>, caller: Caller, Path(id): Path<U
     let (actor, version) = (caller.actor(), endpoint.version);
     audit(tx, &actor, "webhook.secret_changed", ("webhook", id), None, None, None).await?;
     event(tx, &actor, "webhook.secret_changed", ("webhook", id), version, json!({})).await?;
-    change.finish(&app, Answer::new(StatusCode::OK, version, &WithSecret { endpoint, secret })?).await
+    let made = WithSecret { endpoint, secret: Some(secret), shown_before: false };
+    change.finish_once(&app, Answer::new(StatusCode::OK, version, &made)?, &["secret"]).await
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]

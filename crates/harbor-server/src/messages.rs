@@ -14,10 +14,9 @@ use crate::access::{AtClub, Club};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begun, event, expected_version};
-use crate::documents::{ADULT, fill, home_club, values};
+use crate::documents::{fill, home_club, values};
 use crate::error::{Error, Problem, Result};
 use crate::outside::check_url;
-use crate::people::age;
 
 /// A way out of Harbor for messages.
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -33,9 +32,11 @@ pub struct Adapter {
     /// The address of a webhook.
     pub url: Option<String>,
     pub switched_on: bool,
+    /// The owner who lets it carry links that sign for whoever holds them. Empty when nobody did.
+    pub links_by: Option<String>,
     pub version: i32,
 }
-const ADAPTER: &str = "SELECT id, name, kind, channel, settings->>'from' AS \"from\", settings->>'url' AS url, switched_on, version FROM messages.adapter";
+const ADAPTER: &str = "SELECT id, name, kind, channel, settings->>'from' AS \"from\", settings->>'url' AS url, switched_on, links_by->>'name' AS links_by, version FROM messages.adapter";
 
 /// The ways messages can go out.
 #[utoipa::path(get, path = "/v1/message-adapters", operation_id = "listMessageAdapters", tag = "Messages", responses((status = 200, body = Vec<Adapter>)))]
@@ -65,13 +66,15 @@ pub struct MadeAdapter {
     pub adapter: Adapter,
     /// Signs what a webhook is sent. Shown once.
     pub secret: Option<String>,
+    /// This is the answer to a repeat. What is shown once is no longer in it.
+    pub shown_before: bool,
 }
 
 /// Add a way out for messages.
 #[utoipa::path(post, path = "/v1/message-adapters", operation_id = "addMessageAdapter", tag = "Messages", request_body = NewAdapter,
     responses((status = 201, body = MadeAdapter), (status = 422, body = Problem)))]
 pub async fn add_adapter(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewAdapter>) -> Result<Answer> {
-    caller.need("messages.send")?;
+    caller.need("settings.manage")?;
     if body.name.trim().is_empty() {
         return Err(Error::invalid("name", "Give it a name."));
     }
@@ -101,6 +104,7 @@ pub async fn add_adapter(State(app): State<App>, caller: Caller, headers: Header
     };
     let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/message-adapters");
     let tx = &mut change.tx;
+    let before = ways_to_tell(tx).await?;
     let id = Uuid::now_v7();
     sqlx::query("INSERT INTO messages.adapter (id, name, kind, channel, settings) VALUES ($1, $2, $3, $4, $5)")
         .bind(id)
@@ -114,7 +118,44 @@ pub async fn add_adapter(State(app): State<App>, caller: Caller, headers: Header
     let actor = caller.actor();
     audit(tx, &actor, "adapter.added", ("message_adapter", id), None, None, Some(json!({ "name": adapter.name, "kind": adapter.kind }))).await?;
     event(tx, &actor, "adapter.added", ("message_adapter", id), 1, json!({})).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: Some(1), body: serde_json::to_value(MadeAdapter { adapter, secret })? }).await
+    tell_owners(tx, before, &caller, &format!("added a way for messages to leave Harbor: {}", described(&adapter))).await?;
+    let made = MadeAdapter { adapter, secret, shown_before: false };
+    let answer = change.finish_once(&app, Answer { status: StatusCode::CREATED, version: Some(1), body: serde_json::to_value(made)? }, &["secret"]).await?;
+    app.start(Job::Send).await?;
+    Ok(answer)
+}
+
+/// Every way an email leaves now. A program outside counts only when there is no other, since it could keep
+/// quiet about itself.
+async fn ways_to_tell(tx: &mut PgConnection) -> Result<Vec<Uuid>> {
+    let ways: Vec<(Uuid, bool)> =
+        sqlx::query_as("SELECT id, kind = 'webhook' FROM messages.adapter WHERE switched_on AND channel = 'email' ORDER BY id").fetch_all(tx).await?;
+    let own = ways.iter().any(|w| !w.1);
+    Ok(ways.into_iter().filter(|w| !own || !w.1).map(|w| w.0).collect())
+}
+
+fn described(a: &Adapter) -> String {
+    let goes = a.url.as_ref().map(|u| format!(", to {u}")).or(a.from.as_ref().map(|f| format!(", from {f}"))).unwrap_or_default();
+    format!("{}, for {}{goes}", a.name, if a.channel == "sms" { "text messages" } else { "email" })
+}
+
+/// Whoever changes how messages leave could read them, so everybody who runs Harbor hears of it, by the
+/// ways that were in use before.
+async fn tell_owners(tx: &mut PgConnection, ways: Vec<Uuid>, caller: &Caller, did: &str) -> Result<()> {
+    let actor = caller.actor();
+    let who = actor["name"].as_str().unwrap_or("Somebody");
+    let text = format!("{who} {did}.\n\nIf nobody agreed to this, switch it off under Messages and end their access.");
+    let owners: Vec<(String,)> = sqlx::query_as("SELECT email FROM platform.staff_user WHERE disabled_at IS NULL ORDER BY id").fetch_all(&mut *tx).await?;
+    for (way, (address,)) in ways.iter().flat_map(|w| owners.iter().map(move |o| (w, o))) {
+        sqlx::query("INSERT INTO messages.message (id, adapter_id, channel, address, subject, body, notice, state, due_at) VALUES ($1, $2, 'email', $3, 'How messages leave Harbor was changed', $4, true, 'waiting', now())")
+            .bind(Uuid::now_v7())
+            .bind(way)
+            .bind(address)
+            .bind(&text)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -132,19 +173,64 @@ pub async fn change_adapter(
     headers: HeaderMap,
     Json(body): Json<AdapterChange>,
 ) -> Result<Answer> {
-    caller.need("messages.send")?;
+    caller.need("settings.manage")?;
     let expected = expected_version(&headers)?;
     let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/message-adapters/{id} {expected}"));
     let tx = &mut change.tx;
-    let had: Option<(i32,)> = sqlx::query_as("SELECT version FROM messages.adapter WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
-    if had.ok_or_else(|| Error::not_found("way out"))?.0 != expected {
-        return Err(Error::stale());
-    }
+    held(tx, id, expected).await?;
+    let before = ways_to_tell(tx).await?;
     sqlx::query("UPDATE messages.adapter SET switched_on = $2, version = version + 1 WHERE id = $1").bind(id).bind(body.switched_on).execute(&mut **tx).await?;
     let now: Adapter = sqlx::query_as(crate::db::fixed(format!("{ADAPTER} WHERE id = $1"))).bind(id).fetch_one(&mut **tx).await?;
     let actor = caller.actor();
     audit(tx, &actor, "adapter.changed", ("message_adapter", id), None, None, Some(json!({ "switched_on": body.switched_on }))).await?;
     event(tx, &actor, "adapter.changed", ("message_adapter", id), now.version, json!({})).await?;
+    let did = format!("switched {} a way for messages to leave Harbor: {}", if body.switched_on { "on" } else { "off" }, described(&now));
+    tell_owners(tx, before, &caller, &did).await?;
+    let answer = change.finish(&app, Answer::new(StatusCode::OK, now.version, &now)?).await?;
+    app.start(Job::Send).await?;
+    Ok(answer)
+}
+
+async fn held(tx: &mut PgConnection, id: Uuid, expected: i32) -> Result<Adapter> {
+    let had: Option<Adapter> = sqlx::query_as(crate::db::fixed(format!("{ADAPTER} WHERE id = $1 FOR UPDATE"))).bind(id).fetch_optional(tx).await?;
+    let had = had.ok_or_else(|| Error::not_found("way out"))?;
+    if had.version != expected { Err(Error::stale()) } else { Ok(had) }
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LinkApproval {
+    pub approved: bool,
+}
+
+/// Let a way out carry links that sign for whoever holds them, or take that back. Only a person who signed in
+/// can, and never for a program of your own: it would read every link.
+#[utoipa::path(put, path = "/v1/message-adapters/{id}/links", operation_id = "approveMessageLinks", tag = "Messages", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = LinkApproval,
+    responses((status = 200, body = Adapter), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
+pub async fn approve_links(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<LinkApproval>) -> Result<Answer> {
+    caller.need("settings.manage")?;
+    let Caller::Staff { .. } = &caller else {
+        return Err(Error::forbidden("Only a person who signed in can do this. A key cannot."));
+    };
+    let expected = expected_version(&headers)?;
+    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/message-adapters/{id}/links {expected}"));
+    let tx = &mut change.tx;
+    let had = held(tx, id, expected).await?;
+    if had.kind == "webhook" {
+        return Err(Error::conflict("Your own program never gets links that sign for somebody."));
+    }
+    let actor = caller.actor();
+    sqlx::query("UPDATE messages.adapter SET links_by = $2, version = version + 1 WHERE id = $1")
+        .bind(id)
+        .bind(body.approved.then_some(&actor))
+        .execute(&mut **tx)
+        .await?;
+    let now: Adapter = sqlx::query_as(crate::db::fixed(format!("{ADAPTER} WHERE id = $1"))).bind(id).fetch_one(&mut **tx).await?;
+    audit(tx, &actor, "adapter.changed", ("message_adapter", id), None, Some(json!({ "links_by": had.links_by })), Some(json!({ "links_by": now.links_by })))
+        .await?;
+    event(tx, &actor, "adapter.changed", ("message_adapter", id), now.version, json!({})).await?;
+    let did = format!("{} links to sign to leave Harbor by: {}", if body.approved { "allowed" } else { "no longer allows" }, described(&now));
+    let ways = ways_to_tell(tx).await?;
+    tell_owners(tx, ways, &caller, &did).await?;
     let answer = change.finish(&app, Answer::new(StatusCode::OK, now.version, &now)?).await?;
     app.start(Job::Send).await?;
     Ok(answer)
@@ -418,8 +504,8 @@ pub async fn agreed(db: &mut PgConnection, person: Uuid, channel: &str, purpose:
 async fn reader(db: &mut PgConnection, person: Uuid, channel: &str, club: Option<&Club>) -> Result<(Uuid, Option<String>)> {
     let kind = if channel == "sms" { "phone" } else { "email" };
     let today = club.map_or_else(|| Utc::now().date_naive(), Club::today);
-    let rows: Vec<(Uuid, Option<chrono::NaiveDate>, Option<String>)> = sqlx::query_as(
-        "SELECT p.id, p.birth_date, (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = $2 AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1)
+    let rows: Vec<(Uuid, bool, Option<String>)> = sqlx::query_as(
+        "SELECT p.id, people.is_adult(p), (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = $2 AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1)
          FROM people.person p LEFT JOIN people.relationship r ON r.from_person_id = p.id AND r.to_person_id = $1 AND 'sign_for' = ANY(r.rights)
            AND (r.starts_on IS NULL OR r.starts_on <= $3) AND (r.ends_on IS NULL OR r.ends_on >= $3)
          WHERE p.id = $1 OR (r.id IS NOT NULL AND p.status = 'active') ORDER BY (p.id = $1) DESC, r.created_at, p.id",
@@ -429,9 +515,8 @@ async fn reader(db: &mut PgConnection, person: Uuid, channel: &str, club: Option
     .bind(today)
     .fetch_all(db)
     .await?;
-    let (own, born, address) = rows.first().cloned().ok_or_else(|| Error::not_found("person"))?;
-    let child = born.and_then(|b| age(b, today)).is_some_and(|a| a < ADULT);
-    if !child {
+    let (own, adult, address) = rows.first().cloned().ok_or_else(|| Error::not_found("person"))?;
+    if adult {
         return Ok((own, address));
     }
     let grown = rows.into_iter().skip(1).find(|r| r.2.is_some());
@@ -502,13 +587,18 @@ pub async fn prepare(tx: &mut PgConnection, event_id: Uuid, event_type: &str, pe
     Ok(made)
 }
 
-/// Writes to one person now, by email, such as with a link to sign. They are waiting for it, so there are no quiet hours.
-pub async fn write_to(tx: &mut PgConnection, person: Uuid, about: Uuid, subject: &str, text: &str) -> Result<()> {
-    let adapter: Option<(Uuid,)> =
-        sqlx::query_as("SELECT id FROM messages.adapter WHERE switched_on AND channel = 'email' ORDER BY (kind = 'outbox'), id LIMIT 1")
+/// Writes to one person now with a link that signs for them, and answers with the address it goes to. They are
+/// waiting for it, so there are no quiet hours. It goes only by a way an owner approved for links.
+pub async fn write_link(tx: &mut PgConnection, person: Uuid, about: Uuid, subject: &str, text: &str) -> Result<String> {
+    let way: Option<(Uuid, bool)> =
+        sqlx::query_as("SELECT id, links_by IS NOT NULL FROM messages.adapter WHERE switched_on AND channel = 'email' ORDER BY (kind = 'outbox'), links_by IS NULL, id LIMIT 1")
             .fetch_optional(&mut *tx)
             .await?;
-    let (adapter,) = adapter.ok_or_else(|| Error::conflict("No way to send email is switched on. Add one under Messages."))?;
+    let adapter = match way {
+        Some((id, true)) => id,
+        Some(_) => return Err(Error::conflict("Email may not carry links to sign yet. An owner can allow it under Messages, Ways to send.")),
+        None => return Err(Error::conflict("No way to send email is switched on. Add one under Messages.")),
+    };
     let address: Option<(String,)> = sqlx::query_as(
         "SELECT value FROM people.person_contact WHERE person_id = $1 AND kind = 'email' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1",
     )
@@ -519,17 +609,17 @@ pub async fn write_to(tx: &mut PgConnection, person: Uuid, about: Uuid, subject:
     if !agreed(&mut *tx, person, "email", "service").await? {
         return Err(Error::conflict("They asked not to be sent email."));
     }
-    sqlx::query("INSERT INTO messages.message (id, person_id, about_id, adapter_id, channel, address, subject, body, state, due_at) VALUES ($1, $2, $3, $4, 'email', $5, $6, $7, 'waiting', now())")
+    sqlx::query("INSERT INTO messages.message (id, person_id, about_id, adapter_id, channel, address, subject, body, has_link, state, due_at) VALUES ($1, $2, $3, $4, 'email', $5, $6, $7, true, 'waiting', now())")
         .bind(Uuid::now_v7())
         .bind(person)
         .bind(about)
         .bind(adapter)
-        .bind(address)
+        .bind(&address)
         .bind(subject)
         .bind(text)
         .execute(tx)
         .await?;
-    Ok(())
+    Ok(address)
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]

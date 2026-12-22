@@ -18,8 +18,18 @@ pub struct Place {
     pub leo: Uuid,
 }
 
-pub const ALLOWED: &[&str] =
-    &["people.read", "people.write", "audit.read", "desk.use", "access.manage", "documents.read", "documents.write", "messages.send", "webhooks.manage"];
+pub const ALLOWED: &[&str] = &[
+    "people.read",
+    "people.write",
+    "audit.read",
+    "desk.use",
+    "access.manage",
+    "documents.read",
+    "documents.write",
+    "messages.send",
+    "webhooks.manage",
+    "settings.manage",
+];
 
 pub async fn person(db: &PgPool, club: Uuid, first: &str, born: &str) -> Uuid {
     let id = Uuid::now_v7();

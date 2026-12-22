@@ -5,7 +5,7 @@ import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { age, count, date, dayOf, many } from "../../format";
 import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Page, Problem, Section, TextButton, Tick, toast, Views } from "../../ui";
-import { eventWords, Sure, useChange, useEvents } from "./common";
+import { eventWords, Sure, useChange, useEvents, useOneClub } from "./common";
 import { Editor } from "./template";
 
 export const kindWords: Record<string, string> = { waiver: "Waiver", contract: "Contract", form: "Form", letter: "Letter", message: "Message" };
@@ -90,15 +90,30 @@ function Rules() {
   const end = useChange((id: string, key) => ask(api.POST("/v1/document-requirements/{id}/end", { params: { path: { id } }, headers: key })), { fresh: ["requirements", "unsigned"], done: () => { setEnding(undefined); toast("It is no longer asked for."); } });
   if (rules.error) return <Failed error={rules.error} again={() => rules.refetch()} />;
   if (!rules.data) return <Loading />;
-  if (!rules.data.length) return <Empty title="Nothing has to be signed yet">Publish a text first, then say who signs it.</Empty>;
+  if (!rules.data.length) return <><Empty title="Nothing has to be signed yet">Publish a text first, then say who signs it.</Empty><Links /></>;
   return (
     <>
       <List label="Who signs what" first="Text" rows={rules.data} id={(r) => r.id} name={(r) => r.template} sub={whoWords} columns={[
         { name: "Signed by", cell: (r) => signers[r.signer] ?? r.signer }, { name: "Again", cell: (r) => <>{r.renew_months ? (r.renew_months === 12 ? "Every year" : `Every ${r.renew_months} months`) : "Once"}{r.each_version && <small>And when the text changes</small>}</> },
         { name: "At the door", phone: true, cell: (r) => (r.stops_entry ? "Must be signed" : "Only reminds") }, { name: "End", quiet: true, right: true, cell: (r) => <Button small onClick={() => setEnding(r)}>End</Button> },
       ]} />
+      <Links />
       {ending && <Sure title={`Stop asking for ${ending.template}?`} does="Stop asking" busy={end.busy} onDo={() => end.go(ending.id)} onClose={() => setEnding(undefined)}><p>What was signed is kept.</p>{end.error && <Failed error={end.error} />}</Sure>}
     </>
+  );
+}
+
+/** How a link to sign reaches somebody at this club. */
+function Links() {
+  const { club } = useOneClub();
+  const rule = useQuery({ queryKey: ["signing-rule", club?.id], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/document-rules", { params: { query: { club_id: club!.id } } })) });
+  const save = useChange((r: Schemas["SigningRule"], key) => ask(api.PUT("/v1/document-rules", { headers: key, body: { ...r, links_by_hand: !r.links_by_hand } })), { fresh: ["signing-rule", "papers"], done: () => toast("Saved.") });
+  const r = rule.data;
+  if (!club) return null;
+  return (
+    <Section title={`Links to sign at ${club.name}`} aside={r && <TextButton disabled={save.busy} onClick={() => save.go(r)}>{r.links_by_hand ? "Only let Harbor send them" : "Let staff copy them"}</TextButton>}>
+      {(rule.error ?? save.error) ? <Failed error={rule.error ?? save.error} again={() => rule.refetch()} /> : !r ? <Loading rows={1} /> : <p>{r.links_by_hand ? "Staff may copy a link and pass it on. The paper then says who did." : "Harbor sends every link by email, or it is signed at the desk. Staff cannot copy one."}</p>}
+    </Section>
   );
 }
 

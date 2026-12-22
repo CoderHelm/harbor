@@ -24,7 +24,6 @@ use crate::error::{Error, Problem, Result};
 use crate::pdf;
 
 /// Who may sign for themselves.
-pub const ADULT: u32 = 18;
 
 /// Something a form asks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -595,8 +594,12 @@ pub struct DocumentRow {
     pub signed_name: Option<String>,
     /// `self`, `guardian` or `payer`.
     pub signed_as: Option<String>,
-    /// `link` or `desk`.
+    /// `email` when Harbor sent the link, `by_hand` when staff passed it on, `desk` on a screen at the desk.
     pub signed_through: Option<String>,
+    /// Who made the link.
+    pub link_by: Option<String>,
+    /// Where Harbor sent it.
+    pub sent_to: Option<String>,
     pub witnessed_by: Option<String>,
     pub good_until: Option<NaiveDate>,
     /// Checks that the file is the one that was signed.
@@ -604,9 +607,9 @@ pub struct DocumentRow {
     pub has_health_answers: bool,
     pub created_at: DateTime<Utc>,
 }
-pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, c.name AS club, d.signed_name, d.signed_as, d.signed_through, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
+pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, c.name AS club, d.signed_name, d.signed_as, d.signed_through, l.made_by->>'name' AS link_by, l.sent_to, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
     EXISTS (SELECT 1 FROM documents.answer a WHERE a.document_id = d.id AND a.health) AS has_health_answers, d.created_at
-  FROM documents.document d LEFT JOIN platform.club c ON c.id = d.club_id";
+  FROM documents.document d LEFT JOIN platform.club c ON c.id = d.club_id LEFT JOIN documents.sign_link l ON l.id = d.sign_link_id";
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
 pub struct Attachment {
@@ -622,6 +625,8 @@ const ATTACHMENT: &str = "SELECT id, name, content_type, size_bytes, added_by->>
 #[derive(Serialize, ToSchema)]
 pub struct Papers {
     pub needed: Vec<Needed>,
+    /// Whether staff may copy a link and pass it on, or Harbor always sends it.
+    pub links_by_hand: bool,
     pub documents: Vec<DocumentRow>,
     pub attachments: Vec<Attachment>,
 }
@@ -653,12 +658,13 @@ pub async fn papers(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need("documents.read")?;
     let mut db = app.pool.acquire().await?;
     let home = home_club(&mut db, id).await?;
-    let needed = match q.club_id.or(home) {
+    let (needed, links_by_hand) = match q.club_id.or(home) {
         Some(club) => {
             let club = Club::read(&mut db, club).await?;
-            needed(&mut db, &club, &[id], q.activity.as_deref(), club.today()).await?.remove(&id).unwrap_or_default()
+            let needed = needed(&mut db, &club, &[id], q.activity.as_deref(), club.today()).await?.remove(&id).unwrap_or_default();
+            (needed, crate::signing::rule(&mut db, club.id).await?.links_by_hand)
         }
-        None => vec![],
+        None => (vec![], false),
     };
     let documents = sqlx::query_as(crate::db::fixed(format!("{DOCUMENT} WHERE d.person_id = $1 ORDER BY d.created_at DESC, d.id DESC")))
         .bind(id)
@@ -668,7 +674,7 @@ pub async fn papers(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .bind(id)
         .fetch_all(&mut *db)
         .await?;
-    Ok(Json(Papers { needed, documents, attachments }))
+    Ok(Json(Papers { needed, links_by_hand, documents, attachments }))
 }
 
 /// Reads a locked file, and refuses it when it is not what was signed.

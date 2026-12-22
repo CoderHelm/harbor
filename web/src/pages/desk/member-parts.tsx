@@ -4,6 +4,7 @@ import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, dayOf, moment, size } from "../../format";
 import { Button, Choose, Dialog, Facts, Failed, Field, List, Loading, Problem, Section, TextButton, toast } from "../../ui";
+import { Say } from "../adult";
 import { Face, save, Sure, useChange } from "./common";
 import { kindWords, whyWords } from "./documents";
 import { EntryList, useEntries } from "./entries";
@@ -22,19 +23,20 @@ export function MemberPapers({ person: p }: { person: Person }) {
   const [taking, setTaking] = useState<Schemas["Attachment"]>();
   const file = useRef<HTMLInputElement>(null);
   const send = useChange((sends: boolean, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id: p.id } }, headers: key, body: { at_desk: false, send: sends, address: window.location.origin, club_id: club || undefined } })), { fresh: ["messages"], done: setLink });
+  const unknown = Boolean(send.wrong("adult"));
   const fetchFile = useChange(({ id, attached }: { id: string; name: string; attached?: boolean }) => ask(attached ? api.GET("/v1/attachments/{id}/file", { params: { path: { id } }, parseAs: "blob" }) : api.GET("/v1/documents/{id}/file", { params: { path: { id } }, parseAs: "blob" })), { done: (blob, asked) => save(blob as unknown as Blob, asked.name) });
   const attach = useChange((f: File, key) => ask(api.POST("/v1/people/{id}/attachments", { params: { path: { id: p.id }, query: { name: f.name } }, headers: { ...key, "content-type": f.type }, body: f as never, bodySerializer: (b: unknown) => b as BodyInit })), { fresh: ["papers"], done: () => toast("File added.") });
   const remove = useChange((id: string, key) => ask(api.POST("/v1/attachments/{id}/remove", { params: { path: { id } }, headers: key })), { fresh: ["papers"], done: () => { setTaking(undefined); toast("File taken off."); } });
   if (papers.error) return <Failed error={papers.error} again={() => papers.refetch()} />;
   if (!papers.data) return <Loading />;
-  const { needed, documents, attachments } = papers.data;
-  const error = send.error ?? fetchFile.error ?? attach.error;
+  const { needed, links_by_hand, documents, attachments } = papers.data;
+  const error = (unknown ? null : send.error) ?? fetchFile.error ?? attach.error;
   const pick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; if (f) attach.go(f); e.target.value = ""; };
   return (
     <>
       {error && <Failed error={error} />}
       {needed.length > 0 && (
-        <Section title="To sign" aside={<><TextButton disabled={send.busy} onClick={() => send.go(true)}>Send a link</TextButton><TextButton disabled={send.busy} onClick={() => send.go(false)}>Copy a link</TextButton></>}>
+        <Section title="To sign" aside={<><TextButton disabled={send.busy} onClick={() => send.go(true)}>Send a link</TextButton>{links_by_hand && <TextButton disabled={send.busy} onClick={() => send.go(false)}>Copy a link</TextButton>}</>}>
           <ul className="lines">{needed.map((n) => <li key={n.requirement_id}><span><strong>{n.title}</strong><small>{whyWords(n)}</small></span>{n.stops_entry && <Problem>Not let in without it</Problem>}</li>)}</ul>
         </Section>
       )}
@@ -42,7 +44,7 @@ export function MemberPapers({ person: p }: { person: Person }) {
         {!documents.length ? <p className="quiet">Nothing yet.</p> : (
           <List label="Documents" first="Document" rows={documents} id={(d) => d.id} name={(d) => d.title} sub={(d) => kindWords[d.kind] ?? d.kind} columns={[
             { name: "Date", cell: (d: Doc) => date(dayOf(d.created_at)) },
-            { name: "Signed by", cell: (d) => d.signed_name && <>{d.signed_name}{d.witnessed_by && <small>At the desk with {d.witnessed_by}</small>}</> },
+            { name: "Signed by", cell: (d) => d.signed_name && <>{d.signed_name}<small>{cameBy(d)}</small></> },
             { name: "Good until", cell: (d) => (d.good_until ? date(d.good_until) : d.signed_name && "No end") },
             { name: "Open", quiet: true, right: true, phone: true, cell: (d) => <span className="pair">{d.has_health_answers && <Button small onClick={() => setHealth(d.id)}>Health</Button>}<Button small busy={fetchFile.busy} onClick={() => fetchFile.go({ id: d.id, name: `${d.title} ${p.first_name} ${p.last_name}.pdf` })}>Download</Button></span> },
           ]} />
@@ -57,14 +59,21 @@ export function MemberPapers({ person: p }: { person: Person }) {
       {link && (
         <Dialog title={link.sent ? "The link is on its way" : "A link to sign"} onClose={() => setLink(undefined)}>
           <p>{link.sent ? `${link.signer} gets it by email.` : `For ${link.signer} only.`} It works until {moment(link.expires_at)}.</p>
-          <p><code className="command">{link.url}</code></p>
-          <footer><Button onClick={() => navigator.clipboard.writeText(link.url).then(() => toast("Copied."))}>Copy</Button><Button kind="main" onClick={() => setLink(undefined)}>Done</Button></footer>
+          {link.url ? <><p>The paper will say that you passed this link on by hand.</p><p><code className="command">{link.url}</code></p></> : link.shown_before && !link.sent && <p>It was shown once already. Make a new one if you lost it.</p>}
+          <footer>{link.url && <Button onClick={() => navigator.clipboard.writeText(link.url!).then(() => toast("Copied."))}>Copy</Button>}<Button kind="main" onClick={() => setLink(undefined)}>Done</Button></footer>
         </Dialog>
       )}
+      {unknown && <Say person={{ ...p, adult: false }} onClose={send.clear} />}
       {health && <Health id={health} onClose={() => setHealth(undefined)} />}
       {taking && <Sure title={`Take off ${taking.name}?`} does="Take it off" busy={remove.busy} onDo={() => remove.go(taking.id)} onClose={() => setTaking(undefined)}><p>The history keeps who did it.</p>{remove.error && <Failed error={remove.error} />}</Sure>}
     </>
   );
+}
+
+function cameBy(d: Doc) {
+  if (d.witnessed_by) return `At the desk with ${d.witnessed_by}`;
+  if (d.signed_through === "email") return d.sent_to ? `Link sent to ${d.sent_to}` : "Link sent by email";
+  return `Link passed on by hand${d.link_by ? ` by ${d.link_by}` : ""}`;
 }
 
 function Health({ id, onClose }: { id: string; onClose: () => void }) {

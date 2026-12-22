@@ -116,7 +116,7 @@ test("somebody without a card is found by name and let in with the keyboard alon
   for (let n = 0; n < 8 && (await found.getAttribute("aria-selected")) !== "true"; n++) await page.keyboard.press("ArrowDown");
   await pictures("desk-found");
   await page.keyboard.press("Enter");
-  await expect(page.getByText("Ask first", { exact: true })).toBeVisible();
+  await expect(page.locator(".desk-word", { hasText: "Ask first" })).toBeVisible();
   await axe();
   await pictures("desk-ask-first");
   await page.getByRole("button", { name: "Let in anyway" }).press("Enter");
@@ -195,7 +195,7 @@ test("a drawer that does not add up asks what happened", async () => {
 
 test("a parent signs for a child on a phone, with nobody to help", async ({ browser }) => {
   expect(child, "the demo has a child without a waiver").toBeTruthy();
-  const made = await page.request.post(`/v1/people/${child.person_id}/sign-links`, { headers: { "Idempotency-Key": crypto.randomUUID() }, data: { address: new URL(page.url()).origin, club_id: club } });
+  const made = await page.request.post(`/v1/people/${child.person_id}/sign-links`, { headers: { "x-harbor-request": "1", "Idempotency-Key": crypto.randomUUID() }, data: { address: new URL(page.url()).origin, club_id: club } });
   const { url } = (await made.json()) as { url: string };
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: "reduce" });
   const phone = await mobile.newPage();

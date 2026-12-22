@@ -116,7 +116,7 @@ pub async fn send(app: &App) -> Result<()> {
     }
     let next: Option<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT min(at) FROM (SELECT CASE m.state WHEN 'waiting' THEN m.due_at ELSE m.sending_since + make_interval(mins => $1) END AS at FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
-             WHERE m.state = 'sending' OR (m.state = 'waiting' AND a.switched_on)
+             WHERE m.state = 'sending' OR (m.state = 'waiting' AND (a.switched_on OR m.notice))
            UNION ALL SELECT CASE state WHEN 'waiting' THEN due_at ELSE sending_since + make_interval(mins => $1) END FROM platform.webhook_delivery WHERE state IN ('waiting', 'sending')) x",
     )
     .bind(LOST_MINUTES as i32)
@@ -158,17 +158,26 @@ async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
         kind: String,
         settings: Value,
         purpose: Option<String>,
+        barred: bool,
     }
     let mut tx = app.pool.begin().await?;
     let due: Vec<Due> = sqlx::query_as(
-        "SELECT m.id, m.person_id, m.channel, m.address, m.subject, m.body, m.tries, a.kind, a.settings, t.purpose FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
-         LEFT JOIN messages.trigger t ON t.id = m.trigger_id WHERE m.state = 'waiting' AND m.due_at <= now() AND a.switched_on ORDER BY m.due_at LIMIT $1 FOR UPDATE OF m SKIP LOCKED",
+        "SELECT m.id, m.person_id, m.channel, m.address, m.subject, m.body, m.tries, a.kind, a.settings, t.purpose, m.has_link AND a.links_by IS NULL AS barred FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
+         LEFT JOIN messages.trigger t ON t.id = m.trigger_id WHERE m.state = 'waiting' AND m.due_at <= now() AND (a.switched_on OR m.notice) ORDER BY m.due_at LIMIT $1 FOR UPDATE OF m SKIP LOCKED",
     )
     .bind(AT_ONCE)
     .fetch_all(&mut *tx)
     .await?;
     let mut out = Vec::new();
     for m in due {
+        // The way out may have lost its approval while it waited.
+        if m.barred {
+            sqlx::query("UPDATE messages.message SET state = 'not_sent', why = 'It holds a link, and this way may not carry links.', body = regexp_replace(body, '/sign#\\S+', '/sign', 'g') WHERE id = $1")
+                .bind(m.id)
+                .execute(&mut *tx)
+                .await?;
+            continue;
+        }
         // They may have said no while it waited.
         if let Some(person) = m.person_id
             && !messages::agreed(&mut tx, person, &m.channel, m.purpose.as_deref().unwrap_or("service")).await?

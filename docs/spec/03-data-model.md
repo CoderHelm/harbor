@@ -133,7 +133,8 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | --- | --- | --- |
 | `template`, `template_version` | A text people sign or receive, and one version of it, fixed once published | built |
 | `requirement`, `letter_rule` | Who must sign what and how often, and which letter an event writes | built |
-| `sign_link`, `link_item` | A link that lets one person sign, once, and what it covers | built |
+| `sign_link`, `link_item` | A link that lets one person sign, once, what it covers and how it was handed over | built |
+| `club_rule` | Whether staff of a club may pass on a link themselves | built |
 | `document`, `answer`, `attachment` | A signed copy or a letter, an answer to one of its questions, and a file staff added | built |
 
 ### Messages
@@ -169,7 +170,7 @@ These hold even if the program has a bug.
 - A person related to themselves.
 - A price override or a free membership without a reason.
 - The same row from the same old system loaded as two records.
-- Changing or deleting a signed copy, an entry, a stock movement or a published template.
+- Changing or deleting a signed copy, an entry, a sale, a stock movement, a yes or no to messages, or a published template. Only when two records of one person become one do they follow to the record that is kept, and a no on either record stays a no.
 - A return of more than was sold.
 - The same entry from a machine, or the same message for one event and person, twice.
 - Two things in one room at one time, counting the minutes kept free after a session.

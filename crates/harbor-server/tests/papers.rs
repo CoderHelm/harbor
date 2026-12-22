@@ -71,7 +71,7 @@ async fn a_parent_signs_for_a_child_and_the_door_opens(pool: PgPool) {
     let doc = &papers["documents"][0];
     assert_eq!(
         (&doc["signed_name"], &doc["signed_as"], &doc["signed_through"], &doc["has_health_answers"]),
-        (&json!("Ada Moss"), &json!("guardian"), &json!("link"), &json!(true))
+        (&json!("Ada Moss"), &json!("guardian"), &json!("by_hand"), &json!(true))
     );
     assert!(doc["good_until"].is_string() && papers["needed"].as_array().unwrap().is_empty());
     let file = p.staff.get(&format!("/v1/documents/{}/file", id(doc))).await;
@@ -107,7 +107,8 @@ async fn a_link_holds_only_while_it_should(pool: PgPool) {
     let for_leo = papers.as_array().unwrap().iter().find(|x| x["person_id"] == json!(p.leo)).unwrap();
     // The right to sign ends between opening and signing.
     sqlx::query("UPDATE people.relationship SET ends_on = current_date - 5").execute(db).await.unwrap();
-    assert_eq!(phone.send("POST", "/v1/sign", Some(signature(for_leo, json!({})))).await.status, 409);
+    assert_eq!(phone.send("POST", "/v1/sign", Some(signature(for_leo, json!({})))).await.status, 401);
+    let phone = holder(&p, &link(&p, p.ada, json!({})).await.body);
     // A name changed, so the text is another one.
     sqlx::query("UPDATE people.person SET last_name = 'Reyes' WHERE id = $1").bind(p.ada).execute(db).await.unwrap();
     let own = papers.as_array().unwrap().iter().find(|x| x["person_id"] == json!(p.ada)).unwrap();

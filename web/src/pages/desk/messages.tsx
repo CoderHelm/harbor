@@ -152,22 +152,31 @@ const ways: Record<string, string> = { ses: "Amazon SES", webhook: "Your own pro
 function Adapters() {
   const all = useAdapters();
   const [adding, setAdding] = useState(false);
-  const [secret, setSecret] = useState<string>();
-  const turn = useChange((a: Schemas["Adapter"], key) => ask(api.PUT("/v1/message-adapters/{id}", { params: { path: { id: a.id }, header: { "If-Match": `"${a.version}"` } }, headers: key, body: { switched_on: !a.switched_on } })), { fresh: ["adapters"] });
+  const [secret, setSecret] = useState<Schemas["MadeAdapter"]>();
+  const turn = useChange((a: Schemas["Adapter"], key) => ask(api.PUT("/v1/message-adapters/{id}", { params: { path: { id: a.id }, header: { "If-Match": `"${a.version}"` } }, headers: key, body: { switched_on: !a.switched_on } })), { fresh: ["adapters", "messages"] });
+  const [asking, setAsking] = useState<Schemas["Adapter"]>();
+  const links = useChange((a: Schemas["Adapter"], key) => ask(api.PUT("/v1/message-adapters/{id}/links", { params: { path: { id: a.id }, header: { "If-Match": `"${a.version}"` } }, headers: key, body: { approved: !a.links_by } })), { fresh: ["adapters", "messages"], done: () => setAsking(undefined) });
   return (
     <Section title="Ways to send" aside={<TextButton onClick={() => setAdding(true)}>Add one</TextButton>}>
       {turn.error && <Failed error={turn.error} />}
       {all.error ? <Failed error={all.error} again={() => all.refetch()} /> : !all.data ? <Loading rows={2} /> : (
-        <ul className="lines">{all.data.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[ways[a.kind], a.from ?? a.url, !a.switched_on && "Switched off"].filter(Boolean).join(", ")}</small></span><Button small busy={turn.busy} onClick={() => turn.go(a)}>{a.switched_on ? "Switch off" : "Switch on"}</Button></li>)}</ul>
+        <ul className="lines">{all.data.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[ways[a.kind], a.from ?? a.url, !a.switched_on && "Switched off"].filter(Boolean).join(", ")}</small>{a.channel === "email" && <small>{a.links_by ? `May carry links to sign, allowed by ${a.links_by}` : a.kind === "webhook" ? "Never carries links to sign" : "May not carry links to sign yet"}</small>}</span>{a.kind === "ses" && <Button small onClick={() => setAsking(a)}>{a.links_by ? "Stop links" : "Allow links"}</Button>}<Button small busy={turn.busy} onClick={() => turn.go(a)}>{a.switched_on ? "Switch off" : "Switch on"}</Button></li>)}</ul>
       )}
-      {adding && <NewAdapter onClose={() => setAdding(false)} onMade={(m) => { setAdding(false); setSecret(m.secret ?? undefined); }} />}
-      {secret && <SecretDialog secret={secret} onClose={() => setSecret(undefined)} />}
+      {asking && (
+        <Sure title={asking.links_by ? `Send no more links with ${asking.name}?` : `Send links to sign with ${asking.name}?`} does={asking.links_by ? "Stop links" : "Allow links"} busy={links.busy} onDo={() => links.go(asking)} onClose={() => setAsking(undefined)}>
+          <p>{asking.links_by ? "Links that are waiting do not go." : "Whoever opens such a link signs as the person it was sent to. Allow it only when you know who can read this mail on the way."} Everybody who runs Harbor is told.</p>
+          {links.error && <Failed error={links.error} />}
+        </Sure>
+      )}
+      {adding && <NewAdapter onClose={() => setAdding(false)} onMade={(m) => { setAdding(false); if (m.adapter.kind === "webhook") setSecret(m); }} />}
+      {secret && <SecretDialog secret={secret.secret ?? undefined} onClose={() => setSecret(undefined)} />}
     </Section>
   );
 }
 
-export function SecretDialog({ secret, onClose, children }: { secret: string; onClose: () => void; children?: React.ReactNode }) {
+export function SecretDialog({ secret, onClose, children }: { secret?: string; onClose: () => void; children?: React.ReactNode }) {
   return (
+    !secret ? <Dialog title="The secret was shown once" onClose={onClose}><p>Harbor does not show it again. Make a new one if you lost it.</p><footer><Button kind="main" onClick={onClose}>Done</Button></footer></Dialog> :
     <Dialog title="Keep this secret now" onClose={onClose}>
       <p>It proves that a call comes from Harbor. It is shown once.</p>{children}
       <p><code className="command">{secret}</code></p>

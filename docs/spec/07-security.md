@@ -20,6 +20,11 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - **Entry codes** change every 30 seconds and are signed. A door holds only the public half of the key, so a stolen machine cannot make a code.
 - **Machines** have their own key for one club. The allow list they keep for when the link is down holds card fingerprints and no names, is signed, and runs out within a day unless the club says otherwise.
 - **Signed copies** keep the exact text, its fingerprint and that of the file, with who signed, when and from where. The database refuses to change one, and the file is checked against its fingerprint each time it is opened.
+- **Links to sign** work for seven days, or an hour at the desk, and close half an hour after the last paper is signed. A link shows only what its signer may still sign for: it ends when a guardian's right ends or changes, or the child turns 18. Harbor emails it and shows it to nobody else. When staff copy one to pass it on, the list and the paper say who did, and a club can switch that off. A link proves who could read a mailbox, not who held the phone.
+- **Who signs alone** needs a birth date that makes them an adult, or the word of staff on how they know.
+- **Ways to send messages** are added and switched by whoever manages settings, and not by whoever writes messages. Links to sign go only by email that a signed in person has approved for it, never through a program of your own. Everybody who runs Harbor is told of each change, by the ways that were in use before it.
+- **Money at the desk** goes back the way it came and no more than came in that way. Anything else needs the right to refund.
+- **What is shown once**, such as a secret or a link to sign, is not kept for a repeated request.
 - **Answers about health** need their own permission, and each opening of them is in the audit log.
 - **Webhooks** refuse private network addresses, both when saved and at each connection.
 - Files uploaded for an import are deleted after seven days. Refused rows keep the file, line, old id and reason, not the row.

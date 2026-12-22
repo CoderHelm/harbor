@@ -1,7 +1,7 @@
 //! Signing: a link that works once, on a parent's phone or a screen at the desk, and a paper that never changes after.
 
 use axum::Json;
-use axum::extract::{FromRequestParts, Path, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -13,11 +13,11 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::access::Club;
+use crate::access::{AtClub, Club};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begun, event};
-use crate::documents::{ADULT, Question, download, fill, home_club, locked_file, needed, print_of, values};
+use crate::documents::{Question, download, fill, home_club, locked_file, needed, print_of, values};
 use crate::error::{Error, Problem, Result};
 use crate::messages;
 use crate::pdf::{self, Line};
@@ -46,7 +46,7 @@ pub struct NewSignLink {
     pub at_desk: bool,
     /// Harbor's own address as they will open it, such as https://harbor.example.com
     pub address: String,
-    /// Also write to the signer with the link.
+    /// Write to the signer with the link. Harbor then shows it to nobody else.
     #[serde(default)]
     pub send: bool,
     pub club_id: Option<Uuid>,
@@ -54,8 +54,10 @@ pub struct NewSignLink {
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct SigningLink {
-    /// Shown once. It opens the papers for whoever holds it.
-    pub url: String,
+    /// Shown once, and never when Harbor sends it. It opens the papers for whoever holds it.
+    pub url: Option<String>,
+    /// This is the answer to a repeat. What is shown once is no longer in it.
+    pub shown_before: bool,
     pub signer_person_id: Uuid,
     pub signer: String,
     /// What it covers, such as "Waiver for Leo Reyes".
@@ -70,24 +72,47 @@ async fn signers(db: &mut PgConnection, person: Uuid, today: NaiveDate) -> Resul
     Ok(sqlx::query_scalar(
         "SELECT r.from_person_id FROM people.relationship r JOIN people.person p ON p.id = r.from_person_id
          WHERE r.to_person_id = $1 AND 'sign_for' = ANY(r.rights) AND p.status = 'active' AND (r.starts_on IS NULL OR r.starts_on <= $2) AND (r.ends_on IS NULL OR r.ends_on >= $2)
-           AND (p.birth_date IS NULL OR p.birth_date <= $2::date - make_interval(years => $3))
+           AND people.is_adult(p)
          ORDER BY EXISTS (SELECT 1 FROM people.person_contact WHERE person_id = p.id AND kind = 'email' AND ended_at IS NULL) DESC, r.created_at, r.id",
     )
     .bind(person)
     .bind(today)
-    .bind(ADULT as i32)
     .fetch_all(db)
     .await?)
 }
 
-async fn born(db: &mut PgConnection, person: Uuid) -> Result<Option<NaiveDate>> {
-    let row: Option<(Option<NaiveDate>,)> = sqlx::query_as("SELECT birth_date FROM people.person WHERE id = $1").bind(person).fetch_optional(db).await?;
+/// Whether somebody signs for themselves. Only a birth date or the word of staff shows it, and where neither does,
+/// nobody knows: that is the empty answer.
+async fn signs_alone(db: &mut PgConnection, person: Uuid) -> Result<Option<bool>> {
+    let row: Option<(Option<bool>,)> =
+        sqlx::query_as("SELECT CASE WHEN birth_date IS NOT NULL THEN people.of_age(birth_date) ELSE adult_said END FROM people.person WHERE id = $1")
+            .bind(person)
+            .fetch_optional(db)
+            .await?;
     Ok(row.ok_or_else(|| Error::not_found("person"))?.0)
+}
+
+/// The same as a yes or a no, or the reason why it has to be settled first.
+fn settled(alone: Option<bool>) -> Result<bool> {
+    alone.ok_or_else(|| Error::invalid("adult", "Harbor does not know whether they are an adult. Write down their birth date, or say so here."))
 }
 
 /// In what way this signer may sign this paper for this person, if at all.
 async fn standing(db: &mut PgConnection, signer: Uuid, person: Uuid, by: &str, today: NaiveDate) -> Result<Option<&'static str>> {
+    let open: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT s.status = 'active' AND people.is_adult(s), p.status = 'active' FROM people.person s, people.person p WHERE s.id = $1 AND p.id = $2",
+    )
+    .bind(signer)
+    .bind(person)
+    .fetch_optional(&mut *db)
+    .await?;
+    if open.is_none_or(|(_, person)| !person) {
+        return Ok(None);
+    }
     if by == "payer" {
+        if open.is_some_and(|(signer, _)| !signer) {
+            return Ok(None);
+        }
         let payers: Vec<Uuid> = sqlx::query_scalar(
             "SELECT a.person_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN billing.account a ON a.id = m.account_id
              WHERE mp.person_id = $1 AND m.state <> 'ended'",
@@ -97,9 +122,13 @@ async fn standing(db: &mut PgConnection, signer: Uuid, person: Uuid, by: &str, t
         .await?;
         return Ok(payers.contains(&signer).then_some("payer"));
     }
-    let child = born(db, person).await?.and_then(|b| age(b, today)).is_some_and(|a| a < ADULT);
+    let alone = signs_alone(&mut *db, person).await? == Some(true);
     if signer == person {
-        return Ok((!child).then_some("self"));
+        return Ok(alone.then_some("self"));
+    }
+    // A right to sign for a child is over the day the child is grown up.
+    if alone {
+        return Ok(None);
     }
     Ok(signers(db, person, today).await?.contains(&signer).then_some("guardian"))
 }
@@ -153,26 +182,57 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let club = body.club_id.or(home_club(tx, id).await?).ok_or_else(|| Error::invalid("club_id", "Choose a club."))?;
     let club = Club::read(tx, club).await?;
     let today = club.today();
-    let child = born(tx, id).await?.and_then(|b| age(b, today)).is_some_and(|a| a < ADULT);
-    let signer = match body.signer_person_id {
-        Some(s) => s,
-        None if child => {
-            signers(tx, id, today).await?.first().copied().ok_or_else(|| Error::conflict("Nobody is recorded who can sign for them. Add a guardian first."))?
-        }
-        None => id,
+    let alone = signs_alone(tx, id).await?;
+    let signer = match (body.signer_person_id, alone) {
+        (Some(s), _) if s != id => s,
+        (_, Some(true)) => id,
+        _ => match signers(tx, id, today).await?.first() {
+            Some(guardian) if body.signer_person_id.is_none() => *guardian,
+            _ => {
+                settled(alone)?;
+                return Err(Error::conflict("They are a child. A guardian who may sign for them has to be recorded first."));
+            }
+        },
     };
+    let handed = if body.at_desk {
+        "desk"
+    } else if body.send {
+        "email"
+    } else {
+        "by_hand"
+    };
+    if handed == "by_hand" && !rule(tx, club.id).await?.links_by_hand {
+        return Err(Error::conflict("This club lets Harbor send every link. Send it by email, or let them sign at the desk."));
+    }
     let papers = covers(tx, signer, id, &club).await?;
     if papers.is_empty() {
         return Err(Error::conflict("There is nothing for them to sign."));
     }
     let (link, token, actor) = (Uuid::now_v7(), auth::secret(), caller.actor());
     let expires_at = Utc::now() + if body.at_desk { Duration::hours(1) } else { Duration::days(7) };
-    sqlx::query("INSERT INTO documents.sign_link (id, token_hash, signer_person_id, made_by, at_desk, expires_at) VALUES ($1, $2, $3, $4, $5, $6)")
+    // After the #, so the code never reaches a server log.
+    let url = format!("{address}/sign#{token}");
+    let name: String = sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(signer).fetch_one(&mut **tx).await?;
+    let says: Vec<String> = papers.iter().map(|p| p.says.clone()).collect();
+    let sent_to = if handed == "email" {
+        let text = format!(
+            "Hello {},\n\n{} asks you to sign:\n\n{}\n\nOpen this on your phone. It takes about two minutes, and there is nothing to install.\n\n{url}\n\nThe link works until {} and is for you only.",
+            name.split_whitespace().next().unwrap_or_default(),
+            club.name,
+            says.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n"),
+            crate::documents::long(club.clock(expires_at).date()),
+        );
+        Some(messages::write_link(tx, signer, id, &format!("Please sign for {}", club.name), &text).await?)
+    } else {
+        None
+    };
+    sqlx::query("INSERT INTO documents.sign_link (id, token_hash, signer_person_id, made_by, handed, sent_to, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)")
         .bind(link)
         .bind(auth::hash(&token))
         .bind(signer)
         .bind(&actor)
-        .bind(body.at_desk)
+        .bind(handed)
+        .bind(&sent_to)
         .bind(expires_at)
         .execute(&mut **tx)
         .await?;
@@ -189,30 +249,64 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         .execute(&mut **tx)
         .await?;
     }
-    // After the #, so the code never reaches a server log.
-    let url = format!("{address}/sign#{token}");
-    let name: String = sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(signer).fetch_one(&mut **tx).await?;
-    let says: Vec<String> = papers.into_iter().map(|p| p.says).collect();
-    if body.send {
-        let text = format!(
-            "Hello {},\n\n{} asks you to sign:\n\n{}\n\nOpen this on your phone. It takes about two minutes, and there is nothing to install.\n\n{url}\n\nThe link works until {} and is for you only.",
-            name.split_whitespace().next().unwrap_or_default(),
-            club.name,
-            says.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n"),
-            crate::documents::long(club.clock(expires_at).date()),
-        );
-        messages::write_to(tx, signer, id, &format!("Please sign for {}", club.name), &text).await?;
-    }
-    audit(tx, &actor, "sign_link.made", ("sign_link", link), Some(id), None, Some(json!({ "papers": says.len(), "at_desk": body.at_desk, "sent": body.send })))
-        .await?;
-    event(tx, &actor, "sign_link.made", ("sign_link", link), 1, json!({ "person_id": id, "signer_id": signer })).await?;
-    let made = SigningLink { url, signer_person_id: signer, signer: name, papers: says, expires_at, sent: body.send };
-    // The kept answer to a repeat holds the link too, for a day. It is worth no more than the link itself.
-    let answer = change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await?;
-    if body.send {
+    let sent = sent_to.is_some();
+    audit(tx, &actor, "sign_link.made", ("sign_link", link), Some(id), None, Some(json!({ "papers": says.len(), "handed": handed }))).await?;
+    event(tx, &actor, "sign_link.made", ("sign_link", link), 1, json!({ "person_id": id, "signer_id": signer, "handed": handed })).await?;
+    let made = SigningLink { url: (!sent).then_some(url), shown_before: false, signer_person_id: signer, signer: name, papers: says, expires_at, sent };
+    let answer = change.finish_once(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }, &["url"]).await?;
+    if sent {
         app.start(crate::app::Job::Send).await?;
     }
     Ok(answer)
+}
+
+/// What a club chose about links to sign.
+#[derive(Serialize, Deserialize, FromRow, ToSchema)]
+pub struct SigningRule {
+    pub club_id: Uuid,
+    /// Staff may copy a link and pass it on. Otherwise Harbor sends it, or it is signed at the desk.
+    pub links_by_hand: bool,
+    pub version: i32,
+}
+
+pub async fn rule(db: &mut PgConnection, club: Uuid) -> Result<SigningRule> {
+    let own = sqlx::query_as("SELECT club_id, links_by_hand, version FROM documents.club_rule WHERE club_id = $1").bind(club).fetch_optional(db).await?;
+    Ok(own.unwrap_or(SigningRule { club_id: club, links_by_hand: true, version: 0 }))
+}
+
+/// How a club hands over links to sign.
+#[utoipa::path(get, path = "/v1/document-rules", operation_id = "readSigningRule", tag = "Documents", params(AtClub), responses((status = 200, body = SigningRule)))]
+pub async fn read_rule(State(app): State<App>, caller: Caller, Query(q): Query<AtClub>) -> Result<Json<SigningRule>> {
+    caller.need_at("documents.read", q.club_id)?;
+    let mut db = app.pool.acquire().await?;
+    Club::read(&mut db, q.club_id).await?;
+    Ok(Json(rule(&mut db, q.club_id).await?))
+}
+
+/// Change how a club hands over links to sign. Send back the version you read, or 0 when it never chose.
+#[utoipa::path(put, path = "/v1/document-rules", operation_id = "changeSigningRule", tag = "Documents", request_body = SigningRule,
+    responses((status = 200, body = SigningRule), (status = 412, body = Problem)))]
+pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<SigningRule>) -> Result<Answer> {
+    caller.need_at("settings.manage", body.club_id)?;
+    let mut change = begun!(&app, &caller, &headers, &body, "PUT /v1/document-rules");
+    let tx = &mut change.tx;
+    Club::read(tx, body.club_id).await?;
+    let before = rule(tx, body.club_id).await?;
+    let saved: Option<SigningRule> = sqlx::query_as(
+        "INSERT INTO documents.club_rule (club_id, links_by_hand) SELECT $1, $2 WHERE $3 = 0 OR EXISTS (SELECT 1 FROM documents.club_rule WHERE club_id = $1)
+         ON CONFLICT (club_id) DO UPDATE SET links_by_hand = excluded.links_by_hand, version = documents.club_rule.version + 1, updated_at = now()
+           WHERE documents.club_rule.version = $3 RETURNING club_id, links_by_hand, version",
+    )
+    .bind(body.club_id)
+    .bind(body.links_by_hand)
+    .bind(body.version)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let saved = saved.ok_or_else(Error::stale)?;
+    let actor = caller.actor();
+    audit(tx, &actor, "signing_rule.changed", ("club", body.club_id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
+    event(tx, &actor, "signing_rule.changed", ("club", body.club_id), saved.version, json!({})).await?;
+    change.finish(&app, Answer::new(StatusCode::OK, saved.version, &saved)?).await
 }
 
 #[derive(Serialize, ToSchema)]
@@ -248,18 +342,35 @@ pub struct SignPage {
 struct LinkRow {
     id: Uuid,
     signer_person_id: Uuid,
-    at_desk: bool,
+    handed: String,
+    sent_to: Option<String>,
     made_by: Value,
+}
+impl LinkRow {
+    /// How it reached whoever signed, as the paper says it.
+    fn how(&self) -> String {
+        let by = self.made_by["name"].as_str().unwrap_or("staff");
+        match (self.handed.as_str(), &self.sent_to) {
+            ("desk", _) => format!("On a screen at the desk, with {by}"),
+            ("email", Some(to)) => format!("With a link that Harbor sent to {to}, asked for by {by}"),
+            _ => format!("With a link that {by} passed on by hand. Harbor did not send it and cannot say who it was given to"),
+        }
+    }
 }
 
 async fn find_link(db: &mut PgConnection, link: &SignLink) -> Result<LinkRow> {
     let row = sqlx::query_as(
-        "UPDATE documents.sign_link SET opened_at = coalesce(opened_at, now()) WHERE token_hash = $1 AND expires_at > now() RETURNING id, signer_person_id, at_desk, made_by",
+        "UPDATE documents.sign_link SET opened_at = coalesce(opened_at, now()) WHERE token_hash = $1 AND expires_at > now() AND ended_at IS NULL RETURNING id, signer_person_id, handed, sent_to, made_by",
     )
     .bind(&link.0)
     .fetch_optional(db)
     .await?;
     row.ok_or_else(no_link)
+}
+
+/// Who a paper asks for, from how it is signed.
+fn asked_of(signed_as: &str) -> &'static str {
+    if signed_as == "payer" { "payer" } else { "self" }
 }
 
 async fn page(db: &mut PgConnection, link: &LinkRow) -> Result<SignPage> {
@@ -293,9 +404,13 @@ async fn page(db: &mut PgConnection, link: &LinkRow) -> Result<SignPage> {
             Some(id) => Some(Club::read(&mut *db, id).await?),
             None => None,
         };
+        let today = club.as_ref().map_or_else(|| Utc::now().date_naive(), Club::today);
+        // Whoever may no longer sign for somebody no longer reads their papers either, signed or not.
+        if standing(&mut *db, link.signer_person_id, i.person_id, asked_of(&i.signed_as), today).await? != Some(i.signed_as.as_str()) {
+            continue;
+        }
         let values = values(&mut *db, i.person_id, Some(link.signer_person_id), None, club.as_ref()).await?;
         let (title, body) = (fill(&i.title, &values), i.was.unwrap_or_else(|| fill(&i.body, &values)));
-        let today = club.as_ref().map_or_else(|| Utc::now().date_naive(), Club::today);
         papers.push(PaperToSign {
             person_id: i.person_id,
             template_version_id: i.template_version_id,
@@ -310,8 +425,11 @@ async fn page(db: &mut PgConnection, link: &LinkRow) -> Result<SignPage> {
         });
         at = at.or(club.map(|c| c.name));
     }
+    if papers.is_empty() {
+        return Err(no_link());
+    }
     let signer = sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(link.signer_person_id).fetch_one(db).await?;
-    Ok(SignPage { club: at.unwrap_or_default(), signer, at_desk: link.at_desk, finished: papers.iter().all(|p| p.document_id.is_some()), papers })
+    Ok(SignPage { club: at.unwrap_or_default(), signer, at_desk: link.handed == "desk", finished: papers.iter().all(|p| p.document_id.is_some()), papers })
 }
 
 /// What a signing link asks for. The code from the link goes in `X-Harbor-Link`.
@@ -403,8 +521,7 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
     };
     let today = club.as_ref().map_or_else(|| Utc::now().date_naive(), Club::today);
     // The right to sign may have ended since the link was made.
-    let by = if item.signed_as == "payer" { "payer" } else { "self" };
-    if standing(&mut tx, link.signer_person_id, body.person_id, by, today).await? != Some(item.signed_as.as_str()) {
+    if standing(&mut tx, link.signer_person_id, body.person_id, asked_of(&item.signed_as), today).await? != Some(item.signed_as.as_str()) {
         return Err(Error::conflict("You can no longer sign this for them. Ask the club."));
     }
     let now_reads = page(&mut tx, &link).await?;
@@ -442,14 +559,7 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
         ("On record as".into(), now_reads.signer.clone()),
         ("For".into(), relation),
         ("When".into(), format!("{there}{} UTC", now.format("%Y-%m-%d %H:%M:%S"))),
-        (
-            "How".into(),
-            if link.at_desk {
-                format!("On a screen at the desk, with {}", link.made_by["name"].as_str().unwrap_or("staff"))
-            } else {
-                "With a link sent to them, which works once".into()
-            },
-        ),
+        ("How".into(), link.how()),
     ];
     for (label, key) in [("Address", "address"), ("Device", "device")] {
         if let Some(v) = from[key].as_str() {
@@ -491,9 +601,9 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
     .bind(&name)
     .bind(body.drawn.as_ref().map(sqlx::types::Json))
     .bind(&item.signed_as)
-    .bind(if link.at_desk { "desk" } else { "link" })
+    .bind(&link.handed)
     .bind(&from)
-    .bind(link.at_desk.then_some(&link.made_by))
+    .bind((link.handed == "desk").then_some(&link.made_by))
     .bind(link.id)
     .bind(item.renew_months.and_then(|m| today.checked_add_months(Months::new(m as u32))))
     .bind(now)
@@ -517,8 +627,11 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE documents.sign_link SET finished_at = now() WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM documents.link_item WHERE link_id = $1 AND document_id IS NULL)")
+    // Long enough to save a copy. A screen at the desk is somebody else's a moment later.
+    let open_for = if link.handed == "desk" { 5 } else { 30 };
+    sqlx::query("UPDATE documents.sign_link SET finished_at = now(), expires_at = least(expires_at, now() + make_interval(mins => $2)) WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM documents.link_item WHERE link_id = $1 AND document_id IS NULL)")
         .bind(link.id)
+        .bind(open_for)
         .execute(&mut *tx)
         .await?;
     let actor = json!({ "kind": "person", "id": link.signer_person_id, "name": now_reads.signer });
@@ -535,12 +648,41 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
     responses((status = 200, content_type = "application/pdf", body = Vec<u8>), (status = 401, body = Problem)))]
 pub async fn copy(State(app): State<App>, link: SignLink, Path(id): Path<Uuid>) -> Result<Response> {
     let row = find_link(&mut *app.pool.acquire().await?, &link).await?;
-    let own: Option<(Uuid,)> = sqlx::query_as("SELECT document_id FROM documents.link_item WHERE link_id = $1 AND document_id = $2")
-        .bind(row.id)
-        .bind(id)
-        .fetch_optional(&app.pool)
-        .await?;
-    own.ok_or_else(|| Error::not_found("copy"))?;
+    let mut db = app.pool.acquire().await?;
+    let own: Option<(Uuid, String, Option<Uuid>)> =
+        sqlx::query_as("SELECT person_id, signed_as, club_id FROM documents.link_item WHERE link_id = $1 AND document_id = $2")
+            .bind(row.id)
+            .bind(id)
+            .fetch_optional(&mut *db)
+            .await?;
+    let (person, signed_as, club) = own.ok_or_else(|| Error::not_found("copy"))?;
+    let today = match club {
+        Some(club) => Club::read(&mut db, club).await?.today(),
+        None => Utc::now().date_naive(),
+    };
+    if standing(&mut db, row.signer_person_id, person, asked_of(&signed_as), today).await? != Some(signed_as.as_str()) {
+        return Err(Error::not_found("copy"));
+    }
+    drop(db);
     let (title, bytes) = locked_file(&app, id).await?;
     Ok(download(&format!("{title}.pdf"), "application/pdf", bytes, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paper_says_exactly_how_the_link_came() {
+        let link = |handed: &str, to: Option<&str>| LinkRow {
+            id: Uuid::nil(),
+            signer_person_id: Uuid::nil(),
+            handed: handed.into(),
+            sent_to: to.map(Into::into),
+            made_by: json!({ "name": "Marta Quill" }),
+        };
+        assert_eq!(link("email", Some("ada@example.com")).how(), "With a link that Harbor sent to ada@example.com, asked for by Marta Quill");
+        assert!(link("by_hand", None).how().contains("Marta Quill passed on by hand"));
+        assert_eq!(link("desk", None).how(), "On a screen at the desk, with Marta Quill");
+    }
 }

@@ -1,5 +1,7 @@
 //! Desk sales, returns, money toward a balance, and the cash drawer. Each posts a balanced ledger entry.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -13,29 +15,11 @@ use uuid::Uuid;
 use crate::access::{AtClub, Club};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::balance::{self, Post, post};
 use crate::change::{Answer, audit, begun, event, refused};
 use crate::error::{Error, Problem, Result};
 use crate::stock;
 use crate::tender::{self, Posting, Tender};
-
-/// Posts one balanced transaction. Lines of zero are left out.
-async fn post(tx: &mut PgConnection, txn: Uuid, day: NaiveDate, currency: &str, memo: &str, actor: &Value, lines: &[(&str, Option<Uuid>, i64)]) -> Result<()> {
-    for (code, account, amount) in lines.iter().filter(|l| l.2 != 0) {
-        sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, memo, actor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
-            .bind(Uuid::now_v7())
-            .bind(txn)
-            .bind(day)
-            .bind(code)
-            .bind(account)
-            .bind(amount)
-            .bind(currency)
-            .bind(memo)
-            .bind(actor)
-            .execute(&mut *tx)
-            .await?;
-    }
-    Ok(())
-}
 
 /// The account of a payer at a club, made when it is their first charge there.
 async fn account(tx: &mut PgConnection, payer: Uuid, club: &Club) -> Result<Uuid> {
@@ -174,6 +158,11 @@ pub struct SalePayment {
     pub amount_minor: i64,
     pub reference: Option<String>,
     pub payer: Option<String>,
+    /// Whose account was charged.
+    pub payer_id: Option<Uuid>,
+    /// How much of it can still go back the same way.
+    #[sqlx(default)]
+    pub left_minor: i64,
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -220,14 +209,32 @@ async fn read_sale(db: &mut PgConnection, id: Uuid) -> Result<Sale> {
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
-    let payments = sqlx::query_as(
-        "SELECT sp.method, m.name, sp.amount_minor, sp.reference, p.first_name || ' ' || p.last_name AS payer
+    let mut payments: Vec<SalePayment> = sqlx::query_as(
+        "SELECT sp.method, m.name, sp.amount_minor, sp.reference, p.first_name || ' ' || p.last_name AS payer, a.person_id AS payer_id
          FROM desk.sale_payment sp JOIN desk.pay_method m ON m.code = sp.method LEFT JOIN billing.account a ON a.id = sp.account_id LEFT JOIN people.person p ON p.id = a.person_id
          WHERE sp.sale_id = $1 ORDER BY sp.id",
     )
     .bind(id)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
+    if head.kind == "sale" {
+        let mut back: HashMap<(String, Option<Uuid>), i64> = sqlx::query_as::<_, (String, Option<Uuid>, i64)>(
+            "SELECT sp.method, a.person_id, sum(sp.amount_minor)::bigint FROM desk.sale_payment sp JOIN desk.sale s ON s.id = sp.sale_id LEFT JOIN billing.account a ON a.id = sp.account_id
+             WHERE s.returns_id = $1 GROUP BY 1, 2",
+        )
+        .bind(id)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(|(method, payer, sum)| ((method, payer), sum))
+        .collect();
+        for p in &mut payments {
+            let gone = back.entry((p.method.clone(), p.payer_id)).or_default();
+            let here = p.amount_minor.min(*gone);
+            *gone -= here;
+            p.left_minor = p.amount_minor - here;
+        }
+    }
     Ok(Sale { head, lines, payments })
 }
 
@@ -273,8 +280,26 @@ async fn insert_sale(tx: &mut PgConnection, s: &NewSaleRow<'_>, actor: &Value) -
     Ok(())
 }
 
-/// Takes or gives back each part of the money, and answers with the ledger's side of it.
-async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWith], back: bool) -> Result<Vec<(Posting, i64)>> {
+/// Whether all of it goes back the way it came, and no more of each than came in.
+fn same_way(paid: &[SalePayment], back: &[PayWith]) -> bool {
+    let of = |method: &str, payer: Option<Uuid>| -> (i64, i64) {
+        let left = paid.iter().filter(|p| p.method == method && p.payer_id == payer).map(|p| p.left_minor).sum();
+        (left, back.iter().filter(|p| p.method == method && payer_of(p) == payer).map(|p| p.amount_minor).sum())
+    };
+    back.iter().all(|p| {
+        let (left, asked) = of(&p.method, payer_of(p));
+        asked <= left
+    })
+}
+
+/// Whose account it is, for what goes on one.
+fn payer_of(p: &PayWith) -> Option<Uuid> {
+    p.payer_id.filter(|_| p.method == "on_account")
+}
+
+/// Takes or gives back each part of the money, and answers with the ledger's side of it. `came` is what the
+/// sale was paid with, for a return.
+async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWith], came: Option<&[SalePayment]>) -> Result<Vec<(Posting, i64)>> {
     let total: i64 = payments.iter().map(|p| p.amount_minor).sum();
     if payments.iter().any(|p| p.amount_minor <= 0) || total != sale.net + sale.tax {
         let due = harbor_core::money::format(sale.net + sale.tax, &sale.club.currency);
@@ -283,7 +308,9 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
     let on: Vec<String> = methods_at(tx, sale.club.id).await?.into_iter().filter(|m| m.switched_on).map(|m| m.code).collect();
     let mut out = Vec::new();
     for p in payments {
-        if !on.contains(&p.method) {
+        // What was paid with goes back with it, also when the club has stopped taking it or they no longer pay for them.
+        let known = came.is_some_and(|c| c.iter().any(|c| c.method == p.method && c.payer_id == payer_of(p)));
+        if !known && !on.contains(&p.method) {
             return Err(Error::invalid("method", "This club does not take that way to pay."));
         }
         let reference = p.reference.as_deref().map(str::trim).filter(|r| !r.is_empty());
@@ -295,7 +322,7 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
             ("on_account", Some(payer)) => {
                 let person = sale.person.ok_or_else(|| Error::invalid("payer_id", "Choose the member first."))?;
                 let may: Vec<Uuid> = sqlx::query_scalar("SELECT desk.payers($1)").bind(person).fetch_one(&mut *tx).await?;
-                if !may.contains(&payer) {
+                if !known && !may.contains(&payer) {
                     return Err(Error::invalid("payer_id", "That account does not pay for this person."));
                 }
                 Some(account(tx, payer, sale.club).await?)
@@ -312,7 +339,7 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
             account,
             drawer,
         };
-        let posting = if back { tender::give_back(tx, &t).await? } else { tender::take(tx, &t).await? };
+        let posting = if came.is_some() { tender::give_back(tx, &t).await? } else { tender::take(tx, &t).await? };
         sqlx::query("INSERT INTO desk.sale_payment (id, sale_id, method, amount_minor, account_id, drawer_id, reference) VALUES ($1, $2, $3, $4, $5, $6, $7)")
             .bind(Uuid::now_v7())
             .bind(sale.id)
@@ -398,10 +425,10 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             stock::move_stock(tx, (l.item_id, club.id), "sale", -l.quantity, None, (Some(sale.id), None), &actor).await?;
         }
     }
-    let paid = settle(tx, &sale, &body.payments, false).await?;
+    let paid = settle(tx, &sale, &body.payments, None).await?;
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, *n)).collect();
     entries.extend([("desk_sales", None, -net), ("sales_tax", None, -tax)]);
-    post(tx, sale.txn, club.today(), &club.currency, "Desk sale", &actor, &entries).await?;
+    post(tx, &Post { txn: sale.txn, day: club.today(), currency: &club.currency, memo: "Desk sale", actor: &actor }, &entries).await?;
     finish_sale(app, change, &caller, &sale, "sale.made").await
 }
 
@@ -462,6 +489,11 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     if sold.head.kind != "sale" {
         return Err(Error::conflict("Only a sale can be returned."));
     }
+    if !same_way(&sold.payments, &body.payments) {
+        caller
+            .need_at("billing.refund", sold.head.club_id)
+            .map_err(|_| Error::forbidden("Give it back the way it was paid. Only someone who may refund can give it back another way."))?;
+    }
     let (club, actor) = (Club::read(tx, sold.head.club_id).await?, caller.actor());
     let (mut net, mut tax, mut lines) = (0, 0, Vec::new());
     for l in &body.lines {
@@ -514,10 +546,10 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
             stock::move_stock(tx, (was.item_id, club.id), "return", l.quantity, Some(&why), (Some(sale.id), None), &actor).await?;
         }
     }
-    let paid = settle(tx, &sale, &body.payments, true).await?;
+    let paid = settle(tx, &sale, &body.payments, Some(&sold.payments)).await?;
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, -*n)).collect();
     entries.extend([("desk_sales", None, net), ("sales_tax", None, tax)]);
-    post(tx, sale.txn, club.today(), &club.currency, "Desk return", &actor, &entries).await?;
+    post(tx, &Post { txn: sale.txn, day: club.today(), currency: &club.currency, memo: "Desk return", actor: &actor }, &entries).await?;
     finish_sale(app, change, &caller, &sale, "sale.returned").await
 }
 
@@ -532,7 +564,7 @@ pub struct NewDeskPayment {
 }
 
 /// Take money toward what someone owes. Never more than they owe.
-#[utoipa::path(post, path = "/v1/desk/payments", operation_id = "takePayment", tag = "Desk sales", request_body = NewDeskPayment,
+#[utoipa::path(post, path = "/v1/desk/payments", operation_id = "takeDeskPayment", tag = "Desk sales", request_body = NewDeskPayment,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn take_payment(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewDeskPayment>) -> Result<Answer> {
     caller.need_at("desk.use", body.club_id)?;
@@ -547,17 +579,7 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     let tx = &mut change.tx;
     let (club, actor) = (Club::read(tx, body.club_id).await?, caller.actor());
     let account = account(tx, body.person_id, &club).await?;
-    // Two payments at once cannot both settle the same balance.
-    sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(account).execute(&mut **tx).await?;
-    let owes: i64 =
-        sqlx::query_scalar("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_entry WHERE account_id = $1 AND ledger_code = 'receivable'")
-            .bind(account)
-            .fetch_one(&mut **tx)
-            .await?;
-    if amount > owes {
-        let owes = harbor_core::money::format(owes.max(0), &club.currency);
-        return Err(Error::conflict(format!("They owe {owes} {}. Take no more than that.", club.currency)));
-    }
+    balance::hold(tx, account, &club, amount).await?;
     let sale = NewSaleRow {
         id: Uuid::now_v7(),
         club: &club,
@@ -571,10 +593,10 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
         txn: Uuid::now_v7(),
     };
     insert_sale(tx, &sale, &actor).await?;
-    let paid = settle(tx, &sale, &body.payments, false).await?;
-    let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, *n)).collect();
-    entries.push(("receivable", Some(account), -amount));
-    post(tx, sale.txn, club.today(), &club.currency, "Paid at the desk", &actor, &entries).await?;
+    let paid = settle(tx, &sale, &body.payments, None).await?;
+    let took: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, *n)).collect();
+    let p = Post { txn: sale.txn, day: club.today(), currency: &club.currency, memo: "Paid at the desk", actor: &actor };
+    balance::settle(tx, &p, account, &took).await?;
     finish_sale(app, change, &caller, &sale, "payment.taken").await
 }
 

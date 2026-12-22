@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { count, many, moment, money } from "../../format";
-import { Area, Button, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Page, Problem, Search, Section, SidePanel, Sum, Tick, toast, Views } from "../../ui";
+import { Area, Button, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Page, Problem, Search, Section, SidePanel, Sum, TextButton, Tick, toast, Views } from "../../ui";
 import { useChange, useOneClub, usePoints } from "./common";
 import { DrawerDialog, useDrawers } from "./drawer";
 import { useMethods, useWay, WayFields } from "./pay";
@@ -61,7 +61,7 @@ function SalePanel({ id, club, onClose }: { id: string; club: Schemas["Club"]; o
       {sale.error ? <Failed error={sale.error} again={() => sale.refetch()} /> : !s || !h ? <Loading rows={3} /> : (
         <>
           <Sum lines={[...s.lines.map((l): [React.ReactNode, string] => [<>{l.quantity > 1 && `${l.quantity} `}{l.name}{l.off_reason && <small>{money(l.off_minor, h.currency)} off. {l.off_reason}</small>}{l.returned > 0 && <small>{many(l.returned, "came back", "came back")}</small>}</>, money(l.unit_minor * l.quantity - l.off_minor, h.currency)]), ...(h.tax_minor ? [["Tax", money(h.tax_minor, h.currency)] as [string, string]] : [])]} total={["Total", money(h.total_minor, h.currency)]} />
-          <Section title="Details"><Facts rows={[["Paid with", s.payments.map((p) => <span key={p.method}>{p.name}{p.reference && ` ${p.reference}`}{p.payer && `, ${p.payer}`}</span>)], ["Member", h.person_id && <Link className="link" to={`/members/${h.person_id}`}>{h.person}</Link>], ["Reason", h.reason], ["By", h.by], ["Returns", h.returns_id && "An earlier sale"]]} /></Section>
+          <Section title="Details"><Facts rows={[["Paid with", s.payments.map((p) => <span key={p.method + p.payer_id}>{p.name}{p.reference && ` ${p.reference}`}{p.payer && `, ${p.payer}`}</span>)], ["Member", h.person_id && <Link className="link" to={`/members/${h.person_id}`}>{h.person}</Link>], ["Reason", h.reason], ["By", h.by], ["Returns", h.returns_id && "An earlier sale"]]} /></Section>
         </>
       )}
       {returning && s && <Return sale={s} club={club} onClose={() => setReturning(false)} />}
@@ -75,15 +75,20 @@ function Return({ sale, club, onClose }: { sale: Schemas["Sale"]; club: Schemas[
   const [back, setBack] = useState<Record<string, number>>({});
   const [broken, setBroken] = useState(false);
   const [reason, setReason] = useState("");
-  const payer = sale.person_id && sale.payments.some((p) => p.method === "on_account") ? [{ person_id: sale.person_id, name: sale.person ?? "" }] : [];
-  const its = useWay(club.id, payer);
+  const [other, setOther] = useState(false);
+  const its = useWay(club.id, sale.payments.filter((p) => p.payer_id).map((p) => ({ person_id: p.payer_id!, name: p.payer ?? "" })));
   // The part of a line that is left takes what rounding left over, so nothing is given back twice.
   const worth = (l: Schemas["SaleLine"]) => {
     const all = l.unit_minor * l.quantity - l.off_minor + l.tax_minor, part = (n: number) => Math.floor((all * n) / l.quantity);
     return part(l.returned + (back[l.id] ?? 0)) - part(l.returned);
   };
   const total = sale.lines.reduce((sum, l) => sum + worth(l), 0);
-  const give = useChange((_: null, key) => ask(api.POST("/v1/desk/sales/{id}/returns", { params: { path: { id: sale.id } }, headers: key, body: { point_id: point?.id, reason: reason.trim(), lines: Object.entries(back).filter(([, n]) => n > 0).map(([line_id, quantity]) => ({ line_id, quantity, to_shelf: !broken })), payments: total ? its.payment(total) ?? [] : [] } })), {
+  // The way it was paid, as far as that goes, first to last.
+  let still = total;
+  const same = sale.payments.map((p) => { const part = Math.min(still, p.left_minor); still -= part; return { p, part }; }).filter((x) => x.part > 0);
+  const elsewhere = other || still > 0;
+  const payments = !total ? [] : elsewhere ? its.payment(total) ?? [] : same.map(({ p, part }) => ({ method: p.method, amount_minor: part, reference: p.reference ?? undefined, payer_id: p.payer_id ?? undefined }));
+  const give = useChange((_: null, key) => ask(api.POST("/v1/desk/sales/{id}/returns", { params: { path: { id: sale.id } }, headers: key, body: { point_id: point?.id, reason: reason.trim(), lines: Object.entries(back).filter(([, n]) => n > 0).map(([line_id, quantity]) => ({ line_id, quantity, to_shelf: !broken })), payments } })), {
     fresh: ["sales", "stock", "drawers", "person"], done: () => { toast(`${money(total, currency)} given back.`); onClose(); },
   });
   return (
@@ -98,7 +103,8 @@ function Return({ sale, club, onClose }: { sale: Schemas["Sale"]; club: Schemas[
         </ul>
         <Tick label="It is broken, so it does not go back on the shelf" checked={broken} onChange={(e) => setBroken(e.target.checked)} />
         <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={give.wrong("reason")} />
-        {total > 0 && <WayFields its={its} club={club} due={total} wrong={give.wrong} />}
+        {total > 0 && !elsewhere && <section className="effect"><h3>Goes back the way it was paid</h3><ul className="lines">{same.map(({ p, part }) => <li key={p.method + p.payer_id}><span><strong>{p.name}</strong>{(p.reference || p.payer) && <small>{[p.reference, p.payer].filter(Boolean).join(", ")}</small>}</span>{money(part, currency)}</li>)}</ul><TextButton onClick={() => setOther(true)}>Give it back another way</TextButton></section>}
+        {total > 0 && elsewhere && <><WayFields its={its} club={club} due={total} back wrong={give.wrong} /><p className="hint">Only somebody who may refund can give it back another way than it was paid.{!still && <> <TextButton onClick={() => setOther(false)}>The way it was paid</TextButton></>}</p></>}
         {give.error && !give.wrong("reason") && !give.wrong("reference") && <Failed error={give.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" disabled={!total} busy={give.busy}>Give back {money(total, currency)}</Button></footer>
       </form>
