@@ -233,10 +233,10 @@ fn unique(e: sqlx::Error) -> Error {
 }
 
 /// Seals a secret, making the install's key first when this is the first one ever.
-async fn seal(app: &App, secret: &str) -> Result<String> {
+async fn seal(app: &App, provider: Uuid, secret: &str) -> Result<String> {
     let secret = clean("client_secret", secret, "Paste the client secret.")?;
     for tries in 0..25 {
-        if let Some(sealed) = directory::seal(&app.files, &secret).await? {
+        if let Some(sealed) = directory::seal(&app.files, provider, &secret).await? {
             return Ok(sealed);
         }
         if tries == 0 {
@@ -263,13 +263,13 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     let domains = domains(&body.domains)?;
     let (proof_claim, proof_values) = proof(body.proof.as_ref())?;
     let groups_claim = body.groups_claim.as_deref().map(str::trim).filter(|g| !g.is_empty() && body.kind != "google");
-    let sealed = seal(&app, &body.client_secret).await?;
+    let (id, asked) = (Uuid::now_v7(), Uuid::now_v7());
+    let sealed = seal(&app, id, &body.client_secret).await?;
     // The secret is not part of what is compared for a repeat, not even as a fingerprint.
     let mut c = match change::begin(&app, &caller, &headers, &body, "addProvider").await? {
         Begin::New(c) => c,
         Begin::Repeat(a) => return Ok(a),
     };
-    let (id, asked) = (Uuid::now_v7(), Uuid::now_v7());
     sqlx::query(
         "INSERT INTO platform.sign_in_provider (id, kind, name, issuer, client_id, address, domains, groups_claim, proof_claim, proof_values, asked)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
@@ -306,7 +306,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     settle(&app).await?;
     let expected = change::expected_version(&headers)?;
     let sealed = match body.client_secret.as_deref().filter(|s| !s.trim().is_empty()) {
-        Some(secret) => Some(seal(&app, secret).await?),
+        Some(secret) => Some(seal(&app, id, secret).await?),
         None => None,
     };
     let mut c = match change::begin(&app, &caller, &headers, &(id, &body, expected, sealed.is_some()), "changeProvider").await? {

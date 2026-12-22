@@ -10,11 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, anyhow};
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
-use crypto_box::aead::OsRng;
-use crypto_box::{PublicKey, SecretKey};
+use anyhow::Context;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use reqwest::Url;
@@ -24,6 +20,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::files::Files;
+use crate::sealed::{self, Key};
 
 /// The password accounts of the install. Any other way to sign in is the id of a provider.
 pub const PASSWORD: &str = "password";
@@ -188,7 +185,7 @@ impl Keep {
                 let kind = aws_sdk_ssm::types::ParameterType::SecureString;
                 let put = client.put_parameter().name(format!("{prefix}/{name}")).value(value).r#type(kind).overwrite(over);
                 put.send().await.map_err(|e| {
-                    anyhow!("a secret could not be kept: {}", e.as_service_error().map_or("no answer", |s| s.meta().code().unwrap_or("refused")))
+                    anyhow::anyhow!("a secret could not be kept: {}", e.as_service_error().map_or("no answer", |s| s.meta().code().unwrap_or("refused")))
                 })?;
                 Ok(())
             }
@@ -311,10 +308,7 @@ impl Directory {
                 answer.who = Some(who);
             }
             Question::Still { way, sealed, groups_claim } => {
-                let pass: Pass = serde_json::from_slice(&self.open(&sealed).await?).map_err(anyhow::Error::from)?;
-                if pass.way != way {
-                    return Err(trouble(TroubleKind::Refused, "This pass is for another way to sign in."));
-                }
+                let pass: Pass = serde_json::from_slice(&self.open(&pass_of(&way), &sealed).await?).map_err(anyhow::Error::from)?;
                 let kept = self.kept(&way).await?;
                 let tokens = self.tokens(&kept, &[("grant_type", "refresh_token"), ("refresh_token", &pass.refresh)], TroubleKind::Gone).await?;
                 if let Some(id_token) = tokens.id_token {
@@ -337,32 +331,31 @@ impl Directory {
 
     // ------------------------------------------------------------- the sealing key
 
-    async fn key(&self) -> anyhow::Result<SecretKey> {
+    async fn key(&self) -> anyhow::Result<Key> {
         let text = match self.keep.get("key").await? {
             Some(text) => text,
             None => {
-                let made = BASE64_STANDARD.encode(SecretKey::generate(&mut OsRng).to_bytes());
+                let made = Key::new()?.text()?;
                 // Two at once make one key: the second finds the first one's.
                 if self.keep.put("key", &made, false).await.is_err() { self.keep.get("key").await?.context("the sealing key could not be kept")? } else { made }
             }
         };
-        SecretKey::from_slice(&BASE64_STANDARD.decode(text.trim())?).map_err(|_| anyhow!("the sealing key is damaged"))
+        Key::from_text(&text)
     }
 
     async fn ready(&self, files: &Files) -> anyhow::Result<()> {
-        let public = self.key().await?.public_key().to_bytes();
-        files.put(PUBLIC_KEY, serde_json::to_vec(&BASE64_STANDARD.encode(public))?).await
+        let public = self.key().await?.public()?;
+        files.put(PUBLIC_KEY, serde_json::to_vec(&public)?).await
     }
 
-    async fn open(&self, sealed: &str) -> Told<Vec<u8>> {
-        let bytes = BASE64_STANDARD.decode(sealed).map_err(anyhow::Error::from)?;
+    async fn open(&self, what: &str, sealed: &str) -> Told<Vec<u8>> {
         // Sealed for an install that is gone, such as one this was restored from.
-        self.key().await?.unseal(&bytes).map_err(|_| trouble(TroubleKind::Refused, "Sign in again. This was sealed by another install."))
+        self.key().await?.open(what, sealed).ok_or_else(|| trouble(TroubleKind::Refused, "Sign in again. This was sealed by another install."))
     }
 
     async fn seal_pass(&self, way: &str, subject: &str, refresh: String) -> anyhow::Result<String> {
-        let pass = Pass { way: way.into(), subject: subject.into(), refresh };
-        seal_with(&self.key().await?.public_key(), &serde_json::to_vec(&pass)?)
+        let pass = Pass { subject: subject.into(), refresh };
+        sealed::seal(&self.key().await?.public()?, &pass_of(way), &serde_json::to_vec(&pass)?)
     }
 
     // --------------------------------------------------------------- the provider
@@ -435,7 +428,7 @@ impl Directory {
 
         let name = provider.to_string();
         let secret = match secret {
-            Some(sealed) => String::from_utf8(self.open(&sealed).await?).map_err(anyhow::Error::from)?,
+            Some(sealed) => String::from_utf8(self.open(&secret_of(provider), &sealed).await?).map_err(anyhow::Error::from)?,
             // The kept secret stays only with the provider it was made for.
             None => match self.keep.get(&name).await?.map(|k| serde_json::from_str::<Kept>(&k)).transpose().map_err(anyhow::Error::from)? {
                 Some(Kept { secret: Some(secret), issuer: before, .. }) if before == issuer => secret,
@@ -637,7 +630,6 @@ impl Directory {
 
 #[derive(Serialize, Deserialize)]
 struct Pass {
-    way: String,
     subject: String,
     refresh: String,
 }
@@ -670,8 +662,12 @@ fn list(v: Option<&Value>) -> Vec<String> {
     }
 }
 
-fn seal_with(key: &PublicKey, bytes: &[u8]) -> anyhow::Result<String> {
-    Ok(BASE64_STANDARD.encode(key.seal(&mut OsRng, bytes).map_err(|_| anyhow!("could not seal a secret"))?))
+/// What is sealed, and whose it is. One can never be opened as the other.
+fn secret_of(provider: Uuid) -> String {
+    format!("provider/{provider}/client_secret")
+}
+fn pass_of(way: &str) -> String {
+    format!("way/{way}/pass")
 }
 
 fn request(id: Uuid) -> String {
@@ -720,13 +716,11 @@ impl Directory {
     }
 }
 
-/// Seals a secret for the directory function. Nothing else can open it, this program included.
+/// Seals the client secret of a provider for the directory function. Nothing else can open it, this program included.
 /// None when the install has not made its key yet.
-pub async fn seal(files: &Files, secret: &str) -> anyhow::Result<Option<String>> {
+pub async fn seal(files: &Files, provider: Uuid, secret: &str) -> anyhow::Result<Option<String>> {
     let Some(key) = files.get(PUBLIC_KEY).await? else { return Ok(None) };
-    let key = BASE64_STANDARD.decode(serde_json::from_slice::<String>(&key)?)?;
-    let key = PublicKey::from_slice(&key).map_err(|_| anyhow!("the sealing key is damaged"))?;
-    seal_with(&key, secret.as_bytes()).map(Some)
+    sealed::seal(&serde_json::from_slice::<String>(&key)?, &secret_of(provider), secret.as_bytes()).map(Some)
 }
 
 #[cfg(test)]

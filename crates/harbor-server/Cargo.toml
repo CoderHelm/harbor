@@ -26,12 +26,12 @@ aws-sdk-eventbridge = { version = "1.134.0", default-features = false, features 
 aws-sdk-rds = { version = "1.171.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
 aws-sdk-s3 = { version = "1.166.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
 aws-sdk-ssm = { version = "1.143.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
+aws-lc-rs = "1.20.0"
 axum = { version = "0.8.9", features = ["macros"] }
 base64 = "0.23.1"
 chrono = { version = "0.4.46", features = ["serde"] }
 chrono-tz = "0.10.4"
 clap = { version = "4.6.10", features = ["derive", "env"] }
-crypto_box = { version = "0.9.1", features = ["seal"] }
 csv = "1.4.0"
 harbor-core = { path = "../harbor-core" }
 hex = "0.4.3"
@@ -58,7 +58,6 @@ uuid = { version = "1.29.3", features = ["v7", "serde"] }
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
-aws-lc-rs = "1.20.0"
 http-body-util = "0.1.5"
 jsonwebtoken = { version = "12.0.0", features = ["use_pem"] }
 tempfile = "3.27.0"
