@@ -229,10 +229,10 @@ pub async fn settle(app: &App) -> Result<bool> {
         let more = answer.more && answer.trouble.is_none();
         let pause = answer.trouble.as_ref().is_some_and(|t| t.pause);
         let mut tx = app.pool.begin().await?;
-        let trial: Option<bool> = sqlx::query_scalar(
+        let was: Option<(bool, bool)> = sqlx::query_as(
             "UPDATE platform.app_connection SET asked = NULL, asked_at = NULL, problem = $3, keeps = keeps AND NOT $4,
                found = CASE WHEN trial AND NOT $6 THEN $5 ELSE found END, read_at = CASE WHEN trial OR $6 THEN read_at ELSE now() END
-             WHERE id = $1 AND asked = $2 RETURNING trial",
+             WHERE id = $1 AND asked = $2 RETURNING trial, keeps",
         )
         .bind(id)
         .bind(asked)
@@ -242,16 +242,20 @@ pub async fn settle(app: &App) -> Result<bool> {
         .bind(more)
         .fetch_optional(&mut *tx)
         .await?;
-        let next = match trial {
-            Some(true) if more => match Kept::of(&mut tx, &source).await? {
+        let next = match was {
+            Some((true, _)) if more => match Kept::of(&mut tx, &source).await? {
                 Some(kept) => Some((asks(&mut tx, id, true).await?, kept.look(None, true))),
                 None => None,
             },
-            Some(false) if more => read(&mut tx, &source, true).await?,
+            Some((false, true)) if more => read(&mut tx, &source, true).await?,
             _ => None,
         };
         tx.commit().await?;
-        arrived |= trial == Some(false) && answer.in_app.is_some();
+        if more && next.is_none() {
+            // Somebody stopped it half way, so what was read so far is thrown away.
+            read::forget_part(&app.files, id).await?;
+        }
+        arrived |= was.is_some_and(|w| !w.0) && answer.in_app.is_some();
         outside::forget_answer(&app.files, asked).await?;
         if let Some((asked, question)) = next {
             app.read(asked, question).await?;
@@ -434,6 +438,9 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(source): Path<Stri
             let what = if on { "app.started" } else { "app.stopped" };
             audit(tx, &caller.actor(), what, ("feed", feed.id), None, None, Some(json!({ "source": source }))).await?;
             if on { read(tx, &source, false).await? } else { None }
+        }
+        ConnectionAct::Read if !one(tx, &source).await?.is_some_and(|c| c.keeps) => {
+            return Err(Error::conflict("Harbor does not follow this app yet. Start reading first."));
         }
         ConnectionAct::Read => read(tx, &source, false).await?,
     };

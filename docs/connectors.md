@@ -1,5 +1,7 @@
 # Write a connector
 
+This page is for somebody who writes software. If you run a club and want to bring your members over, read [Connect the app you use today](moving/your-app.md).
+
 A connector reads an app and turns what it gives into the [import format](import-format-v1.md). Many apps answer with lists in JSON, and for those it is one text file. How connectors work, and how to write one in Rust, is in [the specification](spec/14-connectors.md).
 
 Read the terms of the app first. Some forbid using their API for this.

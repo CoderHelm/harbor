@@ -9,6 +9,7 @@ use harbor::connectors::{PRETEND_KEY, add_the_pretend_one};
 use harbor::files::Files;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 const THERE: &str = "/v1/feeds/tidewater-old/app";
 
@@ -70,7 +71,7 @@ async fn a_trial_keeps_nothing_and_then_harbor_follows_the_app(pool: PgPool) {
 
     assert_eq!(ada.post(THERE, json!({ "do": "keep" })).await.status, 200);
     app.run(Job::Follow, None).await.unwrap();
-    let came: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM platform.import_batch").fetch_all(&app.pool).await.unwrap();
+    let came: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.import_batch").fetch_all(&app.pool).await.unwrap();
     assert_eq!(came.len(), 1);
     app.run(Job::Check(came[0]), None).await.unwrap();
     app.run(Job::Load(came[0]), None).await.unwrap();
@@ -82,6 +83,40 @@ async fn a_trial_keeps_nothing_and_then_harbor_follows_the_app(pool: PgPool) {
     assert_eq!(ada.send("DELETE", THERE, None, None).await.status, 200);
     assert_eq!(ada.get("/v1/apps").await.body, json!([]));
     assert_eq!(count(&app, "SELECT count(*) FROM people.person").await, people, "what was brought stays");
+}
+
+#[sqlx::test]
+async fn a_long_read_goes_on_until_somebody_stops_it(pool: PgPool) {
+    let (app, ada) = place(pool).await;
+    assert_eq!(ada.send("PUT", THERE, None, Some(typed(PRETEND_KEY))).await.status, 200);
+    ada.get("/v1/apps").await;
+    assert_eq!(ada.post(THERE, json!({ "do": "read" })).await.status, 409, "nobody said that Harbor should follow it");
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM platform.app_connection").fetch_one(&app.pool).await.unwrap();
+    let part = format!("reading/parts/{id}.json");
+    for (keeps, came) in [(false, 0), (true, 1)] {
+        // The time was over before the read was.
+        let asked = Uuid::now_v7();
+        sqlx::query("UPDATE platform.app_connection SET asked = $1, asked_at = now(), trial = false, keeps = $2")
+            .bind(asked)
+            .bind(keeps)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        app.files
+            .put(&format!("reading/answers/{asked}.json"), json!({ "trouble": null, "found": null, "proposed": null, "more": true }).to_string().into_bytes())
+            .await
+            .unwrap();
+        app.files.put(&part, br#"{"place":"another"}"#.to_vec()).await.unwrap();
+        if !keeps {
+            assert_eq!(ada.get("/v1/apps").await.body[0]["doing"], "quiet");
+            assert!(app.files.get(&part).await.unwrap().is_none(), "nothing of a stopped read stays");
+        } else {
+            app.files.remove(&part).await.unwrap();
+            app.run(Job::Follow, None).await.unwrap();
+        }
+        app.run(Job::Follow, None).await.unwrap();
+        assert_eq!(count(&app, "SELECT count(*) FROM platform.import_batch").await, came);
+    }
 }
 
 #[sqlx::test]
