@@ -1,7 +1,7 @@
 import { type ComponentType, type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { useClub } from "../../club";
-import { date, local, many, money } from "../../format";
+import { date, local, many, money, moment } from "../../format";
 import { useMay, useSession } from "../../session";
 import { type Action, Facts, Failed, List, Loading, Menu, Problem, Section, TextButton } from "../../ui";
 import { AddExtra, AddPerson, ChangePayer, ChangePlan, ChangePrice, CompanyPays, CompanyStops, End, EndExtra, extras, FreeDays, Freeze, GiveTo, LastDay, MoveClub, RemovePerson, Unfreeze } from "./changes";
@@ -9,6 +9,8 @@ import { covered, type Entry, type Held, holds, price, useHeld, useTakeBack } fr
 import { NextPayment } from "./effect";
 import { useCan } from "../billing/shared";
 import "./memberships.css";
+
+const who = (s: NonNullable<Held["stopped"]>) => `${s.by}, ${moment(s.at)}`;
 
 type Doing = ComponentType<{ held: Held; onClose: () => void }>;
 
@@ -24,7 +26,7 @@ export function Memberships({ person }: { person: string }) {
       {!now.length && <Section title="Membership" aside={sells && <Link to={`/members/join?person=${person}`}>Sell a membership</Link>}><p className="quiet">None now.</p></Section>}
       {over.length > 0 && (
         <Section title="Earlier memberships">
-          <List label="Earlier memberships" first="Plan" rows={over} id={(m) => m.id} name={(m) => m.plan} sub={(m) => m.club} columns={[
+          <List label="Earlier memberships" first="Plan" rows={over} id={(m) => m.id} name={(m) => m.plan} sub={(m) => <>{m.club}{m.stopped && <small>{m.stopped.kind === "cool_off" ? "Taken back" : "Ended"} by {who(m.stopped)}{m.stopped.reason && `. Reason: ${m.stopped.reason}`}</small>}</>} columns={[
             { name: "When", phone: true, cell: (m) => (m.void ? "Called off" : `${date(m.starts_on)}${m.outlook.ends_on ? ` to ${date(m.outlook.ends_on)}` : ""}`) },
             { name: "Price", right: true, cell: (m) => price(m.price_minor, m.currency, m.cadence) },
           ]} />
@@ -79,7 +81,7 @@ function rows(m: Held, person: string, bills: boolean): [string, ReactNode][] {
   return [
     ["Plan", <>{m.plan}, {price(m.price_minor, m.currency, m.cadence)}{why && <small>{why}{now.to ? `, until ${date(now.to)}` : ""}{now.approved_by ? `, approved by ${now.approved_by}` : ""}</small>}</>],
     ["Status", m.state === "pending" ? `Starts on ${date(m.starts_on)}` : freeze
-      ? <>Frozen {freeze.to ? `until ${date(freeze.to)}` : `since ${date(freeze.from)}, with no last day`}<small>{[freeze.name, freeze.fee_minor > 0 ? `${money(freeze.fee_minor, m.currency)} a month` : "No fee", freeze.note !== freeze.name && freeze.note].filter(Boolean).join(", ")}</small></>
+      ? <>Frozen {freeze.to ? `until ${date(freeze.to)}` : `since ${date(freeze.from)}, with no last day`}<small>{[freeze.name, freeze.fee_minor > 0 ? `${money(freeze.fee_minor, m.currency)} a month` : "No fee", freeze.note !== freeze.name && freeze.note].filter(Boolean).join(", ")}</small>{m.stopped && <small>Frozen by {who(m.stopped)}</small>}</>
       : `Active since ${date(m.starts_on)}`],
     ["Covers", people.length ? people.flatMap((p, n) => (n === 0 ? [link(p.person_id, p.name)] : [n === people.length - 1 ? " and " : ", ", link(p.person_id, p.name)])) : <Problem>Nobody</Problem>],
     ["Extras", extras(m).length > 0 && extras(m).map((a) => <div key={a.id}>{a.name}, {price(a.price_minor, m.currency, a.cadence)}{(a.from > m.today || a.to) && <small>{a.from > m.today ? `From ${date(a.from)}` : `Until ${date(a.to!)}`}</small>}</div>)],

@@ -275,7 +275,7 @@ async fn someone_at_one_club_sees_and_changes_that_club(pool: PgPool) {
     // The log shows what was done to people there, and nothing about the rest.
     let log = desk.get("/v1/audit-log?limit=200").await.body;
     let entries = log["entries"].as_array().unwrap();
-    assert!(!entries.is_empty() && entries.iter().all(|e| !e["person_id"].is_null() && e["person_id"] != json!(c.ben)));
+    assert!(!entries.is_empty() && entries.iter().all(|e| e["club_id"] == json!(c.north) && e["person_id"] != json!(c.ben)));
     // What reaches every club is not for someone at one.
     for path in ["/v1/keys", "/v1/sign-in/providers", "/v1/imports"] {
         assert_eq!(desk.get(path).await.status, 403, "{path}");

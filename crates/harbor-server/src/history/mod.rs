@@ -65,7 +65,7 @@ async fn put(tx: &mut PgConnection, id: Uuid, line: Line<'_>) -> Result<()> {
          SELECT $1, $2, $3, $4, $5, $6, $7, CASE WHEN more = '{}' THEN $8::jsonb ELSE coalesce($8::jsonb, '{}') || more END FROM told, more",
     )
     .bind(id)
-    .bind(actor)
+    .bind(&actor)
     .bind(action)
     .bind(subject.0)
     .bind(subject.1)
@@ -85,8 +85,12 @@ async fn put(tx: &mut PgConnection, id: Uuid, line: Line<'_>) -> Result<()> {
             .bind(salt)
             .bind(was)
             .bind(now)
-            .execute(tx)
+            .execute(&mut *tx)
             .await?;
+    }
+    if words::row(action, None).is_some_and(|r| r.1.split(' ').any(|t| t == "access")) {
+        // Told from here, so that no change of access can leave a line and no event.
+        crate::change::event(tx, &actor, "access.changed", ("audit_entry", id), 1, json!({ "action": action })).await?;
     }
     Ok(())
 }

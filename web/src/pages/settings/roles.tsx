@@ -4,8 +4,9 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { Failure, once, sure } from "../../api";
 import { useClub } from "../../club";
 import { many } from "../../format";
-import { type Session, useSession } from "../../session";
+import { may, type Session, useSession } from "../../session";
 import { Button, Choose, Dialog, Failed, Field, LinkButton, List, Loading, Page, Section, Empty, toast } from "../../ui";
+import { History } from "../history";
 import { canGive, Changes, RightsPicker, type Role, useClubs, useRoles, useStaff } from "./parts";
 import { clubNames, grouped, why } from "./rights";
 
@@ -70,9 +71,12 @@ function Fixed({ role, every, session }: { role: Role; every: string[]; session?
     <Page title={role.name} about={role.about} actions={copy(role, session)}>
       <p>{role.everything ? "This role can do everything at every club, and Harbor always keeps it." : "You can see this role and not change it, because it can do more than you can or reaches every club."}</p>
       <Matrix plain label={`What ${role.name} can do`} every={every} head={<th scope="col">{role.name}</th>} cells={(p) => [role.everything || role.permissions.includes(p)]} />
+      <RoleHistory id={role.id} session={session} />
     </Page>
   );
 }
+
+const RoleHistory = ({ id, session }: { id: string; session?: Session }) => may(session, ["audit.read"]) && <div className="last"><Section title="History"><History find={{ subject_type: "role", subject_id: id }} here={id} /></Section></div>;
 
 function Edit({ role, from, every, session }: { role?: Role; from?: Role; every: string[]; session?: Session }) {
   const go = useNavigate();
@@ -108,6 +112,7 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
         <div className="actions end"><LinkButton to="/settings/roles">Cancel</LinkButton><Button type="submit" kind="main" busy={save.isPending}>{role ? "Save role" : "Add role"}</Button></div>
       </form>
       {role && <div className="narrow last"><Section title="Delete this role">{holders ? <p>First give {role.people + role.groups === 1 ? "whoever has it" : "everyone who has it"} another role.</p> : <p><Button onClick={() => { remove.reset(); setRemoving(true); }}>Delete role</Button></p>}</Section></div>}
+      {role && <RoleHistory id={role.id} session={session} />}
       {removing && (
         <Dialog title={`Delete ${role!.name}?`} onClose={() => setRemoving(false)}>
           <div className="stack">

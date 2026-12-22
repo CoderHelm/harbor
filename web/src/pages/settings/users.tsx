@@ -1,11 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { Failure, once, sure } from "../../api";
 import { useClub } from "../../club";
 import { many, moment } from "../../format";
-import { useSession } from "../../session";
+import { may, useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
+import { History } from "../history";
 import { Email } from "./email";
 import { Beside, Changes, changes, type Club, complete, type Grant, GrantEditor, type Role, type Staff, useClubs, useOptions, useRoles, useStaff, when } from "./parts";
 import { shortClubs } from "./rights";
@@ -119,7 +120,7 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
   });
   const out = useMutation({ mutationFn: () => { const key = once(); return sure(() => api.DELETE("/v1/staff/{id}/sessions", { params: path, headers: key })); }, onSuccess: () => { settle(); toast(`${who.name} is signed out everywhere.`); } });
   const step = useMutation({ mutationFn: () => { const key = once(); return sure(() => api.POST("/v1/staff/{id}/second-step", { params: path, headers: key })); }, onSuccess: () => { setAsking(undefined); settle(); toast("Two step is reset."); } });
-  const me = session.data?.id === who.id;
+  const me = session.data?.id === who.id, reads = may(session.data, ["audit.read"]);
   const changed = JSON.stringify(grants) !== JSON.stringify(who.roles);
   const off = who.state === "off";
   const password = who.ways.some((w) => !w.provider_id);
@@ -140,6 +141,7 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
               {changed && <div className="actions end"><Button onClick={() => { setGrants(who.roles); setChecked(false); }}>Undo changes</Button><Button kind="main" busy={change.isPending} onClick={save}>Save role</Button></div>}
             </div>
           )}
+          {who.roles.some((g) => g.given_by) && <p className="quiet">{who.roles.filter((g) => g.given_by).map((g) => <span key={g.role_id} className="own-line">{roles.find((r) => r.id === g.role_id)?.name} at {shortClubs(g.clubs, clubs)}, given by {g.given_by}{g.given_at && `, ${moment(g.given_at)}`}</span>)}</p>}
           {who.group_roles.length > 0 && <p className="quiet">From a directory group: {who.group_roles.map((g) => `${roles.find((r) => r.id === g.role_id)?.name}, ${shortClubs(g.clubs, clubs)}`).join("; ")}. Change it in the directory or under Sign-in.</p>}
         </Section>
         <Section title="Access">
@@ -153,6 +155,8 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
           {me ? <p className="quiet">This is you. Another administrator can turn your access off.</p> : !only && <p><Button busy={off && change.isPending} onClick={() => { change.reset(); if (off) change.mutate({ off: false }); else setAsking("off"); }}>{off ? "Turn access back on" : "Turn off access"}</Button></p>}
         </Section>
       </div>
+      {reads && <Section title="Changes to this access"><History find={{ subject_type: "staff_user", subject_id: who.id }} here={who.id} /></Section>}
+      {reads && <Section title={`What ${who.name} did`} aside={<Link to={`/activity?by=${who.id}`}>Search in it</Link>}><History find={{ by: who.id, limit: 10 }} empty="Nothing yet." /></Section>}
       {asking === "off" && (
         <Dialog title={`Turn off access for ${who.name}?`} onClose={() => setAsking(undefined)}>
           <div className="stack">

@@ -27,7 +27,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 - **Billing and payments, with a pretend payment provider only.** Invoices and credit notes, the monthly run with its preview, payments, refunds, what is owed and what happens next, gift cards, payouts matched to payments, and the export for finance. The Stripe adapter follows Stripe's documentation. No payment provider has been tried with a real account, and no club has billed with Harbor. Do not charge real people with it yet.
 - **The back office** for all of that: today, schedule, members, plans, billing, moving data, activity and updates. Light, dark and on a phone.
 - **Staff, roles and signing in.** Roles by club, with Microsoft, Okta, Google or any OpenID Connect provider, or a password and a second step. It is tested against a provider made for the tests, and not yet against a real one. [Signing in](sign-in.md) has the details.
-- **The API** behind it, with keys made on screen, permissions, an audit log, and events on AWS.
+- **The API** behind it, with keys made on screen, permissions, an audit log that answers who did what, and events on AWS.
 - **Installing and removing** as one CloudFormation stack.
 
 ## Being built, or still to come

@@ -7,7 +7,7 @@ import { everywhere, may, useSession } from "../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, Problem, TextButton, toast, Views } from "../ui";
 import { MemberPayments } from "./billing/account";
 import { BlockDialog, Blocked } from "./memberships/blocks";
-import { History } from "./memberships/history";
+import { PersonHistory } from "./memberships/history";
 import { Household } from "./memberships/household";
 import { Memberships } from "./memberships/membership";
 import { Merge } from "./memberships/merge";
@@ -40,7 +40,7 @@ export function Member() {
   return (
     <Page title={name} initials={name} about={about} actions={<>{more.length > 0 && <Menu words="More" items={more} />}{writes && <Button kind="main" onClick={() => setDoing("edit")}>Edit details</Button>}</>}>
       <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, ...(may(session, ["schedule.read"]) ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(may(session, ["billing.read"]) ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
-      {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view ? <Empty title="There is nothing at this address" /> : (
+      {view === "history" ? <PersonHistory person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view ? <Empty title="There is nothing at this address" /> : (
         <Columns aside={<Beside person={p} />}>
           <Blocked person={p.id} />
           <Attention person={p} />

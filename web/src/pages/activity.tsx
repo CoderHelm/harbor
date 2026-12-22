@@ -3,9 +3,9 @@ import { type FormEvent, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { useClub } from "../club";
-import { local, today } from "../format";
+import { local, many, moment, today } from "../format";
 import { may, useSession } from "../session";
-import { Button, Choose, DateField, Empty, Failed, Page, PersonField, TextButton } from "../ui";
+import { Button, Choose, DateField, Empty, Failed, Now, Page, PersonField, TextButton } from "../ui";
 import { addDays } from "../ui/dates";
 import { type Find, History } from "./history";
 
@@ -45,12 +45,26 @@ export function Activity() {
   };
   return (
     <Page title="Activity" about="Who did what, and when. Nobody can change or delete it.">
+      <Gaps />
       <Question key={asked} asked={asked} busy={answer.isFetching} ask={(q) => setParams(q ? { q } : {})} />
       {answer.error ? <Failed error={answer.error} /> : got && <Answer got={got} choose={change} />}
       <Filters find={find} about={got?.shown.find((s) => s.field === "about")?.label} change={change} />
       {asked && !params.has("read") ? null : <History find={find} empty={<Empty title="Nothing was found" action={params.size > 0 && <Button onClick={() => setParams({})}>Show everything</Button>} />} />}
       <Take find={find} />
     </Page>
+  );
+}
+
+/** Harbor writes down every change. When one slipped through, whoever looks after Harbor is told until it is a month old. */
+export function Gaps() {
+  const on = may(useSession().data, ["settings.manage"]);
+  const q = useQuery({ queryKey: ["audit", "gaps"], queryFn: () => ask(api.GET("/v1/audit-log/gaps")), enabled: on });
+  if (!q.data?.length) return null;
+  return (
+    <Now problem title="Some changes were not written down">
+      <p>Harbor made these changes and left no line about what they were. Tell whoever looks after Harbor, or report it at the project's page.</p>
+      <ul>{q.data.map((g) => <li key={g.route}>{g.route}: {many(g.times, "time")}, last {moment(g.last_at)}</li>)}</ul>
+    </Now>
   );
 }
 

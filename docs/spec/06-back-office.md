@@ -39,7 +39,8 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Plans, Price increases | A new price for everybody on a plan, looked at and corrected before it is planned | built |
 | Plans | What is sold and how many hold it | built |
 | Settings, Move data | Bring files, check, preview, load, reconcile, take data out | built |
-| Settings, Activity | The audit log in words | built |
+| Settings, Activity | Who did what, in sentences. It takes a question, answers it, and shows what it understood as filters | built |
+| History | The same lines about one thing, on the page of a member, a membership, a class, a user, a role and a key | built |
 | Settings, Updates | The running version and the next one | built |
 | Front desk | Scan, see, sell, let in | |
 | Schedule, Classes | The day and the week, moving classes, rosters and check in | built |

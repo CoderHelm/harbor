@@ -61,7 +61,7 @@ async fn a_household_from_start_to_finish(pool: PgPool) {
     no(&c, "POST", &path, Some(v(&dot).unwrap() + 1), json!({}), "already").await;
     assert_eq!(c.count("SELECT count(*) FROM people.household_member").await, 5, "every place anyone had stays on record");
     let told = c.desk.get(&format!("/v1/people/{DOT}/timeline")).await.body.to_string();
-    assert!(told.contains("Joined the household") && told.contains("Left the household"), "{told}");
+    assert!(told.contains("Added Dot") && told.contains("Took Dot") && told.contains("household"), "{told}");
 }
 
 #[sqlx::test]

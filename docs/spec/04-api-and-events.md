@@ -98,6 +98,10 @@ A reader that keeps its own copy of members needs `person.merged`.
 
 Harbor does not send messages yet. These events are what a message will start from.
 
+### Changes of access
+
+`access.changed` is written with every line of the audit log about access: roles, keys, ways to sign in, and who was let in or kept out. Its subject is the line, and `data.action` says what was done.
+
 ### Webhooks
 
 Planned. Each delivery is a `POST` of the event, signed with HMAC SHA-256 over the time and the body. An answer in the 200s within ten seconds counts as delivered. Anything else is tried again with growing gaps for about a day, and staff can send any delivery again.

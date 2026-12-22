@@ -65,10 +65,25 @@ What only a person may do is written `person(...)`:
 
 A route that changes something also goes in one of two lists. `NEEDS_KEY` in `change.rs` is for what moves money or changes what somebody owes, so it is refused without an `Idempotency-Key`. `FREE` in `tests/keys.rs` is for the rest. A field that is a secret is a `change::Secret`, which is shown once and not kept. `cargo test --test keys` fails for a route in neither list.
 
-## 4. Prove the club of a record
+## 4. Leave a line that says who did it
+
+A route that changes something writes a line in the same transaction, with `audit(...)`. `Change::finish` refuses a change that left none. When a request turned out to change nothing, say so with `change.nothing_new()`.
+
+- **A name for what happened.** `membership.cancelled` and not `membership.changed`, wherever somebody would ask for it by that word.
+- **A sentence.** Each action has one in the file of its area in `crates/harbor-server/src/history/words`, with the tags people find it by. Tag it `access` when it lets somebody in or keeps them out, and an event goes out by itself.
+- **What was and what is.** `before` holds the old values of what changed, and `after` the new ones. Put the `reason` in `after`.
+- **To whom.** The subject is the record, and `person` is the member it is about. A second thing, such as the class of a booking, goes in `after` as `with_id`.
+- **At which club.** A new kind of subject gets a case in `platform.club_of`, or puts `club_id` in `after`.
+- **Many at once.** One line with a `count` and a `part_of`, and a line for each one with the same `part_of`.
+- **Nothing that is a secret.** No key, code or card number, and of a health answer only that it changed. What `PRIVATE` in `history/mod.rs` names is kept beside the line and goes when the person is erased. Add a field there when it says something about a person.
+- **A look** at something sensitive is a line too: `history::looked`. Add a sensitive GET to `WATCHED` in `history/refused.rs`, so that it is written down when it is refused.
+
+`cargo test --test lines` takes every route that changes something, and fails for one without a step in `tests/lines`, for a step that leaves no line, and for a line that does not say what it is about. A route that may be silent goes in `NO_LINE` with the reason.
+
+## 5. Prove the club of a record
 
 The table asks for a record that does not exist, so it cannot see whether `Its` looks at the club. That takes a test of its own, with two clubs: someone with the permission at the first one works there, and gets for the same thing at the second the very answer an id that does not exist gets. `a_manager_of_one_club_changes_the_schedule_there` in `tests/roles.rs` is one to copy, and `the_money_of_another_club_is_not_there` in `tests/billing_clubs.rs` does it for every record of an area at once. For a list, check that nothing of the second club is in it, counts and totals included.
 
-## 5. Show it to those who may use it
+## 6. Show it to those who may use it
 
 A page names what it `needs` in `web/src/areas.tsx`. A button inside a page asks `useMay("x.write")`, or `everywhere(session, "x.write")` for what every club shares.

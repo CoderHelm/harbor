@@ -1,50 +1,55 @@
-import { useState } from "react";
+import { Link } from "react-router";
 import { date, dayOf, local, moment } from "../../format";
 import { useMay } from "../../session";
-import { Empty, Failed, Loading, Section, TextButton } from "../../ui";
+import { Failed, Loading, Section, TextButton } from "../../ui";
+import { History } from "../history";
 import { type Entry, useTakeBack, useTimeline } from "./data";
 
 /** Everything that was done for one person, by whom and why, and what is still to come. */
-export function History({ person }: { person: string }) {
-  const q = useTimeline(person);
-  const [most, setMost] = useState(50);
+export function PersonHistory({ person }: { person: string }) {
+  const q = useTimeline(person), takeBack = useTakeBack();
+  const writes = useMay("memberships.write"), asks = useMay("audit.read");
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={8} />;
   const { ahead, past } = q.data;
-  if (!ahead.length && !past.length) return <Empty title="Nothing has changed since this person was moved in" />;
+  const undo = (e?: Entry) => writes && e?.can_undo && <TextButton aria-label={`Undo ${e.title} on ${date(e.on)}`} onClick={() => takeBack(e)}>Undo</TextButton>;
+  const before = past.filter((e) => e.kind === "start");
   return (
     <>
-      {ahead.length > 0 && <Section title="Planned"><Rows entries={ahead} when="On" /></Section>}
-      <Section title="Done">
-        {past.length ? <Rows entries={past.slice(0, most)} when="When" /> : <p className="quiet">Nothing yet.</p>}
-        {past.length > most && <p className="more"><button type="button" className="button plain" onClick={() => setMost(most + 100)}>Show more</button></p>}
+      {ahead.length > 0 && (
+        <Section title="Planned">
+          <table className="log headed">
+            <thead><tr><th scope="col">On</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
+            <tbody>
+              {ahead.map((e) => (
+                <tr key={e.id + e.kind + e.title}>
+                  <td>{date(e.on)}</td>
+                  <td>
+                    {e.title}
+                    {e.text && <small>{local(e.text)}</small>}
+                    {e.reason && <small>Reason: {e.reason}{e.waived && ". Against the terms"}</small>}
+                    {e.why_not && <small>{e.state === "passed_over" ? "Did not happen" : "Will not happen"}. {local(e.why_not)}</small>}
+                    <small className="by">By {e.by}</small>
+                    {undo(e)}
+                  </td>
+                  {/* One that comes by itself has no moment. */}
+                  <td>{e.by}{e.version != null && dayOf(e.at) !== e.on && <small>{moment(e.at)}</small>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Section>
+      )}
+      <Section title="Done" aside={asks && <Link to={`/activity?person_id=${person}`}>Search in it</Link>}>
+        <History find={{ person_id: person }} here={person} action={(line) => undo(past.find((e) => e.id === (line.after as { change_id?: string } | null)?.change_id))} />
       </Section>
+      {before.length > 0 && (
+        <Section title="From your former system">
+          <table className="log"><thead><tr><th scope="col">When</th><th scope="col">What</th></tr></thead>
+            <tbody>{before.map((e) => <tr key={e.id}><td>{date(e.on)}</td><td>{e.title}: {local(e.text)}</td></tr>)}</tbody>
+          </table>
+        </Section>
+      )}
     </>
-  );
-}
-
-function Rows({ entries, when }: { entries: Entry[]; when: string }) {
-  const takeBack = useTakeBack(), writes = useMay("memberships.write");
-  return (
-    <table className="log headed">
-      <thead><tr><th scope="col">{when}</th><th scope="col">What</th><th scope="col">By</th><th scope="col"><span className="hidden">Undo</span></th></tr></thead>
-      <tbody>
-        {entries.map((e) => (
-          <tr key={e.id + e.kind + e.title}>
-            <td>{date(e.on)}</td>
-            <td>
-              {e.state === "undone" ? <s>{e.title}</s> : e.title}
-              {e.text && <small>{local(e.text)}</small>}
-              {e.reason && <small>Reason: {e.reason}{e.waived && ". Against the terms"}</small>}
-              {e.state === "undone" && <small>Undone{e.undone_by ? ` by ${e.undone_by}` : ""}</small>}
-              {e.why_not && <small>{e.state === "passed_over" ? "Did not happen" : "Will not happen"}. {local(e.why_not)}</small>}
-            </td>
-            {/* On the same day the day is said already, and one that comes by itself has no moment. */}
-            <td>{e.by}{e.by !== "Moved in" && (when === "When" || e.version != null) && dayOf(e.at) !== e.on && <small>{moment(e.at)}</small>}</td>
-            <td className="right">{writes && e.can_undo && <TextButton aria-label={`Undo ${e.title} on ${date(e.on)}`} onClick={() => takeBack(e)}>Undo</TextButton>}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }

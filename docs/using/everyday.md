@@ -52,7 +52,7 @@ To sell a membership, freeze it or end it, see [memberships](memberships.md).
 
 ## See who changed what
 
-**Activity**, under **Settings**, lists every change with the time and the name of whoever made it. No screen can change the list, and the database itself refuses to edit or delete a line of it.
+**Activity**, under **Settings**, lists every change with the time and the name of whoever made it. No screen can change the list, and the database itself refuses to edit or delete a line of it. You can ask it questions: see [Who did it?](who-did-it.md)
 
 ## See what needs doing
 

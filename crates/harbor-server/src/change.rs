@@ -268,6 +268,11 @@ pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&
     if let Some(a) = actor.as_object_mut() {
         a.remove("name");
         a.remove("from");
+        for other in ["made_by", "started_by"] {
+            if let Some(o) = a.get_mut(other).and_then(Value::as_object_mut) {
+                o.remove("name");
+            }
+        }
     }
     sqlx::query(
         "INSERT INTO platform.outbox_event (id, type, subject_type, subject_id, sequence, actor, data)

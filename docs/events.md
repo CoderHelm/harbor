@@ -12,7 +12,10 @@ The shape of an event and what is promised about delivery are in [API and events
 | `person.updated` | A person is changed | `changed`: the names of the fields |
 | `person.note_added` | A note is written | `note_id` |
 | `session.*`, `booking.*`, `enrolment.*`, `cover.*` and others | The schedule changes, or somebody books, comes or gives a place back | [The list](spec/04-api-and-events.md#what-the-schedule-tells) |
+| `access.changed` | A role, a key, a way to sign in or anything else that lets somebody in was given or taken away. The subject is the line in the audit log | `action`, such as `staff.roles_given` |
 | `import.finished` | An import has loaded | `source`, `reconciled`, and how many rows were `created`, `updated`, `same`, `kept` and `refused` |
+
+To keep a record of access outside Harbor, listen for `access.changed` and read the line with `GET /v1/audit-log`, which says who did it, to whom and what it was before. The event comes from the same place as the line, so there is never one without the other.
 
 An event never holds a name, an email or the text of a note. Ask the API for those, with your own key.
 

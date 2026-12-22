@@ -24,6 +24,9 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Card and bank account numbers are never accepted. Imports refuse anything that looks like one.
 - Logs carry ids and never names, emails, phone numbers, tokens or request bodies.
 - Events carry ids only.
+- **Every change leaves a line** that says who, what, to whom and at which club, in the same transaction. A test takes every route that changes something and fails when one leaves none. If a route ever does, Settings shows it.
+- **Looks at what is sensitive** leave a line too: exports, files of members, health answers and signed documents. So does whatever was refused, once an hour with a count.
+- **The log holds no secret**, no code, no card number and no health answer. What it says about a person lies beside the line and goes when that person is erased. The line stays, without a name.
 - Files uploaded for an import are deleted after seven days. Refused rows keep the file, line, old id and reason, not the row.
 - Traffic is expected to arrive over TLS. Harbor marks its cookie secure unless it is told it runs on a developer's machine.
 - Responses set a strict content security policy. The back office loads nothing from another site.
