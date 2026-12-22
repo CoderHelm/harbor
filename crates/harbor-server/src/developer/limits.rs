@@ -26,6 +26,10 @@ pub const SIGN_IN: Limit = Limit { name: "sign-in", most: 60, seconds: 60 };
 pub const CODES: Limit = Limit { name: "codes", most: 30, seconds: 3600 };
 pub const CODES_HERE: Limit = Limit { name: "codes-here", most: 5, seconds: 900 };
 pub const CODES_EMAIL: Limit = Limit { name: "codes-email", most: 20, seconds: 3600 };
+/// Passwords tried, counted the same way and apart from codes, so that trying them never stops a code.
+pub const PASSWORDS: Limit = Limit { name: "passwords", most: 30, seconds: 3600 };
+pub const PASSWORDS_HERE: Limit = Limit { name: "passwords-here", most: 5, seconds: 900 };
+pub const PASSWORDS_EMAIL: Limit = Limit { name: "passwords-email", most: 20, seconds: 3600 };
 
 /// Where a caller stands.
 #[derive(Clone, Copy)]

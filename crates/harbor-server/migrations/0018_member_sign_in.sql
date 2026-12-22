@@ -260,6 +260,10 @@ BEGIN
   RETURN NULL;
 END $$;
 
+-- A right over a child is looked at in every request, so losing one ends nothing else. The adult may have another child.
+DROP TRIGGER right_ends ON people.relationship;
+DROP FUNCTION members.right_ends();
+
 -- Whether these ways of proving who somebody is are enough for money. A code to a mailbox that others read is
 -- not, once there is something better. Nor is a password from another system.
 CREATE FUNCTION members.strong(who uuid, with_email text, ways text[]) RETURNS boolean LANGUAGE sql STABLE

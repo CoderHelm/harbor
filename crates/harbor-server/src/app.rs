@@ -75,6 +75,9 @@ impl App {
         if let Err(e) = events::publish(&self.pool, &self.files).await {
             tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
         }
+        if let Err(e) = developer::notice::tell(self).await {
+            tracing::error!(error = %e, "somebody could not be told that their email was changed");
+        }
     }
 
     /// Asks the directory something. The answer is found under this id.

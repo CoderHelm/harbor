@@ -1,0 +1,126 @@
+//! Passkeys, checked by webauthn-rs. They are made for Harbor's own address, so a false page can do nothing with them.
+
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+use webauthn_rs::prelude::{DiscoverableAuthentication, Passkey, PasskeyRegistration, Webauthn, WebauthnBuilder};
+
+use super::door::refuse;
+use super::proof::Own;
+use crate::error::{Error, Result};
+
+/// More than anybody has devices.
+const MOST: i64 = 20;
+/// What a browser sends back is never longer.
+const MOST_BYTES: usize = 20_000;
+
+fn here(own: &Own) -> Result<Webauthn> {
+    let address = own.address.as_deref().ok_or_else(off)?;
+    let url = url::Url::parse(address).map_err(|e| Error::Broken(e.into()))?;
+    let host = url.host_str().ok_or_else(off)?;
+    WebauthnBuilder::new(host, &url).and_then(|b| b.rp_name("Harbor").build()).map_err(|e| Error::Broken(e.into()))
+}
+
+pub fn off() -> Error {
+    refuse(404, "way_off", "Passkeys are not used here.")
+}
+
+/// Whether passkeys can be used. A browser takes none for an address that is only numbers.
+pub fn can(own: &Own) -> bool {
+    own.address.as_deref().and_then(|a| url::Url::parse(a).ok()).is_some_and(|u| u.domain().is_some())
+}
+
+/// What to ask a browser for so that somebody can sign in, and what to keep until it answers.
+pub fn ask_for_one(own: &Own) -> Result<(Value, Value)> {
+    let (ask, state) = here(own)?.start_discoverable_authentication().map_err(|e| Error::Broken(e.into()))?;
+    Ok((serde_json::to_value(ask)?["publicKey"].take(), json!({ "one": state })))
+}
+
+/// Whose passkey answered, and the email it stands on. None when anything about the answer is wrong.
+pub async fn read_one(db: &mut PgConnection, own: &Own, mut state: Value, answer: &str) -> Result<Option<(Uuid, String)>> {
+    let state = serde_json::from_value::<DiscoverableAuthentication>(state["one"].take());
+    let (Ok(state), Some(answer)) = (state, sent(answer)) else { return Ok(None) };
+    let known = here(own)?;
+    let Ok((handle, credential)) = known.identify_discoverable_authentication(&answer) else { return Ok(None) };
+    let row: Option<(Uuid, Uuid, String, Value)> = sqlx::query_as(
+        "SELECT k.id, k.person_id, k.email, k.passkey FROM members.passkey k JOIN members.handle h ON h.person_id = k.person_id
+         WHERE k.credential_id = $1 AND h.handle = $2 FOR UPDATE OF k",
+    )
+    .bind(BASE64_URL_SAFE_NO_PAD.encode(credential))
+    .bind(handle)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some((id, person, email, kept)) = row else { return Ok(None) };
+    let mut passkey: Passkey = serde_json::from_value(kept)?;
+    let done = match known.finish_discoverable_authentication_v2(&answer, state, &passkey) {
+        Ok(done) if done.user_verified() => done,
+        Ok(_) => return Ok(None),
+        Err(e) => {
+            tracing::warn!(error = %e, "a passkey was refused");
+            return Ok(None);
+        }
+    };
+    passkey.update_credential(&done);
+    sqlx::query("UPDATE members.passkey SET passkey = $2, last_used_at = now() WHERE id = $1")
+        .bind(id)
+        .bind(serde_json::to_value(&passkey)?)
+        .execute(db)
+        .await?;
+    Ok(Some((person, email)))
+}
+
+/// What to ask a browser for so that somebody gets a new passkey, and what to keep until it answers.
+pub async fn ask_for_new(db: &mut PgConnection, own: &Own, person: Uuid, email: &str) -> Result<(Value, Value)> {
+    let have: Vec<String> = sqlx::query_scalar("SELECT credential_id FROM members.passkey WHERE person_id = $1").bind(person).fetch_all(&mut *db).await?;
+    if have.len() as i64 >= MOST {
+        return Err(refuse(409, "too_many", "Remove a passkey you do not use first."));
+    }
+    let (handle, name): (Uuid, String) = sqlx::query_as(
+        "WITH h AS (INSERT INTO members.handle (person_id) VALUES ($1) ON CONFLICT (person_id) DO UPDATE SET person_id = excluded.person_id RETURNING handle)
+         SELECT h.handle, p.first_name || ' ' || p.last_name FROM h, people.person p WHERE p.id = $1",
+    )
+    .bind(person)
+    .fetch_one(db)
+    .await?;
+    let have = have.iter().filter_map(|c| BASE64_URL_SAFE_NO_PAD.decode(c).ok()).collect();
+    let (ask, state) = here(own)?.start_passkey_registration(handle, email, &name, Some(have)).map_err(|e| Error::Broken(e.into()))?;
+    let mut ask = serde_json::to_value(ask)?["publicKey"].take();
+    // The device has to keep it, since nobody types an email before using it.
+    ask["authenticatorSelection"]["residentKey"] = json!("required");
+    ask["authenticatorSelection"]["requireResidentKey"] = json!(true);
+    Ok((ask, json!({ "new": state, "person": person })))
+}
+
+/// Keeps a new passkey. False when the answer is wrong, or was asked for by somebody else.
+pub async fn keep_new(db: &mut PgConnection, own: &Own, mut state: Value, person: Uuid, email: &str, device: &str, answer: &str) -> Result<bool> {
+    if state["person"] != json!(person) {
+        return Ok(false);
+    }
+    let state = serde_json::from_value::<PasskeyRegistration>(state["new"].take());
+    let (Ok(state), Some(answer)) = (state, sent(answer)) else { return Ok(false) };
+    let made = match here(own)?.finish_passkey_registration(&answer, &state) {
+        Ok(made) => made,
+        Err(e) => {
+            tracing::warn!(error = %e, "a new passkey was refused");
+            return Ok(false);
+        }
+    };
+    let kept = sqlx::query(
+        "INSERT INTO members.passkey (id, person_id, email, credential_id, passkey, device) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (credential_id) DO NOTHING",
+    )
+    .bind(Uuid::now_v7())
+    .bind(person)
+    .bind(email)
+    .bind(BASE64_URL_SAFE_NO_PAD.encode(made.cred_id()))
+    .bind(serde_json::to_value(&made)?)
+    .bind(device)
+    .execute(db)
+    .await?;
+    Ok(kept.rows_affected() == 1)
+}
+
+fn sent<T: serde::de::DeserializeOwned>(answer: &str) -> Option<T> {
+    serde_json::from_str(answer).ok().filter(|_| answer.len() <= MOST_BYTES)
+}

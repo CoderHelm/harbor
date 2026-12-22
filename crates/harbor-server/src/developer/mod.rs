@@ -10,11 +10,19 @@ pub mod limits;
 pub mod mail;
 pub mod me;
 pub mod memberships;
+mod my_sign_in;
+pub mod notice;
 pub mod oauth;
+pub mod own_sign_in;
 mod page;
 pub mod parts;
+mod passkeys;
+pub mod passwords;
+pub mod proof;
+pub mod provider;
 pub mod public;
 pub mod sample;
+pub mod settings;
 pub mod signed_in;
 
 use sqlx::PgPool;
@@ -28,6 +36,15 @@ use crate::error::Result;
 pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
     api.routes(routes!(apps::list, apps::create))
         .routes(routes!(apps::update, apps::end))
+        .routes(routes!(settings::read, settings::save))
+        .routes(routes!(settings::app_proof, settings::save_app_proof))
+        .routes(routes!(settings::make_secret))
+        .routes(routes!(own_sign_in::show, own_sign_in::save, own_sign_in::remove))
+        .routes(routes!(own_sign_in::link))
+        .routes(routes!(provider::list, provider::add))
+        .routes(routes!(provider::remove))
+        .routes(routes!(settings::email_changes))
+        .routes(routes!(settings::settle))
         .routes(routes!(signed_in::list, signed_in::end))
         .routes(routes!(public::clubs))
         .routes(routes!(public::plans))
@@ -35,6 +52,7 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(oauth::authorize))
         .routes(routes!(oauth::token))
         .routes(routes!(oauth::revoke))
+        .routes(routes!(oauth::about))
         .routes(routes!(me::read, me::update))
         .routes(routes!(me::household))
         .routes(routes!(me::sessions))
@@ -60,6 +78,15 @@ pub fn pages(router: axum::Router<App>) -> axum::Router<App> {
         .route("/v1/oauth/email", post(oauth::email))
         .route("/v1/oauth/code", post(oauth::code))
         .route("/v1/oauth/person", post(oauth::person))
+        .route("/v1/oauth/password", post(oauth::password))
+        .route("/v1/oauth/passkey", post(oauth::passkey))
+        .route("/v1/oauth/passkey/ask", post(oauth::passkey_ask))
+        .route("/v1/oauth/go-on", post(oauth::carry_on))
+        .route("/v1/oauth/provider", get(provider::go))
+        .route("/v1/oauth/back", get(provider::back))
+        .route("/v1/oauth/my-sign-in", get(my_sign_in::show).post(my_sign_in::act))
+        .route("/v1/oauth/my-sign-in/ask", post(my_sign_in::ask))
+        .route("/v1/oauth/not-me", get(notice::ask).post(notice::object))
         .route("/v1/reference", get(describe::reference))
         .route("/v1/pages/{file}", get(page::file))
         .route("/elements/{file}", get(elements::file))
@@ -69,6 +96,8 @@ pub fn pages(router: axum::Router<App>) -> axum::Router<App> {
 pub async fn tidy(pool: &PgPool) -> Result<()> {
     for sql in [
         "DELETE FROM members.attempt WHERE expires_at < now() - interval '1 hour'",
+        "DELETE FROM members.visit WHERE expires_at < now()",
+        "DELETE FROM members.proof_used WHERE expires_at < now()",
         "DELETE FROM members.rate WHERE starts_at < now() - interval '1 day'",
         "DELETE FROM members.token t USING members.session s WHERE s.id = t.session_id
            AND ((t.kind = 'access' AND t.expires_at < now()) OR s.expires_at < now() OR s.ended_at < now() - interval '7 days')",

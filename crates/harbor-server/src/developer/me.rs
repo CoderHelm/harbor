@@ -509,6 +509,7 @@ pub async fn payment_page(
 ) -> Result<Answer> {
     me.asks("billing")?;
     back_to(&me, &body.return_url)?;
+    me.sure(&app).await?;
     let mut change = begun!(app, me, headers, &body, "POST /v1/me/payment-pages");
     let tx = &mut change.tx;
     club_today(tx, &me.site, body.club_id).await?;

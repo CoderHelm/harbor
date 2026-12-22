@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::Asks::{ItsOwnKey, May, Nothing};
+use super::Asks::{Both, ItsOwnKey, May, Nothing};
 use super::Where::{Every, Its};
 use super::{Route, none};
 
@@ -10,6 +10,20 @@ pub fn routes() -> Vec<Route> {
         ("addApp", May("settings.manage", Every), json!({ "name": "X" })),
         ("changeApp", May("settings.manage", Every), json!({ "name": "X" })),
         ("endApp", May("settings.manage", Every), none()),
+        ("readMemberSignIn", May("settings.manage", Every), none()),
+        ("changeMemberSignIn", May("settings.manage", Every), json!({ "address": "https://harbor.example.com" })),
+        ("readAppProof", May("settings.manage", Every), none()),
+        ("changeAppProof", May("settings.manage", Every), json!({ "needs_key": false })),
+        ("makeAppSecret", May("settings.manage", Every), json!({})),
+        ("readOwnSignIn", May("settings.manage", Every), none()),
+        ("saveOwnSignIn", May("settings.manage", Every), json!({ "issuer": "https://login.example.com", "keys": { "keys": [] } })),
+        ("removeOwnSignIn", May("settings.manage", Every), none()),
+        ("listMemberProviders", May("settings.manage", Every), none()),
+        ("addMemberProvider", May("settings.manage", Every), json!({ "name": "X", "issuer": "https://login.example.com", "client_id": "x", "client_secret": "x" })),
+        ("removeMemberProvider", May("settings.manage", Every), none()),
+        ("listEmailChanges", Both("audit.read", "people.write"), none()),
+        ("settleEmailChange", Both("audit.read", "people.write"), json!({ "how": "x" })),
+        ("aboutMemberSignIn", Nothing, none()),
         ("listMemberSignIns", May("people.read", Its), none()),
         ("endMemberSignIns", May("people.write", Its), none()),
         ("sayAdult", May("people.write", Its), json!({ "adult": true, "how": "x" })),
@@ -21,6 +35,7 @@ pub fn routes() -> Vec<Route> {
         ("readPublicSchedule", ItsOwnKey, none()),
         ("readMe", ItsOwnKey, none()),
         ("changeMe", ItsOwnKey, none()),
+        ("linkMyAccount", ItsOwnKey, json!({ "token": "x" })),
         ("readMyHousehold", ItsOwnKey, none()),
         ("listMySessions", ItsOwnKey, none()),
         ("endMySession", ItsOwnKey, none()),

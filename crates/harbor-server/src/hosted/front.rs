@@ -90,11 +90,11 @@ fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
 /// A copy is not there for other websites or for members, so what those call answers nobody.
 fn is_off(method: &Method, path: &str) -> bool {
     let area = path.strip_prefix("/v1/").and_then(|p| p.split('/').next()).unwrap_or_default();
-    if matches!(area, "public" | "me" | "oauth") || path.starts_with("/elements/") {
+    if matches!(area, "public" | "me" | "oauth") || path.starts_with("/elements/") || path.starts_with("/.well-known/") {
         return true;
     }
     !method.is_safe()
-        && (matches!(area, "staff" | "roles" | "keys" | "apps" | "sign-in" | "updates")
+        && (matches!(area, "staff" | "roles" | "keys" | "apps" | "sign-in" | "member-sign-in" | "email-changes" | "updates")
             // Signing out stays, and so does ending one of your own sessions.
             || area == "session" && *method != Method::DELETE)
 }

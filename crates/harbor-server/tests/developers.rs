@@ -552,6 +552,8 @@ async fn a_refresh_token_works_once_and_a_second_use_ends_the_sign_in(pool: PgPo
     assert_eq!(w.me(&second, "GET", "/v1/me", None).await.status, 200);
     assert_eq!(w.me(&first, "GET", "/v1/me", None).await.status, 401);
     let other = w.sign_in("ada@example.com", &[]).await;
+    let second = w.refresh(&second).await.body;
+    // The one before the last was followed by a token that was used, so somebody else has it.
     assert_eq!(w.refresh(&first).await.status, 400);
     for token in [&first, &second] {
         assert_eq!(w.me(token, "GET", "/v1/me", None).await.status, 401);
@@ -562,11 +564,11 @@ async fn a_refresh_token_works_once_and_a_second_use_ends_the_sign_in(pool: PgPo
     let logged: i64 =
         sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'member.sign_in_reused'").fetch_one(&w.app.pool).await.unwrap_or(-1);
     assert_eq!(logged, 1);
-    // At the same moment, one of two gets through at most.
+    // At the same moment, for whoever did not hear the first answer, and only one of the two works after.
     let (a, b) = tokio::join!(w.refresh(&other), w.refresh(&other));
-    let mut both = [a.status, b.status];
-    both.sort_unstable();
-    assert_eq!(both, [200, 400]);
+    assert_eq!((a.status, b.status), (200, 200));
+    let (a, b) = (w.me(&a.body, "GET", "/v1/me", None).await.status, w.me(&b.body, "GET", "/v1/me", None).await.status);
+    assert!([(200, 401), (401, 200)].contains(&(a.as_u16(), b.as_u16())), "{a} {b}");
     // And through another app a token is nothing.
     let mine = w.sign_in("ada@example.com", &[]).await;
     let (_, key) = w.site(json!({})).await;
@@ -979,21 +981,6 @@ async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
             format!("UPDATE people.person SET merged_into = '{ada}', status = 'closed' WHERE id = '{cal}'"),
             format!("UPDATE people.person SET merged_into = NULL, status = 'active' WHERE id = '{cal}'"),
         ),
-        (
-            "right_ended",
-            format!("UPDATE people.relationship SET rights = '{{view}}' WHERE {tie}"),
-            format!("UPDATE people.relationship SET rights = '{{view,book_for,pay_for,sign_for}}' WHERE {tie}"),
-        ),
-        (
-            "right_ended",
-            format!("UPDATE people.relationship SET ends_on = current_date - 1 WHERE {tie}"),
-            format!("UPDATE people.relationship SET ends_on = NULL WHERE {tie}"),
-        ),
-        (
-            "right_ended",
-            format!("UPDATE people.relationship SET from_person_id = '{eve}' WHERE {tie}"),
-            format!("UPDATE people.relationship SET from_person_id = '{ada}' WHERE from_person_id = '{eve}' AND to_person_id = '{ben}'"),
-        ),
     ];
     let other = sign_in("gus@example.com").await;
     for (why, sql, undo) in ends {
@@ -1029,6 +1016,37 @@ async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
     ] {
         run(&sql).await;
         assert!(stands(&token).await, "{sql}");
+    }
+
+    // Losing a right over a child ends that at once, and leaves the adult signed in for the others.
+    run("INSERT INTO people.person (id, first_name, last_name, birth_date) VALUES ('00000000-0000-7000-8000-0000000000b2', 'Bo', 'Moss', current_date - 3000)")
+        .await;
+    run(&format!(
+        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) VALUES (gen_random_uuid(), '{ada}', '00000000-0000-7000-8000-0000000000b2', 'guardian', '{{view,book_for}}')"
+    ))
+    .await;
+    let children = async || {
+        let me = w.me(&token, "GET", "/v1/me", None).await;
+        assert_eq!(me.status, 200);
+        me.body["children"].as_array().unwrap().iter().map(|c| c["first_name"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>()
+    };
+    let names = |all: &[&str]| all.iter().map(|n| n.to_string()).collect::<std::collections::BTreeSet<_>>();
+    let (both, one) = (names(&["Ben", "Bo"]), names(&["Bo"]));
+    for (sql, undo) in [
+        (format!("UPDATE people.relationship SET rights = '{{}}' WHERE {tie}"), format!("UPDATE people.relationship SET rights = '{{view}}' WHERE {tie}")),
+        (
+            format!("UPDATE people.relationship SET ends_on = current_date - 1 WHERE {tie}"),
+            format!("UPDATE people.relationship SET ends_on = NULL WHERE {tie}"),
+        ),
+        (
+            format!("UPDATE people.relationship SET from_person_id = '{eve}' WHERE {tie}"),
+            format!("UPDATE people.relationship SET from_person_id = '{ada}' WHERE from_person_id = '{eve}' AND to_person_id = '{ben}'"),
+        ),
+    ] {
+        assert_eq!(children().await, both, "{sql}");
+        run(&sql).await;
+        assert_eq!(children().await, one, "{sql}");
+        run(&undo).await;
     }
 }
 

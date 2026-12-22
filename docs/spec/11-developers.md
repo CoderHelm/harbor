@@ -34,7 +34,7 @@ Answers carry `Access-Control-Allow-Origin` with the one origin that asked, neve
 
 ## Members signing in
 
-OAuth 2.1, authorization code with PKCE, for apps that hold no secret.
+OAuth 2.1, authorization code with PKCE. This is the plain way through. Passkeys, passwords, providers, tokens tied to a device, apps of other companies and the threats are in [How members sign in](18-member-sign-in.md).
 
 ```mermaid
 sequenceDiagram
@@ -55,18 +55,16 @@ sequenceDiagram
 - **`state`, `S256` and an exact redirect address are required.** When the app or the address is not known, Harbor shows an error and sends nobody anywhere.
 - An authorization code lasts one minute and works once. Used twice, the sign-in made with it ends.
 - **An access token** lasts ten minutes. It is a random value looked up on every request and not a signed document, so signing out works at once.
-- **A refresh token** works once and is replaced each time. Using an old one again ends the whole sign-in, because it means two holders have it. A sign-in ends after 30 days without use, and after 90 days in any case.
+- **A refresh token** works once and is replaced each time. Using an old one again ends the whole sign-in, because it means two holders have it, unless the answer to the first use was lost and nobody has used what was in it. A sign-in ends after 30 days without use, and after 90 days in any case.
 - Only hashes of tokens and codes are stored.
 - Signing out ends the sign-in on the server. A member sees every place they are signed in and can end any of them. Staff see the same on the member's page and can end all of them.
-- **A sign-in lasts only as long as what it stood on.** It ends in the same transaction when the email it was opened with ends or changes, when the record is closed or made one with another, when the record says child, and when a right the member held for somebody ends early. The tables themselves see to it, so an import does the same as a person at the desk. A right that ends on its own date needs nothing: every request looks at the date.
+- **A sign-in lasts only as long as what it stood on.** It ends in the same transaction when the email it was opened with ends or changes, when the record is closed or made one with another, and when the record says child. The tables themselves see to it, so an import does the same as a person at the desk. A right over a child is looked at in every request, so when it ends the adult can do nothing more for that child, and stays signed in.
 - Every step of signing in names, in one statement, the state it expects. A code proves the email it was sent to and no other, and a proven attempt keeps its email.
 - A member's sign-in shares nothing with staff: other tables, other tokens, other routes, other pages. A person who is both has two.
 
 ### Why an email code, and why not the staff directory
 
 The staff directory on AWS is an Amazon Cognito pool where nobody can sign up, everybody has an authenticator app, and the gateway turns its tokens into staff sessions. Putting members in it would tear down that wall. A second pool would need the API to reach Cognito, and the API has no way to the internet. So Harbor keeps member sign-in itself: a code by email, sent by the functions that already send the club's messages.
-
-**Passkeys** are the next step and are not built. They belong on the same page of Harbor's, tied to its address, and nothing in the flow above changes for an app when they arrive.
 
 ### Never telling who is a member
 
