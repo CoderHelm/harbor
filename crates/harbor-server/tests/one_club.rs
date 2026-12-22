@@ -153,6 +153,9 @@ async fn a_visitor_is_served_at_the_door_and_nothing_else_of_them_opens(pool: Pg
     p.made("/v1/desk/entries", enters(south)).await;
     p.made("/v1/desk/entries", enters(north)).await;
 
+    // Where both are known, the household is written with the whole name, and whether each may come in.
+    let home = p.staff.get(&format!("/v1/desk/people/{ben}?club_id={south}")).await.body["household"][0].clone();
+    assert_eq!((&home["name"], &home["allowed"], &home["reason"]), (&json!("Mia Moss"), &json!(false), &json!("no_membership")), "{home}");
     // The desk sees who it is, what this club still asks them to sign, and only the visits here.
     let card = here.get(&format!("/v1/desk/people/{ben}?club_id={north}")).await;
     assert_eq!((card.status.as_u16(), &card.body["first_name"], &card.body["visits_this_month"]), (200, &json!("Ben"), &json!(1)), "{}", card.body);

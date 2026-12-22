@@ -35,6 +35,14 @@ export function Face({ id, name, photo, large }: { id: string; name: string; pho
   return photo ? <img className={look} src={`/v1/people/${id}/photo?v=${photo}`} alt="" /> : <span className={look} aria-hidden="true">{lettersOf(name)}</span>;
 }
 
+const inZone = (zone: string | undefined, how: Intl.DateTimeFormatOptions, language?: string) => new Intl.DateTimeFormat(language, { ...how, timeZone: zone });
+/** The day of a moment where the club is, as 2030-01-31. Without a zone it is the day of this device. */
+export const dayThere = (moment: string, zone?: string) => inZone(zone, { dateStyle: "short" }, "sv-SE").format(new Date(moment));
+export const todayThere = (zone?: string) => dayThere(new Date().toISOString(), zone);
+export const clockThere = (moment: string, zone?: string) => inZone(zone, { timeStyle: "short" }).format(new Date(moment));
+/** A time of today is a time, and any other has its day. */
+export const when = (moment: string, zone?: string) => (dayThere(moment, zone) === todayThere(zone) ? clockThere(moment, zone) : inZone(zone, { dateStyle: "medium", timeStyle: "short" }).format(new Date(moment)));
+
 /** A question before something that cannot be taken back. */
 export function Sure({ title, children, does, busy, onDo, onClose }: { title: string; children: React.ReactNode; does: string; busy?: boolean; onDo: () => void; onClose: () => void }) {
   return <Dialog title={title} onClose={onClose}>{children}<footer><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={busy} onClick={onDo}>{does}</Button></footer></Dialog>;

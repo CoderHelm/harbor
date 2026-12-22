@@ -100,6 +100,23 @@ test("a scan shows the person at once, wherever the focus is", async () => {
   await expect(page.getByText(/Already checked in at/)).toBeVisible();
 });
 
+test("the desk keeps the clock and the day of its club, wherever the device is", async ({ browser }) => {
+  const away = await browser.newContext({ storageState: await context.storageState(), timezoneId: "Pacific/Auckland", viewport: { width: 1440, height: 900 } });
+  const desk = await away.newPage();
+  await desk.goto("/desk");
+  const zone = (await get<{ id: string; time_zone: string }[]>("/v1/clubs")).find((c) => c.id === club)!.time_zone;
+  const inside = async (how: Intl.DateTimeFormatOptions, at?: string) => desk.evaluate(([options, moment]) => new Intl.DateTimeFormat(undefined, options).format(moment ? new Date(moment) : new Date()), [{ ...how, timeZone: zone }, at] as const);
+  const latest = desk.getByRole("complementary", { name: "Latest" });
+  await expect(latest.locator("time").first()).toBeVisible();
+  const [first] = (await get<{ entries: { happened_at: string }[] }>(`/v1/desk/entries?club_id=${club}&limit=1`)).entries;
+  await expect(latest.locator("time").first()).toHaveText(await inside({ timeStyle: "short" }, first!.happened_at));
+  // Somebody just came in, so the list opens with today and says no day above it.
+  expect(await inside({ dateStyle: "short" }, first!.happened_at)).toBe(await inside({ dateStyle: "short" }));
+  await expect(latest.getByRole("listitem").first().locator("time")).toHaveCount(1);
+  await expect(latest.getByText(/^[1-9]\d* in today$/)).toBeVisible();
+  await away.close();
+});
+
 test("a visit written by mistake is taken back", async () => {
   await openDesk();
   await page.getByRole("button", { name: `Undo ${nameOf(member)}` }).first().click();

@@ -5863,6 +5863,8 @@ export interface components {
             person_id: string;
             /** Format: int32 */
             photo?: number | null;
+            /** @description Why, as in `decision`. */
+            reason: string;
         };
         Attachment: {
             added_by?: string | null;
@@ -7115,6 +7117,8 @@ export interface components {
             photo?: number | null;
             point?: string | null;
             reason: string;
+            /** @description Of the club, so the time can be read as its clock shows it. */
+            time_zone: string;
             /** @description Written by mistake, and no longer counted. */
             undone: boolean;
             words: string;

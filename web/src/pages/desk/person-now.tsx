@@ -1,18 +1,19 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { clock, date, dayOf, local, many, month, today } from "../../format";
+import { date, many, month } from "../../format";
 import { useMay } from "../../session";
-import { Area, Button, Dialog, Failed, Field, PersonField, type Someone, TextButton, Tick } from "../../ui";
+import { Area, Button, Dialog, Failed, Field, PersonField, Problem, type Someone, TextButton, Tick } from "../../ui";
 import { Say } from "../adult";
-import { Face, useChange } from "./common";
+import { inWords } from "../schedule/data";
+import { clockThere, dayThere, Face, todayThere, useChange } from "./common";
 import { DeskPayment } from "./pay";
 
 type Answer = Schemas["ScanAnswer"];
 type Card = Schemas["DeskCard"];
 type Club = Schemas["Club"];
-/** What somebody at the desk can put right. Everything else is for a manager or another day. */
-const canAsk = ["unsigned", "owes", "outside_hours"];
+/** What somebody at the desk can put right is a question. Everything else is a stop, for a manager or another day. */
+const isQuestion = (reason: string) => ["unsigned", "owes", "outside_hours"].includes(reason);
 
 /** The person at the desk: may they come in, why, and what to do about it. */
 export function PersonNow({ answer, club, point, onRead, onSell, onDone, onClear }: { answer: Answer; club: Club; point?: string; onRead: (id: string) => void; onSell: (person: Someone) => void; onDone: (answer: Answer) => void; onClear: () => void }) {
@@ -29,8 +30,9 @@ function MemberNow({ card, answer, club, point, onRead, onSell, onDone }: { card
   });
   // Found by name and may come in: Enter is all that is left to press.
   useEffect(() => { if (allowed && !entry) main.current?.querySelector("button")?.focus(); }, [allowed, entry, card.person_id]);
-  const [word, look] = inside && !allowed ? ["Let in", ""] : allowed ? ["Come in", "yes"] : canAsk.includes(reason) ? ["Ask first", ""] : ["Please wait", "no"];
-  const said = inside && allowed ? (answer.again ? `Already checked in at ${clock(entry!.happened_at)}` : `Checked in at ${clock(entry!.happened_at)}`) : inside ? entry!.note : allowed && words === plan ? "" : local(words);
+  const [word, look] = inside && !allowed ? ["Let in", ""] : allowed ? ["Come in", "yes"] : isQuestion(reason) ? ["Ask first", ""] : ["Please wait", "no"];
+  const at = (moment: string) => clockThere(moment, club.time_zone), stop = !allowed && !isQuestion(reason);
+  const said = inside && allowed ? (answer.again ? `Already checked in at ${at(entry!.happened_at)}` : `Checked in at ${at(entry!.happened_at)}`) : inside ? entry!.note : allowed && words === plan ? "" : inWords(words);
   return (
     <article aria-label={name}>
       <div className="desk-person">
@@ -42,7 +44,7 @@ function MemberNow({ card, answer, club, point, onRead, onSell, onDone }: { card
           {said && <p className="desk-why">{said}</p>}
           <div className="actions" ref={main}>
             {allowed && !entry && <Button kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Button>}
-            {!allowed && !inside && <>{reason !== "blocked" && <Button kind="main" onClick={() => setAsking("in")}>Let in anyway</Button>}{!entry && <Button onClick={() => setAsking("out")}>Turn away</Button>}</>}
+            {!allowed && !inside && <>{reason !== "blocked" && <Button kind={stop ? undefined : "main"} onClick={() => setAsking("in")}>Let in anyway</Button>}{!entry && <Button kind={stop ? "main" : undefined} onClick={() => setAsking("out")}>Turn away</Button>}</>}
             <Button onClick={() => onSell({ id: card.person_id, name })}>Sell</Button>
             <Link className="link" to={`/members/${card.person_id}`}>Open member</Link>
           </div>
@@ -56,17 +58,17 @@ function MemberNow({ card, answer, club, point, onRead, onSell, onDone }: { card
             {card.household.map((h) => (
               <li key={h.person_id}>
                 <Face id={h.person_id} name={h.name} photo={h.photo} />
-                <span><strong>{h.name}{h.age != null && h.age < 18 && `, ${h.age}`}</strong><small>{h.inside ? "Came in today" : h.allowed ? "May come in" : "Ask first"}</small></span>
+                <span><strong>{h.name}</strong><small>{h.inside ? "Came in today" : h.allowed ? "May come in" : isQuestion(h.reason) ? "Ask first" : <Problem>Please wait</Problem>}{h.age != null && h.age < 18 && `, ${h.age} years old`}</small></span>
                 <Button small onClick={() => onRead(h.person_id)}>Show</Button>
               </li>
             ))}
           </ul>
         </section>
       )}
-      <p className="quiet desk-last">{[card.last_in ? `Last here ${dayOf(card.last_in) === today() ? "today" : date(dayOf(card.last_in))}` : "First visit", many(card.visits_this_month, "visit") + " this month", card.guests_left > 0 && `${many(card.guests_left, "guest")} left`, card.joined_on && `Member since ${month(card.joined_on, true)}`].filter(Boolean).join(", ")}</p>
+      <p className="quiet desk-last">{[card.last_in ? `Last here ${dayThere(card.last_in, club.time_zone) === todayThere(club.time_zone) ? "today" : date(dayThere(card.last_in, club.time_zone))}` : "First visit", many(card.visits_this_month, "visit") + " this month", card.guests_left > 0 && `${many(card.guests_left, "guest")} left`, card.joined_on && `Member since ${month(card.joined_on, true)}`].filter(Boolean).join(", ")}</p>
       {asking && (
         <Reason title={asking === "in" ? `Let ${card.first_name} in` : `Turn ${card.first_name} away`} does={asking === "in" ? "Let in" : "Turn away"} busy={write.busy} error={write.error} onClose={() => { setAsking(undefined); write.clear(); }} onDo={(note) => write.go({ let_in: asking === "in", note })}>
-          {asking === "in" && <p>{local(words)}</p>}
+          {asking === "in" && <p>{inWords(words)}</p>}
         </Reason>
       )}
     </article>
@@ -113,7 +115,7 @@ function Todos({ card, club, point, onRead }: { card: Card; club: Club; point?: 
         )}
         {others.map((t) => (
           <li key={t.code + (t.about_id ?? "")}>
-            <span><strong>{local(t.text)}</strong></span>
+            <span><strong>{inWords(t.text)}</strong></span>
             {t.code === "note" && <Button small busy={done.busy} onClick={() => done.go(t.about_id!)}>Done</Button>}
             {t.code === "owes" && <Button small onClick={() => setPaying(t.about_id!)}>Take payment</Button>}
           </li>
@@ -140,7 +142,7 @@ function GuestNow({ guest: g, answer, club, point, onDone, onClear }: { guest: S
         <h2 className="desk-name">{g.name}</h2>
         <p className="desk-about">{g.host ? `Guest of ${g.host}` : "Guest"}</p>
         <p className={`desk-word ${over ? "no" : "yes"}`}>{over ? "Please wait" : "Come in"}</p>
-        <p className="desk-why">{inside ? `Checked in at ${clock(answer.entry!.happened_at)}` : g.cancelled_at ? "This pass was cancelled." : g.used_at ? `This pass was used at ${clock(g.used_at)}.` : answer.words}</p>
+        <p className="desk-why">{inside ? `Checked in at ${clockThere(answer.entry!.happened_at, club.time_zone)}` : g.cancelled_at ? "This pass was cancelled." : g.used_at ? `This pass was used at ${clockThere(g.used_at, club.time_zone)}.` : answer.words}</p>
         {!inside && !over && <div className="actions" ref={main}><Button kind="main" busy={letIn.busy} onClick={() => letIn.go(null)}>Check in</Button><TextButton onClick={() => cancel.go(null)}>Cancel the pass</TextButton></div>}
         {(letIn.error ?? cancel.error) && <Failed error={letIn.error ?? cancel.error} />}
       </div>

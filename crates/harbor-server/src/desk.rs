@@ -44,6 +44,8 @@ pub struct AtHome {
     pub age: Option<u32>,
     pub photo: Option<i32>,
     pub allowed: bool,
+    /// Why, as in `decision`.
+    pub reason: String,
     /// Came in today.
     pub inside: bool,
 }
@@ -100,14 +102,17 @@ pub struct EntryRow {
     pub offline: bool,
     /// Written by mistake, and no longer counted.
     pub undone: bool,
+    /// Of the club, so the time can be read as its clock shows it.
+    pub time_zone: String,
 }
 
 const ENTRY: &str =
     "SELECT e.id, e.happened_at, e.person_id, coalesce(p.first_name || ' ' || p.last_name, g.name) AS name, ph.version AS photo, pt.name AS point,
     e.let_in, e.how, e.reason, e.words, e.overruled, e.note, e.offline,
-    EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) AS undone
+    EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) AS undone, c.time_zone
   FROM access.entry e LEFT JOIN people.person p ON p.id = e.person_id LEFT JOIN access.guest_pass g ON g.id = e.guest_pass_id
-  LEFT JOIN people.person_photo ph ON ph.person_id = e.person_id LEFT JOIN access.point pt ON pt.id = e.point_id";
+  LEFT JOIN people.person_photo ph ON ph.person_id = e.person_id LEFT JOIN access.point pt ON pt.id = e.point_id
+  JOIN platform.club c ON c.id = e.club_id";
 
 async fn entry(db: &mut PgConnection, id: Uuid) -> Result<EntryRow> {
     Ok(sqlx::query_as(crate::db::fixed(format!("{ENTRY} WHERE e.id = $1"))).bind(id).fetch_one(db).await?)
@@ -136,7 +141,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
 
     type Home = (Uuid, String, Option<NaiveDate>, Option<i32>, bool);
     let home: Vec<Home> = sqlx::query_as(
-        "SELECT DISTINCT ON (p.birth_date, p.id) p.id, p.first_name || CASE WHEN p.last_name = $4 THEN '' ELSE ' ' || p.last_name END, p.birth_date, ph.version,
+        "SELECT DISTINCT ON (p.birth_date, p.id) p.id, p.first_name || ' ' || p.last_name, p.birth_date, ph.version,
            EXISTS (SELECT 1 FROM access.entry e WHERE e.person_id = p.id AND e.let_in AND e.club_id = $2 AND e.happened_at >= $3 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id))
          FROM people.household_member me JOIN people.household_member o ON o.household_id = me.household_id AND o.left_on IS NULL AND o.person_id <> me.person_id
          JOIN people.person p ON p.id = o.person_id LEFT JOIN people.person_photo ph ON ph.person_id = p.id
@@ -145,7 +150,6 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     .bind(person)
     .bind(club.id)
     .bind(day_start(club, today))
-    .bind(&who.last_name)
     .fetch_all(&mut *db)
     .await?;
     let mut everyone: Vec<Uuid> = home.iter().map(|h| h.0).collect();
@@ -155,13 +159,9 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     let decide = |id: Uuid| facts.get(&id).map_or(EntryDecision::no("unknown", "Nobody we know."), |f| harbor_core::access::decide(f, clock));
     let household = home
         .into_iter()
-        .map(|(person_id, name, born, photo, inside)| AtHome {
-            person_id,
-            name,
-            age: born.and_then(|b| age(b, today)),
-            photo,
-            allowed: decide(person_id).allowed,
-            inside,
+        .map(|(person_id, name, born, photo, inside)| {
+            let d = decide(person_id);
+            AtHome { person_id, name, age: born.and_then(|b| age(b, today)), photo, allowed: d.allowed, reason: d.reason, inside }
         })
         .collect();
     let decision = decide(person);

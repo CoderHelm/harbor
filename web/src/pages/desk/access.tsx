@@ -5,6 +5,7 @@ import api, { ask, type Schemas } from "../../api";
 import { ago, date, dayOf, money } from "../../format";
 import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, SidePanel, TextButton, Tick, toast, Views } from "../../ui";
+import { sayTime } from "../schedule/plan";
 import { useChange, useOneClub, usePoints } from "./common";
 
 type Club = Schemas["Club"];
@@ -69,7 +70,7 @@ function RulesDialog({ rule, club, onClose }: { rule: Schemas["EntryRule"]; club
 
 function stretchWords(s: Schemas["Stretch"]) {
   const run = s.days.length === 7 ? "Every day" : s.days.join() === "1,2,3,4,5" ? "Monday to Friday" : s.days.join() === "6,7" ? "Weekends" : s.days.map((d) => days[d - 1]).join(", ");
-  return `${run}${s.opens === 0 && s.closes === 1440 ? "" : `, ${clockOf(s.opens)} to ${clockOf(s.closes)}`}`;
+  return `${run}${s.opens === 0 && s.closes === 1440 ? "" : `, ${sayTime(clockOf(s.opens % 1440))} to ${s.closes === 1440 ? "midnight" : sayTime(clockOf(s.closes))}`}`;
 }
 
 function Plans() {

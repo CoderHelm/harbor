@@ -133,6 +133,12 @@ async fn letting_in_against_the_rules_needs_a_reason_and_can_be_taken_back(pool:
     let r = ask(true, json!("Trial day")).await;
     assert_eq!((r.status.as_u16(), &r.body["overruled"], &r.body["reason"]), (201, &json!(true), &json!("no_membership")));
     let undo = format!("/v1/desk/entries/{}/undo", id(&r.body));
+    let now = p.staff.get(&format!("/v1/desk/entries?club_id={}", p.club)).await.body;
+    assert_eq!(
+        (&now["in_today"], &now["entries"][0]["time_zone"]),
+        (&json!(1), &json!("America/New_York")),
+        "the count and the list go by the clock of the club"
+    );
     assert_eq!(p.post(&undo, json!({})).await.body["undone"], true);
     assert_eq!(p.post(&undo, json!({})).await.status, 409);
     let page = p.staff.get(&format!("/v1/desk/entries?club_id={}", p.club)).await.body;

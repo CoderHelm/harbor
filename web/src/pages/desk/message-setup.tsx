@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
-import { date, dayOf, moment } from "../../format";
+import { date, dayOf } from "../../format";
 import { useEverywhere, useMay } from "../../session";
 import { Area, Button, Dialog, Facts, Failed, Field, Loading, Problem, Section, TextButton, toast } from "../../ui";
-import { Sure, useChange, useOneClub } from "./common";
+import { Sure, useChange, useOneClub, when } from "./common";
+import { sayTime } from "../schedule/plan";
 import { Language } from "./message-text";
 
 /** What a club decides before it writes to anybody, in the order it is needed. */
@@ -21,9 +22,9 @@ export function ClubSending() {
   return (
     <Section title={club.name} aside={sets && <TextButton onClick={() => setOpen("edit")}>Change</TextButton>}>
       <Facts rows={[
-        ["Messages to members", r.sends_from ? <>Sent since {date(dayOf(r.sends_from))} {sets && <TextButton onClick={() => setOpen("stop")}>Stop</TextButton>}</> : <><Problem>Nothing is sent yet</Problem> {sets && <Button small onClick={() => setOpen("begin")}>Begin</Button>}</>],
+        ["Messages to members", r.sends_from ? <>Sent since {date(dayOf(r.sends_from))} {sets && <TextButton onClick={() => setOpen("stop")}>Stop</TextButton>}</> : <>Nothing is sent yet {sets && <Button small onClick={() => setOpen("begin")}>Begin</Button>}</>],
         ["Address under each message", r.postal ?? "Not written down yet"], ["Phone", r.phone],
-        ["Quiet hours", r.quiet_from === r.quiet_until ? "None" : `${short(r.quiet_from)} to ${short(r.quiet_until)}`],
+        ["Quiet hours", r.quiet_from === r.quiet_until ? "None" : `${sayTime(short(r.quiet_from))} to ${sayTime(short(r.quiet_until))}`],
         ["Most in a day", `${r.most_a_day} for each person. The rest comes in one message the next morning.`],
         ["Notice of a new price", `${r.price_days} days`],
       ]} />
@@ -55,7 +56,7 @@ export function Pages() {
   const s = setup.data;
   return (
     <Section title="Where buttons lead" aside={s && sets && <TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
-      {setup.error ? <Failed error={setup.error} again={() => setup.refetch()} /> : !s ? <Loading rows={4} /> : <Facts rows={[["Harbor's own address", s.address ?? <Problem>Not written down, so no link to sign can be sent</Problem>], ...pages.map(([k, n]): [string, string] => [n, s.links[k] ?? "Left out of messages"])]} />}
+      {setup.error ? <Failed error={setup.error} again={() => setup.refetch()} /> : !s ? <Loading rows={4} /> : <Facts rows={[["Harbor's own address", s.address ?? "Not written down, so no link to sign can be sent"], ...pages.map(([k, n]): [string, string] => [n, s.links[k] ?? "Left out of messages"])]} />}
       {editing && s && (
         <Dialog title="Where buttons lead" onClose={() => setEditing(false)}>
           <form onSubmit={(e) => { e.preventDefault(); const form = new FormData(e.currentTarget), get = (n: string) => String(form.get(n) ?? "").trim(); save.go({ address: get("address") || undefined, language: get("language"), links: Object.fromEntries(pages.map(([k]) => [k, get(k)]).filter(([, v]) => v)), version: s.version }); }} noValidate>
@@ -104,7 +105,7 @@ export function SenderDialog({ adapter: a, onClose }: { adapter: Schemas["Adapte
     <Dialog title={`Is mail from ${a.name} trusted?`} onClose={onClose}>
       <p>Mailboxes ask the domain of {a.from} who may send for it. These three records answer.</p>
       {c?.found && <ul className="lines">{c.found.map((r) => <li key={r.name}><span><strong>{r.name}: {r.state === "good" ? states.good : <Problem>{states[r.state] ?? r.state}</Problem>}</strong><small>{r.says}</small></span></li>)}</ul>}
-      {c?.read_at && <p className="quiet">Read {moment(c.read_at)}.</p>}
+      {c?.read_at && <p className="quiet">Read {when(c.read_at)}.</p>}
       <form onSubmit={(e) => { e.preventDefault(); look.go(String(new FormData(e.currentTarget).get("key") ?? "").trim() || undefined); }} noValidate>
         <Field label="Name of the key" name="key" optional hint="The part before ._domainkey in the records your sender gave you" error={look.wrong("key_name")} autoComplete="off" />
         {look.error && !look.wrong("key_name") && <Failed error={look.error} />}

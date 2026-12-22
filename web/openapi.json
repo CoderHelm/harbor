@@ -26805,12 +26805,17 @@
               "integer",
               "null"
             ]
+          },
+          "reason": {
+            "description": "Why, as in `decision`.",
+            "type": "string"
           }
         },
         "required": [
           "person_id",
           "name",
           "allowed",
+          "reason",
           "inside"
         ],
         "type": "object"
@@ -30534,6 +30539,10 @@
           "reason": {
             "type": "string"
           },
+          "time_zone": {
+            "description": "Of the club, so the time can be read as its clock shows it.",
+            "type": "string"
+          },
           "undone": {
             "description": "Written by mistake, and no longer counted.",
             "type": "boolean"
@@ -30551,7 +30560,8 @@
           "words",
           "overruled",
           "offline",
-          "undone"
+          "undone",
+          "time_zone"
         ],
         "type": "object"
       },
