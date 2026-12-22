@@ -1,0 +1,184 @@
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use axum::http::StatusCode;
+use common::{Client, actor, app, day, folder, with_key};
+use harbor::app::Job;
+use harbor::{auth, demo, imports};
+use serde_json::json;
+use sqlx::PgPool;
+
+const ALL: &[&str] = auth::PERMISSIONS;
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_is_open_without_signing_in(pool: PgPool) {
+    let app = app(pool);
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut asked = 0;
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        let path = path.replace("{id}", "0190a000-0000-7000-8000-000000000000");
+        for method in methods.as_object().unwrap().keys() {
+            let open = matches!((method.as_str(), path.as_str()), ("get", "/v1/health" | "/v1/session/options") | ("post", "/v1/session"));
+            if open {
+                continue;
+            }
+            let reply = Client::new(&app).send(&method.to_uppercase(), &path, Some(json!({}))).await;
+            assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{method} {path}");
+            asked += 1;
+        }
+    }
+    assert!(asked > 15);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_link_signs_in_once_and_the_session_ends(pool: PgPool) {
+    let app = app(pool);
+    let (token, _) = auth::sign_in_link(&app.pool, "ada@example.com", "Ada").await.unwrap();
+    let guest = Client::new(&app);
+    let reply = guest.send("POST", "/v1/session", Some(json!({ "token": token }))).await;
+    assert_eq!(reply.status, 200);
+    let cookie = reply.headers["set-cookie"].to_str().unwrap().to_string();
+    assert!(cookie.contains("HttpOnly; SameSite=Strict"));
+    assert_eq!(guest.send("POST", "/v1/session", Some(json!({ "token": token }))).await.status, 401);
+
+    let cookie = cookie.split(';').next().unwrap();
+    let staff = Client::new(&app).with("cookie", cookie);
+    assert_eq!(staff.get("/v1/session").await.body["name"], "Ada");
+    // A change needs the header another site cannot send.
+    let new = json!({ "first_name": "Ben", "last_name": "Moss" });
+    assert_eq!(staff.send("POST", "/v1/people", Some(new.clone())).await.status, 403);
+    let staff = staff.with("x-harbor-request", "1");
+    assert_eq!(staff.send("POST", "/v1/people", Some(new)).await.status, 201);
+    assert_eq!(staff.send("DELETE", "/v1/session", None).await.status, 204);
+    assert_eq!(staff.get("/v1/session").await.status, 401);
+    // A header cannot stand in for a checked token from the directory.
+    assert_eq!(guest.send("POST", "/v1/session/directory", None).await.status, 401);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_does_only_what_it_was_given(pool: PgPool) {
+    let app = app(pool);
+    let reader = with_key(&app, &["people.read"]).await;
+    assert_eq!(reader.get("/v1/people").await.status, 200);
+    assert_eq!(reader.send("POST", "/v1/people", Some(json!({ "first_name": "A", "last_name": "B" }))).await.status, 403);
+    for path in ["/v1/imports", "/v1/audit-log"] {
+        assert_eq!(reader.get(path).await.status, 403, "{path}");
+    }
+    assert_eq!(reader.send("POST", "/v1/exports", None).await.status, 403);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_repeated_request_is_done_once(pool: PgPool) {
+    let app = app(pool.clone());
+    let me = with_key(&app, ALL).await.with("idempotency-key", "k1");
+    let ada = json!({ "first_name": "Ada", "last_name": "Moss", "email": "Ada@Example.com" });
+    let (a, b) = tokio::join!(me.send("POST", "/v1/people", Some(ada.clone())), me.send("POST", "/v1/people", Some(ada)));
+    assert_eq!((a.status, b.status), (StatusCode::CREATED, StatusCode::CREATED));
+    assert_eq!(a.body, b.body);
+    let other = me.send("POST", "/v1/people", Some(json!({ "first_name": "Ben", "last_name": "Moss" }))).await;
+    assert_eq!((other.status.as_u16(), other.body["type"].as_str()), (422, Some("key_reused")));
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM people.person").fetch_one(&pool).await.unwrap();
+    assert_eq!(n, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_change_needs_the_version_that_was_read(pool: PgPool) {
+    let app = app(pool);
+    let me = with_key(&app, ALL).await;
+    let made = me.send("POST", "/v1/people", Some(json!({ "first_name": "Ada", "last_name": "Moss" }))).await;
+    let path = format!("/v1/people/{}", made.body["id"].as_str().unwrap());
+    let to = |name: &str| Some(json!({ "first_name": name }));
+    assert_eq!(me.send("PATCH", &path, to("Adaline")).await.status, 428);
+    let me = me.with("if-match", "\"1\"");
+    let changed = me.send("PATCH", &path, to("Adaline")).await;
+    assert_eq!((changed.status.as_u16(), changed.headers["etag"].to_str().unwrap()), (200, "\"2\""));
+    assert_eq!(me.send("PATCH", &path, to("Addie")).await.status, 412);
+    let log = me.get("/v1/audit-log").await.body;
+    assert_eq!(log["entries"][0]["before"], json!({ "first_name": "Ada" }));
+    assert_eq!(log["entries"][0]["after"], json!({ "first_name": "Adaline" }));
+    // The same values again are not a change.
+    let me = with_key(&app, ALL).await.with("if-match", "\"2\"");
+    let same = me.send("PATCH", &path, to("Adaline")).await;
+    assert_eq!((same.status.as_u16(), same.body["version"].as_i64()), (200, Some(2)));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn people_are_found_by_what_staff_have_in_hand(pool: PgPool) {
+    let app = app(pool);
+    let files = folder(&[
+        ("contacts", "id,person_id,kind,value\nK1,P1,email,ada@example.com\nK2,P1,phone,+1 212 555 0142\n"),
+        ("old_ids", "id,person_id,system,value\nX1,P1,card,TW0007\n"),
+    ]);
+    imports::run_folder(&app, &files, "x", false, &actor()).await.unwrap();
+    let me = with_key(&app, ALL).await;
+    for word in ["ada", "ADA%20mo", "ada@example", "(212)%20555-0142", "tw0007", "p1"] {
+        let found = me.get(&format!("/v1/people?search={word}")).await.body;
+        assert_eq!((found["count"].as_i64(), found["people"][0]["first_name"].as_str()), (Some(1), Some("Ada")), "{word}");
+    }
+    assert_eq!(me.get("/v1/people?search=%25").await.body["count"], 0);
+    let first = me.get("/v1/people?limit=1").await.body;
+    let next = me.get(&format!("/v1/people?limit=1&after={}", first["next"].as_str().unwrap())).await.body;
+    assert_eq!((first["people"][0]["first_name"].as_str(), next["people"][0]["first_name"].as_str()), (Some("Ada"), Some("Ben")));
+    assert!(next["next"].is_null());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
+    let app = app(pool);
+    let me = with_key(&app, ALL).await;
+    let zip = imports::zip_up(&demo::tidewater(60, true, day())).unwrap();
+    let started = me.send("POST", "/v1/imports", Some(json!({ "files": [{ "name": "move.zip", "size": zip.len() }] }))).await;
+    assert_eq!(started.status, 201);
+    let id = started.body["id"].as_str().unwrap();
+    app.files.put(&format!("imports/{id}/0"), zip).await.unwrap();
+
+    assert_eq!(me.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 409);
+    assert_eq!(me.send("POST", &format!("/v1/imports/{id}/check"), None).await.status, 202);
+    app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+    let ready = me.get(&format!("/v1/imports/{id}")).await.body;
+    assert_eq!((ready["state"].as_str(), ready["source"].as_str()), (Some("ready"), Some("tidewater-old")));
+    let problems = me.get(&format!("/v1/imports/{id}/problems")).await.body;
+    assert_eq!(problems.as_array().unwrap().len(), 8);
+    let list = me.get(&format!("/v1/imports/{id}/problems.csv")).await;
+    assert!(!String::from_utf8(list.bytes).unwrap().contains("4111"));
+
+    assert_eq!(me.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
+    app.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
+    let done = me.get(&format!("/v1/imports/{id}")).await.body;
+    assert_eq!((done["state"].as_str(), done["reconcile"]["agrees"].as_bool()), (Some("done"), Some(true)));
+
+    let out = me.send("POST", "/v1/exports", None).await.body;
+    let out = out["id"].as_str().unwrap();
+    app.run(Job::Export(out.parse().unwrap()), None).await.unwrap();
+    let ready = me.get(&format!("/v1/exports/{out}")).await.body;
+    let zip = me.get(ready["url"].as_str().unwrap()).await;
+    let mut files = Default::default();
+    imports::unzip(&zip.bytes, &mut files).unwrap();
+    assert_eq!(files.len(), 15);
+
+    let overview = me.get("/v1/overview").await.body;
+    assert_eq!(overview["clubs"].as_array().unwrap().len(), 4);
+    assert_eq!(overview["months"].as_array().unwrap().len(), 12);
+    let person = me.get("/v1/people?standing=owes").await.body;
+    if let Some(p) = person["people"].get(0) {
+        let page = me.get(&format!("/v1/people/{}", p["id"].as_str().unwrap())).await.body;
+        assert_eq!(page["flags"][0]["code"], "owes");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn files_that_are_not_an_import_say_so(pool: PgPool) {
+    let app = app(pool);
+    let me = with_key(&app, ALL).await;
+    let started = me.send("POST", "/v1/imports", Some(json!({ "files": [{ "name": "photo.zip", "size": 4 }] }))).await.body;
+    let id = started["id"].as_str().unwrap();
+    app.files.put(&format!("imports/{id}/0"), b"nope".to_vec()).await.unwrap();
+    me.send("POST", &format!("/v1/imports/{id}/check"), None).await;
+    app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+    let failed = me.get(&format!("/v1/imports/{id}")).await.body;
+    assert_eq!(
+        (failed["state"].as_str(), failed["failure"].as_str()),
+        (Some("failed"), Some("The zip could not be read. Make it again and send it once more."))
+    );
+}

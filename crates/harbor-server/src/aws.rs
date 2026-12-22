@@ -1,0 +1,220 @@
+//! Harbor on AWS Lambda. One program, and `HARBOR_ROLE` says which part of it this function is.
+//!
+//! The functions that reach the database sit in a network with no way out but the bucket.
+//! Longer work and events therefore travel as files, which start the next function.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail};
+use aws_sdk_eventbridge::types::PutEventsRequestEntry;
+use lambda_http::RequestExt;
+use lambda_http::request::RequestContext;
+use lambda_runtime::{LambdaEvent, service_fn};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgSslMode};
+use tokio::sync::Mutex;
+
+use crate::app::{App, Job, Work, router};
+use crate::auth::Verified;
+use crate::db;
+use crate::files::Files;
+
+/// A pass for the database works for 15 minutes. It is renewed well before.
+const PASS_LASTS: Duration = Duration::from_secs(600);
+/// Kept back at the end of a run to save and hand over what is left.
+const RESERVE: Duration = Duration::from_secs(90);
+
+fn var(name: &str) -> anyhow::Result<String> {
+    std::env::var(name).with_context(|| format!("{name} is not set"))
+}
+
+pub async fn run() -> anyhow::Result<()> {
+    let ended = match var("HARBOR_ROLE")?.as_str() {
+        "api" => api().await,
+        "worker" => worker().await,
+        "migrate" => migrate().await,
+        "relay" => relay().await,
+        other => bail!("HARBOR_ROLE {other} is not known"),
+    };
+    ended.map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// Signs in to the database with the function's own role, so there is no password anywhere.
+struct Database {
+    config: aws_config::SdkConfig,
+    pool: PgPool,
+    renewed: Mutex<Instant>,
+}
+
+impl Database {
+    async fn options(config: &aws_config::SdkConfig) -> anyhow::Result<PgConnectOptions> {
+        let (host, user) = (var("HARBOR_DB_HOST")?, var("HARBOR_DB_USER")?);
+        let request = aws_sdk_rds::auth_token::Config::builder().hostname(&host).port(5432).username(&user).build().map_err(|e| anyhow::anyhow!("{e}"))?;
+        let pass = aws_sdk_rds::auth_token::AuthTokenGenerator::new(request).auth_token(config).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(PgConnectOptions::new()
+            .host(&host)
+            .username(&user)
+            .password(pass.as_str())
+            .database("harbor")
+            .ssl_mode(PgSslMode::VerifyFull)
+            .ssl_root_cert(var("HARBOR_DB_CA")?)
+            .application_name("harbor"))
+    }
+
+    async fn open(config: aws_config::SdkConfig, connections: u32) -> anyhow::Result<Self> {
+        // Connects at the first query, so a sleeping database cannot hold up the start.
+        let pool = db::options(connections).connect_lazy_with(Self::options(&config).await?);
+        Ok(Self { config, pool, renewed: Mutex::new(Instant::now()) })
+    }
+
+    async fn renew(&self) -> anyhow::Result<()> {
+        let mut renewed = self.renewed.lock().await;
+        if renewed.elapsed() > PASS_LASTS {
+            self.pool.set_connect_options(Self::options(&self.config).await?);
+            *renewed = Instant::now();
+        }
+        Ok(())
+    }
+}
+
+async fn open(connections: u32) -> anyhow::Result<(Arc<Database>, App)> {
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let database = Arc::new(Database::open(config, connections).await?);
+    let app = App {
+        pool: database.pool.clone(),
+        files,
+        work: Work::Queue,
+        secure_cookie: true,
+        sign_in: Arc::new(serde_json::from_str(&var("HARBOR_SIGN_IN").unwrap_or_else(|_| "{}".into())).context("HARBOR_SIGN_IN could not be read")?),
+        may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
+    };
+    Ok((database, app))
+}
+
+/// What the gateway proved about the caller. It checks the token's signature, issuer,
+/// audience and expiry before this function is ever started, and callers cannot set this.
+fn verified(context: Option<&RequestContext>) -> Option<Verified> {
+    let Some(RequestContext::ApiGatewayV2(context)) = context else { return None };
+    let claims = &context.authorizer.as_ref()?.jwt.as_ref()?.claims;
+    if claims.get("token_use").map(String::as_str) != Some("id") {
+        return None;
+    }
+    let email = claims.get("email")?.clone();
+    Some(Verified { email, name: claims.get("name").cloned().unwrap_or_default() })
+}
+
+async fn api() -> Result<(), lambda_http::Error> {
+    let (database, app) = open(2).await?;
+    let service = router(app).layer(axum::middleware::from_fn(move |mut request: axum::extract::Request, next: axum::middleware::Next| {
+        let database = database.clone();
+        async move {
+            if let Err(e) = database.renew().await {
+                tracing::error!(error = %format!("{e:#}"), "the database pass could not be renewed");
+            }
+            request.extensions_mut().remove::<Verified>();
+            if let Some(who) = verified(request.request_context_ref()) {
+                request.extensions_mut().insert(who);
+            }
+            next.run(request).await
+        }
+    }));
+    lambda_http::run(service).await
+}
+
+/// Runs the jobs whose files woke it, or the daily tidy when it is called by the schedule.
+async fn worker() -> Result<(), lambda_runtime::Error> {
+    let (database, app) = open(4).await?;
+    let (database, app) = (&database, &app);
+    lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        database.renew().await?;
+        let time = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default().saturating_sub(RESERVE);
+        let keys = keys(&event.payload)?;
+        if event.payload.get("Records").is_none() {
+            app.run(Job::Tidy, Some(time)).await.map_err(anyhow::Error::from)?;
+        }
+        for key in keys {
+            // No file means the job was already done, and this is a second notice of it.
+            let Some(job) = app.files.get(&key).await? else { continue };
+            app.run(serde_json::from_slice(&job)?, Some(time)).await.map_err(anyhow::Error::from)?;
+            app.files.remove(&key).await?;
+        }
+        Ok::<_, lambda_runtime::Error>(json!({}))
+    }))
+    .await
+}
+
+/// The files named in a queue's messages about the bucket.
+fn keys(event: &Value) -> anyhow::Result<Vec<String>> {
+    let mut out = Vec::new();
+    for message in event["Records"].as_array().into_iter().flatten() {
+        let body: Value = serde_json::from_str(message["body"].as_str().unwrap_or("{}"))?;
+        for record in body["Records"].as_array().into_iter().flatten() {
+            if let Some(key) = record["s3"]["object"]["key"].as_str() {
+                out.push(key.to_string());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Applies database changes. Called once for each install and each update.
+async fn migrate() -> Result<(), lambda_runtime::Error> {
+    lambda_runtime::run(service_fn(|_: LambdaEvent<Value>| async {
+        let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+        let database = Database::open(config, 1).await?;
+        db::migrate(&database.pool).await?;
+        sqlx::raw_sql(include_str!("grants.sql")).execute(&database.pool).await?;
+        database.pool.close().await;
+        Ok::<_, lambda_runtime::Error>(json!({ "version": env!("CARGO_PKG_VERSION") }))
+    }))
+    .await
+}
+
+/// Puts saved events on the event bus. Runs outside the database's network and cannot reach the database.
+async fn relay() -> Result<(), lambda_runtime::Error> {
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let (bus, name) = (aws_sdk_eventbridge::Client::new(&config), var("HARBOR_BUS")?);
+    let (files, bus, name) = (&files, &bus, &name);
+    lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        for key in keys(&event.payload)? {
+            let Some(file) = files.get(&key).await? else { continue };
+            let text = String::from_utf8(file)?;
+            let lines: Vec<&str> = text.lines().collect();
+            for ten in lines.chunks(10) {
+                let mut entries = Vec::with_capacity(ten.len());
+                for line in ten {
+                    let event: Value = serde_json::from_str(line)?;
+                    let kind = event["type"].as_str().context("an event has no type")?;
+                    entries.push(PutEventsRequestEntry::builder().source("harbor").detail_type(kind).detail(*line).event_bus_name(name).build());
+                }
+                let sent = bus.put_events().set_entries(Some(entries)).send().await?;
+                if sent.failed_entry_count() > 0 {
+                    // The queue tries the whole file again. Readers know an event by its id.
+                    return Err(anyhow::anyhow!("{} events were not taken", sent.failed_entry_count()).into());
+                }
+            }
+        }
+        Ok::<_, lambda_runtime::Error>(json!({}))
+    }))
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_are_read_from_queue_messages_and_test_notices_ignored() {
+        let note = |b: Value| json!({ "body": b.to_string() });
+        let event = json!({ "Records": [
+            note(json!({ "Event": "s3:TestEvent" })),
+            note(json!({ "Records": [{ "s3": { "object": { "key": "jobs/1.json" } } }] })),
+        ] });
+        assert_eq!(keys(&event).unwrap(), ["jobs/1.json"]);
+        assert!(keys(&json!({ "source": "aws.scheduler" })).unwrap().is_empty());
+    }
+}

@@ -17,12 +17,13 @@ Changing a member system is frightening because it touches money and doors on th
 
 ## The format
 
-A folder, or a zip of it, with a small `harbor.json` and up to thirteen CSV files. Only `clubs.csv` and `people.csv` are needed to start.
+A folder, or a zip of it, with a small `harbor.json` and up to fourteen CSV files. Only `clubs.csv` and `people.csv` are needed to start.
 
 | File | What it brings |
 | --- | --- |
 | `clubs.csv` | Locations, time zones, currencies |
 | `people.csv` | Everyone, including children and people who only pay |
+| `old_ids.csv` | Other keys a person is known by, such as a card number |
 | `contacts.csv` | Emails, phones, addresses. Several per person, and an address can be shared |
 | `households.csv`, `household_members.csv` | Families |
 | `relationships.csv` | Who may book, pay, view, sign or pick up for whom |

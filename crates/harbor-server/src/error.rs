@@ -1,0 +1,107 @@
+//! Every failure a caller sees, as problem details (RFC 9457).
+
+use axum::Json;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct Problem {
+    /// A stable name for the kind of problem.
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub status: u16,
+    /// What happened and what to do, in a plain sentence.
+    pub detail: String,
+    /// The field at fault, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    Told(Box<Problem>),
+    /// Something broke here. The caller is told only that.
+    Broken(anyhow::Error),
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+fn told(status: StatusCode, kind: &str, detail: impl Into<String>, field: Option<&str>) -> Error {
+    Error::Told(Box::new(Problem { kind: kind.into(), status: status.as_u16(), detail: detail.into(), field: field.map(Into::into) }))
+}
+
+impl Error {
+    pub fn not_found(what: &str) -> Self {
+        told(StatusCode::NOT_FOUND, "not_found", format!("There is no {what} with that id."), None)
+    }
+    pub fn invalid(field: &str, detail: impl Into<String>) -> Self {
+        told(StatusCode::UNPROCESSABLE_ENTITY, "invalid", detail, Some(field))
+    }
+    pub fn conflict(detail: impl Into<String>) -> Self {
+        told(StatusCode::CONFLICT, "conflict", detail, None)
+    }
+    pub fn signed_out() -> Self {
+        told(StatusCode::UNAUTHORIZED, "signed_out", "Sign in to continue.", None)
+    }
+    pub fn forbidden(detail: impl Into<String>) -> Self {
+        told(StatusCode::FORBIDDEN, "forbidden", detail, None)
+    }
+    pub fn stale() -> Self {
+        told(StatusCode::PRECONDITION_FAILED, "stale", "Someone changed this since you opened it. Load it again and repeat your change.", None)
+    }
+    pub fn needs_version() -> Self {
+        told(StatusCode::PRECONDITION_REQUIRED, "version_needed", "Send the version you read in If-Match.", None)
+    }
+    pub fn key_reused() -> Self {
+        told(StatusCode::UNPROCESSABLE_ENTITY, "key_reused", "This Idempotency-Key was used for a different request.", None)
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Told(p) => f.write_str(&p.detail),
+            Error::Broken(e) => write!(f, "{e:#}"),
+        }
+    }
+}
+
+impl From<sqlx::Error> for Error {
+    fn from(e: sqlx::Error) -> Self {
+        Error::Broken(e.into())
+    }
+}
+impl From<anyhow::Error> for Error {
+    fn from(e: anyhow::Error) -> Self {
+        Error::Broken(e)
+    }
+}
+impl From<serde_json::Error> for Error {
+    fn from(e: serde_json::Error) -> Self {
+        Error::Broken(e.into())
+    }
+}
+impl From<Error> for anyhow::Error {
+    fn from(e: Error) -> Self {
+        match e {
+            Error::Told(p) => anyhow::anyhow!(p.detail),
+            Error::Broken(e) => e,
+        }
+    }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let problem = match self {
+            Error::Told(p) => *p,
+            Error::Broken(e) => {
+                tracing::error!(error = %format!("{e:#}"), "a request failed");
+                Problem { kind: "broken".into(), status: 500, detail: "Something went wrong in Harbor. Nothing was changed. Try again.".into(), field: None }
+            }
+        };
+        let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response()
+    }
+}

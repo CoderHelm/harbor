@@ -1,0 +1,186 @@
+//! The promises made in docs/spec/05-moving-your-data.md.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{actor, app, day, folder};
+use harbor::app::Job;
+use harbor::imports::{Import, preview_folder, reconcile_folder, run_folder};
+use harbor::{demo, export};
+use sqlx::PgPool;
+
+fn sums(i: &Import) -> (i64, i64, i64, i64, i64) {
+    let sum = |f: fn(&harbor::imports::Counts) -> i64| i.counts.iter().map(f).sum();
+    (sum(|c| c.created), sum(|c| c.updated), sum(|c| c.same), sum(|c| c.kept), sum(|c| c.refused))
+}
+
+async fn number(pool: &PgPool, sql: &str) -> i64 {
+    sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_export_loaded_elsewhere_exports_the_same(pool: PgPool) {
+    let app = app(pool.clone());
+    let done = run_folder(&app, &demo::tidewater(300, false, day()), "demo", false, &actor()).await.unwrap();
+    assert_eq!((done.state.as_str(), sums(&done).4), ("done", 0), "{:?}", done.failure);
+    let (first, rows) = export::folder(&pool).await.unwrap();
+    assert!(rows > 1_000);
+
+    // An empty install: every table cleared, by an owner who may.
+    sqlx::raw_sql(
+        "ALTER TABLE billing.ledger_entry DISABLE TRIGGER USER; ALTER TABLE platform.audit_log DISABLE TRIGGER USER;
+         TRUNCATE platform.club, people.person, catalog.plan, platform.import_batch, platform.audit_log CASCADE;
+         ALTER TABLE billing.ledger_entry ENABLE TRIGGER USER; ALTER TABLE platform.audit_log ENABLE TRIGGER USER;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(number(&pool, "SELECT count(*) FROM memberships.membership").await, 0);
+
+    let back = run_folder(&app, &first, "export", false, &actor()).await.unwrap();
+    assert_eq!((back.state.as_str(), sums(&back).0, sums(&back).4), ("done", rows, 0), "{:?}", back.failure);
+    let (second, _) = export::folder(&pool).await.unwrap();
+    for (name, bytes) in &first {
+        assert!(second[name] == *bytes, "{name} differs");
+    }
+
+    // And over an install that already has it all, it changes nothing.
+    let again = run_folder(&app, &second, "export", false, &actor()).await.unwrap();
+    assert_eq!(sums(&again), (0, 0, rows, 0, 0));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_same_folder_twice_changes_nothing(pool: PgPool) {
+    let app = app(pool.clone());
+    let files = demo::tidewater(120, false, day());
+    let first = run_folder(&app, &files, "one", false, &actor()).await.unwrap();
+    let ledger = number(&pool, "SELECT count(*) FROM billing.ledger_entry").await;
+    let again = run_folder(&app, &files, "two", false, &actor()).await.unwrap();
+    assert_eq!(sums(&again), (0, 0, sums(&first).0, 0, 0));
+    assert_eq!(number(&pool, "SELECT count(*) FROM billing.ledger_entry").await, ledger);
+    assert_eq!(number(&pool, "SELECT max(version)::bigint FROM people.person").await, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn work_done_in_harbor_is_kept_unless_told_otherwise(pool: PgPool) {
+    let app = app(pool.clone());
+    run_folder(&app, &folder(&[]), "one", false, &actor()).await.unwrap();
+    sqlx::query("UPDATE people.person SET preferred_name = 'Addie', version = version + 1 WHERE first_name = 'Ada'").execute(&pool).await.unwrap();
+    let newer = folder(&[("people", "id,first_name,last_name,birth_date\nP1,Adaline,Moss,1980-02-03\nP2,Benjamin,Moss,2016-05-06\n")]);
+
+    let (_, plan) = preview_folder(&app, &newer, false).await.unwrap();
+    assert_eq!((plan[1].updated, plan[1].kept), (1, 1));
+    let kept = run_folder(&app, &newer, "two", false, &actor()).await.unwrap();
+    assert_eq!(kept.counts, plan);
+    assert!(kept.reconcile.unwrap().agrees);
+    assert_eq!(number(&pool, "SELECT count(*) FROM people.person WHERE first_name IN ('Ada', 'Benjamin')").await, 2);
+
+    let over = run_folder(&app, &newer, "three", true, &actor()).await.unwrap();
+    assert_eq!((over.counts[1].updated, over.counts[1].kept, over.counts[1].same), (1, 0, 1));
+    assert_eq!(number(&pool, "SELECT count(*) FROM people.person WHERE first_name = 'Adaline'").await, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_row_the_database_refuses_does_not_hold_back_the_rest(pool: PgPool) {
+    let app = app(pool.clone());
+    run_folder(&app, &folder(&[("payment_methods", "id,payer_person_id,club_id,provider,token_ref,kind\nT1,P1,C1,demo,tok_1,card\n")]), "one", false, &actor())
+        .await
+        .unwrap();
+    // T2 repeats a reference that is only known to the database.
+    let next = folder(&[("payment_methods", "id,payer_person_id,club_id,provider,token_ref,kind\nT2,P1,C1,demo,tok_1,card\nT3,P1,C1,demo,tok_3,card\n")]);
+    let done = run_folder(&app, &next, "two", false, &actor()).await.unwrap();
+    let c = done.counts.iter().find(|c| c.file == "payment_methods").unwrap();
+    assert_eq!((c.created, c.refused, c.missing), (1, 1, 1));
+    let why: String = sqlx::query_scalar("SELECT message FROM platform.import_problem WHERE batch_id = $1").bind(done.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(why, "This payment reference is already stored in Harbor under another row.");
+    // It was refused after the check, and the proof still accounts for it.
+    let proof = done.reconcile.unwrap();
+    let f = proof.files.iter().find(|f| f.file == "payment_methods").unwrap();
+    assert_eq!((f.rows, f.loaded, f.refused, f.unaccounted), (2, 1, 1, 0));
+    assert!(proof.agrees);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_changed_balance_posts_to_the_ledger_and_edits_nothing(pool: PgPool) {
+    let app = app(pool.clone());
+    let owes = |amount: &str| folder(&[("balances", &format!("id,person_id,club_id,amount,currency,as_of\nB1,P1,C1,{amount},USD,2030-01-31\n"))]);
+    for (amount, minor, lines) in [("120.00", 12_000, 2), ("75.50", 7_550, 6), ("0.00", 0, 8), ("-10.00", -1_000, 10)] {
+        let done = run_folder(&app, &owes(amount), amount, false, &actor()).await.unwrap();
+        assert!(done.reconcile.unwrap().agrees, "{amount}");
+        assert_eq!(number(&pool, "SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_entry WHERE ledger_code = 'receivable'").await, minor);
+        assert_eq!(number(&pool, "SELECT count(*) FROM billing.ledger_entry").await, lines);
+        assert_eq!(number(&pool, "SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_entry").await, 0);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_ledger_refuses_edits_and_lines_that_do_not_balance(pool: PgPool) {
+    let line = "INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, amount_minor, currency, actor) VALUES (gen_random_uuid(), gen_random_uuid(), '2030-01-01', 'opening', 5, 'USD', '{}')";
+    let e = sqlx::query(line).execute(&pool).await.unwrap_err().to_string();
+    assert!(e.contains("does not balance"), "{e}");
+    for sql in [
+        "UPDATE billing.ledger_entry SET memo = 'x'",
+        "DELETE FROM billing.ledger_entry",
+        "UPDATE platform.audit_log SET action = 'x'",
+        "DELETE FROM platform.audit_log",
+    ] {
+        let e = sqlx::query(sql).execute(&pool).await.unwrap_err().to_string();
+        assert!(e.contains("only added to"), "{e}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_stopped_load_carries_on_with_the_same_counts(pool: PgPool) {
+    let app = app(pool.clone());
+    let files = demo::tidewater(80, false, day());
+    let whole = run_folder(&app, &files, "whole", false, &actor()).await.unwrap();
+    sqlx::raw_sql(
+        "ALTER TABLE billing.ledger_entry DISABLE TRIGGER USER; ALTER TABLE platform.audit_log DISABLE TRIGGER USER;
+        TRUNCATE platform.club, people.person, catalog.plan, platform.import_record, platform.audit_log CASCADE;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Load the same import again, out of time after every chunk.
+    sqlx::query("UPDATE platform.import_batch SET state = 'loading', rows_done = 0, counts = '[]' WHERE id = $1").bind(whole.id).execute(&pool).await.unwrap();
+    let mut turns = 0;
+    loop {
+        turns += 1;
+        assert!(turns < 200, "it never finished");
+        if harbor::imports::load(&app, whole.id, Some(std::time::Instant::now())).await.unwrap() {
+            break;
+        }
+    }
+    let counts: serde_json::Value =
+        sqlx::query_scalar("SELECT counts FROM platform.import_batch WHERE id = $1 AND state = 'done'").bind(whole.id).fetch_one(&pool).await.unwrap();
+    assert!(turns > 5);
+    assert_eq!(counts, serde_json::to_value(&whole.counts).unwrap());
+    assert!(reconcile_folder(&app, &files).await.unwrap().agrees);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_new_primary_takes_over_and_events_go_out_once(pool: PgPool) {
+    let app = app(pool.clone());
+    let mail = |a: &str, b: &str| {
+        folder(&[("contacts", &format!("id,person_id,kind,value,is_primary\nK1,P1,email,a@example.com,{a}\nK2,P1,email,b@example.com,{b}\n"))])
+    };
+    run_folder(&app, &mail("true", "false"), "one", false, &actor()).await.unwrap();
+    let done = run_folder(&app, &mail("false", "true"), "two", false, &actor()).await.unwrap();
+    assert_eq!(sums(&done).1, 2);
+    let primary: String = sqlx::query_scalar("SELECT value FROM people.person_contact WHERE is_primary").fetch_one(&pool).await.unwrap();
+    assert_eq!(primary, "b@example.com");
+    assert_eq!(number(&pool, "SELECT count(*) FROM platform.outbox_event WHERE type = 'import.finished' AND published_at IS NOT NULL").await, 2);
+    assert_eq!(harbor::events::publish(&pool, &app.files).await.unwrap(), 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn uploaded_files_go_after_a_week(pool: PgPool) {
+    let app = app(pool.clone());
+    let done = run_folder(&app, &folder(&[]), "one", false, &actor()).await.unwrap();
+    let key = format!("imports/{}/0", done.id);
+    app.run(Job::Tidy, None).await.unwrap();
+    assert!(app.files.get(&key).await.unwrap().is_some());
+    sqlx::query("UPDATE platform.import_batch SET updated_at = now() - interval '8 days'").execute(&pool).await.unwrap();
+    app.run(Job::Tidy, None).await.unwrap();
+    assert!(app.files.get(&key).await.unwrap().is_none());
+}

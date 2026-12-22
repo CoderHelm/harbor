@@ -1,0 +1,62 @@
+use axum::Json;
+use axum::extract::State;
+use serde::Serialize;
+use sqlx::FromRow;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::app::App;
+use crate::auth::Caller;
+use crate::error::Result;
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct Club {
+    pub id: Uuid,
+    pub name: String,
+    pub time_zone: String,
+    pub currency: String,
+    pub state: String,
+}
+
+#[utoipa::path(get, path = "/v1/clubs", tag = "Clubs", responses((status = 200, body = [Club])))]
+pub async fn clubs(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Club>>> {
+    caller.need("people.read")?;
+    Ok(Json(sqlx::query_as("SELECT id, name, time_zone, currency::text AS currency, state FROM platform.club ORDER BY name, id").fetch_all(&app.pool).await?))
+}
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct Plan {
+    pub id: Uuid,
+    pub name: String,
+    pub description: Option<String>,
+    pub billing_cadence: String,
+    pub commitment_months: Option<i32>,
+    pub notice_days: Option<i32>,
+    pub people_covered: i32,
+    /// Memberships on it today, frozen ones included.
+    pub live: i64,
+    pub frozen: i64,
+    pub ended: i64,
+    /// The price most live memberships pay.
+    pub usual_minor: Option<i64>,
+    pub currency: Option<String>,
+}
+
+#[utoipa::path(get, path = "/v1/plans", tag = "Catalog", responses((status = 200, body = [Plan])))]
+pub async fn plans(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Plan>>> {
+    caller.need("people.read")?;
+    let plans = sqlx::query_as(
+        "WITH held AS (
+           SELECT m.plan_id, m.state, l.amount_minor, l.currency FROM memberships.membership m
+           LEFT JOIN memberships.membership_price_line l ON l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= current_date)),
+         n AS (SELECT plan_id, count(*) FILTER (WHERE state IN ('active', 'frozen')) AS live, count(*) FILTER (WHERE state = 'frozen') AS frozen,
+                 count(*) FILTER (WHERE state = 'ended') AS ended FROM memberships.membership GROUP BY plan_id)
+         SELECT p.id, p.name, p.description, p.billing_cadence, p.commitment_months, p.notice_days, p.people_covered,
+           coalesce(n.live, 0) AS live, coalesce(n.frozen, 0) AS frozen, coalesce(n.ended, 0) AS ended, u.amount_minor AS usual_minor, u.currency::text AS currency
+         FROM catalog.plan p LEFT JOIN n ON n.plan_id = p.id
+         LEFT JOIN LATERAL (SELECT amount_minor, currency FROM held WHERE plan_id = p.id AND state IN ('active', 'frozen') AND amount_minor IS NOT NULL
+           GROUP BY amount_minor, currency ORDER BY count(*) DESC, amount_minor LIMIT 1) u ON true
+         ORDER BY live DESC, p.name, p.id",
+    ).fetch_all(&app.pool).await?;
+    Ok(Json(plans))
+}

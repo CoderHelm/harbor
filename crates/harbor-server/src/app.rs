@@ -1,0 +1,207 @@
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{HeaderValue, header};
+use axum::routing::get;
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use tower_http::compression::CompressionLayer;
+use tower_http::set_header::SetResponseHeaderLayer;
+use utoipa::OpenApi;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::auth::{self, SignInOptions};
+use crate::error::Result;
+use crate::files::Files;
+use crate::{events, export, imports, overview, people, plans, web};
+
+#[derive(Clone)]
+pub struct App {
+    pub pool: PgPool,
+    pub files: Files,
+    /// Where longer work runs.
+    pub work: Work,
+    pub secure_cookie: bool,
+    pub sign_in: Arc<SignInOptions>,
+    /// Other addresses the back office may call: the upload bucket and the sign-in page.
+    pub may_call: Arc<Vec<String>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Work {
+    /// In this program.
+    Here,
+    /// Picked up by a worker from a file in the bucket.
+    Queue,
+    /// The caller runs it. Used by the command line and tests.
+    Caller,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Job {
+    Check(Uuid),
+    Load(Uuid),
+    Export(Uuid),
+    Tidy,
+}
+
+impl App {
+    /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
+    pub async fn publish(&self) {
+        if let Err(e) = events::publish(&self.pool, &self.files).await {
+            tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
+        }
+    }
+
+    pub async fn start(&self, job: Job) -> Result<()> {
+        match self.work {
+            Work::Caller => {}
+            Work::Here => {
+                let app = self.clone();
+                tokio::spawn(async move {
+                    // No deadline here, so the job is always finished in one go.
+                    if let Err(e) = app.run(job, None).await {
+                        tracing::error!(error = %e, "a job failed");
+                    }
+                });
+            }
+            Work::Queue => self.queue(job).await?,
+        }
+        Ok(())
+    }
+
+    async fn queue(&self, job: Job) -> Result<()> {
+        self.files.put(&format!("jobs/{}.json", Uuid::now_v7()), serde_json::to_vec(&job)?).await?;
+        Ok(())
+    }
+
+    /// Does a job. When time runs short, what is left is queued as a new one.
+    pub async fn run(&self, job: Job, time: Option<Duration>) -> Result<()> {
+        let deadline = time.map(|t| Instant::now() + t);
+        match job {
+            Job::Check(id) => imports::check(self, id).await?,
+            Job::Load(id) => {
+                if !imports::load(self, id, deadline).await? {
+                    self.queue(job).await?;
+                }
+            }
+            Job::Export(id) => export::run(self, id).await?,
+            Job::Tidy => tidy(self).await?,
+        }
+        self.publish().await;
+        Ok(())
+    }
+}
+
+/// Clears what is no longer needed: uploaded files, old answers, dead links and sessions.
+async fn tidy(app: &App) -> Result<()> {
+    let old: Vec<(Uuid, Vec<String>)> = sqlx::query_as(
+        "SELECT b.id, array_agg(f.object_key) FROM platform.import_batch b JOIN platform.import_file f ON f.batch_id = b.id
+         WHERE b.files_removed_at IS NULL AND b.updated_at < now() - interval '7 days' GROUP BY b.id",
+    )
+    .fetch_all(&app.pool)
+    .await?;
+    for (id, keys) in old {
+        for key in keys {
+            app.files.remove(&key).await?;
+        }
+        sqlx::query("UPDATE platform.import_batch SET files_removed_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
+    }
+    let old: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, object_key FROM platform.export WHERE file_removed_at IS NULL AND object_key IS NOT NULL AND created_at < now() - interval '1 day'",
+    )
+    .fetch_all(&app.pool)
+    .await?;
+    for (id, key) in old {
+        app.files.remove(&key).await?;
+        sqlx::query("UPDATE platform.export SET file_removed_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
+    }
+    for sql in [
+        "DELETE FROM platform.request_key WHERE expires_at < now()",
+        "DELETE FROM platform.sign_in_link WHERE expires_at < now() - interval '7 days'",
+        "DELETE FROM platform.staff_session WHERE expires_at < now() - interval '7 days'",
+        "DELETE FROM platform.outbox_event WHERE published_at < now() - interval '30 days'",
+    ] {
+        sqlx::query(sql).execute(&app.pool).await?;
+    }
+    Ok(())
+}
+
+#[derive(OpenApi)]
+#[openapi(info(
+    title = "Harbor",
+    description = "The Harbor API. Every change takes an Idempotency-Key header, so a repeat never does it twice.",
+    license(name = "Apache-2.0", identifier = "Apache-2.0")
+))]
+struct Api;
+
+fn api() -> OpenApiRouter<App> {
+    OpenApiRouter::with_openapi(Api::openapi())
+        .routes(routes!(health))
+        .routes(routes!(auth::options))
+        .routes(routes!(auth::current, auth::sign_in, auth::sign_out))
+        .routes(routes!(auth::sign_in_with_directory))
+        .routes(routes!(overview::overview))
+        .routes(routes!(plans::clubs))
+        .routes(routes!(plans::plans))
+        .routes(routes!(people::find, people::create))
+        .routes(routes!(people::read, people::update))
+        .routes(routes!(people::add_note))
+        .routes(routes!(imports::list, imports::create))
+        .routes(routes!(imports::template))
+        .routes(routes!(imports::read))
+        .routes(routes!(imports::start_check))
+        .routes(routes!(imports::start_load))
+        .routes(routes!(imports::problems))
+        .routes(routes!(imports::problems_file))
+        .routes(routes!(export::create))
+        .routes(routes!(export::read))
+        .routes(routes!(export::download))
+        .routes(routes!(overview::audit_log))
+}
+
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    api().split_for_parts().1
+}
+
+/// Whether Harbor and its database answer.
+#[utoipa::path(get, path = "/v1/health", tag = "Health", responses((status = 200, body = Health)))]
+async fn health(State(app): State<App>) -> Result<axum::Json<Health>> {
+    sqlx::query("SELECT 1").execute(&app.pool).await?;
+    Ok(axum::Json(Health { version: env!("CARGO_PKG_VERSION").into() }))
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+struct Health {
+    version: String,
+}
+
+pub fn router(app: App) -> Router {
+    let (routes, spec) = api().split_for_parts();
+    let calls = app.may_call.iter().map(|a| format!(" {a}")).collect::<String>();
+    let policy = format!(
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'{calls}; \
+         manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    );
+    let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
+    let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
+    routes
+        // Only a local server takes files itself. With a bucket the browser sends them there.
+        .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
+        .route("/v1/openapi.json", get(move || async move { axum::Json(spec) }))
+        .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
+        .fallback(web::page)
+        .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
+        .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, policy))
+        .layer(fixed(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
+        .layer(fixed(header::REFERRER_POLICY, "same-origin"))
+        .layer(fixed(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"))
+        .layer(fixed(header::HeaderName::from_static("cross-origin-opener-policy"), "same-origin"))
+        .layer(CompressionLayer::new())
+        .with_state(app)
+}
