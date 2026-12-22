@@ -1,6 +1,6 @@
 # What to ask for
 
-Everything worth asking your present provider and your payment provider for, and a letter you can send today. In Harbor the same list is on the first step of your move. It ticks itself off as files arrive, and writes the letter with only what is still missing.
+Everything worth asking your current provider and your payment provider for, and a letter you can send today. In Harbor the same list is on the first step of your move. It ticks itself off as files arrive, and writes the letter with only what is still missing.
 
 **Before you ask, look for yourself.** Most systems let an administrator export lists. Look for a page called Reports, Export or Data. You will find more than half of this in an afternoon.
 
@@ -171,7 +171,7 @@ Thank you,
 - **Passwords.** No system can read them back, and it should not try. Members get a link by email the first time and choose a new one.
 - **Full card and bank account numbers.** Harbor refuses them. Your payment provider's references move in their place.
 - **The security code on a card.** Nobody may store it, so nobody has it.
-- **Approvals given to your present provider by name.** Some bank debit agreements name who collects. Ask your bank whether yours carry over.
+- **Approvals given to your current provider by name.** Some bank debit agreements name who collects. Ask your bank whether yours carry over.
 - **Reports and screens.** Their figures move. The reports themselves do not, so save the ones finance needs as files.
 
 ## When they only give you a PDF

@@ -40,7 +40,7 @@ use Measured::{Back, ByHand, Follows, Freeze, LastImport, Reconcile, Switch};
 pub const SHEET: &[Line] = &[
     only(
         false,
-        line("tell", -1, (17, 0), 15, ByHand, "Tell staff when to stop", "Everyone knows when your present system closes for changes, and whom to call."),
+        line("tell", -1, (17, 0), 15, ByHand, "Tell staff when to stop", "Everyone knows when your current system closes for changes, and whom to call."),
     ),
     only(
         false,
@@ -50,7 +50,7 @@ pub const SHEET: &[Line] = &[
             (5, 0),
             10,
             ByHand,
-            "Stop changes in your present system",
+            "Stop changes in your current system",
             "Turn its next billing run off. Take away the right to change things, or put a note on every desk.",
         ),
     ),
@@ -62,7 +62,7 @@ pub const SHEET: &[Line] = &[
             (5, 0),
             10,
             ByHand,
-            "Pause changes in your present system",
+            "Pause changes in your current system",
             "Leave its billing on, and choose hours without a billing run. Take away the right to change things, or put a note on every desk.",
         ),
     ),
@@ -74,7 +74,7 @@ pub const SHEET: &[Line] = &[
     line("desk_member", 0, (6, 35), 5, ByHand, "Look up three members at the desk", "One alone, one family, one who is frozen."),
     only(false, line("desk_entry", 0, (6, 40), 5, ByHand, "Let one member in", "With the card they already have, on whatever opens your doors.")),
     line("desk_change", 0, (6, 45), 5, ByHand, "Change one phone number", "And find the change on the member's page."),
-    line("desk_money", 0, (6, 50), 10, ByHand, "Compare what three members owe", "The same as in your present system this morning."),
+    line("desk_money", 0, (6, 50), 10, ByHand, "Compare what three members owe", "The same as in your current system this morning."),
     only(
         false,
         line(
@@ -84,7 +84,7 @@ pub const SHEET: &[Line] = &[
             5,
             ByHand,
             "Open the doors",
-            "The person who runs the move says so out loud. Until then your present system is still in charge.",
+            "The person who runs the move says so out loud. Until then your current system is still in charge.",
         ),
     ),
     only(
@@ -96,7 +96,7 @@ pub const SHEET: &[Line] = &[
             20,
             ByHand,
             "Decide to stay or to go back",
-            "Read the daily check together. If you go back, follow the page Going back to the end: billing in your present system is still off, and may only be turned on after the paid through dates are set there.",
+            "Read the daily check together. If you go back, follow the page Going back to the end: billing in your current system is still off, and may only be turned on after the paid through dates are set there.",
         ),
     ),
     only(
@@ -108,7 +108,7 @@ pub const SHEET: &[Line] = &[
             10,
             Back,
             "Go back",
-            "Press Go back and wait until the list of changes is ready. Then staff may change things in your present system again.",
+            "Press Go back and wait until the list of changes is ready. Then staff may change things in your current system again.",
         ),
     ),
     only(
@@ -119,7 +119,7 @@ pub const SHEET: &[Line] = &[
             (7, 10),
             20,
             ByHand,
-            "Type the changes into your present system",
+            "Type the changes into your current system",
             "The phone number you changed must be on the list. If it is not, the rehearsal failed.",
         ),
     ),
@@ -143,7 +143,7 @@ pub const SHEET: &[Line] = &[
             (7, 35),
             10,
             ByHand,
-            "See that billing is on in your present system",
+            "See that billing is on in your current system",
             "It stayed on. If somebody turned it off, turn it on now and look at the next run there.",
         ),
     ),

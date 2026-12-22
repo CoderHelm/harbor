@@ -16,6 +16,8 @@ use uuid::Uuid;
 const ALL: &[&str] = &[
     "people.read",
     "people.write",
+    "memberships.read",
+    "memberships.write",
     "imports.run",
     "export.read",
     "audit.read",
@@ -386,7 +388,7 @@ async fn gates_hold_a_club_until_someone_with_the_right_says_why(pool: PgPool) {
     // The other club is where it was, and exports go on changing it.
     let all = boss.get("/v1/moves").await.body;
     let of = |id: &str| all.as_array().unwrap().iter().find(|m| m["id"] == id).unwrap().clone();
-    assert_eq!((&of(&north)["state"], &of(&south)["state"], &of(&south)["next"]), (&json!("switched"), &json!("preparing"), &json!("look")), "{all}");
+    assert_eq!((&of(&north)["state"], &of(&south)["state"], &of(&south)["next"]), (&json!("switched"), &json!("preparing"), &json!("collect")), "{all}");
     let next = load(&app, &clubs(&[("contacts", "0101", "0198"), ("contacts", "0102", "0197")])).await;
     assert_eq!((sums(&next).1, sums(&next).3), (1, 1), "South changed, and North was held");
     let incoming = boss.get(&format!("/v1/moves/{north}/incoming")).await.body;
@@ -535,6 +537,118 @@ async fn there_and_back_loses_no_change_and_doubles_no_money(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_membership_changed_in_harbor_follows_its_exports_again_after_going_back(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &clubs(&[])).await;
+    pass(&boss, &north).await;
+    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+
+    let m4 = id(&pool, "memberships", "m4").await;
+    let change = async |body: Value| {
+        let version: i32 = sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(m4).fetch_one(&pool).await.unwrap();
+        let made = Client { app: boss.app.clone(), headers: boss.headers.clone() }
+            .with("if-match", &format!("\"{version}\""))
+            .send("POST", &format!("/v1/memberships/{m4}/changes"), Some(body))
+            .await;
+        assert!(made.status.is_success(), "{}", made.body);
+    };
+    change(json!({ "kind": "price", "price_minor": 9000, "price_reason": "staff_override", "reason": "Agreed at the desk" })).await;
+    change(json!({ "kind": "free_days", "until": day() + chrono::Days::new(3), "reason": "The pool was closed" })).await;
+    change(
+        json!({ "kind": "freeze", "freeze_kind": "medical", "on": day() + chrono::Days::new(10), "until": day() + chrono::Days::new(20), "reason": "A knee" }),
+    )
+    .await;
+
+    back(&app, &boss, &north, &switched).await;
+    let changes = format!("/v1/moves/{north}/turns/{}/changes", switched["id"].as_str().unwrap());
+    let list = boss.get(&changes).await.body;
+    let list = list.as_array().unwrap();
+    let beside: Vec<_> = list.iter().filter(|c| c["file"] == "membership_changes").map(|c| c["after"]["what"].as_str().unwrap()).collect();
+    assert_eq!(beside.len(), 2, "what no export shows is on the list too: {list:?}");
+    assert!(list.iter().any(|c| c["file"] == "freezes" && c["kind"] == "added"), "{list:?}");
+    let price = list.iter().find(|c| c["file"] == "memberships").unwrap();
+    assert!(price["lines"].as_array().unwrap().contains(&json!({ "field": "amount", "was": "80.00", "now": "90.00" })), "{price}");
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM memberships.membership_change").fetch_one(&pool).await.unwrap(), 0);
+    let kept: i32 = sqlx::query_scalar("SELECT jsonb_array_length(changes) FROM platform.move_membership WHERE membership_id = $1")
+        .bind(m4)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 3, "nothing about it is forgotten");
+
+    let paid = async || {
+        let sql = "SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = $1";
+        sqlx::query_scalar::<_, i64>(sql).bind(m4).fetch_all(&pool).await.unwrap()
+    };
+    assert_eq!(paid().await, [9000]);
+    let at = |amount: &str| clubs(&[("memberships", "fay,active,2020-01-01,80.00", &format!("fay,active,2020-01-01,{amount}"))]);
+    load(&app, &at("80.00")).await;
+    assert_eq!(paid().await, [9000], "an export without the change does not undo it");
+    load(&app, &at("90.00")).await;
+    assert_eq!((now_of(&boss, &changes, "memberships").await, paid().await), ("entered".into(), vec![9000]));
+    load(&app, &at("95.00")).await;
+    assert_eq!(paid().await, [9500], "from then on its exports count as before");
+}
+
+async fn now_of(boss: &Client, changes: &str, file: &str) -> String {
+    let list = boss.get(changes).await.body;
+    list.as_array().unwrap().iter().find(|c| c["file"] == file).unwrap()["state"].as_str().unwrap().into()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_was_added_for_a_member_who_changed_clubs_since_comes_back_too(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &with_classes(&[])).await;
+    pass(&boss, &north).await;
+    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+
+    let (fay, yoga, south) = (id(&pool, "people", "fay").await, id(&pool, "class_sessions", "y1").await, id(&pool, "clubs", "S").await);
+    let note = boss.send("POST", &format!("/v1/people/{fay}/notes"), Some(json!({ "body": "Lost a glove." }))).await;
+    assert_eq!(note.status, 201, "{}", note.body);
+    let booked = boss.send("POST", "/v1/bookings", Some(json!({ "session_id": yoga, "person_id": fay, "reason": "Asked at the desk" }))).await;
+    assert!(booked.status.is_success(), "{}", booked.body);
+    sqlx::query(
+        "INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind) SELECT gen_random_uuid(), id, 'demo', 'tok_new', 'card' FROM billing.account WHERE person_id = $1",
+    )
+    .bind(fay)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE people.person SET home_club_id = $2, version = version + 1 WHERE id = $1").bind(fay).bind(south).execute(&pool).await.unwrap();
+
+    back(&app, &boss, &north, &switched).await;
+    let path = format!("/v1/moves/{north}/turns/{}/changes", switched["id"].as_str().unwrap());
+    let open = async || {
+        let list = boss.get(&path).await.body;
+        let hers = list.as_array().unwrap().iter().filter(|c| c["person_id"] == fay.to_string() && c["state"] == "open");
+        let mut hers: Vec<(String, String)> = hers.map(|c| (c["file"].as_str().unwrap().into(), c["kind"].as_str().unwrap().into())).collect();
+        hers.sort();
+        hers
+    };
+    let all =
+        [("class_bookings", "added"), ("notes", "added"), ("payment_methods", "added"), ("people", "changed")].map(|(f, k)| (f.to_string(), k.to_string()));
+    assert_eq!(open().await, all);
+
+    // The next export knows of none of them, and takes none of them away.
+    load(&app, &with_classes(&[])).await;
+    assert_eq!(open().await, all);
+    let kept: (i64, i64, i64, Uuid) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM people.person_note WHERE person_id = $1), (SELECT count(*) FROM bookings.booking WHERE person_id = $1 AND session_id = $2 AND state = 'booked'),
+           (SELECT count(*) FROM billing.payment_method WHERE token_ref = 'tok_new'), (SELECT home_club_id FROM people.person WHERE id = $1)",
+    )
+    .bind(fay)
+    .bind(yoga)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, (1, 1, 1, south));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn some_people_first_with_everyone_who_pays_for_them(pool: PgPool) {
     let app = app(pool.clone());
     let boss = with_key(&app, ALL).await;
@@ -577,6 +691,10 @@ async fn some_people_first_with_everyone_who_pays_for_them(pool: PgPool) {
     assert!(next.reconcile.unwrap().agrees);
     let returned = back(&app, &boss, &north, &moved).await;
     assert_eq!((&returned["state"], &returned["open_changes"]), (&json!("back"), &json!(1)));
+    let list = boss.get(&format!("{turns}/changes")).await.body;
+    let only: Vec<_> = list.as_array().unwrap().iter().map(|c| (c["file"].as_str().unwrap(), c["person"].as_str().unwrap(), c["lines"].clone())).collect();
+    // The days the current system billed itself are not on the list.
+    assert_eq!(only, [("people", "Ada Moss", json!([{ "field": "preferred name", "was": "", "now": "Addie" }]))]);
     assert!(!may_charge(&pool, club, ada).await);
 }
 

@@ -4,7 +4,7 @@ The details behind [step 2](02-match.md). You need this page when a match looks 
 
 ## Dates
 
-`04/05/2026` is the fourth of May to some and the fifth of April to others. Harbor looks at the whole column: a single `23/05/2026` settles it. When no date in a file settles it, Harbor asks. Look one birthday up in your present system before you answer.
+`04/05/2026` is the fourth of May to some and the fifth of April to others. Harbor looks at the whole column: a single `23/05/2026` settles it. When no date in a file settles it, Harbor asks. Look one birthday up in your current system before you answer.
 
 A date with a time is read in the time zone of the club.
 
@@ -20,7 +20,7 @@ Your system says `Winding Down`, `On Hold` or `PIF`. Harbor knows four states fo
 | Medical, travel, paused | **Frozen**. Bring the dates, or Harbor does not know when it ends |
 | Lead, prospect, guest | **Leave out**, unless you want them as people without a membership |
 
-When you are not sure, find three people with that word and look at how your present system treats them.
+When you are not sure, find three people with that word and look at how your current system treats them.
 
 ## Money
 

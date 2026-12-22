@@ -230,8 +230,8 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
              JOIN {table} t ON t.id = r.target_id WHERE r.source = $1 AND r.file = $2 AND r.source_key = ANY($3::text[]) {lock}"
         )
     };
-    let rows = sqlx::query(fixed(sql)).bind(source).bind(file).bind(keys).fetch_all(db).await?;
-    Ok(rows
+    let rows = sqlx::query(fixed(sql)).bind(source).bind(file).bind(keys).fetch_all(&mut *db).await?;
+    let mut found: HashMap<String, Here> = rows
         .iter()
         .map(|r| {
             let loaded: Option<i32> = r.get("target_version");
@@ -239,7 +239,24 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
                 Here { target: r.get("id"), fingerprint: r.get("fingerprint"), edited: loaded != Some(r.get("version")), gone: r.get("gone"), settled: false };
             (r.get("key"), here)
         })
-        .collect())
+        .collect();
+    if file == "price_changes" {
+        // Going back puts these away, because Harbor's own price came after them. The same row in the
+        // next file says nothing new, and must not win over that price. One that changed there does.
+        let away: Vec<(String, Uuid, String)> = sqlx::query_as(
+            "SELECT r.source_key, r.target_id, r.fingerprint FROM platform.import_record r WHERE r.source = $1 AND r.file = $2 AND r.source_key = ANY($3::text[])
+               AND r.gone_at IS NULL AND r.fingerprint IS NOT NULL AND NOT EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.id = r.target_id)",
+        )
+        .bind(source)
+        .bind(file)
+        .bind(keys)
+        .fetch_all(db)
+        .await?;
+        for (key, target, fingerprint) in away {
+            found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false });
+        }
+    }
+    Ok(found)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

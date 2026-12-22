@@ -28,7 +28,7 @@ pub struct NewHold {
 }
 
 #[derive(Serialize, ToSchema)]
-pub struct Held {
+pub struct RoomHold {
     pub id: Uuid,
 }
 
@@ -57,7 +57,7 @@ async fn hold(tx: &mut PgConnection, site: &Site, space: Uuid, kind: &str, title
 
 /// Keep a space for upkeep, a rental or your own use.
 #[utoipa::path(post, path = "/v1/schedule/holds", operation_id = "addHold", tag = "Schedule", request_body = NewHold,
-    responses((status = 201, body = Held), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = RoomHold), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewHold>) -> Result<Answer> {
     caller.need("schedule.write")?;
     let title = filled("title", &body.title)?;
@@ -83,13 +83,13 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     )
     .await?;
     event(tx, &actor, "space.held", ("space", body.space_id), 1, json!({ "club_id": club, "hold_id": id })).await?;
-    let answer = Answer::new(StatusCode::CREATED, 1, &Held { id })?;
+    let answer = Answer::new(StatusCode::CREATED, 1, &RoomHold { id })?;
     change.finish(&app, answer).await
 }
 
 /// Free a space that was kept.
 #[utoipa::path(post, path = "/v1/schedule/holds/{id}/remove", operation_id = "removeHold", tag = "Schedule", params(("id" = Uuid, Path)),
-    responses((status = 200, body = Held), (status = 404, body = Problem)))]
+    responses((status = 200, body = RoomHold), (status = 404, body = Problem)))]
 pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("schedule.write")?;
     let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/schedule/holds/{id}/remove");
@@ -106,7 +106,7 @@ pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     sqlx::query("UPDATE bookings.space_hold SET removed_at = now(), version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
     audit(tx, &actor, "hold.removed", ("space_hold", id), None, Some(json!({ "title": title })), None).await?;
     event(tx, &actor, "space.freed", ("space", space), 2, json!({ "club_id": club, "hold_id": id })).await?;
-    let answer = Answer::new(StatusCode::OK, 2, &Held { id })?;
+    let answer = Answer::new(StatusCode::OK, 2, &RoomHold { id })?;
     change.finish(&app, answer).await
 }
 

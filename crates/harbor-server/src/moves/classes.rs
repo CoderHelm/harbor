@@ -391,7 +391,9 @@ pub async fn names(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<String
            FROM bookings.session s JOIN bookings.activity a ON a.id = s.activity_id JOIN platform.club c ON c.id = s.club_id WHERE s.id = ANY($1)
          UNION ALL SELECT p.id::text, a.name || ' at ' || to_char(p.at_time, 'HH24:MI') FROM bookings.pattern p JOIN bookings.activity a ON a.id = p.activity_id WHERE p.id = ANY($1)
          UNION ALL SELECT id::text, name FROM platform.club WHERE id = ANY($1) UNION ALL SELECT id::text, name FROM catalog.plan WHERE id = ANY($1)
-         UNION ALL SELECT id::text, first_name || ' ' || last_name FROM people.person WHERE id = ANY($1)",
+         UNION ALL SELECT id::text, first_name || ' ' || last_name FROM people.person WHERE id = ANY($1)
+         UNION ALL SELECT id::text, name FROM people.household WHERE id = ANY($1)
+         UNION ALL SELECT m.id::text, p.name FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.id = ANY($1)",
     )
     .bind(ids)
     .fetch_all(db)

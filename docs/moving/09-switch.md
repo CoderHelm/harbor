@@ -27,14 +27,14 @@ The third question is answered under [Moving payments](payments.md). Passing ove
 ## Do this
 
 1. Print the [run sheet](run-sheet.md), or take the one under **Switch**, which has your names and times.
-2. Stop changes in your present system, and **turn its next billing run off**.
+2. Stop changes in your current system, and **turn its next billing run off**.
 3. Press **Stop the regular updates**.
 4. Make the last export. Send it, and say that it is the last one for this club.
 5. Read the five questions. All of them say yes, or somebody has written why not.
 6. Press **Switch**. It takes a few seconds. If the power fails in the middle, nothing has changed, and you can press again.
 7. Do the desk checks on the sheet: look three members up, let one in at the door, change a phone number, compare what three people owe.
 8. Open the doors.
-9. Before the next billing day, take the payers out of your present system's billing. Harbor has the list under **Take them off the old billing**. Work through it, then press **They are all off**. **Until then Harbor charges nobody.**
+9. Before the next billing day, take the payers out of your current system's billing. Harbor has the list under **Take them off the old billing**. Work through it, then press **They are all off**. **Until then Harbor charges nobody.**
 
 ![The switch, with its five questions](images/switch.png)
 
@@ -53,6 +53,6 @@ The club says **Run by Harbor**. A member's page lets you change a phone number.
 
 ## In the evening
 
-Sit down together and decide to stay or to go back. Going back is easiest on the first evening, because the list of changes is short. If you do, follow [Going back](going-back.md) to the end: billing in your present system is still off, and has to be turned on again after the paid through dates are set.
+Sit down together and decide to stay or to go back. Going back is easiest on the first evening, because the list of changes is short. If you do, follow [Going back](going-back.md) to the end: billing in your current system is still off, and has to be turned on again after the paid through dates are set.
 
 Next: [Close](10-close.md)

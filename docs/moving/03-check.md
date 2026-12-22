@@ -14,7 +14,7 @@
 
 1. Look at the counts first. Is the number of members about right? If half of them are missing, stop and ask for the export again.
 2. Read **Rows to look at**. Each line says which file and line it is, and what is wrong in plain words.
-3. Correct it **in your present system**, and not in the file. You will export many more times before the switch, and a mistake corrected only in the file comes back tomorrow.
+3. Correct it **in your current system**, and not in the file. You will export many more times before the switch, and a mistake corrected only in the file comes back tomorrow.
 4. Export again and send the files again. Rows that have not changed are left alone.
 5. When only rows are left that should stay out, open the move, **Files**, and give each group a reason. A reason stays with your name.
 
@@ -32,7 +32,7 @@ The step is done when no refused row is left without a reason. Refused rows are 
 | --- | --- |
 | **Hundreds of rows are refused for one reason** | It is nearly always one wrong match. Go back to [Match](02-match.md) |
 | **Memberships of people who are not on the list** | The export of people was filtered. Ask for everyone |
-| **The same person is there twice** | Decide in your present system which one stays. Harbor does not join people by itself, because a mistake there is hard to undo |
+| **The same person is there twice** | Decide in your current system which one stays. Harbor does not join people by itself, because a mistake there is hard to undo |
 | **An email address is not valid** | The person comes over without it, with a warning. Ask them at the desk |
 
 Next: [Trial load](04-trial.md)

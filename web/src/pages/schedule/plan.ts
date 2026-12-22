@@ -1,4 +1,5 @@
 import type { Schemas } from "../../api";
+import { clock as shown } from "../../format";
 
 /** What the timetable works out on its own, without asking the server: clock times, what is in the way, where a block goes. */
 
@@ -9,13 +10,20 @@ export type Timetable = Schemas["Timetable"];
 export const minutesOf = (local: string) => Date.parse(`${local}:00Z`) / 60_000;
 export const localOf = (minutes: number) => new Date(minutes * 60_000).toISOString().slice(0, 16);
 export const dayOf = (local: string) => local.slice(0, 10);
-export const clockOf = (local: string) => local.slice(11, 16);
+/** `18:00`, as it travels and as a time field wants it. */
+export const timeOf = (local: string) => local.slice(11, 16);
 export const shift = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 /** Monday is 1 and Sunday is 7. */
 export const weekday = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay() || 7;
 export const monday = (day: string) => shift(day, 1 - weekday(day));
 export const week = (day: string) => Array.from({ length: 7 }, (_, n) => shift(monday(day), n));
-export const clock = (minutes: number) => `${String(Math.floor(minutes / 60) % 24).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+export const plainClock = (minutes: number) => `${String(Math.floor(minutes / 60) % 24).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+/** The same for reading, the way this device writes a time. Any day without a clock change will do. The space does not break, so AM never stands alone on a line. */
+export const sayTime = (time: string) => shown(`2030-01-15T${time}`).replace(" ", "\u00a0");
+export const clock = (minutes: number) => sayTime(plainClock(minutes));
+export const clockOf = (local: string) => sayTime(timeOf(local));
+const onTheHour = new Intl.DateTimeFormat(undefined, { hour: "numeric", timeZone: "UTC" });
+export const hourOf = (hour: number) => onTheHour.format(hour * 3_600_000);
 
 export const startOf = (s: Pick<Session, "starts_local">) => minutesOf(s.starts_local);
 export const endOf = (s: Pick<Session, "starts_local" | "minutes">) => startOf(s) + s.minutes;

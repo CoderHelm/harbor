@@ -140,6 +140,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `move_ask`, `move_reason`, `move_look`, `move_proof`, `move_staff`, `move_pass`, `move_line`, `move_day` | What is asked for, reasons with a name, members compared by eye, billing compared, desk staff, gates passed over, the run sheet, and the daily checks | built |
 | `feed` | A system Harbor follows, how often it delivers and what makes a delivery odd | built |
 | `move_change`, `incoming_change` | A change made in Harbor that the old system has to get, and one from the old system that was not applied | built |
+| `move_membership` | How a membership stood with its changes when it was given back. Its files count again from there | built |
 | `legal_entity`, `role`, `role_grant`, `setting`, `webhook_subscription`, `webhook_delivery` | The rest of running an organization | |
 
 ## What the database itself refuses

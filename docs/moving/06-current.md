@@ -1,6 +1,6 @@
 # 6. Keep current
 
-**Goal:** Harbor follows your present system by itself, so that the copy is never old.
+**Goal:** Harbor follows your current system by itself, so that the copy is never old.
 
 **Who:** whoever can schedule an export. That is often the provider or whoever looks after your computers.
 
@@ -9,7 +9,7 @@
 ## Before you start
 
 - The files have been [matched](02-match.md) once.
-- You know how often your present system can export. Once a day is enough. Every few minutes is better when you want to show classes to members.
+- You know how often your current system can export. Once a day is enough. Every few minutes is better when you want to show classes to members.
 
 ## Do this
 
@@ -53,7 +53,7 @@ The step is done when the last three deliveries came in on time, whole, and with
 | --- | --- |
 | **Nothing arrives** | Look whether `ready.json` is there. Harbor waits for it, so that it never reads a folder that is still being written |
 | **Every delivery changes everybody** | A column holds the time of the export. Leave that column out |
-| **A change made in Harbor is gone** | While your present system runs the club, changes belong there. Harbor refuses them and says so |
+| **A change made in Harbor is gone** | While your current system runs the club, changes belong there. Harbor refuses them and says so |
 | **Two deliveries arrive in the wrong order** | The older one is held. Leave it |
 
 Next: [Prove billing](07-billing.md)

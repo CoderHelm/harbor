@@ -207,6 +207,55 @@ CREATE TABLE platform.move_change (
 );
 CREATE INDEX move_change_live ON platform.move_change (move_id, file) WHERE state <> 'entered';
 
+-- How a membership stood here, with every change made in Harbor, when it was given back.
+CREATE TABLE platform.move_membership (
+  turn_id        uuid NOT NULL REFERENCES platform.move_turn (id),
+  membership_id  uuid NOT NULL REFERENCES memberships.membership (id),
+  start          jsonb NOT NULL,
+  changes        jsonb NOT NULL,
+  prices         jsonb NOT NULL,
+  at             timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (turn_id, membership_id)
+);
+CREATE TRIGGER move_membership_only_added_to BEFORE UPDATE OR DELETE OR TRUNCATE ON platform.move_membership
+  FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to();
+
+-- Harbor's own changes to a membership outrank every file. Once another system runs it again its
+-- files have to count, so those changes are put away with the turn. Only the function below takes
+-- them out: the program itself may not delete them.
+DROP TRIGGER membership_change_is_history ON memberships.membership_change;
+CREATE TRIGGER membership_change_is_history BEFORE UPDATE ON memberships.membership_change
+  FOR EACH ROW EXECUTE FUNCTION memberships.change_is_history();
+CREATE TRIGGER membership_change_stays BEFORE DELETE ON memberships.membership_change
+  FOR EACH ROW WHEN (current_setting('harbor.gives_back', true) IS DISTINCT FROM 'on') EXECUTE FUNCTION memberships.change_is_history();
+DROP TRIGGER membership_start_only_added_to ON memberships.membership_start;
+CREATE TRIGGER membership_start_only_added_to BEFORE UPDATE OR TRUNCATE ON memberships.membership_start
+  FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to();
+CREATE TRIGGER membership_start_stays BEFORE DELETE ON memberships.membership_start
+  FOR EACH STATEMENT WHEN (current_setting('harbor.gives_back', true) IS DISTINCT FROM 'on') EXECUTE FUNCTION platform.only_added_to();
+
+-- What is left reads as if it had just been moved in, at the price it has now.
+CREATE FUNCTION memberships.give_back(turn uuid, ids uuid[]) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  ids := ARRAY(SELECT s.membership_id FROM memberships.membership_start s WHERE s.membership_id = ANY(ids));
+  INSERT INTO platform.move_membership (turn_id, membership_id, start, changes, prices)
+  SELECT turn, s.membership_id, to_jsonb(s),
+    coalesce((SELECT jsonb_agg(to_jsonb(c) ORDER BY c.number) FROM memberships.membership_change c WHERE c.membership_id = s.membership_id), '[]'),
+    coalesce((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.starts_on) FROM memberships.membership_price_line l WHERE l.membership_id = s.membership_id), '[]')
+  FROM memberships.membership_start s WHERE s.membership_id = ANY(ids);
+  PERFORM set_config('harbor.gives_back', 'on', true);
+  DELETE FROM memberships.membership_change WHERE membership_id = ANY(ids);
+  DELETE FROM memberships.membership_start WHERE membership_id = ANY(ids);
+  PERFORM set_config('harbor.gives_back', 'off', true);
+  DELETE FROM memberships.membership_addon WHERE membership_id = ANY(ids);
+  DELETE FROM memberships.membership_share WHERE membership_id = ANY(ids);
+  DELETE FROM memberships.membership_price_line l WHERE l.membership_id = ANY(ids) AND l.id <>
+    (SELECT x.id FROM memberships.membership_price_line x WHERE x.membership_id = l.membership_id ORDER BY x.for_a_while, x.starts_on DESC LIMIT 1);
+  UPDATE memberships.membership_price_line l SET reason = 'imported', note = NULL, approved_by = NULL, for_a_while = false, starts_on = m.starts_on, ends_on = NULL
+    FROM memberships.membership m WHERE m.id = l.membership_id AND m.id = ANY(ids);
+  UPDATE memberships.membership SET void_from = NULL, next_on = NULL, version = version + 1, updated_at = now() WHERE id = ANY(ids);
+END $$;
+
 CREATE TABLE platform.move_day (
   move_id  uuid NOT NULL REFERENCES platform.move (id),
   day      date NOT NULL,

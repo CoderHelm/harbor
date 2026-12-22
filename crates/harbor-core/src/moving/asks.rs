@@ -1,4 +1,4 @@
-//! What to ask the present provider for, and what they can never give.
+//! What to ask the current provider for, and what they can never give.
 
 /// One kind of data a club should ask for.
 pub struct Ask {
@@ -167,7 +167,7 @@ pub const CANNOT_MOVE: &[(&str, &str)] = &[
     ("Passwords", "No system can read them back, and it should not try. Members get a link by email the first time and choose a new one."),
     ("Full card and bank account numbers", "Harbor refuses them. Your payment provider's references move in their place."),
     ("The security code on a card", "Nobody may store it, so nobody has it."),
-    ("Approvals given to your present provider by name", "Some bank debit agreements name who collects. Ask your bank whether yours carry over."),
+    ("Approvals given to your current provider by name", "Some bank debit agreements name who collects. Ask your bank whether yours carry over."),
     ("Reports and screens", "Their figures move. The reports themselves do not, so save the ones finance needs as files."),
 ];
 
@@ -175,7 +175,7 @@ pub fn ask(key: &str) -> Option<&'static Ask> {
     ASKS.iter().find(|a| a.key == key)
 }
 
-/// A letter to the present provider, ready to send. `asked` are the keys still wanted.
+/// A letter to the current provider, ready to send. `asked` are the keys still wanted.
 pub fn letter(club: &str, from: &str, asked: &[&str]) -> String {
     let mut out = format!(
         "Subject: Export of our data\n\nHello,\n\nWe are preparing to move {club} to another system. Please send us a complete export of our data, and tell us by when we can have it.\n\n\

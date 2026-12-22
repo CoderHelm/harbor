@@ -748,7 +748,7 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
 
 /// A session given to someone without a current qualification, and why.
 #[derive(Serialize, FromRow, ToSchema)]
-pub struct Exception {
+pub struct QualificationException {
     pub session_id: Uuid,
     pub name: String,
     pub club: String,
@@ -759,8 +759,8 @@ pub struct Exception {
 }
 
 /// Everyone teaching without a current qualification from today on, with the reason given.
-#[utoipa::path(get, path = "/v1/instructors/exceptions", operation_id = "listInstructorExceptions", tag = "Instructors", responses((status = 200, body = [Exception])))]
-pub async fn exceptions(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Exception>>> {
+#[utoipa::path(get, path = "/v1/instructors/exceptions", operation_id = "listInstructorExceptions", tag = "Instructors", responses((status = 200, body = [QualificationException])))]
+pub async fn exceptions(State(app): State<App>, caller: Caller) -> Result<Json<Vec<QualificationException>>> {
     let clubs = caller.clubs("schedule.read")?;
     let rows = sqlx::query_as(
         "SELECT s.id AS session_id, coalesce(s.title, a.name) AS name, c.name AS club, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,

@@ -515,7 +515,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/BillingAccount"
+                    "$ref": "#/components/schemas/Account"
                   }
                 }
               }
@@ -544,7 +544,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingAccount"
+                  "$ref": "#/components/schemas/Account"
                 }
               }
             }
@@ -584,7 +584,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingAccount"
+                  "$ref": "#/components/schemas/Account"
                 }
               }
             }
@@ -640,7 +640,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingAccount"
+                  "$ref": "#/components/schemas/Account"
                 }
               }
             }
@@ -699,7 +699,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingAccount"
+                  "$ref": "#/components/schemas/Account"
                 }
               }
             }
@@ -758,7 +758,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingAccount"
+                  "$ref": "#/components/schemas/Account"
                 }
               }
             }
@@ -817,7 +817,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StoreSetup"
+                  "$ref": "#/components/schemas/Setup"
                 }
               }
             }
@@ -873,8 +873,8 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Companies with what they pay for and what they owe.",
-        "operationId": "listPayingCompanies",
+        "summary": "Companies that pay for memberships.",
+        "operationId": "listCompanies",
         "responses": {
           "200": {
             "content": {
@@ -882,8 +882,45 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/PayingCompany"
+                    "$ref": "#/components/schemas/Company"
                   }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Add a company.",
+        "operationId": "addCompany",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCompany"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Company"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -1558,7 +1595,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingAccount"
+                  "$ref": "#/components/schemas/Account"
                 }
               }
             }
@@ -2207,7 +2244,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StoreSetup"
+                  "$ref": "#/components/schemas/Setup"
                 }
               }
             }
@@ -2257,7 +2294,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StoreSetup"
+                  "$ref": "#/components/schemas/Setup"
                 }
               }
             }
@@ -2296,7 +2333,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingAccount"
+                  "$ref": "#/components/schemas/Account"
                 }
               }
             }
@@ -2355,7 +2392,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingAccount"
+                  "$ref": "#/components/schemas/Account"
                 }
               }
             }
@@ -2403,7 +2440,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DebtDecision"
+                "$ref": "#/components/schemas/Decision"
               }
             }
           },
@@ -9934,7 +9971,7 @@
           {
             "name": "standing",
             "in": "query",
-            "description": "`active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or\nwhat needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`.",
+            "description": "`active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or\nwhat needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -14010,7 +14047,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,\n`leaving` for the price of leaving early, or `left_out` when it changed after the preview and was not billed."
+            "description": "`started`, `ended`, `frozen`, `back`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed` or `shared`."
           },
           "membership_id": {
             "type": "string",
@@ -15295,32 +15332,60 @@
         }
       },
       "Company": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/CompanyRow"
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "members",
+          "owes_minor",
+          "version"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          {
-            "type": "object",
-            "required": [
-              "agreements_list",
-              "people"
-            ],
-            "properties": {
-              "agreements_list": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Agreement"
-                }
-              },
-              "people": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Employee"
-                }
-              }
-            }
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships it pays a part of today."
+          },
+          "name": {
+            "type": "string"
+          },
+          "owes_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tax_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
-        ]
+        }
       },
       "CompanyBilling": {
         "type": "object",
@@ -15424,7 +15489,7 @@
           "differences": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/MonthDifference"
+              "$ref": "#/components/schemas/Difference"
             },
             "description": "The largest differences first."
           },
@@ -19773,7 +19838,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`not_billed`, `no_price` when nothing says what it costs, `not_paid`, `unknown` when the provider never said what became of a\ncharge, `paid_too_much`, or `cost_changed` when something changed after the days were billed. The amount is then what is still\nowed, or below zero what is to be given back."
+            "description": "`not_billed`, `not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`."
           }
         }
       },
@@ -21381,13 +21446,13 @@
           "name"
         ],
         "properties": {
-          "contact_email": {
+          "address": {
             "type": [
               "string",
               "null"
             ]
           },
-          "contact_name": {
+          "email": {
             "type": [
               "string",
               "null"
@@ -21395,6 +21460,12 @@
           },
           "name": {
             "type": "string"
+          },
+          "tax_number": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -22612,7 +22683,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "A share in millionths, for a person, or a fixed amount for each bill. A company that pays a\nshare does so by an agreement."
+            "description": "A share in millionths, or a fixed amount for each bill."
           },
           "starts_on": {
             "type": "string",
@@ -26852,7 +26923,6 @@
           "memberships",
           "billed",
           "excused",
-          "endless_freezes",
           "listed"
         ],
         "properties": {
@@ -26863,19 +26933,12 @@
             },
             "description": "Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later."
           },
-          "endless_freezes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/LeftOver"
-            },
-            "description": "The names behind a freeze that nothing ends, also when a fee was billed for it. They are in one of the other lists too."
-          },
           "excused": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Tally"
             },
-            "description": "Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`, or\n`billed_before` by another system."
+            "description": "Nothing to bill, for a reason: `frozen`, `free`, `paid_ahead`, or `billed_before` by another system."
           },
           "listed": {
             "type": "array",
@@ -27010,16 +27073,10 @@
         "type": "object",
         "required": [
           "description",
-          "amount_minor",
           "net_minor",
           "tax_minor"
         ],
         "properties": {
-          "amount_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The price as the club writes prices, with or without tax in it."
-          },
           "description": {
             "type": "string"
           },
@@ -27675,6 +27732,7 @@
           "invoice_prefix",
           "credit_prefix",
           "terms_days",
+          "prorate",
           "prices_include_tax",
           "default_ledger_code",
           "default_tax",
@@ -27724,6 +27782,9 @@
             ]
           },
           "prices_include_tax": {
+            "type": "boolean"
+          },
+          "prorate": {
             "type": "boolean"
           },
           "refund_limit_minor": {
@@ -27806,6 +27867,12 @@
             ]
           },
           "prices_include_tax": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "prorate": {
             "type": [
               "boolean",
               "null"
@@ -30601,6 +30668,145 @@
           },
           "value": {
             "type": "string"
+          }
+        }
+      },
+      "Decision": {
+        "type": "object",
+        "required": [
+          "approve"
+        ],
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Difference": {
+        "type": "object",
+        "required": [
+          "kind",
+          "lines",
+          "here_minor",
+          "there_minor",
+          "made_of"
+        ],
+        "properties": {
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "here_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`different`, `only_here`, `only_there` or `not_found`."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          "made_of": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What Harbor counted, in words."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "there_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "written": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The payer as the file writes it."
+          }
+        }
+      },
+      "Entry": {
+        "type": "object",
+        "description": "One thing that changed what an account owes or holds.",
+        "required": [
+          "kind",
+          "on",
+          "amount_minor",
+          "credit_minor",
+          "owes_after_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Above zero is owed, below zero is paid."
+          },
+          "credit_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What it did to account credit."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`opening`, `invoice`, `payment`, `refund`, `credit_note` and so on."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An invoice number, or how something was paid."
+          },
+          "memo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "owes_after_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was owed after it."
+          },
+          "source_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
         }
       }
