@@ -208,11 +208,17 @@ pub async fn email(State(app): State<App>, from: Address, headers: HeaderMap, fo
             return Ok(page::email(&shown, Some("Too many codes were asked for. Wait 15 minutes, then try again."), typed));
         }
     }
-    sqlx::query("UPDATE members.attempt SET email = $2, code_hash = NULL, code_expires_at = NULL, tries = 0, proven_at = NULL WHERE id = $1")
-        .bind(a.id)
-        .bind(&email)
-        .execute(&app.pool)
-        .await?;
+    // Another email starts from nothing, and an attempt that is proven keeps the one it has.
+    let taken = sqlx::query(
+        "UPDATE members.attempt SET email = $2, code_hash = NULL, code_expires_at = NULL, tries = 0 WHERE id = $1 AND proven_at IS NULL AND ended_at IS NULL AND expires_at > now()",
+    )
+    .bind(a.id)
+    .bind(&email)
+    .execute(&app.pool)
+    .await?;
+    if taken.rows_affected() == 0 {
+        return Ok(over());
+    }
     app.start(Job::MemberCode(a.id)).await?;
     Ok(page::code(&shown, &email, None))
 }
@@ -234,7 +240,7 @@ async fn adults(db: &mut PgConnection, email: &str) -> Result<Vec<(Uuid, String)
 /// long it takes tells nobody anything.
 pub async fn send_code(app: &App, id: Uuid) -> Result<()> {
     let row: Option<(String, Uuid)> = sqlx::query_as(
-        "SELECT email, app_id FROM members.attempt WHERE id = $1 AND email IS NOT NULL AND code_hash IS NULL AND ended_at IS NULL AND expires_at > now()",
+        "SELECT email, app_id FROM members.attempt WHERE id = $1 AND email IS NOT NULL AND code_hash IS NULL AND proven_at IS NULL AND ended_at IS NULL AND expires_at > now()",
     )
     .bind(id)
     .fetch_optional(&app.pool)
@@ -246,16 +252,24 @@ pub async fn send_code(app: &App, id: Uuid) -> Result<()> {
         return Ok(());
     }
     let code = format!("{:08}", rand::random_range(0..100_000_000_u32));
-    let kept = sqlx::query("UPDATE members.attempt SET code_hash = $2, code_expires_at = now() + interval '10 minutes', tries = 0 WHERE id = $1 AND email = $3 AND code_hash IS NULL")
-        .bind(id)
-        .bind(hash(&format!("{id}:{code}")))
-        .bind(&email)
-        .execute(&app.pool)
-        .await?;
+    let kept = sqlx::query(
+        "UPDATE members.attempt SET code_hash = $2, code_expires_at = now() + interval '10 minutes', tries = 0
+         WHERE id = $1 AND email = $3 AND code_hash IS NULL AND proven_at IS NULL AND ended_at IS NULL AND expires_at > now()",
+    )
+    .bind(id)
+    .bind(code_hash(id, &email, &code))
+    .bind(&email)
+    .execute(&app.pool)
+    .await?;
     if kept.rows_affected() == 1 {
         mail::send_code(app, &mail::Code { attempt: id, email, person: known.first().map(|k| k.0), app: site.name, code }).await?;
     }
     Ok(())
+}
+
+/// A code is good for one attempt and one email.
+fn code_hash(attempt: Uuid, email: &str, code: &str) -> String {
+    hash(&format!("{attempt}:{email}:{code}"))
 }
 
 #[derive(Deserialize)]
@@ -274,23 +288,26 @@ pub async fn code(State(app): State<App>, from: Address, headers: HeaderMap, for
     let shown = Shown { id: a.id, site: &site, redirect: &a.redirect, scopes: &a.scopes };
     let Some(email) = a.email.clone() else { return Ok(page::email(&shown, None, "")) };
     let digits: String = form.code.chars().filter(char::is_ascii_digit).collect();
-    // The try is counted before it is compared, so tries sent together are all counted.
-    let tried: Option<(String,)> = sqlx::query_as(
-        "UPDATE members.attempt SET tries = tries + 1 WHERE id = $1 AND tries < 5 AND code_hash IS NOT NULL AND code_expires_at > now() AND proven_at IS NULL RETURNING code_hash",
+    // Counting the try, comparing the code and proving the email are one statement, so nothing changes in between.
+    let proven: Option<bool> = sqlx::query_scalar(
+        "UPDATE members.attempt SET tries = tries + 1, proven_at = CASE WHEN code_hash = $3 THEN now() END, code_hash = nullif(code_hash, $3)
+         WHERE id = $1 AND email = $2 AND code_hash IS NOT NULL AND code_expires_at > now() AND tries < 5 AND proven_at IS NULL AND ended_at IS NULL AND expires_at > now()
+         RETURNING proven_at IS NOT NULL",
     )
     .bind(a.id)
+    .bind(&email)
+    .bind(code_hash(a.id, &email, &digits))
     .fetch_optional(&app.pool)
     .await?;
-    if tried.is_none_or(|t| t.0 != hash(&format!("{}:{digits}", a.id))) {
+    if proven != Some(true) {
         return Ok(page::code(&shown, &email, Some("That code is not right, or it has run out. Check the newest email, or ask for another code.")));
     }
-    sqlx::query("UPDATE members.attempt SET proven_at = now(), code_hash = NULL WHERE id = $1").bind(a.id).execute(&app.pool).await?;
     let mut tx = app.pool.begin().await?;
     let people = adults(&mut tx, &email).await?;
     let response = match people.as_slice() {
         [] if site.may_join => page::newcomer(&shown, None, &NewForm::default()),
         [] => over(),
-        [(one, name)] => finish(&mut tx, &a, &site, *one, name, &headers).await?,
+        [(one, name)] => finish(&mut tx, &a, &email, (*one, name), &headers).await?,
         several => page::choose(&shown, several),
     };
     tx.commit().await?;
@@ -324,15 +341,20 @@ pub async fn person(State(app): State<App>, headers: HeaderMap, form: Result<For
     let shown = Shown { id: a.id, site: &site, redirect: &a.redirect, scopes: &a.scopes };
     let mut tx = app.pool.begin().await?;
     // One at a time, so pressing twice does not make two people.
-    let open: Option<(Uuid,)> =
-        sqlx::query_as("SELECT id FROM members.attempt WHERE id = $1 AND ended_at IS NULL FOR UPDATE").bind(a.id).fetch_optional(&mut *tx).await?;
+    let open = sqlx::query(
+        "SELECT 1 FROM members.attempt WHERE id = $1 AND email = $2 AND proven_at > now() - interval '10 minutes' AND ended_at IS NULL AND expires_at > now() FOR UPDATE",
+    )
+    .bind(a.id)
+    .bind(&email)
+    .fetch_optional(&mut *tx)
+    .await?;
     if open.is_none() {
         return Ok(over());
     }
     let people = adults(&mut tx, &email).await?;
     if !people.is_empty() {
         let Some((id, name)) = people.iter().find(|p| Some(p.0) == form.person) else { return Ok(page::choose(&shown, &people)) };
-        let response = finish(&mut tx, &a, &site, *id, name, &headers).await?;
+        let response = finish(&mut tx, &a, &email, (*id, name), &headers).await?;
         tx.commit().await?;
         return Ok(response);
     }
@@ -379,35 +401,61 @@ pub async fn person(State(app): State<App>, headers: HeaderMap, form: Result<For
     )
     .await?;
     event(&mut tx, &actor, "person.created", ("person", id), 1, json!({})).await?;
-    let response = finish(&mut tx, &a, &site, id, &name, &headers).await?;
+    let response = finish(&mut tx, &a, &email, (id, &name), &headers).await?;
     tx.commit().await?;
     app.publish().await;
     Ok(response)
 }
 
 /// Sends the member back to the app with a code that works once.
-async fn finish(tx: &mut PgConnection, a: &Attempt, site: &Site, person: Uuid, name: &str, headers: &HeaderMap) -> Result<Response> {
-    let ended = sqlx::query("UPDATE members.attempt SET ended_at = now() WHERE id = $1 AND ended_at IS NULL").bind(a.id).execute(&mut *tx).await?;
+async fn finish(tx: &mut PgConnection, a: &Attempt, email: &str, (person, name): (Uuid, &str), headers: &HeaderMap) -> Result<Response> {
+    let ended = sqlx::query(
+        "UPDATE members.attempt SET ended_at = now() WHERE id = $1 AND email = $2 AND proven_at > now() - interval '10 minutes' AND ended_at IS NULL AND expires_at > now()",
+    )
+    .bind(a.id)
+    .bind(email)
+    .execute(&mut *tx)
+    .await?;
     if ended.rows_affected() == 0 {
         return Ok(over());
     }
+    // Locked until the sign-in is saved: whoever ends the email, the person or the app after this finds the
+    // sign-in and ends it, and what was ended before is seen here.
+    let stands = sqlx::query(
+        "SELECT 1 FROM people.person p JOIN people.person_contact c ON c.person_id = p.id
+         WHERE p.id = $1 AND p.status = 'active' AND c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = $2 FOR SHARE",
+    )
+    .bind(person)
+    .bind(email)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let app: Option<(String, Vec<String>)> =
+        sqlx::query_as("SELECT name, scopes FROM members.app WHERE id = $1 AND ended_at IS NULL AND $2 = ANY(redirects) FOR SHARE")
+            .bind(a.app_id)
+            .bind(&a.redirect)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let (Some(_), Some((app, may_ask))) = (stands, app) else { return Ok(over()) };
+    // What the app may ask for can have become less since the page was opened.
+    let scopes: Vec<String> = a.scopes.iter().filter(|s| may_ask.contains(s)).cloned().collect();
     let (id, code) = (Uuid::now_v7(), secret());
     sqlx::query(
-        "INSERT INTO members.session (id, app_id, person_id, scopes, device, code_hash, code_expires_at, redirect, challenge, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, now() + interval '1 minute', $7, $8, now() + interval '90 days')",
+        "INSERT INTO members.session (id, app_id, person_id, email, scopes, device, code_hash, code_expires_at, redirect, challenge, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now() + interval '1 minute', $8, $9, now() + interval '90 days')",
     )
     .bind(id)
-    .bind(site.id)
+    .bind(a.app_id)
     .bind(person)
-    .bind(&a.scopes)
+    .bind(email)
+    .bind(scopes)
     .bind(device(headers))
     .bind(hash(&code))
     .bind(&a.redirect)
     .bind(&a.challenge)
     .execute(&mut *tx)
     .await?;
-    let actor = json!({ "kind": "member", "id": person, "name": name, "app_id": site.id });
-    audit(tx, &actor, "member.signed_in", ("member_session", id), Some(person), None, Some(json!({ "app": site.name }))).await?;
+    let actor = json!({ "kind": "member", "id": person, "name": name, "app_id": a.app_id });
+    audit(tx, &actor, "member.signed_in", ("member_session", id), Some(person), None, Some(json!({ "app": app }))).await?;
     go(&way_back(&a.redirect, &[("code", &code), ("state", &a.state)])?)
 }
 

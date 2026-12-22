@@ -6425,6 +6425,106 @@
         ]
       }
     },
+    "/v1/people/{id}/adult": {
+      "put": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Say whether somebody without a birth date is an adult. A birth date written down later counts for more.",
+        "operationId": "sayAdult",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdultAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdultSaid"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "There is a birth date",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/people/{id}/bookings": {
       "get": {
         "tags": [
@@ -6546,6 +6646,140 @@
           },
           "422": {
             "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/people/{id}/sign-ins": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Where a member is signed in now.",
+        "operationId": "listMemberSignIns",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MemberSignIn"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Sign a member out everywhere. Every website and app asks them to sign in again.",
+        "operationId": "endMemberSignIns",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Signed out"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10268,6 +10502,53 @@
           }
         }
       },
+      "AdultAsk": {
+        "type": "object",
+        "required": [
+          "how"
+        ],
+        "properties": {
+          "adult": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Null takes back what was said before."
+          },
+          "how": {
+            "type": "string",
+            "description": "How you know. It stays in the history with your name and the time.",
+            "example": "Saw an identity card",
+            "maxLength": 200
+          }
+        }
+      },
+      "AdultSaid": {
+        "type": "object",
+        "required": [
+          "person_id"
+        ],
+        "properties": {
+          "adult_said": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "What staff said. Null when nobody said anything."
+          },
+          "birth_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "AllHours": {
         "type": "object",
         "required": [
@@ -12974,6 +13255,43 @@
           }
         }
       },
+      "MemberSignIn": {
+        "type": "object",
+        "description": "One website or app a member is signed in on.",
+        "required": [
+          "id",
+          "app",
+          "device",
+          "signed_in_at"
+        ],
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "The website or app.",
+            "example": "Tidewater website"
+          },
+          "device": {
+            "type": "string",
+            "description": "The browser and the device, as far as they are known.",
+            "example": "Safari on iPhone"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "signed_in_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Membership": {
         "allOf": [
           {
@@ -15490,10 +15808,22 @@
           "id",
           "first_name",
           "last_name",
+          "adult",
           "status",
           "version"
         ],
         "properties": {
+          "adult": {
+            "type": "boolean",
+            "description": "Whether they count as an adult today: by the birth date, else by what staff said, else by the rest of the record."
+          },
+          "adult_said": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "What staff said when there is no birth date. Null when nobody said anything."
+          },
           "birth_date": {
             "type": [
               "string",

@@ -46,7 +46,7 @@ Any OAuth library that knows PKCE works.
 
 5. Sign out with a post of `client_id` and `token` to `/v1/oauth/revoke`.
 
-A sign-in ends by itself after 30 days without use, and 90 days in all.
+A sign-in ends by itself after 30 days without use, and 90 days in all. It also ends when the club removes or changes the email it was opened with, closes the record, or signs the member out. Then a refresh answers `invalid_grant`: show the sign-in button again.
 
 ## Phone apps
 

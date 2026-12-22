@@ -18,7 +18,7 @@ use crate::auth::{self, SignInOptions};
 use crate::developer::{self, parts};
 use crate::error::Result;
 use crate::files::Files;
-use crate::{events, export, imports, mapping, overview, people, plans, schedule, updates, web};
+use crate::{adults, events, export, imports, mapping, overview, people, plans, schedule, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -169,6 +169,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))
         .routes(routes!(people::add_note))
+        .routes(routes!(adults::say))
         .routes(routes!(imports::list, imports::create))
         .routes(routes!(imports::template))
         .routes(routes!(imports::read))

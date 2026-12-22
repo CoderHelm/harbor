@@ -657,9 +657,58 @@ async fn a_child_without_a_birth_date_is_still_a_child(pool: PgPool) {
     run("INSERT INTO people.household (id, name, primary_person_id) SELECT id, 'Moss', id FROM people.person WHERE first_name = 'Ada'").await;
     run("INSERT INTO people.household_member (id, household_id, person_id, role) SELECT c.id, h.id, c.id, 'child' FROM people.person c, people.household h WHERE c.first_name = 'Cal'").await;
     came_back(&offered().await.2);
-    // A birth date settles it, whatever else is on record.
-    run("UPDATE people.person SET birth_date = '1981-02-03' WHERE first_name = 'Cal'").await;
+    // Staff who know better say so, and a birth date settles it, whatever else is on record.
+    run("UPDATE people.person SET adult_said = true WHERE first_name = 'Cal'").await;
     assert!(offered().await.2.text.contains("Cal Moss"));
+    run("UPDATE people.person SET birth_date = '2016-02-03' WHERE first_name = 'Cal'").await;
+    came_back(&offered().await.2);
+    run("UPDATE people.person SET birth_date = '1981-02-03', adult_said = false WHERE first_name = 'Cal'").await;
+    assert!(offered().await.2.text.contains("Cal Moss"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn staff_say_who_is_an_adult_when_there_is_no_birth_date(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (reads, writes) = (with_key(&w.app, &["people.read"]).await, with_key(&w.app, &["people.write"]).await);
+    let gus = w.person("Gus").await;
+    let path = format!("/v1/people/{gus}/adult");
+    let say = async |adult: Value, how: &str| writes.send("PUT", &path, Some(json!({ "adult": adult, "how": how }))).await;
+    assert_eq!(say(json!(true), "Saw an identity card").await.status, 409);
+    // Gus has a guardian on record, so without the date it says child.
+    sqlx::query("UPDATE people.person SET birth_date = NULL WHERE id = $1").bind(gus).execute(&w.app.pool).await.unwrap();
+    let seen = async || {
+        let p = reads.get(&format!("/v1/people/{gus}")).await.body;
+        let child = reads.get("/v1/people?standing=no_guardian").await.body.to_string().contains(&gus.to_string());
+        (p["adult"].as_bool().unwrap(), p["adult_said"].as_bool(), child)
+    };
+    sqlx::query("UPDATE people.relationship SET rights = '{view}' WHERE to_person_id = $1").bind(gus).execute(&w.app.pool).await.unwrap();
+    assert_eq!(seen().await, (false, None, true));
+    for how in [" ".to_string(), "x".repeat(201)] {
+        assert_eq!(say(json!(true), &how).await.body["field"], "how");
+    }
+    assert_eq!(reads.send("PUT", &path, Some(json!({ "adult": true, "how": "x" }))).await.status, 403);
+    assert_eq!(writes.send("PUT", &format!("/v1/people/{}/adult", Uuid::now_v7()), Some(json!({ "adult": true, "how": "x" }))).await.status, 404);
+
+    let said = say(json!(true), "Saw an identity card").await;
+    assert_eq!((said.status.as_u16(), said.body), (200, json!({ "person_id": gus, "birth_date": null, "adult_said": true })));
+    assert_eq!(seen().await, (true, Some(true), false));
+    let token = w.sign_in("gus@example.com", &[]).await;
+    assert_eq!(w.me(&token, "GET", "/v1/me", None).await.status, 200);
+    // Said to be a child: the sign-in ends, and stays ended when the word is taken back.
+    assert_eq!(say(json!(false), "A parent called").await.status, 200);
+    assert_eq!((seen().await, w.me(&token, "GET", "/v1/me", None).await.status), ((false, Some(false), true), 401));
+    assert_eq!(say(json!(true), "Saw an identity card").await.status, 200);
+    assert_eq!((w.me(&token, "GET", "/v1/me", None).await.status, w.refresh(&token).await.status), (401, 400));
+    assert_eq!(say(Value::Null, "Said by mistake").await.status, 200);
+    assert_eq!(seen().await, (false, None, true));
+    let log: Vec<(Value, Value, Value)> =
+        sqlx::query_as("SELECT actor->'name', before, after FROM platform.audit_log WHERE action = 'person.adult_said' AND person_id = $1 ORDER BY id")
+            .bind(gus)
+            .fetch_all(&w.app.pool)
+            .await
+            .unwrap();
+    assert_eq!((log.len(), &log[0].0), (4, &json!("test")));
+    assert_eq!((&log[1].1, &log[1].2), (&json!({ "adult_said": true }), &json!({ "adult_said": false, "how": "A parent called" })));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -685,6 +734,113 @@ async fn a_code_can_be_guessed_five_times_only(pool: PgPool) {
     let code = w.code(&attempt).await.unwrap();
     sqlx::query("UPDATE members.attempt SET code_expires_at = now()").execute(&w.app.pool).await.unwrap();
     assert_eq!(w.form("/v1/oauth/code", &[("cookie", &cookie)], &[("attempt", &attempt), ("code", &code)]).await.status, 200);
+}
+
+/// Waits until a request is held up by a lock of another session.
+async fn held_up(pool: &PgPool) {
+    for _ in 0..500 {
+        let waits: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        if waits {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("nothing waits");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_code_proves_only_the_email_it_was_sent_to(pool: PgPool) {
+    let w = World::new(pool).await;
+    // Every statement that proves an attempt stops before it touches the row, for as long as the test holds the lock.
+    for sql in [
+        "CREATE FUNCTION stop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF current_query() NOT LIKE '%SET email%' THEN PERFORM pg_advisory_xact_lock(41); END IF; RETURN NULL; END $$",
+        "CREATE TRIGGER stop BEFORE UPDATE OF proven_at ON members.attempt FOR EACH STATEMENT EXECUTE FUNCTION stop()",
+    ] {
+        sqlx::query(sql).execute(&w.app.pool).await.unwrap();
+    }
+    let (cookie, attempt, _) = w.ask_code("ada@example.com", &[]).await;
+    let (headers, code) = ([("cookie", cookie.as_str())], w.code(&attempt).await.unwrap());
+    let mut holder = w.app.pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock(41)").execute(&mut *holder).await.unwrap();
+    let fields = [("attempt", attempt.as_str()), ("code", code.as_str())];
+    let between = async {
+        held_up(&w.app.pool).await;
+        let other = w.form("/v1/oauth/email", &headers, &[("attempt", &attempt), ("email", "eve@example.com")]).await;
+        w.app.run(Job::MemberCode(attempt.parse().unwrap()), None).await.unwrap();
+        sqlx::query("SELECT pg_advisory_unlock(41)").execute(&mut *holder).await.unwrap();
+        other.status
+    };
+    let (answer, other) = tokio::join!(w.form("/v1/oauth/code", &headers, &fields), between);
+    assert_eq!((answer.status, other), (200, 200), "{}", answer.text);
+    assert!(answer.text.contains("That code is not right"));
+    let proven: bool = sqlx::query_scalar("SELECT proven_at IS NOT NULL FROM members.attempt").fetch_one(&w.app.pool).await.unwrap();
+    assert!(!proven);
+    let eve = w.person("Eve").await.to_string();
+    assert_eq!(w.form("/v1/oauth/person", &headers, &[("attempt", &attempt), ("person", &eve)]).await.status, 400);
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM members.session").fetch_one(&w.app.pool).await.unwrap(), 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_proven_attempt_keeps_its_email(pool: PgPool) {
+    let w = World::new(pool).await;
+    sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value) SELECT gen_random_uuid(), id, 'email', 'ada@example.com' FROM people.person WHERE first_name = 'Cal'")
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    let (cookie, attempt, _) = w.ask_code("ada@example.com", &[]).await;
+    let (headers, code) = ([("cookie", cookie.as_str())], w.code(&attempt).await.unwrap());
+    assert!(w.form("/v1/oauth/code", &headers, &[("attempt", &attempt), ("code", &code)]).await.text.contains("Who is signing in?"));
+    assert_eq!(w.form("/v1/oauth/email", &headers, &[("attempt", &attempt), ("email", "eve@example.com")]).await.status, 400);
+    // A job that comes late sends nothing more.
+    w.app.run(Job::MemberCode(attempt.parse().unwrap()), None).await.unwrap();
+    let now: (String, bool, bool) =
+        sqlx::query_as("SELECT email, proven_at IS NOT NULL, code_hash IS NULL FROM members.attempt").fetch_one(&w.app.pool).await.unwrap();
+    assert_eq!(now, ("ada@example.com".into(), true, true));
+    // Ten minutes later the proof is no use, and the last step asks for it too.
+    let ada = w.person("Ada").await.to_string();
+    sqlx::query("UPDATE members.attempt SET proven_at = now() - interval '11 minutes'").execute(&w.app.pool).await.unwrap();
+    assert_eq!(w.form("/v1/oauth/person", &headers, &[("attempt", &attempt), ("person", &ada)]).await.status, 400);
+    sqlx::query("UPDATE members.attempt SET proven_at = now()").execute(&w.app.pool).await.unwrap();
+    came_back(&w.form("/v1/oauth/person", &headers, &[("attempt", &attempt), ("person", &ada)]).await);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_gets_in_with_what_ends_at_the_same_moment(pool: PgPool) {
+    let w = World::new(pool).await;
+    for sql in [
+        "UPDATE people.person_contact SET ended_at = now(), is_primary = false WHERE lower(value) = 'ada@example.com'",
+        "UPDATE people.person SET status = 'closed' WHERE first_name = 'Ada'",
+        "UPDATE members.app SET ended_at = now()",
+    ] {
+        let (cookie, attempt, _) = w.ask_code("ada@example.com", &[]).await;
+        let (headers, code) = ([("cookie", cookie.as_str())], w.code(&attempt).await.unwrap());
+        let mut tx = w.app.pool.begin().await.unwrap();
+        sqlx::query(sql).execute(&mut *tx).await.unwrap();
+        let fields = [("attempt", attempt.as_str()), ("code", code.as_str())];
+        let (answer, _) = tokio::join!(w.form("/v1/oauth/code", &headers, &fields), async {
+            held_up(&w.app.pool).await;
+            tx.commit().await.unwrap();
+        });
+        assert_eq!(answer.status, 400, "{sql}: {}", answer.text);
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM members.session").fetch_one(&w.app.pool).await.unwrap(), 0, "{sql}");
+        for undo in [
+            "UPDATE people.person_contact SET ended_at = NULL, is_primary = true WHERE lower(value) = 'ada@example.com'",
+            "UPDATE people.person SET status = 'active'",
+            "UPDATE members.app SET ended_at = NULL",
+            "DELETE FROM members.rate",
+        ] {
+            sqlx::query(undo).execute(&w.app.pool).await.unwrap();
+        }
+    }
+    // What the app may ask for is read again at the end, so nobody gets more than it may have by then.
+    let (cookie, attempt, _) = w.ask_code("ada@example.com", &[]).await;
+    let code = w.code(&attempt).await.unwrap();
+    sqlx::query("UPDATE members.app SET scopes = ARRAY['profile']").execute(&w.app.pool).await.unwrap();
+    let back = w.form("/v1/oauth/code", &[("cookie", &cookie)], &[("attempt", &attempt), ("code", &code)]).await;
+    assert_eq!(w.trade(&back).await.body["scope"], "profile");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -726,6 +882,161 @@ async fn people_who_share_an_email_choose_and_new_ones_say_who_they_are(pool: Pg
     assert_eq!(w.trade(&back).await.status, 200);
     let made: i64 = sqlx::query_scalar("SELECT count(*) FROM people.person WHERE last_name = 'Ito'").fetch_one(&w.app.pool).await.unwrap();
     assert_eq!(made, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
+    let w = World::new(pool).await;
+    let run = async |sql: &str| {
+        sqlx::query(sqlx::AssertSqlSafe(sql.to_string())).execute(&w.app.pool).await.unwrap();
+    };
+    run("ALTER TABLE people.person ADD COLUMN IF NOT EXISTS merged_into uuid").await;
+    run("INSERT INTO people.person_contact (id, person_id, kind, value) SELECT gen_random_uuid(), id, 'email', 'ada.work@example.com' FROM people.person WHERE first_name = 'Ada'").await;
+    let sign_in = async |email: &str| {
+        run("DELETE FROM members.rate").await;
+        w.sign_in(email, &[]).await
+    };
+    let stands = async |t: &Value| w.me(t, "GET", "/v1/me", None).await.status == 200;
+    let id = async |name: &str| w.person(name).await.to_string();
+    let (ada, cal, ben, eve) = (id("Ada").await, id("Cal").await, id("Ben").await, id("Eve").await);
+    let email = "lower(value) = 'ada@example.com'";
+    let tie = format!("from_person_id = '{ada}' AND to_person_id = '{ben}'");
+    let ends = [
+        (
+            "email_ended",
+            format!("UPDATE people.person_contact SET ended_at = now(), is_primary = false WHERE {email}"),
+            "UPDATE people.person_contact SET ended_at = NULL, is_primary = true WHERE value ILIKE 'ada@example.com'".to_string(),
+        ),
+        (
+            "email_ended",
+            format!("UPDATE people.person_contact SET value = 'ada.new@example.com' WHERE {email}"),
+            "UPDATE people.person_contact SET value = 'ada@example.com' WHERE value = 'ada.new@example.com'".into(),
+        ),
+        (
+            "email_ended",
+            format!("UPDATE people.person_contact SET person_id = '{cal}', is_primary = false WHERE {email}"),
+            format!("UPDATE people.person_contact SET person_id = '{ada}', is_primary = true WHERE {email}"),
+        ),
+        (
+            "person_closed",
+            format!("UPDATE people.person SET status = 'closed' WHERE id = '{ada}'"),
+            format!("UPDATE people.person SET status = 'active' WHERE id = '{ada}'"),
+        ),
+        // The record that goes and the one that is kept.
+        (
+            "person_merged",
+            format!("UPDATE people.person SET merged_into = '{cal}', status = 'closed' WHERE id = '{ada}'"),
+            format!("UPDATE people.person SET merged_into = NULL, status = 'active' WHERE id = '{ada}'"),
+        ),
+        (
+            "person_merged",
+            format!("UPDATE people.person SET merged_into = '{ada}', status = 'closed' WHERE id = '{cal}'"),
+            format!("UPDATE people.person SET merged_into = NULL, status = 'active' WHERE id = '{cal}'"),
+        ),
+        (
+            "right_ended",
+            format!("UPDATE people.relationship SET rights = '{{view}}' WHERE {tie}"),
+            format!("UPDATE people.relationship SET rights = '{{view,book_for,pay_for,sign_for}}' WHERE {tie}"),
+        ),
+        (
+            "right_ended",
+            format!("UPDATE people.relationship SET ends_on = current_date - 1 WHERE {tie}"),
+            format!("UPDATE people.relationship SET ends_on = NULL WHERE {tie}"),
+        ),
+        (
+            "right_ended",
+            format!("UPDATE people.relationship SET from_person_id = '{eve}' WHERE {tie}"),
+            format!("UPDATE people.relationship SET from_person_id = '{ada}' WHERE from_person_id = '{eve}' AND to_person_id = '{ben}'"),
+        ),
+    ];
+    let other = sign_in("gus@example.com").await;
+    for (why, sql, undo) in ends {
+        let token = sign_in("ada@example.com").await;
+        // In the same transaction: undone together, saved together.
+        let mut tx = w.app.pool.begin().await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql.clone())).execute(&mut *tx).await.unwrap();
+        assert!(stands(&token).await, "{sql}");
+        tx.rollback().await.unwrap();
+        assert!(stands(&token).await, "{sql}");
+        run(&sql).await;
+        assert_eq!((stands(&token).await, w.refresh(&token).await.status), (false, 400), "{sql}");
+        // Putting it back does not bring the sign-in back.
+        run(&undo).await;
+        assert_eq!((stands(&token).await, w.refresh(&token).await.status), (false, 400), "{undo}");
+        let said: String = sqlx::query_scalar("SELECT ended_why FROM members.session WHERE person_id = $1::uuid ORDER BY id DESC LIMIT 1")
+            .bind(&ada)
+            .fetch_one(&w.app.pool)
+            .await
+            .unwrap();
+        assert_eq!(said, why, "{sql}");
+    }
+    assert!(stands(&other).await);
+
+    // What it did not stand on ends nothing.
+    let token = sign_in("ada@example.com").await;
+    for sql in [
+        "UPDATE people.person_contact SET value = 'ADA@example.com', label = 'home' WHERE lower(value) = 'ada@example.com'".to_string(),
+        "UPDATE people.person_contact SET ended_at = now() WHERE value = 'ada.work@example.com'".into(),
+        "UPDATE people.person_contact SET ended_at = now(), is_primary = false WHERE kind = 'phone'".into(),
+        format!("UPDATE people.person SET preferred_name = 'Addie', version = version + 1 WHERE id = '{ada}'"),
+        format!("UPDATE people.relationship SET rights = rights || '{{pick_up}}'::text[], ends_on = current_date + 1 WHERE {tie}"),
+    ] {
+        run(&sql).await;
+        assert!(stands(&token).await, "{sql}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_repeat_shows_nothing_of_a_child_whose_right_ended(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ben = w.person("Ben").await;
+    let class = w.class("open").await;
+    let send = async |t: &Value, method: &str, path: &str, body: Option<Value>| {
+        let bearer = format!("Bearer {}", t["access_token"].as_str().unwrap());
+        let headers = [("authorization", bearer.as_str()), ("idempotency-key", method)];
+        w.call(method, path, &headers, body.map(|b| ("application/json", b.to_string()))).await
+    };
+    let ask = json!({ "class_id": class, "person_id": ben });
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    let made = send(&ada, "POST", "/v1/me/bookings", Some(ask.clone())).await;
+    let again = send(&ada, "POST", "/v1/me/bookings", Some(ask.clone())).await;
+    assert_eq!((made.status, again.status, &made.body), (201, 201, &again.body), "{}", made.text);
+    let booking = format!("/v1/me/bookings/{}", made.body["id"].as_str().unwrap());
+    let gone = send(&ada, "DELETE", &booking, None).await;
+    assert_eq!((gone.status, send(&ada, "DELETE", &booking, None).await.text), (200, gone.text));
+
+    sqlx::query("UPDATE people.relationship SET rights = '{view}' WHERE to_person_id = $1").bind(ben).execute(&w.app.pool).await.unwrap();
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    for (method, path, body) in [("POST", "/v1/me/bookings", Some(ask)), ("DELETE", booking.as_str(), None)] {
+        let r = send(&ada, method, path, body).await;
+        assert_eq!(r.status, 404, "{method}: {}", r.text);
+        assert!(!r.text.contains("Ben"));
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn staff_sign_a_member_out_everywhere(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (one, two, eve) = (w.sign_in("ada@example.com", &[]).await, w.sign_in("ada@example.com", &[]).await, w.sign_in("eve@example.com", &[]).await);
+    let path = format!("/v1/people/{}/sign-ins", w.person("Ada").await);
+    let (reads, writes) = (with_key(&w.app, &["people.read"]).await, with_key(&w.app, &["people.write"]).await);
+    let list = reads.get(&path).await;
+    assert_eq!((list.status.as_u16(), list.body.as_array().unwrap().len(), &list.body[0]["app"]), (200, 2, &json!("Tidewater website")));
+    assert_eq!((writes.get(&path).await.status.as_u16(), reads.send("DELETE", &path, None).await.status.as_u16()), (403, 403));
+    assert_eq!(w.me(&one, "GET", "/v1/me", None).await.status, 200);
+
+    assert_eq!(writes.send("DELETE", &path, None).await.status, 204);
+    for token in [&one, &two] {
+        assert_eq!((w.me(token, "GET", "/v1/me", None).await.status, w.refresh(token).await.status), (401, 400));
+    }
+    assert_eq!(w.me(&eve, "GET", "/v1/me", None).await.status, 200);
+    assert_eq!(reads.get(&path).await.body, json!([]));
+    let logged: Value = sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'member.signed_out'").fetch_one(&w.app.pool).await.unwrap();
+    assert_eq!(logged, json!({ "sign_ins": 2 }));
+    // Nothing to end is no change, and nobody is not found.
+    assert_eq!(writes.send("DELETE", &path, None).await.status, 204);
+    let nobody = format!("/v1/people/{}/sign-ins", Uuid::now_v7());
+    assert_eq!((writes.send("DELETE", &nobody, None).await.status.as_u16(), reads.get(&nobody).await.status.as_u16()), (404, 404));
 }
 
 // ---------------------------------------------------------- whose things they are

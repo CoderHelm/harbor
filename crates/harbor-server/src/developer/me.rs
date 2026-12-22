@@ -354,15 +354,24 @@ pub async fn book(
     Json(body): Json<NewBookingAsk>,
 ) -> Result<Answer> {
     me.asks("bookings")?;
+    let person = body.person_id.unwrap_or(me.id);
+    // Asked before the change begins too, since a repeat is answered with what was kept.
+    may(&mut *app.pool.acquire().await?, &me, person, "book_for").await?;
     let mut change = begun!(app, me, headers, &body, "POST /v1/me/bookings");
     let tx = &mut change.tx;
-    let person = body.person_id.unwrap_or(me.id);
     may(tx, &me, person, "book_for").await?;
     let club = parts.class_club(tx, body.class_id).await?.ok_or_else(|| Error::not_found("class"))?;
     me.site.shows(club)?;
     let actor = me.actor();
     let made = parts.book(tx, Asker { person: me.id, actor: &actor }, person, body.class_id, body.or_wait).await?;
     change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await
+}
+
+/// Whether the member may change this booking. When not, there is no such booking.
+async fn may_change(db: &mut PgConnection, parts: &Shared, me: &Member, booking: Uuid) -> Result<()> {
+    let none = || Error::not_found("booking");
+    let person = parts.booking_of(db, booking).await?.ok_or_else(none)?;
+    may(db, me, person, "book_for").await.map_err(|e| if matches!(&e, Error::Told(p) if p.status == 404) { none() } else { e })
 }
 
 /// Cancel a booking, or leave the waitlist. The booking says beforehand what a late one costs.
@@ -376,11 +385,10 @@ pub async fn cancel_booking(
     headers: HeaderMap,
 ) -> Result<Answer> {
     me.asks("bookings")?;
+    may_change(&mut *app.pool.acquire().await?, &parts, &me, id).await?;
     let mut change = begun!(app, me, headers, &id, "DELETE /v1/me/bookings");
     let tx = &mut change.tx;
-    let none = || Error::not_found("booking");
-    let person = parts.booking_of(tx, id).await?.ok_or_else(none)?;
-    may(tx, &me, person, "book_for").await.map_err(|e| if matches!(&e, Error::Told(p) if p.status == 404) { none() } else { e })?;
+    may_change(tx, &parts, &me, id).await?;
     let actor = me.actor();
     let after = parts.cancel_booking(tx, Asker { person: me.id, actor: &actor }, id).await?;
     change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&after)? }).await

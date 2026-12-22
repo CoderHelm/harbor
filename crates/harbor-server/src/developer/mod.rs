@@ -15,6 +15,7 @@ mod page;
 pub mod parts;
 pub mod public;
 pub mod sample;
+pub mod signed_in;
 
 use sqlx::PgPool;
 use utoipa_axum::router::OpenApiRouter;
@@ -27,6 +28,7 @@ use crate::error::Result;
 pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
     api.routes(routes!(apps::list, apps::create))
         .routes(routes!(apps::update, apps::end))
+        .routes(routes!(signed_in::list, signed_in::end))
         .routes(routes!(public::clubs))
         .routes(routes!(public::plans))
         .routes(routes!(public::schedule))

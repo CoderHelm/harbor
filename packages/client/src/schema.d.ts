@@ -1257,6 +1257,23 @@ export interface paths {
         patch: operations["changePerson"];
         trace?: never;
     };
+    "/v1/people/{id}/adult": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Say whether somebody without a birth date is an adult. A birth date written down later counts for more. */
+        put: operations["sayAdult"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/people/{id}/bookings": {
         parameters: {
             query?: never;
@@ -1286,6 +1303,24 @@ export interface paths {
         /** Write a note about a person. */
         post: operations["addNote"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/sign-ins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where a member is signed in now. */
+        get: operations["listMemberSignIns"];
+        put?: never;
+        post?: never;
+        /** Sign a member out everywhere. Every website and app asks them to sign in again. */
+        delete: operations["endMemberSignIns"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2050,6 +2085,23 @@ export interface components {
             books: string;
             code: string;
             name: string;
+        };
+        AdultAsk: {
+            /** @description Null takes back what was said before. */
+            adult?: boolean | null;
+            /**
+             * @description How you know. It stays in the history with your name and the time.
+             * @example Saw an identity card
+             */
+            how: string;
+        };
+        AdultSaid: {
+            /** @description What staff said. Null when nobody said anything. */
+            adult_said?: boolean | null;
+            /** Format: date */
+            birth_date?: string | null;
+            /** Format: uuid */
+            person_id: string;
         };
         AllHours: {
             hours: components["schemas"]["Hours"][];
@@ -2958,6 +3010,25 @@ export interface components {
             state: string;
             time_zone: string;
         };
+        /** @description One website or app a member is signed in on. */
+        MemberSignIn: {
+            /**
+             * @description The website or app.
+             * @example Tidewater website
+             */
+            app: string;
+            /**
+             * @description The browser and the device, as far as they are known.
+             * @example Safari on iPhone
+             */
+            device: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            /** Format: date-time */
+            signed_in_at: string;
+        };
         Membership: components["schemas"]["MembershipTerms"] & {
             freezes: components["schemas"]["Freeze"][];
             people: components["schemas"]["Covered"][];
@@ -3745,6 +3816,10 @@ export interface components {
             type: string;
         };
         Profile: {
+            /** @description Whether they count as an adult today: by the birth date, else by what staff said, else by the rest of the record. */
+            adult: boolean;
+            /** @description What staff said when there is no birth date. Null when nobody said anything. */
+            adult_said?: boolean | null;
             /** Format: date */
             birth_date?: string | null;
             category?: string | null;
@@ -9004,6 +9079,77 @@ export interface operations {
             };
         };
     };
+    sayAdult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdultAsk"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdultSaid"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is a birth date */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPersonBookings: {
         parameters: {
             query?: never;
@@ -9088,6 +9234,102 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMemberSignIns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberSignIn"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endMemberSignIns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

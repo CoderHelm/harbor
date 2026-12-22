@@ -57,7 +57,9 @@ sequenceDiagram
 - **An access token** lasts ten minutes. It is a random value looked up on every request and not a signed document, so signing out works at once.
 - **A refresh token** works once and is replaced each time. Using an old one again ends the whole sign-in, because it means two holders have it. A sign-in ends after 30 days without use, and after 90 days in any case.
 - Only hashes of tokens and codes are stored.
-- Signing out ends the sign-in on the server. A member sees every place they are signed in and can end any of them.
+- Signing out ends the sign-in on the server. A member sees every place they are signed in and can end any of them. Staff see the same on the member's page and can end all of them.
+- **A sign-in lasts only as long as what it stood on.** It ends in the same transaction when the email it was opened with ends or changes, when the record is closed or made one with another, when the record says child, and when a right the member held for somebody ends early. The tables themselves see to it, so an import does the same as a person at the desk. A right that ends on its own date needs nothing: every request looks at the date.
+- Every step of signing in names, in one statement, the state it expects. A code proves the email it was sent to and no other, and a proven attempt keeps its email.
 - A member's sign-in shares nothing with staff: other tables, other tokens, other routes, other pages. A person who is both has two.
 
 ### Why an email code, and why not the staff directory
@@ -82,9 +84,10 @@ When a family shares one address, the page asks which adult it is, after the cod
 `people.is_adult` in the database decides, for signing in, for keeping a sign-in, for joining and for acting for a child. No route has a rule of its own.
 
 - With a birth date, the date decides: 18 years old today.
-- Without one, somebody is an adult unless anything on record says child: a guardian or caregiver, now or before, the place of a child in a household, or a category such as "junior". Records from another system often have no birth dates, and a child there often has a parent's email. Somebody turned away by mistake can sign in once staff add their birth date.
+- Without one, what staff said decides. They say it on the member's page, with how they know, and it is kept in the audit log.
+- Without either, somebody is an adult unless anything on record says child: a guardian or caregiver, now or before, the place of a child in a household, or a category such as "junior". Records from another system often have no birth dates, and a child there often has a parent's email. Somebody turned away by mistake can sign in once staff add their birth date or say they are an adult.
 
-If staff correct a record so that it says child, the sign-in ends with the next request.
+Signing a document asks for more and has a check of its own: a birth date, or the word of staff.
 
 ## Acting for a child
 
