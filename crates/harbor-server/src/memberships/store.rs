@@ -174,7 +174,7 @@ async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid,
     for (id, from, to, amount_minor, dated) in prices {
         let brought = out.entry(id).or_default();
         let reason = if dated { "set_before" } else { "imported" }.into();
-        let price = Price { from, to, amount_minor, reason, note: None, approved_by: None };
+        let price = Price { from, to, amount_minor, reason, note: None, approved_by: None, versions: vec![] };
         if dated { &mut brought.dated } else { &mut brought.prices }.push(price);
     }
     let freezes: Vec<FreezeRow> = sqlx::query_as(

@@ -15,7 +15,7 @@ Work is ordered so that data can arrive first. Everything after that can then be
 | **7. Documents and messages** | Signatures, answers to forms, message adapters. The templates, forms and the occasions for messages are already written in the content system | A guardian signs a waiver on a phone with no staff help |
 | **8. First stable release** | Upgrade path, signed releases, load tests, an outside security review | A club has run a full billing month on it |
 
-Milestone 3 is part built: memberships can be sold, frozen, cancelled, bought out, moved to another plan, club or person, repriced and shared with a company, and each change is shown first and can be undone before its day. Products and prices can be published in versions, and selling does not read them yet. Nothing charges anyone, so a price shown as next to pay is worked out and not taken.
+Milestone 3 is part built: memberships can be sold, frozen, cancelled, bought out, moved to another plan, club or person, repriced and shared with a company, and each change is shown first and can be undone before its day. Products and prices are published in versions, and a sale takes the price published for its club and day. The published rules for freezing and leaving are not read yet. Nothing charges anyone, so a price shown as next to pay is worked out and not taken.
 
 Milestone 1 is built and is being proven. It can be tried on your own machine. Of milestone 5 the server and the staff screens are written. Members cannot book for themselves yet, no message is sent about a booking, and a fee or a program is noted but not charged. [What works today](../status.md) says what has been proven on AWS. Milestones ship when their "done when" is true, so there are no dates here.
 

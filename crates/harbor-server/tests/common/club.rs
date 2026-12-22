@@ -47,7 +47,7 @@ pub async fn open(pool: PgPool) -> Club {
          INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ('50000000-0000-7000-8000-000000000001', '{EVE}', '{NORTH}', 'USD');"
     );
     sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
-    // One member on each plan, brought in long ago, so that each plan has a price.
+    // Each plan has a published price, and a member who was brought in long ago.
     for (n, (plan, price)) in [(SOLO, 4900), (FAMILY, 12900), (YEARLY, 48000)].into_iter().enumerate() {
         let sql = format!(
             "INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on) VALUES ('60000000-0000-7000-8000-00000000000{n}', '50000000-0000-7000-8000-000000000001', '{plan}', '{NORTH}', 'active', '2024-01-01');
@@ -57,10 +57,59 @@ pub async fn open(pool: PgPool) -> Club {
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
     }
     let desk = with_key(&app, &["people.read", "people.write", "memberships.read", "memberships.write"]).await;
-    Club { app, pool, desk }
+    let c = Club { app, pool, desk };
+    for (plan, price) in [(SOLO, 4900), (FAMILY, 12900), (YEARLY, 48000)] {
+        c.price(plan, &[], price, -400).await;
+    }
+    c
 }
 
 impl Club {
+    /// Puts a version of a record in effect from a day on, as an import does, so nobody has to approve it. The same name twice is the next version.
+    pub async fn publish(&self, kind: &str, name: &str, clubs: &[&str], starts: &str, body: Value) -> Uuid {
+        let known: Option<(Uuid,)> =
+            sqlx::query_as("SELECT item_id FROM catalog.version WHERE title = $1 LIMIT 1").bind(name).fetch_optional(&self.pool).await.unwrap();
+        let item = match known {
+            Some((id,)) => id,
+            None => {
+                let id = Uuid::now_v7();
+                sqlx::query("INSERT INTO catalog.item (id, kind) VALUES ($1, $2)").bind(id).bind(kind).execute(&self.pool).await.unwrap();
+                id
+            }
+        };
+        let (version,): (Uuid,) = sqlx::query_as(
+            "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, starts_on, origin, written_by, published_by)
+             SELECT $1, $2, coalesce(max(number), 0) + 1, $3, $4, $5::uuid[], $6::date, 'import', '[]'::jsonb, '{}'::jsonb FROM catalog.version WHERE item_id = $2 RETURNING id",
+        )
+        .bind(Uuid::now_v7())
+        .bind(item)
+        .bind(name)
+        .bind(body)
+        .bind(clubs)
+        .bind(starts)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        version
+    }
+
+    /// Publishes the price of a plan, for every club when none is named.
+    pub async fn price(&self, plan: &str, clubs: &[&str], amount: i64, starts: i64) -> Uuid {
+        let body = json!({ "product": plan, "amount": { "amount_minor": amount, "currency": "USD" } });
+        self.publish("price", &format!("Price of {plan} at {clubs:?}"), clubs, &day(starts), body).await
+    }
+
+    /// Looks at a sale and then makes it at the price that was shown.
+    pub async fn sell(&self, ask: Value) -> Reply {
+        let seen = self.desk.send("POST", "/v1/memberships/preview", Some(ask.clone())).await;
+        if seen.status != 200 {
+            return seen;
+        }
+        let mut ask = ask;
+        ask["shown"] = seen.body["plan_price"].clone();
+        self.post("/v1/memberships", None, ask).await
+    }
+
     pub async fn post(&self, path: &str, version: Option<i64>, body: Value) -> Reply {
         self.send("POST", path, version, body).await
     }
@@ -76,7 +125,7 @@ impl Club {
     /// Sells a plan and gives the membership's id.
     pub async fn join(&self, plan: &str, holder: &str, covers: &[&str], starts: i64) -> String {
         let body = json!({ "plan_id": plan, "club_id": NORTH, "holder_id": holder, "covers": covers, "payer_id": holder, "starts_on": day(starts), "reason": "Walked in" });
-        let r = self.post("/v1/memberships", None, body).await;
+        let r = self.sell(body).await;
         assert_eq!(r.status, 201, "{}", r.body);
         r.body["id"].as_str().unwrap().into()
     }
@@ -137,6 +186,9 @@ impl Club {
         let seen = self.desk.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(body.clone())).await;
         if seen.status != 200 {
             return seen;
+        }
+        if !seen.body["plan_price"].is_null() {
+            body["shown"] = seen.body["plan_price"].clone();
         }
         let made = self.post(&format!("/v1/memberships/{id}/changes"), seen.body["version"].as_i64(), body).await;
         if made.status == 201 {

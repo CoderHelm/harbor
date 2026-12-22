@@ -34,7 +34,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 - Updating on AWS, which is written and has not been tried there.
 - Webhooks.
 - People joining by themselves online.
-- Selling at the prices and rules you publish. Until then a sale takes the price of the last increase, or the one most members on the plan pay, and staff can type another.
+- Selling by the freezing, cancelling and other rules you publish. The price of a sale is the published one already.
 - Invoices, monthly billing runs, payments and refunds.
 - Booking by members themselves, and messages about a booking.
 - Bringing classes and bookings over from an old system.

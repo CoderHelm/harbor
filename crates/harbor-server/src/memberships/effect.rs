@@ -7,6 +7,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::store::Record;
+use super::terms::PlanPrice;
 use super::words::{Names, amount, describe};
 
 /// One thing the terms say about it.
@@ -130,6 +131,8 @@ pub struct Effect {
     pub fee_minor: i64,
     /// Planned changes that will not happen any more.
     pub set_aside: Vec<Set>,
+    /// The published price it takes, when it takes one. Send it back as `shown` to save.
+    pub plan_price: Option<PlanPrice>,
 }
 
 fn moment(life: &Life, on: NaiveDate) -> Moment {
@@ -193,7 +196,7 @@ fn lost(before: &Life, after: &Life, what: &What, on: NaiveDate, r: &Record, nam
         out.push("Nobody on it can come in while it is frozen.".into());
         out.extend(before.addons_on(was).filter(|a| !a.while_frozen).map(|a| format!("{} stops during the freeze.", a.name)));
     }
-    if let Some(x) = before.extra_on(was).filter(|_| after.extra_on(was).is_none() || ended)
+    if let Some(x) = before.extra_on(was).filter(|x| after.extra_on(was) != Some(*x) || ended)
         && matches!(what, What::ChangePlan { .. } | What::TransferClub { .. } | What::Cancel { .. } | What::BuyOut { .. })
     {
         let until = x.to.map_or(String::new(), |t| format!(" until {t}"));
@@ -243,5 +246,6 @@ pub(super) fn of(r: &Record, names: &Names, before: Option<&Built>, after: &Buil
         paid_ahead_minor,
         fee_minor: once(&after.life) - before.map_or(0, |b| once(&b.life)),
         set_aside,
+        plan_price: None,
     }
 }

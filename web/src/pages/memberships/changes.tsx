@@ -5,8 +5,8 @@ import { useClub } from "../../club";
 import { date, money } from "../../format";
 import { Choose, DateField, Field, MoneyField, PersonField, type Someone, Tick } from "../../ui";
 import { addDays, addMonths } from "../../ui/dates";
-import { Change, From, noPrice, OwnPrice, priced, type Wish } from "./ask";
-import { covered, type Held, holds, price, useChoices, useFamily, usePlans } from "./data";
+import { Change, From, noPrice, NotForSale, OwnPrice, priced, type Wish } from "./ask";
+import { covered, type Held, holds, price, useChoices, useFamily, usePlansForSale } from "./data";
 
 type Its = { held: Held; onClose: () => void };
 const first = (m: Held) => (m.today < m.starts_on ? m.starts_on : m.today);
@@ -91,23 +91,24 @@ export function End({ held, onClose }: Its) {
 }
 
 export function ChangePlan({ held, onClose }: Its) {
-  const plans = usePlans().filter((p) => p.id !== held.plan_id && (!p.currency || p.currency === held.currency));
   const people = covered(held);
   const [id, setId] = useState("");
   const [from, setFrom] = useState<string | null>(nextTurn(held));
   const [own, setOwn] = useState(noPrice);
   const [by, setBy] = useState(false);
+  const [code, setCode] = useState("");
+  const plans = (usePlansForSale(held.club_id, from).data ?? []).filter((p) => p.id !== held.plan_id);
   const [keep, setKeep] = useState(people.map((p) => p.person_id));
-  const plan = plans.find((p) => p.id === id);
+  const plan = plans.find((p) => p.id === id && p.price);
   const fewer = plan && plan.people_covered < people.length;
   const set = by ? priced(own) : {};
-  const wish = plan && from && set && (!fewer || keep.length <= plan.people_covered) ? { on: from, change: { kind: "change_plan", plan_id: id, keep: fewer ? keep : null, ...set } } as Wish : null;
+  const wish = plan && from && set && (!fewer || keep.length <= plan.people_covered) ? { on: from, change: { kind: "change_plan", plan_id: id, keep: fewer ? keep : null, code: by ? null : code.trim() || null, ...set } } as Wish : null;
   return (
     <Change held={held} title="Change plan" button={plan ? `Change to ${plan.name}` : "Change plan"} wish={wish} onClose={onClose} said={() => `${plan!.name} from ${date(from!)}.`}>
       {(wrong) => (
         <>
           <div className="two">
-            <Choose label={`From ${held.plan} to`} value={id} onChange={(e) => setId(e.target.value)} error={wrong("plan_id")}><option value="">Choose a plan</option>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}{p.usual_minor != null && p.currency ? `, ${price(p.usual_minor, p.currency, p.billing_cadence)}` : ""}</option>)}</Choose>
+            <Choose label={`From ${held.plan} to`} value={id} onChange={(e) => setId(e.target.value)} error={wrong("plan_id")}><option value="">Choose a plan</option>{plans.map((p) => p.price && <option key={p.id} value={p.id}>{p.name}, {price(p.price.price_minor, p.price.currency, p.billing_cadence)}</option>)}</Choose>
             <From held={held} label="First day" value={from} onChange={setFrom} wrong={wrong} quick={startDays(held)} />
           </div>
           {fewer && (
@@ -116,6 +117,8 @@ export function ChangePlan({ held, onClose }: Its) {
               {people.map((p) => <Tick key={p.person_id} label={p.name} checked={keep.includes(p.person_id)} disabled={p.role === "holder"} onChange={(e) => setKeep((k) => (e.target.checked ? [...k, p.person_id] : k.filter((x) => x !== p.person_id)))} />)}
             </fieldset>
           )}
+          <NotForSale plans={plans} />
+          {plan && !by && <Field label="Code of an offer" optional value={code} onChange={(e) => setCode(e.target.value)} error={wrong("code")} autoComplete="off" maxLength={60} />}
           <Tick label="Another price than the plan has" checked={by} onChange={(e) => setBy(e.target.checked)} />
           {by && <OwnPrice value={own} onChange={setOwn} currency={held.currency} wrong={wrong} />}
         </>
@@ -151,16 +154,28 @@ export function MoveClub({ held, onClose }: Its) {
   const [id, setId] = useState(clubs.length === 1 ? clubs[0]!.id : "");
   const [from, setFrom] = useState<string | null>(nextTurn(held));
   const [minor, setMinor] = useState<number | null>(null);
+  const [how, setHow] = useState<"keep" | "theirs" | "other">("keep");
   const club = clubs.find((c) => c.id === id);
+  const same = club?.currency === held.currency;
+  const pays = how === "keep" && !same ? "theirs" : how;
   return (
-    <Change held={held} title="Move to another club" button={club ? `Move to ${club.name}` : "Move"} wish={club && from ? { on: from, change: { kind: "transfer_club", club_id: id, price_minor: minor } } : null} onClose={onClose} said={() => `At ${club!.name} from ${date(from!)}.`}>
+    <Change held={held} title="Move to another club" button={club ? `Move to ${club.name}` : "Move"} wish={club && from && (pays !== "other" || minor !== null) ? { on: from, change: { kind: "transfer_club", club_id: id, price_minor: pays === "other" ? minor : null, take_price: pays === "theirs" } } : null} onClose={onClose} said={() => `At ${club!.name} from ${date(from!)}.`}>
       {(wrong) => (
         <>
           <div className="two">
             <Choose label={`From ${held.club} to`} value={id} onChange={(e) => setId(e.target.value)} error={wrong("club_id")}><option value="">Choose a club</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>
             <From held={held} label="First day" value={from} onChange={setFrom} wrong={wrong} quick={startDays(held)} />
           </div>
-          {club && <MoneyField label="Another price there" optional currency={club.currency} value={minor} onChange={setMinor} error={wrong("price_minor")} />}
+          {club && (
+            <div className="two">
+              <Choose label="Price" value={pays} onChange={(e) => setHow(e.target.value as typeof how)}>
+                {same && <option value="keep">The one they have</option>}
+                <option value="theirs">The one published for {club.name}</option>
+                <option value="other">Another one</option>
+              </Choose>
+              {pays === "other" && <MoneyField label="Price there" currency={club.currency} value={minor} onChange={setMinor} error={wrong("price_minor")} />}
+            </div>
+          )}
         </>
       )}
     </Change>

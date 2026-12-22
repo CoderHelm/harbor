@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use harbor_core::membership::{Cadence, What};
+use harbor_core::membership::{Cadence, Published, What};
 use harbor_core::money;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -77,6 +77,12 @@ impl Names {
     }
 }
 
+/// The lower prices a published one begins with.
+fn at_first(published: &Option<Published>, stays: i64, currency: &str) -> String {
+    let lower = published.iter().flat_map(|p| &p.at_first);
+    lower.filter_map(|p| Some(format!(" {} until {}.", amount(stays + p.amount_minor, currency), p.to?))).collect()
+}
+
 /// A short name for a kind of change, and one sentence with its details.
 pub fn describe(what: &What, r: &Record, names: &Names) -> (String, String) {
     let money = |m: i64| amount(m, &r.row.currency);
@@ -99,13 +105,27 @@ pub fn describe(what: &What, r: &Record, names: &Names) -> (String, String) {
         What::Cancel { asked_on } => ("Cancel", format!("Asked for on {asked_on}.")),
         What::BuyOut { fee_minor, .. } => ("Buy out", format!("Leaves early for {}.", money(*fee_minor))),
         What::CoolOff => ("Taken back", "Reversed within the days allowed. Nothing is owed.".into()),
-        What::ChangePlan { term, amount_minor, reason, .. } => (
+        What::ChangePlan { term, amount_minor, reason, published, .. } => (
             "Change plan",
-            format!("To {} at {} {}, {}.", term.plan, amount(*amount_minor, &term.currency), every(term.cadence), names.code(reason).to_lowercase()),
+            format!(
+                "To {} at {} {}, {}.{}",
+                term.plan,
+                amount(*amount_minor, &term.currency),
+                every(term.cadence),
+                names.code(reason).to_lowercase(),
+                at_first(published, *amount_minor, &term.currency)
+            ),
         ),
-        What::TransferClub { from_club, club_id, currency, amount_minor, .. } => {
-            ("Move club", format!("From {} to {} at {}.", names.of(*from_club), names.of(*club_id), amount(*amount_minor, currency)))
-        }
+        What::TransferClub { from_club, club_id, currency, amount_minor, published, .. } => (
+            "Move club",
+            format!(
+                "From {} to {} at {}.{}",
+                names.of(*from_club),
+                names.of(*club_id),
+                amount(*amount_minor, currency),
+                at_first(published, *amount_minor, currency)
+            ),
+        ),
         What::TransferPerson { from_person, to_person, .. } => ("Transfer", format!("From {} to {}.", names.of(*from_person), names.of(*to_person))),
         What::ChangePayer { account_id } => ("Change payer", format!("{} pays.", names.of(*account_id))),
         What::Extend { ends_on: Some(d) } => ("Extend", format!("Runs until {d}.")),

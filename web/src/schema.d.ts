@@ -1819,6 +1819,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plans-for-sale": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The plans of a club on a day, with their published prices. */
+        get: operations["listPlansForSale"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/price-increases": {
         parameters: {
             query?: never;
@@ -3079,6 +3096,16 @@ export interface components {
             /** @description `lead`, `assistant` or `cover`. Lead when it is left out. */
             role?: string | null;
         };
+        /** @description A lower price at the beginning. */
+        AtFirst: {
+            /** Format: int64 */
+            price_minor: number;
+            /**
+             * Format: date
+             * @description Its last day.
+             */
+            until: string;
+        };
         Attention: {
             code: string;
             /** Format: int64 */
@@ -3989,6 +4016,7 @@ export interface components {
              * @description Billed too much for days that cost less now. It is not given back by itself and does not come off the next payment. Below zero, too little was billed.
              */
             paid_ahead_minor: number;
+            plan_price?: components["schemas"]["PlanPrice"] | null;
             /** @description Planned changes that will not happen any more. */
             set_aside: components["schemas"]["Set"][];
             terms: components["schemas"]["Says"][];
@@ -4352,6 +4380,8 @@ export interface components {
             reason: string;
             /** Format: date */
             to?: string | null;
+            /** @description The published versions it was taken from, the plan's own price first. */
+            versions: string[];
         };
         HeldShare: {
             /** Format: int32 */
@@ -5108,6 +5138,8 @@ export interface components {
             agreement_id?: string | null;
             /** Format: uuid */
             club_id: string;
+            /** @description The code of an offer. */
+            code?: string | null;
             /** @description Everyone else it covers. */
             covers?: string[];
             /**
@@ -5124,6 +5156,7 @@ export interface components {
             plan_id: string;
             /** @description Why they join, or how they found the club. Needed to save. */
             reason?: string;
+            shown?: components["schemas"]["PlanPrice"] | null;
             /**
              * Format: date
              * @description Leave out for today.
@@ -5743,6 +5776,42 @@ export interface components {
              */
             usual_minor?: number | null;
         };
+        /** @description A plan somebody can join on, or why they cannot. */
+        PlanForSale: {
+            billing_cadence: string;
+            /** Format: int32 */
+            commitment_months?: number | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: int32 */
+            people_covered: number;
+            price?: components["schemas"]["PlanPrice"] | null;
+            /** @description Why it cannot be sold, when it has no price. */
+            why?: string | null;
+        };
+        /**
+         * @description What a plan costs somebody at a club from a day on, as it was published. The preview shows it, and
+         *     saving sends it back, so that nobody is charged a price that was not on the screen.
+         */
+        PlanPrice: {
+            /** @description One after another, from `on`. */
+            at_first: components["schemas"]["AtFirst"][];
+            currency: string;
+            /** @description Whether one of them stays. */
+            lasting: boolean;
+            /** @description The offers it is lower for. */
+            offers: string[];
+            /** Format: date */
+            on: string;
+            /**
+             * Format: int64
+             * @description The price of a period, once it is no longer lower for a while.
+             */
+            price_minor: number;
+            /** @description The published versions it was taken from, the plan's own price first. */
+            versions: string[];
+        };
         Player: {
             /** Format: uuid */
             id: string;
@@ -5964,15 +6033,12 @@ export interface components {
             first_minor: number;
             /** Format: date */
             first_until?: string | null;
-            /**
-             * Format: int64
-             * @description The plan's own price, to see a price set by hand against.
-             */
-            list_minor?: number | null;
             /** Format: int32 */
             notice_days: number;
             outlook: components["schemas"]["Outlook"];
             plan: string;
+            /** @description The plan's published price, also to see a price set by hand against. Send it back as `shown` to save. */
+            plan_price: components["schemas"]["PlanPrice"];
             /**
              * Format: int64
              * @description The whole price of a period.
@@ -6772,10 +6838,13 @@ export interface components {
             /** @enum {string} */
             kind: "cool_off";
         } | ((components["schemas"]["SetPrice"] | null) & {
+            /** @description The code of an offer. */
+            code?: string | null;
             /** @description Who stays covered, when the new plan covers fewer people. */
             keep?: string[] | null;
             /** Format: uuid */
             plan_id: string;
+            shown?: components["schemas"]["PlanPrice"] | null;
         } & {
             /** @enum {string} */
             kind: "change_plan";
@@ -6789,6 +6858,9 @@ export interface components {
              * @description Leave out to keep the price, or for the new club's own when its currency is another one.
              */
             price_minor?: number | null;
+            shown?: components["schemas"]["PlanPrice"] | null;
+            /** @description Take the price the plan has at the new club. */
+            take_price?: boolean;
         } | {
             /** @enum {string} */
             kind: "transfer_person";
@@ -10749,6 +10821,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Plan"][];
+                };
+            };
+        };
+    };
+    listPlansForSale: {
+        parameters: {
+            query: {
+                club_id: string;
+                /** @description The day it begins. Leave out for today. */
+                on?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanForSale"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };

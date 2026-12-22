@@ -10,7 +10,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub use change::{Built, Change, Refused, What, build};
+pub use change::{Built, Change, Published, Refused, What, build};
 pub use due::{Item, Line, Owed, due, next_charge, owed, period};
 
 pub type Day = NaiveDate;
@@ -73,6 +73,9 @@ pub struct Price {
     pub reason: String,
     pub note: Option<String>,
     pub approved_by: Option<Uuid>,
+    /// The published versions it was taken from. Empty when nobody published it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

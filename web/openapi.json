@@ -5729,6 +5729,59 @@
         }
       }
     },
+    "/v1/plans-for-sale": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "The plans of a club on a day, with their published prices.",
+        "operationId": "listPlansForSale",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "on",
+            "in": "query",
+            "description": "The day it begins. Leave out for today.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PlanForSale"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/price-increases": {
       "get": {
         "tags": [
@@ -9887,6 +9940,25 @@
           }
         }
       },
+      "AtFirst": {
+        "type": "object",
+        "description": "A lower price at the beginning.",
+        "required": [
+          "until",
+          "price_minor"
+        ],
+        "properties": {
+          "price_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "until": {
+            "type": "string",
+            "format": "date",
+            "description": "Its last day."
+          }
+        }
+      },
       "Attention": {
         "type": "object",
         "required": [
@@ -12802,6 +12874,17 @@
             "format": "int64",
             "description": "Billed too much for days that cost less now. It is not given back by itself and does not come off the next payment. Below zero, too little was billed."
           },
+          "plan_price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanPrice",
+                "description": "The published price it takes, when it takes one. Send it back as `shown` to save."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "set_aside": {
             "type": "array",
             "items": {
@@ -13846,7 +13929,8 @@
           "price_minor",
           "code",
           "reason",
-          "for_a_while"
+          "for_a_while",
+          "versions"
         ],
         "properties": {
           "approved_by": {
@@ -13886,6 +13970,14 @@
               "null"
             ],
             "format": "date"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The published versions it was taken from, the plan's own price first."
           }
         }
       },
@@ -16229,6 +16321,13 @@
                 "type": "string",
                 "format": "uuid"
               },
+              "code": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The code of an offer."
+              },
               "covers": {
                 "type": "array",
                 "items": {
@@ -16254,6 +16353,17 @@
               "reason": {
                 "type": "string",
                 "description": "Why they join, or how they found the club. Needed to save."
+              },
+              "shown": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PlanPrice",
+                    "description": "The `plan_price` its preview gave. Needed to save, unless the price is set by hand."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "starts_on": {
                 "type": [
@@ -18315,6 +18425,110 @@
           }
         }
       },
+      "PlanForSale": {
+        "type": "object",
+        "description": "A plan somebody can join on, or why they cannot.",
+        "required": [
+          "id",
+          "name",
+          "billing_cadence",
+          "people_covered"
+        ],
+        "properties": {
+          "billing_cadence": {
+            "type": "string"
+          },
+          "commitment_months": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "people_covered": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanPrice",
+                "description": "What it costs somebody nothing is known about. An offer may make it less."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it cannot be sold, when it has no price."
+          }
+        }
+      },
+      "PlanPrice": {
+        "type": "object",
+        "description": "What a plan costs somebody at a club from a day on, as it was published. The preview shows it, and\nsaving sends it back, so that nobody is charged a price that was not on the screen.",
+        "required": [
+          "on",
+          "price_minor",
+          "currency",
+          "at_first",
+          "offers",
+          "lasting",
+          "versions"
+        ],
+        "properties": {
+          "at_first": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AtFirst"
+            },
+            "description": "One after another, from `on`."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "lasting": {
+            "type": "boolean",
+            "description": "Whether one of them stays."
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The offers it is lower for."
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The price of a period, once it is no longer lower for a while."
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The published versions it was taken from, the plan's own price first."
+          }
+        }
+      },
       "Player": {
         "type": "object",
         "required": [
@@ -18995,6 +19209,7 @@
           "starts_on",
           "currency",
           "price_minor",
+          "plan_price",
           "first_minor",
           "company_minor",
           "outlook",
@@ -19044,14 +19259,6 @@
             ],
             "format": "date"
           },
-          "list_minor": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The plan's own price, to see a price set by hand against."
-          },
           "notice_days": {
             "type": "integer",
             "format": "int32",
@@ -19062,6 +19269,10 @@
           },
           "plan": {
             "type": "string"
+          },
+          "plan_price": {
+            "$ref": "#/components/schemas/PlanPrice",
+            "description": "The plan's published price, also to see a price set by hand against. Send it back as `shown` to save."
           },
           "price_minor": {
             "type": "integer",
@@ -21704,6 +21915,13 @@
                   "plan_id"
                 ],
                 "properties": {
+                  "code": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The code of an offer."
+                  },
                   "keep": {
                     "type": [
                       "array",
@@ -21718,6 +21936,17 @@
                   "plan_id": {
                     "type": "string",
                     "format": "uuid"
+                  },
+                  "shown": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/PlanPrice",
+                        "description": "The `plan_price` its preview gave. Needed to save, unless the price is set by hand."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               },
@@ -21761,6 +21990,21 @@
                 ],
                 "format": "int64",
                 "description": "Leave out to keep the price, or for the new club's own when its currency is another one."
+              },
+              "shown": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PlanPrice",
+                    "description": "The `plan_price` its preview gave. Needed to save when the new club's price is taken."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "take_price": {
+                "type": "boolean",
+                "description": "Take the price the plan has at the new club."
               }
             }
           },

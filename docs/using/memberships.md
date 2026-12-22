@@ -11,8 +11,10 @@ Harbor charges nobody yet. It works out the next payment and shows it, and does 
 ## Sell one
 
 1. Open **Members** and press **Sell a membership**, or **More** on the person's page.
-2. Say who it is for, which plan, from when, and who pays. The first payment is shown beside it.
+2. Say who it is for, which plan, from when, and who pays. The first payment is shown beside it. If they have the code of an offer, type it.
 3. Press **Start the membership**.
+
+The price is the one published for that club on the first day. A plan without one is not for sale there: the page says why and links to the plan. If a new price is published while you are selling, nothing is saved, and you see the new price before you go on. Members keep the price they have when a new one is published.
 
 ## Change one
 
