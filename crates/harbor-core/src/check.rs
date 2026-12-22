@@ -156,7 +156,7 @@ pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
     let mut files = Vec::new();
     for spec in FILES {
         let Some(bytes) = folder.get(&format!("{}.csv", spec.name)) else { continue };
-        let mut reader = FileCheck { spec, own: source == format::HARBOR_SOURCE, accepted: &accepted, known, problems: &mut problems };
+        let mut reader = FileCheck { spec, own: source == format::HARBOR_SOURCE, accepted: &accepted, known, problems: &mut problems, doubled: Vec::new() };
         let checked = reader.read(bytes);
         accepted.insert(spec.name, checked.rows.iter().map(|r| r.id.clone()).collect());
         files.push(checked);
@@ -174,7 +174,13 @@ struct FileCheck<'a> {
     accepted: &'a HashMap<&'static str, HashSet<String>>,
     known: &'a Known,
     problems: &'a mut Vec<Problem>,
+    /// Lines about one thing that do not agree: the first, and the one that says otherwise.
+    doubled: Vec<(u64, u64)>,
 }
+
+/// Files where the first of two rows about one thing is no better than the second. Loading either
+/// would be a guess about somebody's money.
+const NEVER_GUESSED: &[&str] = &["payment_methods", "balances", "payments", "invoices", "price_changes", "freezes"];
 
 /// What is wrong with a value: the column and a sentence that follows its name.
 type Wrong = (&'static str, String);
@@ -213,7 +219,7 @@ impl FileCheck<'_> {
 
         let places: Vec<(usize, &'static Column)> =
             headers.iter().enumerate().filter_map(|(n, h)| self.spec.columns.iter().find(|c| c.name == h).map(|c| (n, c))).collect();
-        let mut seen = HashSet::new();
+        let mut seen = HashMap::new();
         let mut once = HashMap::new();
         let mut record = csv::ByteRecord::new();
         loop {
@@ -237,7 +243,38 @@ impl FileCheck<'_> {
                 out.rows.push(row);
             }
         }
+        if NEVER_GUESSED.contains(&self.spec.name) {
+            self.neither(&mut out.rows);
+        }
+        if self.spec.name == "payment_methods" {
+            self.defaults(&mut out.rows);
+        }
         out
+    }
+
+    /// Takes back the first of two rows about one thing. The second is refused already.
+    fn neither(&mut self, rows: &mut Vec<Row>) {
+        let doubled: BTreeMap<u64, u64> = self.doubled.drain(..).rev().collect();
+        let (kept, back) = rows.drain(..).partition(|r| !doubled.contains_key(&r.line));
+        *rows = kept;
+        for row in back {
+            let message = format!("Line {} is about the same and does not agree, so neither is loaded. Keep the one that is right.", doubled[&row.line]);
+            self.report(Severity::Refused, Some(row.line), Some(&row.id), None, message);
+        }
+    }
+
+    /// Two defaults for one payer would mean guessing whom to charge, so neither stays one.
+    fn defaults(&mut self, rows: &mut [Row]) {
+        let key = |r: &Row| (r.text("payer_person_id").unwrap_or_default().to_string(), r.text("club_id").unwrap_or_default().to_string());
+        let usual = |r: &Row| r.values["is_default"] == json!(true) && r.text("ended_on").is_none();
+        let mut marked: HashMap<(String, String), usize> = HashMap::new();
+        rows.iter().filter(|r| usual(r)).for_each(|r| *marked.entry(key(r)).or_default() += 1);
+        for row in rows.iter_mut().filter(|r| usual(r) && marked[&key(r)] > 1) {
+            row.values.insert("is_default".into(), json!(false));
+            row.values.insert("said_default".into(), json!(true));
+            let message = "Several ways to pay are marked as the default of this payer at this club, so none of them is. Choose one before the switch.";
+            self.report(Severity::Warning, Some(row.line), Some(&row.id), Some("is_default"), message.into());
+        }
     }
 
     fn row(
@@ -246,7 +283,7 @@ impl FileCheck<'_> {
         headers: &[String],
         places: &[(usize, &'static Column)],
         record: &csv::ByteRecord,
-        seen: &mut HashSet<String>,
+        seen: &mut HashMap<String, u64>,
         once: &mut HashMap<String, u64>,
     ) -> Option<Row> {
         let mut raw: HashMap<&'static str, &str> = HashMap::new();
@@ -291,8 +328,12 @@ impl FileCheck<'_> {
         if self.own && !id.is_empty() && !is_uuid(&id) {
             wrong.push(("id", "is not an id Harbor made. Use another source name in harbor.json for data from elsewhere".into()));
         }
-        if !id.is_empty() && !seen.insert(id.clone()) {
-            wrong.push(("id", "is used by an earlier row in this file".into()));
+        if !id.is_empty() {
+            let earlier = *seen.entry(id.clone()).or_insert(line);
+            if earlier != line {
+                wrong.push(("id", "is used by an earlier row in this file".into()));
+                self.doubled.push((earlier, line));
+            }
         }
         let mut row = Row { line, id, values };
         if wrong.is_empty() {
@@ -481,40 +522,58 @@ impl FileCheck<'_> {
                 }
             }
             "payment_methods" => {
-                for column in ["id", "token_ref", "payer_ref", "label", "provider"] {
+                for column in ["id", "token_ref", "payer_ref", "label", "provider", "merchant_account"] {
                     if holds_card_number(&get(column)) {
-                        wrong.push((
-                            if column == "id" {
-                                "id"
-                            } else if column == "token_ref" {
-                                "token_ref"
-                            } else if column == "payer_ref" {
-                                "payer_ref"
-                            } else if column == "label" {
-                                "label"
-                            } else {
-                                "provider"
-                            },
-                            "seems to hold a card number. Harbor never takes one. Use your payment provider's reference".into(),
-                        ));
+                        wrong.push((column, "seems to hold a card number. Harbor never takes one. Use your payment provider's reference".into()));
                     }
                 }
                 let earlier = first(format!("token\n{}\n{}", get("provider"), get("token_ref")));
                 if earlier != line {
                     wrong.push(("token_ref", format!("is already used in line {earlier}")));
+                    self.doubled.push((earlier, line));
                 }
-                if row.values["is_default"] == json!(true) {
-                    let earlier = first(format!("default\n{}\n{}", get("payer_person_id"), get("club_id")));
-                    if earlier != line {
-                        demote =
-                            Some(("is_default", format!("Line {earlier} is already the default for this payer and club, so this one was loaded as an extra.")));
+                if row.text("last_four").is_some_and(|v| v.len() != 4 || !v.bytes().all(|b| b.is_ascii_digit())) {
+                    wrong.push(("last_four", "should be four digits".into()));
+                }
+            }
+            "price_changes" if row.values["amount"].as_i64().is_some_and(|a| a < 0) => wrong.push(("amount", "is below zero".into())),
+            "invoices" => {
+                let (amount, open) = (row.values["amount"].as_i64().unwrap_or_default(), row.values["open"].as_i64().unwrap_or_default());
+                if amount < 0 {
+                    wrong.push(("amount", "is below zero. What a payer has in credit goes in balances.csv".into()));
+                } else if !(0..=amount).contains(&open) {
+                    wrong.push(("open", "should be between zero and the amount".into()));
+                }
+                period(row, wrong);
+            }
+            "payments" => {
+                let (amount, back) = (row.values["amount"].as_i64().unwrap_or_default(), row.values["refunded"].as_i64().unwrap_or_default());
+                if amount < 0 {
+                    wrong.push(("amount", "is below zero. Money given back goes in refunded, on the row of the payment".into()));
+                } else if !(0..=amount).contains(&back) {
+                    wrong.push(("refunded", "should be between zero and the amount".into()));
+                } else if back > 0 && get("result") != "paid" {
+                    wrong.push(("refunded", "is only possible for a payment that was paid".into()));
+                }
+                for column in ["payment_ref", "payment_method_id"] {
+                    if holds_card_number(&get(column)) {
+                        wrong.push((column, "seems to hold a card number. Harbor never takes one. Use your payment provider's reference".into()));
                     }
                 }
+                if row.text("payment_ref").is_some() {
+                    let earlier = first(format!("{}\n{}", get("provider"), get("payment_ref")));
+                    if earlier != line {
+                        wrong.push(("payment_ref", format!("is already used in line {earlier}. One payment is one row, with what was given back in refunded")));
+                        self.doubled.push((earlier, line));
+                    }
+                }
+                period(row, wrong);
             }
             "balances" => {
                 let earlier = first(format!("{}\n{}\n{}", get("person_id"), get("club_id"), get("currency")));
                 if earlier != line {
                     wrong.push(("person_id", format!("already has a balance at this club in line {earlier}. Add them into one row")));
+                    self.doubled.push((earlier, line));
                 }
             }
             "notes" if holds_card_number(&get("body")) => {
@@ -527,6 +586,15 @@ impl FileCheck<'_> {
             let id = row.id.clone();
             self.report(Severity::Warning, Some(line), Some(&id), Some(column), message);
         }
+    }
+}
+
+fn period(row: &Row, wrong: &mut Vec<Wrong>) {
+    match (row.text("period_from"), row.text("period_to")) {
+        (Some(a), Some(b)) if b < a => wrong.push(("period_to", "is before period_from".into())),
+        (Some(_), None) => wrong.push(("period_to", "is needed together with period_from".into())),
+        (None, Some(_)) => wrong.push(("period_from", "is needed together with period_to".into())),
+        _ => {}
     }
 }
 
@@ -674,6 +742,36 @@ mod tests {
         assert_eq!(c.refused(), 0);
         assert_eq!(c.problems[0].severity, Severity::Warning);
         assert_eq!(c.files[2].rows[1].values["is_primary"], json!(false));
+    }
+
+    #[test]
+    fn two_defaults_are_a_question_and_never_a_guess() {
+        let c = run(&[(
+            "payment_methods",
+            "id,payer_person_id,club_id,provider,token_ref,kind,is_default,ended_on\n\
+             M1,P1,C1,demo,T1,card,true,\nM2,P1,C1,demo,T2,bank,true,\nM3,P2,C1,demo,T3,card,true,\nM4,P2,C1,demo,T4,card,true,2030-01-01\n",
+        )]);
+        assert_eq!((c.refused(), c.problems.len()), (0, 2));
+        let flags: Vec<_> = c.files[2].rows.iter().map(|r| (r.values["is_default"] == json!(true), r.values.contains_key("said_default"))).collect();
+        assert_eq!(flags, [(false, true), (false, true), (true, false), (true, false)]);
+    }
+
+    #[test]
+    fn history_that_cannot_be_right_is_refused() {
+        let c = run(&[
+            ("invoices", "id,payer_person_id,club_id,issued_on,amount,open,currency\nI1,P1,C1,2030-01-01,10,10,USD\nI2,P1,C1,2030-01-01,10,11,USD\n"),
+            (
+                "payments",
+                "id,payer_person_id,club_id,paid_on,period_from,period_to,kind,result,amount,refunded,currency,provider,payment_ref\n\
+                 Y1,P1,C1,2030-01-01,2030-01-01,2030-01-31,card,paid,10,4,USD,demo,R1\n\
+                 Y2,P1,C1,2030-01-01,,,card,paid,10,,USD,demo,R1\n\
+                 Y3,P1,C1,2030-01-01,2030-01-31,2030-01-01,card,paid,10,,USD,,\n\
+                 Y4,P1,C1,2030-01-01,,,card,declined,10,4,USD,,\n\
+                 Y5,P1,C1,2030-01-01,,,card,paid,-10,,USD,,\n",
+            ),
+        ]);
+        let columns: Vec<_> = c.problems.iter().map(|p| (p.old_id.as_deref().unwrap(), p.column.as_deref().unwrap())).collect();
+        assert_eq!(columns, [("I2", "open"), ("Y2", "payment_ref"), ("Y3", "period_to"), ("Y4", "refunded"), ("Y5", "amount")]);
     }
 
     #[test]

@@ -51,6 +51,8 @@ pub struct Defaults {
     /// How often memberships are billed.
     pub cadence: String,
     pub balance_means: Option<BalanceMeans>,
+    /// Who holds the stored cards and bank accounts.
+    pub provider: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]

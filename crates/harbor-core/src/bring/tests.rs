@@ -22,6 +22,7 @@ fn settled(mut r: Recipe) -> Recipe {
         country: "US".into(),
         cadence: "monthly".into(),
         balance_means: Some(BalanceMeans::Owed),
+        provider: "demo".into(),
     };
     r
 }
@@ -172,6 +173,51 @@ fn a_person_on_two_rows_is_one_and_two_people_with_one_number_are_refused() {
 }
 
 #[test]
+fn an_agreement_listed_twice_is_one_only_when_both_rows_agree() {
+    let through = |second: &str| {
+        let folder = files(&[
+            ("members.csv", "Member ID,First Name,Last Name,DOB\n1,Ada,Moss,1980-02-03\n2,Ben,Moss,1981-02-03\n"),
+            (
+                "agreements.csv",
+                &format!("Agreement No,Member ID,Payer,Plan,Start,End,Paid To,Price\nA1,1,1,Swim,2030-01-01,2030-12-31,2030-07-31,50\nA1,2,{second},50\n"),
+            ),
+        ]);
+        let (tables, sketches) = sketches(&folder);
+        let mut recipe = settled(guess(&sketches));
+        let columns = &mut recipe.tables.iter_mut().find(|t| t.subject == Subject::Memberships).unwrap().columns;
+        columns.extend([("Payer".to_string(), "payer_id".to_string()), ("Paid To".into(), "billed_through".into())]);
+        let checked = through(&tables, &recipe).1;
+        let said = |file: &str| checked.problems.iter().filter(|p| p.file == file).map(|p| p.old_id.clone().unwrap()).collect::<Vec<_>>();
+        (rows(&checked, "memberships"), rows(&checked, "membership_people"), said("memberships"))
+    };
+    let shared = (1, 2, vec![]);
+    assert_eq!(through("1,Swim,2030-01-01,2030-12-31,2030-07-31"), shared);
+    assert_eq!(through(",Swim,2030-01-01,,"), shared);
+    // Another payer, another end, another day it is paid to.
+    for second in ["2,Swim,2030-01-01,2030-12-31,2030-07-31", "1,Swim,2030-01-01,2030-06-30,2030-07-31", "1,Swim,2030-01-01,2030-12-31,2030-08-31"] {
+        assert_eq!(through(second).2, ["A1"], "{second}");
+    }
+}
+
+#[test]
+fn a_quotation_mark_that_is_never_closed_does_not_hide_the_rows_after_it() {
+    let read = |text: &str| read(&files(&[("members.csv", text)]));
+    let line = |text: &str| read(text).unwrap_err().0;
+    // To the end of the file, and to the next value in quotes.
+    assert!(line("id,name\n1,Ada\n2,\"Ben\n3,Cy\n4,Di\n").contains("line 3 "));
+    assert!(line("id,name\n1,\"Ada\n2,Ben\n3,\"Reed, Cy\"\n").contains("line 2 "));
+    // These lose nobody.
+    for fine in [
+        "id,name\n1,\"Ada\nMoss\"\n2,Ben\n",
+        "id,name\n1,Ada \"Bee\" Moss\n2,5\"\n",
+        "id,name\n1,\"Ada \"\"Bee\"\" Moss\"\n2,Ben\n",
+        "id,name\n1,\"Ada \"Bee\" Moss\"\n2,Ben\n",
+    ] {
+        assert_eq!(read(fine).unwrap()[0].rows.len(), 2, "{fine}");
+    }
+}
+
+#[test]
 fn two_people_with_only_the_same_name_are_not_taken_for_one() {
     let (tables, sketches) = sketches(&files(&[("members.csv", "First Name,Last Name,Phone\nAda,Moss,5550101234\nAda,Moss,5550104321\n")]));
     let recipe = settled(guess(&sketches));
@@ -243,4 +289,103 @@ fn amounts_and_dates_as_people_write_them() {
     }
     assert_eq!(read_date("04.03.2030", DateOrder::DayFirst), day);
     assert_eq!(read_date("13/40/2030", DateOrder::MonthFirst), None);
+}
+
+#[test]
+fn stored_cards_payments_bills_and_free_periods_are_recognized() {
+    let folder = files(&[
+        ("members.csv", "Member ID,First Name,Last Name\n1,Ada,Moss\n2,Ben,Reed\n"),
+        (
+            "memberships.csv",
+            "Agreement ID,Member ID,Plan Name,Start Date,Price,Paid Through,Payment Agreement ID\nA1,1,Swim,2029-01-01,50.00,2030-05-31T23:59:59-04:00,\nA2,2,Swim,2029-01-01,50.00,2030-05-31T04:00:00Z,W2\nA3,2,Swim,2029-01-01,50.00,2030-05-31T14:20:00Z,\n",
+        ),
+        (
+            "payment agreements.csv",
+            "ID,Member ID,Merchant Account,Shopper Reference,Stored Payment Method ID,Type,Card Brand,Last 4,Expiry,Default,Created At\nW1,1,TidewaterCards,m-1,8415000000000001,Card,Visa,4242,03/31,Yes,2028-02-01T02:30:00Z\nW2,2,TidewaterBank,m-2,,ACH,,42,,Yes,\n",
+        ),
+        (
+            "payments.csv",
+            "Transaction ID,Member ID,Agreement ID,Transaction Date,Period Start,Period End,Payment Method,Source,Status,Amount,PSP Reference\nT1,1,A1,2030-05-01,2030-05-01,2030-05-31,Visa,Recurring,Settled,50.00,NC6HT9CRT65ZGN82\nT2,2,A2,2030-05-01,2030-05-01,2030-05-31,ACH,Recurring,Refused,50.00,\n",
+        ),
+        ("open invoices.csv", "Invoice Number,Member ID,Invoice Date,Due Date,Amount,Open Amount\nF7,2,2030-05-01,2030-05-10,50.00,50.00\n"),
+        ("free periods.csv", "Agreement ID,From Date,To Date,Price,Reason\nA1,2030-07-01,2030-07-31,0,One month free\n"),
+    ]);
+    let (tables, sketches) = sketches(&folder);
+    let guessed = guess(&sketches);
+    let subject = |name: &str| guessed.tables.iter().find(|t| t.name == name).unwrap().subject;
+    assert_eq!(
+        ["payment agreements.csv", "payments.csv", "open invoices.csv", "free periods.csv", "memberships.csv"].map(subject),
+        [Subject::PaymentMethods, Subject::Payments, Subject::Invoices, Subject::PriceChanges, Subject::Memberships]
+    );
+    assert!(review(&sketches, &guessed, today()).needs.iter().any(|n| n.field == "provider" && n.must));
+    let (_, checked) = through(&tables, &settled(guessed));
+    let file = |name: &str| &checked.files.iter().find(|f| f.spec.name == name).unwrap().rows;
+    let memberships: Vec<_> = file("memberships").iter().map(|r| (r.id.as_str(), r.text("billed_through"), r.text("payment_method_id"))).collect();
+    // The third names a moment in the afternoon, which is no day to have paid through.
+    assert_eq!(memberships, [("A1", Some("2030-05-31"), None), ("A2", Some("2030-05-31"), Some("W2"))]);
+    assert_eq!(checked.problems.iter().filter(|p| p.message.starts_with("billed_through")).count(), 1);
+    let ways: Vec<_> = file("payment_methods")
+        .iter()
+        .map(|r| ["token_ref", "payer_ref", "kind", "label", "last_four", "expires_on", "agreed_on"].map(|c| r.text(c).unwrap_or_default().to_string()))
+        .collect();
+    assert_eq!(
+        ways,
+        [
+            ["8415000000000001", "m-1", "card", "Visa ending 4242", "4242", "2031-03-31", "2028-01-31"],
+            // Nothing from the provider, so its own number stands in until it is proved.
+            ["W2", "m-2", "bank", "Ending 0042", "0042", "", ""],
+        ]
+    );
+    let payments: Vec<_> =
+        file("payments").iter().map(|r| ["kind", "cause", "result", "membership_id"].map(|c| r.text(c).unwrap_or_default().to_string())).collect();
+    assert_eq!(payments, [["card", "recurring", "paid", "A1"], ["bank", "recurring", "declined", "A2"]]);
+    assert_eq!((file("invoices")[0].values["open"].as_i64(), file("price_changes")[0].values["amount"].as_i64()), (Some(5_000), Some(0)));
+}
+
+#[test]
+fn every_row_about_money_is_loaded_or_named() {
+    let folder = files(&[
+        ("members.csv", "Member ID,First Name,Last Name\n1,Ada,Moss\n2,Ben,Reed\n3,Cy,Ito\n"),
+        (
+            "memberships.csv",
+            "Agreement ID,Member ID,Plan Name,Start Date,Price,Paid Through\nA1,1,Swim,2029-01-01,50.00,2030-05-31\nA1,1,Swim,2029-01-01,50.00,2030-05-31\nA2,2,Swim,2029-01-01,50.00,2030-05-31\n",
+        ),
+        (
+            "payment agreements.csv",
+            // W1 twice and the same, W2 with another card, W3 with a blank, and one card for two payers.
+            "ID,Member ID,Merchant Account,Shopper Reference,Stored Payment Method ID,Type,Last 4,Default\n\
+             W1,1,Cards,m-1,8415000000000001,Card,4242,Yes\nW1,1,Cards,m-1,8415000000000001,Card,4242,Yes\n\
+             W2,2,Cards,m-2,8415000000000002,Card,1111,Yes\nW2,2,Cards,m-2,8415000000000009,Card,1881,Yes\n\
+             W3,3,Cards,m-3,8415000000000003,Card,0005,Yes\nW3,3,Cards,m-3,8415000000000003,Card,0005,\n\
+             W4,1,Cards,m-1,8415000000000004,Card,4444,No\nW5,3,Cards,m-3,8415000000000004,Card,4444,No\n",
+        ),
+        (
+            "payments.csv",
+            // Two that look the same and have no number, and one number with two amounts.
+            "Transaction ID,Member ID,Agreement ID,Transaction Date,Period Start,Period End,Payment Method,Source,Status,Amount\n\
+             ,1,A1,2030-05-01,2030-05-01,2030-05-31,Visa,Recurring,Settled,50.00\n,1,A1,2030-05-01,2030-05-01,2030-05-31,Visa,Recurring,Settled,50.00\n\
+             T2,2,A2,2030-05-01,2030-05-01,2030-05-31,Visa,Recurring,Settled,50.00\nT2,2,A2,2030-05-01,2030-05-01,2030-05-31,Visa,Recurring,Settled,55.00\n\
+             T3,2,A2,2030-04-01,2030-04-01,2030-04-30,Visa,Recurring,Settled,50.00\n",
+        ),
+        ("balances.csv", "Member ID,Account Balance\n1,45.00\n2,10.00\n2,12.00\n3,5.00\n3,5.00\n"),
+    ]);
+    let (tables, sketches) = sketches(&folder);
+    let (made, checked) = through(&tables, &settled(guess(&sketches)));
+
+    let mut sent: Vec<(String, u64)> = tables.iter().flat_map(|t| t.rows.iter().map(|r| (t.name.clone(), r.0))).collect();
+    let from = |file: &str, line: u64| made.places.get(&(file.to_string(), line)).cloned();
+    let mut told: Vec<(String, u64)> = checked.files.iter().flat_map(|f| f.rows.iter().filter_map(|r| from(f.spec.name, r.line))).collect();
+    told.extend(checked.problems.iter().filter(|p| p.severity == crate::check::Severity::Refused).filter_map(|p| from(&p.file, p.line?)));
+    told.extend(made.left.iter().map(|l| l.0.clone()));
+    for list in [&mut sent, &mut told] {
+        list.sort();
+        list.dedup();
+    }
+    assert_eq!(told, sent);
+
+    let ids = |file: &str| checked.files.iter().find(|f| f.spec.name == file).unwrap().rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+    let line = |table: &str, line: u64| (table.to_string(), line);
+    assert_eq!((ids("memberships"), ids("payment_methods"), ids("payments")), (vec!["A1".into(), "A2".into()], vec!["W1".into()], vec!["T3".into()]));
+    assert_eq!(ids("balances").len(), 1);
+    assert_eq!(made.left.iter().map(|l| l.0.clone()).collect::<Vec<_>>(), [line("memberships.csv", 3), line("payment agreements.csv", 3)]);
 }
