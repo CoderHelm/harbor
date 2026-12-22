@@ -5,7 +5,7 @@ import { Now } from "../../ui";
 
 /** Says that a member is still run by the club's current system, how old this is, and where to change it. */
 export function RunBy({ person, club }: { person: string; club: string | null | undefined }) {
-  const q = useQuery({ queryKey: ["run-by", person], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/run-by", { params: { query: { club_id: club, person_id: person } } })) });
+  const q = useQuery({ queryKey: ["run-by", person], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/run-by", { params: { query: { club_id: club!, person_id: person } } })) });
   const of = (area: string) => q.data?.find((r) => r.area === area && !r.activity_id);
   const people = of("people"), pays = of("payments");
   if (people?.runner === "there") {

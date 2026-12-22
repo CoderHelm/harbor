@@ -13,7 +13,7 @@ import "./move.css";
 type Import = Schemas["Import"];
 type Counts = Schemas["Counts"];
 const title = (file: string) => (file.charAt(0).toUpperCase() + file.slice(1)).replaceAll("_", " ");
-const sum = (counts: Counts[], of: keyof Omit<Counts, "file">) => counts.reduce((n, c) => n + c[of], 0);
+const sum = (counts: Counts[], of: keyof Omit<Counts, "file">) => counts.reduce((n, c) => n + (c[of] ?? 0), 0);
 const words: Record<string, string> = { receiving: "Not finished", checking: "Checking", mapping: "Waiting for you", ready: "Ready to load", loading: "Loading", done: "Loaded", failed: "Stopped" };
 
 export function MoveData() {
@@ -188,7 +188,7 @@ function Files({ counts }: { counts: Counts[] }) {
   return (
     <div className="scroll"><table className="headed">
       <thead><tr><th scope="col">File</th>{used.map(([c, w]) => <th key={c} scope="col" className="right">{w}</th>)}</tr></thead>
-      <tbody>{counts.map((f) => <tr key={f.file}><th scope="row">{title(f.file)}</th>{used.map(([c]) => <td key={c} className={f[c] === 0 ? "right quiet" : c === "refused" ? "right problem" : "right"}>{count(f[c])}</td>)}</tr>)}</tbody>
+      <tbody>{counts.map((f) => <tr key={f.file}><th scope="row">{title(f.file)}</th>{used.map(([c]) => <td key={c} className={!f[c] ? "right quiet" : c === "refused" ? "right problem" : "right"}>{count(f[c] ?? 0)}</td>)}</tr>)}</tbody>
     </table></div>
   );
 }

@@ -96,6 +96,17 @@ pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &im
     Ok(Begin::Repeat(Answer { status, version, body }))
 }
 
+/// Begins a change, or answers with what the same request got before.
+macro_rules! begin_change {
+    ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
+        match $crate::change::begin(&$app, &$caller, &$headers, &$body, $route).await? {
+            $crate::change::Begin::New(change) => change,
+            $crate::change::Begin::Repeat(answer) => return Ok(answer),
+        }
+    };
+}
+pub(crate) use begin_change;
+
 impl Change {
     /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.
     pub async fn finish(mut self, app: &App, answer: Answer) -> Result<Answer> {

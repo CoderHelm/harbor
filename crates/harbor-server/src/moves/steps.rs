@@ -11,10 +11,10 @@ use sqlx::{FromRow, PgConnection, Row as _};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{MoveRow, asks_now, begin, feeds, hold, joins, one, proof, reasons};
+use super::{MoveRow, asks_now, feeds, hold, joins, one, proof, reasons};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, event};
+use crate::change::{Answer, audit, begin_change, event};
 use crate::error::{Error, Problem, Result};
 use crate::imports::Reconcile;
 
@@ -418,7 +418,7 @@ pub async fn pass(
     if body.reason.trim().chars().count() < 10 {
         return Err(Error::invalid("reason", "Say why this club may switch without it, in a sentence."));
     }
-    let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/gates/{gate}/pass"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/gates/{gate}/pass"));
     let tx = &mut change.tx;
     hold(tx, &caller, "settings.manage", id).await?.preparing()?;
     sqlx::query("UPDATE platform.move_pass SET ended_at = now() WHERE move_id = $1 AND gate = $2 AND ended_at IS NULL")
@@ -500,7 +500,7 @@ pub async fn save_staff(
     if let Some(s) = body.iter().find(|s| s.name.trim().is_empty() || !s.email.contains('@')) {
         return Err(Error::invalid("email", format!("{} needs a name and the email they sign in with.", if s.name.is_empty() { "Everyone" } else { &s.name })));
     }
-    let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/staff"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/staff"));
     let tx = &mut change.tx;
     hold(tx, &caller, "imports.run", id).await?;
     let emails: Vec<String> = body.iter().map(|s| s.email.trim().to_lowercase()).collect();

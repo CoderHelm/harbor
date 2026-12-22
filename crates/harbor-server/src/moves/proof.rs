@@ -14,10 +14,10 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{MoveRow, begin, hold, joins, one, reasons};
+use super::{MoveRow, hold, joins, one, reasons};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, event};
+use crate::change::{Answer, audit, begin_change, event};
 use crate::error::{Error, Problem, Result};
 
 const MOST: usize = 200_000;
@@ -288,7 +288,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewProof>) -> Result<Answer> {
     caller.need("billing.write")?;
     body.month = body.month.with_day(1).unwrap_or(body.month);
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/moves/{id}/proofs"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/proofs"));
     let tx = &mut change.tx;
     let about = hold(tx, &caller, "billing.write", id).await?;
     about.preparing()?;

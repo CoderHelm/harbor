@@ -12,10 +12,10 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::{begin, csv_file, hold, one};
+use super::{csv_file, hold, one};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, expected_version};
+use crate::change::{Answer, audit, begin_change, expected_version};
 use crate::error::{Error, Problem, Result};
 
 /// Fills both sheets with Harbor's own lines. The rehearsal is two days before the switch.
@@ -179,7 +179,7 @@ pub async fn add(
 ) -> Result<Answer> {
     caller.need("imports.run")?;
     let at = body.at()?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/moves/{id}/sheet {}", q.rehearsal));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/sheet {}", q.rehearsal));
     let tx = &mut change.tx;
     hold(tx, &caller, "imports.run", id).await?;
     let new = Uuid::now_v7();
@@ -213,7 +213,7 @@ pub async fn update(
 ) -> Result<Answer> {
     caller.need("imports.run")?;
     let at = body.at()?;
-    let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/sheet/{at_line}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/sheet/{at_line}"));
     let tx = &mut change.tx;
     hold(tx, &caller, "imports.run", id).await?;
     let before = line(tx, id, at_line).await?;

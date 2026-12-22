@@ -10,10 +10,10 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{begin, hold, one};
+use super::{hold, one};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, expected_version};
+use crate::change::{Answer, audit, begin_change, expected_version};
 use crate::error::{Error, Problem, Result};
 
 /// Two of each. These are the cases that go wrong first.
@@ -186,7 +186,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 #[utoipa::path(post, path = "/v1/moves/{id}/sample", operation_id = "pickSample", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = [SampleMember]), (status = 409, body = Problem)))]
 pub async fn pick(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("imports.run")?;
-    let mut change = begin!(app, caller, headers, (), &format!("POST /v1/moves/{id}/sample"));
+    let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/moves/{id}/sample"));
     let tx = &mut change.tx;
     let about = hold(tx, &caller, "imports.run", id).await?;
     let club = about.club()?;
@@ -253,7 +253,7 @@ pub async fn mark(
     if body.state == "wrong" && note.is_none() {
         return Err(Error::invalid("note", "Say what is wrong, so that somebody can put it right."));
     }
-    let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/sample/{person}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/sample/{person}"));
     let tx = &mut change.tx;
     hold(tx, &caller, "people.write", id).await?;
     let missing = || Error::not_found("member in this list");

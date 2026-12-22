@@ -11,10 +11,10 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{Move, MoveRow, Why, begin, hold, joins, one, whole};
+use super::{Move, MoveRow, Why, hold, joins, one, whole};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, event};
+use crate::change::{Answer, audit, begin_change, event};
 use crate::error::{Error, Problem, Result};
 
 /// How long somebody looks every day.
@@ -115,7 +115,7 @@ pub async fn look(
     Json(body): Json<DayNote>,
 ) -> Result<Answer> {
     caller.need("imports.run")?;
-    let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/days/{day}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/days/{day}"));
     let tx = &mut change.tx;
     let about = hold(tx, &caller, "imports.run", id).await?;
     let fits: bool = match (about.state.as_str(), about.club_id, about.switched_at) {
@@ -148,7 +148,7 @@ pub async fn look(
 #[utoipa::path(post, path = "/v1/moves/{id}/close", operation_id = "closeMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Why, responses((status = 200, body = Move), (status = 409, body = Problem)))]
 pub async fn close(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Why>) -> Result<Answer> {
     caller.need("settings.manage")?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/moves/{id}/close"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/close"));
     let tx = &mut change.tx;
     let about = hold(tx, &caller, "settings.manage", id).await?;
     if about.state != "switched" {
