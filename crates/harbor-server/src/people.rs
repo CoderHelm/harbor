@@ -96,7 +96,7 @@ const MATCHES: &str = "
           OR ($5 = 'no_payment_method' AND m.state = 'active' AND pl.billing_cadence <> 'once'
             AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id)
             AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0))))
-    OR ($5 = 'endless_freeze' AND p.id IN (SELECT a.person_id FROM memberships.endless_freeze e JOIN billing.account a ON a.id = e.account_id))
+    OR ($5 = 'endless_freeze' AND p.id IN (SELECT person_id FROM memberships.endless_freeze))
     OR ($5 IN ('active', 'frozen', 'pending', 'ended') AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
         WHERE mp.person_id = p.id AND m.state = $5)))";
 

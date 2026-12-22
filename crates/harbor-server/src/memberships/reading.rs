@@ -668,8 +668,7 @@ pub async fn endless(State(app): State<App>, caller: Caller, Query(q): Query<End
         "SELECT e.membership_id, p.id AS person_id, p.first_name || ' ' || p.last_name AS person, e.club_id, c.name AS club, pl.name AS plan, e.since, e.moved_in, e.fee_minor, a.currency::text AS currency
          FROM memberships.endless_freeze e JOIN memberships.membership m ON m.id = e.membership_id JOIN platform.club c ON c.id = e.club_id JOIN catalog.plan pl ON pl.id = m.plan_id
          JOIN billing.account a ON a.id = e.account_id
-         LEFT JOIN LATERAL (SELECT person_id FROM memberships.membership_person WHERE membership_id = m.id ORDER BY (role = 'holder') DESC, starts_on DESC, id LIMIT 1) h ON true
-         LEFT JOIN people.person p ON p.id = coalesce(h.person_id, a.person_id)
+         LEFT JOIN people.person p ON p.id = e.person_id
          WHERE ($1::uuid IS NULL OR e.club_id = $1) AND ($2::uuid[] IS NULL OR e.club_id = ANY($2)) AND ($3::boolean IS NULL OR e.moved_in = $3) AND ($4::uuid IS NULL OR e.membership_id > $4)
          ORDER BY e.membership_id LIMIT $5",
     )
