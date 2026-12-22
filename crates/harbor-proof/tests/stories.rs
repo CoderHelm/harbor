@@ -183,6 +183,27 @@ async fn a_card_the_preview_did_not_show_is_not_charged() -> Result<()> {
     w.proven().await
 }
 
+/// The preview is what somebody approves. A card chosen after it was made waits for the next month,
+/// whether the preview showed no card or one that is gone.
+#[tokio::test]
+async fn a_card_chosen_after_the_preview_is_not_charged() -> Result<()> {
+    for shown in [false, true] {
+        let mut w = World::open(vec![Member::with_a_spare_card()]).await?;
+        if !shown {
+            w.remove_card(0).await?;
+        }
+        let run = w.preview().await?;
+        if shown {
+            w.remove_card(0).await?;
+        }
+        assert!(w.use_spare_card(0).await?, "the other card could not be chosen");
+        w.act(&run, json!({ "action": "start" })).await?;
+        w.finished(&run).await?;
+        w.proven().await.with_context(|| format!("the preview showed a card: {shown}"))?;
+    }
+    Ok(())
+}
+
 /// Several people press the button for the same bill at the same moment.
 #[tokio::test]
 async fn one_bill_is_charged_once_whoever_presses() -> Result<()> {

@@ -671,13 +671,21 @@ impl World {
         self.change_method(n, &format!("200{n}"), "use").await
     }
 
-    /// Another member pays a part of a membership from the start of this month.
+    /// Another member pays a part of a membership from the first month on that is not billed yet.
     pub async fn split(&mut self, n: usize, other: usize, amount: i64) -> Result<()> {
         let (membership,): (String,) =
             sqlx::query_as("SELECT id::text FROM memberships.membership WHERE account_id = $1::uuid").bind(self.account(n)).fetch_one(&self.pool).await?;
-        let first = self.today()?.format("%Y-%m-01").to_string();
+        let first = match self.billed {
+            Some(through) => through + Days::new(1),
+            None => self.today()?.format("%Y-%m-01").to_string().parse::<NaiveDate>()?,
+        };
         let body = json!({ "membership_id": membership, "person_id": self.told[other].person, "amount_minor": amount, "starts_on": first });
         self.post("/v1/billing/splits", body).await?.done()?;
+        // Months that are billed already had another price for both.
+        let begins: NaiveDate = "2031-03-01".parse()?;
+        let before = self.billed.map_or(0, |through| plain::months(amount, begins, through));
+        self.told[n].owed_besides += before;
+        self.told[other].owed_besides -= before;
         self.told[n].monthly -= amount;
         self.told[other].monthly += amount;
         Ok(())

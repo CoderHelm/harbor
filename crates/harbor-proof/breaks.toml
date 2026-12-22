@@ -1,0 +1,207 @@
+# Lines of Harbor that protect the money, and what has to turn red without them. `breaks.py` takes
+# each one away in a copy and runs the stories beside it. A story that stays green proves nothing
+# about that line. `on` is the path the stories take, and `says` a pattern in what the red one prints.
+
+[[break]]
+name = "a charge that is sent again goes under a new key"
+on = "server"
+stories = ["a_run_goes_on_after_the_power_was_cut_anywhere"]
+says = "rule 1"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/adyen.rs"
+line = '&charge_body(&self.place.merchant_account, c), Some(c.reference.to_string())'
+instead = '&charge_body(&self.place.merchant_account, c), Some(Uuid::now_v7().to_string())'
+
+[[break]]
+name = "a charge that is sent again goes under a new key"
+on = "aws"
+stories = ["the_function_that_charges_is_stopped_anywhere", "a_message_is_lost", "every_message_comes_twice"]
+says = "rule 1|the provider took"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/adyen.rs"
+line = '&charge_body(&self.place.merchant_account, c), Some(c.reference.to_string())'
+instead = '&charge_body(&self.place.merchant_account, c), Some(Uuid::now_v7().to_string())'
+
+[[break]]
+name = "a refund that is sent again goes under a new key"
+on = "aws"
+stories = ["a_refund_comes_twice_and_its_function_is_stopped"]
+says = "rule [46]"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/adyen.rs"
+line = 'match self.post(url, &body, Some(r.reference.to_string()), None).await {'
+instead = 'match self.post(url, &body, Some(Uuid::now_v7().to_string()), None).await {'
+
+# The ledger refuses the second one as well, so both have to go.
+[[break]]
+name = "every answer about a payment counts, however often it comes"
+on = "server"
+stories = ["a_month_is_billed_and_paid_once", "notices_come_a_month_late_and_twice"]
+says = "rule"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = '            if pay.state == "paid" {'
+instead = '            if pay.state == "never" {'
+[[break.change]]
+file = "crates/harbor-server/migrations/0006_billing.sql"
+line = '  UNIQUE (kind, source_id)'
+instead = '  CHECK (true)'
+
+[[break]]
+name = "every answer about a payment counts, however often it comes"
+on = "aws"
+stories = ["messages_come_late_and_in_another_order"]
+says = "rule"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = '            if pay.state == "paid" {'
+instead = '            if pay.state == "never" {'
+[[break.change]]
+file = "crates/harbor-server/migrations/0006_billing.sql"
+line = '  UNIQUE (kind, source_id)'
+instead = '  CHECK (true)'
+
+[[break]]
+name = "two payments of one payer may be on their way together"
+on = "server"
+stories = ["one_bill_is_charged_once_whoever_presses", "two_readers_at_once_take_one_payment", "a_debt_is_charged_once_whoever_asks"]
+says = "rule 1|left:"
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = 'CREATE UNIQUE INDEX payment_in_flight ON billing.payment (account_id, method_id) NULLS NOT DISTINCT'
+instead = 'CREATE UNIQUE INDEX payment_in_flight ON billing.payment (id)'
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = "BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (NEW.state IN ('sent', 'unknown', 'pending')) EXECUTE FUNCTION billing.one_charge_at_a_time()"
+instead = "BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (false) EXECUTE FUNCTION billing.one_charge_at_a_time()"
+
+[[break]]
+name = "two payments of one payer may be on their way together"
+on = "aws"
+stories = ["staff_press_again_while_a_charge_waits_in_a_queue"]
+says = "rule 1"
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = 'CREATE UNIQUE INDEX payment_in_flight ON billing.payment (account_id, method_id) NULLS NOT DISTINCT'
+instead = 'CREATE UNIQUE INDEX payment_in_flight ON billing.payment (id)'
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = "BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (NEW.state IN ('sent', 'unknown', 'pending')) EXECUTE FUNCTION billing.one_charge_at_a_time()"
+instead = "BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (false) EXECUTE FUNCTION billing.one_charge_at_a_time()"
+
+# The wait makes the gap wide enough that a stop falls into it.
+[[break]]
+name = "the days are marked as billed before there is a bill"
+on = "aws"
+stories = ["the_function_that_bills_is_stopped_anywhere", "everything_stops_in_the_middle_of_a_run"]
+says = "rule 2"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = '''        stops::here().await;
+        let mut out = Vec::new();'''
+instead = '''        tx.commit().await?;
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        tx = self.app.pool.begin().await?;
+        let mut out = Vec::new();'''
+
+[[break]]
+name = "what was paid at a reader is not put against the debt"
+on = "server"
+stories = ["a_debt_paid_at_the_reader_is_not_charged_again"]
+says = "rule 1|left:"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = '            took(tx, &club, &payer, &pay, *amount_minor, &actor).await?;'
+instead = '            if pay.terminal_id.is_none() { took(tx, &club, &payer, &pay, *amount_minor, &actor).await?; }'
+
+[[break]]
+name = "a no at the reader is taken for a yes"
+on = "server"
+stories = ["a_reader_that_says_no_leaves_the_debt"]
+says = "declined"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/adyen.rs"
+line = 'Answer::Charge(Outcome::Declined { provider_ref, code: "terminal".into(), text: why, try_again: true })'
+instead = 'Answer::Charge(Outcome::Paid { provider_ref: provider_ref.unwrap_or(why), amount_minor: 12_900, currency: currency.into() })'
+
+[[break]]
+name = "a reader that has not heard of a payment yet is taken for a no"
+on = "server"
+stories = ["a_request_that_never_reached_the_reader_takes_nothing"]
+says = "may still reach the reader"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/adyen.rs"
+line = 'chrono::TimeDelta::minutes(5) => Answer::Charge(Outcome::Never)'
+instead = 'chrono::TimeDelta::zero() => Answer::Charge(Outcome::Never)'
+
+[[break]]
+name = "a payment can be given back again"
+on = "server"
+stories = ["money_from_the_reader_is_given_back_once"]
+says = "rule"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = '    let left = taken - before;'
+instead = '    let left = taken.max(before);'
+
+[[break]]
+name = "Harbor may charge everybody at any time"
+on = "server"
+stories = ["the_old_system_charges_and_harbor_only_follows", "a_few_payers_change_hands_and_then_the_club", "some_are_given_back_after_harbor_billed_them"]
+says = "whom the old system charges|rule [15]"
+[[break.change]]
+file = "crates/harbor-server/migrations/0012_switch.sql"
+line = '''CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT CASE'''
+instead = '''CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT true OR CASE'''
+
+[[break]]
+name = "the old system is not told what Harbor billed"
+on = "server"
+stories = ["some_are_given_back_after_harbor_billed_them"]
+says = "rule 1"
+[[break.change]]
+file = "crates/harbor-server/src/moves/joins.rs"
+line = "AND d.billed_by = 'harbor' AND d.created_at >= $3"
+instead = "AND d.billed_by = 'nobody' AND d.created_at >= $3"
+
+[[break]]
+name = "going back does not wait for money that is on its way"
+on = "server"
+stories = ["a_member_goes_back_after_their_charge_has_an_answer"]
+says = "money was on its way"
+[[break.change]]
+file = "crates/harbor-server/src/moves/joins.rs"
+line = "WHERE y.club_id = $1 AND y.state IN ('sent', 'unknown', 'pending') AND"
+instead = "WHERE y.club_id = $1 AND y.state = 'never' AND"
+
+[[break]]
+name = "what the old system says it billed is kept for the first day only"
+on = "server"
+stories = ["the_old_system_ran_after_its_last_files"]
+says = "fell due|rule"
+[[break.change]]
+file = "crates/harbor-server/src/moves/turn.rs"
+line = 'joins::billed_there(tx, *membership, due.from, through, about.source()?, why).await?;'
+instead = 'joins::billed_there(tx, *membership, due.from, through.min(due.from), about.source()?, why).await?;'
+
+[[break]]
+name = "days nobody billed before the handover are forgotten"
+on = "server"
+stories = ["nobody_billed_the_month_before_the_club_changed_hands"]
+says = "rule 2|run"
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = "WHERE v.club_id = m.club_id AND r.about = 'due' AND r.ended_at IS NULL"
+instead = "WHERE v.club_id = m.club_id AND r.about = 'never' AND r.ended_at IS NULL"
+
+[[break]]
+name = "a handover that was cut off is not gone on with"
+on = "server"
+stories = ["a_handover_goes_on_after_the_power_was_cut_anywhere"]
+says = "the switch did not happen"
+[[break.change]]
+file = "crates/harbor-server/src/main.rs"
+line = 'app.start(Job::Turn(id)).await?;'
+instead = 'let _ = id;'

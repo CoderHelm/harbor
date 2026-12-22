@@ -91,6 +91,9 @@ async fn a_request_that_never_reached_the_reader_takes_nothing() -> Result<()> {
     let (mut w, reader) = somebody_owes().await?;
     w.at_reader(DESK, vec![AtReader::Unreached, pays()]).await?;
     let payment = id(&w.pay_at_reader(&reader, 0, PRICE).await?.done()?);
+    w.ask_again(&payment).await?;
+    let now = w.get(&format!("/v1/payments/{payment}")).await?["state"].clone();
+    assert!(now == "sent" || now == "unknown", "it may still reach the reader, and Harbor calls it {now}");
     w.minutes(6)?;
     w.ask_again(&payment).await?;
     w.pay_at_reader(&reader, 0, PRICE).await?.done()?;
