@@ -1,6 +1,6 @@
 # Install Harbor in your AWS account
 
-> Read [what works today](status.md) first. It says whether there is a release to install and what has been proven.
+> There is no release yet, so there is nothing to install from here until the first one is out. Installing, signing in, removing Harbor and bringing it back have been proven on a real AWS account. Updating has not been tried there yet. [What works today](status.md) has the latest.
 
 Everything Harbor makes is in one CloudFormation stack in your own account, named `harbor-<name>`. It takes 10 to 25 minutes, most of it waiting for the database and CloudFront. You need to be an administrator of the account.
 

@@ -9,7 +9,7 @@ This is the one page that says how far along Harbor is. Everything else links he
 ## The install on AWS
 
 <!-- install -->
-**The install has finished in a real AWS account, in about ten minutes.** Signing in there, removing it and coming back from the kept database are still being checked. There is no release yet, so the install commands in these pages have nothing to fetch until the first one is out. Until then, [try Harbor on your own machine](try-it.md).
+**The install has finished in a real AWS account, in about ten minutes.** Signing in there works. So does removing Harbor and bringing it back from the kept database, after which people set their password and authenticator app again. Updating to a newer version has not been tried on AWS yet. There is no release yet, so the install commands in these pages have nothing to fetch until the first one is out. Until then, [try Harbor on your own machine](try-it.md).
 <!-- /install -->
 
 When you do install it, use an account that holds nothing you need, and [tell us what happened](https://github.com/CoderHelm/harbor/issues).
@@ -25,11 +25,12 @@ When you do install it, use an account that holds nothing you need, and [tell us
 - **The schedule**, for staff: classes and the weekly plan, coaches and cover, rooms and closures, lessons, camps and leagues, bookings, waitlists and check in. A fee or a program is noted and not charged.
 - **The back office** for all of that: today, schedule, members, plans, moving data, activity and updates. Light, dark and on a phone.
 - **The API** behind it, with keys and permissions, an audit log, and events on AWS.
-- **Installing, updating and removing** as one CloudFormation stack.
+- **Installing and removing** as one CloudFormation stack.
 
 ## Being built, or still to come
 
 - Your own directory for staff sign-in, such as Microsoft, Okta, Google or any OpenID Connect provider, and roles by club. Today every member of staff who can sign in can do everything.
+- Updating on AWS, which is written and has not been tried there.
 - Webhooks, and API keys made on screen.
 - People joining by themselves online.
 - Publishing what you sell and show: draft, preview, a second person approves, publish on a date, go back.
