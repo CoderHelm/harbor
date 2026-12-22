@@ -538,3 +538,92 @@ async fn a_no_on_either_record_is_a_no(pool: PgPool) {
     let agreed = |purpose: &str| now.as_array().unwrap().iter().find(|c| c["channel"] == "email" && c["purpose"] == purpose).unwrap()["agreed"].clone();
     assert_eq!((agreed("news"), agreed("service")), (json!(false), json!(false)));
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn everything_at_the_desk_follows_a_merge(pool: PgPool) {
+    let p = place(pool).await;
+    let (db, other) = (&p.app.pool, twice(&p).await);
+    let asks = json!([{ "key": "asthma", "label": "Anything about breathing?", "type": "text", "health": true }]);
+    let t = p.template("waiver", "Waiver", "I know the risks.", asks).await;
+    p.made("/v1/document-requirements", json!({ "template_id": t })).await;
+    let phone = opened(&p, other).await;
+    agrees(&phone).await;
+    let paper = phone.get("/v1/sign").await.body["papers"][0].clone();
+    let body = json!({ "person_id": other, "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": "Ada Moss", "agreed": true, "answers": { "asthma": "An inhaler" } });
+    let signed = phone.send("POST", "/v1/sign", Some(body)).await;
+    assert_eq!(signed.status, 200, "{}", signed.body);
+    p.made(&format!("/v1/people/{other}/cards"), json!({ "value": "TW77" })).await;
+    p.made(&format!("/v1/people/{other}/notes"), json!({ "body": "Left a racket", "at_desk": true })).await;
+    p.made(&format!("/v1/people/{other}/hold"), json!({ "why": "A letter from a lawyer" })).await;
+    p.made("/v1/desk/guests", json!({ "club_id": p.club, "host_person_id": other, "name": "Una" })).await;
+    sqlx::query("INSERT INTO documents.attachment (id, person_id, name, content_type, object_key, file_sha256, size_bytes, added_by) VALUES (gen_random_uuid(), $1, 'school.pdf', 'application/pdf', 'x', 'x', 1, '{}')")
+        .bind(other)
+        .execute(db)
+        .await
+        .unwrap();
+    comes_and_buys(&p, other).await;
+    says(&p, other, "news", true).await;
+    made_one(&p, other).await;
+
+    let nurse = with_key(&p.app, &["documents.read", "health.read"]).await;
+    let papers = nurse.get(&format!("/v1/people/{}/papers", p.ada)).await.body;
+    assert_eq!((&papers["needed"], &papers["attachments"][0]["name"]), (&json!([]), &json!("school.pdf")), "{papers}");
+    assert_eq!(papers["hold"]["why"], "A letter from a lawyer");
+    let health = nurse.get(&format!("/v1/documents/{}/health-answers", id(&papers["documents"][0]))).await;
+    assert_eq!(health.body[0]["value"], "An inhaler", "{}", health.body);
+    let card = p.scan("TW77").await["card"].clone();
+    assert_eq!((&card["person_id"], &card["visits_this_month"]), (&json!(p.ada), &json!(1)), "{card}");
+    assert!(card["todos"].as_array().unwrap().iter().any(|t| t["text"] == "Left a racket"), "{card}");
+
+    // Asked of the database itself, so that a table added later is looked at too.
+    let columns: Vec<(String, String)> = sqlx::query_as(
+        "SELECT k.conrelid::regclass::text, a.attname::text FROM pg_constraint k JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
+         JOIN pg_class t ON t.oid = k.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
+         WHERE k.contype = 'f' AND k.confrelid = 'people.person'::regclass AND n.nspname IN ('access', 'desk', 'documents', 'messages')",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    assert!(columns.len() > 10, "{columns:?}");
+    for (table, column) in columns {
+        let left = sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table} WHERE {column} = $1"));
+        assert_eq!(sqlx::query_scalar::<_, i64>(left).bind(other).fetch_one(db).await.unwrap(), 0, "{table}.{column}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn papers_that_are_being_deleted_stop_a_merge(pool: PgPool) {
+    let p = place(pool).await;
+    let (db, other) = (&p.app.pool, twice(&p).await);
+    let look = async || p.staff.get(&format!("/v1/people/{}/merge/{other}", p.ada)).await.body;
+    for deleted in [p.ada, other] {
+        sqlx::query("INSERT INTO documents.forget_request (person_id, why, asked_by, approved_by, approved_at) VALUES ($1, 'They asked', '{}', '{}', now())")
+            .bind(deleted)
+            .execute(db)
+            .await
+            .unwrap();
+        let both = look().await;
+        assert_eq!(both["stops"][0]["person_id"], json!(deleted), "{both}");
+        assert!(both["stops"][0]["text"].as_str().unwrap().contains("are being deleted"), "{both}");
+        let body = json!({ "other_id": other, "other_version": both["other"]["version"], "reason": "Same card" });
+        let version = both["keep"]["version"].as_i64().unwrap() as i32;
+        let refused = p.if_match(version, "POST", &format!("/v1/people/{}/merge", p.ada), body).await;
+        assert_eq!(refused.status, 409, "{}", refused.body);
+        assert!(refused.body["detail"].as_str().unwrap().contains("are being deleted"), "{}", refused.body);
+        sqlx::query("DELETE FROM documents.forget_request").execute(db).await.unwrap();
+    }
+    // A wish nobody agreed to yet comes along, and what differs is said.
+    sqlx::query("INSERT INTO documents.forget_request (person_id, why, asked_by) SELECT id, 'They asked', '{}' FROM people.person WHERE id IN ($1, $2)")
+        .bind(p.ada)
+        .bind(other)
+        .execute(db)
+        .await
+        .unwrap();
+    says(&p, p.ada, "news", true).await;
+    says(&p, other, "news", false).await;
+    let both = look().await;
+    assert_eq!(both["stops"], json!([]));
+    let settles = both["settles"].to_string();
+    assert!(settles.contains("It becomes one request.") && settles.contains("no to news by email. The no is kept."), "{settles}");
+    made_one(&p, other).await;
+}

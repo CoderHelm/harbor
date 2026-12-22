@@ -50,6 +50,16 @@ To write a note, use **Add a note** on the person's page and press **Save note**
 
 To sell a membership, freeze it or end it, see [memberships](memberships.md).
 
+## Stop people who owe money at the door
+
+Nobody is stopped for owing money until a club asks for it.
+
+1. Choose the club at the top and open **Access**, under **Settings**.
+2. Press **Change** and tick **Owing money to this club stops people at the door**.
+3. Write how much they may owe before that, and press **Save rules**.
+
+Owing counts by club. Each club has its own rule, and only what is owed at that club closes its door. Somebody who owes at Tidewater South still comes in at Tidewater North, and the desk there does not see the debt.
+
 ## See who changed what
 
 **Activity**, under **Settings**, lists every change with the time and the name of whoever made it. No screen can change the list, and the database itself refuses to edit or delete a line of it.

@@ -1030,6 +1030,9 @@ BEGIN
 END $$;
 CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id ON people.person_photo
   FOR EACH ROW WHEN (NEW.person_id <> OLD.person_id) EXECUTE FUNCTION platform.keep_the_one_there('person_id');
+-- One letter that was written to both for one event.
+CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id ON documents.document
+  FOR EACH ROW WHEN (NEW.event_id IS NOT NULL AND NEW.person_id <> OLD.person_id) EXECUTE FUNCTION platform.keep_the_one_there('event_id', 'template_version_id', 'person_id');
 CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id ON documents.link_item
   FOR EACH ROW WHEN (NEW.person_id <> OLD.person_id) EXECUTE FUNCTION platform.keep_the_one_there('link_id', 'person_id', 'template_version_id');
 CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id, about_id ON messages.message

@@ -426,6 +426,66 @@ pub struct ForgetRequest {
     pub approved_at: Option<DateTime<Utc>>,
 }
 
+/// What two records of one person both have here.
+pub struct Twice {
+    /// Has to be put right first, on the record that is named.
+    pub stop: Option<(String, Uuid)>,
+    pub settles: Vec<String>,
+}
+
+/// Looks at both records before they become one, and changes nothing.
+pub async fn twice(db: &mut PgConnection, keep: Uuid, gone: Uuid) -> Result<Twice> {
+    // Whoever agreed looked at the papers of one record, and what is deleted does not come back.
+    let agreed: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT p.id, p.first_name || ' ' || p.last_name FROM documents.forget_request f JOIN people.person p ON p.id = f.person_id
+         WHERE f.person_id IN ($1, $2) AND f.approved_at IS NOT NULL ORDER BY p.id = $1 DESC LIMIT 1",
+    )
+    .bind(keep)
+    .bind(gone)
+    .fetch_optional(&mut *db)
+    .await?;
+    let stop = agreed.map(|(id, name)| {
+        (format!("The papers of one record of {name} are being deleted. Stop that under Documents first, so that the papers of the other are not deleted with them."), id)
+    });
+    let (photo, language, asked): (bool, bool, bool) = sqlx::query_as(
+        "SELECT (SELECT count(*) = 2 FROM people.person_photo WHERE person_id IN ($1, $2)),
+           (SELECT count(*) = 2 AND count(DISTINCT coalesce(language, '')) = 2 FROM messages.person_language WHERE person_id IN ($1, $2)),
+           (SELECT count(*) = 2 FROM documents.forget_request WHERE person_id IN ($1, $2))",
+    )
+    .bind(keep)
+    .bind(gone)
+    .fetch_one(&mut *db)
+    .await?;
+    let mut settles: Vec<String> = [
+        (photo, "Both have a photo. The one of the record that stays is kept."),
+        (language, "They are written to in two languages. The one of the record that stays is kept."),
+        (asked, "Somebody asked to delete the papers of both. It becomes one request."),
+    ]
+    .into_iter()
+    .filter(|s| s.0)
+    .map(|s| s.1.into())
+    .collect();
+    let differ: Vec<(String, String)> = sqlx::query_as(
+        "SELECT channel, purpose FROM (SELECT DISTINCT ON (person_id, channel, purpose) person_id, channel, purpose, agreed FROM messages.consent WHERE person_id IN ($1, $2)
+           ORDER BY person_id, channel, purpose, id DESC) c GROUP BY channel, purpose HAVING count(DISTINCT agreed) = 2 ORDER BY channel, purpose",
+    )
+    .bind(keep)
+    .bind(gone)
+    .fetch_all(&mut *db)
+    .await?;
+    settles.extend(differ.into_iter().map(|(channel, purpose)| {
+        let what = if purpose == "news" { "news" } else { "messages about their membership" };
+        format!("One said yes and the other no to {what} by {}. The no is kept.", if channel == "sms" { "text" } else { "email" })
+    }));
+    Ok(Twice { stop, settles })
+}
+
+/// Nobody agrees to delete the papers of either record while they are made one.
+pub async fn wait_for_wishes(tx: &mut PgConnection, keep: Uuid, gone: Uuid) -> Result<()> {
+    sqlx::query("SELECT 1 FROM documents.forget_request WHERE person_id IN ($1, $2) ORDER BY person_id FOR UPDATE").bind(keep).bind(gone).execute(tx).await?;
+    Ok(())
+}
+
 pub async fn forget_request(db: &mut PgConnection, person: Uuid) -> Result<Option<ForgetRequest>> {
     Ok(sqlx::query_as("SELECT why, asked_by->>'name' AS asked_by, asked_at, approved_by->>'name' AS approved_by, approved_at FROM documents.forget_request WHERE person_id = $1")
         .bind(person)

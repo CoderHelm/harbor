@@ -32,7 +32,7 @@ function Rules({ club }: { club: Club }) {
     <Section title={club.name} aside={r && <TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
       {rules.error ? <Failed error={rules.error} again={() => rules.refetch()} /> : !r ? <Loading rows={4} /> : (
         <Facts rows={[
-          ["Owing money", r.owes_limit_minor == null ? "Never stops anyone" : r.owes_limit_minor === 0 ? "Stops anyone who owes" : `Stops anyone who owes more than ${money(r.owes_limit_minor, club.currency)}`],
+          ["Owing money", r.owes_limit_minor == null ? "Never stops anyone" : r.owes_limit_minor === 0 ? "Stops anyone who owes this club" : `Stops anyone who owes this club more than ${money(r.owes_limit_minor, club.currency)}`],
           ["Guests", r.guest_passes_month ? `${r.guest_passes_month} a month for each member` : "None"],
           ["Code on a phone", `Changes every ${r.code_seconds} seconds`],
           ["Without a connection", `Doors keep working for ${r.allow_list_hours} hours`],
@@ -56,7 +56,7 @@ function RulesDialog({ rule, club, onClose }: { rule: Schemas["EntryRule"]; club
   return (
     <Dialog title={`Rules at ${club.name}`} onClose={onClose}>
       <form onSubmit={submit} noValidate>
-        <Tick label="Owing money stops people at the door" checked={stops} onChange={(e) => setStops(e.target.checked)} />
+        <Tick label="Owing money to this club stops people at the door" checked={stops} onChange={(e) => setStops(e.target.checked)} />
         {stops && <MoneyField label="When they owe more than" currency={club.currency} value={limit} onChange={setLimit} />}
         <Field label="Guests a month for each member" name="guest_passes_month" inputMode="numeric" defaultValue={rule.guest_passes_month} error={save.wrong("guest_passes_month")} />
         <div className="two"><Field label="Seconds a code lasts" name="code_seconds" inputMode="numeric" defaultValue={rule.code_seconds} error={save.wrong("code_seconds")} hint="10 to 300" /><Field label="Hours doors work without a connection" name="allow_list_hours" inputMode="numeric" defaultValue={rule.allow_list_hours} error={save.wrong("allow_list_hours")} hint="1 to 168" /></div>

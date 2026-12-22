@@ -4679,6 +4679,34 @@ export interface components {
             code: string;
             name: string;
         };
+        Adapter: {
+            channel: string;
+            from?: string | null;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            links_by?: string | null;
+            name: string;
+            switched_on: boolean;
+            url?: string | null;
+            version: number;
+        };
+        AdapterChange: {
+            switched_on: boolean;
+        };
+        AddressStop: {
+            address: string;
+            channel: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            said?: string | null;
+            why: string;
+        };
         AdultAsk: {
             /** @description Null takes back what was said before. */
             adult?: boolean | null;
@@ -4736,6 +4764,11 @@ export interface components {
         };
         AllHours: {
             hours: components["schemas"]["Hours"][];
+        };
+        AnswerRow: {
+            label: string;
+            type: string;
+            value: Record<string, never>;
         };
         ApiKey: {
             /** @description Null is every club. */
@@ -4809,6 +4842,9 @@ export interface components {
             instructor_id: string;
             note?: string | null;
         };
+        AskToForget: {
+            why: string;
+        };
         Assign: {
             /** Format: uuid */
             instructor_id: string;
@@ -4816,6 +4852,29 @@ export interface components {
             reason?: string | null;
             /** @description `lead`, `assistant` or `cover`. Lead when it is left out. */
             role?: string | null;
+        };
+        AtHome: {
+            /** Format: int32 */
+            age?: number | null;
+            allowed: boolean;
+            /** @description Came in today. */
+            inside: boolean;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: int32 */
+            photo?: number | null;
+        };
+        Attachment: {
+            added_by?: string | null;
+            content_type: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            private: boolean;
+            size_bytes: number;
         };
         Attention: {
             code: string;
@@ -4844,6 +4903,23 @@ export interface components {
             entries: components["schemas"]["AuditEntry"][];
             /** Format: uuid */
             next?: string | null;
+        };
+        AuditSeal: {
+            number: number;
+            rows_total: number;
+            seal: string;
+            /** Format: date-time */
+            since: string;
+            /** Format: date-time */
+            until: string;
+        };
+        AuditSeals: {
+            broken: components["schemas"]["AuditSeal"][];
+            /** Format: date-time */
+            checked_at?: string | null;
+            /** Format: date-time */
+            sealed_until?: string | null;
+            seals: number;
         };
         Away: {
             /** Format: date-time */
@@ -4947,6 +5023,37 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        Card: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            ended_at?: string | null;
+            ended_why?: string | null;
+            /**
+             * Format: uuid
+             * @description Empty for a card that came from an old system.
+             */
+            id?: string | null;
+            kind: string;
+            value: string;
+        };
+        CartLine: {
+            /** Format: uuid */
+            item_id: string;
+            /**
+             * Format: int64
+             * @description Taken off the whole line.
+             */
+            off_minor?: number;
+            off_reason?: string | null;
+            /** Format: int32 */
+            quantity: number;
+            /**
+             * Format: int64
+             * @description The price the clerk saw. The sale is refused if it has changed since.
+             */
+            unit_minor: number;
         };
         /** @description What to change. */
         ChangeAsk: {
@@ -5180,6 +5287,15 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        Consent: {
+            agreed: boolean;
+            channel: string;
+            how?: string | null;
+            /** Format: date-time */
+            noted_at?: string | null;
+            noted_by?: string | null;
+            purpose: string;
+        };
         Contact: {
             city?: string | null;
             country?: string | null;
@@ -5193,6 +5309,15 @@ export interface components {
             postal_code?: string | null;
             region?: string | null;
             value?: string | null;
+        };
+        CountDrawer: {
+            /**
+             * Format: int64
+             * @description All the cash in it now.
+             */
+            counted_minor: number;
+            /** @description Needed when it is not what it should be. */
+            note?: string | null;
         };
         Counts: {
             /** Format: int64 */
@@ -5286,9 +5411,117 @@ export interface components {
             /** @default  */
             time_zone: string;
         };
+        DeliveryDetail: {
+            attempts: components["schemas"]["Try"][];
+            /** @description Exactly what was sent. */
+            body: string;
+            delivery: components["schemas"]["WebhookDelivery"];
+        };
+        DeliveryPage: {
+            deliveries: components["schemas"]["WebhookDelivery"][];
+            /** Format: uuid */
+            next?: string | null;
+        };
+        /** @description Everything the desk needs about one person. */
+        DeskCard: {
+            /** Format: int32 */
+            age?: number | null;
+            decision: components["schemas"]["EntryDecision"];
+            first_name: string;
+            goes_by?: string | null;
+            /**
+             * Format: int64
+             * @description Guests they may still bring this month.
+             */
+            guests_left: number;
+            home_club?: string | null;
+            household: components["schemas"]["AtHome"][];
+            /** Format: date */
+            joined_on?: string | null;
+            /**
+             * Format: date-time
+             * @description The last time they came in before now.
+             */
+            last_in?: string | null;
+            last_name: string;
+            payers: components["schemas"]["Payer"][];
+            /** Format: uuid */
+            person_id: string;
+            /**
+             * Format: int32
+             * @description Changes when the photo does. Empty when there is none.
+             */
+            photo?: number | null;
+            todos: components["schemas"]["Todo"][];
+            /** Format: int64 */
+            visits_this_month: number;
+        };
+        DeskFound: {
+            guests: components["schemas"]["Guest"][];
+            items: components["schemas"]["Shelf"][];
+            people: components["schemas"]["FoundPerson"][];
+        };
         Detail: {
             label: string;
             value: string;
+        };
+        Device: {
+            detail?: string | null;
+            /** @description `scanner` or `door`. */
+            kind: string;
+            name: string;
+            working: boolean;
+        };
+        DocumentRow: {
+            club?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            file_sha256?: string | null;
+            /** Format: date */
+            good_until?: string | null;
+            has_health_answers: boolean;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            link_by?: string | null;
+            proven_by?: string | null;
+            recorded_by?: string | null;
+            sent_to?: string | null;
+            signed_as?: string | null;
+            signed_in?: string | null;
+            signed_name?: string | null;
+            signed_through?: string | null;
+            /** Format: date-time */
+            taken_back_at?: string | null;
+            taken_back_why?: string | null;
+            title: string;
+            witnessed_by?: string | null;
+        };
+        Drawer: {
+            /** Format: date-time */
+            closed_at?: string | null;
+            closed_by?: string | null;
+            /** Format: int64 */
+            counted_minor?: number | null;
+            currency: string;
+            /** Format: int64 */
+            expected_minor?: number | null;
+            /** Format: int64 */
+            float_minor: number;
+            /** Format: uuid */
+            id: string;
+            note?: string | null;
+            /** Format: date-time */
+            opened_at: string;
+            opened_by?: string | null;
+            point: string;
+            /** Format: uuid */
+            point_id: string;
+            /**
+             * Format: int64
+             * @description Cash taken less cash given back since it was opened.
+             */
+            taken_minor: number;
         };
         /** @description Exactly what a change would do. */
         Effect: {
@@ -5325,6 +5558,10 @@ export interface components {
              */
             version: number;
         };
+        ElectronicYes: {
+            agreed: boolean;
+            text: string;
+        };
         Employee: {
             /** Format: date */
             added_on: string;
@@ -5351,6 +5588,11 @@ export interface components {
             /** Format: uuid */
             company_id: string;
             number?: string | null;
+        };
+        EndCard: {
+            /** @description Such as "Lost". */
+            reason: string;
+            value: string;
         };
         /** @description A membership that is frozen now, with nothing that says until when. */
         EndlessFreeze: {
@@ -5395,6 +5637,42 @@ export interface components {
              */
             next?: string | null;
         };
+        Endpoint: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            delivered_7_days: number;
+            /** @description The events it is sent. Empty is every event. */
+            events: string[];
+            /** Format: int64 */
+            failed_7_days: number;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_delivered_at?: string | null;
+            name: string;
+            /**
+             * Format: date-time
+             * @description Until when the secret before this one signs too.
+             */
+            old_secret_until?: string | null;
+            /** Format: date-time */
+            switched_off_at?: string | null;
+            url: string;
+            /** Format: int32 */
+            version: number;
+            /** Format: int64 */
+            waiting: number;
+        };
+        EndpointFields: {
+            /** @description The events to send, such as `membership.started`. Empty is every event. */
+            events?: string[];
+            name: string;
+            /** @description Switched on. */
+            on?: boolean;
+            /** @description An https address outside your own network. */
+            url: string;
+        };
         Enrolment: {
             /** Format: date */
             birth_date?: string | null;
@@ -5421,6 +5699,95 @@ export interface components {
             starts_on?: string | null;
             /** @description `enrolled`, `waiting` or `cancelled`. */
             state: string;
+            /** Format: int32 */
+            version: number;
+        };
+        EntriesTaken: {
+            /**
+             * Format: int64
+             * @description Every entry up to this number is safe in Harbor.
+             */
+            sequence: number;
+        };
+        EntryCode: {
+            code: string;
+            /** Format: date-time */
+            good_until: string;
+            /** @description The same as a square to scan, as an SVG picture. */
+            picture: string;
+        };
+        EntryDecision: {
+            allowed: boolean;
+            /** @description The plan that opened the door. */
+            plan?: string | null;
+            /** @description `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. */
+            reason: string;
+            /**
+             * Format: date
+             * @description The last day of that plan, when it has one.
+             */
+            until?: string | null;
+            /** @description The same in a sentence for the person at the desk. */
+            words: string;
+        };
+        EntryPage: {
+            entries: components["schemas"]["EntryRow"][];
+            /**
+             * Format: int64
+             * @description Different people let in today, when a club was asked for.
+             */
+            in_today?: number | null;
+            /** Format: uuid */
+            next?: string | null;
+        };
+        EntryRow: {
+            /** Format: date-time */
+            happened_at: string;
+            /** @description `code`, `card`, `no_card` or `guest`. */
+            how: string;
+            /** Format: uuid */
+            id: string;
+            let_in: boolean;
+            /** @description The person or the guest. Empty when nobody knows who it was. */
+            name?: string | null;
+            note?: string | null;
+            /** @description Decided by a door that had lost its link. */
+            offline: boolean;
+            /** @description Let in though Harbor said no. */
+            overruled: boolean;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** Format: int32 */
+            photo?: number | null;
+            point?: string | null;
+            reason: string;
+            /** @description Written by mistake, and no longer counted. */
+            undone: boolean;
+            words: string;
+        };
+        EntryRule: {
+            /**
+             * Format: int32
+             * @description How long doors work without a link.
+             */
+            allow_list_hours: number;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: int32
+             * @description How long a code on a phone lasts.
+             */
+            code_seconds: number;
+            /**
+             * Format: int32
+             * @description Guests each member may bring in a month.
+             */
+            guest_passes_month: number;
+            /**
+             * Format: int64
+             * @description Owing more than this stops someone. Empty never does.
+             */
+            owes_limit_minor?: number | null;
             /** Format: int32 */
             version: number;
         };
@@ -5513,12 +5880,44 @@ export interface components {
              */
             unaccounted: number;
         };
+        FinishedMail: {
+            html: string;
+            preview: string;
+            subject: string;
+            text: string;
+        };
         /** @description Something staff should know or do. */
         Flag: {
             code: string;
             /** @description `stop`, `warn` or `info`. */
             level: string;
             text: string;
+        };
+        ForgetRequest: {
+            /** Format: date-time */
+            approved_at?: string | null;
+            approved_by?: string | null;
+            /** Format: date-time */
+            asked_at: string;
+            asked_by?: string | null;
+            why: string;
+        };
+        Forgetting: {
+            goes: number;
+            request: components["schemas"]["ForgetRequest"];
+            stays: components["schemas"]["StillKept"][];
+        };
+        FoundPerson: {
+            /** Format: date */
+            birth_date?: string | null;
+            home_club?: string | null;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: int32 */
+            photo?: number | null;
+            plan?: string | null;
+            state?: string | null;
         };
         Freeze: {
             /** Format: date */
@@ -5577,6 +5976,23 @@ export interface components {
             role: string;
             /** Format: uuid */
             role_id: string;
+        };
+        Guest: {
+            /** Format: date-time */
+            cancelled_at?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            contact?: string | null;
+            host?: string | null;
+            /** Format: uuid */
+            host_id?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date-time */
+            used_at?: string | null;
+            /** Format: date */
+            valid_on: string;
         };
         Health: {
             version: string;
@@ -5953,6 +6369,28 @@ export interface components {
             concerns: string[];
             session: components["schemas"]["ClassSession"];
         };
+        ItemTerms: {
+            barcodes: string[];
+            category?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            counted: boolean;
+            /** Format: int32 */
+            low_at?: number | null;
+            name: string;
+            /**
+             * Format: int32
+             * @description How many are on the shelf now. Only for a new item.
+             */
+            on_hand?: number | null;
+            /** Format: int64 */
+            price_minor: number;
+            /**
+             * Format: int32
+             * @description Hundredths of a percent, added to the price.
+             */
+            tax_rate: number;
+        };
         JoinAsk: {
             /** @description The children it also covers. Each one a child the member may pay for. */
             children?: string[];
@@ -6007,6 +6445,20 @@ export interface components {
             /** @description `active`, or `pending` until its first day or its first payment. */
             state: string;
         };
+        KeepRule: {
+            by_itself: boolean;
+            kind: string;
+            version: number;
+            years: number;
+        };
+        KindChoice: {
+            ahead?: number | null;
+            any_hour: boolean;
+            email: boolean;
+            sms: boolean;
+            switched_on: boolean;
+            version: number;
+        };
         KindCount: {
             /** Format: int64 */
             count: number;
@@ -6033,6 +6485,14 @@ export interface components {
             count: number;
             why: string;
         };
+        LetterRule: {
+            event_type: string;
+            /** Format: uuid */
+            id: string;
+            template: string;
+            /** Format: uuid */
+            template_id: string;
+        };
         Level: {
             /** Format: uuid */
             group_id: string;
@@ -6054,6 +6514,12 @@ export interface components {
             passed_on: string;
             recorded_by: string;
         };
+        LiftStop: {
+            how: string;
+        };
+        LinkApproval: {
+            approved: boolean;
+        };
         LinkSignIn: {
             /** @description The code from the link. */
             token: string;
@@ -6069,6 +6535,69 @@ export interface components {
         LoadChoice: {
             /** @description Replace records that were changed in Harbor since they were loaded. */
             overwrite?: boolean;
+        };
+        Machine: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            devices: components["schemas"]["Device"][];
+            /** Format: uuid */
+            id: string;
+            /** @description `desk`, `door` or `gate`. */
+            kind: string;
+            kind_name: string;
+            /** Format: date-time */
+            last_seen_at?: string | null;
+            name: string;
+            /**
+             * Format: date-time
+             * @description A pairing code is out and still works.
+             */
+            pair_until?: string | null;
+            /** Format: date-time */
+            paired_at?: string | null;
+            platform?: string | null;
+            point: string;
+            /** Format: uuid */
+            point_id: string;
+            program_version?: string | null;
+            /** @description `waiting` to be paired, `connected`, `quiet` or `off`. */
+            state: string;
+            /** Format: date-time */
+            switched_off_at?: string | null;
+            switched_off_why?: string | null;
+        };
+        MachineAnswer: {
+            decision: components["schemas"]["EntryDecision"];
+            /** Format: uuid */
+            person_id?: string | null;
+        };
+        MachineCheck: {
+            /** @description What the scanner read. */
+            text: string;
+        };
+        /** @description Someone who came to a machine. The machine numbers them, and Harbor takes each number once. */
+        MachineEntry: {
+            /** Format: date-time */
+            happened_at: string;
+            /** @description `code` or `card`. */
+            how: string;
+            /** Format: uuid */
+            id: string;
+            let_in: boolean;
+            offline: boolean;
+            /** Format: uuid */
+            person_id?: string | null;
+            reason: string;
+            /** Format: int64 */
+            sequence: number;
+            words: string;
+        };
+        /** @description How a machine is doing. */
+        MachineReport: {
+            devices: components["schemas"]["Device"][];
+            platform: string;
+            program_version: string;
         };
         Made: {
             /**
@@ -6089,6 +6618,11 @@ export interface components {
              * @description The membership's version now.
              */
             version: number;
+        };
+        MadeAdapter: {
+            adapter: components["schemas"]["Adapter"];
+            secret?: string | null;
+            shown_before: boolean;
         };
         MadeKey: components["schemas"]["ApiKey"] & {
             /** @description The key itself, only in the first answer. Harbor does not keep it. */
@@ -6287,6 +6821,14 @@ export interface components {
              */
             take?: string[];
         };
+        /** @description Something that has to be put right first, and the record where that is done. */
+        MergeStop: {
+            /** Format: uuid */
+            person_id?: string | null;
+            /** Format: uuid */
+            program_id?: string | null;
+            text: string;
+        };
         Merged: {
             /** Format: uuid */
             id: string;
@@ -6303,6 +6845,165 @@ export interface components {
             id: string;
             name: string;
             reason: string;
+        };
+        MessageBlock: {
+            text: string;
+            /** @enum {string} */
+            type: "text";
+        } | {
+            link: string;
+            text: string;
+            /** @enum {string} */
+            type: "button";
+        } | {
+            rows: components["schemas"]["MessageDetail"][];
+            /** @enum {string} */
+            type: "details";
+        } | {
+            /** @enum {string} */
+            type: "address";
+        };
+        MessageDetail: {
+            label: string;
+            value: string;
+        };
+        MessageDraft: {
+            text: components["schemas"]["MessageText"];
+            version: number;
+            wrongs: components["schemas"]["MessageTextProblem"][];
+        };
+        MessageKind: {
+            ahead?: number | null;
+            ahead_unit?: string | null;
+            any_hour: boolean;
+            changed: boolean;
+            draft: boolean;
+            email: boolean;
+            event?: string | null;
+            failed_30_days: number;
+            group: string;
+            kind: string;
+            missing?: string | null;
+            name: string;
+            news: boolean;
+            own: boolean;
+            sent_30_days: number;
+            sms: boolean;
+            switched_on: boolean;
+            to_staff: boolean;
+            version: number;
+            when: string;
+        };
+        MessageKindText: {
+            draft?: null | components["schemas"]["MessageDraft"];
+            from: string;
+            kind: components["schemas"]["MessageKind"];
+            links: components["schemas"]["MessageLinkHint"][];
+            text: components["schemas"]["MessageText"];
+            versions: components["schemas"]["MessageTextVersion"][];
+            words: components["schemas"]["MessageWordHint"][];
+        };
+        MessageLinkHint: {
+            known: boolean;
+            label: string;
+            name: string;
+            needed: boolean;
+        };
+        MessagePage: {
+            messages: components["schemas"]["MessageRow"][];
+            /** Format: uuid */
+            next?: string | null;
+        };
+        MessagePreview: {
+            mail: components["schemas"]["FinishedMail"];
+            sms: string;
+            sms_parts: number;
+            wrongs: components["schemas"]["MessageTextProblem"][];
+        };
+        MessageRow: {
+            about?: string | null;
+            adapter?: string | null;
+            address?: string | null;
+            body: string;
+            channel: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            due_at: string;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** Format: date-time */
+            sent_at?: string | null;
+            state: string;
+            subject: string;
+            test: boolean;
+            why?: string | null;
+        };
+        MessageRule: {
+            /** Format: uuid */
+            club_id: string;
+            language?: string | null;
+            most_a_day: number;
+            phone?: string | null;
+            postal?: string | null;
+            price_days: number;
+            quiet_from: string;
+            quiet_until: string;
+            /** Format: date-time */
+            sends_from?: string | null;
+            version: number;
+        };
+        MessageSetup: {
+            address?: string | null;
+            language: string;
+            links: {
+                [key: string]: string;
+            };
+            version: number;
+        };
+        MessageText: {
+            blocks: components["schemas"]["MessageBlock"][];
+            preview?: string;
+            sms?: string;
+            subject: string;
+        };
+        MessageTextBack: {
+            /** Format: uuid */
+            club_id?: string | null;
+            language: string;
+            number?: number | null;
+        };
+        MessageTextProblem: {
+            field: string;
+            says: string;
+        };
+        MessageTextVersion: {
+            back: boolean;
+            number: number;
+            /** Format: date-time */
+            published_at: string;
+            published_by?: string | null;
+        };
+        MessageWord: {
+            address: string;
+            /** Format: uuid */
+            message_id?: string | null;
+            reference?: string | null;
+            said?: string | null;
+            type: string;
+        };
+        MessageWordAnswer: {
+            reply?: string | null;
+        };
+        MessageWordHint: {
+            example: string;
+            label: string;
+            name: string;
+            needed: boolean;
         };
         /** @description A day on which something about the membership changes, and how it stands from then on. */
         Moment: {
@@ -6345,6 +7046,21 @@ export interface components {
             month: string;
             /** Format: int64 */
             started: number;
+        };
+        Movement: {
+            by?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            /** @description The other club of a transfer. */
+            other_club?: string | null;
+            /** Format: int32 */
+            quantity: number;
+            reason?: string | null;
+            /** Format: uuid */
+            sale_id?: string | null;
         };
         MyDay: {
             /** @description Days in the week around it with something on. */
@@ -6405,6 +7121,27 @@ export interface components {
             must: boolean;
             /** @description The table it is about. Empty for the whole move. */
             table: string;
+        };
+        Needed: {
+            kind: string;
+            /** Format: date */
+            last_signed_on?: string | null;
+            renew_months?: number | null;
+            /** Format: uuid */
+            requirement_id: string;
+            signer: string;
+            stops_entry: boolean;
+            /** Format: uuid */
+            template_version_id: string;
+            title: string;
+            why: string;
+        };
+        NewAdapter: {
+            channel?: string;
+            from?: string | null;
+            kind: string;
+            name: string;
+            url?: string | null;
         };
         NewAgreement: {
             /** Format: int32 */
@@ -6493,6 +7230,11 @@ export interface components {
              */
             person_id?: string | null;
         };
+        NewCard: {
+            /** @description `card`, `band` or `barcode`. */
+            kind?: string;
+            value: string;
+        };
         NewChange: components["schemas"]["Wanted"] & {
             /**
              * Format: date
@@ -6508,6 +7250,42 @@ export interface components {
             contact_email?: string | null;
             contact_name?: string | null;
             name: string;
+        };
+        NewConsent: {
+            agreed: boolean;
+            channel: string;
+            how: string;
+            purpose: string;
+        };
+        NewDeskEntry: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            guest_pass_id?: string | null;
+            /** @description True lets them in. False turns them away. */
+            let_in: boolean;
+            /** @description Why. Needed to turn someone away, and to let in someone Harbor refuses. */
+            note?: string | null;
+            /**
+             * Format: uuid
+             * @description The person, or the guest pass.
+             */
+            person_id?: string | null;
+            /** Format: uuid */
+            point_id?: string | null;
+        };
+        NewDeskPayment: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description How it is paid. On account makes no sense here and is refused. */
+            payments: components["schemas"]["PayWith"][];
+            /**
+             * Format: uuid
+             * @description Whose balance it goes toward.
+             */
+            person_id: string;
+            /** Format: uuid */
+            point_id?: string | null;
         };
         NewEmployee: {
             email?: string | null;
@@ -6552,6 +7330,22 @@ export interface components {
             label?: string;
             /** Format: uuid */
             role_id: string;
+        };
+        NewGuest: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description An email or a phone, when they give one. */
+            contact?: string | null;
+            /** @description Needed when the member has no passes left, or there is no member. */
+            extra_reason?: string | null;
+            /** Format: uuid */
+            host_person_id?: string | null;
+            name: string;
+            /**
+             * Format: date
+             * @description Today when empty.
+             */
+            valid_on?: string | null;
         };
         NewHold: {
             /** @description `upkeep`, `rental`, `own_use`, or a kind the club added. */
@@ -6642,6 +7436,18 @@ export interface components {
             name: string;
             permissions: string[];
         };
+        NewLetterRule: {
+            event_type: string;
+            /** Format: uuid */
+            template_id: string;
+        };
+        NewMachine: {
+            /** @description `desk`, `door` or `gate`. */
+            kind: string;
+            name: string;
+            /** Format: uuid */
+            point_id: string;
+        };
         NewMembership: (components["schemas"]["SetPrice"] | null) & {
             /** Format: uuid */
             agreement_id?: string | null;
@@ -6669,6 +7475,28 @@ export interface components {
              */
             starts_on?: string | null;
         };
+        NewMessageKind: {
+            event_type: string;
+            name: string;
+            news?: boolean;
+        };
+        NewMovement: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description `delivery`, `recount`, `adjustment`, `write_off` or `transfer`. */
+            kind: string;
+            /**
+             * Format: int32
+             * @description How many came, were lost or were sent. For a recount, how many there are. For an adjustment, more or fewer.
+             */
+            quantity: number;
+            reason?: string | null;
+            /**
+             * Format: uuid
+             * @description Where a transfer goes.
+             */
+            to_club_id?: string | null;
+        };
         NewNote: {
             /** @description Bring it up at the front desk the next time they come in. */
             at_desk?: boolean;
@@ -6680,6 +7508,9 @@ export interface components {
             club_id?: string | null;
             /** @description Only staff of that club may read it. */
             club_only?: boolean;
+        };
+        NewPaperHold: {
+            why: string;
         };
         NewPattern: {
             /** Format: uuid */
@@ -6725,6 +7556,13 @@ export interface components {
             phone?: string | null;
             preferred_name?: string | null;
         };
+        NewPoint: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description `desk` or `door`. */
+            kind: string;
+            name: string;
+        };
         NewProvider: {
             /** @description The address people open Harbor at. */
             address: string;
@@ -6763,6 +7601,43 @@ export interface components {
             space_id: string;
             starts_local: string;
         };
+        NewRequirement: {
+            activity?: string | null;
+            age_from?: number | null;
+            age_to?: number | null;
+            /** Format: uuid */
+            club_id?: string | null;
+            each_version?: boolean;
+            /** Format: uuid */
+            plan_id?: string | null;
+            renew_months?: number | null;
+            signer?: string;
+            stops_entry?: boolean;
+            /** Format: uuid */
+            template_id: string;
+        };
+        NewReturn: {
+            lines: components["schemas"]["ReturnLine"][];
+            /** @description How the money goes back. Together exactly what these lines cost. */
+            payments: components["schemas"]["PayWith"][];
+            /** Format: uuid */
+            point_id?: string | null;
+            reason: string;
+        };
+        NewSale: {
+            /** Format: uuid */
+            club_id: string;
+            lines: components["schemas"]["CartLine"][];
+            /** @description Together exactly the total. */
+            payments: components["schemas"]["PayWith"][];
+            /**
+             * Format: uuid
+             * @description Empty for a walk-in.
+             */
+            person_id?: string | null;
+            /** Format: uuid */
+            point_id?: string | null;
+        };
         NewSession: {
             /** Format: uuid */
             activity_id: string;
@@ -6793,6 +7668,15 @@ export interface components {
             /** Format: int32 */
             waitlist_size?: number | null;
         };
+        NewSignLink: {
+            address: string;
+            at_desk?: boolean;
+            /** Format: uuid */
+            club_id?: string | null;
+            send?: boolean;
+            /** Format: uuid */
+            signer_person_id?: string | null;
+        };
         NewStaff: {
             email: string;
             name: string;
@@ -6803,6 +7687,11 @@ export interface components {
         NewTeam: {
             /** Format: uuid */
             captain_id?: string | null;
+            name: string;
+        };
+        NewTemplate: components["schemas"]["Text"] & {
+            /** @description `waiver`, `contract`, `form` or `letter`. */
+            kind: string;
             name: string;
         };
         NewTie: {
@@ -6821,6 +7710,20 @@ export interface components {
              * @description Who they are about.
              */
             to_person_id: string;
+        };
+        NewTrigger: {
+            /** Format: uuid */
+            adapter_id: string;
+            any_hour?: boolean;
+            event_type: string;
+            purpose?: string;
+            /** Format: uuid */
+            template_id: string;
+        };
+        NewsStop: {
+            channel: string;
+            club?: string | null;
+            stopped: boolean;
         };
         Note: {
             /** @description Comes up at the front desk until someone has dealt with it. */
@@ -6936,6 +7839,15 @@ export interface components {
             system: string;
             value: string;
         };
+        OpenDrawer: {
+            /**
+             * Format: int64
+             * @description The cash in it to begin with.
+             */
+            float_minor: number;
+            /** Format: uuid */
+            point_id: string;
+        };
         OpenSession: {
             /** @description The browser and the kind of machine. */
             device: string;
@@ -7016,8 +7928,39 @@ export interface components {
             /** @description The record that would be kept. */
             keep: components["schemas"]["Side"];
             other: components["schemas"]["Side"];
+            /** @description What both have, and how it becomes once. */
+            settles: string[];
             /** @description What has to be put right first. Empty when they can be made one. */
-            stops: string[];
+            stops: components["schemas"]["MergeStop"][];
+        };
+        /** @description The code to type into a machine, once. */
+        PairCode: {
+            /** @description Shown once. */
+            code?: string | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: uuid */
+            machine_id: string;
+            /** @description This is the answer to a repeat. What is shown once is no longer in it. */
+            shown_before: boolean;
+        };
+        /** @description What a machine is given once, when it is paired. */
+        Paired: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** @description Its own key. It is shown to nobody and works for this club's doors and nothing else. */
+            key: string;
+            /** Format: uuid */
+            machine_id: string;
+            name: string;
+            /** @description Checks codes and allow lists. */
+            public_key: string;
+            /**
+             * Format: int64
+             * @description The last number taken from it. A machine that is paired again counts on from here.
+             */
+            sequence: number;
         };
         /** @description A document that still has to be signed. */
         Paper: {
@@ -7030,6 +7973,67 @@ export interface components {
             person_id: string;
             /** @example Liability waiver */
             title: string;
+        };
+        PaperBefore: {
+            by_guardian?: boolean;
+            /** Format: date */
+            good_until?: string | null;
+            old_id?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            signed_name: string;
+            /** Format: date */
+            signed_on: string;
+            system?: string | null;
+            /** Format: uuid */
+            template_id: string;
+        };
+        PaperBeforeProblem: {
+            detail: string;
+            row: number;
+        };
+        PaperHold: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            placed_at: string;
+            placed_by?: string | null;
+            why: string;
+        };
+        PaperToSign: {
+            age?: number | null;
+            body: string;
+            /** Format: uuid */
+            document_id?: string | null;
+            person: string;
+            /** Format: uuid */
+            person_id: string;
+            questions: components["schemas"]["Question"][];
+            signed_as: string;
+            /** Format: uuid */
+            template_version_id: string;
+            text_sha256: string;
+            title: string;
+        };
+        Papers: {
+            attachments: components["schemas"]["Attachment"][];
+            documents: components["schemas"]["DocumentRow"][];
+            forget?: null | components["schemas"]["ForgetRequest"];
+            hold?: null | components["schemas"]["PaperHold"];
+            links_by_hand: boolean;
+            needed: components["schemas"]["Needed"][];
+            signers: components["schemas"]["Signer"][];
+        };
+        PapersBefore: {
+            /** Format: uuid */
+            club_id?: string | null;
+            papers: components["schemas"]["PaperBefore"][];
+            signed_in: string;
+        };
+        PapersBeforeResult: {
+            known: number;
+            problems: components["schemas"]["PaperBeforeProblem"][];
+            written: number;
         };
         PartForm: {
             /** Format: int32 */
@@ -7137,6 +8141,40 @@ export interface components {
             made: string[];
             pattern?: components["schemas"]["Pattern"] | null;
         };
+        PayMethod: {
+            /** @description What the clerk must write down, when there is something. */
+            asks?: string | null;
+            code: string;
+            name: string;
+            /** @description Whether Harbor can take it yet. */
+            ready: boolean;
+            switched_on: boolean;
+        };
+        PayMethodChoice: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description Every way this club takes. */
+            methods: string[];
+        };
+        PayWith: {
+            /** Format: int64 */
+            amount_minor: number;
+            method: string;
+            /**
+             * Format: uuid
+             * @description Whose account is charged, for on account.
+             */
+            payer_id?: string | null;
+            reference?: string | null;
+        };
+        /** @description An account this person may charge to: their own, or that of someone who pays for them. */
+        Payer: {
+            name: string;
+            /** Format: int64 */
+            owes_minor: number;
+            /** Format: uuid */
+            person_id: string;
+        };
         PaymentAsk: {
             /** Format: uuid */
             club_id: string;
@@ -7209,6 +8247,9 @@ export interface components {
             home_club_id?: string | null;
             last_name?: string | null;
             preferred_name?: string | null;
+        };
+        PersonLanguage: {
+            language?: string | null;
         };
         PersonPage: {
             /**
@@ -7325,6 +8366,16 @@ export interface components {
              */
             usual_minor?: number | null;
         };
+        PlanAccess: {
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+            /** @description Empty means its own club at any time. */
+            stretches: components["schemas"]["Stretch"][];
+        };
+        PlanAccessChange: {
+            stretches: components["schemas"]["Stretch"][];
+        };
         Player: {
             /** Format: uuid */
             id: string;
@@ -7333,6 +8384,38 @@ export interface components {
             person_id: string;
             /** @description `invited`, `playing`, `declined` or `left`. */
             state: string;
+        };
+        Point: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `desk` or `door`. */
+            kind: string;
+            name: string;
+            /** Format: int32 */
+            version: number;
+        };
+        Preview: {
+            address?: string | null;
+            /**
+             * Format: date-time
+             * @description When it would go, by the quiet hours.
+             */
+            at: string;
+            body: string;
+            /** @description Who would read it. */
+            reader: string;
+            subject: string;
+            why_not?: string | null;
+            would_send: boolean;
+        };
+        PreviewAsk: {
+            /** Format: uuid */
+            club_id?: string | null;
+            dark?: boolean;
+            language: string;
+            text?: null | components["schemas"]["MessageText"];
         };
         PriceReason: {
             code: string;
@@ -7497,6 +8580,15 @@ export interface components {
             /** Format: date */
             to: string;
         };
+        PublishEffect: {
+            sign_again: number;
+        };
+        PublishMessageText: {
+            /** Format: uuid */
+            club_id?: string | null;
+            language: string;
+            version: number;
+        };
         PublishReview: {
             items: components["schemas"]["Item"][];
             published: boolean;
@@ -7544,6 +8636,23 @@ export interface components {
         };
         QualificationForm: {
             name: string;
+        };
+        Question: {
+            choices?: string[];
+            health?: boolean;
+            key: string;
+            label: string;
+            needed?: boolean;
+            type: string;
+        };
+        QuietHours: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description By the club's clock, such as 21:00:00. The same time twice means no quiet hours. */
+            quiet_from: string;
+            quiet_until: string;
+            /** Format: int32 */
+            version: number;
         };
         /** @description What selling it would mean. */
         Quote: {
@@ -7735,11 +8844,39 @@ export interface components {
             /** @description `approved`, `declined` or `withdrawn`. */
             state: string;
         };
+        Requirement: {
+            activity?: string | null;
+            age_from?: number | null;
+            age_to?: number | null;
+            club?: string | null;
+            /** Format: uuid */
+            club_id?: string | null;
+            each_version: boolean;
+            /** Format: uuid */
+            id: string;
+            plan?: string | null;
+            /** Format: uuid */
+            plan_id?: string | null;
+            renew_months?: number | null;
+            signer: string;
+            stops_entry: boolean;
+            template: string;
+            /** Format: uuid */
+            template_id: string;
+        };
         Return: {
             code?: string | null;
             error?: string | null;
             /** @description What the sign-in page sent back in the address. */
             state: string;
+        };
+        ReturnLine: {
+            /** Format: uuid */
+            line_id: string;
+            /** Format: int32 */
+            quantity: number;
+            /** @description Put back on the shelf. False when it is broken. */
+            to_shelf: boolean;
         };
         Review: {
             examples: components["schemas"]["Example"][];
@@ -7751,6 +8888,9 @@ export interface components {
             client_id?: string | null;
             /** @description The refresh token or the access token. */
             token?: string | null;
+        };
+        RightProof: {
+            how: string;
         };
         Role: {
             about: string;
@@ -7850,11 +8990,114 @@ export interface components {
             waitlist_cutoff_minutes: number;
             who: string;
         };
+        Sale: components["schemas"]["SaleHead"] & {
+            lines: components["schemas"]["SaleLine"][];
+            payments: components["schemas"]["SalePayment"][];
+        };
+        SaleHead: {
+            by?: string | null;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date-time */
+            created_at: string;
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `sale`, `return` or `payment`. */
+            kind: string;
+            /** Format: int64 */
+            net_minor: number;
+            /**
+             * Format: int64
+             * @description The number on the receipt.
+             */
+            number: number;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            reason?: string | null;
+            /** Format: uuid */
+            returns_id?: string | null;
+            /** Format: int64 */
+            tax_minor: number;
+            /** Format: int64 */
+            total_minor: number;
+        };
+        SaleLine: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            item_id: string;
+            name: string;
+            /** Format: int64 */
+            off_minor: number;
+            off_reason?: string | null;
+            /** Format: int32 */
+            quantity: number;
+            /**
+             * Format: int64
+             * @description How many of them came back since.
+             */
+            returned: number;
+            /** Format: int64 */
+            tax_minor: number;
+            /** Format: int64 */
+            unit_minor: number;
+        };
+        SalePayment: {
+            /** Format: int64 */
+            amount_minor: number;
+            /**
+             * Format: int64
+             * @description How much of it can still go back the same way.
+             */
+            left_minor: number;
+            method: string;
+            name: string;
+            payer?: string | null;
+            /**
+             * Format: uuid
+             * @description Whose account was charged.
+             */
+            payer_id?: string | null;
+            reference?: string | null;
+        };
+        SaveMessageDraft: {
+            /** Format: uuid */
+            club_id?: string | null;
+            language: string;
+            text: components["schemas"]["MessageText"];
+            version: number;
+        };
         /** @description One thing the terms say about it. */
         Says: {
             /** @description False when the change goes against it, and saving needs `waive`. */
             ok: boolean;
             text: string;
+        };
+        Scan: {
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: uuid
+             * @description The desk it was scanned at.
+             */
+            point_id?: string | null;
+            /** @description What the scanner typed. */
+            text: string;
+        };
+        ScanAnswer: {
+            /** @description They were already scanned a moment ago, so nothing new was written. */
+            again: boolean;
+            card?: components["schemas"]["DeskCard"] | null;
+            entry?: components["schemas"]["EntryRow"] | null;
+            guest?: components["schemas"]["Guest"] | null;
+            item?: components["schemas"]["Shelf"] | null;
+            /** @description `person`, `guest`, `item` or `unknown`. */
+            kind: string;
+            /** @description For `unknown`: what to say. */
+            words?: string | null;
         };
         /** @description A kind the club can choose from. */
         ScheduleKind: {
@@ -7938,6 +9181,21 @@ export interface components {
             /** @description Send the file here with PUT within 15 minutes. */
             url: string;
         };
+        SenderAsk: {
+            key_name?: string | null;
+        };
+        SenderCheck: {
+            /** Format: date-time */
+            asked_at: string;
+            found?: components["schemas"]["SenderRecord"][] | null;
+            /** Format: date-time */
+            read_at?: string | null;
+        };
+        SenderRecord: {
+            name: string;
+            says: string;
+            state: string;
+        };
         Session: {
             email: string;
             /** Format: date-time */
@@ -8016,6 +9274,32 @@ export interface components {
             /** @description A code from the list of price reasons, such as `staff_override`. */
             price_reason: string;
         };
+        /** @description An item as it stands at one club. */
+        Shelf: {
+            barcodes: string[];
+            category?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            /** @description A service is sold and never counted. */
+            counted: boolean;
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            low_at?: number | null;
+            name: string;
+            /** Format: int32 */
+            on_hand: number;
+            /** Format: int64 */
+            price_minor: number;
+            /**
+             * Format: int32
+             * @description Hundredths of a percent, added to the price.
+             */
+            tax_rate: number;
+            /** Format: int32 */
+            version: number;
+        };
         Side: {
             address?: string | null;
             /** Format: date */
@@ -8054,6 +9338,9 @@ export interface components {
              */
             person_id?: string | null;
         };
+        SignCode: {
+            code: string;
+        };
         SignInOptions: {
             /** @description Whether one time links are used here. */
             links: boolean;
@@ -8072,6 +9359,31 @@ export interface components {
              */
             session_hours: number;
         };
+        SignPage: {
+            asks_code: boolean;
+            at_desk: boolean;
+            club: string;
+            code_sent_to?: string | null;
+            electronic?: string | null;
+            finished: boolean;
+            papers: components["schemas"]["PaperToSign"][];
+            signer: string;
+        };
+        SignPass: {
+            pass: string;
+        };
+        Signature: {
+            agreed: boolean;
+            answers?: Record<string, never>;
+            drawn?: number[][][] | null;
+            may_sign?: boolean;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: uuid */
+            template_version_id: string;
+            text_sha256: string;
+        };
         /** @description When a sign-in was last used and where, for the member to look at. */
         SignedIn: {
             /** @description The website or app. */
@@ -8087,9 +9399,47 @@ export interface components {
             /** @description The one this request was made with. */
             this_one: boolean;
         };
+        /** @description The list as it travels: the exact text that was signed, and the signature over it. */
+        SignedList: {
+            list: string;
+            signature: string;
+        };
         SignedOut: {
             /** @description Where to send the browser so that the sign-in page forgets it too. */
             go_to?: string | null;
+        };
+        Signer: {
+            name: string;
+            /** Format: date-time */
+            noted_at?: string | null;
+            noted_by?: string | null;
+            /** Format: uuid */
+            person_id: string;
+            proof?: string | null;
+            /** Format: uuid */
+            relationship_id: string;
+        };
+        SigningLink: {
+            /** Format: date-time */
+            expires_at: string;
+            papers: string[];
+            sent: boolean;
+            shown_before: boolean;
+            signer: string;
+            /** Format: uuid */
+            signer_person_id: string;
+            url?: string | null;
+        };
+        SigningRule: {
+            asks_code: boolean;
+            /** Format: uuid */
+            club_id: string;
+            electronic?: string | null;
+            /** Format: date */
+            lets_in_until?: string | null;
+            links_by_hand: boolean;
+            needs_proof: boolean;
+            version: number;
         };
         /** @description What is kept of a table to show it on screen and to try a recipe on. */
         Sketch: {
@@ -8227,11 +9577,36 @@ export interface components {
             /** Format: int32 */
             waitlist_left: number;
         };
+        StillKept: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** Format: date */
+            until?: string | null;
+        };
+        /** @description One stretch of the week a plan opens the door. */
+        Stretch: {
+            /** Format: int32 */
+            closes: number;
+            /** @description 1 is Monday and 7 is Sunday. */
+            days: number[];
+            /** @description Any club, and not only the one the membership belongs to. */
+            every_club: boolean;
+            /**
+             * Format: int32
+             * @description Minutes after midnight at the club. 1440 is the end of the day.
+             */
+            opens: number;
+        };
         /**
          * @description What the rows of a table are.
          * @enum {string}
          */
         Subject: "people" | "memberships" | "plans" | "clubs" | "balances" | "notes" | "ignore";
+        SwitchOff: {
+            /** @description Such as "Stolen" or "Replaced". */
+            reason: string;
+        };
         TableKind: {
             about: string;
             fields: components["schemas"]["FieldChoice"][];
@@ -8247,9 +9622,17 @@ export interface components {
             name: string;
             subject: components["schemas"]["Subject"];
         };
+        TakeBack: {
+            /** Format: uuid */
+            said_by?: string | null;
+            why: string;
+        };
         TakeCover: {
             /** Format: uuid */
             instructor_id: string;
+        };
+        TakeOff: {
+            why: string;
         };
         Taught: {
             /**
@@ -8313,6 +9696,38 @@ export interface components {
             /** Format: int64 */
             won: number;
         };
+        Template: {
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            name: string;
+            versions: components["schemas"]["Version"][];
+        };
+        TemplateRow: {
+            draft: boolean;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            live?: number | null;
+            /** Format: date-time */
+            live_since?: string | null;
+            name: string;
+            signed_count: number;
+        };
+        TestSend: components["schemas"]["PreviewAsk"] & {
+            /** Format: uuid */
+            adapter_id: string;
+            /** @description Where to send it: your own address. */
+            address: string;
+        };
+        TestSent: {
+            address: string;
+        };
+        Text: {
+            body: string;
+            questions?: components["schemas"]["Question"][];
+            title: string;
+        };
         TieChange: {
             /**
              * Format: date
@@ -8365,6 +9780,20 @@ export interface components {
             planned: number;
             sessions: components["schemas"]["ClassSession"][];
             time_zone: string;
+        };
+        /** @description Something to do about the person at the desk. */
+        Todo: {
+            /**
+             * Format: uuid
+             * @description The note or the account it is about.
+             */
+            about_id?: string | null;
+            /** Format: int64 */
+            amount_minor?: number | null;
+            /** @description `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`. */
+            code: string;
+            currency?: string | null;
+            text: string;
         };
         /** @description Sent as `application/x-www-form-urlencoded`, as OAuth says. */
         TokenAsk: {
@@ -8429,15 +9858,61 @@ export interface components {
             /** Format: int64 */
             people: number;
         };
+        Trigger: {
+            adapter: string;
+            /** Format: uuid */
+            adapter_id: string;
+            /** @description Sent at night too. */
+            any_hour: boolean;
+            event_type: string;
+            /** Format: int64 */
+            failed_30_days: number;
+            /** Format: uuid */
+            id: string;
+            /** @description `service` is about what they hold, and goes to everyone who did not say no. `news` goes only to those who said yes. */
+            purpose: string;
+            /** Format: int64 */
+            sent_30_days: number;
+            template: string;
+            /** Format: uuid */
+            template_id: string;
+        };
         Trip: {
             /** @description The sign-in page to send the browser to. */
             url: string;
+        };
+        Try: {
+            /** Format: int32 */
+            number: number;
+            problem?: string | null;
+            /**
+             * Format: int32
+             * @description What the other side answered. Empty when it did not.
+             */
+            status?: number | null;
+            /** Format: int32 */
+            took_ms: number;
+            /** Format: date-time */
+            tried_at: string;
         };
         /** @description One of their words that Harbor does not know. */
         Unknown: {
             field: string;
             rows: number;
             value: string;
+        };
+        Unsigned: {
+            /** Format: date */
+            birth_date?: string | null;
+            email?: string | null;
+            name: string;
+            papers: components["schemas"]["Needed"][];
+            /** Format: uuid */
+            person_id: string;
+        };
+        UnsignedPage: {
+            count: number;
+            people: components["schemas"]["Unsigned"][];
         };
         Upcoming: components["schemas"]["MembershipEntry"] & {
             club: string;
@@ -8467,6 +9942,18 @@ export interface components {
             /** @description `current`, `available`, `updating`, `taken_back`, `busy` or `problem`. */
             state?: string | null;
             target?: string | null;
+        };
+        Version: {
+            body: string;
+            /** Format: uuid */
+            id: string;
+            number: number;
+            /** Format: date-time */
+            published_at?: string | null;
+            published_by?: string | null;
+            questions: components["schemas"]["Question"][];
+            title: string;
+            version: number;
         };
         /** @description What to change. Days are days at the club. */
         Wanted: {
@@ -8597,1487 +10084,6 @@ export interface components {
             kind: string;
             name: string;
         };
-        WordChoice: {
-            label: string;
-            value: string;
-        };
-        Adapter: {
-            channel: string;
-            from?: string | null;
-            /** Format: uuid */
-            id: string;
-            kind: string;
-            links_by?: string | null;
-            name: string;
-            switched_on: boolean;
-            url?: string | null;
-            version: number;
-        };
-        AdapterChange: {
-            switched_on: boolean;
-        };
-        AddressStop: {
-            address: string;
-            channel: string;
-            /** Format: date-time */
-            created_at: string;
-            /** Format: uuid */
-            id: string;
-            person?: string | null;
-            /** Format: uuid */
-            person_id?: string | null;
-            said?: string | null;
-            why: string;
-        };
-        AnswerRow: {
-            label: string;
-            type: string;
-            value: Record<string, never>;
-        };
-        AskToForget: {
-            why: string;
-        };
-        AtHome: {
-            /** Format: int32 */
-            age?: number | null;
-            allowed: boolean;
-            /** @description Came in today. */
-            inside: boolean;
-            name: string;
-            /** Format: uuid */
-            person_id: string;
-            /** Format: int32 */
-            photo?: number | null;
-        };
-        Attachment: {
-            added_by?: string | null;
-            content_type: string;
-            /** Format: date-time */
-            created_at: string;
-            /** Format: uuid */
-            id: string;
-            name: string;
-            private: boolean;
-            size_bytes: number;
-        };
-        AuditSeal: {
-            number: number;
-            rows_total: number;
-            seal: string;
-            /** Format: date-time */
-            since: string;
-            /** Format: date-time */
-            until: string;
-        };
-        AuditSeals: {
-            broken: components["schemas"]["AuditSeal"][];
-            /** Format: date-time */
-            checked_at?: string | null;
-            /** Format: date-time */
-            sealed_until?: string | null;
-            seals: number;
-        };
-        Card: {
-            /** Format: date-time */
-            created_at: string;
-            /** Format: date-time */
-            ended_at?: string | null;
-            ended_why?: string | null;
-            /**
-             * Format: uuid
-             * @description Empty for a card that came from an old system.
-             */
-            id?: string | null;
-            kind: string;
-            value: string;
-        };
-        CartLine: {
-            /** Format: uuid */
-            item_id: string;
-            /**
-             * Format: int64
-             * @description Taken off the whole line.
-             */
-            off_minor?: number;
-            off_reason?: string | null;
-            /** Format: int32 */
-            quantity: number;
-            /**
-             * Format: int64
-             * @description The price the clerk saw. The sale is refused if it has changed since.
-             */
-            unit_minor: number;
-        };
-        Consent: {
-            agreed: boolean;
-            channel: string;
-            how?: string | null;
-            /** Format: date-time */
-            noted_at?: string | null;
-            noted_by?: string | null;
-            purpose: string;
-        };
-        CountDrawer: {
-            /**
-             * Format: int64
-             * @description All the cash in it now.
-             */
-            counted_minor: number;
-            /** @description Needed when it is not what it should be. */
-            note?: string | null;
-        };
-        DeliveryDetail: {
-            attempts: components["schemas"]["Try"][];
-            /** @description Exactly what was sent. */
-            body: string;
-            delivery: components["schemas"]["WebhookDelivery"];
-        };
-        DeliveryPage: {
-            deliveries: components["schemas"]["WebhookDelivery"][];
-            /** Format: uuid */
-            next?: string | null;
-        };
-        /** @description Everything the desk needs about one person. */
-        DeskCard: {
-            /** Format: int32 */
-            age?: number | null;
-            decision: components["schemas"]["EntryDecision"];
-            first_name: string;
-            goes_by?: string | null;
-            /**
-             * Format: int64
-             * @description Guests they may still bring this month.
-             */
-            guests_left: number;
-            home_club?: string | null;
-            household: components["schemas"]["AtHome"][];
-            /** Format: date */
-            joined_on?: string | null;
-            /**
-             * Format: date-time
-             * @description The last time they came in before now.
-             */
-            last_in?: string | null;
-            last_name: string;
-            payers: components["schemas"]["Payer"][];
-            /** Format: uuid */
-            person_id: string;
-            /**
-             * Format: int32
-             * @description Changes when the photo does. Empty when there is none.
-             */
-            photo?: number | null;
-            todos: components["schemas"]["Todo"][];
-            /** Format: int64 */
-            visits_this_month: number;
-        };
-        DeskFound: {
-            guests: components["schemas"]["Guest"][];
-            items: components["schemas"]["Shelf"][];
-            people: components["schemas"]["FoundPerson"][];
-        };
-        Device: {
-            detail?: string | null;
-            /** @description `scanner` or `door`. */
-            kind: string;
-            name: string;
-            working: boolean;
-        };
-        DocumentRow: {
-            club?: string | null;
-            /** Format: date-time */
-            created_at: string;
-            file_sha256?: string | null;
-            /** Format: date */
-            good_until?: string | null;
-            has_health_answers: boolean;
-            /** Format: uuid */
-            id: string;
-            kind: string;
-            link_by?: string | null;
-            proven_by?: string | null;
-            recorded_by?: string | null;
-            sent_to?: string | null;
-            signed_as?: string | null;
-            signed_in?: string | null;
-            signed_name?: string | null;
-            signed_through?: string | null;
-            /** Format: date-time */
-            taken_back_at?: string | null;
-            taken_back_why?: string | null;
-            title: string;
-            witnessed_by?: string | null;
-        };
-        Drawer: {
-            /** Format: date-time */
-            closed_at?: string | null;
-            closed_by?: string | null;
-            /** Format: int64 */
-            counted_minor?: number | null;
-            currency: string;
-            /** Format: int64 */
-            expected_minor?: number | null;
-            /** Format: int64 */
-            float_minor: number;
-            /** Format: uuid */
-            id: string;
-            note?: string | null;
-            /** Format: date-time */
-            opened_at: string;
-            opened_by?: string | null;
-            point: string;
-            /** Format: uuid */
-            point_id: string;
-            /**
-             * Format: int64
-             * @description Cash taken less cash given back since it was opened.
-             */
-            taken_minor: number;
-        };
-        ElectronicYes: {
-            agreed: boolean;
-            text: string;
-        };
-        EndCard: {
-            /** @description Such as "Lost". */
-            reason: string;
-            value: string;
-        };
-        Endpoint: {
-            /** Format: date-time */
-            created_at: string;
-            /** Format: int64 */
-            delivered_7_days: number;
-            /** @description The events it is sent. Empty is every event. */
-            events: string[];
-            /** Format: int64 */
-            failed_7_days: number;
-            /** Format: uuid */
-            id: string;
-            /** Format: date-time */
-            last_delivered_at?: string | null;
-            name: string;
-            /**
-             * Format: date-time
-             * @description Until when the secret before this one signs too.
-             */
-            old_secret_until?: string | null;
-            /** Format: date-time */
-            switched_off_at?: string | null;
-            url: string;
-            /** Format: int32 */
-            version: number;
-            /** Format: int64 */
-            waiting: number;
-        };
-        EndpointFields: {
-            /** @description The events to send, such as `membership.started`. Empty is every event. */
-            events?: string[];
-            name: string;
-            /** @description Switched on. */
-            on?: boolean;
-            /** @description An https address outside your own network. */
-            url: string;
-        };
-        EntriesTaken: {
-            /**
-             * Format: int64
-             * @description Every entry up to this number is safe in Harbor.
-             */
-            sequence: number;
-        };
-        EntryCode: {
-            code: string;
-            /** Format: date-time */
-            good_until: string;
-            /** @description The same as a square to scan, as an SVG picture. */
-            picture: string;
-        };
-        EntryDecision: {
-            allowed: boolean;
-            /** @description The plan that opened the door. */
-            plan?: string | null;
-            /** @description `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. */
-            reason: string;
-            /**
-             * Format: date
-             * @description The last day of that plan, when it has one.
-             */
-            until?: string | null;
-            /** @description The same in a sentence for the person at the desk. */
-            words: string;
-        };
-        EntryPage: {
-            entries: components["schemas"]["EntryRow"][];
-            /**
-             * Format: int64
-             * @description Different people let in today, when a club was asked for.
-             */
-            in_today?: number | null;
-            /** Format: uuid */
-            next?: string | null;
-        };
-        EntryRow: {
-            /** Format: date-time */
-            happened_at: string;
-            /** @description `code`, `card`, `no_card` or `guest`. */
-            how: string;
-            /** Format: uuid */
-            id: string;
-            let_in: boolean;
-            /** @description The person or the guest. Empty when nobody knows who it was. */
-            name?: string | null;
-            note?: string | null;
-            /** @description Decided by a door that had lost its link. */
-            offline: boolean;
-            /** @description Let in though Harbor said no. */
-            overruled: boolean;
-            /** Format: uuid */
-            person_id?: string | null;
-            /** Format: int32 */
-            photo?: number | null;
-            point?: string | null;
-            reason: string;
-            /** @description Written by mistake, and no longer counted. */
-            undone: boolean;
-            words: string;
-        };
-        EntryRule: {
-            /**
-             * Format: int32
-             * @description How long doors work without a link.
-             */
-            allow_list_hours: number;
-            /** Format: uuid */
-            club_id: string;
-            /**
-             * Format: int32
-             * @description How long a code on a phone lasts.
-             */
-            code_seconds: number;
-            /**
-             * Format: int32
-             * @description Guests each member may bring in a month.
-             */
-            guest_passes_month: number;
-            /**
-             * Format: int64
-             * @description Owing more than this stops someone. Empty never does.
-             */
-            owes_limit_minor?: number | null;
-            /** Format: int32 */
-            version: number;
-        };
-        FinishedMail: {
-            html: string;
-            preview: string;
-            subject: string;
-            text: string;
-        };
-        ForgetRequest: {
-            /** Format: date-time */
-            approved_at?: string | null;
-            approved_by?: string | null;
-            /** Format: date-time */
-            asked_at: string;
-            asked_by?: string | null;
-            why: string;
-        };
-        Forgetting: {
-            goes: number;
-            request: components["schemas"]["ForgetRequest"];
-            stays: components["schemas"]["StillKept"][];
-        };
-        FoundPerson: {
-            /** Format: date */
-            birth_date?: string | null;
-            home_club?: string | null;
-            name: string;
-            /** Format: uuid */
-            person_id: string;
-            /** Format: int32 */
-            photo?: number | null;
-            plan?: string | null;
-            state?: string | null;
-        };
-        Guest: {
-            /** Format: date-time */
-            cancelled_at?: string | null;
-            /** Format: uuid */
-            club_id: string;
-            contact?: string | null;
-            host?: string | null;
-            /** Format: uuid */
-            host_id?: string | null;
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /** Format: date-time */
-            used_at?: string | null;
-            /** Format: date */
-            valid_on: string;
-        };
-        ItemTerms: {
-            barcodes: string[];
-            category?: string | null;
-            /** Format: uuid */
-            club_id: string;
-            counted: boolean;
-            /** Format: int32 */
-            low_at?: number | null;
-            name: string;
-            /**
-             * Format: int32
-             * @description How many are on the shelf now. Only for a new item.
-             */
-            on_hand?: number | null;
-            /** Format: int64 */
-            price_minor: number;
-            /**
-             * Format: int32
-             * @description Hundredths of a percent, added to the price.
-             */
-            tax_rate: number;
-        };
-        KeepRule: {
-            by_itself: boolean;
-            kind: string;
-            version: number;
-            years: number;
-        };
-        KindChoice: {
-            ahead?: number | null;
-            any_hour: boolean;
-            email: boolean;
-            sms: boolean;
-            switched_on: boolean;
-            version: number;
-        };
-        LetterRule: {
-            event_type: string;
-            /** Format: uuid */
-            id: string;
-            template: string;
-            /** Format: uuid */
-            template_id: string;
-        };
-        LiftStop: {
-            how: string;
-        };
-        LinkApproval: {
-            approved: boolean;
-        };
-        Machine: {
-            club: string;
-            /** Format: uuid */
-            club_id: string;
-            devices: components["schemas"]["Device"][];
-            /** Format: uuid */
-            id: string;
-            /** @description `desk`, `door` or `gate`. */
-            kind: string;
-            kind_name: string;
-            /** Format: date-time */
-            last_seen_at?: string | null;
-            name: string;
-            /**
-             * Format: date-time
-             * @description A pairing code is out and still works.
-             */
-            pair_until?: string | null;
-            /** Format: date-time */
-            paired_at?: string | null;
-            platform?: string | null;
-            point: string;
-            /** Format: uuid */
-            point_id: string;
-            program_version?: string | null;
-            /** @description `waiting` to be paired, `connected`, `quiet` or `off`. */
-            state: string;
-            /** Format: date-time */
-            switched_off_at?: string | null;
-            switched_off_why?: string | null;
-        };
-        MachineAnswer: {
-            decision: components["schemas"]["EntryDecision"];
-            /** Format: uuid */
-            person_id?: string | null;
-        };
-        MachineCheck: {
-            /** @description What the scanner read. */
-            text: string;
-        };
-        /** @description Someone who came to a machine. The machine numbers them, and Harbor takes each number once. */
-        MachineEntry: {
-            /** Format: date-time */
-            happened_at: string;
-            /** @description `code` or `card`. */
-            how: string;
-            /** Format: uuid */
-            id: string;
-            let_in: boolean;
-            offline: boolean;
-            /** Format: uuid */
-            person_id?: string | null;
-            reason: string;
-            /** Format: int64 */
-            sequence: number;
-            words: string;
-        };
-        /** @description How a machine is doing. */
-        MachineReport: {
-            devices: components["schemas"]["Device"][];
-            platform: string;
-            program_version: string;
-        };
-        MadeAdapter: {
-            adapter: components["schemas"]["Adapter"];
-            secret?: string | null;
-            shown_before: boolean;
-        };
-        MessageBlock: {
-            text: string;
-            /** @enum {string} */
-            type: "text";
-        } | {
-            link: string;
-            text: string;
-            /** @enum {string} */
-            type: "button";
-        } | {
-            rows: components["schemas"]["MessageDetail"][];
-            /** @enum {string} */
-            type: "details";
-        } | {
-            /** @enum {string} */
-            type: "address";
-        };
-        MessageDetail: {
-            label: string;
-            value: string;
-        };
-        MessageDraft: {
-            text: components["schemas"]["MessageText"];
-            version: number;
-            wrongs: components["schemas"]["MessageTextProblem"][];
-        };
-        MessageKind: {
-            ahead?: number | null;
-            ahead_unit?: string | null;
-            any_hour: boolean;
-            changed: boolean;
-            draft: boolean;
-            email: boolean;
-            event?: string | null;
-            failed_30_days: number;
-            group: string;
-            kind: string;
-            missing?: string | null;
-            name: string;
-            news: boolean;
-            own: boolean;
-            sent_30_days: number;
-            sms: boolean;
-            switched_on: boolean;
-            to_staff: boolean;
-            version: number;
-            when: string;
-        };
-        MessageKindText: {
-            draft?: null | components["schemas"]["MessageDraft"];
-            from: string;
-            kind: components["schemas"]["MessageKind"];
-            links: components["schemas"]["MessageLinkHint"][];
-            text: components["schemas"]["MessageText"];
-            versions: components["schemas"]["MessageTextVersion"][];
-            words: components["schemas"]["MessageWordHint"][];
-        };
-        MessageLinkHint: {
-            known: boolean;
-            label: string;
-            name: string;
-            needed: boolean;
-        };
-        MessagePage: {
-            messages: components["schemas"]["MessageRow"][];
-            /** Format: uuid */
-            next?: string | null;
-        };
-        MessagePreview: {
-            mail: components["schemas"]["FinishedMail"];
-            sms: string;
-            sms_parts: number;
-            wrongs: components["schemas"]["MessageTextProblem"][];
-        };
-        MessageRow: {
-            about?: string | null;
-            adapter?: string | null;
-            address?: string | null;
-            body: string;
-            channel: string;
-            /** Format: date-time */
-            created_at: string;
-            /** Format: date-time */
-            due_at: string;
-            /** Format: uuid */
-            id: string;
-            kind: string;
-            person?: string | null;
-            /** Format: uuid */
-            person_id?: string | null;
-            /** Format: date-time */
-            sent_at?: string | null;
-            state: string;
-            subject: string;
-            test: boolean;
-            why?: string | null;
-        };
-        MessageRule: {
-            /** Format: uuid */
-            club_id: string;
-            language?: string | null;
-            most_a_day: number;
-            phone?: string | null;
-            postal?: string | null;
-            price_days: number;
-            quiet_from: string;
-            quiet_until: string;
-            /** Format: date-time */
-            sends_from?: string | null;
-            version: number;
-        };
-        MessageSetup: {
-            address?: string | null;
-            language: string;
-            links: {
-                [key: string]: string;
-            };
-            version: number;
-        };
-        MessageText: {
-            blocks: components["schemas"]["MessageBlock"][];
-            preview?: string;
-            sms?: string;
-            subject: string;
-        };
-        MessageTextBack: {
-            /** Format: uuid */
-            club_id?: string | null;
-            language: string;
-            number?: number | null;
-        };
-        MessageTextProblem: {
-            field: string;
-            says: string;
-        };
-        MessageTextVersion: {
-            back: boolean;
-            number: number;
-            /** Format: date-time */
-            published_at: string;
-            published_by?: string | null;
-        };
-        MessageWord: {
-            address: string;
-            /** Format: uuid */
-            message_id?: string | null;
-            reference?: string | null;
-            said?: string | null;
-            type: string;
-        };
-        MessageWordAnswer: {
-            reply?: string | null;
-        };
-        MessageWordHint: {
-            example: string;
-            label: string;
-            name: string;
-            needed: boolean;
-        };
-        Movement: {
-            by?: string | null;
-            /** Format: date-time */
-            created_at: string;
-            /** Format: uuid */
-            id: string;
-            kind: string;
-            /** @description The other club of a transfer. */
-            other_club?: string | null;
-            /** Format: int32 */
-            quantity: number;
-            reason?: string | null;
-            /** Format: uuid */
-            sale_id?: string | null;
-        };
-        Needed: {
-            kind: string;
-            /** Format: date */
-            last_signed_on?: string | null;
-            renew_months?: number | null;
-            /** Format: uuid */
-            requirement_id: string;
-            signer: string;
-            stops_entry: boolean;
-            /** Format: uuid */
-            template_version_id: string;
-            title: string;
-            why: string;
-        };
-        NewAdapter: {
-            channel?: string;
-            from?: string | null;
-            kind: string;
-            name: string;
-            url?: string | null;
-        };
-        NewCard: {
-            /** @description `card`, `band` or `barcode`. */
-            kind?: string;
-            value: string;
-        };
-        NewConsent: {
-            agreed: boolean;
-            channel: string;
-            how: string;
-            purpose: string;
-        };
-        NewDeskEntry: {
-            /** Format: uuid */
-            club_id: string;
-            /** Format: uuid */
-            guest_pass_id?: string | null;
-            /** @description True lets them in. False turns them away. */
-            let_in: boolean;
-            /** @description Why. Needed to turn someone away, and to let in someone Harbor refuses. */
-            note?: string | null;
-            /**
-             * Format: uuid
-             * @description The person, or the guest pass.
-             */
-            person_id?: string | null;
-            /** Format: uuid */
-            point_id?: string | null;
-        };
-        NewDeskPayment: {
-            /** Format: uuid */
-            club_id: string;
-            /** @description How it is paid. On account makes no sense here and is refused. */
-            payments: components["schemas"]["PayWith"][];
-            /**
-             * Format: uuid
-             * @description Whose balance it goes toward.
-             */
-            person_id: string;
-            /** Format: uuid */
-            point_id?: string | null;
-        };
-        NewGuest: {
-            /** Format: uuid */
-            club_id: string;
-            /** @description An email or a phone, when they give one. */
-            contact?: string | null;
-            /** @description Needed when the member has no passes left, or there is no member. */
-            extra_reason?: string | null;
-            /** Format: uuid */
-            host_person_id?: string | null;
-            name: string;
-            /**
-             * Format: date
-             * @description Today when empty.
-             */
-            valid_on?: string | null;
-        };
-        NewLetterRule: {
-            event_type: string;
-            /** Format: uuid */
-            template_id: string;
-        };
-        NewMachine: {
-            /** @description `desk`, `door` or `gate`. */
-            kind: string;
-            name: string;
-            /** Format: uuid */
-            point_id: string;
-        };
-        NewMessageKind: {
-            event_type: string;
-            name: string;
-            news?: boolean;
-        };
-        NewMovement: {
-            /** Format: uuid */
-            club_id: string;
-            /** @description `delivery`, `recount`, `adjustment`, `write_off` or `transfer`. */
-            kind: string;
-            /**
-             * Format: int32
-             * @description How many came, were lost or were sent. For a recount, how many there are. For an adjustment, more or fewer.
-             */
-            quantity: number;
-            reason?: string | null;
-            /**
-             * Format: uuid
-             * @description Where a transfer goes.
-             */
-            to_club_id?: string | null;
-        };
-        NewPaperHold: {
-            why: string;
-        };
-        NewPoint: {
-            /** Format: uuid */
-            club_id: string;
-            /** @description `desk` or `door`. */
-            kind: string;
-            name: string;
-        };
-        NewRequirement: {
-            activity?: string | null;
-            age_from?: number | null;
-            age_to?: number | null;
-            /** Format: uuid */
-            club_id?: string | null;
-            each_version?: boolean;
-            /** Format: uuid */
-            plan_id?: string | null;
-            renew_months?: number | null;
-            signer?: string;
-            stops_entry?: boolean;
-            /** Format: uuid */
-            template_id: string;
-        };
-        NewReturn: {
-            lines: components["schemas"]["ReturnLine"][];
-            /** @description How the money goes back. Together exactly what these lines cost. */
-            payments: components["schemas"]["PayWith"][];
-            /** Format: uuid */
-            point_id?: string | null;
-            reason: string;
-        };
-        NewSale: {
-            /** Format: uuid */
-            club_id: string;
-            lines: components["schemas"]["CartLine"][];
-            /** @description Together exactly the total. */
-            payments: components["schemas"]["PayWith"][];
-            /**
-             * Format: uuid
-             * @description Empty for a walk-in.
-             */
-            person_id?: string | null;
-            /** Format: uuid */
-            point_id?: string | null;
-        };
-        NewSignLink: {
-            address: string;
-            at_desk?: boolean;
-            /** Format: uuid */
-            club_id?: string | null;
-            send?: boolean;
-            /** Format: uuid */
-            signer_person_id?: string | null;
-        };
-        NewTemplate: components["schemas"]["Text"] & {
-            /** @description `waiver`, `contract`, `form` or `letter`. */
-            kind: string;
-            name: string;
-        };
-        NewTrigger: {
-            /** Format: uuid */
-            adapter_id: string;
-            any_hour?: boolean;
-            event_type: string;
-            purpose?: string;
-            /** Format: uuid */
-            template_id: string;
-        };
-        NewsStop: {
-            channel: string;
-            club?: string | null;
-            stopped: boolean;
-        };
-        OpenDrawer: {
-            /**
-             * Format: int64
-             * @description The cash in it to begin with.
-             */
-            float_minor: number;
-            /** Format: uuid */
-            point_id: string;
-        };
-        /** @description The code to type into a machine, once. */
-        PairCode: {
-            /** @description Shown once. */
-            code?: string | null;
-            /** Format: date-time */
-            expires_at: string;
-            /** Format: uuid */
-            machine_id: string;
-            /** @description This is the answer to a repeat. What is shown once is no longer in it. */
-            shown_before: boolean;
-        };
-        /** @description What a machine is given once, when it is paired. */
-        Paired: {
-            club: string;
-            /** Format: uuid */
-            club_id: string;
-            /** @description Its own key. It is shown to nobody and works for this club's doors and nothing else. */
-            key: string;
-            /** Format: uuid */
-            machine_id: string;
-            name: string;
-            /** @description Checks codes and allow lists. */
-            public_key: string;
-            /**
-             * Format: int64
-             * @description The last number taken from it. A machine that is paired again counts on from here.
-             */
-            sequence: number;
-        };
-        PaperBefore: {
-            by_guardian?: boolean;
-            /** Format: date */
-            good_until?: string | null;
-            old_id?: string | null;
-            /** Format: uuid */
-            person_id?: string | null;
-            signed_name: string;
-            /** Format: date */
-            signed_on: string;
-            system?: string | null;
-            /** Format: uuid */
-            template_id: string;
-        };
-        PaperBeforeProblem: {
-            detail: string;
-            row: number;
-        };
-        PaperHold: {
-            /** Format: uuid */
-            id: string;
-            /** Format: date-time */
-            placed_at: string;
-            placed_by?: string | null;
-            why: string;
-        };
-        PaperToSign: {
-            age?: number | null;
-            body: string;
-            /** Format: uuid */
-            document_id?: string | null;
-            person: string;
-            /** Format: uuid */
-            person_id: string;
-            questions: components["schemas"]["Question"][];
-            signed_as: string;
-            /** Format: uuid */
-            template_version_id: string;
-            text_sha256: string;
-            title: string;
-        };
-        Papers: {
-            attachments: components["schemas"]["Attachment"][];
-            documents: components["schemas"]["DocumentRow"][];
-            forget?: null | components["schemas"]["ForgetRequest"];
-            hold?: null | components["schemas"]["PaperHold"];
-            links_by_hand: boolean;
-            needed: components["schemas"]["Needed"][];
-            signers: components["schemas"]["Signer"][];
-        };
-        PapersBefore: {
-            /** Format: uuid */
-            club_id?: string | null;
-            papers: components["schemas"]["PaperBefore"][];
-            signed_in: string;
-        };
-        PapersBeforeResult: {
-            known: number;
-            problems: components["schemas"]["PaperBeforeProblem"][];
-            written: number;
-        };
-        PayMethod: {
-            /** @description What the clerk must write down, when there is something. */
-            asks?: string | null;
-            code: string;
-            name: string;
-            /** @description Whether Harbor can take it yet. */
-            ready: boolean;
-            switched_on: boolean;
-        };
-        PayMethodChoice: {
-            /** Format: uuid */
-            club_id: string;
-            /** @description Every way this club takes. */
-            methods: string[];
-        };
-        PayWith: {
-            /** Format: int64 */
-            amount_minor: number;
-            method: string;
-            /**
-             * Format: uuid
-             * @description Whose account is charged, for on account.
-             */
-            payer_id?: string | null;
-            reference?: string | null;
-        };
-        /** @description An account this person may charge to: their own, or that of someone who pays for them. */
-        Payer: {
-            name: string;
-            /** Format: int64 */
-            owes_minor: number;
-            /** Format: uuid */
-            person_id: string;
-        };
-        PersonLanguage: {
-            language?: string | null;
-        };
-        PlanAccess: {
-            plan: string;
-            /** Format: uuid */
-            plan_id: string;
-            /** @description Empty means its own club at any time. */
-            stretches: components["schemas"]["Stretch"][];
-        };
-        PlanAccessChange: {
-            stretches: components["schemas"]["Stretch"][];
-        };
-        Point: {
-            /** Format: uuid */
-            club_id: string;
-            /** Format: uuid */
-            id: string;
-            /** @description `desk` or `door`. */
-            kind: string;
-            name: string;
-            /** Format: int32 */
-            version: number;
-        };
-        Preview: {
-            address?: string | null;
-            /**
-             * Format: date-time
-             * @description When it would go, by the quiet hours.
-             */
-            at: string;
-            body: string;
-            /** @description Who would read it. */
-            reader: string;
-            subject: string;
-            why_not?: string | null;
-            would_send: boolean;
-        };
-        PreviewAsk: {
-            /** Format: uuid */
-            club_id?: string | null;
-            dark?: boolean;
-            language: string;
-            text?: null | components["schemas"]["MessageText"];
-        };
-        PublishEffect: {
-            sign_again: number;
-        };
-        PublishMessageText: {
-            /** Format: uuid */
-            club_id?: string | null;
-            language: string;
-            version: number;
-        };
-        Question: {
-            choices?: string[];
-            health?: boolean;
-            key: string;
-            label: string;
-            needed?: boolean;
-            type: string;
-        };
-        QuietHours: {
-            /** Format: uuid */
-            club_id: string;
-            /** @description By the club's clock, such as 21:00:00. The same time twice means no quiet hours. */
-            quiet_from: string;
-            quiet_until: string;
-            /** Format: int32 */
-            version: number;
-        };
-        Requirement: {
-            activity?: string | null;
-            age_from?: number | null;
-            age_to?: number | null;
-            club?: string | null;
-            /** Format: uuid */
-            club_id?: string | null;
-            each_version: boolean;
-            /** Format: uuid */
-            id: string;
-            plan?: string | null;
-            /** Format: uuid */
-            plan_id?: string | null;
-            renew_months?: number | null;
-            signer: string;
-            stops_entry: boolean;
-            template: string;
-            /** Format: uuid */
-            template_id: string;
-        };
-        ReturnLine: {
-            /** Format: uuid */
-            line_id: string;
-            /** Format: int32 */
-            quantity: number;
-            /** @description Put back on the shelf. False when it is broken. */
-            to_shelf: boolean;
-        };
-        RightProof: {
-            how: string;
-        };
-        Sale: components["schemas"]["SaleHead"] & {
-            lines: components["schemas"]["SaleLine"][];
-            payments: components["schemas"]["SalePayment"][];
-        };
-        SaleHead: {
-            by?: string | null;
-            club: string;
-            /** Format: uuid */
-            club_id: string;
-            /** Format: date-time */
-            created_at: string;
-            currency: string;
-            /** Format: uuid */
-            id: string;
-            /** @description `sale`, `return` or `payment`. */
-            kind: string;
-            /** Format: int64 */
-            net_minor: number;
-            /**
-             * Format: int64
-             * @description The number on the receipt.
-             */
-            number: number;
-            person?: string | null;
-            /** Format: uuid */
-            person_id?: string | null;
-            reason?: string | null;
-            /** Format: uuid */
-            returns_id?: string | null;
-            /** Format: int64 */
-            tax_minor: number;
-            /** Format: int64 */
-            total_minor: number;
-        };
-        SaleLine: {
-            /** Format: uuid */
-            id: string;
-            /** Format: uuid */
-            item_id: string;
-            name: string;
-            /** Format: int64 */
-            off_minor: number;
-            off_reason?: string | null;
-            /** Format: int32 */
-            quantity: number;
-            /**
-             * Format: int64
-             * @description How many of them came back since.
-             */
-            returned: number;
-            /** Format: int64 */
-            tax_minor: number;
-            /** Format: int64 */
-            unit_minor: number;
-        };
-        SalePayment: {
-            /** Format: int64 */
-            amount_minor: number;
-            /**
-             * Format: int64
-             * @description How much of it can still go back the same way.
-             */
-            left_minor: number;
-            method: string;
-            name: string;
-            payer?: string | null;
-            /**
-             * Format: uuid
-             * @description Whose account was charged.
-             */
-            payer_id?: string | null;
-            reference?: string | null;
-        };
-        SaveMessageDraft: {
-            /** Format: uuid */
-            club_id?: string | null;
-            language: string;
-            text: components["schemas"]["MessageText"];
-            version: number;
-        };
-        Scan: {
-            /** Format: uuid */
-            club_id: string;
-            /**
-             * Format: uuid
-             * @description The desk it was scanned at.
-             */
-            point_id?: string | null;
-            /** @description What the scanner typed. */
-            text: string;
-        };
-        ScanAnswer: {
-            /** @description They were already scanned a moment ago, so nothing new was written. */
-            again: boolean;
-            card?: components["schemas"]["DeskCard"] | null;
-            entry?: components["schemas"]["EntryRow"] | null;
-            guest?: components["schemas"]["Guest"] | null;
-            item?: components["schemas"]["Shelf"] | null;
-            /** @description `person`, `guest`, `item` or `unknown`. */
-            kind: string;
-            /** @description For `unknown`: what to say. */
-            words?: string | null;
-        };
-        SenderAsk: {
-            key_name?: string | null;
-        };
-        SenderCheck: {
-            /** Format: date-time */
-            asked_at: string;
-            found?: components["schemas"]["SenderRecord"][] | null;
-            /** Format: date-time */
-            read_at?: string | null;
-        };
-        SenderRecord: {
-            name: string;
-            says: string;
-            state: string;
-        };
-        /** @description An item as it stands at one club. */
-        Shelf: {
-            barcodes: string[];
-            category?: string | null;
-            /** Format: uuid */
-            club_id: string;
-            /** @description A service is sold and never counted. */
-            counted: boolean;
-            currency: string;
-            /** Format: uuid */
-            id: string;
-            /** Format: int32 */
-            low_at?: number | null;
-            name: string;
-            /** Format: int32 */
-            on_hand: number;
-            /** Format: int64 */
-            price_minor: number;
-            /**
-             * Format: int32
-             * @description Hundredths of a percent, added to the price.
-             */
-            tax_rate: number;
-            /** Format: int32 */
-            version: number;
-        };
-        SignCode: {
-            code: string;
-        };
-        SignPage: {
-            asks_code: boolean;
-            at_desk: boolean;
-            club: string;
-            code_sent_to?: string | null;
-            electronic?: string | null;
-            finished: boolean;
-            papers: components["schemas"]["PaperToSign"][];
-            signer: string;
-        };
-        SignPass: {
-            pass: string;
-        };
-        Signature: {
-            agreed: boolean;
-            answers?: Record<string, never>;
-            drawn?: number[][][] | null;
-            may_sign?: boolean;
-            name: string;
-            /** Format: uuid */
-            person_id: string;
-            /** Format: uuid */
-            template_version_id: string;
-            text_sha256: string;
-        };
-        /** @description The list as it travels: the exact text that was signed, and the signature over it. */
-        SignedList: {
-            list: string;
-            signature: string;
-        };
-        Signer: {
-            name: string;
-            /** Format: date-time */
-            noted_at?: string | null;
-            noted_by?: string | null;
-            /** Format: uuid */
-            person_id: string;
-            proof?: string | null;
-            /** Format: uuid */
-            relationship_id: string;
-        };
-        SigningLink: {
-            /** Format: date-time */
-            expires_at: string;
-            papers: string[];
-            sent: boolean;
-            shown_before: boolean;
-            signer: string;
-            /** Format: uuid */
-            signer_person_id: string;
-            url?: string | null;
-        };
-        SigningRule: {
-            asks_code: boolean;
-            /** Format: uuid */
-            club_id: string;
-            electronic?: string | null;
-            /** Format: date */
-            lets_in_until?: string | null;
-            links_by_hand: boolean;
-            needs_proof: boolean;
-            version: number;
-        };
-        StillKept: {
-            /** Format: uuid */
-            id: string;
-            title: string;
-            /** Format: date */
-            until?: string | null;
-        };
-        /** @description One stretch of the week a plan opens the door. */
-        Stretch: {
-            /** Format: int32 */
-            closes: number;
-            /** @description 1 is Monday and 7 is Sunday. */
-            days: number[];
-            /** @description Any club, and not only the one the membership belongs to. */
-            every_club: boolean;
-            /**
-             * Format: int32
-             * @description Minutes after midnight at the club. 1440 is the end of the day.
-             */
-            opens: number;
-        };
-        SwitchOff: {
-            /** @description Such as "Stolen" or "Replaced". */
-            reason: string;
-        };
-        TakeBack: {
-            /** Format: uuid */
-            said_by?: string | null;
-            why: string;
-        };
-        TakeOff: {
-            why: string;
-        };
-        Template: {
-            /** Format: uuid */
-            id: string;
-            kind: string;
-            name: string;
-            versions: components["schemas"]["Version"][];
-        };
-        TemplateRow: {
-            draft: boolean;
-            /** Format: uuid */
-            id: string;
-            kind: string;
-            live?: number | null;
-            /** Format: date-time */
-            live_since?: string | null;
-            name: string;
-            signed_count: number;
-        };
-        TestSend: components["schemas"]["PreviewAsk"] & {
-            /** Format: uuid */
-            adapter_id: string;
-            /** @description Where to send it: your own address. */
-            address: string;
-        };
-        TestSent: {
-            address: string;
-        };
-        Text: {
-            body: string;
-            questions?: components["schemas"]["Question"][];
-            title: string;
-        };
-        /** @description Something to do about the person at the desk. */
-        Todo: {
-            /**
-             * Format: uuid
-             * @description The note or the account it is about.
-             */
-            about_id?: string | null;
-            /** Format: int64 */
-            amount_minor?: number | null;
-            /** @description `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`. */
-            code: string;
-            currency?: string | null;
-            text: string;
-        };
-        Trigger: {
-            adapter: string;
-            /** Format: uuid */
-            adapter_id: string;
-            /** @description Sent at night too. */
-            any_hour: boolean;
-            event_type: string;
-            /** Format: int64 */
-            failed_30_days: number;
-            /** Format: uuid */
-            id: string;
-            /** @description `service` is about what they hold, and goes to everyone who did not say no. `news` goes only to those who said yes. */
-            purpose: string;
-            /** Format: int64 */
-            sent_30_days: number;
-            template: string;
-            /** Format: uuid */
-            template_id: string;
-        };
-        Try: {
-            /** Format: int32 */
-            number: number;
-            problem?: string | null;
-            /**
-             * Format: int32
-             * @description What the other side answered. Empty when it did not.
-             */
-            status?: number | null;
-            /** Format: int32 */
-            took_ms: number;
-            /** Format: date-time */
-            tried_at: string;
-        };
-        Unsigned: {
-            /** Format: date */
-            birth_date?: string | null;
-            email?: string | null;
-            name: string;
-            papers: components["schemas"]["Needed"][];
-            /** Format: uuid */
-            person_id: string;
-        };
-        UnsignedPage: {
-            count: number;
-            people: components["schemas"]["Unsigned"][];
-        };
-        Version: {
-            body: string;
-            /** Format: uuid */
-            id: string;
-            number: number;
-            /** Format: date-time */
-            published_at?: string | null;
-            published_by?: string | null;
-            questions: components["schemas"]["Question"][];
-            title: string;
-            version: number;
-        };
         WebhookDelivery: {
             /** Format: date-time */
             created_at: string;
@@ -10111,6 +10117,10 @@ export interface components {
             secret?: string | null;
             /** @description This is the answer to a repeat. What is shown once is no longer in it. */
             shown_before: boolean;
+        };
+        WordChoice: {
+            label: string;
+            value: string;
         };
     };
     responses: never;

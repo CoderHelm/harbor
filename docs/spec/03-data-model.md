@@ -198,7 +198,7 @@ These hold even if the program has a bug.
 - One price increase reaching a membership twice.
 - The same row from the same old system loaded as two records.
 - Changing a signed copy, or deleting one before its time.
-- Changing or deleting an entry, a sale, a stock movement, a yes or no to messages, or a published template. Only when two records of one person become one do they follow to the record that is kept, and a no on either record stays a no.
+- Changing or deleting an entry, a sale, a stock movement, a yes or no to messages, or a published template. Only when two records of one person become one do they follow to the record that is kept, and a no on either record stays a no. While the papers of one of them are being deleted, the two cannot be made one.
 - A return of more than was sold.
 - The same entry from a machine, or the same message for one event and person, twice.
 - Two things in one room at one time, counting the minutes kept free after a session.
