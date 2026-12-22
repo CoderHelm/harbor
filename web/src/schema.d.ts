@@ -1785,6 +1785,33 @@ export interface components {
              */
             terms_days?: number | null;
         };
+        /** @description One thing that changed what an account owes or holds. */
+        AccountEntry: {
+            /**
+             * Format: int64
+             * @description Above zero is owed, below zero is paid.
+             */
+            amount_minor: number;
+            /**
+             * Format: int64
+             * @description What it did to account credit.
+             */
+            credit_minor: number;
+            /** @description `opening`, `invoice`, `payment`, `refund`, `credit_note` and so on. */
+            kind: string;
+            /** @description An invoice number, or how something was paid. */
+            label?: string | null;
+            memo?: string | null;
+            /** Format: date */
+            on: string;
+            /**
+             * Format: int64
+             * @description What was owed after it.
+             */
+            owes_after_minor: number;
+            /** Format: uuid */
+            source_id?: string | null;
+        };
         Agreement: {
             /**
              * Format: int32
@@ -1888,7 +1915,7 @@ export interface components {
             currency: string;
             debt?: components["schemas"]["Debt"] | null;
             /** @description The latest first. */
-            entries: components["schemas"]["LedgerLine"][];
+            entries: components["schemas"]["AccountEntry"][];
             /** Format: uuid */
             id: string;
             methods: components["schemas"]["Method"][];

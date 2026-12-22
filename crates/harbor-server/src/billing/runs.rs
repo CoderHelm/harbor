@@ -31,7 +31,7 @@ use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops};
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{Answer, audit, event, expected_version};
+use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -1016,7 +1016,7 @@ pub struct NewRun {
     responses((status = 202, body = BillingRun), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewRun>) -> Result<Answer> {
     caller.need_at("billing.write", body.club_id)?;
-    let mut change = begin!(app, caller, headers, body, "POST /v1/billing/runs");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/runs");
     let tx = &mut change.tx;
     let club = settings::club(tx, body.club_id).await?;
     let (first, last) = month_of(body.month);
@@ -1196,7 +1196,7 @@ pub struct RunAction {
 pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RunAction>) -> Result<Answer> {
     caller.need("billing.write")?;
     let expected = expected_version(&headers)?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id} {expected}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id} {expected}"));
     let tx = &mut change.tx;
     let row: Option<(Uuid, String, String, i32, Value, bool)> =
         sqlx::query_as("SELECT club_id, kind, state, version, created_by, needs_approval AND approved_by IS NULL FROM billing.run WHERE id = $1 FOR UPDATE")

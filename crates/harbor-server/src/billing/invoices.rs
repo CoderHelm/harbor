@@ -18,7 +18,7 @@ use super::settings::{self, Club, Rates};
 use super::{debts, stops};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, event};
+use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -727,7 +727,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     if body.lines.is_empty() || body.lines.len() > 100 {
         return Err(Error::invalid("lines", "Add between 1 and 100 lines."));
     }
-    let mut change = begin!(app, caller, headers, body, "POST /v1/invoices");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/invoices");
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
     caller.need_at("billing.write", payer.club_id)?;
@@ -790,7 +790,7 @@ pub fn reason(text: &str) -> Result<&str> {
 pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewCredit>) -> Result<Answer> {
     caller.need("billing.write")?;
     let why = reason(&body.reason)?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/credit"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/credit"));
     let tx = &mut change.tx;
     let account: Option<Uuid> =
         sqlx::query_scalar("SELECT account_id FROM billing.invoice WHERE id = $1 AND kind = 'invoice'").bind(id).fetch_optional(&mut **tx).await?;
@@ -841,7 +841,7 @@ pub async fn installments(
     Json(body): Json<NewInstallments>,
 ) -> Result<Answer> {
     caller.need("billing.write")?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/installments"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/installments"));
     let tx = &mut change.tx;
     let account: Option<Uuid> =
         sqlx::query_scalar("SELECT account_id FROM billing.invoice WHERE id = $1 AND kind = 'invoice'").bind(id).fetch_optional(&mut **tx).await?;

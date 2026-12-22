@@ -19,7 +19,7 @@ use super::provider::{About, Notice, StorePage, What, sign_demo_notice};
 use super::settings::{self, Club};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, event, expected_version};
+use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -55,7 +55,7 @@ pub struct SplitRow {
 
 /// One thing that changed what an account owes or holds.
 #[derive(Serialize, FromRow, ToSchema)]
-pub struct LedgerLine {
+pub struct AccountEntry {
     /// `opening`, `invoice`, `payment`, `refund`, `credit_note` and so on.
     pub kind: String,
     pub source_id: Option<Uuid>,
@@ -109,7 +109,7 @@ pub struct BillingAccount {
     pub splits: Vec<SplitRow>,
     pub debt: Option<Debt>,
     /// The latest first.
-    pub entries: Vec<LedgerLine>,
+    pub entries: Vec<AccountEntry>,
     /// The provider that new ways to pay are stored with. Empty when none is switched on.
     pub provider: Option<String>,
     pub version: i32,
@@ -213,7 +213,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     if body.person_id.is_some() == body.company_id.is_some() {
         return Err(Error::invalid("person_id", "Choose a person or a company."));
     }
-    let mut change = begin!(app, caller, headers, body, "POST /v1/billing/accounts");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/accounts");
     let tx = &mut change.tx;
     let club = settings::club(tx, body.club_id).await?;
     let id = account_for(tx, (club.id, &club.currency), body.person_id, body.company_id).await?;
@@ -272,7 +272,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if body.terms_days.is_some_and(|d| !(0..=365).contains(&d)) {
         return Err(Error::invalid("terms_days", "Choose between 0 and 365 days."));
     }
-    let mut change = begin!(app, caller, headers, body, &format!("PATCH /v1/billing/accounts/{id} {expected}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PATCH /v1/billing/accounts/{id} {expected}"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
     caller.need_at("billing.write", payer.club_id)?;
@@ -354,7 +354,7 @@ pub async fn company_billing(
         .map(|e| harbor_core::check::email(&e).ok_or_else(|| Error::invalid("bill_email", "This is not an email address.")))
         .transpose()?;
     let expected = expected_version(&headers)?;
-    let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/companies/{id}/billing {expected}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/companies/{id}/billing {expected}"));
     let tx = &mut change.tx;
     let version: Option<i32> = sqlx::query_scalar("SELECT version FROM people.company WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
     if version.ok_or_else(|| Error::not_found("company"))? != expected {
@@ -406,7 +406,7 @@ pub async fn split(State(app): State<App>, caller: Caller, headers: HeaderMap, J
     if body.ends_on.is_some_and(|e| e < body.starts_on) {
         return Err(Error::invalid("ends_on", "The last day is before the first one."));
     }
-    let mut change = begin!(app, caller, headers, body, "POST /v1/billing/splits");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/splits");
     let tx = &mut change.tx;
     if body.company_id.is_some() && body.share_ppm.is_some() {
         return Err(Error::invalid("share_ppm", "A company pays a share by an agreement. Here it can pay a fixed amount."));
@@ -473,7 +473,7 @@ pub struct EndSplit {
     responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 422, body = Problem)))]
 pub async fn end_split(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EndSplit>) -> Result<Answer> {
     caller.need("billing.write")?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/billing/splits/{id}/end"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/splits/{id}/end"));
     let tx = &mut change.tx;
     let row: Option<(Uuid, Uuid, Uuid, NaiveDate)> = sqlx::query_as(
         "SELECT m.club_id, m.account_id, m.id, s.starts_on FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.id = $1 FOR UPDATE OF s",
@@ -529,7 +529,7 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     if !["card", "bank"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
     }
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/billing/accounts/{id}/methods"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/accounts/{id}/methods"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
     caller.need_at("billing.write", payer.club_id)?;
@@ -649,7 +649,7 @@ pub struct MethodAction {
     responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<MethodAction>) -> Result<Answer> {
     caller.need("billing.write")?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/billing/methods/{id}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/methods/{id}"));
     let tx = &mut change.tx;
     let row: Option<(Uuid, Option<String>)> =
         sqlx::query_as("SELECT account_id, label FROM billing.payment_method WHERE id = $1 AND ended_at IS NULL").bind(id).fetch_optional(&mut **tx).await?;
@@ -721,7 +721,7 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/billing/accounts/{id}/credit"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/accounts/{id}/credit"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
     caller.need_at("billing.write", payer.club_id)?;
@@ -786,7 +786,7 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
     if !["cash", "check", "wire", "bill", "given"].contains(&body.how.as_str()) {
         return Err(Error::invalid("how", "Choose cash, check, wire, their bill, or a present from the club."));
     }
-    let mut change = begin!(app, caller, headers, body, "POST /v1/billing/gift-cards");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/gift-cards");
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
     caller.need_at("billing.write", payer.club_id)?;
@@ -890,7 +890,7 @@ pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Pat
     caller.need("billing.write")?;
     // The code is left out of what is kept for a repeat.
     let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor });
-    let mut change = begin!(app, caller, headers, kept, &format!("POST /v1/billing/accounts/{id}/gift-card"));
+    let mut change = begin_change!(app, caller, headers, kept, &format!("POST /v1/billing/accounts/{id}/gift-card"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
     caller.need_at("billing.write", payer.club_id)?;

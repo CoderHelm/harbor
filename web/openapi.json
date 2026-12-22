@@ -5995,6 +5995,62 @@
           }
         }
       },
+      "AccountEntry": {
+        "type": "object",
+        "description": "One thing that changed what an account owes or holds.",
+        "required": [
+          "kind",
+          "on",
+          "amount_minor",
+          "credit_minor",
+          "owes_after_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Above zero is owed, below zero is paid."
+          },
+          "credit_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What it did to account credit."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`opening`, `invoice`, `payment`, `refund`, `credit_note` and so on."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An invoice number, or how something was paid."
+          },
+          "memo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "owes_after_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was owed after it."
+          },
+          "source_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "Agreement": {
         "type": "object",
         "required": [
@@ -6301,7 +6357,7 @@
           "entries": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/LedgerLine"
+              "$ref": "#/components/schemas/AccountEntry"
             },
             "description": "The latest first."
           },
