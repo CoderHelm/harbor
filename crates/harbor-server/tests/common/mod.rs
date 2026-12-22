@@ -1,5 +1,6 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
+pub mod club;
 pub mod provider;
 
 use std::sync::Arc;

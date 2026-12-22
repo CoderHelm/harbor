@@ -52,13 +52,14 @@ pub struct Find {
     pub search: Option<String>,
     pub club_id: Option<Uuid>,
     /// `active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or
-    /// what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`.
+    /// what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`.
     pub standing: Option<String>,
     pub after: Option<String>,
     pub limit: Option<i64>,
 }
 
-const STANDINGS: &[&str] = &["active", "frozen", "pending", "ended", "none", "owes", "ending_soon", "no_payment_method", "no_guardian", "nobody_covered"];
+const STANDINGS: &[&str] =
+    &["active", "frozen", "pending", "ended", "none", "owes", "ending_soon", "no_payment_method", "no_guardian", "nobody_covered", "endless_freeze"];
 
 type Cursor = (String, String, Uuid);
 
@@ -79,7 +80,8 @@ const MATCHES: &str = "
     OR p.id IN (SELECT person_id FROM people.person_contact WHERE value LIKE $1 AND ended_at IS NULL)
     OR ($2::text IS NOT NULL AND p.id IN (SELECT person_id FROM people.person_contact WHERE kind = 'phone' AND value LIKE $2 AND ended_at IS NULL))
     OR p.id IN (SELECT person_id FROM people.person_external_ref WHERE lower(value) = $3)
-    OR p.id::text = $3)
+    OR p.id::text = $3 OR p.id = (SELECT merged_into FROM people.person WHERE id::text = $3))
+  AND p.merged_into IS NULL
   AND people.at_clubs(p.id, $6::uuid[])
   AND ($4::uuid IS NULL OR p.home_club_id = $4)
   AND ($5::text IS NULL
@@ -95,6 +97,7 @@ const MATCHES: &str = "
           OR ($5 = 'no_payment_method' AND m.state = 'active' AND pl.billing_cadence <> 'once'
             AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id)
             AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0))))
+    OR ($5 = 'endless_freeze' AND p.id IN (SELECT person_id FROM memberships.endless_freeze))
     OR ($5 IN ('active', 'frozen', 'pending', 'ended') AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
         WHERE mp.person_id = p.id AND m.state = $5)))";
 
@@ -316,6 +319,12 @@ pub struct Person {
     pub old_ids: Vec<OldId>,
 }
 
+/// The id a person has now. It is another one when their record was made one with a second record.
+pub async fn now(db: &mut PgConnection, id: Uuid) -> Result<Uuid> {
+    let row: Option<(Uuid,)> = sqlx::query_as("SELECT coalesce(merged_into, id) FROM people.person WHERE id = $1").bind(id).fetch_optional(db).await?;
+    row.map(|r| r.0).ok_or_else(|| Error::not_found("person"))
+}
+
 async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile> {
     let sql = format!(
         "SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.category, p.home_club_id,
@@ -326,10 +335,24 @@ async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile>
     sqlx::query_as(fixed(sql)).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("person"))
 }
 
-/// Someone at a club the caller does not look after is as good as not there.
-async fn reachable(db: &mut PgConnection, id: Uuid, clubs: &Option<Vec<Uuid>>) -> Result<()> {
+/// The id this person has now, when they are known at one of these clubs. None is every club. Someone at
+/// another club is as good as not there.
+pub async fn known_at(db: &mut PgConnection, id: Uuid, clubs: &Option<Vec<Uuid>>) -> Result<Uuid> {
+    let id = now(db, id).await?;
     let (there,): (bool,) = sqlx::query_as("SELECT people.at_clubs($1, $2)").bind(id).bind(clubs).fetch_one(db).await?;
-    if there { Ok(()) } else { Err(Error::not_found("person")) }
+    if there { Ok(id) } else { Err(Error::not_found("person")) }
+}
+
+/// The same for someone a request names. Whoever a caller can open the page of, they can book for and sell to.
+/// A caller who sees no people at all, such as a key that only books, goes by the clubs where they may do this.
+pub async fn seen(db: &mut PgConnection, caller: &Caller, doing: &str, id: Uuid) -> Result<Uuid> {
+    let clubs = caller.clubs("people.read").or_else(|_| caller.clubs(doing))?;
+    known_at(db, id, &clubs).await
+}
+
+/// Says that there is nobody by that id in the words of a form.
+pub fn no_such(field: &str) -> impl FnOnce(Error) -> Error {
+    move |e| if matches!(e, Error::Told(_)) { Error::invalid(field, "There is no such person.") } else { e }
 }
 
 /// One person, with everything staff need to help them.
@@ -338,7 +361,7 @@ async fn reachable(db: &mut PgConnection, id: Uuid, clubs: &Option<Vec<Uuid>>) -
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     let mine = caller.clubs("people.read")?;
     let mut db = app.pool.acquire().await?;
-    reachable(&mut db, id, &mine).await?;
+    let id = known_at(&mut db, id, &mine).await?;
     let profile = profile(&mut db, id, false).await?;
     let contacts: Vec<Contact> = sqlx::query_as(
         "SELECT id, kind, value, label, line1, line2, city, region, postal_code, country::text AS country, is_primary
@@ -597,7 +620,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    reachable(tx, id, &mine).await?;
+    let id = known_at(tx, id, &mine).await?;
     let before = profile(tx, id, true).await?;
     if let Some(to) = body.home_club_id.filter(|to| Some(*to) != before.home_club_id) {
         // Moving someone takes a say at both clubs.
@@ -687,8 +710,7 @@ pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    reachable(tx, id, &mine).await?;
-    profile(tx, id, false).await?;
+    let id = known_at(tx, id, &mine).await?;
     let actor = caller.actor();
     let author = actor["name"].as_str().unwrap_or_default().to_string();
     let note: Note =

@@ -16,6 +16,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::people;
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewHold {
@@ -170,7 +171,7 @@ pub struct NewRental {
 /// Ask to rent a space. Nothing is kept until it is approved.
 #[utoipa::path(post, path = "/v1/rentals", operation_id = "askRental", tag = "Schedule", request_body = NewRental,
     responses((status = 201, body = Rental), (status = 422, body = Problem)))]
-pub async fn ask_rental(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewRental>) -> Result<Answer> {
+pub async fn ask_rental(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewRental>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
     let purpose = filled("purpose", &body.purpose)?;
     within("minutes", body.minutes, 15, 1440)?;
@@ -180,13 +181,12 @@ pub async fn ask_rental(State(app): State<App>, caller: Caller, headers: HeaderM
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/rentals");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let club = club_of(tx, &caller, "bookings.write", body.space_id).await?;
+    body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
     let site = site(tx, club).await?;
     let starts = time::moment(site.zone, time::read("starts_local", &body.starts_local)?);
     if starts <= Utc::now() {
         return Err(Error::invalid("starts_local", "This time has passed."));
     }
-    let who: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM people.person WHERE id = $1").bind(body.person_id).fetch_optional(&mut **tx).await?;
-    who.ok_or_else(|| Error::invalid("person_id", "Choose who is asking."))?;
     let id = Uuid::now_v7();
     sqlx::query("INSERT INTO bookings.rental_request (id, space_id, person_id, purpose, people, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5, $6, $7)")
         .bind(id)

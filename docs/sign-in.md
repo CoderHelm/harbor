@@ -92,6 +92,8 @@ A role is a list of things someone can do. It is given for every club or for the
 - There is always at least one administrator who was made one by name. A group does not count, because someone outside Harbor decides who is in it.
 - **Check a person** under Roles shows what someone can do at a club, and which role lets them.
 - A change to a role, a group or a person works from their next click.
+- Staff at some clubs see the people who belong to them: by home club, by where they pay, or by a membership there. They can book and sell to those people and no others. Someone with a membership at two clubs is seen at both. A plan does not say yet at which clubs it is good, so that does not count.
+- Making two records one, and changing a company or what it agreed to pay, take a role for every club, because they reach every club.
 
 ## Staying signed in
 

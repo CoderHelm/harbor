@@ -1,0 +1,131 @@
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useDeferredValue, useState } from "react";
+import { useNavigate, useParams } from "react-router";
+import api, { ask, type Schemas } from "../../api";
+import { useClub } from "../../club";
+import { count, date, every, many, money, today } from "../../format";
+import { everywhere, useMay, useSession } from "../../session";
+import { Button, Choose, DateField, Empty, Facts, Failed, Field, Finish, List, Loading, MoneyField, Page, Search, Section, TextButton, Tick } from "../../ui";
+import { addMonths } from "../../ui/dates";
+import { price, seen, usePlans } from "./data";
+import { Ask, useSave, wrongIn } from "./saving";
+
+type Row = Schemas["IncreaseRow"];
+const words: Record<string, string> = { draft: "Not decided", scheduling: "Being planned", done: "Planned", dropped: "Dropped" };
+const how = (r: Row) => (r.how === "percent" ? `${r.amount / 100}% more` : r.currency ? (r.how === "to" ? `To ${money(r.amount, r.currency)}` : `${money(r.amount, r.currency)} more`) : "");
+/** The day it is for has come, so it is no longer only planned. */
+const standing = (r: Row) => (r.state === "done" && r.effective_on <= today() ? "In effect" : words[r.state] ?? r.state);
+
+export function Increases() {
+  const [adding, setAdding] = useState(false);
+  const writes = useMay("memberships.write");
+  const q = useQuery({ queryKey: ["increases"], queryFn: () => ask(api.GET("/v1/price-increases")) });
+  return (
+    <Page title="Price increases" about="A new price for everyone on a plan. You see who it is for before anything changes." actions={writes && <Button kind="main" onClick={() => setAdding(true)}>New price increase</Button>}>
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !q.data.length ? <Empty title="No price increases yet" /> : (
+        <List label="Price increases" first="Plan" rows={q.data} id={(r) => r.id} to={(r) => `/price-increases/${r.id}`} name={(r) => r.plan} sub={(r) => r.club ?? "Every club"} columns={[
+          { name: "Increase", cell: how }, { name: "From", phone: true, cell: (r) => <>{date(r.effective_on)}<small className="only-small">{standing(r)}</small></> }, { name: "Status", cell: standing }, { name: "Members", right: true, cell: (r) => count(r.waiting + r.done) },
+        ]} />
+      )}
+      {adding && <New onClose={() => setAdding(false)} />}
+    </Page>
+  );
+}
+
+function New({ onClose }: { onClose: () => void }) {
+  const go = useNavigate();
+  const { clubs, id } = useClub();
+  const plans = usePlans();
+  const [planId, setPlan] = useState("");
+  const all = everywhere(useSession().data, "memberships.write");
+  const [club, setClub] = useState(id || (all ? "" : clubs[0]?.id ?? ""));
+  const [kind, setKind] = useState("to");
+  const [minor, setMinor] = useState<number | null>(null);
+  const [percent, setPercent] = useState("");
+  const [from, setFrom] = useState<string | null>(null);
+  const [own, setOwn] = useState(false);
+  const [reason, setReason] = useState("");
+  const plan = plans.find((p) => p.id === planId);
+  const currency = clubs.find((c) => c.id === club)?.currency ?? plan?.currency ?? clubs[0]?.currency ?? "USD";
+  const share = Math.round(Number(percent.replace(",", ".")) * 100);
+  const amount = kind === "percent" ? (share > 0 ? share : null) : minor;
+  const turn = (n: number) => { const day = `${addMonths(today(), n).slice(0, 8)}01`; return { name: date(day), day }; };
+  const save = useSave((key) => ask(api.POST("/v1/price-increases", { headers: key, body: { plan_id: planId, club_id: club || null, effective_on: from!, how: kind, amount: amount!, own_prices: own, reason } })), (made) => go(`/price-increases/${made.id}`));
+  const wrong = wrongIn(save);
+  return (
+    <Ask title="New price increase" button="See who it is for" ready={planId !== "" && from !== null && amount !== null} save={save} onClose={onClose} fields={["club_id", "plan_id", "amount", "effective_on", "reason"]}>
+      <div className="two">
+        <Choose label="Plan" value={planId} onChange={(e) => setPlan(e.target.value)} error={wrong("plan_id")}><option value="">Choose</option>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}{p.usual_minor != null && p.currency ? `, ${price(p.usual_minor, p.currency, p.billing_cadence)}` : ""}</option>)}</Choose>
+        {clubs.length > 1 && <Choose label="Club" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">Every club</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+      </div>
+      <div className="two">
+        <Choose label="How" value={kind} onChange={(e) => setKind(e.target.value)}><option value="to">A new price</option><option value="by">A sum more</option><option value="percent">A percentage more</option></Choose>
+        {kind === "percent" ? <Field label="Percent" inputMode="decimal" value={percent} onChange={(e) => setPercent(e.target.value)} error={wrong("amount")} autoComplete="off" /> : <MoneyField label={kind === "to" ? "New price" : "More"} currency={currency} value={minor} onChange={setMinor} error={wrong("amount")} />}
+      </div>
+      <DateField label="From" value={from} onChange={setFrom} quick={[1, 2, 3].map(turn)} hint="Each member pays it from their next payment on or after this day." error={wrong("effective_on")} />
+      <Tick label="Also members with a price of their own" checked={own} onChange={(e) => setOwn(e.target.checked)} />
+      <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} autoComplete="off" />
+    </Ask>
+  );
+}
+
+const states: Record<string, string> = { waiting: "Pays more", done: "Planned", left_out: "Left out", refused: "Could not be planned" };
+
+export function Increase() {
+  const { id = "" } = useParams();
+  const writes = useMay("memberships.write");
+  const [text, setText] = useState("");
+  const search = useDeferredValue(text.trim());
+  const [state, setState] = useState("");
+  const q = useQuery({ queryKey: ["increases", id], queryFn: () => ask(api.GET("/v1/price-increases/{id}", { params: { path: { id } } })), refetchInterval: (x) => (x.state.data?.state === "scheduling" ? 1500 : false) });
+  const people = useInfiniteQuery({
+    queryKey: ["increases", id, "people", search, state, q.data?.state, q.data?.version], initialPageParam: undefined as string | undefined, placeholderData: keepPreviousData, enabled: q.data !== undefined,
+    queryFn: ({ pageParam }) => ask(api.GET("/v1/price-increases/{id}/members", { params: { path: { id }, query: { search: search || undefined, state: state || undefined, after: pageParam, limit: 50 } } })),
+    getNextPageParam: (last) => (last.length === 50 ? last.at(-1)!.membership_id : undefined),
+  });
+  const commit = useSave((key) => ask(api.POST("/v1/price-increases/{id}/commit", { params: seen(id, q.data!.version), headers: key })), undefined, () => "The increase is being planned.");
+  const drop = useSave((key) => ask(api.POST("/v1/price-increases/{id}/drop", { params: seen(id, q.data!.version), headers: key })), undefined, () => "Dropped. Nobody pays more.");
+  const move = useSave((key, v: { membership_id: string; left_out: boolean }) => ask(api.POST("/v1/price-increases/{id}/members", { params: seen(id, q.data!.version), headers: key, body: v })));
+  if (q.error) return <Page title="Price increase"><Failed error={q.error} again={() => q.refetch()} /></Page>;
+  if (!q.data) return <Page title="Price increase"><Loading rows={8} /></Page>;
+  const r = q.data, currency = r.currency ?? "USD", draft = writes && r.state === "draft";
+  const rows = people.data?.pages.flat() ?? [];
+  const error = commit.error ?? drop.error ?? move.error;
+  return (
+    <Page title={`${r.plan}, ${how(r).toLowerCase()}`} about={`${standing(r)}, from ${date(r.effective_on)}.`}>
+      <Section title="Who pays what">
+        {r.steps.length ? (
+          <table className="headed">
+            <thead><tr><th scope="col">Now</th><th scope="col">Then</th><th scope="col" className="right">Members</th></tr></thead>
+            <tbody>{r.steps.map((s) => <tr key={`${s.from_minor}-${s.to_minor}`}><th scope="row">{money(s.from_minor, currency)}</th><td>{money(s.to_minor, currency)}</td><td className="right">{count(s.count)}</td></tr>)}</tbody>
+          </table>
+        ) : <p className="quiet">Nobody.</p>}
+        <Facts rows={[
+          ["Together", `${money(r.more_minor, currency)} more ${every[r.cadence] ?? ""}`],
+          ["Left out", r.left_out > 0 && r.left_out_because.map((l) => <div key={l.why}>{count(l.count)}: {l.why}</div>)],
+          ["Could not be planned", r.refused > 0 && count(r.refused)],
+          ["Club", r.club ?? "Every club"], ["Reason", r.reason], ["By", `${r.by}, ${date(r.created_at.slice(0, 10))}`],
+        ]} />
+      </Section>
+      <Section title="Members">
+        <Search label="Search these members" hint="Name" value={text} onChange={setText}><select aria-label="Status" value={state} onChange={(e) => setState(e.target.value)}><option value="">Everyone</option>{Object.entries(states).map(([v, w]) => <option key={v} value={v}>{w}</option>)}</select></Search>
+        {people.error ? <Failed error={people.error} again={() => people.refetch()} /> : !people.data ? <Loading rows={5} /> : !rows.length ? <Empty title="Nobody matches" /> : (
+          <List label="Members in this increase" rows={rows} old={people.isPlaceholderData} id={(m) => m.membership_id} name={(m) => m.person ?? "Nobody"} sub={(m) => m.club} to={(m) => `/members/${m.person_id}`}
+            columns={[
+              { name: "Price", phone: true, right: true, cell: (m) => (["left_out", "refused"].includes(m.state) ? money(m.from_minor, m.currency) : <>{money(m.to_minor, m.currency)}<small>now {money(m.from_minor, m.currency)}</small></>) },
+              { name: "From", cell: (m) => !["left_out", "refused"].includes(m.state) && date(m.effective_on) },
+              { name: "Status", cell: (m) => <>{states[m.state] ?? m.state}{m.why && <small>{m.why}</small>}</> },
+              ...(draft ? [{ name: "Leave out", quiet: true, right: true, cell: (m: (typeof rows)[number]) => (m.state === "waiting" || m.by_hand) && <TextButton disabled={move.isPending} aria-label={`${m.by_hand ? "Put back" : "Leave out"} ${m.person}`} onClick={() => move.mutate({ membership_id: m.membership_id, left_out: !m.by_hand })}>{m.by_hand ? "Put back" : "Leave out"}</TextButton> }] : []),
+            ]}
+            more={people.hasNextPage ? { busy: people.isFetchingNextPage, load: () => people.fetchNextPage() } : undefined} />
+        )}
+      </Section>
+      {error && <Failed error={error} />}
+      {draft && (
+        <Finish actions={<><Button busy={drop.isPending} onClick={() => drop.mutate()}>Drop it</Button><Button kind="blue" busy={commit.isPending} disabled={r.waiting === 0} onClick={() => commit.mutate()}>Plan the increase</Button></>}>
+          {many(r.waiting, "member")} will pay more from their next payment on or after {date(r.effective_on)}. Any one of them can be undone until then.
+        </Finish>
+      )}
+    </Page>
+  );
+}

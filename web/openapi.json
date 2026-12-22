@@ -449,6 +449,63 @@
         }
       }
     },
+    "/v1/blocks/{id}/lift": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Lift a block now.",
+        "operationId": "liftBlock",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Block"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/booking-rules": {
       "post": {
         "tags": [
@@ -824,6 +881,413 @@
         }
       }
     },
+    "/v1/companies": {
+      "get": {
+        "tags": [
+          "Companies"
+        ],
+        "operationId": "listCompanies",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "person_id",
+            "in": "query",
+            "description": "Only companies this person, or someone in their household, works for.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CompanyRow"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "Add a company.",
+        "operationId": "addCompany",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCompany"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Company"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/companies/{id}": {
+      "get": {
+        "tags": [
+          "Companies"
+        ],
+        "operationId": "readCompany",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Company"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "Change a company's name or who to talk to there.",
+        "operationId": "changeCompany",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCompany"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Company"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/companies/{id}/agreements": {
+      "post": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "Write down what a company agreed to pay, and for whom.",
+        "operationId": "addAgreement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAgreement"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Company"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/companies/{id}/people": {
+      "post": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "Put people on a company's list. Those with an email Harbor knows are matched to their record.",
+        "operationId": "addEmployees",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmployeeList"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListAdded"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/company-agreements/{id}": {
+      "patch": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:\nfor another one, end this and add a new one. Memberships under it lose the company's part on the\nday after a new, sooner last day.",
+        "operationId": "changeAgreement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgreementChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Company"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/company-people/{id}/leave": {
+      "post": {
+        "tags": [
+          "Companies"
+        ],
+        "summary": "Take someone off a company's list. The company stops paying its part tomorrow, for them and for\nfamily who only qualified through them.",
+        "operationId": "removeEmployee",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Company"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/cover": {
       "get": {
         "tags": [
@@ -941,6 +1405,64 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/endless-freezes": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Memberships whose freeze has no last day. Nobody pays for the plan until somebody ends it.",
+        "operationId": "listEndlessFreezes",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "moved_in",
+            "in": "query",
+            "description": "Only those that came from another system, or only those made in Harbor.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndlessFreezes"
                 }
               }
             }
@@ -1177,6 +1699,312 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/household-people/{id}": {
+      "patch": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Change someone's role in a household. Making someone the main contact replaces the one before.",
+        "operationId": "changeHouseholdRole",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Home"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/household-people/{id}/leave": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Take someone out of a household. Their memberships, ties and rights stay as they are.",
+        "operationId": "leaveHousehold",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Home"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/households": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Start a household.",
+        "operationId": "startHousehold",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewHome"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Home"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/households/{id}": {
+      "patch": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Rename a household.",
+        "operationId": "renameHousehold",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomeChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Home"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/households/{id}/people": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Add someone to a household, or move them into it.",
+        "operationId": "addToHousehold",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewHomePerson"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Home"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -2373,6 +3201,428 @@
         }
       }
     },
+    "/v1/membership-changes": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Every planned change, soonest first.",
+        "operationId": "listUpcomingChanges",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Such as `cancel` or `freeze`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpcomingPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/membership-changes/{id}/undo": {
+      "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version.",
+        "operationId": "undoMembershipChange",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Made"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/membership-choices": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "operationId": "readMembershipChoices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Choices"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/memberships": {
+      "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Sell a membership.",
+        "operationId": "joinMembership",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMembership"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Joined"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/memberships/preview": {
+      "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "See what a membership would cost and mean. Nothing is saved.",
+        "operationId": "previewMembership",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMembership"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quote"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/memberships/{id}": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "One membership.",
+        "operationId": "readMembership",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldMembership"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/memberships/{id}/changes": {
+      "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Make or schedule a change. Needs `If-Match` with the version its preview gave.",
+        "operationId": "changeMembership",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Made"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/memberships/{id}/changes/preview": {
+      "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "See exactly what a change would do. Nothing is saved.",
+        "operationId": "previewMembershipChange",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Effect"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/my-day": {
       "get": {
         "tags": [
@@ -2583,7 +3833,7 @@
           {
             "name": "standing",
             "in": "query",
-            "description": "`active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or\nwhat needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`.",
+            "description": "`active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or\nwhat needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -2762,6 +4012,56 @@
         }
       }
     },
+    "/v1/people/{id}/blocks": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Stop a person from coming in, booking, buying or signing in.",
+        "operationId": "blockPerson",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewBlock"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Block"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/people/{id}/bookings": {
       "get": {
         "tags": [
@@ -2786,6 +4086,223 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PersonBookings"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/people/{id}/family": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "A person's homes, ties, blocks and companies.",
+        "operationId": "readFamily",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Family"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/people/{id}/memberships": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Every membership of a person, with what is planned for each.",
+        "operationId": "readPersonMemberships",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HeldMembership"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/people/{id}/merge": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Make two records one. Everything of the other record moves to this one, and its id goes on working.",
+        "operationId": "mergePeople",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Merge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Merged"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/people/{id}/merge/{other}": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Two records side by side, before they are made one.",
+        "operationId": "comparePeople",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "other",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pair"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -2843,6 +4360,46 @@
         }
       }
     },
+    "/v1/people/{id}/timeline": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Everything that was done to a person's memberships, household and record, and what is planned.",
+        "operationId": "readTimeline",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timeline"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/plans": {
       "get": {
         "tags": [
@@ -2858,6 +4415,363 @@
                   "items": {
                     "$ref": "#/components/schemas/Plan"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/price-increases": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "operationId": "listPriceIncreases",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IncreaseRow"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Count and look at a new price for everyone on a plan. Nothing changes until it is committed.",
+        "operationId": "draftPriceIncrease",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewIncrease"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Increase"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/price-increases/{id}": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "operationId": "readPriceIncrease",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Increase"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/price-increases/{id}/commit": {
+      "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Schedule a drafted increase for everyone in it.",
+        "operationId": "commitPriceIncrease",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Increase"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/price-increases/{id}/drop": {
+      "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Drop a drafted increase. Nothing changes for anyone.",
+        "operationId": "dropPriceIncrease",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Increase"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/price-increases/{id}/members": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "The members in a price increase.",
+        "operationId": "listPriceIncreaseMembers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "`waiting`, `left_out`, `done` or `refused`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Part of a name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The last membership id you have.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IncreaseItem"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Leave one member out of a drafted increase, or put them back.",
+        "operationId": "leaveOutOfPriceIncrease",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaveOut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Increase"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -3336,6 +5250,169 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/relationships": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Give one person rights for another.",
+        "operationId": "addRelationship",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTie"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TieMade"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/relationships/{id}": {
+      "patch": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Change what one person may do for another, or until when.",
+        "operationId": "changeRelationship",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TieChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TieMade"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/relationships/{id}/end": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "End a tie now. Its rights stop at once.",
+        "operationId": "endRelationship",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TieMade"
+                }
+              }
+            }
+          },
+          "412": {
             "content": {
               "application/json": {
                 "schema": {
@@ -6070,6 +8147,98 @@
           }
         }
       },
+      "Agreement": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "who_qualifies",
+          "basis_points",
+          "family_allowed",
+          "starts_on",
+          "used_by"
+        ],
+        "properties": {
+          "basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The part it pays, in hundredths of a percent."
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "family_allowed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many memberships of family it helps to pay for each employee."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None is any plan."
+          },
+          "plan_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "used_by": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships under it today."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "who_qualifies": {
+            "type": "string"
+          }
+        }
+      },
+      "AgreementChange": {
+        "type": "object",
+        "required": [
+          "who_qualifies",
+          "family_allowed"
+        ],
+        "properties": {
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "family_allowed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "who_qualifies": {
+            "type": "string"
+          }
+        }
+      },
       "AllHours": {
         "type": "object",
         "required": [
@@ -6152,6 +8321,22 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "Approver": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -6387,6 +8572,72 @@
           }
         }
       },
+      "Block": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "scope",
+          "reason",
+          "starts_on",
+          "by"
+        ],
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "club": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None is every club."
+          },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lifted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Any of `enter`, `book`, `buy` and `sign_in`."
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "Busy": {
         "type": "object",
         "description": "Time an instructor cannot be given: away, or teaching at another club.",
@@ -6464,6 +8715,42 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "Choices": {
+        "type": "object",
+        "description": "What staff choose from when they change a membership.",
+        "required": [
+          "freeze_kinds",
+          "price_reasons",
+          "approvers",
+          "addons"
+        ],
+        "properties": {
+          "addons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnownAddon"
+            }
+          },
+          "approvers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Approver"
+            }
+          },
+          "freeze_kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FreezeKind"
+            }
+          },
+          "price_reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PriceReason"
+            }
           }
         }
       },
@@ -6779,6 +9066,91 @@
           }
         }
       },
+      "Company": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CompanyRow"
+          },
+          {
+            "type": "object",
+            "required": [
+              "agreements_list",
+              "people"
+            ],
+            "properties": {
+              "agreements_list": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Agreement"
+                }
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Employee"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "CompanyRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "employees",
+          "members",
+          "shares",
+          "agreements"
+        ],
+        "properties": {
+          "agreements": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Agreements that hold today or are still to begin."
+          },
+          "contact_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contact_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "employees": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People on its list now."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, the ones who are in Harbor."
+          },
+          "name": {
+            "type": "string"
+          },
+          "shares": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships it helps to pay today."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "Contact": {
         "type": "object",
         "required": [
@@ -7089,6 +9461,277 @@
           }
         }
       },
+      "Effect": {
+        "type": "object",
+        "description": "Exactly what a change would do.",
+        "required": [
+          "version",
+          "on",
+          "title",
+          "text",
+          "currency",
+          "after",
+          "lost",
+          "terms",
+          "needs_waiver",
+          "paid_ahead_minor",
+          "fee_minor",
+          "set_aside"
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/Outlook"
+          },
+          "before": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Outlook"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "type": "string"
+          },
+          "fee_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Owed once because of this change."
+          },
+          "lost": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the member no longer has."
+          },
+          "needs_waiver": {
+            "type": "boolean",
+            "description": "Whether the terms have to be set aside to do this."
+          },
+          "on": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it takes effect."
+          },
+          "paid_ahead_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Billed too much for days that cost less now. It is not given back by itself and does not come off the next payment. Below zero, too little was billed."
+          },
+          "set_aside": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Set"
+            },
+            "description": "Planned changes that will not happen any more."
+          },
+          "terms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Says"
+            }
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Send this in `If-Match` to save. It no longer fits if anything changed in between."
+          }
+        }
+      },
+      "Employee": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "added_on"
+        ],
+        "properties": {
+          "added_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "None when they are not in Harbor yet."
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The plan the company helps to pay for them."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "EmployeeList": {
+        "type": "object",
+        "required": [
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewEmployee"
+            }
+          }
+        }
+      },
+      "Employment": {
+        "type": "object",
+        "required": [
+          "company_id",
+          "company"
+        ],
+        "properties": {
+          "company": {
+            "type": "string"
+          },
+          "company_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "EndlessFreeze": {
+        "type": "object",
+        "description": "A membership that is frozen now, with nothing that says until when.",
+        "required": [
+          "membership_id",
+          "club_id",
+          "club",
+          "plan",
+          "moved_in",
+          "fee_minor",
+          "currency"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "fee_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is charged for each month of it."
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "moved_in": {
+            "type": "boolean",
+            "description": "It came from another system, and was not made in Harbor."
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Null when it was moved in as frozen and nothing said since when."
+          }
+        }
+      },
+      "EndlessFreezes": {
+        "type": "object",
+        "required": [
+          "freezes",
+          "moved_in",
+          "made_here"
+        ],
+        "properties": {
+          "freezes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EndlessFreeze"
+            }
+          },
+          "made_here": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many were made in Harbor, for the same club."
+          },
+          "moved_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many came from another system, for the same club."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Send this back as `after` for more."
+          }
+        }
+      },
       "Enrolment": {
         "type": "object",
         "required": [
@@ -7204,6 +9847,83 @@
           }
         }
       },
+      "ExpectedPart": {
+        "type": "object",
+        "required": [
+          "text",
+          "amount_minor",
+          "company_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "company_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What a company pays on top of it."
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Set when the days are only part of a whole month or year."
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The days it is for. None for something owed once."
+          },
+          "of_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "text": {
+            "type": "string"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        }
+      },
+      "ExpectedPayment": {
+        "type": "object",
+        "required": [
+          "on",
+          "amount_minor",
+          "parts"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExpectedPart"
+            },
+            "description": "What the sum is made of, line by line. They add up to it."
+          }
+        }
+      },
       "Export": {
         "type": "object",
         "required": [
@@ -7244,6 +9964,56 @@
               "null"
             ],
             "description": "Where to get the zip, once it is done. Good for a day."
+          }
+        }
+      },
+      "Family": {
+        "type": "object",
+        "required": [
+          "homes",
+          "ties",
+          "kinds",
+          "blocks",
+          "merged",
+          "companies"
+        ],
+        "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Block"
+            }
+          },
+          "companies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Employment"
+            }
+          },
+          "homes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Home"
+            }
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TieKind"
+            }
+          },
+          "merged": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MergedRecord"
+            },
+            "description": "Other records that were made one with this."
+          },
+          "ties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonTie"
+            }
           }
         }
       },
@@ -7359,6 +10129,34 @@
           "starts_on": {
             "type": "string",
             "format": "date"
+          }
+        }
+      },
+      "FreezeKind": {
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "has_fee",
+          "counts",
+          "backdate_days"
+        ],
+        "properties": {
+          "backdate_days": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "code": {
+            "type": "string"
+          },
+          "counts": {
+            "type": "boolean"
+          },
+          "has_fee": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -7486,6 +10284,364 @@
           }
         }
       },
+      "HeldAddon": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "price_minor",
+          "cadence",
+          "while_frozen",
+          "from"
+        ],
+        "properties": {
+          "cadence": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "while_frozen": {
+            "type": "boolean"
+          }
+        }
+      },
+      "HeldBy": {
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "role",
+          "from"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        }
+      },
+      "HeldFreeze": {
+        "type": "object",
+        "required": [
+          "from",
+          "fee_minor"
+        ],
+        "properties": {
+          "fee_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        }
+      },
+      "HeldMembership": {
+        "type": "object",
+        "description": "One membership, with everything about it that staff act on.",
+        "required": [
+          "id",
+          "version",
+          "today",
+          "state",
+          "plan_id",
+          "plan",
+          "cadence",
+          "club_id",
+          "club",
+          "currency",
+          "payer_id",
+          "payer",
+          "starts_on",
+          "void",
+          "price_minor",
+          "covers",
+          "notice_days",
+          "earliest_end",
+          "outlook",
+          "people",
+          "prices",
+          "freezes",
+          "addons",
+          "shares",
+          "ahead"
+        ],
+        "properties": {
+          "addons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldAddon"
+            }
+          },
+          "ahead": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MembershipEntry"
+            },
+            "description": "What is planned, soonest first."
+          },
+          "billed_through": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "cadence": {
+            "type": "string"
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cool_off_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day it can be taken back at no cost, while there is one."
+          },
+          "covers": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string"
+          },
+          "earliest_end": {
+            "type": "string",
+            "format": "date",
+            "description": "The first last day the terms allow, for someone who asks today."
+          },
+          "freezes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldFreeze"
+            }
+          },
+          "holder_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "notice_days": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "outlook": {
+            "$ref": "#/components/schemas/Outlook"
+          },
+          "payer": {
+            "type": "string"
+          },
+          "payer_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldBy"
+            }
+          },
+          "plan": {
+            "type": "string"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldPrice"
+            }
+          },
+          "shares": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldShare"
+            }
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "state": {
+            "type": "string"
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "description": "Today at its club."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "void": {
+            "type": "boolean",
+            "description": "Called off or taken back, so nothing is owed for it."
+          }
+        }
+      },
+      "HeldPrice": {
+        "type": "object",
+        "required": [
+          "from",
+          "price_minor",
+          "code",
+          "reason",
+          "for_a_while"
+        ],
+        "properties": {
+          "approved_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "description": "The code of the reason, such as `list_price`."
+          },
+          "for_a_while": {
+            "type": "boolean"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The whole price while this holds. For a price for a while, with the one under it."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        }
+      },
+      "HeldShare": {
+        "type": "object",
+        "required": [
+          "company_id",
+          "company",
+          "basis_points",
+          "from"
+        ],
+        "properties": {
+          "basis_points": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "company": {
+            "type": "string"
+          },
+          "company_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        }
+      },
       "Hold": {
         "type": "object",
         "required": [
@@ -7574,6 +10730,108 @@
           "qualification_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "Home": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "primary_person_id",
+          "people"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HomePerson"
+            }
+          },
+          "primary_person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "HomeChange": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "HomePerson": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "person_id",
+          "name",
+          "role"
+        ],
+        "properties": {
+          "birth_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "This place in the household, to change or end."
+          },
+          "joined_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "membership_state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "description": "`primary`, `partner`, `child` or `other`."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -7802,6 +11060,198 @@
           }
         }
       },
+      "Increase": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/IncreaseRow"
+          },
+          {
+            "type": "object",
+            "required": [
+              "steps",
+              "left_out_because"
+            ],
+            "properties": {
+              "left_out_because": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LeftOut"
+                }
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PriceStep"
+                },
+                "description": "How many members go from each price to which."
+              }
+            }
+          }
+        ]
+      },
+      "IncreaseItem": {
+        "type": "object",
+        "required": [
+          "membership_id",
+          "club",
+          "effective_on",
+          "from_minor",
+          "to_minor",
+          "currency",
+          "state",
+          "by_hand"
+        ],
+        "properties": {
+          "by_hand": {
+            "type": "boolean",
+            "description": "Left out by staff, so it can be put back."
+          },
+          "club": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "effective_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "from_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "description": "`waiting`, `left_out`, `done` or `refused`."
+          },
+          "to_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "IncreaseRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "state",
+          "plan",
+          "cadence",
+          "effective_on",
+          "how",
+          "amount",
+          "own_prices",
+          "reason",
+          "by",
+          "created_at",
+          "waiting",
+          "left_out",
+          "done",
+          "refused",
+          "more_minor"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "by": {
+            "type": "string"
+          },
+          "cadence": {
+            "type": "string"
+          },
+          "club": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "done": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "effective_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "how": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "left_out": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "more_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What it adds for one period of everyone together."
+          },
+          "own_prices": {
+            "type": "boolean"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "refused": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "`draft` until it is committed, then `scheduling` and `done`. `dropped` when nobody wanted it."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Instructor": {
         "type": "object",
         "required": [
@@ -7990,6 +11440,116 @@
           }
         }
       },
+      "Joined": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "state",
+          "starts_on"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "state": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "KindCount": {
+        "type": "object",
+        "required": [
+          "kind",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
+      },
+      "KnownAddon": {
+        "type": "object",
+        "description": "An extra that members have now, to offer again.",
+        "required": [
+          "name",
+          "price_minor",
+          "currency",
+          "cadence",
+          "while_frozen"
+        ],
+        "properties": {
+          "cadence": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "while_frozen": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LeaveOut": {
+        "type": "object",
+        "required": [
+          "membership_id",
+          "left_out"
+        ],
+        "properties": {
+          "left_out": {
+            "type": "boolean",
+            "description": "False puts them back in."
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "LeftOut": {
+        "type": "object",
+        "required": [
+          "why",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
       "Level": {
         "type": "object",
         "required": [
@@ -8068,12 +11628,82 @@
           }
         }
       },
+      "ListAdded": {
+        "type": "object",
+        "required": [
+          "company",
+          "added",
+          "matched",
+          "already"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "already": {
+            "type": "integer",
+            "description": "On the list already, so left as they were.",
+            "minimum": 0
+          },
+          "company": {
+            "$ref": "#/components/schemas/Company"
+          },
+          "matched": {
+            "type": "integer",
+            "description": "Of those, how many were found in Harbor by their email.",
+            "minimum": 0
+          }
+        }
+      },
       "LoadChoice": {
         "type": "object",
         "properties": {
           "overwrite": {
             "type": "boolean",
             "description": "Replace records that were changed in Harbor since they were loaded."
+          }
+        }
+      },
+      "Made": {
+        "type": "object",
+        "required": [
+          "id",
+          "membership_id",
+          "version",
+          "on",
+          "state",
+          "title",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The change, which can be undone until its day has passed."
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "state": {
+            "type": "string",
+            "description": "`done` when it is in effect already, else `scheduled`."
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The membership's version now."
           }
         }
       },
@@ -8248,6 +11878,99 @@
           }
         ]
       },
+      "MembershipEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "on",
+          "title",
+          "text",
+          "by",
+          "at",
+          "state",
+          "can_undo",
+          "waived"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": "string",
+            "description": "Who did it. \"Harbor\" when it happened by itself."
+          },
+          "can_undo": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "membership_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "on": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it takes or took effect."
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`scheduled`, `done`, `undone`, or `passed_over` when it never got to happen."
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "undone_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version to send in `If-Match` to undo it."
+          },
+          "waived": {
+            "type": "boolean"
+          },
+          "why_not": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it will not happen, for one that is set aside."
+          }
+        }
+      },
       "MembershipTerms": {
         "type": "object",
         "required": [
@@ -8314,6 +12037,121 @@
           "starts_on": {
             "type": "string",
             "format": "date"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
+      "Merge": {
+        "type": "object",
+        "required": [
+          "other_id",
+          "other_version",
+          "reason"
+        ],
+        "properties": {
+          "other_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "other_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the other record that was looked at."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "take": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What to take from the other record. Any of `first_name`, `last_name`, `preferred_name`,\n`birth_date`, `category`, `home_club`, `email`, `phone` and `address`."
+          }
+        }
+      },
+      "Merged": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "moved"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "moved": {
+            "type": "object",
+            "description": "How many rows moved, by table."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "MergedRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "at",
+          "by",
+          "reason"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "Moment": {
+        "type": "object",
+        "description": "A day on which something about the membership changes, and how it stands from then on.",
+        "required": [
+          "on",
+          "state",
+          "plan",
+          "pays_minor",
+          "cadence",
+          "free"
+        ],
+        "properties": {
+          "cadence": {
+            "type": "string"
+          },
+          "free": {
+            "type": "boolean"
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "pays_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is paid for one period from that day: the price, the fee of a freeze, or zero for free days."
+          },
+          "plan": {
+            "type": "string"
           },
           "state": {
             "type": "string"
@@ -8446,6 +12284,49 @@
           }
         }
       },
+      "NewAgreement": {
+        "type": "object",
+        "required": [
+          "name",
+          "who_qualifies",
+          "basis_points",
+          "starts_on"
+        ],
+        "properties": {
+          "basis_points": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "family_allowed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plan_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "who_qualifies": {
+            "type": "string"
+          }
+        }
+      },
       "NewAppointment": {
         "type": "object",
         "required": [
@@ -8522,6 +12403,41 @@
           }
         }
       },
+      "NewBlock": {
+        "type": "object",
+        "required": [
+          "scope",
+          "reason"
+        ],
+        "properties": {
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Leave out for every club."
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day. Leave out to hold until someone lifts it."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Any of `enter`, `book`, `buy` and `sign_in`."
+          }
+        }
+      },
       "NewBooking": {
         "type": "object",
         "required": [
@@ -8563,6 +12479,88 @@
             ],
             "format": "uuid",
             "description": "The seat, bike or mat they want. The first free one when it is left out."
+          }
+        }
+      },
+      "NewChange": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Wanted"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date",
+                "description": "The day it takes effect. Leave out for today. A cancel goes by its last day instead."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why. Needed to save, and kept for good."
+              },
+              "waive": {
+                "type": "boolean",
+                "description": "Set the terms aside where they say no."
+              }
+            }
+          }
+        ]
+      },
+      "NewCompany": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "contact_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contact_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "NewEmployee": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Someone who is in Harbor already."
           }
         }
       },
@@ -8740,6 +12738,47 @@
           }
         }
       },
+      "NewHome": {
+        "type": "object",
+        "required": [
+          "name",
+          "person_id"
+        ],
+        "properties": {
+          "leave_others": {
+            "type": "boolean",
+            "description": "Leave the household they are in now."
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The first person in it, who becomes its main contact."
+          }
+        }
+      },
+      "NewHomePerson": {
+        "type": "object",
+        "required": [
+          "person_id",
+          "role"
+        ],
+        "properties": {
+          "leave_others": {
+            "type": "boolean",
+            "description": "Move them here: they leave the household they are in now."
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string"
+          }
+        }
+      },
       "NewImport": {
         "type": "object",
         "required": [
@@ -8768,6 +12807,50 @@
           "size": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "NewIncrease": {
+        "type": "object",
+        "required": [
+          "plan_id",
+          "effective_on",
+          "how",
+          "amount",
+          "reason"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The price or the amount in the smallest unit, or hundredths of a percent."
+          },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Leave out for every club."
+          },
+          "effective_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "how": {
+            "type": "string",
+            "description": "`to` a new price, `by` an amount, or by a `percent`."
+          },
+          "own_prices": {
+            "type": "boolean",
+            "description": "Raise prices that were set for one member too."
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
           }
         }
       },
@@ -8808,6 +12891,77 @@
             }
           }
         }
+      },
+      "NewMembership": {
+        "allOf": [
+          {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SetPrice",
+                "description": "Leave out for the plan's own price."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "plan_id",
+              "club_id",
+              "holder_id",
+              "payer_id"
+            ],
+            "properties": {
+              "agreement_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "club_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "covers": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Everyone else it covers."
+              },
+              "holder_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Who holds it."
+              },
+              "payer_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Who pays. They need not be covered."
+              },
+              "plan_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why they join, or how they found the club. Needed to save."
+              },
+              "starts_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date",
+                "description": "Leave out for today."
+              }
+            }
+          }
+        ]
       },
       "NewNote": {
         "type": "object",
@@ -9225,6 +13379,46 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "NewTie": {
+        "type": "object",
+        "required": [
+          "from_person_id",
+          "to_person_id",
+          "kind"
+        ],
+        "properties": {
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "from_person_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Who gets the rights."
+          },
+          "kind": {
+            "type": "string"
+          },
+          "rights": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Leave out for what is usual for the kind."
+          },
+          "to_person_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Who they are about."
           }
         }
       },
@@ -9663,6 +13857,47 @@
           }
         }
       },
+      "Outlook": {
+        "type": "object",
+        "description": "Where a membership stands, before or after a change.",
+        "required": [
+          "moments"
+        ],
+        "properties": {
+          "commitment_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "moments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Moment"
+            },
+            "description": "From today on, one entry for each day something changes."
+          },
+          "next_payment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExpectedPayment",
+                "description": "The next time something is paid, after what was billed already."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "Overview": {
         "type": "object",
         "required": [
@@ -9787,6 +14022,38 @@
           "used": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "Pair": {
+        "type": "object",
+        "required": [
+          "keep",
+          "other",
+          "stops",
+          "doubts"
+        ],
+        "properties": {
+          "doubts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Worth a second look, such as two different birth dates."
+          },
+          "keep": {
+            "$ref": "#/components/schemas/Side",
+            "description": "The record that would be kept."
+          },
+          "other": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What has to be put right first. Empty when they can be made one."
           }
         }
       },
@@ -10490,6 +14757,67 @@
           }
         }
       },
+      "PersonTie": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "kind",
+          "reads",
+          "person_id",
+          "name",
+          "rights",
+          "holds"
+        ],
+        "properties": {
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "holds": {
+            "type": "boolean",
+            "description": "Whether this person holds the rights, or the other one does."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reads": {
+            "type": "string",
+            "description": "How it reads from this person, such as \"Guardian of\"."
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "Place": {
         "type": "object",
         "description": "Someone's place in a session, or on its waitlist.",
@@ -10706,6 +15034,48 @@
           "state": {
             "type": "string",
             "description": "`invited`, `playing`, `declined` or `left`."
+          }
+        }
+      },
+      "PriceReason": {
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "is_free"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "is_free": {
+            "type": "boolean",
+            "description": "A membership at no cost, which someone has to approve."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "PriceStep": {
+        "type": "object",
+        "required": [
+          "from_minor",
+          "to_minor",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "from_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "to_minor": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -11219,6 +15589,101 @@
           }
         }
       },
+      "Quote": {
+        "type": "object",
+        "description": "What selling it would mean.",
+        "required": [
+          "plan",
+          "cadence",
+          "starts_on",
+          "currency",
+          "price_minor",
+          "first_minor",
+          "company_minor",
+          "outlook",
+          "notice_days",
+          "cool_off_until",
+          "warnings"
+        ],
+        "properties": {
+          "cadence": {
+            "type": "string"
+          },
+          "commitment_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "company": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What a company pays of the first period."
+          },
+          "cool_off_until": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day it can be taken back at no cost."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "first_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the payer pays for the first period, which may be only the rest of a month."
+          },
+          "first_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "list_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The plan's own price, to see a price set by hand against."
+          },
+          "notice_days": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "outlook": {
+            "$ref": "#/components/schemas/Outlook"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The whole price of a period."
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Worth a look before saving. None of these stop it."
+          }
+        }
+      },
       "Rate": {
         "type": "object",
         "required": [
@@ -11631,6 +16096,17 @@
           }
         }
       },
+      "RoleChange": {
+        "type": "object",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "type": "string"
+          }
+        }
+      },
       "RoleTerms": {
         "type": "object",
         "required": [
@@ -11877,6 +16353,23 @@
             "format": "int32"
           },
           "who": {
+            "type": "string"
+          }
+        }
+      },
+      "Says": {
+        "type": "object",
+        "description": "One thing the terms say about it.",
+        "required": [
+          "ok",
+          "text"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "False when the change goes against it, and saving needs `waive`."
+          },
+          "text": {
             "type": "string"
           }
         }
@@ -12384,6 +16877,172 @@
           }
         ],
         "description": "One session with everyone in it."
+      },
+      "Set": {
+        "type": "object",
+        "required": [
+          "id",
+          "on",
+          "title",
+          "text",
+          "why"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
+      "SetPrice": {
+        "type": "object",
+        "description": "A price set by hand.",
+        "required": [
+          "price_minor",
+          "price_reason"
+        ],
+        "properties": {
+          "approved_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The staff member who approved it. Needed for a membership at no cost."
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "price_reason": {
+            "type": "string",
+            "description": "A code from the list of price reasons, such as `staff_override`."
+          }
+        }
+      },
+      "Side": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "first_name",
+          "last_name",
+          "created_at",
+          "memberships",
+          "live_memberships",
+          "ties",
+          "notes",
+          "old_ids"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "birth_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "first_name": {
+            "type": "string"
+          },
+          "home_club": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "household": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "joined_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "last_name": {
+            "type": "string"
+          },
+          "live_memberships": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "memberships": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "notes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "old_ids": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preferred_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ties": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
       },
       "SignInOptions": {
         "type": "object",
@@ -13150,6 +17809,122 @@
           }
         }
       },
+      "TieChange": {
+        "type": "object",
+        "required": [
+          "rights"
+        ],
+        "properties": {
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day they hold. Null for no end."
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TieKind": {
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "inverse_name",
+          "default_rights"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "default_rights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "inverse_name": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "TieMade": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "from_person_id",
+          "to_person_id",
+          "kind",
+          "rights"
+        ],
+        "properties": {
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "from_person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "to_person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "Timeline": {
+        "type": "object",
+        "required": [
+          "ahead",
+          "past"
+        ],
+        "properties": {
+          "ahead": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MembershipEntry"
+            },
+            "description": "What is ahead, soonest first."
+          },
+          "past": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MembershipEntry"
+            },
+            "description": "What was done, latest first."
+          }
+        }
+      },
       "Timetable": {
         "type": "object",
         "required": [
@@ -13279,6 +18054,66 @@
           }
         }
       },
+      "Upcoming": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MembershipEntry"
+          },
+          {
+            "type": "object",
+            "required": [
+              "club"
+            ],
+            "properties": {
+              "club": {
+                "type": "string"
+              },
+              "person": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "person_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            }
+          }
+        ]
+      },
+      "UpcomingPage": {
+        "type": "object",
+        "required": [
+          "changes",
+          "kinds"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Upcoming"
+            }
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindCount"
+            },
+            "description": "How many there are by kind, for the same club."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send this back as `after` for more."
+          }
+        }
+      },
       "UpdateTo": {
         "type": "object",
         "required": [
@@ -13335,6 +18170,457 @@
             ]
           }
         }
+      },
+      "Wanted": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Stop it for a while. Without `until` it stays frozen until someone ends it.",
+            "required": [
+              "freeze_kind",
+              "kind"
+            ],
+            "properties": {
+              "fee_minor": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Leave out for what the terms say. Zero for no fee."
+              },
+              "freeze_kind": {
+                "type": "string",
+                "description": "A code from the list of freeze kinds, such as `medical`."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "freeze"
+                ]
+              },
+              "until": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "unfreeze"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Leave. Without `last_day` it is the first one the terms allow.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cancel"
+                ]
+              },
+              "last_day": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Leave before the commitment is over, for a price.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "fee_minor": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Leave out for what the terms say."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "buy_out"
+                ]
+              },
+              "last_day": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Take the purchase back within the days the terms allow, as if it was never made.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cool_off"
+                ]
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SetPrice"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "required": [
+                  "plan_id"
+                ],
+                "properties": {
+                  "keep": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "Who stays covered, when the new plan covers fewer people."
+                  },
+                  "plan_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "change_plan"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "club_id",
+              "kind"
+            ],
+            "properties": {
+              "club_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transfer_club"
+                ]
+              },
+              "price_minor": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "Leave out to keep the price, or for the new club's own when its currency is another one."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "person_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "transfer_person"
+                ]
+              },
+              "payer_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Leave out to have the new holder pay when the old one did."
+              },
+              "person_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "payer_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "change_payer"
+                ]
+              },
+              "payer_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Move the last day. Without `ends_on` it goes on with no last day.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "ends_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "extend"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "until",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "free_days"
+                ]
+              },
+              "until": {
+                "type": "string",
+                "format": "date"
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SetPrice"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "until": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date",
+                    "description": "The last day of a price for a while. The usual price comes back after it."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "price"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "person_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "add_person"
+                ]
+              },
+              "person_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "person_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "remove_person"
+                ]
+              },
+              "person_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "price_minor",
+              "cadence",
+              "while_frozen",
+              "kind"
+            ],
+            "properties": {
+              "cadence": {
+                "type": "string",
+                "description": "`once`, `monthly` or `yearly`."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "add_addon"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "price_minor": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "until": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "while_frozen": {
+                "type": "boolean",
+                "description": "Whether it goes on, and is paid for, during a freeze."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "addon_id",
+              "kind"
+            ],
+            "properties": {
+              "addon_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "end_addon"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A company pays part of it.",
+            "required": [
+              "agreement_id",
+              "kind"
+            ],
+            "properties": {
+              "agreement_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "start_share"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "end_share"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What to change. Days are days at the club."
       },
       "Way": {
         "type": "object",

@@ -21,6 +21,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::people;
 
 /// Someone's place in a session, or on its waitlist.
 #[derive(Serialize, FromRow, ToSchema, Clone, Debug)]
@@ -204,7 +205,8 @@ pub async fn check(State(app): State<App>, caller: Caller, Query(q): Query<Check
     let mut db = app.pool.acquire().await?;
     let s = sessions::one(&mut db, q.session_id).await?;
     caller.need_of("schedule.read", s.club_id, "session")?;
-    let asked = ask(&mut db, &s, q.person_id, true).await?;
+    let person = people::seen(&mut db, &caller, "schedule.read", q.person_id).await?;
+    let asked = ask(&mut db, &s, person, true).await?;
     let covered_by = asked.cover.map(|c| match c {
         Cover::Open => "Nothing needed".into(),
         Cover::Membership(plan) => plan,
@@ -351,11 +353,15 @@ async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) ->
 /// Book a place for a person.
 #[utoipa::path(post, path = "/v1/bookings", operation_id = "addBooking", tag = "Bookings", request_body = NewBooking,
     responses((status = 201, body = Place), (status = 403, body = Problem), (status = 409, description = "Full, or already booked", body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewBooking>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewBooking>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/bookings");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     caller.need_of("bookings.write", sessions::one(tx, body.session_id).await?.club_id, "session")?;
+    body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
+    if let Some(holder) = body.booked_by_id {
+        body.booked_by_id = Some(people::seen(tx, &caller, "bookings.write", holder).await?);
+    }
     let s = sessions::held(tx, &actor, body.session_id).await?;
     let id = book(tx, &actor, &s, &body).await?;
     let made = place(tx, id).await?;
@@ -722,10 +728,7 @@ pub async fn of_person(State(app): State<App>, caller: Caller, Path(id): Path<Uu
        LEFT JOIN bookings.space sp ON sp.id = s.space_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
        WHERE b.person_id = $1 AND ($2::uuid[] IS NULL OR s.club_id = ANY($2))";
     let mut db = app.pool.acquire().await?;
-    let (known,): (bool,) = sqlx::query_as("SELECT $2::uuid[] IS NULL OR people.at_clubs($1, $2)").bind(id).bind(&clubs).fetch_one(&mut *db).await?;
-    if !known {
-        return Err(Error::not_found("person"));
-    }
+    let id = people::seen(&mut db, &caller, "schedule.read", id).await?;
     let upcoming = sqlx::query_as(fixed(format!("{ROWS} AND s.ends_at > now() AND b.state <> 'cancelled' ORDER BY s.starts_at, b.id LIMIT 50")))
         .bind(id)
         .bind(&clubs)
@@ -850,10 +853,14 @@ pub struct NewAppointment {
 /// Book an instructor's time.
 #[utoipa::path(post, path = "/v1/appointments", operation_id = "bookAppointment", tag = "Bookings", request_body = NewAppointment,
     responses((status = 201, body = Place), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn book_appointment(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewAppointment>) -> Result<Answer> {
+pub async fn book_appointment(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewAppointment>) -> Result<Answer> {
     caller.need_at("bookings.write", body.club_id)?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/appointments");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
+    if let Some(holder) = body.booked_by_id {
+        body.booked_by_id = Some(people::seen(tx, &caller, "bookings.write", holder).await?);
+    }
     lock_schedule(tx, body.club_id).await?;
     lock_instructors(tx, &[body.instructor_id]).await?;
     let site = site(tx, body.club_id).await?;

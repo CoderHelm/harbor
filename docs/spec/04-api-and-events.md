@@ -23,6 +23,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | --- | --- |
 | `people.read`, `people.write` | Reading and changing people, households and notes |
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
+| `memberships.read`, `memberships.write` | Reading memberships and what is planned, and selling, changing and undoing |
 | `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
 | `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
 | `bookings.write` | Booking, cancelling, checking in and enrolling |
@@ -58,6 +59,21 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 - An event carries ids and the names of fields that changed. It carries no name, email, address or card detail. A reader that needs more asks the API with its own key.
 - A version of an event only gains optional fields.
 - An import writes one `import.finished` event, and not one per row. A reader that needs the rows asks for an export or reads the API.
+
+### Events about memberships and people
+
+| Type | When |
+| --- | --- |
+| `membership.joined` | One was sold |
+| `membership.change_made` | A change was made or planned. `data` has its `kind` and `effective_on` |
+| `membership.change_applied` | Its day came |
+| `membership.change_undone`, `membership.change_passed_over` | It was undone, or the membership had ended by then |
+| `membership.state_changed` | From and to `pending`, `active`, `frozen` or `ended`, with the day |
+| `price_increase.committed`, `price_increase.dropped` | A price increase was decided |
+| `person.merged` | Two records became one. `data` has `kept_id` and `gone_id`, and the API goes on answering to both |
+| `person.blocked`, `person.unblocked`, `household.changed`, `relationship.changed`, `company.added`, `company.changed` | As they say |
+
+A reader that keeps its own copy of members needs `person.merged`.
 
 ### What the schedule tells
 

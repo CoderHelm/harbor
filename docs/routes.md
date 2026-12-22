@@ -15,6 +15,7 @@ The handler takes a `Caller` and asks before it reads the body for mistakes or l
 | All clubs, such as settings or something every club shares | `caller.need("x.write")?` |
 | A club named in the body or the query | `caller.need_at("x.write", body.club_id)?` |
 | A record that belongs to a club | `caller.need_any(&["x.write"])?`, then read the record, then at once `caller.need_of("x.write", record.club_id, "session")?` |
+| A person | `let id = people::known_at(tx, id, &caller.clubs("x.write")?).await?`. They are known at their home club, where they pay, and where they hold a membership |
 | A list | `let clubs = caller.clubs("x.read")?` and filter by it in the SQL. `None` is every club |
 
 `need_of` answers `404` with the words of a record that is not there. So nobody learns which ids exist, and nothing else is said about the record before it, such as that it was cancelled.
@@ -24,7 +25,7 @@ Four mistakes to look for:
 - `need_any` alone is never enough. It says that someone may do this somewhere, and not here.
 - A change checks the club the record has now as well as the club it is moved to.
 - A record at several clubs needs the permission at each of them before what they share is changed.
-- An id in the body is a record too. A person, a plan or a room named there has to be one the caller can reach, or a caller learns about another club through it.
+- An id in the body is a record too. A person, a plan or a room named there has to be one the caller can reach, or a caller learns about another club through it. For a person ask `people::seen`, or `people::known_at` with the clubs where they may be changed. Both follow the rule that opens the page of a person, so whoever staff can see they can book, and nobody else.
 
 Something that cannot be undone, or that gives access or money away, also asks `caller.just_proved()?`, which wants a sign in from the last ten minutes. A key passes that, so where a key must never do it, ask `caller.person()?` as well.
 
@@ -59,4 +60,4 @@ The table asks for a record that does not exist, so it cannot see whether `Its` 
 
 ## 5. Show it to those who may use it
 
-A page names what it `needs` in `web/src/areas.tsx`. A button inside a page asks `useMay("x.write")`.
+A page names what it `needs` in `web/src/areas.tsx`. A button inside a page asks `useMay("x.write")`, or `everywhere(session, "x.write")` for what every club shares.

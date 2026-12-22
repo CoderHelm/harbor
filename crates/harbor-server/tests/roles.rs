@@ -23,7 +23,7 @@ fn spec() -> Vec<(String, String, String)> {
     let mut all = Vec::new();
     for (path, methods) in spec["paths"].as_object().unwrap() {
         for (method, about) in methods.as_object().unwrap() {
-            let path = path.replace("{id}", NOBODY).replace("{rule}", NOBODY);
+            let path = path.replace("{id}", NOBODY).replace("{rule}", NOBODY).replace("{other}", NOBODY);
             all.push((method.to_uppercase(), path, about["operationId"].as_str().unwrap().to_string()));
         }
     }
@@ -534,4 +534,51 @@ async fn a_manager_of_one_club_changes_the_schedule_there(pool: PgPool) {
     assert_eq!(grace.send("PUT", &format!("/v1/instructors/{}", t.coaches[0]), coach["version"].as_i64(), Some(body)).await.status, 403);
     let class = json!({ "group_id": t.group, "kind": "class", "name": "Row", "minutes": 60, "capacity": 5, "club_id": t.club });
     assert_eq!(grace.send("PUT", &format!("/v1/activities/{}", t.class), Some(1), Some(class)).await.status, 403);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn staff_book_whoever_they_can_see(pool: PgPool) {
+    let t = Town::new(pool).await;
+    Browser::staff(&t.app, "ada@example.com", &[]).await;
+    let desk = Browser::staff(&t.app, "grace@example.com", &[("Front desk", Some(vec![t.club]))]).await;
+    let (member, away) = (t.people(1, "1990-01-01", true).await[0], t.people(1, "1990-01-01", false).await[0]);
+    sqlx::query("UPDATE people.person SET home_club_id = $2 WHERE id = $1").bind(away).bind(t.other).execute(&t.app.pool).await.unwrap();
+    let session = id(&t.add(&at(3, "09:00"), json!({})).await);
+    let (activity, coach) = (&t.class, &t.coaches[0]);
+    let book = |p: &str| json!({ "session_id": session, "person_id": p, "reason": "A trial" });
+    let check = |p: &str| format!("/v1/bookings/check?session_id={session}&person_id={p}");
+
+    let ask = async |p: &str| {
+        let private =
+            json!({ "activity_id": activity, "club_id": t.club, "instructor_id": coach, "person_id": p, "starts_local": at(4, "09:00"), "reason": "x" });
+        let rental = json!({ "space_id": t.room, "person_id": p, "purpose": "Party", "starts_local": at(5, "09:00"), "minutes": 60 });
+        [
+            desk.get(&format!("/v1/people/{p}")).await,
+            desk.get(&format!("/v1/people/{p}/bookings")).await,
+            desk.get(&check(p)).await,
+            desk.post("/v1/bookings", book(p)).await,
+            desk.post("/v1/appointments", private).await,
+            desk.post("/v1/rentals", rental).await,
+            desk.post("/v1/bookings", json!({ "session_id": session, "person_id": member, "booked_by_id": p })).await,
+        ]
+    };
+    let (theirs, missing) = (ask(&away.to_string()).await, ask(NOBODY).await);
+    for (n, (one, other)) in theirs.iter().zip(&missing).enumerate() {
+        assert_eq!((one.status.as_u16(), &one.body), (404, &other.body), "request {n}");
+        assert_eq!(one.body, theirs[0].body, "request {n} says something else than the page of the person");
+    }
+    let own = desk.post("/v1/bookings", json!({ "session_id": session, "person_id": member })).await;
+    assert_eq!(own.status, 201, "{}", own.body);
+
+    // Once they pay at this club too, their page opens here and they can be booked.
+    sqlx::query("INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ($1, $2, $3, 'USD')")
+        .bind(Uuid::now_v7())
+        .bind(away)
+        .bind(t.club)
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
+    assert_eq!(desk.get(&format!("/v1/people/{away}")).await.status, 200);
+    let now = desk.post("/v1/bookings", book(&away.to_string())).await;
+    assert_eq!(now.status, 201, "{}", now.body);
 }

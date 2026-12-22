@@ -22,6 +22,7 @@ use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::people;
 
 #[derive(Serialize, FromRow, ToSchema, Clone, Debug)]
 pub struct Season {
@@ -844,12 +845,16 @@ pub async fn put_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnro
 /// Enroll a person in a program, with a place in every one of its sessions.
 #[utoipa::path(post, path = "/v1/programs/{id}/enrolments", operation_id = "enroll", tag = "Programs", params(("id" = Uuid, Path)), request_body = NewEnrolment,
     responses((status = 201, body = Enrolment), (status = 403, body = Problem), (status = 409, description = "Full, or already enrolled", body = Problem), (status = 422, body = Problem)))]
-pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewEnrolment>) -> Result<Answer> {
+pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewEnrolment>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/enrolments"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let o = held(tx, id).await?;
     caller.need_of("bookings.write", o.club_id, "program")?;
+    body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
+    if let Some(holder) = body.booked_by_id {
+        body.booked_by_id = Some(people::seen(tx, &caller, "bookings.write", holder).await?);
+    }
     let made = put_in(tx, &actor, &o, &body).await?;
     let made = enrolment(tx, made).await?;
     audit(
@@ -955,12 +960,13 @@ pub struct Passed {
 /// Record that someone passed a level.
 #[utoipa::path(post, path = "/v1/programs/{id}/levels", operation_id = "passLevel", tag = "Programs", params(("id" = Uuid, Path)), request_body = Passed,
     responses((status = 201, body = Enrolment), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Passed>) -> Result<Answer> {
+pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<Passed>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/levels"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let o = offering(tx, id).await?;
     caller.need_of("bookings.write", o.club_id, "program")?;
+    body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
     let row: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM bookings.enrolment WHERE offering_id = $1 AND person_id = $2 AND state = 'enrolled'")
         .bind(id)
         .bind(body.person_id)

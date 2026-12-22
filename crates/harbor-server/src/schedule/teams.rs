@@ -17,6 +17,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::people;
 
 #[derive(Serialize, Deserialize, ToSchema, Clone, Debug)]
 pub struct Player {
@@ -122,12 +123,15 @@ pub struct NewTeam {
 /// Add a team. Its captain plays in it.
 #[utoipa::path(post, path = "/v1/programs/{id}/teams", operation_id = "addTeam", tag = "Programs", params(("id" = Uuid, Path)), request_body = NewTeam,
     responses((status = 201, body = [Team]), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_team(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewTeam>) -> Result<Answer> {
+pub async fn add_team(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewTeam>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
     let name = filled("name", &body.name)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/teams"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let (o, size) = league(tx, &caller, id, "program").await?;
+    if let Some(captain) = body.captain_id {
+        body.captain_id = Some(people::seen(tx, &caller, "bookings.write", captain).await?);
+    }
     let team = Uuid::now_v7();
     sqlx::query("INSERT INTO bookings.team (id, offering_id, name, captain_id) VALUES ($1, $2, $3, $4)")
         .bind(team)
@@ -161,13 +165,12 @@ pub struct Invite {
 /// Invite someone to a team.
 #[utoipa::path(post, path = "/v1/teams/{id}/invites", operation_id = "inviteToTeam", tag = "Programs", params(("id" = Uuid, Path)), request_body = Invite,
     responses((status = 201, body = [Team]), (status = 409, body = Problem)))]
-pub async fn invite(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Invite>) -> Result<Answer> {
+pub async fn invite(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<Invite>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/teams/{id}/invites"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let (o, _, name) = team_of(tx, &caller, id, "team").await?;
-    let person: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM people.person WHERE id = $1").bind(body.person_id).fetch_optional(&mut **tx).await?;
-    person.ok_or_else(|| Error::not_found("person"))?;
+    body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
     let invited: Option<(Uuid,)> = sqlx::query_as(
         "INSERT INTO bookings.team_member (id, team_id, offering_id, person_id, state) VALUES ($1, $2, $3, $4, 'invited')
          ON CONFLICT (team_id, person_id) DO UPDATE SET state = 'invited', updated_at = now() WHERE team_member.state IN ('declined', 'left') RETURNING id",

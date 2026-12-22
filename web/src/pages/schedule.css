@@ -1,8 +1,8 @@
 .top .actions select { width: auto; max-width: 220px; }
 /* The title keeps its line, also beside an open class */
 body:has(.days):has(.drawer) .top { flex-wrap: wrap; gap: 16px; } body:has(.days):has(.drawer) .top > div:not(.actions) { flex: 1 0 100%; }
-@media (max-width: 1180px) { .top:has(.actions select) { flex-wrap: wrap; gap: 16px; } .top:has(.actions select) > div:not(.actions) { flex: 1 0 100%; } }
-.line { display: block; }
+@media (max-width: 1180px) { .top:has(.actions :is(select, .day-choice)) { flex-wrap: wrap; gap: 16px; } .top:has(.actions :is(select, .day-choice)) > div:not(.actions) { flex: 1 0 100%; } }
+.line { display: block; } .on-phone { display: none; } .if-wide { font-style: normal; }
 .row-actions { display: inline-flex; justify-content: flex-end; gap: 8px; }
 .season-line { padding: 14px 0; border-bottom: 1px solid var(--line); color: var(--mute); } .season-line .button { margin-left: 10px; }
 .section > header + .season-line { margin-top: 0; } .season-line + p { margin-top: 12px; } .season-line + .list > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -19,7 +19,7 @@ body:has(.days):has(.drawer) .top { flex-wrap: wrap; gap: 16px; } body:has(.days
 .days .now-day b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
 .days [aria-current="date"] { background: var(--main); border-color: var(--main); } .days [aria-current="date"] :is(b, span span) { color: var(--on-main); }
 .days > .icon-button { position: absolute; top: 50%; translate: 0 -50%; } .days > .icon-button:first-child { right: 100%; margin-right: 4px; } .days > .icon-button:last-child { left: 100%; margin-left: 4px; }
-.days .short { display: none; }
+.days .short { display: none; } .days + .section { margin-top: 28px; }
 .day-links { display: flex; gap: 24px; min-height: 22px; margin-bottom: 28px; }
 .day-choice { margin-bottom: 6px; }
 
@@ -48,7 +48,7 @@ body:has(.days):has(.drawer) .top { flex-wrap: wrap; gap: 16px; } body:has(.days
 
 /* Columns drawn to scale */
 .tt { position: relative; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
-.tt-heads, .tt-body { display: grid; grid-template-columns: 60px repeat(var(--columns), minmax(140px, 1fr)); }
+.tt-heads, .tt-body { display: grid; grid-template-columns: 60px repeat(var(--columns), minmax(128px, 1fr)); }
 .tt-heads > div { padding: 12px 8px; border-left: 1px solid var(--line); text-align: center; font-size: .875rem; color: var(--mute); } .tt-heads b { font-size: 1.0625rem; } .tt-heads small { font-size: .875rem; } .tt-heads .today b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 .tt-body { position: relative; height: var(--tall); border-top: 1px solid var(--line); }
 .tt-hours { position: relative; font-size: .875rem; color: var(--mute); } .tt-hours span { position: absolute; left: 10px; top: 0; padding-top: 4px; }
@@ -79,18 +79,23 @@ fieldset { min-width: 0; padding: 0; border: 0; } fieldset > legend { margin-bot
 .hours-row { display: flex; align-items: flex-end; gap: 10px; } .hours-row .field { flex: 1; } .hours-row .button { min-height: 44px; }
 .portrait { display: block; width: 100%; max-width: 280px; aspect-ratio: 1; margin-bottom: 28px; border-radius: 10px; object-fit: cover; }
 
-@media (max-width: 1380px) { .days { padding-inline: 48px; } .days > .icon-button:first-child { right: auto; left: 0; margin: 0; } .days > .icon-button:last-child { left: auto; right: 0; margin: 0; } }
+@media (max-width: 1380px) { .days:has(> .icon-button) { padding-inline: 48px; } .days > .icon-button:first-child { right: auto; left: 0; margin: 0; } .days > .icon-button:last-child { left: auto; right: 0; margin: 0; } }
+/* In a narrow column the dashed outline alone shows a plan. The word stays for who listens. */
+@media (max-width: 1300px) { .if-wide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+/* The date of a class that needs cover stays on two lines */
+@media (min-width: 821px) { .covers tbody th { min-width: 178px; } }
 /* The second bar holds more words here than anywhere else */
 @media (min-width: 821px) and (max-width: 1100px) { .pages > div, .pages nav { gap: 18px; } }
 @media (max-width: 820px) {
   .top .actions:has(select, .day-choice) { flex-wrap: wrap; } .top .actions select { flex: 1 1 40%; max-width: none; min-width: 0; } .top .actions .button { flex: 1 0 auto; } .day-choice { flex: 1 1 calc(100% - 120px); } .day-choice .date-field { width: 100%; }
   .row-actions { flex-wrap: wrap; } .wraps { white-space: normal; } .section > header + .agenda { margin-top: 0; }
-  .days { padding-inline: 0; } .days > .icon-button { display: none; } .days ol { gap: 4px; } .days :is(li > a, li > button) { padding: 8px 0; border-radius: 8px; } .days li b { font-size: 1.25rem; line-height: 1.625rem; } .days .long { display: none; } .days .short { display: inline; } .day-links { margin-bottom: 12px; }
+  .days:has(> .icon-button) { padding-inline: 0; } .days > .icon-button { display: none; } .days ol { gap: 4px; } .days :is(li > a, li > button) { padding: 8px 0; border-radius: 8px; } .days li b { font-size: 1.25rem; line-height: 1.625rem; } .days .long { display: none; } .days .short { display: inline; } .day-links { margin-bottom: 12px; }
   .agenda, .agenda tbody { display: block; } .agenda thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .agenda tbody tr { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; column-gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); } .agenda tbody > tr > * { padding: 0; border: 0; }
   .agenda .time { grid-row: 1 / 4; } .agenda .booked { grid-column: 3; grid-row: 1 / 4; text-align: right; } .agenda :is(tbody th, .coach, .room) { grid-column: 2; } .agenda :is(.coach, .room) { font-size: .875rem; line-height: 1.25rem; } .agenda .room { color: var(--mute); } .agenda .act { display: none; }
   .hours-row { flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--line); } .hours-row .field { flex: 1 1 40%; } .period .date-field { width: 100%; } .period > * { flex: 1 1 40%; }
   .roster .button { min-height: 44px; }
+  .on-phone { display: block; }
   /* What is to be done stands under the class, so its date keeps the whole line */
   .covers thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .covers tbody th { display: block; padding-bottom: 0; border: 0; } .covers .list .phone { display: block; padding-top: 10px; text-align: left; }
 }

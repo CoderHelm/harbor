@@ -2,6 +2,10 @@ import type { ComponentType } from "react";
 import { Activity } from "./pages/activity";
 import { Member } from "./pages/member";
 import { Members } from "./pages/members";
+import { Coming } from "./pages/memberships/coming";
+import { Companies, CompanyPage } from "./pages/memberships/companies";
+import { Increase, Increases } from "./pages/memberships/increases";
+import { Join } from "./pages/memberships/join";
 import { Import, MoveData } from "./pages/move";
 import { Plans } from "./pages/plans";
 import { Classes } from "./pages/schedule/classes";
@@ -47,8 +51,11 @@ export const places: Place[] = [
   { area: "Schedule", name: "Coaches", to: "/coaches", page: Coaches, needs: ["schedule.read"], inner: { cover: CoverBoard, pay: Payroll, ":id": Coach }, also: "instructors teachers cover payroll hours" },
   { area: "Schedule", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], inner: { "*": Closures }, also: "holds rent rental requests" },
   { area: "Schedule", name: "Set up", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications" },
-  { area: "Members", name: "Everyone", to: "/members", page: Members, needs: ["people.read"], inner: { ":id/*": Member }, also: "people find" },
+  { area: "Members", name: "Everyone", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find" },
+  { area: "Members", name: "Coming changes", to: "/coming", page: Coming, needs: ["memberships.read"], also: "planned freezes leaving upcoming" },
+  { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["people.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Plans", name: "Plans", to: "/plans", page: Plans, needs: ["people.read"], also: "prices memberships" },
+  { area: "Plans", name: "Price increases", to: "/price-increases", page: Increases, needs: ["memberships.read"], inner: { ":id": Increase } },
   { area: "Settings", name: "Users", to: "/settings/staff", page: Users, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite" },
   { area: "Settings", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", name: "Sign-in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },

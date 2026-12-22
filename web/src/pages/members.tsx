@@ -4,14 +4,16 @@ import { useNavigate, useSearchParams } from "react-router";
 import api, { ask, Failure, once } from "../api";
 import { useClub } from "../club";
 import { age, count, money, phone } from "../format";
+import { useMay } from "../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Problem, Search, stateWord, Views } from "../ui";
 import { howMany, useCount, useOverview } from "./people";
 
 const views = [["", "All"], ["owes", "Owing"], ["frozen", "Frozen"], ["ending_soon", "Leaving soon"]] as const;
-const statuses = [["", "Any status"], ["active", "Active"], ["frozen", "Frozen"], ["pending", "Starts soon"], ["ended", "Ended"], ["none", "No membership"], ["owes", "Owing"], ["ending_soon", "Leaving soon"], ["no_payment_method", "No way to pay"], ["no_guardian", "Child without a guardian"], ["nobody_covered", "Membership without people"]];
+const statuses = [["", "Any status"], ["active", "Active"], ["frozen", "Frozen"], ["endless_freeze", "Frozen with no last day"], ["pending", "Starts soon"], ["ended", "Ended"], ["none", "No membership"], ["owes", "Owing"], ["ending_soon", "Leaving soon"], ["no_payment_method", "No way to pay"], ["no_guardian", "Child without a guardian"], ["nobody_covered", "Membership without people"]];
 
 export function Members() {
   const [query, setQuery] = useSearchParams();
+  const writes = useMay("people.write"), sells = useMay("memberships.write");
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState(query.get("search") ?? "");
   const search = useDeferredValue(text.trim());
@@ -39,7 +41,7 @@ export function Members() {
   const about = at ? everyone && `${everyone} people belong to ${at.name}.` : totals && `${count(totals.people)} people in ${count(working.clubs.length)} clubs.`;
   const nobody = !rows.length && !search && !standing && !club;
   return (
-    <Page title="Members" about={!nobody && about} actions={<Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}>
+    <Page title="Members" about={!nobody && about} actions={<>{!nobody && sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{writes && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>}>
       <Views label="Views" items={views.map(([value, name], n) => ({ to: address(value), name, count: counts[n], on: standing === value }))} />
       <Search label="Search members" hint="Name, email, phone or card number" value={text} onChange={setText}>
         {working.clubs.length > 1 && <select aria-label="Club" value={at?.id ?? ""} onChange={(e) => { if (query.has("club")) set("club", e.target.value); else working.choose(e.target.value); }}><option value="">Any club</option>{working.clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
@@ -67,7 +69,9 @@ export function Members() {
   );
 }
 
-function AddPerson({ onClose, clubs, club }: { onClose: () => void; clubs: { id: string; name: string }[]; club: string }) {
+/** `onAdded` takes the person somewhere else than to their page, and `typed` is the name looked for before. */
+export function AddPerson({ onClose, clubs, club, typed = "", onAdded }: { onClose: () => void; clubs: { id: string; name: string }[]; club: string; typed?: string; onAdded?: (person: { id: string; name: string }) => void }) {
+  const [first = "", ...last] = typed.split(/\s+/);
   const go = useNavigate();
   const client = useQueryClient();
   const [key] = useState(once);
@@ -76,7 +80,7 @@ function AddPerson({ onClose, clubs, club }: { onClose: () => void; clubs: { id:
       const get = (name: string) => String(form.get(name) ?? "").trim() || null;
       return ask(api.POST("/v1/people", { headers: key, body: { first_name: get("first_name") ?? "", last_name: get("last_name") ?? "", birth_date: get("birth_date"), email: get("email"), phone: get("phone"), home_club_id: get("home_club_id") } }));
     },
-    onSuccess: (p) => { client.invalidateQueries({ queryKey: ["people"] }); client.invalidateQueries({ queryKey: ["overview"] }); go(`/members/${p.id}`); },
+    onSuccess: (p) => { client.invalidateQueries({ queryKey: ["people"] }); client.invalidateQueries({ queryKey: ["overview"] }); if (onAdded) onAdded({ id: p.id, name: `${p.first_name} ${p.last_name}` }); else go(`/members/${p.id}`); },
     // Something was put right, so the next press is a new request.
     onError: () => Object.assign(key, once()),
   });
@@ -87,7 +91,7 @@ function AddPerson({ onClose, clubs, club }: { onClose: () => void; clubs: { id:
     <Dialog title="Add a member" onClose={onClose}>
       <form onSubmit={submit} noValidate>
         {add.error && !placed && <Failed error={add.error} />}
-        <div className="two"><Field label="First name" name="first_name" error={wrong("first_name")} autoComplete="off" /><Field label="Last name" name="last_name" error={wrong("last_name")} autoComplete="off" /></div>
+        <div className="two"><Field label="First name" name="first_name" defaultValue={first} error={wrong("first_name")} autoComplete="off" /><Field label="Last name" name="last_name" defaultValue={last.join(" ")} error={wrong("last_name")} autoComplete="off" /></div>
         <div className="two">
           <DateField label="Birth date" optional known name="birth_date" error={wrong("birth_date")} />
           <Choose label="Home club" name="home_club_id" defaultValue={club}><option value="">Not chosen</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>

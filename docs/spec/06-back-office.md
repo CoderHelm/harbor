@@ -30,7 +30,12 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Sign in | The ways that are on, a one time link on your own machine, a lock screen | built |
 | Today | Who needs attention, how the clubs stand, what changed last | built |
 | Members | Find anyone by name, email, phone or card number | built |
-| Member | One page for the person: membership, household, balance, contacts, notes, history | built |
+| Member | One page for the person: memberships and what can be done to them, household, balance, contacts, notes, blocks, history with what is planned | built |
+| Member, Make one of two records | Two records side by side, what is kept of each, and why it is one person | built |
+| Members, Sell a membership | Who, which plan, from when, who pays, and the first payment beside it | built |
+| Members, Coming changes | What is about to happen, by day, with a way to stop it | built |
+| Members, Companies | Agreements, and the people a company says it employs | built |
+| Plans, Price increases | A new price for everybody on a plan, looked at and corrected before it is planned | built |
 | Plans | What is sold and how many hold it | built |
 | Settings, Move data | Bring files, check, preview, load, reconcile, take data out | built |
 | Settings, Activity | The audit log in words | built |
@@ -50,6 +55,10 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Settings, API keys | Keys for other programs | built |
 | Your account | Your role, how you sign in, and where you are signed in | built |
 | Settings, the rest | Clubs, webhooks | |
+
+## Changing a membership
+
+Every change opens the same box: what is asked, then **What changes**, then the reason, then a button that says what it does. What changes is worked out by the server from the same rules that save it, so the two cannot differ. It says the new state and its dates, the price and from when, the next payment, what is lost, planned changes that will no longer happen, and what the terms of the plan say. A change against the terms needs a tick, and the history keeps who ticked it. After it is saved there is an undo, and a change whose day has not come can be undone from the member's page, from the history and from the list of coming changes.
 
 ## The bar for a screen
 

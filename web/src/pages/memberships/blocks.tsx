@@ -1,0 +1,53 @@
+import { useState } from "react";
+import api, { ask, once, type Schemas } from "../../api";
+import { useClub } from "../../club";
+import { date, today } from "../../format";
+import { everywhere, may, useSession } from "../../session";
+import { Button, Choose, DateField, Field, Now, Tick } from "../../ui";
+import { addMonths } from "../../ui/dates";
+import { list, seen, useFamily } from "./data";
+import { Ask, useSave, wrongIn } from "./saving";
+
+type Block = Schemas["Block"];
+const scopes: [string, string][] = [["enter", "Coming in"], ["book", "Booking"], ["buy", "Buying"], ["sign_in", "Signing in online"]];
+const lift = (b: Block) => ask(api.POST("/v1/blocks/{id}/lift", { params: seen(b.id, b.version), headers: once() }));
+
+export function BlockDialog({ person, name, onClose }: { person: string; name: string; onClose: () => void }) {
+  const { clubs, id } = useClub();
+  const [scope, setScope] = useState(["enter", "book"]);
+  const [reason, setReason] = useState("");
+  const all = everywhere(useSession().data, "people.write");
+  const [club, setClub] = useState(id || (all ? "" : clubs[0]?.id ?? ""));
+  const [until, setUntil] = useState<string | null>(null);
+  const [ends, setEnds] = useState(false);
+  const save = useSave((key) => ask(api.POST("/v1/people/{id}/blocks", { params: { path: { id: person } }, headers: key, body: { scope, reason, club_id: club || null, ends_on: ends ? until : null } })), onClose, () => `${name} is blocked.`, lift);
+  const wrong = wrongIn(save);
+  return (
+    <Ask title={`Block ${name}`} button="Block" save={save} ready={scope.length > 0 && (!ends || until !== null)} onClose={onClose} fields={["reason", "scope", "ends_on", "club_id"]}>
+      <fieldset><legend>From</legend>{scopes.map(([code, word]) => <Tick key={code} label={word} checked={scope.includes(code)} onChange={(e) => setScope((s) => (e.target.checked ? [...s, code] : s.filter((x) => x !== code)))} />)}{wrong("scope") && <p className="wrong">{wrong("scope")}</p>}</fieldset>
+      <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} autoComplete="off" />
+      {clubs.length > 1 && <Choose label="Where" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">Every club</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+      <Tick label="Ends by itself" checked={ends} onChange={(e) => setEnds(e.target.checked)} />
+      {ends && <DateField label="Last day" value={until} onChange={setUntil} min={today()} quick={[1, 3, 6].map((n) => ({ name: n === 1 ? "1 month" : `${n} months`, day: addMonths(today(), n) }))} error={wrong("ends_on")} />}
+    </Ask>
+  );
+}
+
+/** What stops this person today, at the top of their page. */
+export function Blocked({ person }: { person: string }) {
+  const blocks = useFamily(person).data?.blocks ?? [];
+  return <>{blocks.map((b) => <One key={b.id} block={b} />)}</>;
+}
+function One({ block: b }: { block: Block }) {
+  const save = useSave(() => lift(b), undefined, () => "The block is lifted.");
+  const session = useSession().data;
+  const mine = b.club_id ? may(session, ["people.write"]) : everywhere(session, "people.write");
+  const from = list.format(b.scope.map((s) => (scopes.find(([code]) => code === s)?.[1] ?? s).toLowerCase()));
+  return (
+    <Now problem title={`Blocked from ${from}`} label="Blocked" action={mine && <Button busy={save.isPending} onClick={() => save.mutate()}>Lift the block</Button>}>
+      <p>{b.reason}</p>
+      <p>{[b.club ?? "Every club", b.ends_on ? `until ${date(b.ends_on)}` : "no end date", `by ${b.by} on ${date(b.starts_on)}`].join(", ")}</p>
+      {save.error && <p className="problem" role="alert">{save.error.message}</p>}
+    </Now>
+  );
+}
