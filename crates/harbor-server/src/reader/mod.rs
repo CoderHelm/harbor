@@ -4,6 +4,7 @@
 pub mod bring;
 mod look;
 mod mysql;
+pub mod outside;
 mod postgres;
 
 use std::fmt;
@@ -57,6 +58,8 @@ pub struct Connection {
     pub password: Secret,
     /// Certificates to trust besides the public ones, as PEM.
     pub trust: Option<Vec<u8>>,
+    /// Refuse an address inside a private network.
+    pub public_only: bool,
 }
 
 /// Why a read stopped. Each says what to do about it, and none holds the password.
@@ -64,6 +67,8 @@ pub struct Connection {
 pub enum Failure {
     #[error("There is no server called {0}. Check the address for a typing mistake.")]
     NoSuchHost(String),
+    #[error("{0} is inside a private network, and Harbor cannot get there from here. Run harbor bring on a computer in that network instead.")]
+    Private(String),
     #[error("{0} did not answer within {secs} seconds. Its owner has to let the address you connect from through their firewall.", secs = REACH.as_secs())]
     NoAnswer(String),
     #[error("{0} refused the connection. Check the port number, and ask its owner whether outside connections are allowed.")]
@@ -338,9 +343,13 @@ fn plain(millionths: i128) -> String {
 async fn reach(to: &Connection) -> Result<TcpStream> {
     let host = || to.host.clone();
     let looked = tokio::time::timeout(REACH, tokio::net::lookup_host((to.host.as_str(), to.port))).await;
-    let places: Vec<_> = looked.map_err(|_| Failure::NoAnswer(host()))?.map_err(|_| Failure::NoSuchHost(host()))?.collect();
+    let mut places: Vec<_> = looked.map_err(|_| Failure::NoAnswer(host()))?.map_err(|_| Failure::NoSuchHost(host()))?.collect();
     if places.is_empty() {
         return Err(Failure::NoSuchHost(host()));
+    }
+    places.retain(|p| !to.public_only || crate::directory::public(p.ip()));
+    if places.is_empty() {
+        return Err(Failure::Private(host()));
     }
     match tokio::time::timeout(REACH, TcpStream::connect(&places[..])).await {
         Ok(Ok(stream)) => {
@@ -393,6 +402,22 @@ fn certificate(to: &Connection, e: &(dyn std::error::Error + 'static)) -> Option
     None
 }
 
+/// The files hold what members trust a club with, so only this user may look inside.
+fn own_folder(folder: &Path) -> io::Result<()> {
+    let mut make = std::fs::DirBuilder::new();
+    make.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+    make.create(folder)
+}
+
+fn clear(folder: &Path) -> io::Result<()> {
+    match std::fs::remove_dir_all(folder) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,6 +431,7 @@ mod tests {
             user: "reader".into(),
             password: Secret::new("plain-words".into()),
             trust: None,
+            public_only: false,
         };
         assert!(!format!("{to:?} {to:#?}").contains("plain-words"));
     }

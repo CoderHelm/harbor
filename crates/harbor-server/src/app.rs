@@ -19,7 +19,8 @@ use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
-use crate::moves::{self, after, feeds, look, owner, payers, proof, shares, sheet, steps, turn};
+use crate::moves::{self, after, connections, feeds, look, owner, payers, proof, shares, sheet, steps, turn};
+use crate::reader::outside::{self, Outside};
 use crate::signin::{self, Install};
 use crate::{
     billing, blocks, change, companies, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers, schedule,
@@ -36,6 +37,10 @@ pub struct App {
     pub sign_in: Arc<Install>,
     /// Speaks to the directories staff sign in with. None where a function outside the network does.
     pub directory: Option<Arc<Directory>>,
+    /// Reads the databases of other systems. None where a function outside the network does.
+    pub reader: Option<Arc<Outside>>,
+    /// The one address the reader calls from, while the install has one.
+    pub reads_from: Option<String>,
     /// Other addresses the back office may call: the upload bucket.
     pub may_call: Arc<Vec<String>>,
     /// Set when this is one visitor's copy of the demo. Nothing leaves it.
@@ -96,6 +101,21 @@ impl App {
         tokio::spawn(async move {
             if let Err(e) = directory.act(&files, id, question).await {
                 tracing::error!(error = %format!("{e:#}"), "the directory's answer was lost");
+            }
+        });
+        Ok(())
+    }
+
+    /// Asks the reader something. The answer is found under this id.
+    pub async fn read(&self, id: Uuid, question: outside::Question) -> Result<()> {
+        let Some(reader) = self.reader.clone() else { return Ok(outside::send(&self.files, id, &question).await?) };
+        if self.work == Work::Caller {
+            return Ok(reader.act(&self.files, id, question, None).await?);
+        }
+        let files = self.files.clone();
+        tokio::spawn(async move {
+            if let Err(e) = reader.act(&files, id, question, None).await {
+                tracing::error!(error = %format!("{e:#}"), "the reader's answer was lost");
             }
         });
         Ok(())
@@ -304,6 +324,9 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(feeds::deliveries))
         .routes(routes!(feeds::next))
         .routes(routes!(feeds::new_key))
+        .routes(routes!(connections::list))
+        .routes(routes!(connections::save, connections::act, connections::remove))
+        .routes(routes!(connections::address, connections::fix_address))
         .routes(routes!(moves::list, moves::create))
         .routes(routes!(moves::read, moves::update))
         .routes(routes!(moves::drop_move))

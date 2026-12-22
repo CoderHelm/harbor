@@ -30,7 +30,7 @@ export function access() {
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", "secret:rds!cluster-*")),
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", `secret:${NAME}-payments-*`)),
     allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
-    allow(["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"], [arn("ssm", `parameter/${NAME}/directory`), arn("ssm", `parameter/${NAME}/directory/*`)]),
+    allow(["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"], ["directory", "directory/*", "connections", "connections/*"].map((p) => arn("ssm", `parameter/${NAME}/${p}`))),
     allow(["kms:Encrypt", "kms:Decrypt"], arn("kms", "key/*"), { Condition: { StringEquals: { "kms:ViaService": sub("ssm.${AWS::Region}.amazonaws.com") } } }),
     allow(["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"], arn("cognito-idp", "userpool/*"), { Condition: tagged }),
     allow(["cloudformation:DescribeStacks", "cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
@@ -67,6 +67,9 @@ export function access() {
     allow(["route53:GetHostedZone", "route53:ListResourceRecordSets"], ZONE),
     allow("route53:GetChange", "arn:${AWS::Partition}:route53:::change/*"),
     allow(["ec2:*"], "*", { Condition: tagged }),
+    // A new thing has no tag yet, so making one is limited by the tag it is asked for with.
+    allow(["ec2:CreateVpc", "ec2:CreateSubnet", "ec2:CreateRouteTable", "ec2:CreateInternetGateway", "ec2:CreateSecurityGroup", "ec2:CreateNatGateway", "ec2:CreateVpcEndpoint", "ec2:AllocateAddress"], "*", { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) } } }),
+    allow("ec2:CreateTags", "*", { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) }, Null: { "ec2:CreateAction": "false" } } }),
     allow(["ec2:Describe*"], "*"),
     allow(["wafv2:*"], [arn("wafv2", `global/webacl/${NAME}/*`), arn("wafv2", "global/managedruleset/*/*")]),
     allow(["iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:TagRole", "iam:UntagRole", "iam:DeleteRole", "iam:DeleteRolePolicy"], iam(`role/${NAME}-*`)),

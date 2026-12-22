@@ -59,7 +59,7 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
           ]} />
         </Section>
       )}
-      {feed && !feed.stopped_at && <Connect source={source} minutes={feed.every_minutes} />}
+      {!feed?.stopped_at && <Connect move={m} source={source} minutes={feed?.every_minutes} />}
       <Deliveries source={source} feed={feed} />
       <Refusals move={m} />
       {editing && <FeedForm source={source} feed={feed} onClose={() => setEditing(false)} />}

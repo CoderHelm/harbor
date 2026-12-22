@@ -15,7 +15,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Ask, Connection, Reader, Secret, Taken};
+use super::{Ask, Connection, Reader, Secret, Taken, clear, own_folder};
 use crate::error::Problem;
 use crate::moves::feeds::Next;
 
@@ -184,6 +184,8 @@ impl There {
             user: ask("User", self.user.as_deref())?,
             password: password(self.password_file.as_deref())?,
             trust,
+            // Run by whoever is let in there, often on the same network.
+            public_only: false,
         })
     }
 }
@@ -248,22 +250,6 @@ fn counted(taken: &Taken) -> String {
     }
     let rows: u64 = taken.rows.iter().map(|r| r.1).sum();
     format!("{rows} rows from {}", taken.at.format("%Y-%m-%d %H:%M UTC"))
-}
-
-/// The files hold what members trust a club with, so only this user may look inside.
-fn own_folder(folder: &Path) -> std::io::Result<()> {
-    let mut make = fs::DirBuilder::new();
-    make.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
-    make.create(folder)
-}
-
-fn clear(folder: &Path) -> std::io::Result<()> {
-    match fs::remove_dir_all(folder) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        done => done,
-    }
 }
 
 /// Harbor, seen from outside.

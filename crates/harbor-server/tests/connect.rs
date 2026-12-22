@@ -6,11 +6,12 @@ mod common;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
-use common::{Client, app, with_key};
-use harbor::app::{App, router};
+use common::{Browser, Client, app, with_key};
+use harbor::app::{App, Job, router};
+use harbor::files::Files;
 use rcgen::{CertifiedKey, generate_simple_self_signed};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -455,4 +456,353 @@ async fn only_a_source_that_says_when_it_was_refreshed_is_known_to_be_that_fresh
     let (good, last) = p.run(|c| c.env("HARBOR_RECIPE", "silent.toml")).await;
     assert!(good, "{last}");
     assert_eq!(p.count("platform.import_batch WHERE taken_at IS NOT NULL AND NOT refreshed").await, 1);
+}
+
+/// Where the connection of a system is kept and used.
+const THERE: &str = "/v1/feeds/harbour-desk/connection";
+
+impl Place {
+    /// What a person types into the form.
+    fn typed(&self) -> Value {
+        json!({ "engine": "postgres", "host": "localhost", "port": self.desk.port, "database": self.database, "user": self.user, "password": PASSWORD,
+            "certificates": self.desk.certificate, "recipe": RECIPE, "time_zone": "America/New_York" })
+    }
+
+    async fn admin(&self) -> Browser {
+        Browser::staff(&self.app, "ada@tidewater.example", &[("Administrator", None)]).await
+    }
+
+    fn folder(&self) -> &PathBuf {
+        let Files::Folder(folder) = &self.app.files else { panic!("the test keeps files in a folder") };
+        folder
+    }
+
+    /// Lets the clock run once, and loads what came.
+    async fn follow(&self) -> Vec<Value> {
+        self.app.run(Job::Follow, None).await.unwrap();
+        let new: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE state = 'checking'").fetch_all(&self.pool).await.unwrap();
+        for id in new {
+            self.app.run(Job::Check(id), None).await.unwrap();
+            self.app.run(Job::Load(id), None).await.unwrap();
+        }
+        self.deliveries().await
+    }
+}
+
+/// What the program writes to its log on this thread, down to the smallest line.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Log {
+    fn start(&self) -> tracing::subscriber::DefaultGuard {
+        let log = self.clone();
+        tracing::subscriber::set_default(tracing_subscriber::fmt().with_max_level(tracing::Level::TRACE).with_writer(move || log.clone()).finish())
+    }
+    fn said(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+#[sqlx::test]
+async fn harbor_reads_a_saved_connection_by_itself(pool: PgPool) {
+    let p = place(pool).await;
+    let ada = p.admin().await;
+    let saved = ada.send("PUT", THERE, None, Some(p.typed())).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    assert_eq!(saved.body["doing"], "trying");
+
+    // A trial counts everything and brings nothing.
+    let there = ada.get("/v1/connections").await.body[0].clone();
+    assert_eq!((&there["doing"], &there["problem"], &there["keeps"]), (&json!("quiet"), &Value::Null, &json!(false)), "{there}");
+    let rows = |file: &str| there["found"]["files"].as_array().unwrap().iter().find(|f| f["file"] == file).unwrap()["rows"].as_i64().unwrap();
+    assert_eq!((rows("people"), rows("memberships")), (p.count("desk.folk").await, p.count("desk.agreements").await));
+    assert_eq!(there["found"]["refreshed"], true);
+    assert!(p.follow().await.is_empty());
+
+    assert_eq!(ada.post(THERE, json!({ "do": "keep" })).await.status, 200);
+    let came = p.follow().await;
+    assert_eq!((came.len(), &came[0]["state"], &came[0]["whole"], &came[0]["reconcile"]["agrees"]), (1, &json!("done"), &json!(true), &json!(true)));
+    assert_eq!((p.count("people.person").await, p.count("memberships.membership").await), (p.count("desk.folk").await, p.count("desk.agreements").await));
+
+    // Not before it is time, and then only what is new.
+    p.refresh().await;
+    assert_eq!(p.follow().await.len(), 1);
+    let later = "UPDATE platform.connection SET read_at = read_at - interval '1 day'";
+    sql(
+        &p.pool,
+        format!(
+            "UPDATE desk.folk SET names = 'Moss, Bea', touched = clock_timestamp() WHERE no = 7; INSERT INTO desk.refreshes VALUES (clock_timestamp()); {later}"
+        ),
+    )
+    .await;
+    p.follow().await;
+    let came = p.follow().await;
+    assert_eq!((came.len(), &came[0]["whole"], &counts(&came[0], "people")["rows"]), (2, &json!(false), &json!(1)));
+    sql(&p.pool, later.into()).await;
+    p.follow().await;
+    assert_eq!(p.follow().await.len(), 2, "the same data is not brought twice");
+    assert_eq!(std::fs::read_dir(p.folder().join("reading/work")).unwrap().count(), 0);
+
+    assert_eq!(ada.post(THERE, json!({ "do": "stop" })).await.body["keeps"], false);
+    p.refresh().await;
+    sql(&p.pool, later.into()).await;
+    p.follow().await;
+    assert_eq!(p.follow().await.len(), 2);
+}
+
+#[sqlx::test]
+async fn a_saved_password_is_never_seen_again(pool: PgPool) {
+    let p = place(pool).await;
+    let ada = p.admin().await;
+    let log = Log::default();
+    let listening = log.start();
+    let mut said = Vec::new();
+    let mut typed = p.typed();
+    let saved = ada.send("PUT", THERE, None, Some(typed.clone())).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    said.push(saved.bytes);
+    said.push(ada.get("/v1/connections").await.bytes);
+    said.push(ada.post(THERE, json!({ "do": "keep" })).await.bytes);
+    p.follow().await;
+
+    // Neither is a wrong one, nor one that was typed in the wrong place or as a number.
+    let version = |r: &common::Reply| r.body[0]["version"].as_i64();
+    let now = version(&ada.get("/v1/connections").await);
+    typed["password"] = json!("blue-boats-wrong");
+    said.push(ada.send("PUT", THERE, now, Some(typed.clone())).await.bytes);
+    let listed = ada.get("/v1/connections").await;
+    assert_eq!(listed.body[0]["problem"], "The name or the password is wrong.");
+    said.push(listed.bytes);
+    typed["password"] = json!(7_310_442);
+    let refused = ada.send("PUT", THERE, now, Some(typed.clone())).await;
+    assert_eq!(refused.status, 422);
+    said.push(refused.bytes);
+    typed["password"] = json!(PASSWORD);
+    typed["host"] = json!(format!("postgres://reader:{PASSWORD}@localhost"));
+    let refused = ada.send("PUT", THERE, now, Some(typed)).await;
+    assert_eq!((refused.status.as_u16(), &refused.body["field"]), (422, &json!("host")));
+    said.push(refused.bytes);
+
+    let activity = ada.get("/v1/audit-log").await;
+    let entries = activity.body["entries"].as_array().unwrap();
+    assert!(entries.iter().any(|e| e["action"] == "connection.saved" && e["after"]["new_password"] == true), "{}", activity.body);
+    said.push(activity.bytes);
+    drop(listening);
+    let log = log.said();
+    assert!(log.len() > 1000);
+    let mut everywhere: Vec<(String, String)> = said.into_iter().map(|b| ("an answer".into(), String::from_utf8(b).unwrap())).collect();
+    everywhere.push(("the log".into(), log));
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT format('%I.%I', table_schema, table_name) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema', 'desk')",
+    )
+    .fetch_all(&p.pool)
+    .await
+    .unwrap();
+    assert!(tables.len() > 50);
+    for table in tables {
+        let all = sqlx::query_scalar(AssertSqlSafe(format!("SELECT coalesce(string_agg(t::text, ' '), '') FROM {table} t"))).fetch_one(&p.pool).await.unwrap();
+        everywhere.push((table, all));
+    }
+    let mut open = vec![p.folder().clone()];
+    while let Some(at) = open.pop() {
+        for entry in std::fs::read_dir(at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                open.push(path);
+            } else if !path.starts_with(p.folder().join("secrets")) {
+                everywhere.push((path.display().to_string(), String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned()));
+            }
+        }
+    }
+    for (place, text) in everywhere {
+        for secret in [PASSWORD, "blue-boats-wrong", "7310442"] {
+            assert!(!text.contains(secret), "{secret} is in {place}");
+        }
+    }
+
+    // It is in one file that only this account can read, and gone with the connection.
+    let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM platform.connection").fetch_one(&p.pool).await.unwrap();
+    let kept = p.folder().join("secrets/connections").join(id.to_string());
+    let text = std::fs::read_to_string(&kept).unwrap();
+    assert!(text.contains(PASSWORD) && !text.contains("blue-boats-wrong"), "a wrong one does not replace it");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert_eq!(ada.send("DELETE", THERE, None, None).await.status, 200);
+    assert!(!kept.exists());
+    assert_eq!(ada.get("/v1/connections").await.body, json!([]));
+}
+
+#[sqlx::test]
+async fn a_password_is_added_changed_and_removed_only_right_after_signing_in(pool: PgPool) {
+    let p = place(pool).await;
+    let ada = p.admin().await;
+    let long_ago = "UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'";
+    sql(&p.pool, long_ago.into()).await;
+    let asked = ada.send("PUT", THERE, None, Some(p.typed())).await;
+    assert_eq!((asked.status.as_u16(), &asked.body["type"]), (403, &json!("prove_again")));
+    // A key was never at a screen, so it may use a connection and not make one.
+    assert_eq!(p.staff.send("PUT", THERE, Some(p.typed())).await.status, 403);
+    assert_eq!(p.count("platform.connection").await, 0);
+
+    sql(&p.pool, "UPDATE platform.staff_session SET proved_at = now()".into()).await;
+    assert_eq!(ada.send("PUT", THERE, None, Some(p.typed())).await.status, 200);
+    let version = ada.get("/v1/connections").await.body[0]["version"].as_i64();
+    sql(&p.pool, long_ago.into()).await;
+    for (method, body) in [("PUT", Some(p.typed())), ("DELETE", None)] {
+        let asked = ada.send(method, THERE, version, body.clone()).await;
+        assert_eq!((asked.status.as_u16(), &asked.body["type"]), (403, &json!("prove_again")), "{method}");
+        assert_eq!(p.staff.send(method, THERE, body).await.status, 403, "{method}");
+    }
+    assert_eq!(ada.post(THERE, json!({ "do": "try" })).await.status, 200);
+    assert_eq!(p.count("platform.connection").await, 1);
+}
+
+#[sqlx::test]
+async fn a_password_is_typed_again_before_it_goes_to_another_place(pool: PgPool) {
+    let p = place(pool).await;
+    let ada = p.admin().await;
+    assert_eq!(ada.send("PUT", THERE, None, Some(p.typed())).await.status, 200);
+    let change = async |field: &str, value: Value| {
+        let version = ada.get("/v1/connections").await.body[0]["version"].as_i64();
+        let mut typed = p.typed();
+        typed.as_object_mut().unwrap().remove("password");
+        typed[field] = value;
+        ada.send("PUT", THERE, version, Some(typed)).await
+    };
+    let other = door(String::new(), &["localhost"], true).await;
+    for (field, value) in [
+        ("host", json!("elsewhere.tidewater.example")),
+        ("port", json!(other.port)),
+        ("user", json!("root")),
+        ("database", json!("other")),
+        ("certificates", json!(other.certificate)),
+    ] {
+        let refused = change(field, value).await;
+        assert_eq!((refused.status.as_u16(), &refused.body["field"]), (422, &json!("password")), "{field}");
+    }
+    assert_eq!(change("recipe", json!(RECIPE.replace("at_most_minutes = 180", "at_most_minutes = 240"))).await.status, 200);
+    let now = ada.get("/v1/connections").await.body[0].clone();
+    assert_eq!((&now["problem"], &now["version"]), (&Value::Null, &json!(2)));
+
+    // A wrong recipe is refused before anything is asked there, and says where.
+    for (recipe, says) in [
+        (RECIPE.replace("harbour-desk", "other"), "This recipe is for other"),
+        (RECIPE.replace("FROM desk.products", "FROM desk.products; DROP TABLE desk.products"), "more than one statement"),
+    ] {
+        let refused = change("recipe", json!(recipe)).await;
+        assert_eq!((refused.status.as_u16(), &refused.body["field"]), (422, &json!("recipe")));
+        assert!(refused.body["detail"].as_str().unwrap().contains(says), "{}", refused.body);
+    }
+}
+
+#[sqlx::test]
+async fn what_goes_wrong_there_is_shown_and_changes_nothing(pool: PgPool) {
+    let p = place(pool).await;
+    let ada = p.admin().await;
+    assert_eq!(ada.send("PUT", THERE, None, Some(p.typed())).await.status, 200);
+    assert_eq!(ada.post(THERE, json!({ "do": "keep" })).await.status, 200);
+    let first = p.follow().await.len();
+    let look = async || ada.get("/v1/connections").await.body[0].clone();
+    let later = "UPDATE platform.connection SET read_at = read_at - interval '1 day'; INSERT INTO desk.refreshes VALUES (clock_timestamp())";
+
+    sql(&p.pool, format!("REVOKE SELECT ON desk.folk FROM {}; {later}", p.user)).await;
+    p.follow().await;
+    assert_eq!(p.follow().await.len(), first);
+    let now = look().await;
+    assert!(now["problem"].as_str().unwrap().contains("people: the reader has no right to read this"), "{now}");
+    assert_eq!(now["keeps"], true, "it goes on by itself once that is put right");
+
+    // Signing in again and again with a wrong password would lock the account there.
+    sql(&p.pool, format!("ALTER ROLE {} PASSWORD 'changed-there'; {later}", p.user)).await;
+    p.follow().await;
+    let now = look().await;
+    assert_eq!((&now["problem"], &now["keeps"]), (&json!("The name or the password is wrong."), &json!(false)));
+    assert_eq!(p.count("people.person").await, 300);
+
+    // An answer that never comes is given up.
+    sql(&p.pool, "UPDATE platform.connection SET asked = gen_random_uuid(), asked_at = now() - interval '1 minute', trial = false".into()).await;
+    assert_eq!(look().await["doing"], "reading");
+    assert_eq!(ada.post(THERE, json!({ "do": "read" })).await.status, 409, "never two at once");
+    sql(&p.pool, "UPDATE platform.connection SET asked_at = now() - interval '36 minutes'".into()).await;
+    assert!(look().await["problem"].as_str().unwrap().contains("did not finish"));
+
+    // A month after the updates were stopped, the password goes too.
+    sql(&p.pool, "UPDATE platform.feed SET stopped_at = now() - interval '29 days'".into()).await;
+    p.follow().await;
+    assert_eq!(p.count("platform.connection").await, 1);
+    sql(&p.pool, "UPDATE platform.feed SET stopped_at = now() - interval '31 days'".into()).await;
+    p.follow().await;
+    assert_eq!(p.count("platform.connection").await, 0);
+    let kept: Vec<_> = std::fs::read_dir(p.folder().join("secrets/connections")).unwrap().map(|f| f.unwrap().file_name()).collect();
+    assert_eq!(kept, ["key"]);
+}
+
+#[sqlx::test]
+async fn without_a_recipe_a_connection_gets_a_first_one(pool: PgPool) {
+    let p = place(pool).await;
+    let ada = p.admin().await;
+    let table = "CREATE TABLE desk.members (\"Member Number\" int, \"First Name\" text, \"Last Name\" text, \"Email\" text);
+         INSERT INTO desk.members SELECT n, 'Ada', 'Moss ' || n, 'ada' || n || '@tidewater.example' FROM generate_series(1, 40) n; GRANT SELECT ON desk.members TO ";
+    sql(&p.pool, format!("{table}{}", p.user)).await;
+    let mut typed = p.typed();
+    typed["recipe"] = Value::Null;
+    assert_eq!(ada.send("PUT", THERE, None, Some(typed)).await.status, 200);
+    let now = ada.get("/v1/connections").await.body[0].clone();
+    assert_eq!((&now["recipe"], &now["problem"]), (&Value::Null, &Value::Null), "{now}");
+    let first = now["proposed"].as_str().unwrap();
+    harbor_core::connect::Recipe::parse(first).unwrap();
+    assert_eq!(ada.post(THERE, json!({ "do": "keep" })).await.status, 409);
+}
+
+#[sqlx::test]
+async fn an_address_that_costs_money_goes_when_nothing_needs_it(pool: PgPool) {
+    let p = place(pool).await;
+    let ada = p.admin().await;
+    let path = "/v1/connections/address";
+    assert_eq!(ada.get(path).await.body["can"], false);
+    assert_eq!(ada.send("PUT", path, None, Some(json!({ "on": true }))).await.status, 409);
+
+    let mut app = p.app.clone();
+    app.work = harbor::app::Work::Queue;
+    let on_aws = Client { app: app.clone(), headers: Vec::new() };
+    let signed_in = Browser { client: on_aws, cookies: Mutex::new(ada.cookies.lock().unwrap().clone()) };
+    let asked = signed_in.send("PUT", path, None, Some(json!({ "on": true }))).await;
+    assert_eq!((asked.status.as_u16(), &asked.body["changing"]), (202, &json!(true)), "{}", asked.body);
+    let requests = async || app.files.list("updates/requests").await.unwrap().len();
+    assert_eq!(requests().await, 1);
+    assert_eq!(p.staff.send("PUT", path, Some(json!({ "on": true }))).await.status, 403);
+
+    // Turned on a moment ago, then long ago with a system that is followed, and then with none.
+    app.reads_from = Some("192.0.2.10".into());
+    let look = async || app.run(Job::Follow, None).await.unwrap();
+    look().await;
+    sql(
+        &p.pool,
+        "ALTER TABLE platform.audit_log DISABLE TRIGGER audit_log_only_added_to; UPDATE platform.audit_log SET occurred_at = now() - interval '15 days'".into(),
+    )
+    .await;
+    let feed = "INSERT INTO platform.connection (id, feed_id, engine, host, port, database_name, user_name) SELECT gen_random_uuid(), id, 'postgres', 'x', 5432, 'x', 'x' FROM platform.feed";
+    sql(&p.pool, feed.into()).await;
+    look().await;
+    assert_eq!(requests().await, 1);
+    sql(&p.pool, "DELETE FROM platform.connection".into()).await;
+    look().await;
+    assert_eq!(requests().await, 2);
+    let status = json!({ "reader_address": { "want": "off", "detail": "", "asked_at": chrono::Utc::now() } });
+    app.files.put("updates/status.json", status.to_string().into_bytes()).await.unwrap();
+    look().await;
+    assert_eq!(requests().await, 2, "asked once a day at most");
 }

@@ -3619,6 +3619,95 @@
         }
       }
     },
+    "/v1/connections": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "How Harbor reaches the systems it reads by itself.",
+        "operationId": "listConnections",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SourceConnection"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/connections/address": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The address to let through a firewall, when there is one that never changes.",
+        "operationId": "readReaderAddress",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderAddress"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Give the reader an address that never changes, or take it away. It costs money for as long as it is there.",
+        "operationId": "fixReaderAddress",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FixAddress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderAddress"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/cover": {
       "get": {
         "tags": [
@@ -4028,6 +4117,167 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/feeds/{source}/connection": {
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Connect a system's database, or change how. Harbor tries it at once and keeps nothing of what it reads.",
+        "operationId": "saveConnection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectTo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnection"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Try a connection, start reading, or stop.",
+        "operationId": "useConnection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DoConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnection"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Take a connection and its password away. What was brought stays.",
+        "operationId": "forgetConnection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {},
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -16083,6 +16333,74 @@
           }
         }
       },
+      "ConnectTo": {
+        "type": "object",
+        "required": [
+          "engine",
+          "host",
+          "port",
+          "database",
+          "user"
+        ],
+        "properties": {
+          "certificates": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Certificates to trust besides the public ones, as PEM. Leave it out to keep them, and send nothing in it to remove them."
+          },
+          "database": {
+            "type": "string"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/SourceEngine"
+          },
+          "host": {
+            "type": "string",
+            "description": "Only the name of the server, such as reports.example.com."
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kept encrypted where only the reader can open it, and never shown again. Leave it out to keep the one there is.",
+            "writeOnly": true
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "recipe": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to read there. Without one Harbor looks at the tables and writes a first one."
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the club is. A day begins at midnight there. For the first recipe."
+          },
+          "user": {
+            "type": "string"
+          }
+        }
+      },
+      "ConnectionAct": {
+        "type": "string",
+        "enum": [
+          "try",
+          "keep",
+          "read",
+          "stop"
+        ]
+      },
       "Contact": {
         "type": "object",
         "required": [
@@ -16951,6 +17269,17 @@
           "state": {
             "type": "string",
             "description": "`open`, `won` or `lost`."
+          }
+        }
+      },
+      "DoConnection": {
+        "type": "object",
+        "required": [
+          "do"
+        ],
+        "properties": {
+          "do": {
+            "$ref": "#/components/schemas/ConnectionAct"
           }
         }
       },
@@ -17824,6 +18153,17 @@
           }
         }
       },
+      "FixAddress": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        }
+      },
       "Flag": {
         "type": "object",
         "description": "Something staff should know or do.",
@@ -17842,6 +18182,53 @@
           },
           "text": {
             "type": "string"
+          }
+        }
+      },
+      "FoundFile": {
+        "type": "object",
+        "required": [
+          "file",
+          "rows"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "FoundThere": {
+        "type": "object",
+        "description": "What a read found there.",
+        "required": [
+          "at",
+          "refreshed",
+          "whole",
+          "files"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The moment the data is from."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FoundFile"
+            }
+          },
+          "refreshed": {
+            "type": "boolean",
+            "description": "The other system said so itself. Otherwise `at` is only when it was read."
+          },
+          "whole": {
+            "type": "boolean"
           }
         }
       },
@@ -26232,6 +26619,37 @@
           }
         }
       },
+      "ReaderAddress": {
+        "type": "object",
+        "description": "Where the reader calls from.",
+        "required": [
+          "can",
+          "changing"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address to let in. Nothing while it is another one each time."
+          },
+          "can": {
+            "type": "boolean",
+            "description": "Only an install on AWS can have an address that never changes."
+          },
+          "changing": {
+            "type": "boolean",
+            "description": "AWS is still making it or taking it away."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Receiving": {
         "type": "object",
         "required": [
@@ -29059,6 +29477,111 @@
             "type": "string"
           }
         }
+      },
+      "SourceConnection": {
+        "type": "object",
+        "required": [
+          "source",
+          "engine",
+          "host",
+          "port",
+          "database",
+          "user",
+          "certificates",
+          "doing",
+          "keeps",
+          "version"
+        ],
+        "properties": {
+          "certificates": {
+            "type": "boolean",
+            "description": "It has certificates of its own to trust."
+          },
+          "database": {
+            "type": "string"
+          },
+          "doing": {
+            "type": "string",
+            "description": "`trying`, `reading` or `quiet`."
+          },
+          "engine": {
+            "type": "string",
+            "description": "`postgres` or `mysql`."
+          },
+          "found": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FoundThere",
+                "description": "What the last trial found. Nothing of it was kept."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "host": {
+            "type": "string"
+          },
+          "keeps": {
+            "type": "boolean",
+            "description": "Harbor reads there again and again by itself."
+          },
+          "next_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proposed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A first recipe Harbor wrote from the tables there, for a person to correct and save."
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "recipe": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "description": "The short name of the system."
+          },
+          "user": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "SourceEngine": {
+        "type": "string",
+        "enum": [
+          "postgres",
+          "mysql"
+        ]
       },
       "Space": {
         "type": "object",

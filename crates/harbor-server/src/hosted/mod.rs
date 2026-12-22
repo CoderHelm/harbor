@@ -132,7 +132,7 @@ impl Places {
     pub fn app(&self, place: Place) -> App {
         let pool = self.pool(&place.name);
         let files = Files::Within { files: Box::new(self.main.files.clone()), place: place.name.clone() };
-        App { pool, files, sign_in: Arc::new(shown()), directory: None, place: Some(Arc::new(place)), ..self.main.clone() }
+        App { pool, files, sign_in: Arc::new(shown()), directory: None, reader: None, place: Some(Arc::new(place)), ..self.main.clone() }
     }
 
     fn pool(&self, name: &str) -> PgPool {

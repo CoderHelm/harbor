@@ -87,12 +87,17 @@ def apply(release, by):
     url = f"https://{os.environ['RELEASE']}.s3.{os.environ['AWS_REGION']}.amazonaws.com/{key}"
     has = {p["ParameterKey"] for p in current.get("Parameters", [])}
     wanted = [p["ParameterKey"] for p in stacks.get_template_summary(TemplateURL=url)["Parameters"]]
+    # Settings stay as they are. One that is new in this release takes its default.
+    change(f"harbor-{release['version'].replace('.', '-')}", current, [{"ParameterKey": p, "UsePreviousValue": True} for p in wanted if p in has], TemplateURL=url)
+    return write_status(state="updating", target=release["version"], by=by, detail="", started_at=now().isoformat(timespec="seconds"))
+
+
+def change(name, current, parameters, **template):
+    """Changes the stack, unless that would take data away. CloudFormation goes back by itself when Harbor fails after it."""
     alarm = next(o["OutputValue"] for o in current["Outputs"] if o["OutputKey"] == "FailingAlarm")
-    name = f"harbor-{release['version'].replace('.', '-')}-{int(time.time())}"
+    name = f"{name}-{int(time.time())}"
     stacks.create_change_set(
-        StackName=os.environ["STACK"], ChangeSetName=name, ChangeSetType="UPDATE", TemplateURL=url, RoleARN=os.environ["DEPLOY_ROLE"], Capabilities=["CAPABILITY_NAMED_IAM"],
-        # Settings stay as they are. One that is new in this release takes its default.
-        Parameters=[{"ParameterKey": p, "UsePreviousValue": True} for p in wanted if p in has],
+        StackName=os.environ["STACK"], ChangeSetName=name, ChangeSetType="UPDATE", RoleARN=os.environ["DEPLOY_ROLE"], Capabilities=["CAPABILITY_NAMED_IAM"], Parameters=parameters, **template,
         RollbackConfiguration={"RollbackTriggers": [{"Arn": alarm, "Type": "AWS::CloudWatch::Alarm"}], "MonitoringTimeInMinutes": 10},
     )
     for _ in range(60):
@@ -108,7 +113,37 @@ def apply(release, by):
         stacks.delete_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
         raise RuntimeError(f"This update would replace {', '.join(lost)}, which holds your data, so it was not applied.")
     stacks.execute_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
-    return write_status(state="updating", target=release["version"], by=by, detail="", started_at=now().isoformat(timespec="seconds"))
+
+
+def settings(current):
+    return {p["ParameterKey"]: p.get("ParameterValue") for p in current.get("Parameters", [])}
+
+
+def fix_address(want):
+    """Gives the reader an address that never changes, or takes it away again."""
+    try:
+        if want not in ("on", "off"):
+            raise ValueError("The address can only be on or off.")
+        current = stack()
+        if BUSY in current["StackStatus"]:
+            raise RuntimeError("The install is already changing. Try again in half an hour.")
+        has = settings(current)
+        if has.get("ReaderAddress") != want:
+            change(f"harbor-address-{want}", current, [{"ParameterKey": p, **({"ParameterValue": want} if p == "ReaderAddress" else {"UsePreviousValue": True})} for p in has], UsePreviousTemplate=True)
+        detail = ""
+    except Exception as error:
+        print(json.dumps({"failed": "address", "why": str(error)}))
+        detail = str(error)[:500]
+    write_status(reader_address={"want": want, "detail": detail, "asked_at": now().isoformat(timespec="seconds")})
+
+
+def settle_address(status):
+    asked = status.get("reader_address")
+    if not asked or asked["detail"]:
+        return
+    current = stack()
+    if BUSY not in current["StackStatus"] and settings(current).get("ReaderAddress", "off") != asked["want"]:
+        write_status(reader_address={**asked, "detail": "AWS did not go through with it, and everything is as it was. Try again."})
 
 
 def holds_data(change):
@@ -135,7 +170,14 @@ def handler(event, _context):
         for record in json.loads(message["body"]).get("Records", []):
             body = s3.get_object(Bucket=os.environ["FILES"], Key=record["s3"]["object"]["key"])["Body"].read()
             asked.append(json.loads(body))
+    addresses = [a["reader_address"] for a in asked if "reader_address" in a]
+    for want in addresses:
+        fix_address(want)
+    asked = [a for a in asked if "reader_address" not in a]
+    if addresses and not asked:
+        return
     try:
+        settle_address(read_status())
         status = settle(read_status())
         release = latest()
         status = write_status(latest=release, state=status.get("state") if status.get("state") in ("updating", "taken_back") else ("available" if newer(release) else "current"))
