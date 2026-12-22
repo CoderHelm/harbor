@@ -343,7 +343,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         ("stop" | "carry_on", _) => return Err(Error::conflict("Nothing is being looked up that this could be done with.")),
         _ => return Err(Error::invalid("action", "Choose start, stop or carry_on.")),
     };
-    let answer = Answer { status: StatusCode::ACCEPTED, version: None, body: serde_json::to_value(state(tx, id).await?)? };
+    let answer = Answer::unversioned(StatusCode::ACCEPTED, &state(tx, id).await?)?;
     let answer = change.finish(&app, answer).await?;
     if let Some(run) = go {
         app.start(Job::Prove(run)).await?;
@@ -523,7 +523,7 @@ pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         out.fixed += 1;
         audit(tx, &actor, "payment_method.reference_fixed", ("payment_method", method), None, None, Some(json!({ "label": one.label }))).await?;
     }
-    let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(out)? };
+    let answer = Answer::unversioned(StatusCode::OK, &out)?;
     change.finish(&app, answer).await
 }
 

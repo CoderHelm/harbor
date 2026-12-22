@@ -455,7 +455,7 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         )
         .await?;
     }
-    let answer = Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(all(tx, id).await?)? };
+    let answer = Answer::unversioned(StatusCode::CREATED, &all(tx, id).await?)?;
     change.finish(&app, answer).await
 }
 
