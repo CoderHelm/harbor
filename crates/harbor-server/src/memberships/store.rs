@@ -207,10 +207,12 @@ async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid,
 fn first_life(row: &Row, mut b: Brought, today: NaiveDate) -> (Life, Option<NaiveDate>) {
     let day = today.max(row.starts_on);
     let covered = b.freezes.iter().any(|f| within(f.from, f.to, day));
+    // Without dates it began once the other system had nothing more to bill, so nobody is asked to pay for those days.
+    let began = row.billed_through.and_then(|b| b.succ_opt()).map_or(row.starts_on, |b| b.max(row.starts_on)).min(day);
     // The state is what the file said until Harbor worked out the next day. After that only the dates count.
     let undated = match row.next_on {
         _ if covered => None,
-        None if row.state == "frozen" => Some(b.undated.unwrap_or(day)),
+        None if row.state == "frozen" => Some(b.undated.unwrap_or(began)),
         None => None,
         Some(_) => b.undated,
     };

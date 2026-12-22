@@ -136,13 +136,15 @@ INSERT INTO memberships.freeze_kind VALUES
 ALTER TABLE memberships.membership_freeze
   ADD COLUMN code text REFERENCES memberships.freeze_kind (code),
   ADD COLUMN fee_minor bigint NOT NULL DEFAULT 0 CHECK (fee_minor >= 0),
-  -- the membership was moved in as frozen and without dates, so it began when Harbor first saw it
+  -- the membership was moved in as frozen and without dates, so it counts from the day after the last one billed
   ADD COLUMN undated boolean NOT NULL DEFAULT false,
   ADD CONSTRAINT membership_freeze_once EXCLUDE USING gist (membership_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&);
 
 -- Frozen now, and nothing says when that ends, so nobody pays for the plan until somebody looks.
 CREATE VIEW memberships.endless_freeze AS
   SELECT m.id AS membership_id, m.club_id, m.account_id,
+    -- who holds it, or who pays when nobody is on it
+    coalesce(h.person_id, (SELECT person_id FROM billing.account WHERE id = m.account_id)) AS person_id,
     -- null when it was moved in as frozen and nothing said since when
     CASE WHEN NOT f.undated THEN f.starts_on END AS since,
     coalesce(f.fee_minor, 0) AS fee_minor,
@@ -150,6 +152,7 @@ CREATE VIEW memberships.endless_freeze AS
     f.code IS NULL AS moved_in
   FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
   LEFT JOIN memberships.membership_freeze f ON f.membership_id = m.id AND f.starts_on <= t.today AND (f.ends_on IS NULL OR f.ends_on >= t.today)
+  LEFT JOIN LATERAL (SELECT person_id FROM memberships.membership_person WHERE membership_id = m.id ORDER BY (role = 'holder') DESC, starts_on DESC, id LIMIT 1) h ON true
   WHERE m.state = 'frozen' AND f.ends_on IS NULL;
 
 CREATE TABLE memberships.membership_addon (
