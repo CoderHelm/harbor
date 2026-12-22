@@ -1,7 +1,7 @@
 //! What a change does, for the person about to make it.
 
 use chrono::NaiveDate;
-use harbor_core::membership::{Built, Cadence, Item, Life, State, What, due, next_charge, owed};
+use harbor_core::membership::{Built, Cadence, Life, State, What, due};
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::store::Record;
 use super::terms::PlanPrice;
 use super::words::{Names, amount, describe};
+use crate::billing::ahead::Ahead;
 
 /// One thing the terms say about it.
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -34,7 +35,8 @@ pub struct Moment {
 pub struct ExpectedPayment {
     pub on: NaiveDate,
     pub amount_minor: i64,
-    /// What the sum is made of, line by line. They add up to it.
+    /// What the sum is made of, line by line. They add up to it. A line that corrects days billed before says so in words, tax that
+    /// is not in the prices is a line of its own, and so is credit that is used or left.
     pub parts: Vec<ExpectedPart>,
 }
 
@@ -52,42 +54,6 @@ pub struct ExpectedPart {
     pub company_minor: i64,
 }
 
-fn parts(life: &Life, on: NaiveDate) -> Vec<ExpectedPart> {
-    let mut out = Vec::new();
-    for period in owed(life, on, on, 1) {
-        for l in period.lines {
-            let text = match &l.item {
-                Item::Membership => life.term_on(l.from).plan.clone(),
-                Item::Frozen => "Frozen".into(),
-                Item::Free => "Free days".into(),
-                Item::Addon { name, .. } => name.clone(),
-            };
-            let dated = l.to < NaiveDate::MAX;
-            let days = (l.to - l.from).num_days() + 1;
-            let some = dated && days < l.of_days;
-            out.push(ExpectedPart {
-                text,
-                from: dated.then_some(l.from),
-                to: dated.then_some(l.to),
-                days: some.then_some(days),
-                of_days: some.then_some(l.of_days),
-                amount_minor: l.amount_minor,
-                company_minor: l.company_minor,
-            });
-        }
-    }
-    out.extend(life.charges.iter().filter(|c| c.on == on).map(|c| ExpectedPart {
-        text: "To leave before the commitment ends".into(),
-        from: None,
-        to: None,
-        days: None,
-        of_days: None,
-        amount_minor: c.amount_minor,
-        company_minor: 0,
-    }));
-    out
-}
-
 /// Where a membership stands, before or after a change.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct Outlook {
@@ -95,7 +61,7 @@ pub struct Outlook {
     pub moments: Vec<Moment>,
     pub ends_on: Option<NaiveDate>,
     pub commitment_ends_on: Option<NaiveDate>,
-    /// The next time something is paid, after what was billed already.
+    /// What the next bill takes for this membership, by the run that will take it. Other memberships of the same payer come on top.
     pub next_payment: Option<ExpectedPayment>,
 }
 
@@ -125,8 +91,10 @@ pub struct Effect {
     pub terms: Vec<Says>,
     /// Whether the terms have to be set aside to do this.
     pub needs_waiver: bool,
-    /// Billed too much for days that cost less now. It is not given back by itself and does not come off the next payment. Below zero, too little was billed.
+    /// How much less the next bill takes, for days Harbor has billed that this makes cheaper. Below zero is more.
     pub paid_ahead_minor: i64,
+    /// The same for days that another system billed. Harbor does not give this back or take it by itself.
+    pub paid_elsewhere_minor: i64,
     /// Owed once because of this change.
     pub fee_minor: i64,
     /// Planned changes that will not happen any more.
@@ -148,7 +116,7 @@ fn moment(life: &Life, on: NaiveDate) -> Moment {
     Moment { on, state: state.text().into(), plan: term.plan.clone(), pays_minor, cadence: cadence.text().into(), free: free && state == State::Active }
 }
 
-pub(super) fn outlook(life: &Life, today: NaiveDate, billed: Option<NaiveDate>) -> Outlook {
+pub(super) fn outlook(life: &Life, today: NaiveDate, next_payment: Option<ExpectedPayment>) -> Outlook {
     let mut moments = vec![moment(life, today)];
     for on in life.turns().into_iter().filter(|d| *d > today) {
         let m = moment(life, on);
@@ -160,15 +128,7 @@ pub(super) fn outlook(life: &Life, today: NaiveDate, billed: Option<NaiveDate>) 
             break;
         }
     }
-    let paid_until = billed.map_or(today, |b| b.max(today));
-    // Before it starts, the first payment is the one worth knowing.
-    let from = if today < life.starts_on { today.min(paid_until) } else { paid_until };
-    Outlook {
-        moments,
-        ends_on: life.ends_on,
-        commitment_ends_on: life.commitment(),
-        next_payment: next_charge(life, from, 1).map(|(on, amount_minor)| ExpectedPayment { on, amount_minor, parts: parts(life, on) }),
-    }
+    Outlook { moments, ends_on: life.ends_on, commitment_ends_on: life.commitment(), next_payment }
 }
 
 fn lost(before: &Life, after: &Life, what: &What, on: NaiveDate, r: &Record, names: &Names) -> Vec<String> {
@@ -211,10 +171,18 @@ fn lost(before: &Life, after: &Life, what: &What, on: NaiveDate, r: &Record, nam
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn of(r: &Record, names: &Names, before: Option<&Built>, after: &Built, what: &What, on: NaiveDate, terms: Vec<Says>) -> Effect {
+pub(super) fn of(
+    r: &Record,
+    names: &Names,
+    before: Option<&Built>,
+    after: &Built,
+    what: &What,
+    on: NaiveDate,
+    terms: Vec<Says>,
+    (was, is): (Ahead, Ahead),
+) -> Effect {
     let (title, text) = describe(what, r, names);
-    let billed = r.row.billed_through;
-    let paid_ahead_minor = match (before, billed) {
+    let paid_elsewhere_minor = match (before, is.billed_elsewhere) {
         (Some(b), Some(billed)) => {
             let cost = |life: &Life| due(life, life.starts_on, billed, 1).iter().map(|l| l.amount_minor).sum::<i64>();
             cost(&b.life) - cost(&after.life)
@@ -231,20 +199,21 @@ pub(super) fn of(r: &Record, names: &Names, before: Option<&Built>, after: &Buil
             Some(Set { id: *id, on: c.effective_on, title, text, why: why.clone() })
         })
         .collect();
-    let once = |life: &Life| life.charges.iter().map(|c| c.amount_minor).sum::<i64>();
+    let fees = |life: &Life| life.charges.iter().map(|c| c.amount_minor).sum::<i64>();
     Effect {
         version: r.row.version,
         on,
         title,
         text,
         currency: r.row.currency.clone(),
-        before: before.map(|b| outlook(&b.life, r.today, billed)),
-        after: outlook(&after.life, r.today, billed),
+        before: before.map(|b| outlook(&b.life, r.today, was.next)),
+        after: outlook(&after.life, r.today, is.next),
         lost: before.map(|b| lost(&b.life, &after.life, what, on, r, names)).unwrap_or_default(),
         needs_waiver: terms.iter().any(|t| !t.ok),
         terms,
-        paid_ahead_minor,
-        fee_minor: once(&after.life) - before.map_or(0, |b| once(&b.life)),
+        paid_ahead_minor: was.corrected_minor - is.corrected_minor,
+        paid_elsewhere_minor,
+        fee_minor: fees(&after.life) - before.map_or(0, |b| fees(&b.life)),
         set_aside,
         plan_price: None,
     }

@@ -1,6 +1,7 @@
 //! What every route asks of its caller, a file for each area. docs/routes.md says how to add one.
 
 mod back_office;
+mod billing;
 mod content;
 mod memberships;
 mod schedule;
@@ -24,6 +25,13 @@ pub enum Asks {
     Both(&'static str, &'static str),
     /// One of these is enough, at the club of the record.
     Any(&'static [&'static str]),
+    /// The same as the line inside, and never for a key, whatever it was given.
+    PersonOnly(Box<Asks>),
+}
+
+/// A person only.
+pub fn person(asks: Asks) -> Asks {
+    Asks::PersonOnly(Box::new(asks))
 }
 
 /// Which clubs the permission has to cover.
@@ -41,7 +49,7 @@ pub enum Where {
 pub type Route = (&'static str, Asks, Value);
 
 pub fn all() -> Vec<Route> {
-    [back_office::routes(), content::routes(), memberships::routes(), schedule::routes()].into_iter().flatten().collect()
+    [back_office::routes(), billing::routes(), content::routes(), memberships::routes(), schedule::routes()].into_iter().flatten().collect()
 }
 
 fn none() -> Value {

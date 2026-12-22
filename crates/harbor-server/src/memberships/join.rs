@@ -14,10 +14,11 @@ use uuid::Uuid;
 
 use super::changes::{SetPrice, account, agreement, by_hand, named, person_name, reason};
 use super::effect::{Outlook, outlook};
-use super::store;
 use super::terms::{self, PlanPrice};
+use super::{Known, store};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::ahead;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
 
@@ -143,8 +144,10 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
     }
     person_name(db, ask.payer_id, "payer_id").await?;
     let account_id = account(db, ask.payer_id, ask.club_id, &terms.currency).await?;
-    let (pays,): (bool,) =
-        sqlx::query_as("SELECT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = $1)").bind(account_id).fetch_one(&mut *db).await?;
+    let (pays,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = $1 AND is_default)")
+        .bind(account_id)
+        .fetch_one(&mut *db)
+        .await?;
     let (price, extras) = match &ask.price {
         Some(p) => {
             by_hand(db, p).await?;
@@ -160,7 +163,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
     };
     let amount_minor = price.amount_minor;
     if amount_minor > 0 && !pays {
-        warnings.push("The payer has no way to pay stored at this club.".into());
+        warnings.push("No way to pay is chosen for the payer at this club.".into());
     }
     let shares = match ask.agreement_id {
         None => vec![],
@@ -201,6 +204,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
         free: vec![],
     };
     let first = harbor_core::membership::owed(&life, starts_on, starts_on, 1).into_iter().next();
+    let next = ahead::of(db, &Known { membership_id: Uuid::nil(), version: 1, billed_through: None, life: life.clone() }).await?.next;
     let quote = Quote {
         plan: terms.plan.clone(),
         cadence: terms.cadence.text().into(),
@@ -212,7 +216,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
         first_until: first.as_ref().map(|f| f.to).filter(|t| *t < NaiveDate::MAX),
         company_minor: first.as_ref().map_or(0, |f| f.lines.iter().map(|l| l.company_minor).sum()),
         company: life.shares.first().map(|s| s.company.clone()),
-        outlook: outlook(&life, starts_on, None),
+        outlook: outlook(&life, starts_on, next),
         commitment_ends_on: commitment,
         notice_days: terms.notice_days,
         cool_off_until: today + chrono::Duration::days(terms.cool_off_days),
@@ -230,6 +234,13 @@ pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<Ne
     Ok(Json(prepare(&mut tx, &caller, &body).await?.quote))
 }
 
+async fn pays_for(db: &mut PgConnection, payer: Uuid, holder: Uuid) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN memberships.membership_person mp ON mp.membership_id = m.id
+               WHERE a.person_id = $1 AND mp.person_id = $2 AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= current_date)
+                 AND (mp.ends_on IS NULL OR mp.ends_on >= current_date))";
+    Ok(sqlx::query_scalar(sql).bind(payer).bind(holder).fetch_one(db).await?)
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct Joined {
     pub id: Uuid,
@@ -238,7 +249,7 @@ pub struct Joined {
     pub starts_on: NaiveDate,
 }
 
-/// Sell a membership.
+/// Sell a membership. A key can name somebody else as the payer only when they pay for a membership of the holder already.
 #[utoipa::path(post, path = "/v1/memberships", operation_id = "joinMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 201, body = Joined), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewMembership>) -> Result<Answer> {
@@ -250,6 +261,9 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     };
     let tx = &mut change.tx;
     let ready = prepare(tx, &caller, &body).await?;
+    if caller.person().is_err() && body.payer_id != body.holder_id && !pays_for(tx, body.payer_id, body.holder_id).await? {
+        return Err(Error::forbidden("They do not pay for this person yet, so a person has to decide it. A key cannot."));
+    }
     if body.price.is_none() {
         ready.quote.plan_price.was_shown(body.shown.as_ref())?;
     }

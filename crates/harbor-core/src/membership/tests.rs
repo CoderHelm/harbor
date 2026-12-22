@@ -605,3 +605,78 @@ fn any_sequence_of_changes_keeps_its_promises() {
     // The dice really did try every road.
     assert!(seeds < 1_000 || kept > seeds * 5 / 2 && refused > seeds * 6 / 5 && idle > seeds * 3 / 25, "{kept} kept, {refused} refused, {idle} idle");
 }
+
+fn days(addon_id: Option<Uuid>, from: &str, to: &str) -> Billed {
+    Billed { addon_id, from: d(from), to: d(to) }
+}
+fn asked(l: &Life, from: &str, to: &str, billed: &[Billed]) -> Vec<(Day, Day, i64)> {
+    unbilled(l, d(from), d(to), 1, billed).iter().map(|o| (o.from, o.to, o.lines.iter().map(|l| l.amount_minor + l.company_minor).sum())).collect()
+}
+
+#[test]
+fn only_days_nobody_was_billed_for_are_asked_for() {
+    let l = life("2030-01-01", 3_100);
+    let march = |billed: &[Billed]| asked(&l, "2030-02-01", "2030-03-31", billed);
+    let whole = (d("2030-03-01"), d("2030-03-31"), 3_100);
+    assert_eq!(march(&[]), [(d("2030-02-01"), d("2030-02-28"), 3_100), whole]);
+    let before = days(None, "2000-01-01", "2030-02-28");
+    assert_eq!(march(std::slice::from_ref(&before)), [whole]);
+    assert_eq!(march(&[before, days(None, "2030-03-01", "2030-03-31")]), []);
+    // Billed up to the tenth somewhere else, and one day in the middle.
+    let some = [days(None, "2030-03-20", "2030-03-20"), days(None, "2030-01-01", "2030-03-10")];
+    assert_eq!(march(&some), [(d("2030-03-11"), d("2030-03-19"), 900), (d("2030-03-21"), d("2030-03-31"), 1_100)]);
+}
+
+#[test]
+fn an_extra_is_billed_on_its_own_days() {
+    let locker = What::AddAddon { addon_id: id(5), name: "Locker".into(), amount_minor: 3_100, cadence: Cadence::Monthly, until: None, while_frozen: true };
+    let l = build(&life("2030-01-01", 10_000), &[change(1, "2030-03-15", locker)]).unwrap().life;
+    // March was billed before anyone asked for the locker.
+    let billed = [days(None, "2030-01-01", "2030-03-31"), days(Some(id(5)), "2030-03-15", "2030-03-31")];
+    let april = asked(&l, "2030-03-01", "2030-04-30", &billed[..1]);
+    assert_eq!(april, [(d("2030-03-15"), d("2030-03-31"), 1_700), (d("2030-04-01"), d("2030-04-30"), 10_000), (d("2030-04-01"), d("2030-04-30"), 3_100)]);
+    assert_eq!(asked(&l, "2030-03-01", "2030-04-30", &billed).len(), 2);
+}
+
+#[test]
+fn a_year_is_asked_for_when_it_begins_and_never_twice() {
+    let mut l = life("2027-03-20", 189_000);
+    l.terms[0].cadence = Cadence::Yearly;
+    let paid = [days(None, "2000-01-01", "2030-03-19")];
+    assert_eq!(asked(&l, "2030-02-01", "2030-03-31", &paid), [(d("2030-03-20"), d("2031-03-19"), 189_000)]);
+    assert_eq!(asked(&l, "2030-03-01", "2030-04-30", &[days(None, "2000-01-01", "2031-03-19")]), []);
+    // Halfway through a year nobody was billed for, a person has to look.
+    assert_eq!(asked(&l, "2030-08-01", "2030-09-30", &[]), []);
+    l.terms[0].cadence = Cadence::Once;
+    assert_eq!(asked(&l, "2027-03-01", "2027-03-31", &[]).iter().map(|o| o.2).collect::<Vec<_>>(), [189_000]);
+    assert_eq!(asked(&l, "2027-03-01", "2027-03-31", &[days(None, "2027-03-20", "2027-03-20")]), []);
+}
+
+#[test]
+fn each_club_bills_its_own_days() {
+    let to = What::TransferClub { from_club: id(10), club_id: id(11), account_id: id(21), currency: "USD".into(), amount_minor: 6_200, published: None };
+    let l = build(&life("2030-01-01", 3_100), &[change(1, "2030-03-11", to)]).unwrap().life;
+    assert_eq!(asked(&l, "2030-03-01", "2030-03-31", &[]), [(d("2030-03-01"), d("2030-03-10"), 1_000), (d("2030-03-11"), d("2030-03-31"), 4_200)]);
+}
+
+#[test]
+fn what_is_owed_once_is_nothing_for_one_that_was_called_off() {
+    let out = |on: &str| build(&life("2030-01-10", 10_000), &[change(1, on, What::BuyOut { asked_on: d("2030-01-05"), fee_minor: 2_500 })]).unwrap().life;
+    let owes = |l: &Life| once(l, d("2030-01-01"), d("2030-01-31")).iter().map(|l| (l.from, l.amount_minor)).collect::<Vec<_>>();
+    assert_eq!(owes(&out("2030-02-01")), [(d("2030-01-05"), 2_500)]);
+    assert_eq!(owes(&out("2030-01-10")), []);
+}
+
+#[test]
+fn whatever_was_billed_before_the_rest_adds_up_to_the_whole() {
+    for price in [0, 1, 99, 9_999, 12_901] {
+        let l = life("2030-01-01", price);
+        for (a, b) in (0..31).flat_map(|a| (a..31).map(move |b| (a, b))) {
+            let day = |n: i64| d("2030-03-01") + Duration::days(n);
+            let billed = [Billed { addon_id: None, from: day(a), to: day(b) }];
+            let before: i64 = due(&l, day(a), day(b), 1).iter().map(|l| l.amount_minor).sum();
+            let rest: i64 = asked(&l, "2030-03-01", "2030-03-31", &billed).iter().map(|o| o.2).sum();
+            assert_eq!(before + rest, price);
+        }
+    }
+}

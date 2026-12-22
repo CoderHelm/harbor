@@ -148,6 +148,8 @@ pub struct ScheduleSetup {
     pub entitlements: Vec<ScheduleKind>,
     pub qualifications: Vec<Qualification>,
     pub levels: Vec<Level>,
+    /// The club with the most classes today. A schedule opens there for someone who has not chosen a club.
+    pub busiest_club_id: Option<Uuid>,
 }
 
 const ACTIVITY: &str = "SELECT id, group_id, kind, club_id, name, description, min_age, max_age, minutes, capacity, waitlist_size, turnover_minutes, rule_id,
@@ -165,7 +167,15 @@ pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Schedul
     let clubs = caller.clubs("schedule.read")?;
     let mut db = app.pool.acquire().await?;
     let kinds = |table: &str| crate::db::fixed(format!("SELECT code, name FROM bookings.{table} ORDER BY name"));
+    let busiest_club_id = sqlx::query_scalar(
+        "SELECT c.id FROM platform.club c LEFT JOIN bookings.session s ON s.club_id = c.id AND s.on_date = (now() AT TIME ZONE c.time_zone)::date AND s.state <> 'cancelled'
+         WHERE $1::uuid[] IS NULL OR c.id = ANY($1) GROUP BY c.id, c.name ORDER BY count(s.id) DESC, c.name, c.id LIMIT 1",
+    )
+    .bind(&clubs)
+    .fetch_optional(&mut *db)
+    .await?;
     Ok(Json(ScheduleSetup {
+        busiest_club_id,
         groups: sqlx::query_as("SELECT id, name, version FROM bookings.activity_group ORDER BY name").fetch_all(&mut *db).await?,
         activity_kinds: sqlx::query_as("SELECT code, name, books FROM bookings.activity_kind ORDER BY name").fetch_all(&mut *db).await?,
         activities: sqlx::query_as(crate::db::fixed(format!("{ACTIVITY} ORDER BY state, lower(name), id"))).fetch_all(&mut *db).await?,

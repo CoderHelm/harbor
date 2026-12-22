@@ -198,6 +198,12 @@ async fn two_records_become_one_and_nothing_is_lost(pool: PgPool) {
          SELECT gen_random_uuid(), '70000000-0000-7000-8000-000000000001', current_date, code, a.id, amount, 'USD', '{{\"name\":\"Test\"}}' FROM billing.account a, (VALUES ('receivable', 2500), ('opening', -2500)) x(code, amount) WHERE a.person_id = '{CAM}'"
     );
     sqlx::raw_sql(sqlx::AssertSqlSafe(owes)).execute(&c.pool).await.unwrap();
+    // An invoice names the account it was made for, and moves with it.
+    let theirs_pays: uuid::Uuid = sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1::uuid").bind(CAM).fetch_one(&c.pool).await.unwrap();
+    let till = common::with_key(&c.app, &["billing.read", "billing.write"]).await.with("idempotency-key", "invoice");
+    let made =
+        till.send("POST", "/v1/invoices", Some(json!({ "account_id": theirs_pays, "lines": [{ "description": "Towel", "amount_minor": 1_000 }] }))).await;
+    assert_eq!(made.status, 201, "{}", made.body);
     let kind = c.desk.get(&format!("/v1/people/{ADA}/family")).await.body["kinds"][0]["code"].clone();
     ok(&c, "POST", "/v1/relationships", None, json!({ "from_person_id": CAM, "to_person_id": DOT, "kind": kind, "rights": ["sign_for"] })).await;
     ok(&c, "POST", "/v1/relationships", None, json!({ "from_person_id": ADA, "to_person_id": DOT, "kind": kind, "rights": ["view"] })).await;
@@ -224,7 +230,13 @@ async fn two_records_become_one_and_nothing_is_lost(pool: PgPool) {
     c.made(&mine, json!({ "kind": "add_person", "person_id": BEN })).await;
 
     let (owed,): (i64,) = sqlx::query_as("SELECT sum(e.amount_minor)::bigint FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id WHERE a.person_id = $1::uuid AND a.merged_into IS NULL AND e.ledger_code = 'receivable'").bind(ADA).fetch_one(&c.pool).await.unwrap();
-    assert_eq!(owed, 2500, "the debt came along");
+    assert_eq!(owed, 3500, "the debt came along");
+    let invoices: Vec<uuid::Uuid> =
+        sqlx::query_scalar("SELECT a.person_id FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id WHERE a.merged_into IS NULL")
+            .fetch_all(&c.pool)
+            .await
+            .unwrap();
+    assert_eq!(invoices, [ADA.parse::<uuid::Uuid>().unwrap()], "and so did the invoice");
     assert_eq!(c.count("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_entry").await, 0);
     let family = c.desk.get(&format!("/v1/people/{ADA}/family")).await.body;
     assert_eq!(

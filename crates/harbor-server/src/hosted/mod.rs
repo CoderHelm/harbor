@@ -83,6 +83,14 @@ impl Place {
         self.allow_another(tx, "SELECT count(*) FROM catalog.image WHERE id::text NOT LIKE '71de0000-%'").await
     }
 
+    /// The same for a file that a billing run is compared with.
+    pub async fn allow_comparison(&self, tx: &mut PgConnection, bytes: usize) -> Result<()> {
+        if bytes as i64 > IMPORT_BYTES {
+            return Err(Error::invalid("csv", "The demo takes up to 5 MB at a time. Your own Harbor takes 16 MB."));
+        }
+        self.allow_another(tx, "SELECT count(*) FROM billing.comparison").await
+    }
+
     async fn allow_another(&self, tx: &mut PgConnection, count: &'static str) -> Result<()> {
         // One at a time, so many sent together cannot all see room for one more.
         sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(db::lock_key("demo limits")).execute(&mut *tx).await?;

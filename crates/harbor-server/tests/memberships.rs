@@ -279,6 +279,42 @@ async fn transfers_move_who_pays_and_where(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn only_a_person_changes_whose_card_is_charged(pool: PgPool) {
+    let mut c = open(pool).await;
+    let id = c.join(FAMILY, ADA, &[], 0).await;
+    let person = std::mem::replace(&mut c.desk, with_key(&c.app, harbor::auth::PERMISSIONS).await);
+    let refused = |r: common::Reply| assert!(r.status == 403 && r.body.to_string().contains("person"), "{} {}", r.status, r.body);
+    // Now or later, by itself or because somebody else holds it from then on.
+    for change in [
+        json!({ "kind": "change_payer", "payer_id": EVE }),
+        json!({ "kind": "change_payer", "payer_id": EVE, "on": day(20) }),
+        json!({ "kind": "transfer_person", "person_id": BEN }),
+        json!({ "kind": "transfer_person", "person_id": BEN, "payer_id": EVE }),
+    ] {
+        refused(c.change(&id, change).await);
+    }
+    assert_eq!(c.read(&id).await["payer"], json!("Ada Moss"));
+    // Whoever holds it next, the same person goes on paying.
+    c.made(&id, json!({ "kind": "transfer_person", "person_id": BEN, "payer_id": ADA })).await;
+
+    // Taking it back would charge the other one again.
+    let key = std::mem::replace(&mut c.desk, person);
+    let made = c.made(&id, json!({ "kind": "change_payer", "payer_id": EVE, "on": day(20) })).await;
+    let undo = format!("/v1/membership-changes/{}/undo", made["id"].as_str().unwrap());
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&c.pool).await.unwrap();
+    let r = c.post(&undo, made["version"].as_i64(), json!({})).await;
+    assert!(r.status == 403 && r.body.to_string().contains("prove_again"), "{} {}", r.status, r.body);
+    c.desk = key;
+    refused(c.post(&undo, made["version"].as_i64(), json!({})).await);
+
+    // A key sells with a payer who is not the holder only when they pay for the holder already. Ada pays for Ben.
+    let sell = |payer: &str| json!({ "plan_id": SOLO, "club_id": NORTH, "holder_id": BEN, "payer_id": payer, "starts_on": day(0), "reason": "Walked in" });
+    refused(c.post("/v1/memberships", None, sell(EVE)).await);
+    let r = c.sell(sell(ADA)).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+}
+
+#[sqlx::test]
 async fn prices_people_extras_and_free_days(pool: PgPool) {
     let c = open(pool).await;
     let id = c.join(FAMILY, ADA, &[], 0).await;
@@ -596,7 +632,8 @@ async fn the_next_payment_is_what_the_month_then_owes(pool: PgPool) {
         let mut ask = change.clone();
         ask["reason"] = json!("Asked at the desk");
         let seen = c.desk.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(ask)).await.body;
-        assert_eq!(seen["paid_ahead_minor"], json!(too_much), "{seen}");
+        // Another system billed these days, so a person settles them and the next bill leaves them alone.
+        assert_eq!((&seen["paid_elsewhere_minor"], &seen["paid_ahead_minor"]), (&json!(too_much), &json!(0)), "{seen}");
         c.made(&id, change).await;
         let due = harbor::memberships::due(&mut c.pool.acquire().await.unwrap(), next, next + chrono::Months::new(1) - chrono::Days::new(1), 1, None, 100)
             .await
