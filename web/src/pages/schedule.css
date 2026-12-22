@@ -67,7 +67,7 @@
 fieldset { min-width: 0; padding: 0; border: 0; } fieldset > legend { margin-bottom: 6px; padding: 0; color: var(--ink); font-weight: 600; }
 .weekdays { display: flex; flex-wrap: wrap; gap: 6px; } .weekdays legend { width: 100%; } .weekdays button { min-width: 52px; min-height: 40px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 20px; } .weekdays button:hover { border-color: var(--ink); } .weekdays button:focus-visible { border-radius: 20px; } .weekdays [aria-pressed="true"] { background: var(--main); border-color: var(--main); color: var(--on-main); font-weight: 600; } .weekdays .wrong { width: 100%; }
 .gaps { max-height: 200px; margin-top: 8px; overflow-y: auto; } .gaps li { padding: 8px 0; border-top: 1px solid var(--line); }
-.review { max-height: 320px; overflow-y: auto; border-block: 1px solid var(--line); } .review li { padding: 10px 0; } .review li + li { border-top: 1px solid var(--line); }
+.review { max-height: 320px; overflow-y: auto; border-block: 1px solid var(--line); } .review h3 { padding-top: 14px; } .review li { padding: 10px 0; } .review li + li { border-top: 1px solid var(--line); }
 .dialog-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; } .after-facts { margin-top: 24px; }
 .period { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 28px; }
 .hours-row { display: flex; align-items: flex-end; gap: 10px; } .hours-row .field { flex: 1; } .hours-row .button { min-height: 44px; }

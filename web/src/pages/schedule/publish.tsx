@@ -18,7 +18,8 @@ export function Publish({ club, from: first, onClose }: { club: { id: string; na
   const worries = items.filter((i) => i.concerns.length > 0);
   const send = useChange((_: void, key) => ask(api.POST("/v1/schedule/publish", { headers: key, body: { ...body, seen: look.data!.seen, dry_run: false } })), (r) => { onClose(); return `${many(r.items.length, "class is", "classes are")} public.`; });
   const stale = send.error instanceof Failure && send.error.status === 412;
-  const days = [...Map.groupBy(items.filter((i) => !i.concerns.length), (i) => dayOf(i.session.starts_local))];
+  const fine = items.filter((i) => !i.concerns.length);
+  const days = [...new Set(fine.map((i) => dayOf(i.session.starts_local)))];
   const row = (i: (typeof items)[number], day?: boolean) => (
     <li key={i.session.id}><b>{day && `${longDay(dayOf(i.session.starts_local))}, `}{clockOf(i.session.starts_local)} {i.session.name}</b><small>{[i.session.space, i.session.staff.map((x) => x.name).join(", ")].filter(Boolean).join(", ")}</small>{i.concerns.map((c) => <p key={c} className="problem">{c}</p>)}</li>
   );
@@ -31,7 +32,7 @@ export function Publish({ club, from: first, onClose }: { club: { id: string; na
         {look.error ? <Failed error={look.error} again={() => look.refetch()} /> : !look.data ? <Loading rows={3} /> : !items.length ? <p>Nothing is planned in these days.</p> : (
           <div className="review" tabIndex={0} role="region" aria-label="What becomes public">
             {worries.length > 0 && <><h3>Look at these first</h3><ul>{worries.map((i) => row(i, true))}</ul></>}
-            {days.map(([day, its]) => <section key={day}><h3>{longDay(day)}</h3><ul>{its.map((i) => row(i))}</ul></section>)}
+            {days.map((day) => <section key={day}><h3>{longDay(day)}</h3><ul>{fine.filter((i) => dayOf(i.session.starts_local) === day).map((i) => row(i))}</ul></section>)}
           </div>
         )}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={send.isPending} disabled={!items.length || look.isPlaceholderData}>{items.length ? `Publish ${many(items.length, "class", "classes")}` : "Publish"}</Button></footer>
