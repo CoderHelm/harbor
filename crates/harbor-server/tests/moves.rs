@@ -682,11 +682,11 @@ async fn a_membership_given_back_keeps_what_its_files_cannot_say(pool: PgPool) {
     back(&app, &boss, &north, &switched).await;
 
     let given = async |m: Uuid| {
-        let sql = "SELECT given_back_on FROM memberships.membership WHERE id = $1";
-        sqlx::query_scalar::<_, Option<chrono::NaiveDate>>(sql).bind(m).fetch_one(&pool).await.unwrap()
+        let sql = "SELECT given_back_at IS NOT NULL FROM memberships.membership WHERE id = $1";
+        sqlx::query_scalar::<_, bool>(sql).bind(m).fetch_one(&pool).await.unwrap()
     };
     let today: chrono::NaiveDate = sqlx::query_scalar("SELECT (now() AT TIME ZONE 'America/New_York')::date").fetch_one(&pool).await.unwrap();
-    assert_eq!((given(m1).await, given(m4).await, given(m3).await), (Some(today), Some(today), None), "what was billed before this day stays as it is");
+    assert_eq!((given(m1).await, given(m4).await, given(m3).await), (true, true, false), "what was billed before stays as it is");
 
     let path = format!("/v1/moves/{north}/turns/{}/changes", switched["id"].as_str().unwrap());
     let fay = async || {
@@ -1557,6 +1557,197 @@ async fn everyone_who_pays_a_part_is_on_every_list_and_billed_to_the_cent(pool: 
     let billed: Vec<_> =
         billed.as_array().unwrap().iter().map(|b| (b["payer"].as_str().unwrap(), b["amount_minor"].as_i64().unwrap(), b["state"].as_str().unwrap())).collect();
     assert_eq!(billed, [("Fay Lund", 4_027, "paid"), ("Cy Moss", 2_640, "paid"), ("Tidewater Foods", 1_333, "open")]);
+}
+
+/// Works out and bills one month of a club, whichever month it is.
+async fn bill_month(app: &App, club: Uuid, month: chrono::NaiveDate) -> Uuid {
+    let run = Uuid::now_v7();
+    let last = month + chrono::Months::new(1) - chrono::Days::new(1);
+    sqlx::query("INSERT INTO billing.run (id, club_id, kind, period_start, period_end, created_by, needs_approval) VALUES ($1, $2, 'bill', $3, $4, $5, false)")
+        .bind(run)
+        .bind(club)
+        .bind(month)
+        .bind(last)
+        .bind(actor())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    harbor::billing::runs::preview(app, run).await.unwrap();
+    let begun = sqlx::query("UPDATE billing.run SET state = 'running', started_by = $2, started_at = now() WHERE id = $1 AND state = 'ready'")
+        .bind(run)
+        .bind(actor())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(begun.rows_affected(), 1, "the preview was ready");
+    assert!(harbor::billing::runs::bill(app, run, None).await.unwrap());
+    run
+}
+
+/// A month counted from this one, by its first day.
+fn month(n: u32) -> chrono::NaiveDate {
+    harbor::billing::settings::today("America/New_York").with_day(1).unwrap() + chrono::Months::new(n)
+}
+
+/// The other system's files. Ada is paid up, and `payer` pays for m4, which is billed until the day before `next`.
+fn export(payer: &str, next: chrono::NaiveDate, amount: &str) -> Folder {
+    let through = next - chrono::Days::new(1);
+    let paid_up = format!("active,2020-01-01,{},", month(6));
+    let was = format!("fay,{paid_up}80.00");
+    let now = format!("{payer},active,2020-01-01,{through},{amount}");
+    clubs(&[
+        ("memberships", "starts_on,amount", "starts_on,billed_through,amount"),
+        ("memberships", "active,2020-01-01,", &paid_up),
+        ("memberships", &was, &now),
+        ("payment_methods", "t3,fay,N,demo,tok_fay,card,true\n", "t3,fay,N,demo,tok_fay,card,true\nt4,cy,N,demo,tok_cy,card,true\n"),
+    ])
+}
+
+/// Every bill and credit note in the order they were made, with what is still open on it.
+async fn bills(pool: &PgPool) -> Vec<(String, String, i64, i64)> {
+    sqlx::query_as(
+        "SELECT coalesce(p.first_name, co.name), i.kind, i.total_minor, coalesce(s.open_minor, 0)::bigint FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id
+         LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id LEFT JOIN billing.invoice_standing s ON s.id = i.id
+         ORDER BY i.created_at, 1, i.id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Switches North, says that Harbor bills what fell due, and bills this month and the next one.
+async fn two_months_here(app: &App, boss: &Client, north: &str, payers: i64) -> (String, Vec<Uuid>) {
+    let (n, m4) = (id(&app.pool, "clubs", "N").await, id(&app.pool, "memberships", "m4").await);
+    let on = json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } });
+    assert_eq!(boss.send("POST", &format!("/v1/clubs/{n}/billing"), Some(on)).await.status, 200);
+    pass(boss, north).await;
+    let switched = turn(app, boss, north, json!({ "what": "club" })).await;
+    let path = format!("/v1/moves/{north}/turns/{}", switched["id"].as_str().unwrap());
+    let ours = json!({ "memberships": [m4], "through": null, "reason": "Report 12 does not have it" });
+    assert_eq!(boss.send("PUT", &format!("{path}/unbilled"), Some(ours)).await.status, 200);
+    let confirmed = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": payers }))).await;
+    assert_eq!(confirmed.status, 200, "{}", confirmed.body);
+    // Next month is billed ahead, so its days are still to come when the club goes back.
+    (path, vec![bill_month(app, n, month(0)).await, bill_month(app, n, month(1)).await])
+}
+
+/// Goes back, lets the other system change m4, and switches again.
+async fn there_and_here_again(app: &App, boss: &Client, north: &str, path: &str, (payer, amount): (&str, &str), payers: i64) {
+    let mark = boss.get(&format!("{path}/shares")).await.body["mark"].clone();
+    let asked = boss.send("POST", &format!("{path}/back"), Some(json!({ "reason": "The doors do not open", "shares": mark }))).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    app.run(Job::Turn(path.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
+    // Somebody typed in how far Harbor billed. After that the other system goes its own way.
+    load(app, &export("fay", month(2), "80.00")).await;
+    load(app, &export(payer, month(2), amount)).await;
+    let changes = boss.get(&format!("{path}/changes")).await.body;
+    for c in changes.as_array().unwrap().iter().filter(|c| c["state"] == "open") {
+        let said = deal(boss, north, c, json!({ "state": "harbor" })).await;
+        assert_eq!(said.status, 200, "{c}: {}", said.body);
+    }
+    pass(boss, north).await;
+    let again = turn(app, boss, north, json!({ "what": "club" })).await;
+    assert_eq!(again["state"], "switched", "{again}");
+    stopped(boss, north, &again, payers).await;
+}
+
+/// Nothing was corrected, nothing is waiting to be, and every membership of these runs is accounted for.
+async fn left_alone(pool: &PgPool, runs: Vec<Uuid>) {
+    let mut db = pool.acquire().await.unwrap();
+    let corrected: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.correction").fetch_one(&mut *db).await.unwrap();
+    assert_eq!(corrected, 0);
+    for run in runs {
+        let c = harbor::billing::check::check(&mut db, run).await.unwrap();
+        let left: Vec<_> = c.listed.iter().chain(&c.corrected_next).map(|l| (&l.reason, l.amount_minor)).collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_billed_before_going_back_keep_their_payer_and_their_price(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &export("fay", month(0), "80.00")).await;
+    let (path, mut runs) = two_months_here(&app, &boss, &north, 2).await;
+
+    // Fay got 10.00 off for this month, and the money back.
+    let (bill, payment): (Uuid, Uuid) =
+        sqlx::query_as("SELECT i.id, p.id FROM billing.invoice i JOIN billing.payment p ON p.invoice_id = i.id WHERE i.period_start = $1")
+            .bind(month(0))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let off = json!({ "amount_minor": 1_000, "reason": "The pool was closed" });
+    let credit = boss.send("POST", &format!("/v1/invoices/{bill}/credit"), Some(off.clone())).await;
+    assert!(credit.status.is_success(), "{}", credit.body);
+    let cashier = with_key(&app, &["billing.read", "billing.refund"]).await;
+    let refund = cashier.send("POST", &format!("/v1/payments/{payment}/refunds"), Some(off)).await;
+    assert!(refund.status.is_success(), "{}", refund.body);
+    let given = async || {
+        let sql = "SELECT to_jsonb(r)::text FROM billing.refund r UNION ALL SELECT to_jsonb(d)::text FROM billing.billed_days d WHERE last_day < $1 ORDER BY 1";
+        sqlx::query_scalar::<_, String>(sql).bind(month(2)).fetch_all(&pool).await.unwrap()
+    };
+    let (before, was) = (bills(&pool).await, given().await);
+    let row = |who: &str, kind: &str, total: i64| (who.to_string(), kind.to_string(), total, 0);
+    assert_eq!(before, [row("Fay", "invoice", 8_000), row("Fay", "invoice", 8_000), row("Fay", "credit_note", 1_000)]);
+
+    // Over there Cy pays from now on, and more.
+    there_and_here_again(&app, &boss, &north, &path, ("cy", "95.00"), 2).await;
+    let (n, m4) = (id(&pool, "clubs", "N").await, id(&pool, "memberships", "m4").await);
+    runs.push(bill_month(&app, n, month(2)).await);
+
+    let now = bills(&pool).await;
+    assert_eq!((&now[..3], &now[3..]), (&before[..], &[row("Cy", "invoice", 9_500)][..]), "nobody is credited or charged for the days Fay paid");
+    assert_eq!(given().await, was);
+    let credit: i64 = sqlx::query_scalar("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_entry WHERE ledger_code = 'credit'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(credit, 0, "the credit went out with the refund, and no other was made");
+    let taken: Vec<i64> =
+        sqlx::query_scalar("SELECT taken_minor FROM billing.payment WHERE state = 'paid' ORDER BY created_at, id").fetch_all(&pool).await.unwrap();
+    assert_eq!(taken, [8_000, 8_000, 9_500]);
+    left_alone(&pool, runs).await;
+    // What Harbor has billed since is corrected as ever.
+    let from = harbor::billing::corrections::first_day(&mut pool.acquire().await.unwrap(), &[m4]).await.unwrap();
+    assert_eq!(from[&m4], month(2));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_billed_before_going_back_keep_the_parts_they_were_shared_in(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &export("fay", month(0), "80.00")).await;
+    let foods = company(&pool, "Tidewater Foods").await;
+    let m4 = share_with(&boss, &pool, None).await;
+    share_with(&boss, &pool, Some(foods)).await;
+    let (path, mut runs) = two_months_here(&app, &boss, &north, 4).await;
+    let row = |who: &str, total: i64, open: i64| (who.to_string(), "invoice".to_string(), total, open);
+    let sorted = |mut all: Vec<(String, String, i64, i64)>| {
+        all.sort();
+        all
+    };
+    let before = sorted(bills(&pool).await);
+    let shared = [row("Cy", 2_640, 0), row("Fay", 4_027, 0), row("Tidewater Foods", 1_333, 1_333)];
+    assert_eq!(before, sorted(shared.iter().chain(&shared).cloned().collect()));
+
+    there_and_here_again(&app, &boss, &north, &path, ("fay", "95.00"), 3).await;
+    // Cy pays half now and the company another amount, both said for all days there ever were.
+    sqlx::query("UPDATE billing.split SET share_ppm = 500000 WHERE membership_id = $1").bind(m4).execute(&pool).await.unwrap();
+    let more = json!({ "membership_id": m4, "company_id": foods, "amount_minor": 2_000, "starts_on": "2020-01-01" });
+    let made = boss.send("POST", "/v1/billing/splits", Some(more)).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    runs.push(bill_month(&app, id(&pool, "clubs", "N").await, month(2)).await);
+
+    let new = [row("Cy", 4_750, 0), row("Fay", 2_750, 0), row("Tidewater Foods", 2_000, 2_000)];
+    assert_eq!(
+        sorted(bills(&pool).await),
+        sorted(before.iter().chain(&new).cloned().collect()),
+        "the old parts stay, and the new ones count from the second switch"
+    );
+    left_alone(&pool, runs).await;
 }
 
 /// A club that Harbor runs, where Fay's bill of 80.00 for this month is shared with Cy and a company.
