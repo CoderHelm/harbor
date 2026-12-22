@@ -175,6 +175,13 @@ pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind
     if !payments::may_charge(tx, payer.id).await? {
         return Err(Error::conflict("The club does not take payments here yet. Ask your club how to pay."));
     }
+    let stopped: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.club_settings WHERE club_id = $1 AND pages_stopped_until > now())")
+        .bind(payer.club_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if stopped {
+        return Err(Error::conflict("The club takes no payments here right now. Try again later, or ask your club how to pay."));
+    }
     let amount_minor = due(tx, payer).await?;
     if amount_minor <= 0 {
         return Ok(None);
@@ -283,6 +290,25 @@ pub(super) async fn asked_by_staff(app: &App, account: Uuid) -> Result<()> {
 /// Closes the page a payer has open, before staff take their money another way.
 pub(super) async fn close(app: &App, account: Uuid) -> Result<()> {
     look(app, account, true, TimeDelta::zero()).await
+}
+
+/// Closes every page the payers of a club have open, and opens none for two hours. For handing the
+/// club or some of its payers to another system, which may only happen once `payment` holds nothing
+/// that is on its way: that takes half an hour at least. Safe to ask for again.
+pub async fn close_all(app: &App, club: Uuid) -> Result<()> {
+    settings::club(&mut *app.pool.acquire().await?, club).await?;
+    sqlx::query("UPDATE billing.club_settings SET pages_stopped_until = now() + interval '2 hours' WHERE club_id = $1").bind(club).execute(&app.pool).await?;
+    let open: Vec<Uuid> =
+        sqlx::query_scalar("SELECT account_id FROM billing.payment WHERE club_id = $1 AND cause = 'link' AND state IN ('sent', 'pending') ORDER BY id")
+            .bind(club)
+            .fetch_all(&app.pool)
+            .await?;
+    for account in open {
+        if let Err(e) = close(app, account).await {
+            tracing::error!(%account, error = %e, "a page to pay on could not be closed");
+        }
+    }
+    Ok(())
 }
 
 /// Follows every page until it is known how it ended, and lists those that take longer than a day.

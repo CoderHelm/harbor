@@ -90,6 +90,7 @@ pub async fn question(tx: &mut PgConnection, account: &ProviderAccount, kind: &s
 /// Why a charge that was saved was not sent after all.
 /// Something else was paid or taken off meanwhile.
 const SETTLED: &str = "Less is owed by now, so this payment was not sent.";
+pub const ON_ITS_WAY: &str = "Another payment is still on its way.";
 const HELD: &str = "The bank questioned an earlier payment, so this one was not sent.";
 pub const NOT_OURS: &str = "Harbor does not charge this payer yet.";
 
@@ -488,7 +489,7 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
     .bind(want.actor)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(asked_at) = asked_at else { return Ok(Began::No("Another payment is still on its way.")) };
+    let Some(asked_at) = asked_at else { return Ok(Began::No(ON_ITS_WAY)) };
     let charge = Charge {
         reference: id,
         token: method.token_ref,

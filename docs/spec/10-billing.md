@@ -263,6 +263,8 @@ Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Who
 - A provider that says the page was paid counts, also before its notice. The payment is on its way and holds everything else back until the notice brings the provider's reference. Whatever the provider says of the page afterwards does not undo that.
 - What is still open after a day, because the notice is missing or the provider does not answer, is listed for a person every day. Whoever may give refunds can then let go of it (`POST /v1/payments/{id}/let-go`), after saying that they looked in the provider's own records and what they found. That is audited. It is refused while the provider says that the page was paid.
 - A bank that says no on the page changes nothing. The payer can try another card there.
+- A run bills a payer who has a page open like everybody else, and does not charge them. That is no debt. Once the page has ended, Harbor charges that bill by itself, once. A try to collect a debt that meets an open page waits in the same way and is not used up.
+- Before a club or some of its payers go to another system, every page is closed and none is opened for two hours. They cannot go while one is not certain to have ended.
 - Staff who take cash or a gift card while a page is open are told so, and Harbor closes the page first. They can say that the money is taken as well.
 - Should a notice still come after the page was given up, it counts. The part that is not owed any more becomes credit, and it is listed that day. The same is true when one page is paid twice: the second payment is recorded on its own and listed to be given back.
 - A link opened after everything is paid says so and starts nothing.

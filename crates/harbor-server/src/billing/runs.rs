@@ -28,7 +28,7 @@ use super::fees::{self, Which};
 use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
-use super::payments::{self, Began, NOT_OURS, Want, begin_charge, may_charge, send};
+use super::payments::{self, Began, NOT_OURS, ON_ITS_WAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops};
 use crate::app::{App, Job};
@@ -1097,21 +1097,23 @@ impl Run<'_> {
         Ok(Some(out))
     }
 
-    /// Charges one payer for the invoice the run made.
+    /// Charges one payer for the invoice the run made, or tries again when another payment was in the way.
     async fn charge(&self, item: Uuid) -> Result<()> {
         let mut tx = self.app.pool.begin().await?;
         let account: Uuid = sqlx::query_scalar("SELECT account_id FROM billing.run_item WHERE id = $1").bind(item).fetch_one(&mut *tx).await?;
         let payer = hold(&mut tx, account).await?;
-        let row: Option<(Uuid, Option<Uuid>)> =
-            sqlx::query_as("SELECT invoice_id, method_id FROM billing.run_item WHERE id = $1 AND state = 'invoiced' FOR UPDATE")
-                .bind(item)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+            "SELECT invoice_id, method_id FROM billing.run_item WHERE id = $1 AND (state = 'invoiced' OR (state = 'declined' AND held_back)) FOR UPDATE",
+        )
+        .bind(item)
+        .fetch_optional(&mut *tx)
+        .await?;
         let Some((invoice, method)) = row else { return Ok(()) };
         let actor = harbor();
         use_credit(&mut tx, self.club, &payer, &actor).await?;
         let open: i64 = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(invoice).fetch_one(&mut *tx).await?;
         let mut ask = None;
+        let mut held_back = false;
         let (state, note) = if open == 0 {
             ("paid", None)
         } else if payer.collect == "invoice" {
@@ -1128,16 +1130,22 @@ impl Run<'_> {
                     ask = Some(a);
                     ("charging", None)
                 }
+                // Nobody turned this down, so it is no debt.
+                Began::No(ON_ITS_WAY) => {
+                    held_back = true;
+                    ("declined", Some("Another payment is still on its way. This one is charged once that has ended."))
+                }
                 Began::No(why) => {
                     debts::open(&mut tx, self.club, account).await?;
                     ("declined", Some(why))
                 }
             }
         };
-        sqlx::query("UPDATE billing.run_item SET state = $2, note = $3, updated_at = now() WHERE id = $1")
+        sqlx::query("UPDATE billing.run_item SET state = $2, note = $3, held_back = $4, updated_at = now() WHERE id = $1")
             .bind(item)
             .bind(state)
             .bind(note)
+            .bind(held_back)
             .execute(&mut *tx)
             .await?;
         stops::here().await;
@@ -1148,6 +1156,30 @@ impl Run<'_> {
         }
         Ok(())
     }
+}
+
+/// Charges what a finished run billed and could not charge, because the payer had another payment on
+/// its way. Says for whom.
+pub async fn held_back(app: &App, club: &Club) -> Result<HashSet<Uuid>> {
+    let held: Vec<(Uuid, Uuid, Uuid, NaiveDate)> = sqlx::query_as(
+        "SELECT i.id, i.account_id, r.id, r.period_start FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id
+         WHERE r.club_id = $1 AND r.state = 'done' AND i.state = 'declined' AND i.held_back
+           AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = i.account_id AND p.state IN ('sent', 'unknown', 'pending')) ORDER BY i.id",
+    )
+    .bind(club.id)
+    .fetch_all(&app.pool)
+    .await?;
+    let actor = harbor();
+    let mut charged = HashSet::new();
+    for (item, account, run, month) in held {
+        match (Run { app, id: run, club, month, actor: &actor, deadline: None }).charge(item).await {
+            Ok(()) => {
+                charged.insert(account);
+            }
+            Err(e) => tracing::error!(%item, error = %e, "a bill that had to wait could not be charged"),
+        }
+    }
+    Ok(charged)
 }
 
 #[derive(Serialize, FromRow, ToSchema)]

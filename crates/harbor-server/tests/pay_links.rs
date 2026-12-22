@@ -11,6 +11,7 @@ use adyen_help::{ACCOUNT, Fake, Mover, files, item, moved};
 use axum::http::StatusCode;
 use billing_help::{World, paid, world};
 use common::{Client, app, with_key};
+use harbor::app::App;
 use harbor::billing::provider::{About, Outcome};
 use harbor::billing::{debts, pay_links, runs};
 use serde_json::{Value, json};
@@ -54,15 +55,19 @@ async fn pass(w: &World, days: i32) {
 
 /// Lets time go by for the open page, and does what Harbor does every few minutes.
 async fn minutes_later(w: &World, minutes: i32) {
+    later(&w.app, minutes).await;
+}
+
+async fn later(app: &App, minutes: i32) {
     sqlx::query("UPDATE billing.payment SET created_at = created_at - make_interval(mins => $1) WHERE cause = 'link'")
         .bind(minutes)
-        .execute(&w.pool)
+        .execute(&app.pool)
         .await
         .unwrap();
     let ago = "UPDATE billing.method_link SET asked_at = asked_at - make_interval(mins => $1), closing_at = closing_at - make_interval(mins => $1),
       gone_at = gone_at - make_interval(mins => $1), listed_at = listed_at - make_interval(mins => $1)";
-    sqlx::query(ago).bind(minutes).execute(&w.pool).await.unwrap();
-    pay_links::follow(&w.app).await.unwrap();
+    sqlx::query(ago).bind(minutes).execute(&app.pool).await.unwrap();
+    pay_links::follow(app).await.unwrap();
 }
 
 /// The same club with its page at Adyen, opened and not paid yet.
@@ -311,4 +316,114 @@ async fn no_link_to_pay_while_another_system_charges(pool: PgPool) {
     let no = m.ask("POST", &format!("/v1/billing/accounts/{account}/pay-link"), json!({ "kind": "card" })).await;
     assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
     assert_eq!(m.number("SELECT count(*) FROM billing.method_link").await, 0);
+}
+
+/// Two members the month is due for. The first one also owes for a locker, and has the page for it open.
+async fn a_page_beside_the_run(pool: PgPool) -> (World, String) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let bill = json!({ "account_id": w.accounts[0], "lines": [{ "description": "Locker", "amount_minor": 5_000 }] });
+    w.done("POST", "/v1/invoices", bill).await;
+    let secret = link(&w).await;
+    let open = on_page(&w, "open", &secret).await;
+    assert_eq!((open["state"].as_str(), open["amount_minor"].as_i64()), (Some("ready"), Some(5_000)));
+    w.billed().await;
+    assert_eq!(w.text("SELECT state FROM billing.run WHERE club_id = $1").await, ["done"]);
+    assert_eq!(payments_of(&w).await, ["link sent 5000", "run paid 12900"], "everybody else is charged");
+    assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 3);
+    harbor::billing::daily(&w.app).await;
+    assert_eq!(w.number("SELECT count(*) FROM billing.debt_case WHERE club_id = $1").await, 0, "nobody turned them down");
+    (w, secret)
+}
+
+async fn payments_of(w: &World) -> Vec<String> {
+    w.text("SELECT cause || ' ' || state || ' ' || amount_minor FROM billing.payment WHERE club_id = $1 ORDER BY 1").await
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn dues_that_met_an_open_page_are_charged_once_it_is_let_go(pool: PgPool) {
+    let (w, _) = a_page_beside_the_run(pool).await;
+    minutes_later(&w, 61).await;
+    harbor::billing::daily(&w.app).await;
+    assert_eq!(payments_of(&w).await, ["link sent 5000", "run paid 12900"], "closed, and not certain yet");
+    minutes_later(&w, 31).await;
+    for _ in 0..3 {
+        harbor::billing::daily(&w.app).await;
+    }
+    assert_eq!(payments_of(&w).await, ["link missed 5000", "run paid 12900", "run paid 12900"]);
+    assert_eq!((w.owes(0).await, w.provider_took().await), (5_000, 2 * PRICE));
+    assert_eq!(w.number("SELECT count(*) FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1 AND i.state = 'paid'").await, 2);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn paying_the_older_debt_on_the_page_leaves_the_new_dues_to_be_charged(pool: PgPool) {
+    let (w, _) = a_page_beside_the_run(pool).await;
+    let page: Uuid = sqlx::query_scalar("SELECT id FROM billing.payment WHERE cause = 'link'").fetch_one(&w.pool).await.unwrap();
+    w.notice(paid(page, 5_000), "locker").await;
+    assert_eq!(w.owes(0).await, PRICE);
+    for _ in 0..3 {
+        harbor::billing::daily(&w.app).await;
+    }
+    assert_eq!(payments_of(&w).await, ["link paid 5000", "run paid 12900", "run paid 12900"]);
+    assert_eq!((w.owes(0).await, w.credit(0).await), (0, 0));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_debt_keeps_the_try_that_met_an_open_page(pool: PgPool) {
+    let w = in_debt(pool).await;
+    let secret = link(&w).await;
+    on_page(&w, "open", &secret).await;
+    sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_good'").execute(&w.pool).await.unwrap();
+    let used = "SELECT count(*) FROM billing.debt_step_done d JOIN billing.debt_step s ON s.id = d.step_id WHERE s.club_id = $1 AND s.action = 'retry'";
+    pass(&w, 3).await;
+    pass(&w, 0).await;
+    assert_eq!((w.number(used).await, w.provider_took().await), (0, 0));
+    minutes_later(&w, 61).await;
+    minutes_later(&w, 31).await;
+    for _ in 0..3 {
+        pass(&w, 0).await;
+    }
+    assert_eq!((w.number(used).await, w.provider_took().await, w.owes(0).await), (1, PRICE, 0));
+    assert_eq!(payments_of(&w).await, ["link missed 12900", "retry paid 12900", "run declined 12900"]);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_goes_back_to_the_old_system_with_a_page_open(pool: PgPool) {
+    let m = moved(app(pool), files(1), 1).await;
+    m.proved().await;
+    let account = m.account(1).await;
+    let make = format!("/v1/billing/accounts/{account}/pay-link");
+    let turn = m.turn(json!({ "what": "club" })).await;
+    assert_eq!(m.ask("POST", &make, json!({ "kind": "card" })).await.status, StatusCode::CONFLICT, "the old system may still charge");
+    assert_eq!(m.confirm(&turn).await.status, StatusCode::OK);
+
+    let locker = json!({ "account_id": account, "lines": [{ "description": "Locker", "amount_minor": 5_000 }] });
+    m.done("POST", "/v1/invoices", locker).await;
+    let made = m.done("POST", &make, json!({ "kind": "card" })).await;
+    let secret = made["url"].as_str().unwrap().split_once('#').unwrap().1.to_string();
+    let open = async || Client::new(&m.app).send("POST", "/v1/method-links/open", Some(json!({ "secret": secret }))).await;
+    let back = async || m.lead.send("POST", &format!("{turn}/back"), Some(json!({ "reason": "The desk is not ready" }))).await;
+    assert_eq!(open().await.body["state"], "ready");
+    for (status, down) in [("active", false), ("paymentPending", false), ("paymentPending", true), ("active", false)] {
+        says(&m, status);
+        m.fake.books.lock().unwrap().down = down;
+        later(&m.app, 5).await;
+        let no = back().await;
+        assert_eq!(no.status, StatusCode::CONFLICT, "{status} {down}: {}", no.body);
+        assert_eq!(m.chargeable().await, ["P1 at C1"], "nothing changed hands");
+    }
+
+    pay_links::close_all(&m.app, m.club).await.unwrap();
+    assert_eq!(m.fake.books.lock().unwrap().pages[0].status, "expired");
+    assert_eq!(back().await.status, StatusCode::CONFLICT, "it is not certain yet");
+    later(&m.app, 31).await;
+    assert_eq!(open().await.status, StatusCode::CONFLICT, "and no new page gets in between");
+    m.back(&turn).await;
+    assert_eq!(m.chargeable().await, [""; 0]);
+    sqlx::query("UPDATE billing.club_settings SET pages_stopped_until = NULL").execute(&m.pool).await.unwrap();
+    assert_eq!(open().await.status, StatusCode::CONFLICT, "the old system charges now");
+    harbor::billing::daily(&m.app).await;
+    assert_eq!((m.fake.books.lock().unwrap().pages.len(), m.fake.taken().len()), (1, 0));
 }

@@ -99,6 +99,7 @@ async fn close(tx: &mut PgConnection, account: Uuid, case: Uuid, state: &str) ->
 /// Opens new debts and takes the steps that are due. Each step is taken once for a debt.
 pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     let c = settings::club(&mut *app.pool.acquire().await?, club).await?;
+    let just_charged = super::runs::held_back(app, &c).await?;
     let grace = c.today - Days::new(c.settings.grace_days as u64);
     // Not while a run is still working on them.
     let late: Vec<Uuid> = sqlx::query_scalar(
@@ -127,14 +128,14 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     .fetch_all(&app.pool)
     .await?;
     for (case, account) in cases {
-        if let Err(e) = Box::pin(steps(app, &c, case, account)).await {
+        if let Err(e) = Box::pin(steps(app, &c, case, account, just_charged.contains(&account))).await {
             tracing::error!(%case, error = %e, "the steps of a debt could not be taken");
         }
     }
     Ok(())
 }
 
-async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> {
+async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid, just_charged: bool) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let payer = hold(&mut tx, account).await?;
     use_credit(&mut tx, club, &payer, &harbor()).await?;
@@ -177,7 +178,16 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
     // After days without this work, several tries can be due. One charge a day is enough.
     let last_try = due.iter().rposition(|s| s.1 == "retry");
     let mut asks = Vec::new();
+    // While a payment is on its way there is no other, and the try is not used up.
+    let on_its_way: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = $1 AND state IN ('sent', 'unknown', 'pending'))")
+            .bind(account)
+            .fetch_one(&mut *tx)
+            .await?;
     for (n, (step, action, message)) in due.iter().enumerate() {
+        if action == "retry" && payer.collect == "charge" && (on_its_way || just_charged) {
+            continue;
+        }
         let mut payment = None;
         match action.as_str() {
             "retry" if last_try == Some(n) && payer.collect == "charge" => {

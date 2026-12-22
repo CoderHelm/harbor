@@ -139,3 +139,23 @@ test("a page to pay on that the desk closed says so, and asks for nothing", asyn
   await expect(other.getByRole("button")).toHaveCount(0);
   await sound(other, "billing a closed page to pay on");
 });
+
+test("a payer who comes back while the bank is asked sees that it is on its way", async ({ page }) => {
+  let state = "on_its_way";
+  const asked: string[] = [];
+  await page.route("**/v1/method-links/*", (route) => {
+    asked.push(new URL(route.request().url()).pathname.split("/").at(-1)!);
+    return route.fulfill({ json: { club: "Tidewater North", what: "pay", kind: "card", state, url: null, amount_minor: 12900, currency: "USD" } });
+  });
+  await page.goto("/pay#a-secret");
+  await expect(page.getByRole("heading", { name: "Your payment is on its way" })).toBeVisible();
+  await page.goto("about:blank");
+  await page.goto("/pay?something=added");
+  await expect(page.getByRole("heading", { name: "Your payment is on its way" })).toBeVisible();
+  await expect(page.getByText("$129.00")).toBeVisible();
+  await expect(page.getByRole("button")).toHaveCount(0);
+  expect(asked).toContain("back");
+  await sound(page, "billing a payment on its way");
+  state = "done";
+  await expect(page.getByRole("heading", { name: "Thank you, this is paid" })).toBeVisible({ timeout: 15_000 });
+});
