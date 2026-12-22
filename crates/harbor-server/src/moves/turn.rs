@@ -628,12 +628,23 @@ pub struct OffPayer {
     pub plans: String,
     /// What the previous system must go on billing them, because it is at another club.
     pub stays: Option<String>,
+    /// `bank` or `card`, when Harbor knows how they paid there.
+    pub pays_by: Option<String>,
+    /// Whether their last payment there has ended: `settled`, `open`, `not_said` when a person has to say it, or
+    /// `not_asked` for somebody who pays by card or by bill. Harbor bills nobody whose last payment is open.
+    pub last_charge: String,
+    /// The day on which it will have ended there. Harbor bills them from the day after.
+    pub until: Option<NaiveDate>,
+    pub reason: Option<String>,
+    #[serde(skip)]
+    pub accounts: Vec<Uuid>,
 }
 
 async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result<Vec<OffPayer>> {
     Ok(sqlx::query_as(
         "WITH ours AS (
-           SELECT w.payer, w.person_id, w.name, w.sorted_by, string_agg(DISTINCT CASE WHEN w.own THEN c.name ELSE 'a part of ' || c.name END, ', ') AS plans
+           SELECT w.payer, w.person_id, w.name, w.sorted_by, string_agg(DISTINCT CASE WHEN w.own THEN c.name ELSE 'a part of ' || c.name END, ', ') AS plans,
+             coalesce(array_agg(DISTINCT w.account_id) FILTER (WHERE w.account_id IS NOT NULL), '{}') AS accounts, bool_or(w.collect = 'charge') AS charged
            FROM platform.who_pays($2) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id JOIN billing.account own ON own.id = m.account_id
            WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date)
              AND CASE WHEN $4 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $1 AND h.person_id = w.person_id)
@@ -648,7 +659,13 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
              AND platform.runner(b.id, 'payments', w.person_id) = 'there'
            GROUP BY 1)
          SELECT o.payer AS id, o.person_id, (SELECT source_key FROM platform.import_record r WHERE r.source = $3 AND r.file = 'people' AND r.target_id = o.person_id LIMIT 1) AS old_id,
-           o.name, o.plans, e.stays FROM ours o LEFT JOIN elsewhere e ON e.payer = o.payer ORDER BY o.sorted_by, o.payer",
+           o.name, o.plans, e.stays, o.accounts, p.kind AS pays_by, l.until, l.reason,
+           CASE WHEN l.open THEN 'open' WHEN l.open IS NOT NULL THEN 'settled' WHEN o.charged AND p.kind IS DISTINCT FROM 'card' THEN 'not_said' ELSE 'not_asked' END AS last_charge
+         FROM ours o LEFT JOIN elsewhere e ON e.payer = o.payer
+         LEFT JOIN LATERAL (SELECT kind FROM billing.payment_method WHERE account_id = ANY(o.accounts) AND ended_at IS NULL ORDER BY kind LIMIT 1) p ON true
+         LEFT JOIN LATERAL (SELECT bool_or(x.open) AS open, max(x.until) AS until, (array_agg(x.reason ORDER BY x.said_at DESC))[1] AS reason
+           FROM platform.last_charge_now x WHERE x.account_id = ANY(o.accounts)) l ON true
+         ORDER BY o.sorted_by, o.payer",
     )
     .bind(turn.id)
     .bind(about.club_id)
@@ -667,8 +684,16 @@ pub async fn payers_file(State(app): State<App>, caller: Caller, Path((id, at)):
     let rows = off_payers(&mut db, &about, &at).await?;
     csv_file(
         "stop-billing-these.csv",
-        &["number", "name", "stop billing", "goes on there"],
-        rows.into_iter().map(|p| vec![p.old_id.unwrap_or_default(), p.name, p.plans, p.stays.unwrap_or_default()]),
+        &["number", "name", "stop billing", "goes on there", "pays by", "last payment there"],
+        rows.into_iter().map(|p| {
+            let last = match (p.last_charge.as_str(), p.until) {
+                ("open", Some(day)) => format!("open until {day}"),
+                ("not_said", _) => "please check".into(),
+                ("not_asked", _) => String::new(),
+                (state, _) => state.into(),
+            };
+            vec![p.old_id.unwrap_or_default(), p.name, p.plans, p.stays.unwrap_or_default(), p.pays_by.unwrap_or_default(), last]
+        }),
     )
 }
 
@@ -685,6 +710,87 @@ pub async fn payers(State(app): State<App>, caller: Caller, Path((id, at)): Path
 pub struct Confirm {
     /// How many payers are on the list you worked through. Harbor refuses when its list has another number.
     pub payers: i64,
+    /// How you know that the last payment there has ended for everybody of whom nobody said it yet. Without this Harbor
+    /// bills those payers only once somebody has said it. It does not wait for them with the others.
+    pub settled: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LastCharge {
+    /// Who this is said about, by the ids of the list.
+    pub payers: Vec<Uuid>,
+    /// True when it was collected and cannot come back, or when nothing is on its way.
+    pub settled: bool,
+    /// The day on which it will have ended. Leave it out when nobody knows yet.
+    pub until: Option<NaiveDate>,
+    /// How you know.
+    pub reason: String,
+}
+
+async fn say_last(tx: &mut PgConnection, turn: Uuid, payer: &OffPayer, (settled, until, reason): (bool, Option<NaiveDate>, &str), actor: &Value) -> Result<()> {
+    sqlx::query("UPDATE platform.last_charge SET ended_at = now() WHERE account_id = ANY($1) AND ended_at IS NULL")
+        .bind(&payer.accounts)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO platform.last_charge (id, turn_id, account_id, settled, until, reason, said_by) SELECT gen_random_uuid(), $1, unnest($2::uuid[]), $3, $4, $5, $6",
+    )
+    .bind(turn)
+    .bind(&payer.accounts)
+    .bind(settled)
+    .bind(until)
+    .bind(reason)
+    .bind(actor)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// Say how the last payment of these payers in the previous system ended. While it is open, Harbor bills them nothing.
+#[utoipa::path(put, path = "/v1/moves/{id}/turns/{turn}/last-charges", operation_id = "sayLastCharge", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = LastCharge, responses((status = 200, body = [OffPayer]), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn last_charge(
+    State(app): State<App>,
+    caller: Caller,
+    Path((id, at)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(body): Json<LastCharge>,
+) -> Result<Answer> {
+    caller.need("billing.write")?;
+    decides(&caller)?;
+    let why = body.reason.trim();
+    if why.is_empty() {
+        return Err(Error::invalid("reason", "Say how you know."));
+    }
+    if body.settled && body.until.is_some() {
+        return Err(Error::invalid("until", "It has ended, or it ends on a day. Say one of the two."));
+    }
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/turns/{at}/last-charges"));
+    let tx = &mut change.tx;
+    alone(tx, false).await?;
+    let about = hold(tx, &caller, "billing.write", id).await?;
+    let now = turn(tx, id, at).await?;
+    if now.rehearsal || now.what == "classes" || !matches!(now.state.as_str(), "switched" | "closed") {
+        return Err(Error::conflict("Harbor does not bill these people, so there is nothing to say."));
+    }
+    let club = about.club()?;
+    let (today,): (NaiveDate,) =
+        sqlx::query_as("SELECT (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE id = $1").bind(club).fetch_one(&mut **tx).await?;
+    if body.until.is_some_and(|day| day < today || day > today + chrono::Days::new(90)) {
+        return Err(Error::invalid("until", "Choose a day from today on, and within 90 days."));
+    }
+    let (actor, listed) = (caller.actor(), off_payers(tx, &about, &now).await?);
+    let which: std::collections::BTreeSet<Uuid> = body.payers.iter().copied().collect();
+    for payer in &which {
+        let Some(payer) = listed.iter().find(|p| p.id == *payer && !p.accounts.is_empty()) else {
+            return Err(Error::invalid("payers", "One of these is not on the list any more. Read it again."));
+        };
+        say_last(tx, at, payer, (body.settled, body.until, why), &actor).await?;
+        let what = if body.settled { "last_charge.settled" } else { "last_charge.open" };
+        let after = json!({ "club_id": club, "reason": why, "until": body.until, "part_of": at, "count": which.len() });
+        audit(tx, &actor, what, (if payer.person_id.is_some() { "person" } else { "company" }, payer.id), payer.person_id, None, Some(after)).await?;
+    }
+    let answer = Answer::new(StatusCode::OK, 1, &off_payers(tx, &about, &now).await?)?;
+    change.finish(&app, answer).await
 }
 
 /// Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them.
@@ -715,7 +821,9 @@ pub async fn confirm(
                 )));
             }
         }
-        let listed = off_payers(tx, &about, &now).await?.len() as i64;
+        let all = off_payers(tx, &about, &now).await?;
+        let listed = all.len() as i64;
+        let settled = body.settled.as_deref().map(str::trim).filter(|v| !v.is_empty());
         let due = unbilled(tx, &about, &now).await?.iter().filter(|d| d.reason.is_none()).count();
         if due > 0 {
             return Err(Error::conflict(format!(
@@ -743,7 +851,14 @@ pub async fn confirm(
         } else {
             sqlx::query("UPDATE platform.person_here SET charge_from = now() WHERE turn_id = $1 AND ended_at IS NULL").bind(at).execute(&mut **tx).await?;
         }
-        audit(tx, &caller.actor(), "move.off_billing_confirmed", ("move", id), None, None, Some(json!({ "turn": at, "payers": listed }))).await?;
+        // Whoever nobody said anything about is not billed yet. The others do not wait for them.
+        let unsaid: Vec<&OffPayer> = all.iter().filter(|p| p.last_charge == "not_said").collect();
+        for payer in &unsaid {
+            let said = (settled.is_some(), None, settled.unwrap_or("Nobody has said yet how their last payment there ended."));
+            say_last(tx, at, payer, said, &caller.actor()).await?;
+        }
+        let after = json!({ "turn": at, "payers": listed, "reason": settled, "said_for": unsaid.len() });
+        audit(tx, &caller.actor(), "move.off_billing_confirmed", ("move", id), None, None, Some(after)).await?;
         event(tx, &caller.actor(), "move.off_billing_confirmed", ("move", id), 1, json!({ "turn": at, "club_id": about.club_id })).await?;
     }
     let answer = Answer::new(StatusCode::OK, 1, &turn(tx, id, at).await?)?;

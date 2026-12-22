@@ -32,7 +32,7 @@ Each action is a command: one row, saved before anything is sent.
 | `refused` | Certainly not done, with the reason | Nothing. Asking again is a new command |
 
 - **An answer that got lost is not a no.** Payment providers advise the same: treat it as unknown and [find out before you repeat it](https://docs.stripe.com/error-low-level). None of the systems looked at so far documents a way to have a repeated request recognised, so Harbor looks and never repeats.
-- **"Not there" counts only later.** A request can still arrive after the one who asked gave up. Each connector says how late, and until then the command stays `not_known`.
+- **"Not there" counts only later.** A request can still arrive after the one who asked gave up. Each connector says how late, and until then the command stays `not_known`. One that cannot say how late can only find that something is there. When it does not find it, a person looks.
 - **What cannot be looked up waits for a person.** It is on a list, with what to check.
 - **One open command for one thing.** Whoever books a class again while the first is being checked gets the first one's answer. The database holds this.
 - **For anything about money, the one thing is the payer** at that club, whatever the amount, the card, the bill or whoever asks. While one of those has no certain end, no other goes out for that payer.
@@ -172,7 +172,7 @@ One page for each club, one button. Nothing can be switched while
 - a difference is open that nobody has looked at,
 - Harbor cannot do that part itself yet, such as a waitlist whose order the other system did not say.
 
-`GET /v1/clubs/{id}/front` lists all of it, and warns of a copy that is older than the club allows. **Harbor cannot see a bank debit or a payment on its way in the other system yet.** Somebody has to look there first.
+`GET /v1/clubs/{id}/front` lists all of it, and warns of a copy that is older than the club allows.
 
 Pressing it first holds new actions for up to a minute, until the last answers are in. Doors go on with the copy. Then one transaction checks everything again and changes who decides. An action is either before it or after it, never both: each saves who decided while the switch cannot happen.
 
@@ -181,6 +181,17 @@ Pressing it first holds new actions for up to a minute, until the last answers a
 - **If the quiet minute does not come, nothing has changed.** The page says what was still open, and what was held goes on where it would have gone.
 
 Going back is one press until Harbor has billed or taken any money. `money_since` says it. A sale at the desk and a booking fee count. After that it is the [careful handover](12-side-by-side.md).
+
+### The last payment there
+
+A bank can take a debit back for days, so one that is still open in the other system and a bill from Harbor could both be collected. No connector can say yet how a payment there ended. So Harbor asks, for every switch and not only a connected one:
+
+- **`GET /v1/moves/{id}/turns/{turn}/payers` lists every payer.** `last_charge` is `not_said` for everybody who pays there automatically and not surely by card. Harbor does not know when they were charged last, so it leaves nobody out for that.
+- **A person says how it ended,** with how they know: it has ended, or it will have on a day. `PUT .../last-charges` does it for one payer or many, and `settled` in the confirmation for everybody who is left.
+- **Until then Harbor bills that payer nothing.** The others do not wait. After the day that was named, the next bill has what was held back.
+- **It can be taken back,** such as when the bank returns the debit after all.
+
+Somebody who pays by card is only asked about when a person adds them.
 
 ## What could go wrong
 
@@ -191,6 +202,7 @@ The last column is the test that proves it. A row without one is not proven yet.
 | One bill charged twice? | While connected Harbor charges nothing. Dues change hands payer by payer, and nobody charges in between | |
 | A payer charged again while the first try is unknown? | A payer has one request about money at a time, and only a person says that it was not done | `a_payer_has_one_request_about_money_at_a_time` for memberships. Payments are not built |
 | Money carried over a switch? | It is never held, and a switch waits until its end is known | `nothing_about_money_waits_for_a_switch`, `a_switch_waits_for_money_and_names_the_payer` |
+| A debit still open there, and a bill from Harbor? | Harbor bills nobody whose last payment there is open, or of whom nobody has said it | `nobody_is_billed_while_their_last_payment_there_is_open` |
 | A payment missed? | Whoever is charged by neither side is listed with the days and the amount | |
 | A booking doubled? | One open command for a person and a class, and one row, known by its id in both systems | `a_booking_whose_answer_is_lost_is_one_booking`, `the_other_system_gives_the_last_place` |
 | A person or a membership made twice? | One request, one id in both systems. What the other system named without telling Harbor comes only with its update | `a_new_person_is_one_person_in_both_systems`, `a_new_person_whose_answer_is_lost_is_found_and_not_made_again`, `a_freeze_and_a_last_day_are_asked_for_there` |
@@ -240,5 +252,5 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | Memberships and people | Adding and changing a person, a freeze and its end, a last day and a sale at the usual price, for staff. Contacts, notes and everything else about a person are changed in the other system |
 | Payments | Not built, and off |
 | Rehearsal | Built for bookings. Doors and prices are not compared |
-| The switch | Built as part of the switch of a [move](05-moving-your-data.md), with the quiet minute, what is in the way and the way back. It does not ask the other system about debits |
+| The switch | Built as part of the switch of a [move](05-moving-your-data.md), with the quiet minute, what is in the way and the way back. How the last payment of each payer ended is asked of a person, and not of the other system |
 | The page for it | Not built. The routes are there |

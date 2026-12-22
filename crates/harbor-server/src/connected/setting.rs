@@ -26,7 +26,7 @@ use crate::moves::{MOVE, MoveRow, steps};
 const PASSED_ON: [&str; 4] = ["access", "classes", "memberships", "people"];
 
 /// No connector can say this yet, so a person has to look.
-const UNSEEN: &str = "Harbor cannot see whether a payment or a bank debit is still on its way in your current system. Look there before you switch.";
+const UNSEEN: &str = "Harbor cannot see whether a payment or a bank debit is still on its way in your current system. After the switch it asks you about each payer who does not pay by card, and bills nobody of whom nobody has said it.";
 
 /// Harbor in front of the system a club has today.
 #[derive(Debug, Serialize, ToSchema)]

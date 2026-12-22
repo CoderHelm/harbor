@@ -440,6 +440,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(turn::payers_file))
         .routes(routes!(turn::confirm))
         .routes(routes!(turn::unbilled_now, turn::who_billed))
+        .routes(routes!(turn::last_charge))
         .routes(routes!(shares::list))
         .routes(routes!(payers::list))
         .routes(routes!(shares::file))

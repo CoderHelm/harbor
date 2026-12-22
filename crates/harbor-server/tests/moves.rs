@@ -170,7 +170,7 @@ async fn stopped(boss: &Client, id: &str, turn: &Value, payers: i64) {
         let said = boss.send("PUT", &format!("{path}/unbilled"), Some(json!({ "memberships": ids, "through": through, "reason": "Report 12" }))).await;
         assert_eq!((said.status.as_u16(), &said.body), (200, &json!([])));
     }
-    let done = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": payers }))).await;
+    let done = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": payers, "settled": "Report 13" }))).await;
     assert_eq!(done.status, 200, "{}", done.body);
 }
 
@@ -470,7 +470,7 @@ async fn a_switch_happens_once_however_often_it_is_run_and_can_be_stopped_before
     assert_eq!(boss.get(&format!("{path}/{second}/payers")).await.body.as_array().unwrap().len(), 2);
     let confirm = format!("{path}/{second}/confirm");
     // Three memberships are past what anybody billed, so somebody has to say who did.
-    let open = boss.send("POST", &confirm, Some(json!({ "payers": 2 }))).await;
+    let open = boss.send("POST", &confirm, Some(json!({ "payers": 2, "settled": "Report 13" }))).await;
     assert_eq!(open.status, 409);
     assert!(open.body["detail"].as_str().unwrap().starts_with("3 bills fell due"), "{}", open.body);
     let due = boss.get(&format!("{path}/{second}/unbilled")).await.body;
@@ -478,9 +478,9 @@ async fn a_switch_happens_once_however_often_it_is_run_and_can_be_stopped_before
     let harbor = json!({ "memberships": ids, "reason": "Their last run was before the switch." });
     let said = boss.send("PUT", &format!("{path}/{second}/unbilled"), Some(harbor)).await;
     assert!(said.body.as_array().unwrap().iter().all(|d| d["reason"].is_string()), "{}", said.body);
-    assert_eq!(boss.send("POST", &confirm, Some(json!({ "payers": 3 }))).await.status, 422);
+    assert_eq!(boss.send("POST", &confirm, Some(json!({ "payers": 3, "settled": "Report 13" }))).await.status, 422);
     assert!(!may_charge(&pool, club, ada).await);
-    assert_eq!(boss.send("POST", &confirm, Some(json!({ "payers": 2 }))).await.status, 200);
+    assert_eq!(boss.send("POST", &confirm, Some(json!({ "payers": 2, "settled": "Report 13" }))).await.status, 200);
     assert!(may_charge(&pool, club, ada).await);
 }
 
@@ -550,7 +550,7 @@ async fn nobody_is_switched_or_charged_while_it_is_open_who_shares_a_bill(pool: 
     let confirm = format!("{path}/{}/confirm", switched["id"].as_str().unwrap());
     for (why, sql, says) in SHARES_OPEN {
         sqlx::raw_sql(*sql).execute(&pool).await.unwrap();
-        let no = boss.send("POST", &confirm, Some(json!({ "payers": 2 }))).await;
+        let no = boss.send("POST", &confirm, Some(json!({ "payers": 2, "settled": "Report 13" }))).await;
         assert_eq!(no.status, 409, "{why}: {}", no.body);
         assert!(no.body["detail"].as_str().unwrap().contains(says), "{why}: {}", no.body);
         assert!(!may_charge(&pool, n, ada).await, "{why}");
@@ -1072,7 +1072,7 @@ async fn some_people_first_with_everyone_who_pays_for_them(pool: PgPool) {
     assert!(!may_charge(&pool, club, ada).await, "nobody confirmed that the other system stopped");
     let turns = format!("/v1/moves/{north}/turns/{}", moved["id"].as_str().unwrap());
     let off = String::from_utf8(boss.get(&format!("{turns}/payers.csv")).await.bytes).unwrap();
-    assert_eq!(off, "number,name,stop billing,goes on there\nada,Ada Moss,Solo,\n");
+    assert_eq!(off, "number,name,stop billing,goes on there,pays by,last payment there\nada,Ada Moss,Solo,,card,\n");
     stopped(&boss, &north, &moved, 1).await;
     assert!(may_charge(&pool, club, ada).await && !may_charge(&pool, club, fay).await);
     let from = async |at: &str| {
@@ -1208,7 +1208,9 @@ async fn a_rehearsal_goes_there_and_back_and_the_sample_is_fair(pool: PgPool) {
     assert_eq!(rename(&boss, id(&pool, "people", "fay").await, "Fee").await.status, 200);
     assert!(!may_charge(&pool, club, id(&pool, "people", "fay").await).await);
     assert_eq!(
-        boss.send("POST", &format!("/v1/moves/{north}/turns/{}/confirm", there["id"].as_str().unwrap()), Some(json!({ "payers": 2 }))).await.status,
+        boss.send("POST", &format!("/v1/moves/{north}/turns/{}/confirm", there["id"].as_str().unwrap()), Some(json!({ "payers": 2, "settled": "Report 13" })))
+            .await
+            .status,
         409
     );
     assert_eq!(sqlx::query_scalar::<_, String>("SELECT state FROM platform.club WHERE id = $1").bind(club).fetch_one(&pool).await.unwrap(), "planned");
@@ -1678,9 +1680,9 @@ async fn everyone_who_pays_a_part_is_on_every_list_and_billed_to_the_cent(pool: 
     assert_eq!(parts, [("Fay Lund", 4_027), ("Cy Moss", 2_640), ("Tidewater Foods", 1_333)]);
     let ours = json!({ "memberships": [membership], "through": null, "reason": "Report 12 has none of them" });
     assert_eq!(boss.send("PUT", &format!("{path}/unbilled"), Some(ours)).await.status, 200);
-    let short = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
+    let short = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2, "settled": "Report 13" }))).await;
     assert_eq!(short.status, 422, "the two who pay a part are missing: {}", short.body);
-    assert_eq!(boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 4 }))).await.status, 200);
+    assert_eq!(boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 4, "settled": "Report 13" }))).await.status, 200);
 
     let on = json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } });
     let provider = boss.send("POST", &format!("/v1/clubs/{n}/billing"), Some(on)).await;
@@ -1755,7 +1757,7 @@ async fn before_confirming(app: &App, boss: &Client) -> (String, String) {
 
 /// What Harbor answers when somebody confirms and is refused.
 async fn not_confirmed(boss: &Client, path: &str, payers: i64) -> String {
-    let no = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": payers }))).await;
+    let no = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": payers, "settled": "Report 13" }))).await;
     assert_eq!(no.status, 409, "{}", no.body);
     let (club, fay) = (id(&boss.app.pool, "clubs", "N").await, id(&boss.app.pool, "people", "fay").await);
     assert!(!may_charge(&boss.app.pool, club, fay).await);
@@ -1790,7 +1792,7 @@ async fn a_payer_who_is_only_in_a_later_file_stops_the_first_charge_until_harbor
     assert_eq!(set.status, 201, "{}", set.body);
 
     assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
-    let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 3 }))).await;
+    let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 3, "settled": "Report 13" }))).await;
     assert_eq!(yes.status, 200, "{}", yes.body);
     let run = bill_month(&app, n, month(0)).await;
     assert!(harbor::billing::runs::bill(&app, run, None).await.unwrap(), "a second time changes nothing");
@@ -1836,7 +1838,7 @@ async fn saying_that_harbor_is_right_counts_until_either_side_changes(pool: PgPo
     assert!(not_confirmed(&boss, &path, 3).await.contains("Harbor has Cy Moss 26.40 and Fay Lund 53.60"));
     sqlx::query("DELETE FROM billing.split").execute(&pool).await.unwrap();
 
-    let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
+    let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2, "settled": "Report 13" }))).await;
     assert_eq!(yes.status, 200, "{}", yes.body);
     bill_month(&app, id(&pool, "clubs", "N").await, month(0)).await;
     assert_eq!(bills(&pool).await, [("Fay".to_string(), "invoice".to_string(), 8_000, 0)]);
@@ -1952,7 +1954,7 @@ async fn two_months_here(app: &App, boss: &Client, north: &str, payers: i64) -> 
     let path = format!("/v1/moves/{north}/turns/{}", switched["id"].as_str().unwrap());
     let ours = json!({ "memberships": [m4], "through": null, "reason": "Report 12 does not have it" });
     assert_eq!(boss.send("PUT", &format!("{path}/unbilled"), Some(ours)).await.status, 200);
-    let confirmed = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": payers }))).await;
+    let confirmed = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": payers, "settled": "Report 13" }))).await;
     assert_eq!(confirmed.status, 200, "{}", confirmed.body);
     // Next month is billed ahead, so its days are still to come when the club goes back.
     (path, vec![bill_month(app, n, month(0)).await, bill_month(app, n, month(1)).await])
@@ -2169,7 +2171,7 @@ async fn a_part_the_other_system_left_out_stays_open_until_it_is_billed_once_or_
     let yes = json!({ "not_billed_elsewhere": true });
     // Harbor may not bill anybody before the old billing is off.
     assert_eq!(boss.send("POST", &format!("{cy}/bill"), Some(yes.clone())).await.status, 409);
-    assert_eq!(boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 4 }))).await.status, 200);
+    assert_eq!(boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 4, "settled": "Report 13" }))).await.status, 200);
     assert_eq!(boss.send("POST", &format!("{cy}/bill"), Some(json!({ "not_billed_elsewhere": false }))).await.status, 422);
     // Two people press at the same moment.
     let route = format!("{cy}/bill");
@@ -2620,7 +2622,7 @@ async fn giving_a_club_to_another_system_wants_a_sign_in_from_a_moment_ago(pool:
         (turns.clone(), json!({ "what": "club" })),
         (turns.clone(), json!({ "what": "people", "who": { "people": [none] } })),
         (format!("{turns}/{none}/back"), json!({ "reason": "The desk cannot work" })),
-        (format!("{turns}/{none}/confirm"), json!({ "payers": 0 })),
+        (format!("{turns}/{none}/confirm"), json!({ "payers": 0, "settled": "Report 13" })),
     ];
     sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&pool).await.unwrap();
     for (path, body) in &serious {
@@ -2722,11 +2724,11 @@ async fn nobody_is_charged_by_harbor_while_the_other_system_charges_whoever_else
     let app = app(pool.clone());
     let boss = someone(&app, ALL).await;
     let (path, membership, _) = fay_first(&app, &boss, &pool, None).await;
-    let refused = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 1 }))).await;
+    let refused = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 1, "settled": "Report 13" }))).await;
     assert_eq!(refused.status, 409);
     assert!(refused.body["detail"].as_str().unwrap().starts_with("Cy Moss pays for these people too, and the current system still"), "{}", refused.body);
     sqlx::query("UPDATE billing.split SET ends_on = current_date - 1 WHERE membership_id = $1").bind(membership).execute(&pool).await.unwrap();
-    let past = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 1 }))).await;
+    let past = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 1, "settled": "Report 13" }))).await;
     assert!(!past.body["detail"].as_str().unwrap_or_default().contains("Cy Moss"), "{}", past.body);
 }
 
@@ -2776,7 +2778,7 @@ async fn a_key_delivers_and_reads_and_decides_nothing(pool: PgPool) {
         ("POST", format!("{of}/turns"), json!({ "what": "classes", "activities": [none] })),
         ("POST", format!("{of}/turns/{none}/stop"), json!({})),
         ("POST", format!("{of}/turns/{none}/back"), why.clone()),
-        ("POST", format!("{of}/turns/{none}/confirm"), json!({ "payers": 0 })),
+        ("POST", format!("{of}/turns/{none}/confirm"), json!({ "payers": 0, "settled": "Report 13" })),
         ("PUT", format!("{of}/turns/{none}/unbilled"), json!({ "memberships": [none], "through": null, "reason": "Report 12" })),
         ("PUT", format!("{of}/gates/billing/pass"), why.clone()),
         ("POST", format!("/v1/imports/{none}/nobody-shares"), json!({ "name": "Rosa Hale" })),
@@ -2814,7 +2816,7 @@ async fn what_a_company_owes_is_collected_by_one_system_that_a_person_names(pool
     let fay = due["parts"].as_array().unwrap().iter().find(|p| p["payer"] == "Fay Lund").unwrap()["id"].clone();
     let said = json!({ "memberships": [membership], "through": due["to"], "only": [fay], "reason": "Report 12 has Fay only" });
     assert_eq!(boss.send("PUT", &format!("{path}/unbilled"), Some(said)).await.status, 200);
-    assert_eq!(boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 4 }))).await.status, 200);
+    assert_eq!(boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 4, "settled": "Report 13" }))).await.status, 200);
     let parts = boss.get(&format!("/v1/moves/{north}/parts")).await.body;
     for p in parts.as_array().unwrap() {
         let bill = format!("/v1/moves/{north}/parts/{}/bill", p["id"].as_str().unwrap());
@@ -2903,4 +2905,67 @@ async fn a_bill_of_somebody_who_goes_back_is_named_although_another_pays_now(poo
     assert_eq!(billed().await, [("Fay Lund".to_string(), 8_000)]);
     pays_instead(&pool, n, fay, Some(company(&pool, "Tidewater Foods").await)).await;
     assert_eq!(billed().await, [("Fay Lund".to_string(), 8_000)]);
+}
+
+/// A bank can still take a debit of the other system back, so whoever pays that way is billed once somebody says that it has ended.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_is_billed_while_their_last_payment_there_is_open(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let ends = (month(0) - chrono::Days::new(1)).to_string();
+    let files = clubs(&[
+        ("payment_methods", "tok_fay,card", "tok_fay,bank"),
+        ("memberships", "starts_on,amount", "starts_on,billed_through,amount"),
+        ("memberships", "2020-01-01,", &format!("2020-01-01,{ends},")),
+    ]);
+    load(&app, &files).await;
+    pass(&boss, &north).await;
+    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+    let (club, ada, fay) = (id(&pool, "clubs", "N").await, id(&pool, "people", "ada").await, id(&pool, "people", "fay").await);
+    let path = format!("/v1/moves/{north}/turns/{}", switched["id"].as_str().unwrap());
+    let states = async || {
+        let list = boss.get(&format!("{path}/payers")).await.body;
+        let of = |p: &Value| (p["name"].as_str().unwrap().to_string(), p["last_charge"].as_str().unwrap().to_string());
+        list.as_array().unwrap().iter().map(of).collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!((states().await["Ada Moss"].as_str(), states().await["Fay Lund"].as_str()), ("not_asked", "not_said"));
+
+    let due = boss.get(&format!("{path}/unbilled")).await.body;
+    let ids: Vec<_> = due.as_array().unwrap().iter().map(|d| d["membership_id"].clone()).collect();
+    let ours = json!({ "memberships": ids, "through": null, "reason": "Report 12 has none of them" });
+    assert_eq!(boss.send("PUT", &format!("{path}/unbilled"), Some(ours)).await.status, 200);
+    let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
+    assert_eq!(yes.status, 200, "{}", yes.body);
+    assert!(may_charge(&pool, club, ada).await && !may_charge(&pool, club, fay).await, "the others do not wait for Fay");
+    assert_eq!(states().await["Fay Lund"], "open");
+    bill_month(&app, club, month(0)).await;
+    let billed = async || bills(&pool).await.into_iter().map(|b| b.0).collect::<Vec<_>>();
+    assert!(!billed().await.contains(&"Fay".to_string()));
+
+    let say = async |body: Value| boss.send("PUT", &format!("{path}/last-charges"), Some(body)).await;
+    let tomorrow = day() + chrono::Days::new(1);
+    assert_eq!(say(json!({ "payers": [fay], "settled": true, "reason": " " })).await.status, 422);
+    assert_eq!(say(json!({ "payers": [fay], "settled": true, "until": tomorrow, "reason": "x" })).await.status, 422);
+    assert_eq!(say(json!({ "payers": [Uuid::now_v7()], "settled": true, "reason": "x" })).await.status, 422);
+    let dated = say(json!({ "payers": [fay], "settled": false, "until": tomorrow, "reason": "Collected on Friday" })).await;
+    assert_eq!(dated.status, 200, "{}", dated.body);
+    assert!(!may_charge(&pool, club, fay).await);
+    // The day has passed. Nobody has to come back for it.
+    sqlx::query("UPDATE platform.last_charge SET until = current_date - 2 WHERE ended_at IS NULL").execute(&pool).await.unwrap();
+    assert!(may_charge(&pool, club, fay).await);
+    assert_eq!(say(json!({ "payers": [fay], "settled": false, "reason": "The bank sent it back" })).await.status, 200);
+    assert!(!may_charge(&pool, club, fay).await);
+
+    assert_eq!(say(json!({ "payers": [fay], "settled": true, "reason": "Paid at the desk there" })).await.status, 200);
+    assert!(may_charge(&pool, club, fay).await);
+    bill_month(&app, club, month(0)).await;
+    assert_eq!(billed().await.iter().filter(|n| *n == "Fay").count(), 1);
+    let said: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action IN ('last_charge.settled', 'last_charge.open') AND person_id = $1")
+            .bind(fay)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(said, 3);
 }

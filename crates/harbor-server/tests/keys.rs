@@ -62,6 +62,7 @@ const FREE: &[&str] = &[
     "PUT /v1/moves/{id}/sheet/{line}",
     "PUT /v1/moves/{id}/staff",
     "POST /v1/moves/{id}/turns/{turn}/stop",
+    "PUT /v1/moves/{id}/turns/{turn}/last-charges",
     "PUT /v1/moves/{id}/turns/{turn}/unbilled",
     "PUT /v1/feeds/{source}",
     "POST /v1/feeds/{source}/key",

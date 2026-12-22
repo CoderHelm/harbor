@@ -67,6 +67,7 @@ pub fn routes() -> Vec<Route> {
         ("stopSwitch", May("imports.run", Every), none()),
         ("listPayersApart", May("billing.read", Every), none()),
         ("listUnbilled", May("billing.read", Every), none()),
+        ("sayLastCharge", May("billing.write", Every), json!({"payers": [], "settled": true, "reason": "x"})),
         ("sayWhoBilled", May("billing.write", Every), json!({"memberships": [], "reason": "x"})),
         // Who runs a club is shown to whoever works there.
         ("listRunBy", May("people.read", Its), none()),

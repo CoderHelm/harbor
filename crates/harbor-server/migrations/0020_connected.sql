@@ -221,3 +221,40 @@ ALTER TABLE access.machine ADD COLUMN list_at timestamptz, ADD COLUMN list_until
 ALTER TABLE platform.import_record ALTER COLUMN batch_id DROP NOT NULL,
   ADD COLUMN command_id uuid REFERENCES platform.command (id),
   ADD CONSTRAINT import_record_came_from CHECK (num_nonnulls(batch_id, command_id) >= 1);
+
+-- How the last payment of a payer in the system they come from ended. A bank can take a debit back for days, so one that
+-- is still open there and a bill from Harbor would both be collected. A row that was replaced stays, with its end.
+CREATE TABLE platform.last_charge (
+  id          uuid PRIMARY KEY,
+  turn_id     uuid NOT NULL REFERENCES platform.move_turn (id),
+  account_id  uuid NOT NULL REFERENCES billing.account (id),
+  settled     boolean NOT NULL,
+  -- the day on which it will have ended there. Harbor bills from the day after
+  until       date CHECK (until IS NULL OR NOT settled),
+  reason      text NOT NULL CHECK (reason <> ''),
+  said_by     jsonb NOT NULL,
+  said_at     timestamptz NOT NULL DEFAULT now(),
+  ended_at    timestamptz
+);
+CREATE INDEX last_charge_live ON platform.last_charge (account_id) WHERE ended_at IS NULL;
+CREATE TRIGGER last_charge_stays BEFORE DELETE OR TRUNCATE ON platform.last_charge FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to();
+
+-- What counts now. What was said for a switch that was taken back does not.
+CREATE VIEW platform.last_charge_now AS
+  SELECT l.*, NOT l.settled AND (l.until IS NULL OR l.until >= (now() AT TIME ZONE c.time_zone)::date) AS open
+  FROM platform.last_charge l JOIN platform.move_turn t ON t.id = l.turn_id AND t.returned_at IS NULL
+  JOIN billing.account a ON a.id = l.account_id JOIN platform.club c ON c.id = a.club_id
+  WHERE l.ended_at IS NULL;
+
+CREATE FUNCTION platform.last_charge_open(account uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM platform.last_charge_now l WHERE l.account_id = account AND l.open)
+$$;
+
+-- As in the migration of the switch, and nobody while their last payment in the other system has no certain end.
+CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM platform.person_here WHERE person_id = person AND club_id = club AND ended_at IS NULL AND since IS NOT NULL)
+      THEN EXISTS (SELECT 1 FROM platform.person_here WHERE person_id = person AND club_id = club AND ended_at IS NULL AND charge_from <= now())
+    ELSE coalesce((SELECT runner = 'here' AND charge_from IS NOT NULL AND charge_from <= now() FROM platform.run_by WHERE club_id = club AND area = 'payments'), true)
+  END AND NOT EXISTS (SELECT 1 FROM platform.last_charge_now l JOIN billing.account a ON a.id = l.account_id WHERE l.open AND a.person_id = person AND a.club_id = club)
+$$;
