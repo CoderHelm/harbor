@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { build } from "../build.mjs";
+
+const t = build({ version: "v1.2.3", program: "a".repeat(64) });
+const of = (type) => Object.entries(t.Resources).filter(([, r]) => r.Type === type);
+const statements = (role) => role.Properties.Policies.flatMap((p) => p.PolicyDocument.Statement);
+const text = (v) => (typeof v === "string" ? v : JSON.stringify(v));
+
+test("only the email has to be filled in", () => {
+  const needed = Object.entries(t.Parameters).filter(([, p]) => p.Default === undefined).map(([n]) => n);
+  assert.deepEqual(needed, ["AdminEmail"]);
+  const shown = t.Metadata["AWS::CloudFormation::Interface"].ParameterGroups.flatMap((g) => g.Parameters);
+  assert.deepEqual(shown.toSorted(), Object.keys(t.Parameters).toSorted());
+});
+
+test("the template fits CloudFormation's limits", () => {
+  assert.ok(JSON.stringify(t).length < 900_000);
+  assert.ok(Object.keys(t.Resources).length < 400);
+  for (const [id, f] of of("AWS::Lambda::Function")) assert.ok(JSON.stringify(f.Properties.Environment).length < 4096, id);
+});
+
+test("every role of a function carries the boundary, and every function keeps its own log", () => {
+  for (const [id, role] of of("AWS::IAM::Role")) {
+    if (id !== "DeployRole") assert.deepEqual(role.Properties.PermissionsBoundary, { Ref: "Boundary" }, id);
+  }
+  for (const [id, f] of of("AWS::Lambda::Function")) assert.deepEqual(f.Properties.LoggingConfig, { LogGroup: { Ref: `${id}Log` } });
+});
+
+test("a role reaches everything only where AWS allows no narrower choice", () => {
+  const open = { "ec2:CreateNetworkInterface": 1, "cloudformation:GetTemplateSummary": 1 };
+  for (const [id, role] of of("AWS::IAM::Role")) {
+    if (id === "DeployRole") continue;
+    for (const s of statements(role)) {
+      if (s.Effect === "Allow" && [s.Resource].flat().includes("*")) assert.ok([s.Action].flat().some((a) => open[a]), `${id}: ${s.Action}`);
+      assert.ok(![s.Action].flat().some((a) => a.includes("*")), `${id}: ${s.Action}`);
+    }
+  }
+});
+
+test("the deploy role cannot loosen itself or the boundary", () => {
+  const denied = statements(t.Resources.DeployRole).filter((s) => s.Effect === "Deny");
+  const actions = denied.flatMap((s) => s.Action);
+  for (const a of ["iam:PutRolePolicy", "iam:CreatePolicyVersion", "iam:DeleteRolePermissionsBoundary", "iam:SetDefaultPolicyVersion"]) assert.ok(actions.includes(a), a);
+  const make = statements(t.Resources.DeployRole).find((s) => [s.Action].flat().includes("iam:CreateRole"));
+  assert.ok(text(make.Condition).includes("-boundary"));
+});
+
+test("functions that reach the database have no way out, and the others cannot reach it", () => {
+  assert.equal(of("AWS::EC2::NatGateway").length + of("AWS::EC2::InternetGateway").length + of("AWS::EC2::Route").length, 0);
+  const inside = of("AWS::Lambda::Function").filter(([, f]) => f.Properties.VpcConfig).map(([id]) => id).toSorted();
+  assert.deepEqual(inside, ["Api", "Migrate", "Worker"]);
+  assert.equal(t.Resources.DatabaseWriter.Properties.PubliclyAccessible, false);
+});
+
+test("the database and the files outlive the stack", () => {
+  assert.equal(t.Resources.Database.DeletionPolicy, "Snapshot");
+  assert.equal(t.Resources.Database.UpdateReplacePolicy, "Snapshot");
+  assert.equal(t.Resources.Files.DeletionPolicy, "Retain");
+});
+
+test("database changes run before the new program", () => {
+  for (const id of ["Api", "Worker"]) assert.equal(t.Resources[id].DependsOn, "Migration");
+  assert.ok(t.Resources.Migration.DependsOn.includes("DatabaseUsers"));
+});
+
+test("only the sign-in route takes a token, and the gateway checks it", () => {
+  const routes = of("AWS::ApiGatewayV2::Route").map(([, r]) => [r.Properties.RouteKey, r.Properties.AuthorizationType]);
+  assert.deepEqual(routes, [["$default", undefined], ["POST /v1/session/directory", "JWT"]]);
+});
+
+test("a version that is not a release is refused", () => {
+  assert.throws(() => build({ version: "latest", program: "x" }), /not a version/);
+});

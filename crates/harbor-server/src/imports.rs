@@ -22,6 +22,7 @@ use uuid::Uuid;
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
+use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::files::Upload;
 
@@ -125,7 +126,7 @@ impl Links {
             FILES.iter().flat_map(|f| f.columns).filter_map(|c| if let Kind::Ref(to) = c.kind { Some(to) } else { None }).collect();
         for file in targets {
             let rows: Vec<(String, Uuid)> = if source == HARBOR_SOURCE {
-                sqlx::query_as(&format!("SELECT id::text, id FROM {}", table(file))).fetch_all(&mut *db).await?
+                sqlx::query_as(fixed(format!("SELECT id::text, id FROM {}", table(file)))).fetch_all(&mut *db).await?
             } else {
                 sqlx::query_as("SELECT source_key, target_id FROM platform.import_record WHERE source = $1 AND file = $2")
                     .bind(source)
@@ -165,7 +166,7 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
              JOIN {table} t ON t.id = r.target_id WHERE r.source = $1 AND r.file = $2 AND r.source_key = ANY($3::text[]) {lock}"
         )
     };
-    let rows = sqlx::query(&sql).bind(source).bind(file).bind(keys).fetch_all(db).await?;
+    let rows = sqlx::query(fixed(sql)).bind(source).bind(file).bind(keys).fetch_all(db).await?;
     Ok(rows
         .iter()
         .map(|r| {
@@ -423,9 +424,9 @@ impl Writing<'_> {
         let all = statements(self.spec.name);
         let (last, before) = all.split_last().ok_or(sqlx::Error::RowNotFound)?;
         for sql in before {
-            sqlx::query(sql).bind(&data).execute(&mut *db).await?;
+            sqlx::query(*sql).bind(&data).execute(&mut *db).await?;
         }
-        let written: Vec<(Uuid, i32)> = sqlx::query_as(last).bind(&data).fetch_all(&mut *db).await?;
+        let written: Vec<(Uuid, i32)> = sqlx::query_as(*last).bind(&data).fetch_all(&mut *db).await?;
         let versions: HashMap<Uuid, i32> = written.into_iter().collect();
         if versions.len() != rows.len() {
             // Every row must come back. Anything else is a fault here, never something to pass over.
@@ -982,19 +983,19 @@ fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
 }
 
 async fn fetch(app: &App, id: Uuid) -> Result<Import> {
-    let row = sqlx::query(&format!("{COLUMNS} WHERE b.id = $1")).bind(id).fetch_optional(&app.pool).await?;
+    let row = sqlx::query(fixed(format!("{COLUMNS} WHERE b.id = $1"))).bind(id).fetch_optional(&app.pool).await?;
     import(&row.ok_or_else(|| Error::not_found("import"))?)
 }
 
 /// The latest imports.
-#[utoipa::path(get, path = "/v1/imports", tag = "Moving data", responses((status = 200, body = [Import])))]
+#[utoipa::path(get, path = "/v1/imports", operation_id = "listImports", tag = "Moving data", responses((status = 200, body = [Import])))]
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Import>>> {
     caller.need("imports.run")?;
-    let rows = sqlx::query(&format!("{COLUMNS} WHERE b.state <> 'receiving' ORDER BY b.created_at DESC LIMIT 50")).fetch_all(&app.pool).await?;
+    let rows = sqlx::query(fixed(format!("{COLUMNS} WHERE b.state <> 'receiving' ORDER BY b.created_at DESC LIMIT 50"))).fetch_all(&app.pool).await?;
     Ok(Json(rows.iter().map(import).collect::<Result<_>>()?))
 }
 
-#[utoipa::path(get, path = "/v1/imports/{id}", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Import), (status = 404, body = Problem)))]
+#[utoipa::path(get, path = "/v1/imports/{id}", operation_id = "readImport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Import), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Import>> {
     caller.need("imports.run")?;
     Ok(Json(fetch(&app, id).await?))
@@ -1026,7 +1027,7 @@ pub struct Receiving {
 }
 
 /// Start an import. Answers with where to send each file.
-#[utoipa::path(post, path = "/v1/imports", tag = "Moving data", request_body = NewImport, responses((status = 201, body = Receiving), (status = 422, body = Problem)))]
+#[utoipa::path(post, path = "/v1/imports", operation_id = "newImport", tag = "Moving data", request_body = NewImport, responses((status = 201, body = Receiving), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewImport>) -> Result<Answer> {
     caller.need("imports.run")?;
     if body.files.is_empty() || body.files.len() > 40 {
@@ -1104,7 +1105,7 @@ pub async fn receive(State(app): State<App>, caller: Caller, Path((id, n)): Path
 }
 
 /// Check the files that were sent. Writes no data. Read the import again until it is `ready`.
-#[utoipa::path(post, path = "/v1/imports/{id}/check", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 202, body = Import), (status = 409, body = Problem)))]
+#[utoipa::path(post, path = "/v1/imports/{id}/check", operation_id = "checkImport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 202, body = Import), (status = 409, body = Problem)))]
 pub async fn start_check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
     let moved = sqlx::query("UPDATE platform.import_batch SET state = 'checking', failure = NULL, updated_at = now() WHERE id = $1 AND state IN ('receiving', 'ready') OR id = $1 AND state = 'failed' AND rows_done = 0")
@@ -1125,7 +1126,7 @@ pub struct LoadChoice {
 }
 
 /// Load what was checked. Read the import again until it is `done`.
-#[utoipa::path(post, path = "/v1/imports/{id}/load", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 409, body = Problem)))]
+#[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 409, body = Problem)))]
 pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
     begin_load(&mut *app.pool.acquire().await?, id, body.overwrite).await?;
@@ -1156,18 +1157,19 @@ pub struct ProblemFind {
 const PROBLEMS: &str = "SELECT id, severity, file, line, source_key AS old_id, column_name AS \"column\", message FROM platform.import_problem";
 
 /// What was refused or is worth knowing, 100 at a time.
-#[utoipa::path(get, path = "/v1/imports/{id}/problems", tag = "Moving data", params(("id" = Uuid, Path), ProblemFind), responses((status = 200, body = [ImportProblem])))]
+#[utoipa::path(get, path = "/v1/imports/{id}/problems", operation_id = "importProblems", tag = "Moving data", params(("id" = Uuid, Path), ProblemFind), responses((status = 200, body = [ImportProblem])))]
 pub async fn problems(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<ProblemFind>) -> Result<Json<Vec<ImportProblem>>> {
     caller.need("imports.run")?;
     let sql = format!("{PROBLEMS} WHERE batch_id = $1 AND id > $2 AND ($3::text IS NULL OR file = $3) ORDER BY id LIMIT 100");
-    Ok(Json(sqlx::query_as(&sql).bind(id).bind(q.after.unwrap_or(0)).bind(q.file).fetch_all(&app.pool).await?))
+    Ok(Json(sqlx::query_as(fixed(sql)).bind(id).bind(q.after.unwrap_or(0)).bind(q.file).fetch_all(&app.pool).await?))
 }
 
 /// The same list as a spreadsheet file.
-#[utoipa::path(get, path = "/v1/imports/{id}/problems.csv", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
+#[utoipa::path(get, path = "/v1/imports/{id}/problems.csv", operation_id = "importProblemsFile", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn problems_file(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need("imports.run")?;
-    let all: Vec<ImportProblem> = sqlx::query_as(&format!("{PROBLEMS} WHERE batch_id = $1 ORDER BY file, line, id")).bind(id).fetch_all(&app.pool).await?;
+    let all: Vec<ImportProblem> =
+        sqlx::query_as(fixed(format!("{PROBLEMS} WHERE batch_id = $1 ORDER BY file, line, id"))).bind(id).fetch_all(&app.pool).await?;
     let mut out = csv::Writer::from_writer(Vec::new());
     let broken = |e: csv::Error| Error::Broken(e.into());
     out.write_record(["file", "line", "id", "column", "result", "reason"]).map_err(broken)?;
@@ -1207,7 +1209,7 @@ pub fn zip_up(folder: &Folder) -> anyhow::Result<Vec<u8>> {
 }
 
 /// Blank files to fill in, as a zip.
-#[utoipa::path(get, path = "/v1/imports/template", tag = "Moving data", responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
+#[utoipa::path(get, path = "/v1/imports/template", operation_id = "importTemplate", tag = "Moving data", responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
 pub async fn template(_caller: Caller) -> Result<Response> {
     Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"harbor-blank-files.zip\"")], zip_up(&blank())?)
         .into_response())

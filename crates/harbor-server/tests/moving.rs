@@ -14,7 +14,7 @@ fn sums(i: &Import) -> (i64, i64, i64, i64, i64) {
     (sum(|c| c.created), sum(|c| c.updated), sum(|c| c.same), sum(|c| c.kept), sum(|c| c.refused))
 }
 
-async fn number(pool: &PgPool, sql: &str) -> i64 {
+async fn number(pool: &PgPool, sql: &'static str) -> i64 {
     sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
 }
 

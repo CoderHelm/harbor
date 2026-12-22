@@ -78,6 +78,8 @@ flowchart TD
 - Files load in the order of their links: clubs, people, then everything that points at them.
 - Rows are written in batches. Each batch is one transaction together with the record of what was loaded, so a stopped load carries on from where it was.
 - Two loads from the same source cannot run at once.
+- A move can be up to 150 MB of files, zipped or not. A larger one can be split: later folders may point at rows loaded earlier.
+- Uploaded files are deleted after seven days.
 - A row is recognized by the source name, the file and the old id. A fingerprint of its content says whether it changed.
 - A balance is a ledger transaction against an opening balance account. A changed balance posts the difference, because ledger lines are never edited.
 

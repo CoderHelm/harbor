@@ -6,8 +6,8 @@ Work is ordered so that data can arrive first. Everything after that can then be
 
 | Milestone | What it brings | Done when |
 | --- | --- | --- |
-| **1. Data in, data out** | People, households, relationships, plans, memberships, balances. Import, preview, reconcile, export. The first back office screens | An export loads into an empty install and comes back the same. Someone who has never seen Harbor can move a sample club using the screens alone |
-| **2. Staff and clubs** | OpenID Connect sign-in, roles by club, settings, API keys in the screens, webhooks | Two staff members with different roles see and can do different things, proven by tests on every route |
+| **1. Data in, data out** | People, households, relationships, plans, memberships, balances. Import, preview, reconcile, export. The first back office screens. Installing, updating and removing on AWS | An export loads into an empty install and comes back the same. Someone who has never seen Harbor can move a sample club using the screens alone |
+| **2. Staff and clubs** | Your own directory, roles by club, settings, API keys in the screens, webhooks | Two staff members with different roles see and can do different things, proven by tests on every route |
 | **3. Membership changes** | Join, freeze, cancel, change plan, transfer, versioned catalog with prices and policies | Every change can be scheduled, seen before it applies, and undone before its date |
 | **4. Billing** | Invoices, monthly runs, a payment adapter, refunds, retries, follow up, and the comparison run for a move | A stopped run carries on and charges nobody twice, proven by killing it at every step |
 | **5. Bookings** | Timetables, classes, appointments, courses, camps, waitlists, instructors | A thousand simultaneous requests for one last place sell it once |
@@ -15,7 +15,7 @@ Work is ordered so that data can arrive first. Everything after that can then be
 | **7. Documents and messages** | Templates, signatures, forms, message adapters | A guardian signs a waiver on a phone with no staff help |
 | **8. First stable release** | Upgrade path, signed releases, load tests, an outside security review | A club has run a full billing month on it |
 
-Milestone 1 is being built now. Milestones ship when their "done when" is true, so there are no dates here.
+Milestone 1 is built and is being proven. It can be tried on your own machine. The AWS install is written and its template is checked on every change, and nobody has run it in a real account yet, so treat it as untested. Milestones ship when their "done when" is true, so there are no dates here.
 
 ## How to help
 

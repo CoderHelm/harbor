@@ -1,0 +1,154 @@
+"""Looks for new Harbor releases every hour, and applies one when an admin asks or the install is set to update itself.
+
+An update is a CloudFormation change set of this same stack, applied with the deploy
+role. CloudFormation watches the failing alarm for ten minutes and takes the update
+back by itself if it goes off.
+"""
+import datetime
+import hashlib
+import json
+import os
+import re
+import time
+import urllib.request
+import zoneinfo
+
+import boto3
+
+s3 = boto3.client("s3")
+stacks = boto3.client("cloudformation")
+STATUS = "updates/status.json"
+LATEST = "https://github.com/CoderHelm/harbor/releases/latest/download/latest.json"
+FROM = "https://github.com/CoderHelm/harbor/releases/download/"
+BUSY = "_IN_PROGRESS"
+
+
+def number(version):
+    found = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", version or "")
+    return tuple(int(n) for n in found.groups()) if found else None
+
+
+def fetch(url, limit):
+    with urllib.request.urlopen(url, timeout=60) as reply:
+        body = reply.read(limit + 1)
+    if len(body) > limit:
+        raise ValueError("The release file is larger than it should be.")
+    return body
+
+
+def latest():
+    """The newest release, or nothing when what is published does not look right."""
+    found = json.loads(fetch(LATEST, 20_000))
+    if not number(found.get("version")) or not re.fullmatch(r"[0-9a-f]{64}", found.get("sha256", "")):
+        raise ValueError("The list of releases could not be read.")
+    return {"version": found["version"], "sha256": found["sha256"], "notes": str(found.get("notes", ""))[:4000]}
+
+
+def read_status():
+    try:
+        return json.loads(s3.get_object(Bucket=os.environ["FILES"], Key=STATUS)["Body"].read())
+    except s3.exceptions.ClientError:
+        return {}
+
+
+def stack():
+    return stacks.describe_stacks(StackName=os.environ["STACK"])["Stacks"][0]
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def write_status(**changes):
+    status = {**read_status(), "running": os.environ["VERSION"], "checked_at": now().isoformat(timespec="seconds"), **changes}
+    s3.put_object(Bucket=os.environ["FILES"], Key=STATUS, Body=json.dumps(status).encode(), ContentType="application/json")
+    return status
+
+
+def newer(release):
+    return bool(release) and number(release["version"]) > (number(os.environ["VERSION"]) or (0, 0, 0))
+
+
+def window_is_open(moment=None):
+    local = (moment or now()).astimezone(zoneinfo.ZoneInfo(os.environ["TIMEZONE"]))
+    day = os.environ["DAY"]
+    return local.hour == int(os.environ["HOUR"]) and day in ("daily", local.strftime("%a").lower())
+
+
+def apply(release, by):
+    current = stack()
+    if BUSY in current["StackStatus"]:
+        return write_status(state="busy", detail="The stack is already changing. Try again when it is done.")
+    body = fetch(f"{FROM}{release['version']}/harbor.json", 900_000)
+    if hashlib.sha256(body).hexdigest() != release["sha256"]:
+        raise ValueError("The new release is not the one that was announced. Nothing was changed.")
+    key = f"{release['version']}/harbor.json"
+    s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
+    url = f"https://{os.environ['RELEASE']}.s3.{os.environ['AWS_REGION']}.amazonaws.com/{key}"
+    has = {p["ParameterKey"] for p in current.get("Parameters", [])}
+    wanted = [p["ParameterKey"] for p in stacks.get_template_summary(TemplateURL=url)["Parameters"]]
+    alarm = next(o["OutputValue"] for o in current["Outputs"] if o["OutputKey"] == "FailingAlarm")
+    name = f"harbor-{release['version'].replace('.', '-')}-{int(time.time())}"
+    stacks.create_change_set(
+        StackName=os.environ["STACK"], ChangeSetName=name, ChangeSetType="UPDATE", TemplateURL=url, RoleARN=os.environ["DEPLOY_ROLE"], Capabilities=["CAPABILITY_NAMED_IAM"],
+        # Settings stay as they are. One that is new in this release takes its default.
+        Parameters=[{"ParameterKey": p, "UsePreviousValue": True} for p in wanted if p in has],
+        RollbackConfiguration={"RollbackTriggers": [{"Arn": alarm, "Type": "AWS::CloudWatch::Alarm"}], "MonitoringTimeInMinutes": 10},
+    )
+    for _ in range(60):
+        made = stacks.describe_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
+        if made["Status"] in ("CREATE_COMPLETE", "FAILED"):
+            break
+        time.sleep(5)
+    if made["Status"] != "CREATE_COMPLETE":
+        stacks.delete_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
+        raise RuntimeError(f"AWS did not accept the update: {made.get('StatusReason', 'no reason given')[:400]}")
+    lost = [c["ResourceChange"]["LogicalResourceId"] for c in made.get("Changes", []) if holds_data(c.get("ResourceChange", {}))]
+    if lost:
+        stacks.delete_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
+        raise RuntimeError(f"This update would replace {', '.join(lost)}, which holds your data, so it was not applied.")
+    stacks.execute_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
+    return write_status(state="updating", target=release["version"], by=by, detail="", started_at=now().isoformat(timespec="seconds"))
+
+
+def holds_data(change):
+    """An update may change the database, the files and the staff list. It may never remove or replace them."""
+    kept = change.get("ResourceType") in ("AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool")
+    return kept and (change.get("Action") == "Remove" or change.get("Replacement") in ("True", "Conditional"))
+
+
+def settle(status):
+    """Says how an update that was started has ended."""
+    if status.get("state") != "updating":
+        return status
+    where = stack()["StackStatus"]
+    if BUSY in where:
+        return status
+    if status.get("target") == os.environ["VERSION"] and "ROLLBACK" not in where:
+        return write_status(state="current", detail="", finished_at=now().isoformat(timespec="seconds"))
+    return write_status(state="taken_back", detail=f"The update to {status.get('target')} did not go well and was taken back. Harbor is running {os.environ['VERSION']}.", failed=status.get("target"))
+
+
+def handler(event, _context):
+    asked = []
+    for message in event.get("Records", []):
+        for record in json.loads(message["body"]).get("Records", []):
+            body = s3.get_object(Bucket=os.environ["FILES"], Key=record["s3"]["object"]["key"])["Body"].read()
+            asked.append(json.loads(body))
+    try:
+        status = settle(read_status())
+        release = latest()
+        status = write_status(latest=release, state=status.get("state") if status.get("state") in ("updating", "taken_back") else ("available" if newer(release) else "current"))
+        if status["state"] == "updating" or not newer(release):
+            return
+        wanted = next((a for a in asked if a.get("version") == release["version"]), None)
+        if wanted:
+            apply(release, str(wanted.get("by", "An admin"))[:200])
+        elif not asked and os.environ["AUTO"] == "on" and window_is_open() and status.get("failed") != release["version"]:
+            apply(release, "Automatic")
+        elif asked:
+            write_status(state="available", detail="A newer release came out. Look at it and press Update again.")
+    except Exception as error:
+        print(json.dumps({"failed": "update", "why": str(error)}))
+        # Seen on the page. Not raised, so a request is never tried twice.
+        write_status(state="problem" if asked else read_status().get("state", "current"), detail=str(error)[:500])

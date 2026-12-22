@@ -1,0 +1,77 @@
+# Every manifest in the repository, so a security alert on any of them comes with a pull
+# request, and versions stay current. Actions stay pinned by commit: an update moves the
+# commit and its version comment together. At most one weekly pull request per ecosystem
+# for small updates and one for major ones. Security updates open as alerts arrive.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: sunday
+      time: "03:00"
+      timezone: America/New_York
+    # A version has to be out for a week first. Security updates do not wait.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    labels: ["dependencies", "github_actions"]
+    commit-message:
+      prefix: "ci"
+    groups:
+      github-minor:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+      github-major:
+        patterns: ["*"]
+        update-types: ["major"]
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: sunday
+      time: "03:00"
+      timezone: America/New_York
+    # A version has to be out for a week first. Security updates do not wait.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    labels: ["dependencies", "rust"]
+    commit-message:
+      prefix: "deps"
+    groups:
+      cargo-minor:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+      cargo-major:
+        patterns: ["*"]
+        update-types: ["major"]
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+      day: sunday
+      time: "03:00"
+      timezone: America/New_York
+    # A version has to be out for a week first. Security updates do not wait.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    labels: ["dependencies", "javascript"]
+    commit-message:
+      prefix: "deps"
+    groups:
+      npm-minor:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+      npm-major:
+        patterns: ["*"]
+        update-types: ["major"]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]

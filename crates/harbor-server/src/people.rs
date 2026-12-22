@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
+use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -50,11 +51,14 @@ pub struct Find {
     /// A name, an email, a phone, or a key from an old system.
     pub search: Option<String>,
     pub club_id: Option<Uuid>,
-    /// `active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or `owes`.
+    /// `active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or
+    /// what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`.
     pub standing: Option<String>,
     pub after: Option<String>,
     pub limit: Option<i64>,
 }
+
+const STANDINGS: &[&str] = &["active", "frozen", "pending", "ended", "none", "owes", "ending_soon", "no_payment_method", "no_guardian", "nobody_covered"];
 
 type Cursor = (String, String, Uuid);
 
@@ -81,11 +85,20 @@ const MATCHES: &str = "
     OR ($5 = 'none' AND NOT EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.person_id = p.id))
     OR ($5 = 'owes' AND p.id IN (SELECT a.person_id FROM billing.account a JOIN billing.ledger_entry l ON l.account_id = a.id
         WHERE l.ledger_code = 'receivable' GROUP BY a.id HAVING sum(l.amount_minor) > 0))
-    OR ($5 NOT IN ('none', 'owes') AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+    OR ($5 = 'no_guardian' AND p.status = 'active' AND p.birth_date > current_date - interval '18 years'
+        AND NOT EXISTS (SELECT 1 FROM people.relationship WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= current_date)))
+    OR ($5 IN ('no_payment_method', 'nobody_covered', 'ending_soon') AND p.id IN (SELECT a.person_id FROM billing.account a
+        JOIN memberships.membership m ON m.account_id = a.id JOIN catalog.plan pl ON pl.id = m.plan_id
+        WHERE ($5 = 'ending_soon' AND m.state = 'active' AND m.ends_on BETWEEN current_date AND current_date + 30)
+          OR ($5 = 'nobody_covered' AND m.state IN ('active', 'frozen') AND NOT EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id))
+          OR ($5 = 'no_payment_method' AND m.state = 'active' AND pl.billing_cadence <> 'once'
+            AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id)
+            AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0))))
+    OR ($5 IN ('active', 'frozen', 'pending', 'ended') AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
         WHERE mp.person_id = p.id AND m.state = $5)))";
 
 /// Find people.
-#[utoipa::path(get, path = "/v1/people", tag = "People", params(Find), responses((status = 200, body = PersonPage)))]
+#[utoipa::path(get, path = "/v1/people", operation_id = "findPeople", tag = "People", params(Find), responses((status = 200, body = PersonPage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>) -> Result<Json<PersonPage>> {
     caller.need("people.read")?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
@@ -95,7 +108,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
         .map(|s| s.chars().filter(char::is_ascii_digit).collect::<String>())
         .filter(|d| d.len() >= 4 && search.as_deref().is_some_and(|s| s.chars().all(|c| c.is_ascii_digit() || " +-().".contains(c))));
     if let Some(s) = &q.standing
-        && !["active", "frozen", "pending", "ended", "none", "owes"].contains(&s.as_str())
+        && !STANDINGS.contains(&s.as_str())
     {
         return Err(Error::invalid("standing", "That is not a standing people can be filtered by."));
     }
@@ -132,7 +145,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
          ORDER BY lower(p.last_name), lower(p.first_name), p.id"
     );
     let count_sql = format!("SELECT count(*) FROM (SELECT 1 FROM people.person p WHERE {MATCHES} LIMIT 1000) x");
-    let mut people: Vec<PersonRow> = sqlx::query_as(&sql)
+    let mut people: Vec<PersonRow> = sqlx::query_as(fixed(sql))
         .bind(&pattern)
         .bind(&phone)
         .bind(&search)
@@ -144,7 +157,8 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
         .bind(limit + 1)
         .fetch_all(&app.pool)
         .await?;
-    let (count,): (i64,) = sqlx::query_as(&count_sql).bind(&pattern).bind(&phone).bind(&search).bind(q.club_id).bind(&q.standing).fetch_one(&app.pool).await?;
+    let (count,): (i64,) =
+        sqlx::query_as(fixed(count_sql)).bind(&pattern).bind(&phone).bind(&search).bind(q.club_id).bind(&q.standing).fetch_one(&app.pool).await?;
     let more = people.len() as i64 > limit;
     people.truncate(limit as usize);
     let next = match people.last() {
@@ -307,11 +321,11 @@ async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile>
          FROM people.person p WHERE p.id = $1 {}",
         if lock { "FOR UPDATE" } else { "" }
     );
-    sqlx::query_as(&sql).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("person"))
+    sqlx::query_as(fixed(sql)).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("person"))
 }
 
 /// One person, with everything staff need to help them.
-#[utoipa::path(get, path = "/v1/people/{id}", tag = "People", params(("id" = Uuid, Path)),
+#[utoipa::path(get, path = "/v1/people/{id}", operation_id = "readPerson", tag = "People", params(("id" = Uuid, Path)),
     responses((status = 200, body = Person), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need("people.read")?;
@@ -395,7 +409,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 }
 
 fn short(date: NaiveDate) -> String {
-    date.format("%-d %B %Y").to_string()
+    date.to_string()
 }
 
 pub fn age(birth: NaiveDate, today: NaiveDate) -> Option<u32> {
@@ -496,7 +510,7 @@ async fn club_exists(db: &mut PgConnection, club: Option<Uuid>) -> Result<()> {
 }
 
 /// Add a person.
-#[utoipa::path(post, path = "/v1/people", tag = "People", request_body = NewPerson,
+#[utoipa::path(post, path = "/v1/people", operation_id = "addPerson", tag = "People", request_body = NewPerson,
     responses((status = 201, body = Profile), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPerson>) -> Result<Answer> {
     caller.need("people.write")?;
@@ -558,7 +572,7 @@ pub struct PersonChange {
 }
 
 /// Change a person. Needs `If-Match` with the version you read.
-#[utoipa::path(patch, path = "/v1/people/{id}", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PersonChange,
+#[utoipa::path(patch, path = "/v1/people/{id}", operation_id = "changePerson", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PersonChange,
     responses((status = 200, body = Profile), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<PersonChange>) -> Result<Answer> {
     caller.need("people.write")?;
@@ -633,7 +647,7 @@ pub struct NewNote {
 }
 
 /// Write a note about a person.
-#[utoipa::path(post, path = "/v1/people/{id}/notes", tag = "People", params(("id" = Uuid, Path)), request_body = NewNote,
+#[utoipa::path(post, path = "/v1/people/{id}/notes", operation_id = "addNote", tag = "People", params(("id" = Uuid, Path)), request_body = NewNote,
     responses((status = 201, body = Note), (status = 422, body = Problem)))]
 pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewNote>) -> Result<Answer> {
     caller.need("people.write")?;

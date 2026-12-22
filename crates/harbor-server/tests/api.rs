@@ -160,6 +160,12 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
     let overview = me.get("/v1/overview").await.body;
     assert_eq!(overview["clubs"].as_array().unwrap().len(), 4);
     assert_eq!(overview["months"].as_array().unwrap().len(), 12);
+    // What the overview counts, the member list can show.
+    for a in overview["attention"].as_array().unwrap() {
+        let code = a["code"].as_str().unwrap();
+        let list = me.get(&format!("/v1/people?standing={code}")).await.body;
+        assert!(list["count"].as_i64().unwrap() >= 1 && list["count"].as_i64() <= a["count"].as_i64(), "{code}");
+    }
     let person = me.get("/v1/people?standing=owes").await.body;
     if let Some(p) = person["people"].get(0) {
         let page = me.get(&format!("/v1/people/{}", p["id"].as_str().unwrap())).await.body;

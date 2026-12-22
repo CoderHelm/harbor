@@ -112,7 +112,7 @@ pub struct Export {
 }
 
 /// Write everything out as a zip in the import format.
-#[utoipa::path(post, path = "/v1/exports", tag = "Moving data", responses((status = 202, body = Export)))]
+#[utoipa::path(post, path = "/v1/exports", operation_id = "startExport", tag = "Moving data", responses((status = 202, body = Export)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) -> Result<Answer> {
     caller.need("export.read")?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), "POST /v1/exports").await? {
@@ -134,7 +134,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) 
     Ok(answer)
 }
 
-#[utoipa::path(get, path = "/v1/exports/{id}", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Export), (status = 404, body = Problem)))]
+#[utoipa::path(get, path = "/v1/exports/{id}", operation_id = "readExport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Export), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Export>> {
     caller.need("export.read")?;
     let r = sqlx::query("SELECT * FROM platform.export WHERE id = $1").bind(id).fetch_optional(&app.pool).await?.ok_or_else(|| Error::not_found("export"))?;
@@ -150,7 +150,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 }
 
 /// The zip itself.
-#[utoipa::path(get, path = "/v1/exports/{id}/file", tag = "Moving data", params(("id" = Uuid, Path)),
+#[utoipa::path(get, path = "/v1/exports/{id}/file", operation_id = "downloadExport", tag = "Moving data", params(("id" = Uuid, Path)),
     responses((status = 200, content_type = "application/zip", body = Vec<u8>), (status = 303, description = "Where the zip is"), (status = 404, body = Problem)))]
 pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need("export.read")?;

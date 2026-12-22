@@ -89,7 +89,7 @@ A weekly pattern (`session_series`) makes dated sessions. A course, a camp or a 
 | `audit_log` | Who did what, with before and after | built |
 | `outbox_event` | An event, saved with its change | built |
 | `request_key` | A change request already seen, with its answer | built |
-| `import_batch`, `import_file`, `import_record`, `import_rejection` | A load, its files, what each row became, and each refused row | built |
+| `import_batch`, `import_file`, `import_record`, `import_problem` | A load, its files, what each row became, and each refused row | built |
 | `legal_entity`, `role`, `role_grant`, `setting`, `webhook_subscription`, `webhook_delivery` | The rest of running an organization | |
 
 ## What the database itself refuses

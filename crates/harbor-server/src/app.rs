@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
-use crate::{events, export, imports, overview, people, plans, web};
+use crate::{events, export, imports, overview, people, plans, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -163,6 +163,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::read))
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
+        .routes(routes!(updates::read, updates::start))
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
@@ -173,7 +174,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 #[utoipa::path(get, path = "/v1/health", tag = "Health", responses((status = 200, body = Health)))]
 async fn health(State(app): State<App>) -> Result<axum::Json<Health>> {
     sqlx::query("SELECT 1").execute(&app.pool).await?;
-    Ok(axum::Json(Health { version: env!("CARGO_PKG_VERSION").into() }))
+    Ok(axum::Json(Health { version: crate::version() }))
 }
 
 #[derive(Serialize, utoipa::ToSchema)]

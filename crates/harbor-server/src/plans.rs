@@ -18,7 +18,7 @@ pub struct Club {
     pub state: String,
 }
 
-#[utoipa::path(get, path = "/v1/clubs", tag = "Clubs", responses((status = 200, body = [Club])))]
+#[utoipa::path(get, path = "/v1/clubs", operation_id = "listClubs", tag = "Clubs", responses((status = 200, body = [Club])))]
 pub async fn clubs(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Club>>> {
     caller.need("people.read")?;
     Ok(Json(sqlx::query_as("SELECT id, name, time_zone, currency::text AS currency, state FROM platform.club ORDER BY name, id").fetch_all(&app.pool).await?))
@@ -42,7 +42,7 @@ pub struct Plan {
     pub currency: Option<String>,
 }
 
-#[utoipa::path(get, path = "/v1/plans", tag = "Catalog", responses((status = 200, body = [Plan])))]
+#[utoipa::path(get, path = "/v1/plans", operation_id = "listPlans", tag = "Catalog", responses((status = 200, body = [Plan])))]
 pub async fn plans(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Plan>>> {
     caller.need("people.read")?;
     let plans = sqlx::query_as(

@@ -56,7 +56,7 @@ pub struct Overview {
 }
 
 /// How the clubs stand today.
-#[utoipa::path(get, path = "/v1/overview", tag = "Overview", responses((status = 200, body = Overview)))]
+#[utoipa::path(get, path = "/v1/overview", operation_id = "readOverview", tag = "Overview", responses((status = 200, body = Overview)))]
 pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Overview>> {
     caller.need("people.read")?;
     let totals: Totals = sqlx::query_as(
@@ -131,7 +131,7 @@ pub struct AuditFind {
 }
 
 /// Who did what, newest first.
-#[utoipa::path(get, path = "/v1/audit-log", tag = "Audit", params(AuditFind), responses((status = 200, body = AuditPage)))]
+#[utoipa::path(get, path = "/v1/audit-log", operation_id = "readAuditLog", tag = "Audit", params(AuditFind), responses((status = 200, body = AuditPage)))]
 pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<AuditFind>) -> Result<Json<AuditPage>> {
     caller.need("audit.read")?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);

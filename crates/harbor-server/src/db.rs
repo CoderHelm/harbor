@@ -24,3 +24,9 @@ pub fn lock_key(name: &str) -> i64 {
     let hash = Sha256::digest(name.as_bytes());
     i64::from_be_bytes([hash[0], hash[1], hash[2], hash[3], hash[4], hash[5], hash[6], hash[7]])
 }
+
+/// SQL put together from text written in this program, such as a table name from its own list.
+/// Never pass anything that came from a person or a file: bind those as values.
+pub(crate) fn fixed(sql: String) -> sqlx::AssertSqlSafe<String> {
+    sqlx::AssertSqlSafe(sql)
+}

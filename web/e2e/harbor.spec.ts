@@ -1,0 +1,109 @@
+import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { link } from "./sign-in";
+
+let context: BrowserContext;
+let page: Page;
+const trouble: string[] = [];
+
+async function open(browser: Browser) {
+  context = await browser.newContext();
+  page = await context.newPage();
+  page.on("pageerror", (e) => trouble.push(e.message));
+  page.on("console", (m) => { if (m.text().includes("Content Security Policy")) trouble.push(m.text()); });
+}
+
+test.beforeAll(async ({ browser }) => {
+  await open(browser);
+  await page.goto("/members?standing=owes");
+  await expect(page).toHaveURL(/sign-in/);
+  await page.goto("about:blank");
+});
+test.afterAll(async () => { await context.close(); expect(trouble).toEqual([]); });
+test.describe.configure({ mode: "serial" });
+
+test("a link signs in once, and never stays in the address", async ({ browser }) => {
+  const url = link();
+  await page.goto(url);
+  // Back to the page that was asked for before signing in.
+  await expect(page.getByRole("heading", { name: "Members" })).toBeVisible();
+  await expect(page).toHaveURL("/members?standing=owes");
+  const other = await browser.newContext();
+  const second = await other.newPage();
+  await second.goto(url);
+  await expect(second.getByRole("alert")).toBeVisible();
+  await other.close();
+});
+
+test("the overview leads to the people behind a number", async () => {
+  await page.goto("/");
+  await page.getByRole("link", { name: /unpaid balance/ }).click();
+  await expect(page.getByLabel("Standing")).toHaveValue("owes");
+  await page.locator("tbody tr").first().getByRole("link").click();
+  await expect(page.getByLabel("Needs attention")).toContainText("Owes $");
+});
+
+test("anyone is found from the keyboard", async () => {
+  await page.goto("/plans");
+  await expect(page.getByRole("heading", { name: "Plans", exact: true })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("Almeida");
+  await expect(page.getByRole("option").first()).toContainText("Almeida");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Almeida");
+});
+
+test("a person is added, put right and written about, and it is all on record", async () => {
+  await page.goto("/members");
+  await page.getByRole("button", { name: "Add a person" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Add person" }).click();
+  await expect(dialog.getByText("This is needed.")).toBeVisible();
+  const last = `Test${Date.now()}`;
+  await dialog.getByLabel("First name").fill("Wren");
+  await dialog.getByLabel("Last name").fill(last);
+  await dialog.getByRole("button", { name: "Add person" }).click();
+  await expect(page.getByRole("heading", { name: `Wren ${last}` })).toBeVisible();
+  await page.getByRole("button", { name: "Edit" }).click();
+  await dialog.getByLabel("Goes by").fill("Wrenny");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Goes by Wrenny")).toBeVisible();
+  await page.getByPlaceholder("Write a note").fill("Prefers mornings.");
+  await page.getByRole("button", { name: "Save note" }).click();
+  await expect(page.getByText("Prefers mornings.")).toBeVisible();
+  await expect(page.getByText("preferred name:")).toBeVisible();
+  await page.goto("/activity");
+  await expect(page.getByRole("listitem").filter({ hasText: "wrote a note about" }).first()).toContainText(`Wren ${last}`);
+});
+
+test("files are checked before anything is saved, and every row is accounted for", async () => {
+  const id = `E${Date.now()}`;
+  const file = (name: string, text: string) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(text) });
+  const about = { format: "harbor-import", version: 1, source: "browser-test" };
+  await page.goto("/move");
+  await page.getByTestId("files").setInputFiles([
+    file("harbor.json", JSON.stringify(about)),
+    file("clubs.csv", `id,name,time_zone,currency,country\n${id}-c,Quay Test Club,America/New_York,USD,US\n`),
+    file("people.csv", `id,first_name,last_name,home_club_id\n${id}-1,Ivo,Quayside,${id}-c\n${id}-2,Una,Quayside,${id}-missing\n`),
+  ]);
+  await expect(page.getByRole("heading", { name: /1 is refused/ })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("people.csv, line 3")).toBeVisible();
+  await page.getByRole("button", { name: "Load 2 rows" }).click();
+  await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 20_000 });
+});
+
+test("everything can be taken out", async () => {
+  await page.goto("/move");
+  await page.getByRole("button", { name: "Make a copy" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download the zip" }).click({ timeout: 30_000 });
+  expect((await download).suggestedFilename()).toMatch(/\.zip$/);
+});
+
+test("signing out ends the session", async () => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await page.goto("/members");
+  await expect(page).toHaveURL(/sign-in/);
+});

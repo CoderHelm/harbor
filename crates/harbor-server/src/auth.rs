@@ -133,13 +133,13 @@ pub struct LinkSignIn {
     pub token: String,
 }
 
-#[utoipa::path(get, path = "/v1/session/options", tag = "Session", responses((status = 200, body = SignInOptions)))]
+#[utoipa::path(get, path = "/v1/session/options", operation_id = "signInOptions", tag = "Session", responses((status = 200, body = SignInOptions)))]
 pub async fn options(State(app): State<App>) -> Json<SignInOptions> {
     Json((*app.sign_in).clone())
 }
 
 /// Sign in with a link that works once.
-#[utoipa::path(post, path = "/v1/session", tag = "Session", request_body = LinkSignIn,
+#[utoipa::path(post, path = "/v1/session", operation_id = "signInWithLink", tag = "Session", request_body = LinkSignIn,
     responses((status = 200, body = Session), (status = 401, body = Problem)))]
 pub async fn sign_in(State(app): State<App>, Json(body): Json<LinkSignIn>) -> Result<Response> {
     let staff: Option<(Uuid,)> = sqlx::query_as(
@@ -189,7 +189,7 @@ fn cookie(app: &App, token: &str, seconds: i64) -> Result<HeaderValue> {
         .map_err(|e| Error::Broken(e.into()))
 }
 
-#[utoipa::path(get, path = "/v1/session", tag = "Session", responses((status = 200, body = Session), (status = 401, body = Problem)))]
+#[utoipa::path(get, path = "/v1/session", operation_id = "readSession", tag = "Session", responses((status = 200, body = Session), (status = 401, body = Problem)))]
 pub async fn current(caller: Caller) -> Result<Json<Session>> {
     match caller {
         Caller::Staff { name, email, .. } => Ok(Json(Session { name, email })),
@@ -197,7 +197,7 @@ pub async fn current(caller: Caller) -> Result<Json<Session>> {
     }
 }
 
-#[utoipa::path(delete, path = "/v1/session", tag = "Session", responses((status = 204)))]
+#[utoipa::path(delete, path = "/v1/session", operation_id = "signOut", tag = "Session", responses((status = 204)))]
 pub async fn sign_out(State(app): State<App>, headers: http::HeaderMap, _caller: Caller) -> Result<Response> {
     if let Some(token) = session_cookie(&headers, app.secure_cookie) {
         sqlx::query("UPDATE platform.staff_session SET ended_at = now() WHERE token_hash = $1").bind(hash(&token)).execute(&app.pool).await?;
@@ -258,7 +258,7 @@ pub struct Verified {
 }
 
 /// Sign in with a token from the staff directory.
-#[utoipa::path(post, path = "/v1/session/directory", tag = "Session",
+#[utoipa::path(post, path = "/v1/session/directory", operation_id = "signInWithDirectory", tag = "Session",
     responses((status = 200, body = Session), (status = 401, body = Problem)))]
 pub async fn sign_in_with_directory(State(app): State<App>, who: Option<axum::Extension<Verified>>) -> Result<Response> {
     let axum::Extension(who) = who.ok_or_else(Error::signed_out)?;

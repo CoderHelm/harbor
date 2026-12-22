@@ -1,0 +1,332 @@
+/**
+ * harbor.json: one stack that holds a whole install.
+ *
+ *   browser > CloudFront (and WAF) > API Gateway > api function > Aurora PostgreSQL
+ *   api function > file in the bucket > queue > worker function > Aurora PostgreSQL
+ *   any change   > file in the bucket > queue > relay function  > event bus
+ *
+ * The api, worker and migrate functions sit in a network whose only way out is the
+ * bucket. The relay, helper and updater functions sit outside it and cannot reach
+ * the database.
+ */
+import { allow, arn, assumedBy, att, bucketName, NAME, policy, ref, s3, sub, tags, when } from "./names.mjs";
+import { conditions, metadata, parameters, rules } from "./parameters.mjs";
+import { access } from "./access.mjs";
+
+const POSTGRES = "16.8";
+const DAY = 86400;
+
+/** AWS's own CloudFront policies, by the ids AWS publishes for them. */
+const CACHING_DISABLED = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad";
+const CACHING_OPTIMIZED = "658327ea-f89d-4fab-a63d-7e88639e58f6";
+const ALL_VIEWER_EXCEPT_HOST = "b689b0a8-53d0-40ab-baf2-68738e2966ac";
+
+export function template({ version, files, source, helper, updater }) {
+  const out = {};
+  const add = (id, Type, Properties, rest = {}) => { out[id] = { Type, ...rest, Properties }; };
+  const program = files["harbor.zip"];
+  const programKey = `${version}/harbor.zip`;
+  // Fn::Sub with the address filled in, since it depends on whether there is a host name.
+  const withAddress = (text) => ({ "Fn::Sub": [text, { Address: when("HasHostname", ref("Hostname"), att("Edge", "DomainName")) }] });
+
+  // ------------------------------------------------------------------ buckets
+  const locked = {
+    PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true },
+    OwnershipControls: { Rules: [{ ObjectOwnership: "BucketOwnerEnforced" }] },
+    BucketEncryption: { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } }] },
+    Tags: tags,
+  };
+  const tlsOnly = (kind) => ({
+    Bucket: sub(bucketName(kind)),
+    PolicyDocument: policy({
+      Effect: "Deny", Principal: "*", Action: "s3:*", Resource: [sub(s3(kind)), sub(s3(kind, "/*"))], Condition: { Bool: { "aws:SecureTransport": "false" } },
+    }),
+  });
+  add("ReleaseBucket", "AWS::S3::Bucket", { BucketName: sub(bucketName("release")), ...locked });
+  add("ReleaseBucketPolicy", "AWS::S3::BucketPolicy", tlsOnly("release"), { DependsOn: "ReleaseBucket" });
+  const expire = (Id, Prefix, ExpirationInDays) => ({ Id, Prefix, ExpirationInDays, Status: "Enabled" });
+  add("Files", "AWS::S3::Bucket", {
+    BucketName: sub(bucketName("files")), ...locked,
+    LifecycleConfiguration: { Rules: [
+      expire("uploads", "imports/", 9), expire("exports", "exports/", 2), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15),
+      { Id: "old-events", Prefix: "events/", Status: "Enabled", Transitions: [{ StorageClass: "STANDARD_IA", TransitionInDays: 60 }] },
+      { Id: "unfinished", Status: "Enabled", AbortIncompleteMultipartUpload: { DaysAfterInitiation: 2 } },
+    ] },
+    // An upload needs a signed address that only a signed in person is given. This only lets a page use one.
+    CorsConfiguration: { CorsRules: [{ AllowedMethods: ["PUT"], AllowedOrigins: ["https://*"], AllowedHeaders: ["content-type"], MaxAge: 3000 }] },
+    NotificationConfiguration: {
+      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["updates/requests/", "UpdateRequests"]].map(([prefix, queue]) => ({
+        Event: "s3:ObjectCreated:*", Queue: att(queue), Filter: { S3Key: { Rules: [{ Name: "prefix", Value: prefix }] } },
+      })),
+    },
+  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "UpdateRequestsPolicy"], DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain" });
+  add("FilesPolicy", "AWS::S3::BucketPolicy", tlsOnly("files"), { DependsOn: "Files", DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain" });
+
+  // ------------------------------------------------------------------- queues
+  const queue = (id, name, visible, tries) => {
+    add(`${id}Holding`, "AWS::SQS::Queue", { QueueName: sub(`${NAME}-${name}-holding`), MessageRetentionPeriod: 14 * DAY, SqsManagedSseEnabled: true, Tags: tags });
+    add(id, "AWS::SQS::Queue", {
+      QueueName: sub(`${NAME}-${name}`), VisibilityTimeout: visible, MessageRetentionPeriod: 4 * DAY, SqsManagedSseEnabled: true,
+      RedrivePolicy: { deadLetterTargetArn: att(`${id}Holding`), maxReceiveCount: tries }, Tags: tags,
+    });
+    add(`${id}Policy`, "AWS::SQS::QueuePolicy", {
+      Queues: [ref(id)],
+      PolicyDocument: policy({
+        Effect: "Allow", Principal: { Service: "s3.amazonaws.com" }, Action: "sqs:SendMessage", Resource: att(id),
+        Condition: { ArnEquals: { "aws:SourceArn": sub(s3("files")) }, StringEquals: { "aws:SourceAccount": ref("AWS::AccountId") } },
+      }),
+    });
+    add(`${id}Stuck`, "AWS::CloudWatch::Alarm", {
+      AlarmName: sub(`${NAME}-${name}-stuck`), AlarmDescription: `Harbor gave up on work in ${name}. It is kept for 14 days in the holding queue.`,
+      Namespace: "AWS/SQS", MetricName: "ApproximateNumberOfMessagesVisible", Dimensions: [{ Name: "QueueName", Value: att(`${id}Holding`, "QueueName") }],
+      Statistic: "Maximum", Period: 300, EvaluationPeriods: 1, Threshold: 0, ComparisonOperator: "GreaterThanThreshold", TreatMissingData: "notBreaching", AlarmActions: [ref("Alerts")],
+    });
+  };
+  queue("Jobs", "jobs", 960, 3);
+  queue("Events", "events", 360, 5);
+  queue("UpdateRequests", "update-requests", 960, 2);
+  add("Alerts", "AWS::SNS::Topic", { TopicName: sub(`${NAME}-alerts`), Subscription: [{ Protocol: "email", Endpoint: ref("AdminEmail") }], Tags: tags });
+  add("Bus", "AWS::Events::EventBus", { Name: sub(NAME), Tags: tags });
+
+  // ------------------------------------------------------------------ network
+  add("Network", "AWS::EC2::VPC", { CidrBlock: "10.46.0.0/22", EnableDnsSupport: true, EnableDnsHostnames: true, Tags: [...tags, { Key: "Name", Value: sub(NAME) }] });
+  add("Routes", "AWS::EC2::RouteTable", { VpcId: ref("Network"), Tags: tags });
+  const zones = [0, 1];
+  for (const n of zones) {
+    add(`Subnet${n + 1}`, "AWS::EC2::Subnet", {
+      VpcId: ref("Network"), CidrBlock: `10.46.${n}.0/24`, AvailabilityZone: { "Fn::Select": [n, { "Fn::GetAZs": "" }] }, MapPublicIpOnLaunch: false,
+      Tags: [...tags, { Key: "Name", Value: sub(`${NAME}-${n + 1}`) }],
+    });
+    add(`Subnet${n + 1}Routes`, "AWS::EC2::SubnetRouteTableAssociation", { SubnetId: ref(`Subnet${n + 1}`), RouteTableId: ref("Routes") });
+  }
+  const subnets = zones.map((n) => ref(`Subnet${n + 1}`));
+  // The one way out of the network, and it leads only to this install's files.
+  add("BucketDoor", "AWS::EC2::VPCEndpoint", {
+    VpcId: ref("Network"), VpcEndpointType: "Gateway", ServiceName: sub("com.amazonaws.${AWS::Region}.s3"), RouteTableIds: [ref("Routes")],
+    PolicyDocument: policy({ Effect: "Allow", Principal: "*", Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], Resource: [sub(s3("files")), sub(s3("files", "/*"))] }),
+  });
+  add("FunctionGroup", "AWS::EC2::SecurityGroup", {
+    GroupDescription: "Harbor functions", VpcId: ref("Network"), Tags: tags,
+    SecurityGroupEgress: [{ IpProtocol: "tcp", FromPort: 443, ToPort: 443, CidrIp: "0.0.0.0/0", Description: "The bucket. No other route exists" }],
+  });
+  add("DatabaseGroup", "AWS::EC2::SecurityGroup", {
+    GroupDescription: "Harbor database", VpcId: ref("Network"), Tags: tags,
+    SecurityGroupEgress: [{ IpProtocol: "tcp", FromPort: 1, ToPort: 1, CidrIp: "127.0.0.1/32", Description: "Nothing" }],
+  });
+  add("FunctionsToDatabase", "AWS::EC2::SecurityGroupEgress", { GroupId: att("FunctionGroup", "GroupId"), DestinationSecurityGroupId: att("DatabaseGroup", "GroupId"), IpProtocol: "tcp", FromPort: 5432, ToPort: 5432 });
+  add("DatabaseFromFunctions", "AWS::EC2::SecurityGroupIngress", { GroupId: att("DatabaseGroup", "GroupId"), SourceSecurityGroupId: att("FunctionGroup", "GroupId"), IpProtocol: "tcp", FromPort: 5432, ToPort: 5432 });
+
+  // ----------------------------------------------------------------- database
+  add("DatabaseSubnets", "AWS::RDS::DBSubnetGroup", { DBSubnetGroupDescription: "Harbor", SubnetIds: subnets, Tags: tags });
+  add("Database", "AWS::RDS::DBCluster", {
+    DBClusterIdentifier: sub(NAME), Engine: "aurora-postgresql", EngineVersion: POSTGRES,
+    DatabaseName: when("FromSnapshot", ref("AWS::NoValue"), "harbor"), SnapshotIdentifier: when("FromSnapshot", ref("RestoreFromSnapshot")),
+    MasterUsername: when("FromSnapshot", ref("AWS::NoValue"), "harbor_admin"), ManageMasterUserPassword: true,
+    EnableIAMDatabaseAuthentication: true, EnableHttpEndpoint: true, StorageEncrypted: true,
+    ServerlessV2ScalingConfiguration: { MinCapacity: ref("DatabaseMin"), MaxCapacity: ref("DatabaseMax"), SecondsUntilAutoPause: when("Sleeps", 1800) },
+    DBSubnetGroupName: ref("DatabaseSubnets"), VpcSecurityGroupIds: [att("DatabaseGroup", "GroupId")],
+    BackupRetentionPeriod: 35, CopyTagsToSnapshot: true, EnableCloudwatchLogsExports: ["postgresql"], Tags: tags,
+  }, { DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
+  const instance = (id, name, rest = {}) => add(id, "AWS::RDS::DBInstance", {
+    DBInstanceIdentifier: sub(`${NAME}-${name}`), DBClusterIdentifier: ref("Database"), DBInstanceClass: "db.serverless", Engine: "aurora-postgresql", PubliclyAccessible: false, PromotionTier: 1, Tags: tags,
+  }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete", ...rest });
+  instance("DatabaseWriter", "1");
+  instance("DatabaseStandby", "2", { Condition: "HasStandby", DependsOn: "DatabaseWriter" });
+
+  // ---------------------------------------------------------------- functions
+  const boundary = ref("Boundary");
+  const fn = (id, name, { statements = [], networked = false, DependsOn, ...properties }) => {
+    add(`${id}Log`, "AWS::Logs::LogGroup", { LogGroupName: sub(`/aws/lambda/${NAME}-${name}`), RetentionInDays: 90, Tags: tags }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete" });
+    const network = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"];
+    add(`${id}Role`, "AWS::IAM::Role", {
+      RoleName: sub(`${NAME}-${name}`), PermissionsBoundary: boundary, AssumeRolePolicyDocument: assumedBy("lambda.amazonaws.com"), Tags: tags,
+      Policies: [{ PolicyName: "own", PolicyDocument: policy(
+        allow(["logs:CreateLogStream", "logs:PutLogEvents"], arn("logs", `log-group:/aws/lambda/${NAME}-${name}:*`)),
+        // Lambda needs these to place a function in a network. The second statement keeps the function's own code from using them.
+        ...(networked ? [
+          allow(network, "*"),
+          { Effect: "Deny", Action: network, Resource: "*", Condition: { ArnEquals: { "lambda:SourceFunctionArn": sub(arn("lambda", `function:${NAME}-${name}`)) } } },
+        ] : []),
+        ...statements,
+      ) }],
+    });
+    add(id, "AWS::Lambda::Function", {
+      FunctionName: sub(`${NAME}-${name}`), Role: att(`${id}Role`), LoggingConfig: { LogGroup: ref(`${id}Log`) }, Architectures: ["arm64"], Tags: tags,
+      ...(networked ? { VpcConfig: { SubnetIds: subnets, SecurityGroupIds: [att("FunctionGroup", "GroupId")] } } : {}),
+      ...properties,
+    }, DependsOn ? { DependsOn } : {});
+  };
+  const rust = (role, environment = {}) => ({
+    Runtime: "provided.al2023", Handler: "bootstrap", Code: { S3Bucket: sub(bucketName("release")), S3Key: programKey },
+    Environment: { Variables: { HARBOR_ROLE: role, HARBOR_LOG: "info,sqlx=warn", HARBOR_BUCKET: sub(bucketName("files")), ...environment } },
+  });
+  const python = (code, environment) => ({ Runtime: "python3.13", Handler: "index.handler", Code: { ZipFile: code }, Environment: { Variables: environment } });
+  const database = (user) => ({ HARBOR_VERSION: version, HARBOR_DB_HOST: att("Database", "Endpoint.Address"), HARBOR_DB_USER: user, HARBOR_DB_CA: "/var/task/rds.pem" });
+  const connect = (user) => allow("rds-db:connect", { "Fn::Sub": [arn("rds-db", `dbuser:\${Cluster}/${user}`), { Cluster: att("Database", "DBClusterResourceId") }] });
+  // Without this, S3 says "not allowed" about a file that is not there, instead of "not there".
+  const canTellMissing = allow("s3:ListBucket", s3("files"));
+  const inQueue = (id) => allow(["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], att(id));
+
+  fn("Helper", "helper", {
+    ...python(helper, { NAME: sub(NAME), FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")) }), Timeout: 900, MemorySize: 512,
+    statements: [
+      allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("release", "/*")),
+      allow(["s3:ListBucket"], [s3("release"), s3("files")]),
+      allow(["s3:DeleteObject"], s3("files", "/*")),
+      allow(["s3:DeleteBucket"], s3("files")),
+      allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
+      allow("rds-data:ExecuteStatement", arn("rds", `cluster:${NAME}`)),
+      allow("secretsmanager:GetSecretValue", att("Database", "MasterUserSecret.SecretArn")),
+    ],
+  });
+  const custom = (id, properties, rest = {}) => add(id, `Custom::Harbor${id}`, { ServiceToken: att("Helper"), ServiceTimeout: 890, ...properties }, rest);
+  // The release's files, fetched into this account and refused unless each matches its fingerprint here.
+  custom("Release", { Kind: "release", Version: version, Source: source, Files: Object.entries(files).map(([name, sha256]) => ({ name, sha256 })) }, { DependsOn: ["ReleaseBucket", "HelperRole"] });
+  custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address") }, { DependsOn: "DatabaseWriter" });
+  custom("FilesEnd", { Kind: "files", Keep: ref("KeepFilesOnDelete") }, { DependsOn: ["Files", "HelperRole"] });
+
+  fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], DependsOn: ["Release", "BucketDoor"] });
+  // Runs before the new program is put in place. Database changes always work with the release before.
+  custom("Migration", { Kind: "migrate", Version: version, Program: program }, { DependsOn: ["Migrate", "DatabaseUsers", "MigrateRole"] });
+
+  fn("Api", "api", {
+    ...rust("api", {
+      ...database("harbor_app"),
+      HARBOR_EDGE_KEY: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] },
+      HARBOR_MAY_CALL: sub(`https://${bucketName("files")}.s3.\${AWS::Region}.amazonaws.com https://\${SignInDomain}.auth.\${AWS::Region}.amazoncognito.com`),
+      HARBOR_SIGN_IN: sub(['{"authorize_url":"https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com/oauth2/authorize"',
+        '"token_url":"https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com/oauth2/token"',
+        '"sign_out_url":"https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com/logout"', '"client_id":"${SignInClient}"}'].join(",")),
+    }),
+    Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
+    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", [s3("files", "/jobs/*"), s3("files", "/events/*"), s3("files", "/updates/requests/*")])],
+  });
+  fn("Worker", "worker", {
+    ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration",
+    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs"].map((p) => s3("files", `/${p}/*`))), allow("s3:PutObject", s3("files", "/events/*"))],
+  });
+  fn("Relay", "relay", {
+    ...rust("relay", { HARBOR_BUS: ref("Bus") }), Timeout: 60, MemorySize: 256, DependsOn: "Release",
+    statements: [inQueue("Events"), canTellMissing, allow("s3:GetObject", s3("files", "/events/*")), allow("events:PutEvents", att("Bus"))],
+  });
+  fn("Updater", "updater", {
+    ...python(updater, {
+      NAME: sub(NAME), STACK: ref("AWS::StackId"), VERSION: version, FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")), DEPLOY_ROLE: att("DeployRole"),
+      AUTO: ref("AutoUpdate"), DAY: ref("UpdateDay"), HOUR: ref("UpdateHour"), TIMEZONE: ref("UpdateTimezone"),
+    }),
+    Timeout: 900, MemorySize: 512,
+    statements: [
+      inQueue("UpdateRequests"),
+      allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/updates/*"), s3("release", "/*")]),
+      canTellMissing,
+      allow(["cloudformation:DescribeStacks", "cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
+      allow("cloudformation:GetTemplateSummary", "*"),
+      allow("iam:PassRole", att("DeployRole"), { Condition: { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } } }),
+    ],
+  });
+  const feed = (id, target, from, size, most) => add(id, "AWS::Lambda::EventSourceMapping", { FunctionName: ref(target), EventSourceArn: att(from), BatchSize: size, ...(most ? { ScalingConfig: { MaximumConcurrency: most } } : {}) });
+  feed("WorkerFeed", "Worker", "Jobs", 1, 5);
+  feed("RelayFeed", "Relay", "Events", 10, 10);
+  feed("UpdaterFeed", "Updater", "UpdateRequests", 1, 2);
+  const clock = (id, name, target, schedule) => {
+    add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, Targets: [{ Id: "it", Arn: att(target) }] });
+    add(`${id}Allowed`, "AWS::Lambda::Permission", { FunctionName: ref(target), Action: "lambda:InvokeFunction", Principal: "events.amazonaws.com", SourceArn: att(id) });
+  };
+  clock("Tidy", "tidy", "Worker", "cron(20 9 * * ? *)");
+  clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)");
+
+  // ------------------------------------------------------------------ sign in
+  add("People", "AWS::Cognito::UserPool", {
+    UserPoolName: sub(`${NAME}-staff`), UsernameAttributes: ["email"], AutoVerifiedAttributes: ["email"], MfaConfiguration: "OPTIONAL", EnabledMfas: ["SOFTWARE_TOKEN_MFA"],
+    AdminCreateUserConfig: {
+      AllowAdminCreateUserOnly: true,
+      InviteMessageTemplate: { EmailSubject: "Your Harbor sign in", EmailMessage: withAddress("<p>Harbor is ready at <a href=\"https://${Address}\">https://${Address}</a>.</p><p>Sign in as {username} with this first password: {####}</p><p>It works for seven days, and you choose your own when you use it.</p>") },
+    },
+    Policies: { PasswordPolicy: { MinimumLength: 12, RequireLowercase: false, RequireUppercase: false, RequireNumbers: false, RequireSymbols: false, TemporaryPasswordValidityDays: 7 } },
+    AccountRecoverySetting: { RecoveryMechanisms: [{ Name: "verified_email", Priority: 1 }] }, DeletionProtection: "INACTIVE",
+    UserPoolTags: { "harbor:install": sub(NAME) },
+  });
+  add("SignInDomain", "AWS::Cognito::UserPoolDomain", { UserPoolId: ref("People"), Domain: sub(`${NAME}-\${AWS::AccountId}`) });
+  add("SignInClient", "AWS::Cognito::UserPoolClient", {
+    UserPoolId: ref("People"), ClientName: "back-office", GenerateSecret: false, SupportedIdentityProviders: ["COGNITO"], PreventUserExistenceErrors: "ENABLED",
+    AllowedOAuthFlowsUserPoolClient: true, AllowedOAuthFlows: ["code"], AllowedOAuthScopes: ["openid", "email", "profile"],
+    CallbackURLs: [withAddress("https://${Address}/sign-in")], LogoutURLs: [withAddress("https://${Address}/sign-in")],
+    IdTokenValidity: 5, AccessTokenValidity: 5, RefreshTokenValidity: 1, TokenValidityUnits: { IdToken: "minutes", AccessToken: "minutes", RefreshToken: "hours" },
+  });
+  add("FirstAdmin", "AWS::Cognito::UserPoolUser", {
+    UserPoolId: ref("People"), Username: ref("AdminEmail"), DesiredDeliveryMediums: ["EMAIL"],
+    UserAttributes: [{ Name: "email", Value: ref("AdminEmail") }, { Name: "email_verified", Value: "true" }],
+  }, { DependsOn: ["SignInClient", "Route"] });
+
+  // --------------------------------------------------------------------- edge
+  add("Gateway", "AWS::ApiGatewayV2::Api", { Name: sub(NAME), ProtocolType: "HTTP", Tags: { "harbor:install": sub(NAME) } });
+  add("GatewayLog", "AWS::Logs::LogGroup", { LogGroupName: sub(`/aws/apigateway/${NAME}`), RetentionInDays: 90, Tags: tags }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete" });
+  add("GatewayStage", "AWS::ApiGatewayV2::Stage", {
+    ApiId: ref("Gateway"), StageName: "$default", AutoDeploy: true, DefaultRouteSettings: { ThrottlingBurstLimit: 1000, ThrottlingRateLimit: 500, DetailedMetricsEnabled: false },
+    AccessLogSettings: { DestinationArn: att("GatewayLog"), Format: '{"at":"$context.requestTime","id":"$context.requestId","method":"$context.httpMethod","status":"$context.status","ms":"$context.responseLatency","error":"$context.integrationErrorMessage"}' },
+  });
+  add("Integration", "AWS::ApiGatewayV2::Integration", { ApiId: ref("Gateway"), IntegrationType: "AWS_PROXY", IntegrationUri: att("Api"), PayloadFormatVersion: "2.0", TimeoutInMillis: 29500 });
+  add("Route", "AWS::ApiGatewayV2::Route", { ApiId: ref("Gateway"), RouteKey: "$default", Target: sub("integrations/${Integration}") });
+  // The one route that takes a token from the sign-in page. The gateway checks it before Harbor runs.
+  add("Directory", "AWS::ApiGatewayV2::Authorizer", {
+    ApiId: ref("Gateway"), Name: "staff", AuthorizerType: "JWT", IdentitySource: ["$request.header.Authorization"],
+    JwtConfiguration: { Audience: [ref("SignInClient")], Issuer: sub("https://cognito-idp.${AWS::Region}.amazonaws.com/${People}") },
+  });
+  add("DirectoryRoute", "AWS::ApiGatewayV2::Route", { ApiId: ref("Gateway"), RouteKey: "POST /v1/session/directory", Target: sub("integrations/${Integration}"), AuthorizationType: "JWT", AuthorizerId: ref("Directory") });
+  add("GatewayAllowed", "AWS::Lambda::Permission", { FunctionName: ref("Api"), Action: "lambda:InvokeFunction", Principal: "apigateway.amazonaws.com", SourceArn: sub(arn("execute-api", "${Gateway}/*")) });
+
+  const rule = (Name, Priority, group) => ({
+    Name, Priority, OverrideAction: { None: {} }, Statement: { ManagedRuleGroupStatement: { VendorName: "AWS", Name: group } },
+    VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: Name },
+  });
+  add("Wall", "AWS::WAFv2::WebACL", {
+    Name: sub(NAME), Scope: "CLOUDFRONT", DefaultAction: { Allow: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "all" }, Tags: tags,
+    Rules: [
+      { Name: "one-address", Priority: 0, Action: { Block: {} }, Statement: { RateBasedStatement: { Limit: 3000, AggregateKeyType: "IP" } }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "one-address" } },
+      rule("bad-addresses", 1, "AWSManagedRulesAmazonIpReputationList"),
+      rule("bad-inputs", 2, "AWSManagedRulesKnownBadInputsRuleSet"),
+    ],
+  }, { Condition: "HasFirewall" });
+  const behavior = (cache, rest = {}) => ({ TargetOriginId: "harbor", ViewerProtocolPolicy: "redirect-to-https", Compress: true, CachePolicyId: cache, OriginRequestPolicyId: ALL_VIEWER_EXCEPT_HOST, ...rest });
+  add("Edge", "AWS::CloudFront::Distribution", {
+    Tags: tags,
+    DistributionConfig: {
+      Enabled: true, Comment: sub(NAME), HttpVersion: "http2and3", IPV6Enabled: true, PriceClass: "PriceClass_All",
+      Aliases: when("HasHostname", [ref("Hostname")]),
+      ViewerCertificate: when("HasHostname", { AcmCertificateArn: ref("DomainCertificateArn"), SslSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021" }),
+      WebACLId: when("HasFirewall", att("Wall")),
+      Origins: [{
+        Id: "harbor", DomainName: sub("${Gateway}.execute-api.${AWS::Region}.${AWS::URLSuffix}"),
+        CustomOriginConfig: { OriginProtocolPolicy: "https-only", OriginSSLProtocols: ["TLSv1.2"], OriginReadTimeout: 30 },
+        // Harbor answers only requests that carry this, so nobody goes around the edge.
+        OriginCustomHeaders: [{ HeaderName: "x-harbor-edge", HeaderValue: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] } }],
+      }],
+      DefaultCacheBehavior: behavior(CACHING_DISABLED, { AllowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"] }),
+      CacheBehaviors: [behavior(CACHING_OPTIMIZED, { PathPattern: "/assets/*", AllowedMethods: ["GET", "HEAD"] })],
+    },
+  });
+
+  // ------------------------------------------------------------------- alarms
+  const errors = (id, name, title, metric, periods) => add(id, "AWS::CloudWatch::Alarm", {
+    AlarmName: sub(`${NAME}-${name}`), AlarmDescription: title, ...metric, Statistic: "Sum", Period: 60, EvaluationPeriods: periods, DatapointsToAlarm: periods,
+    ComparisonOperator: "GreaterThanOrEqualToThreshold", TreatMissingData: "notBreaching", AlarmActions: [ref("Alerts")],
+  });
+  // An update that sets this off within ten minutes is taken back.
+  errors("Failing", "failing", "Harbor is failing requests.", { Namespace: "AWS/ApiGateway", MetricName: "5xx", Dimensions: [{ Name: "ApiId", Value: ref("Gateway") }], Threshold: 5 }, 2);
+  errors("WorkerFailing", "worker-failing", "Harbor's background work is failing.", { Namespace: "AWS/Lambda", MetricName: "Errors", Dimensions: [{ Name: "FunctionName", Value: ref("Worker") }], Threshold: 1 }, 1);
+
+  Object.assign(out, access());
+
+  return {
+    AWSTemplateFormatVersion: "2010-09-09",
+    Description: `Harbor ${version}: open source club management, all in this account. https://github.com/CoderHelm/harbor`,
+    Metadata: metadata, Parameters: parameters, Rules: rules, Conditions: conditions, Resources: out,
+    Outputs: {
+      Address: { Description: "Open Harbor here. Your first password is in your email.", Value: withAddress("https://${Address}") },
+      HostnameTarget: { Condition: "HasHostname", Description: "Point your host name here with a CNAME record.", Value: att("Edge", "DomainName") },
+      Version: { Value: version },
+      EventBus: { Description: "Every change is an event here.", Value: ref("Bus") },
+      FailingAlarm: { Value: att("Failing") },
+    },
+  };
+}

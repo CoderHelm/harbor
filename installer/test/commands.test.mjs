@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { test } from "node:test";
+import { main, options } from "../lib/commands.mjs";
+import { fetchRelease } from "../lib/release.mjs";
+
+/** An AWS account in memory: it answers what the installer asks and remembers what it changed. */
+function account({ stack, statuses = [], changes = [], answers = [] } = {}) {
+  const calls = [], said = [];
+  let now = stack;
+  const io = {
+    calls, said, env: {}, wait: async () => {}, say: (t) => said.push(t), awsInTerminal: () => true,
+    ask: async (q, usual = "") => { calls.push(["ask", q]); return answers.length ? answers.shift() || usual : usual; },
+    fetchRelease: async (v) => ({ version: v === "latest" ? "v1.1.0" : v, template: "{}" }),
+    aws: async (args) => {
+      calls.push(args);
+      const name = args[1];
+      if (name === "get-caller-identity") return { Account: "123456789012", Arn: "arn:aws:iam::123456789012:user/ada" };
+      if (name === "describe-stacks") {
+        if (!now) throw new Error(`Stack with id ${args[3]} does not exist`);
+        if (statuses.length) now = { ...now, StackStatus: statuses.shift() };
+        return { Stacks: [now] };
+      }
+      if (name === "create-stack") now = running("CREATE_COMPLETE");
+      if (name === "describe-change-set") return { Status: "CREATE_COMPLETE", Changes: changes.map((ResourceChange) => ({ ResourceChange })) };
+      if (name === "get-template-summary") return { Parameters: [{ ParameterKey: "AdminEmail" }] };
+      if (name === "describe-stack-events") return { StackEvents: [{ LogicalResourceId: "Api", ResourceStatus: "UPDATE_FAILED", ResourceStatusReason: "cancelled" }, { LogicalResourceId: "Migration", ResourceStatus: "UPDATE_FAILED", ResourceStatusReason: "bad column" }] };
+      if (name === "describe-alarms") return { MetricAlarms: [] };
+      return {};
+    },
+  };
+  return { io, did: (name) => calls.filter((c) => c[1] === name) };
+}
+const running = (StackStatus = "CREATE_COMPLETE") => ({
+  StackId: "arn:stack", StackStatus, Parameters: [{ ParameterKey: "AdminEmail" }, { ParameterKey: "Gone" }],
+  Outputs: [{ OutputKey: "Version", OutputValue: "v1.0.0" }, { OutputKey: "Address", OutputValue: "https://x.example.com" }, { OutputKey: "FailingAlarm", OutputValue: "arn:alarm" }],
+});
+const cleaned = (it) => assert.equal(it.did("create-bucket").length, it.did("delete-bucket").length);
+
+test("an install asks, waits for a yes, and leaves no bucket behind", async () => {
+  const it = account({ answers: ["", "", "not an email", "ada@example.com", "yes", "no", "yes"] });
+  assert.equal(await main([], it.io), 0);
+  const made = it.did("create-stack")[0];
+  const given = JSON.parse(made[made.indexOf("--parameters") + 1]);
+  assert.deepEqual(given.find((p) => p.ParameterKey === "AdminEmail").ParameterValue, "ada@example.com");
+  assert.deepEqual(given.find((p) => p.ParameterKey === "DatabaseMin").ParameterValue, "0.5");
+  assert.match(it.io.said.at(-1), /https:\/\/x\.example\.com/);
+  cleaned(it);
+});
+
+test("a no makes nothing", async () => {
+  const it = account({ answers: ["", "", "ada@example.com", "", "", "no"] });
+  assert.equal(await main([], it.io), 1);
+  assert.equal(it.did("create-bucket").length + it.did("create-stack").length, 0);
+});
+
+test("an install that is there is never installed over", async () => {
+  const it = account({ stack: running() });
+  await assert.rejects(main(["--yes", "--email", "ada@example.com"], it.io), /already installed/);
+});
+
+test("an update keeps the answers, drops ones that are gone, and is watched", async () => {
+  const it = account({ stack: running(), statuses: ["CREATE_COMPLETE", "UPDATE_IN_PROGRESS", "UPDATE_COMPLETE"] });
+  assert.equal(await main(["update", "--yes"], it.io), 0);
+  const set = it.did("create-change-set")[0];
+  assert.deepEqual(JSON.parse(set[set.indexOf("--parameters") + 1]), [{ ParameterKey: "AdminEmail", UsePreviousValue: true }]);
+  assert.equal(JSON.parse(set[set.indexOf("--rollback-configuration") + 1]).RollbackTriggers[0].Arn, "arn:alarm");
+  cleaned(it);
+});
+
+test("an update that would replace the database is refused, also with --yes", async () => {
+  const it = account({ stack: running(), changes: [{ ResourceType: "AWS::RDS::DBCluster", LogicalResourceId: "Database", Action: "Modify", Replacement: "True" }] });
+  await assert.rejects(main(["update", "--yes"], it.io), /Database, which holds your data/);
+  assert.equal(it.did("execute-change-set").length, 0);
+  assert.equal(it.did("delete-change-set").length, 1);
+  cleaned(it);
+});
+
+test("an update that failed says the cause and not the clean-up", async () => {
+  const it = account({ stack: running(), statuses: ["CREATE_COMPLETE", "UPDATE_ROLLBACK_COMPLETE"] });
+  await assert.rejects(main(["update", "--yes"], it.io), (e) => /Migration: bad column/.test(e.message) && !/cancelled/.test(e.message));
+});
+
+test("an older release is refused", async () => {
+  await assert.rejects(main(["update", "--yes", "--version", "v0.9.0"], account({ stack: running() }).io), /only moves forward/);
+});
+
+test("deleting is typed out, also with --yes", async () => {
+  const no = account({ stack: running() });
+  assert.equal(await main(["uninstall", "--yes"], no.io), 1);
+  assert.equal(no.did("delete-stack").length, 0);
+  const sure = account({ stack: running(), answers: ["harbor-prod"], statuses: ["CREATE_COMPLETE", "DELETE_COMPLETE"] });
+  assert.equal(await main(["uninstall", "--yes"], sure.io), 0);
+  assert.equal(sure.did("delete-stack").length, 1);
+});
+
+test("options that make no sense are refused", () => {
+  for (const args of [["--name", "Bad-Name"], ["--region", "moon"], ["--nmae", "x"], ["--name"], ["status", "extra"]]) assert.throws(() => options(args));
+  assert.equal(options(["update", "--name=blue"]).name, "blue");
+});
+
+test("a template that is not the released one is refused", async () => {
+  const files = (sum) => async (url) => new Response(url.endsWith("latest.json") ? '{"version":"v1.2.3"}' : url.endsWith("SHA256SUMS") ? `${sum}  harbor.json\n` : "{}");
+  const right = createHash("sha256").update("{}").digest("hex");
+  assert.equal((await fetchRelease("latest", files(right))).version, "v1.2.3");
+  await assert.rejects(fetchRelease("latest", files("0".repeat(64))), /not the one that was released/);
+  await assert.rejects(fetchRelease("../../evil", files(right)), /not a release/);
+});

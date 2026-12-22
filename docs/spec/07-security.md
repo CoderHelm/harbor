@@ -2,8 +2,10 @@
 
 ## Signing in
 
-- **First admin.** `harbor admin-link` prints a link that works once and expires in fifteen minutes. It needs access to the server, so there is no default password to forget.
-- **Staff.** Any OpenID Connect provider, with directory groups mapped to roles. This is next on the roadmap. Harbor stores no staff password.
+- **Staff, on AWS.** An Amazon Cognito user pool made by the install, with an authenticator app as a second step for those who turn it on. The gateway checks the token before Harbor sees the request. Only people in the pool get in, and there is no open sign-up.
+- **First admin.** The email given at install gets a first password from AWS that must be changed. There is no default password.
+- **On your own machine.** `harbor sign-in-link` prints a link that works once and expires in fifteen minutes. It needs access to the database.
+- **Roles by club** and your own directory are next on the roadmap. Until then every member of staff who can sign in can do everything.
 - **Members.** A separate OpenID Connect provider. A member's login can never open the back office.
 - **Systems.** API keys with named permissions, shown once and stored as a hash.
 
@@ -15,9 +17,18 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Card and bank account numbers are never accepted. Imports refuse anything that looks like one.
 - Logs carry ids and never names, emails, phone numbers, tokens or request bodies.
 - Events carry ids only.
-- Files uploaded for an import are removed from the database seven days after the load finishes. Refused rows keep the file, line, old id and reason, not the row.
+- Files uploaded for an import are deleted after seven days. Refused rows keep the file, line, old id and reason, not the row.
 - Traffic is expected to arrive over TLS. Harbor marks its cookie secure unless it is told it runs on a developer's machine.
 - Responses set a strict content security policy. The back office loads nothing from another site.
+
+## The install
+
+- **Every function has its own role** and can do only its own job. A boundary caps all of them, and the role that applies updates cannot loosen it.
+- **The database** is encrypted, has no public address and takes no password from Harbor: functions sign in with short lived passes. The program that serves requests cannot change the database's structure or edit the audit log and ledger.
+- **Buckets** are private, encrypted and refuse plain HTTP.
+- **Requests** that did not come through the front door are refused.
+- **Releases** are built by a public workflow, with a signature and a build record that anyone can check. `install.sh` checks the signature before it runs anything. The installer and the updater check that the template is the one the release published, and the template pins the exact program by its hash. The updater itself does not check the signature.
+- **Updates** that would replace or remove the database, the files or the staff list are refused. An update that makes requests fail within ten minutes is taken back.
 
 ## Personal data
 

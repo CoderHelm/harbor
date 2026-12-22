@@ -1,5 +1,10 @@
 //! Harbor: the API, the back office, imports, exports and the command line.
 
+/// The release this program is from. A program built by hand says which code it was built from.
+pub fn version() -> String {
+    std::env::var("HARBOR_VERSION").unwrap_or_else(|_| format!("v{}", env!("CARGO_PKG_VERSION")))
+}
+
 pub mod app;
 pub mod auth;
 #[cfg(feature = "aws")]
@@ -15,4 +20,5 @@ pub mod imports;
 pub mod overview;
 pub mod people;
 pub mod plans;
+pub mod updates;
 pub mod web;

@@ -7,7 +7,7 @@ This folder says what Harbor is, how it is built and in what order. When code an
 | Page | What it settles |
 | --- | --- |
 | [1. Product](01-product.md) | Who it is for, what it does, the rules every feature follows |
-| [2. Architecture](02-architecture.md) | Rust, PostgreSQL, one program, and why |
+| [2. Architecture](02-architecture.md) | Rust, PostgreSQL, serverless on AWS, and why |
 | [3. Data model](03-data-model.md) | The modules, their tables and what the database itself refuses |
 | [4. API and events](04-api-and-events.md) | How other software reads, changes and reacts |
 | [5. Moving your data](05-moving-your-data.md) | Getting out of an old system safely, and out of Harbor too |

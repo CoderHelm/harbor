@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use aws_sdk_eventbridge::types::PutEventsRequestEntry;
+use axum::extract::Request;
+use axum::middleware::Next;
+use axum::response::IntoResponse;
 use lambda_http::RequestExt;
 use lambda_http::request::RequestContext;
 use lambda_runtime::{LambdaEvent, service_fn};
@@ -19,6 +22,7 @@ use tokio::sync::Mutex;
 use crate::app::{App, Job, Work, router};
 use crate::auth::Verified;
 use crate::db;
+use crate::error::Error;
 use crate::files::Files;
 
 /// A pass for the database works for 15 minutes. It is renewed well before.
@@ -108,9 +112,14 @@ fn verified(context: Option<&RequestContext>) -> Option<Verified> {
 
 async fn api() -> Result<(), lambda_http::Error> {
     let (database, app) = open(2).await?;
-    let service = router(app).layer(axum::middleware::from_fn(move |mut request: axum::extract::Request, next: axum::middleware::Next| {
+    let edge = var("HARBOR_EDGE_KEY")?;
+    let service = router(app).layer(axum::middleware::from_fn(move |mut request: Request, next: Next| {
         let database = database.clone();
+        let through_the_edge = request.headers().get("x-harbor-edge").is_some_and(|key| key.as_bytes() == edge.as_bytes());
         async move {
+            if !through_the_edge {
+                return Error::forbidden("Open Harbor at its own address.").into_response();
+            }
             if let Err(e) = database.renew().await {
                 tracing::error!(error = %format!("{e:#}"), "the database pass could not be renewed");
             }

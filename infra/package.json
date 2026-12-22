@@ -1,0 +1,10 @@
+{
+  "name": "harbor-infra",
+  "private": true,
+  "type": "module",
+  "description": "Writes harbor.json, the CloudFormation template that installs Harbor. No dependencies.",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs && python3 -m unittest discover -s test -p 'test_*.py'"
+  }
+}
