@@ -1,6 +1,6 @@
 //! What a move needs to know from billing, payments and the timetable, in one place.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 use harbor_core::moving::Facts;
@@ -10,6 +10,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::turn::Turn;
+use crate::billing::invoices::Line;
 use crate::billing::owed::{self, Owed, Since};
 use crate::billing::{runs, settings};
 use crate::error::Result;
@@ -44,33 +45,47 @@ struct Held {
 /// What one payer pays of one membership.
 pub struct PartOf {
     pub membership: Uuid,
+    pub account: Uuid,
     pub payer: Uuid,
     pub person: Option<Uuid>,
     pub name: String,
     pub minor: i64,
+    pub lines: Vec<Line>,
 }
 
 /// Who pays which part of what is owed, by the rules of a billing run. The parts come to the whole.
 pub async fn parts(db: &mut PgConnection, club: Uuid, owed: &[Owed]) -> Result<Vec<PartOf>> {
-    let club = settings::club(db, club).await?;
     // A company gets its account with its first bill. Asking who pays leaves nothing behind.
     let mut tx = db.begin().await?;
-    let sums = runs::parts(&mut tx, &club, owed).await?;
-    let accounts: Vec<Uuid> = sums.iter().map(|s| s.1).collect();
+    let parts = parts_for_good(&mut tx, club, owed).await?;
+    tx.rollback().await?;
+    Ok(parts)
+}
+
+/// The same, and a company that has no account yet gets one.
+pub async fn parts_for_good(tx: &mut PgConnection, club: Uuid, owed: &[Owed]) -> Result<Vec<PartOf>> {
+    let club = settings::club(tx, club).await?;
+    let mut held: BTreeMap<(Uuid, Uuid), Vec<Line>> = BTreeMap::new();
+    for (account, line) in runs::parts(tx, &club, owed).await? {
+        if let Some(membership) = line.membership_id {
+            held.entry((membership, account)).or_default().push(line);
+        }
+    }
+    let accounts: Vec<Uuid> = held.keys().map(|k| k.1).collect();
     let known: Vec<(Uuid, Uuid, Option<Uuid>, String)> = sqlx::query_as(
         "SELECT a.id, coalesce(p.id, co.id, a.id), p.id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') FROM billing.account a
          LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id WHERE a.id = ANY($1)",
     )
     .bind(accounts)
-    .fetch_all(&mut *tx)
+    .fetch_all(tx)
     .await?;
-    tx.rollback().await?;
     let known: HashMap<Uuid, (Uuid, Option<Uuid>, String)> = known.into_iter().map(|(id, payer, person, name)| (id, (payer, person, name))).collect();
-    Ok(sums
+    Ok(held
         .into_iter()
-        .filter_map(|(membership, account, minor)| {
+        .filter_map(|((membership, account), lines)| {
             let (payer, person, name) = known.get(&account).cloned()?;
-            Some(PartOf { membership, payer, person, name, minor })
+            let minor = lines.iter().map(|l| l.amount_minor).sum();
+            Some(PartOf { membership, account, payer, person, name, minor, lines })
         })
         .collect())
 }
@@ -194,18 +209,24 @@ pub struct BilledHere {
 
 pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: &Turn) -> Result<Vec<BilledHere>> {
     Ok(sqlx::query_as(
-        "SELECT (SELECT source_key FROM platform.import_record r WHERE r.source = $2 AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
-           coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') AS payer, c.name AS plan, d.first_day, d.last_day,
-           coalesce(bill.amount_minor, d.amount_minor, 0)::bigint AS amount_minor, a.currency::text AS currency,
-           CASE WHEN bill.id IS NULL OR (SELECT open_minor FROM billing.invoice_standing WHERE id = bill.id) <= 0 THEN 'paid'
-             WHEN EXISTS (SELECT 1 FROM billing.payment y WHERE y.invoice_id = bill.id AND y.state = 'pending') THEN 'on its way' ELSE 'open' END AS state
-         FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id JOIN billing.account own ON own.id = m.account_id JOIN catalog.plan c ON c.id = m.plan_id
+        "WITH bills AS (
+         SELECT d.membership_id, d.first_day, d.last_day, own.id AS own, own.person_id AS holder, bill.id, bill.account_id, coalesce(bill.amount_minor, d.amount_minor, 0) AS amount_minor
+         FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id JOIN billing.account own ON own.id = m.account_id
          LEFT JOIN LATERAL (SELECT i.id, i.account_id, sum(l.net_minor + l.tax_minor) AS amount_minor FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
            WHERE l.billed_days_id = d.id AND i.kind = 'invoice' GROUP BY i.id) bill ON true
-         JOIN billing.account a ON a.id = coalesce(bill.account_id, own.id)
+         WHERE m.club_id = $1 AND d.billed_by = 'harbor' AND d.created_at >= $3
+         UNION ALL
+         SELECT x.membership_id, x.first_day, x.last_day, x.account_id, own.person_id, i.id, i.account_id, i.total_minor
+         FROM platform.move_part x JOIN memberships.membership m ON m.id = x.membership_id JOIN billing.account own ON own.id = m.account_id JOIN billing.invoice i ON i.id = x.invoice_id
+         WHERE m.club_id = $1 AND i.created_at >= $3)
+         SELECT (SELECT source_key FROM platform.import_record r WHERE r.source = $2 AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
+           coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') AS payer, c.name AS plan, b.first_day, b.last_day, b.amount_minor::bigint AS amount_minor,
+           a.currency::text AS currency, CASE WHEN b.id IS NULL OR (SELECT open_minor FROM billing.invoice_standing WHERE id = b.id) <= 0 THEN 'paid'
+             WHEN EXISTS (SELECT 1 FROM billing.payment y WHERE y.invoice_id = b.id AND y.state = 'pending') THEN 'on its way' ELSE 'open' END AS state
+         FROM bills b JOIN memberships.membership m ON m.id = b.membership_id JOIN catalog.plan c ON c.id = m.plan_id JOIN billing.account a ON a.id = coalesce(b.account_id, b.own)
          LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
-         WHERE m.club_id = $1 AND d.billed_by = 'harbor' AND d.created_at >= $3 AND ($4 <> 'people' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id = own.person_id))
-         ORDER BY lower(coalesce(p.last_name, co.name)), lower(p.first_name), d.first_day",
+         WHERE $4 <> 'people' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id = b.holder)
+         ORDER BY lower(coalesce(p.last_name, co.name)), lower(p.first_name), b.first_day",
     )
     .bind(club)
     .bind(source)

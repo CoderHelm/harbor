@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { ago, count, date, many, money } from "../../format";
-import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton } from "../../ui";
+import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
 import { failure, match, type Move, other, type Turn, turnWords, useDo } from "./use";
 import { Why } from "./why";
@@ -13,7 +13,6 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
   const t = m.turns.find((o) => o.id === id);
   const [back, setBack] = useState(false);
   const go = useNavigate();
-  const give = useDo((reason: string, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/back", { params: { path: { id: m.id, turn: id } }, headers: key, body: { reason } })), () => setBack(false));
   if (!t) return <Empty title="There is no such switch" action={<Button onClick={() => go(`/move/club/${m.id}/switch`)}>Go to the switch</Button>} />;
   const what = t.what === "club" ? "The whole club" : t.name;
   const live = t.state === "switched", bills = live && !t.rehearsal && t.what !== "classes";
@@ -33,17 +32,39 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
       </Now>
       {bills && <Off move={m} turn={t} />}
       {bills && <Unbilled move={m} turn={t} />}
+      {["switched", "back", "closed"].includes(t.state) && t.what !== "classes" && !t.rehearsal && <Parts move={m} here={t.state !== "back"} />}
       {["back"].includes(t.state) && t.what !== "classes" && !t.rehearsal && <Billed move={m} turn={t} />}
       {t.state === "back" && <Changes move={m} turn={t} />}
-      {back && (
-        <Why title="Go back" does="Go back" blue busy={give.isPending} error={give.error} onClose={() => setBack(false)} onSay={(r) => give.mutate(r)} hint={t.rehearsal ? "For a rehearsal, say so." : undefined}>
-          <Effect>
-            <p>Your current system runs {t.what === "club" ? "this club" : t.name} again. Staff can no longer change it in Harbor{t.what === "classes" ? "." : ", and Harbor charges nobody."}</p>
-            <p>Harbor lists everything that was changed here since, for you to type in there. Nothing is lost.</p>
-          </Effect>
-        </Why>
-      )}
+      {back && <GoBack move={m} turn={t} onClose={() => setBack(false)} />}
     </>
+  );
+}
+
+/** The current system bills again after this, so it has to know of every bill that several people share. */
+function GoBack({ move: m, turn: t, onClose }: { move: Move; turn: Turn; onClose: () => void }) {
+  const bills = t.what !== "classes" && !t.rehearsal;
+  const params = { path: { id: m.id, turn: t.id } };
+  const q = useQuery({ queryKey: ["move", m.id, "shares", t.id], enabled: bills, queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/shares", { params })) });
+  const [told, setTold] = useState<string>();
+  const list = q.data?.shares ?? [], mark = q.data?.mark;
+  const give = useDo((reason: string, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/back", { params, headers: key, body: { reason, shares: told ?? null } })), onClose);
+  return (
+    <Why title="Go back" does="Go back" blue wide={list.length > 0} busy={give.isPending} error={give.error} hint={t.rehearsal ? "For a rehearsal, say so." : undefined}
+      ready={!bills || (!!q.data && (!list.length || told === mark))} onClose={onClose} onSay={(reason) => give.mutate(reason, { onError: () => { q.refetch(); } })}>
+      <Effect>
+        <p>Your current system runs {t.what === "club" ? "this club" : t.name} again. Staff can no longer change it in Harbor{t.what === "classes" ? "." : ", and Harbor charges nobody."}</p>
+        <p>Harbor lists everything that was changed here since, for you to type in there. Nothing is lost.</p>
+      </Effect>
+      {bills && (q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : list.length > 0 && (
+        <>
+          <p>Several people pay one bill together. Set up in your current system who pays what, before it bills again. <a className="link" href={`/v1/moves/${m.id}/turns/${t.id}/shares.csv`} download>Download the list</a></p>
+          <List label="Shared bills" first="Payer" rows={list} id={(s) => `${s.membership_id}${s.payer_id}${s.from}`} name={(s) => s.payer} sub={(s) => [s.plan, s.old_id && `number ${s.old_id}`, s.to && `until ${date(s.to)}`].filter(Boolean).join(", ")} columns={[
+            { name: "Pays", phone: true, cell: (s) => s.pays }, { name: "Amount", phone: true, right: true, cell: (s) => <>{money(s.amount_minor, s.currency)}<small>of {money(s.whole_minor, s.currency)}</small></> },
+          ]} />
+          <Tick label="Our current system has every one of these" checked={told === mark} onChange={(e) => setTold(e.target.checked ? mark : undefined)} />
+        </>
+      ))}
+    </Why>
   );
 }
 
@@ -84,12 +105,20 @@ function Unbilled({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const [about, setAbout] = useState<{ due: Due[]; there: boolean }>();
   const [through, setThrough] = useState<string | null>(null);
   const [why, setWhy] = useState("");
+  const [billed, setBilled] = useState<string[]>([]);
   const say = useDo((body: Schemas["WhoBilled"], key) => ask(api.PUT("/v1/moves/{id}/turns/{turn}/unbilled", { params: { path: { id: m.id, turn: t.id } }, headers: key, body })), () => setAbout(undefined));
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={3} />;
   const open = q.data.filter((d) => !d.reason);
-  const start = (due: Due[], there: boolean) => { setAbout({ due, there }); setThrough(due[0]!.to); setWhy(""); say.reset(); };
-  const submit = (e: FormEvent) => { e.preventDefault(); if (about && (!about.there || through)) say.mutate({ memberships: about.due.map((d) => d.membership_id), through: about.there ? through : null, reason: why }); };
+  const start = (due: Due[], there: boolean) => { setAbout({ due, there }); setThrough(due[0]!.to); setWhy(""); setBilled(due[0]!.parts.map((p) => p.id)); say.reset(); };
+  // Who was billed there is answered for one bill at a time.
+  const only = about?.there && about.due.length === 1 && about.due[0]!.parts.length > 1 ? about.due[0]! : undefined;
+  const some = only && billed.length < only.parts.length;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!about || (about.there && !through) || (only && !billed.length)) return;
+    say.mutate({ memberships: about.due.map((d) => d.membership_id), through: !about.there ? null : some ? only.to : through, only: some ? billed : null, reason: why });
+  };
   return (
     <Section title="Days nobody has billed" aside={open.length > 1 && <><TextButton onClick={() => start(open, true)}>All billed there</TextButton><TextButton onClick={() => start(open, false)}>Harbor bills all</TextButton></>}>
       {!q.data.length ? <p className="quiet">None. Every day is billed by one system.</p> : (
@@ -106,13 +135,59 @@ function Unbilled({ move: m, turn: t }: { move: Move; turn: Turn }) {
         <Dialog title={about.there ? "Your current system billed them" : "Harbor bills them"} onClose={() => setAbout(undefined)}>
           <form onSubmit={submit}>
             <p>{about.due.length === 1 ? about.due[0]!.payer : many(about.due.length, "membership")}</p>
-            {about.due.some((d) => d.parts.length > 1) && <p>Several people pay {about.due.length === 1 ? `this one: ${shared(about.due[0]!)}` : "some of these"}. Your answer counts for all of them. If only one was billed there, say so and bill the others by hand.</p>}
-            {about.there ? <DateField label="Billed there through" value={through} onChange={setThrough} known hint={through ? `Harbor bills from ${date(addDays(through, 1))}.` : undefined} error={failure(say.error, "through")} /> : <p>The next run bills these days. Be sure that nobody else has.</p>}
+            {!only && about.due.some((d) => d.parts.length > 1) && <p>Several people pay {about.due.length === 1 ? `this one: ${shared(about.due[0]!)}` : "some of these"}. Your answer counts for all of them.{about.there && " If one was left out there, answer for that bill by itself."}</p>}
+            {only && (
+              <fieldset className="which">
+                <legend>Who was billed there</legend>
+                {only.parts.map((p) => <Tick key={p.id} label={`${p.payer}, ${money(p.amount_minor, only.currency)}`} checked={billed.includes(p.id)} onChange={(e) => setBilled(e.target.checked ? [...billed, p.id] : billed.filter((b) => b !== p.id))} />)}
+              </fieldset>
+            )}
+            {only && !billed.length && <p><Problem>If nobody was, close this and choose that Harbor should bill them.</Problem></p>}
+            {some && billed.length > 0 && <p>This is for {date(only.from)} to {date(only.to)}. The others stay on a list of open parts until you bill each of them or let it go.</p>}
+            {some ? null : about.there ? <DateField label="Billed there through" value={through} onChange={setThrough} known hint={through ? `Harbor bills from ${date(addDays(through, 1))}.` : undefined} error={failure(say.error, "through")} /> : <p>The next run bills these days. Be sure that nobody else has.</p>}
             <Area label="How do you know" required maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} hint="Such as the name of the report you looked at." error={failure(say.error, "reason")} />
             {other(say.error, "through", "reason") !== undefined && <Failed error={say.error} />}
             <div className="actions"><Button onClick={() => setAbout(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={say.isPending}>Save</Button></div>
           </form>
         </Dialog>
+      )}
+    </Section>
+  );
+}
+
+type Part = Schemas["OpenPart"];
+
+/** What one of several payers still owes, because the current system billed only the others. */
+function Parts({ move: m, here }: { move: Move; here: boolean }) {
+  const q = useQuery({ queryKey: ["move", m.id, "parts"], queryFn: () => ask(api.GET("/v1/moves/{id}/parts", { params: { path: { id: m.id } } })) });
+  const [billing, setBilling] = useState<Part>();
+  const [waiving, setWaiving] = useState<Part>();
+  const params = (p: Part) => ({ path: { id: m.id, part: p.id } });
+  const bill = useDo((p: Part, key) => ask(api.POST("/v1/moves/{id}/parts/{part}/bill", { params: params(p), headers: key, body: { not_billed_elsewhere: true } })), () => setBilling(undefined));
+  const waive = useDo(({ p, reason }: { p: Part; reason: string }, key) => ask(api.POST("/v1/moves/{id}/parts/{part}/waive", { params: params(p), headers: key, body: { reason } })), () => setWaiving(undefined));
+  if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
+  if (!q.data?.length) return null;
+  const open = q.data.filter((p) => p.state === "open").length;
+  const choices = (p: Part) => [...(here ? [{ name: "Bill it in Harbor", do: () => { bill.reset(); setBilling(p); } }] : []), { name: "Let it go", do: () => { waive.reset(); setWaiving(p); } }];
+  return (
+    <Section title="Parts of bills still open">
+      <p>{open ? <Problem>Nobody has billed {many(open, "part")}. {here ? "Bill each of them, or let it go with a reason." : "Bill each of them in your current system, then let it go here."}</Problem> : "Every one is dealt with."}</p>
+      <List label="Parts of bills still open" first="Payer" rows={q.data} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.payer}</Link> : p.payer)} sub={(p) => p.plan} columns={[
+        { name: "Days", cell: (p) => `${date(p.from)} to ${date(p.to)}` },
+        { name: "Amount", phone: true, right: true, cell: (p) => money(p.amount_minor, p.currency) },
+        { name: "What happened", phone: true, right: true, cell: (p) => (p.state === "open" ? <Menu words="Settle" look="link" label={`Settle the part of ${p.payer}`} items={choices(p)} /> : p.state === "billed" ? <><Link to={`/invoices/${p.invoice_id}`}>Billed</Link><small>{p.settled_by}</small></> : <>Let go<small>{p.reason}, {p.settled_by}</small></>) },
+      ]} />
+      {billing && (
+        <Dialog title={`Bill ${billing.payer}`} onClose={() => setBilling(undefined)}>
+          <Effect><p>{billing.payer} gets a bill for {money(billing.amount_minor, billing.currency)}, and tax where it applies.</p><p><Problem>If your previous system bills this part too, {billing.payer} pays twice.</Problem></p></Effect>
+          {bill.error && <Failed error={bill.error} />}
+          <div className="actions"><Button onClick={() => setBilling(undefined)}>Cancel</Button><Button kind="blue" busy={bill.isPending} onClick={() => bill.mutate(billing)}>I have checked, bill it</Button></div>
+        </Dialog>
+      )}
+      {waiving && (
+        <Why title={`Let the part of ${waiving.payer} go`} does="Let it go" busy={waive.isPending} error={waive.error} onClose={() => setWaiving(undefined)} onSay={(reason) => waive.mutate({ p: waiving, reason })}>
+          <p>Harbor never bills these {money(waiving.amount_minor, waiving.currency)}.</p>
+        </Why>
       )}
     </Section>
   );

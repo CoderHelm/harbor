@@ -12,12 +12,25 @@ Decide on the first evening. After a week the list of changes is long, and after
 
 ## What happens
 
-1. You press **Go back** and write why.
+1. You press **Go back** and write why. If several people pay one bill together, Harbor first shows [who pays what](#bills-that-several-people-pay).
 2. At once, staff can no longer change these members in Harbor, and Harbor charges nobody.
 3. Harbor compares everything with how it was at the switch. That is the list of changes.
 4. Your old system is in charge again, and Harbor follows it as before.
 
 If a payment is still on its way to the bank, Harbor asks you to wait for it. If it did not, the old system could take the same money again.
+
+## Bills that several people pay
+
+Two parents, or a member and a company, may share one bill in Harbor. Your old system has to know this before it bills again. If it does not, it may bill one of them for everything.
+
+**Go back** therefore shows a list with every payer of such a bill: the number, what they pay and how much that is. Somebody whose share ended since the switch is on it too, with the last day. You can download it.
+
+1. Set each one up in your old system.
+2. Tick **Our current system has every one of these**. Until then Harbor does not go back.
+
+If somebody changes a share while you work through the list, Harbor asks you to read it again.
+
+**If your old system cannot share a bill,** decide with the payers who is billed for all of it, set that up there, and write it down as part of your reason.
 
 ## The list of changes
 
@@ -60,7 +73,8 @@ Do this on the same day, in this order:
 1. Download **what Harbor billed**. It has the member, the days, the amount and whether it was paid.
 2. In the old system, set the paid through date of each of them. **Do this before you turn its billing on.**
 3. Put back the payers you took off its billing, and turn its billing on.
-4. Look at the next run there before it goes out.
+4. If somebody is still open under **Parts of bills still open**, bill that part there. Then let it go in Harbor and say so.
+5. Look at the next run there before it goes out.
 
 Its billing has been off since the morning of the switch, so do not leave this for next week. Nobody is billed twice if the paid through dates are right. This is the one place where Harbor cannot check for you.
 

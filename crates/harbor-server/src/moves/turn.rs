@@ -15,7 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::handback::{self, Scope, Snapshot};
-use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, one, steps};
+use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, one, shares, steps};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
@@ -56,7 +56,7 @@ pub(crate) async fn of(db: &mut PgConnection, move_id: Uuid) -> Result<Vec<Turn>
     Ok(sqlx::query_as(crate::db::fixed(format!("{TURN} WHERE t.move_id = $1 ORDER BY t.started_at DESC, t.id DESC"))).bind(move_id).fetch_all(db).await?)
 }
 
-async fn turn(db: &mut PgConnection, move_id: Uuid, id: Uuid) -> Result<Turn> {
+pub(super) async fn turn(db: &mut PgConnection, move_id: Uuid, id: Uuid) -> Result<Turn> {
     let found = sqlx::query_as(crate::db::fixed(format!("{TURN} WHERE t.move_id = $1 AND t.id = $2"))).bind(move_id).bind(id).fetch_optional(db).await?;
     found.ok_or_else(|| Error::not_found("switch"))
 }
@@ -515,17 +515,19 @@ async fn keep_files(app: &App, db: &mut PgConnection, about: &MoveRow) -> Result
     Ok(())
 }
 
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct GoBack {
+    pub reason: String,
+    /// The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any.
+    #[serde(default)]
+    pub shares: Option<String>,
+}
+
 /// Give them back to the current system. Harbor stops changing them at once, and lists all that changed since the switch.
-#[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/back", operation_id = "switchBack", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = super::Why, responses((status = 202, body = Turn), (status = 409, body = Problem)))]
-pub async fn back(
-    State(app): State<App>,
-    caller: Caller,
-    Path((id, at)): Path<(Uuid, Uuid)>,
-    headers: HeaderMap,
-    Json(body): Json<super::Why>,
-) -> Result<Answer> {
+#[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/back", operation_id = "switchBack", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = GoBack, responses((status = 202, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, Json(body): Json<GoBack>) -> Result<Answer> {
     caller.need("imports.run")?;
-    let why = body.text()?.to_string();
+    let why = super::Why { reason: body.reason.clone() }.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/back"));
     let tx = &mut change.tx;
     alone(tx, false).await?;
@@ -555,6 +557,7 @@ pub async fn back(
             "Payments are still on their way for {names}{more}. Ask again under Billing, and go back when each has an answer."
         )));
     }
+    let shares = shares::were_told(tx, &about, &now, body.shares.as_deref()).await?;
     // Nobody can change them in Harbor from here on, so the list of changes is complete.
     sqlx::query("UPDATE platform.run_by SET runner = 'there', since = now(), charge_from = NULL, version = version + 1 WHERE id = ANY(SELECT unnest(took) FROM platform.move_turn WHERE id = $1)")
         .bind(at)
@@ -567,7 +570,7 @@ pub async fn back(
         .bind(&why)
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.return_started", ("move", id), None, None, Some(json!({ "turn": at, "reason": why }))).await?;
+    audit(tx, &caller.actor(), "move.return_started", ("move", id), None, None, Some(json!({ "turn": at, "reason": why, "shares": shares }))).await?;
     let answer = Answer::new(StatusCode::ACCEPTED, 1, &turn(tx, id, at).await?)?;
     let answer = change.finish(&app, answer).await?;
     app.start(Job::Turn(at)).await?;
@@ -823,6 +826,9 @@ pub struct WhoBilled {
     pub memberships: Vec<Uuid>,
     /// The last day the previous system billed. Left out when it did not bill these days and Harbor should.
     pub through: Option<NaiveDate>,
+    /// When several pay one bill and it billed only some of them: their ids. The parts of the others stay open until each is billed or let go. For one membership at a time.
+    #[serde(default)]
+    pub only: Option<Vec<Uuid>>,
     /// What this answer rests on, such as the number of a report.
     pub reason: String,
 }
@@ -849,6 +855,9 @@ pub async fn who_billed(
     if now.rehearsal || now.what == "classes" || !matches!(now.state.as_str(), "switched" | "closed") {
         return Err(Error::conflict("Harbor does not bill these people, so there is nothing to say."));
     }
+    if body.only.is_some() && (body.memberships.len() != 1 || body.through.is_none()) {
+        return Err(Error::invalid("only", "Say who was billed there for one membership at a time, and through which day."));
+    }
     let open = unbilled(tx, &about, &now).await?;
     for membership in &body.memberships {
         let Some(due) = open.iter().find(|d| d.membership_id == *membership) else {
@@ -857,6 +866,15 @@ pub async fn who_billed(
         if let Some(through) = body.through {
             if through < due.from {
                 return Err(Error::invalid("through", format!("{} is billed until the day before {} already.", due.payer, due.from)));
+            }
+            if let Some(only) = &body.only {
+                if through != due.to {
+                    return Err(Error::invalid(
+                        "through",
+                        format!("When only some of them were billed there, answer for all of these days: through {}.", due.to),
+                    ));
+                }
+                shares::keep(tx, &about, at, (*membership, due.from, through), only, why).await?;
             }
             joins::billed_there(tx, *membership, due.from, through, about.source()?, why).await?;
         } else {
@@ -882,7 +900,7 @@ pub async fn who_billed(
         ("move", id),
         None,
         None,
-        Some(json!({ "turn": at, "memberships": body.memberships, "through": body.through, "reason": why })),
+        Some(json!({ "turn": at, "memberships": body.memberships, "through": body.through, "only": body.only, "reason": why })),
     )
     .await?;
     let answer = Answer::new(StatusCode::OK, 1, &unbilled(tx, &about, &now).await?)?;

@@ -10,6 +10,7 @@ pub mod joins;
 pub mod look;
 pub mod owner;
 pub mod proof;
+pub mod shares;
 pub mod sheet;
 pub mod steps;
 pub mod turn;
