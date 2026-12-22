@@ -1,0 +1,56 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import api, { ask, Failure, once } from "../../api";
+import { useClub } from "../../club";
+import { Button, Dialog, lettersOf } from "../../ui";
+
+export type Once = ReturnType<typeof once>;
+
+/** A change with one key for one intention, so a press that is repeated does nothing twice. `fresh` names what has to be read again. */
+export function useChange<I, O>(send: (input: I, key: Once) => Promise<O>, { fresh = [], done }: { fresh?: string[]; done?: (answer: O, input: I) => void } = {}) {
+  const client = useQueryClient();
+  const [key, setKey] = useState(once);
+  const change = useMutation({
+    mutationFn: (input: I) => send(input, key),
+    // Done, or refused and then put right: either way the next press is a new request. Without an answer it is the same one.
+    onSettled: (_, error) => { if (!error || (error instanceof Failure && error.status > 0)) setKey(once()); },
+    onSuccess: (answer, input) => { for (const k of fresh) client.invalidateQueries({ queryKey: [k] }); done?.(answer, input); },
+  });
+  const wrong = (field: string) => (change.error instanceof Failure && change.error.field === field ? change.error.message : undefined);
+  const go = (input: I) => { if (!change.isPending) change.mutate(input); };
+  return { go, busy: change.isPending, error: change.error, wrong, clear: change.reset };
+}
+
+/** Things that belong to one club need one, also when somebody looks at all of them. */
+export function useOneClub() {
+  const { clubs, club, choose } = useClub();
+  return { clubs, club: club ?? (clubs.length === 1 ? clubs[0] : undefined), choose };
+}
+
+export const usePoints = (club?: string) => useQuery({ queryKey: ["points", club], enabled: Boolean(club), staleTime: 300_000, queryFn: () => ask(api.GET("/v1/access/points", { params: { query: { club_id: club! } } })) });
+
+/** The photo, or the first letters of the name. The number changes with the photo, so a browser may keep it. */
+export function Face({ id, name, photo, large }: { id: string; name: string; photo?: number | null; large?: boolean }) {
+  const look = large ? "face large" : "face";
+  return photo ? <img className={look} src={`/v1/people/${id}/photo?v=${photo}`} alt="" /> : <span className={look} aria-hidden="true">{lettersOf(name)}</span>;
+}
+
+/** A question before something that cannot be taken back. */
+export function Sure({ title, children, does, busy, onDo, onClose }: { title: string; children: React.ReactNode; does: string; busy?: boolean; onDo: () => void; onClose: () => void }) {
+  return <Dialog title={title} onClose={onClose}>{children}<footer><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={busy} onClick={onDo}>{does}</Button></footer></Dialog>;
+}
+
+const words: Record<string, string> = { "membership.joined": "A membership starts", "membership.state_changed": "A membership changes state", "membership.state_changed:frozen": "A membership is frozen", "membership.state_changed:ended": "A membership ends", "person.created": "Somebody is added", "person.updated": "Somebody's record changes", "booking.made": "A place is booked", "booking.cancelled": "A booking is cancelled", "sale.made": "Something is sold at a desk", "sale.returned": "Something is returned at a desk", "payment.taken": "Money is taken at a desk", "entry.let_in": "Somebody comes in", "entry.refused": "Somebody is not let in" };
+/** One without words of its own reads as Letter: filed. */
+export function eventWords(type: string) {
+  const [thing = "", what = ""] = type.split(".");
+  const plain = (t: string) => t.replace(/[_:]/g, " ");
+  return words[type] ?? `${plain(thing).replace(/^./, (c) => c.toUpperCase())}: ${plain(what)}`;
+}
+export const useEvents = () => useQuery({ queryKey: ["event-types"], staleTime: 300_000, queryFn: () => ask(api.GET("/v1/event-types")) });
+
+export function save(file: Blob, name: string) {
+  const url = URL.createObjectURL(file);
+  Object.assign(document.createElement("a"), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

@@ -58,6 +58,10 @@ A folder, or a zip of it, with a small `harbor.json` and the CSV files you have.
 
 The class files are in Harbor's own format only. They may lie in the same folder as foreign exports, and then go along as they are. New files and new optional columns are additions, so a version 1 folder keeps working.
 
+Papers signed in the old system are written down with `POST /v1/documents/signed-before`, up to 500 at a time, by the old id of each person and with the name of that system. Sending them again writes nothing twice.
+
+Packs and gift cards join the format later. Entries stay where they were made.
+
 ### Not built yet
 
 These join the format as their modules are built. The columns are the plan, so that a club can ask for the data today.

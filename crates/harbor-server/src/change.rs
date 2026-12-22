@@ -171,10 +171,14 @@ pub enum Begin {
 /// Begins a change. With an `Idempotency-Key`, a repeat of the same request gets
 /// the first answer without its secrets, and waits for it if it is still being made.
 pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
+    begin_for(app, caller.id().to_string(), headers, request, route).await
+}
+
+/// The same for a caller who is not staff, such as a member.
+pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
     let fingerprint = auth::hash(&format!("{route}\n{}", serde_json::to_string(request)?));
     let mut tx = app.pool.begin().await?;
     let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None })) };
-    let who = caller.id().to_string();
     // The insert waits here while another request holds the same key.
     let fresh = sqlx::query(
         "INSERT INTO platform.request_key (caller, key, request_hash, expires_at) VALUES ($1, $2, $3, $4)
@@ -217,8 +221,25 @@ macro_rules! begin_change {
 pub(crate) use begin_change;
 
 impl Change {
+    /// The same as `finish`, for an answer with something that is shown once. What is kept for a
+    /// repeat has these fields empty and says that it was shown before.
+    pub async fn finish_once(self, app: &App, mut answer: Answer, once: &[&str]) -> Result<Answer> {
+        for field in once {
+            answer.kept[field] = Value::Null;
+        }
+        answer.kept["shown_before"] = true.into();
+        self.finish(app, answer).await
+    }
+
     /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.
     pub async fn finish(mut self, app: &App, answer: Answer) -> Result<Answer> {
+        self.keep(&answer).await?;
+        self.tx.commit().await?;
+        app.publish().await;
+        Ok(answer)
+    }
+
+    async fn keep(&mut self, answer: &Answer) -> Result<()> {
         if let Some((who, key)) = &self.key {
             sqlx::query("UPDATE platform.request_key SET status_code = $3, etag = $4, response = $5 WHERE caller = $1 AND key = $2")
                 .bind(who)
@@ -229,9 +250,7 @@ impl Change {
                 .execute(&mut *self.tx)
                 .await?;
         }
-        self.tx.commit().await?;
-        app.publish().await;
-        Ok(answer)
+        Ok(())
     }
 }
 
@@ -281,4 +300,24 @@ pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&
     .execute(tx)
     .await?;
     Ok(())
+}
+
+/// Begins a change, or answers with what the same request was told before.
+macro_rules! begun {
+    ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
+        match $crate::change::begin($app, $caller, $headers, $body, $route).await? {
+            $crate::change::Begin::New(change) => change,
+            $crate::change::Begin::Repeat(answer) => return Ok(answer),
+        }
+    };
+}
+pub(crate) use begun;
+
+/// Turns a refusal by one of the database's own rules into words.
+pub fn refused(constraint: &str, detail: &str) -> impl FnOnce(sqlx::Error) -> Error {
+    let (constraint, detail) = (constraint.to_string(), detail.to_string());
+    move |e| match e.as_database_error().and_then(|d| d.constraint()) {
+        Some(c) if c == constraint => Error::conflict(detail),
+        _ => e.into(),
+    }
 }

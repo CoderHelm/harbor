@@ -7,10 +7,12 @@
  *   any change   > file in the bucket > queue > relay function  > event bus
  *   a charge     > file in the bucket > queue > payments function > payment provider,
  *                  and the answer comes back as a file that starts the worker
+ *   a message    > file in the bucket > queue > courier function > email or a webhook
+ *   email that came back > the account's event bus > the same queue > courier function
  *
  * The api, worker and migrate functions sit in a network whose only way out is the
- * bucket. The directory, relay, payments, helper and updater functions sit outside it
- * and cannot reach the database.
+ * bucket. The directory, relay, payments, courier, helper and updater functions sit outside
+ * it and cannot reach the database.
  */
 import { allow, arn, assumedBy, att, bucketName, NAME, policy, ref, s3, sub, tags, when } from "./names.mjs";
 import { conditions, metadata, parameters, rules } from "./parameters.mjs";
@@ -59,7 +61,7 @@ export function template({ version, files, source, helper, updater }) {
   add("Files", "AWS::S3::Bucket", {
     BucketName: sub(bucketName("files")), ...locked,
     LifecycleConfiguration: { Rules: [
-      expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("payments", "payments/", 15), expire("demo", "hosted/", 2),
+      expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("payments", "payments/", 15), expire("demo", "hosted/", 2), expire("outgoing", "outgoing/", 15), expire("sent", "sent/", 30),
       expire("directory-requests", "directory/requests/", 1), expire("directory-answers", "directory/answers/", 1),
       { Id: "old-events", Prefix: "events/", Status: "Enabled", Transitions: [{ StorageClass: "STANDARD_IA", TransitionInDays: 60 }] },
       { Id: "unfinished", Status: "Enabled", AbortIncompleteMultipartUpload: { DaysAfterInitiation: 2 } },
@@ -67,18 +69,25 @@ export function template({ version, files, source, helper, updater }) {
     // An upload needs a signed address that only a signed in person is given. This only lets a page use one.
     CorsConfiguration: { CorsRules: [{ AllowedMethods: ["PUT"], AllowedOrigins: ["https://*"], AllowedHeaders: ["content-type"], MaxAge: 3000 }] },
     NotificationConfiguration: {
-      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["updates/requests/", "UpdateRequests"], ["directory/requests/", "DirectoryRequests"], ["payments/asks/", "Payments"], ["hosted/", "Hosted"]].map(([prefix, queue]) => {
+      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["outgoing/", "Outgoing"], ["updates/requests/", "UpdateRequests"], ["directory/requests/", "DirectoryRequests"], ["payments/asks/", "Payments"], ["hosted/", "Hosted"]].map(([prefix, queue]) => {
         const one = { Event: "s3:ObjectCreated:*", Queue: att(queue), Filter: { S3Key: { Rules: [{ Name: "prefix", Value: prefix }] } } };
         // S3 tries the queue at once, so its policy has to be there. A thing that is only there in a
         // demo cannot be in DependsOn, and naming it here does the same.
         return queue === "Hosted" ? when("IsDemo", { ...one, Queue: { "Fn::Select": [0, [att(queue), ref("HostedPolicy")]] } }) : one;
       }),
     },
-  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "UpdateRequestsPolicy", "DirectoryRequestsPolicy", "PaymentsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
+  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "OutgoingPolicy", "UpdateRequestsPolicy", "DirectoryRequestsPolicy", "PaymentsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
   add("FilesPolicy", "AWS::S3::BucketPolicy", tlsOnly("files"), { DependsOn: "Files", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
 
+  // Signed papers and the seals over the audit log. The storage itself lets nobody change one, or delete one
+  // before the day it was stored with, so this bucket also stays when the stack is deleted.
+  add("Kept", "AWS::S3::Bucket", {
+    BucketName: sub(bucketName("kept")), ...locked, ObjectLockEnabled: true, VersioningConfiguration: { Status: "Enabled" },
+  }, { DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
+  add("KeptPolicy", "AWS::S3::BucketPolicy", tlsOnly("kept"), { DependsOn: "Kept", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
+
   // ------------------------------------------------------------------- queues
-  const queue = (id, name, visible, tries, rest = {}) => {
+  const queue = (id, name, visible, tries, rest = {}, more = []) => {
     add(`${id}Holding`, "AWS::SQS::Queue", { QueueName: sub(`${NAME}-${name}-holding`), MessageRetentionPeriod: 14 * DAY, SqsManagedSseEnabled: true, Tags: tags }, rest);
     add(id, "AWS::SQS::Queue", {
       QueueName: sub(`${NAME}-${name}`), VisibilityTimeout: visible, MessageRetentionPeriod: 4 * DAY, SqsManagedSseEnabled: true,
@@ -89,7 +98,7 @@ export function template({ version, files, source, helper, updater }) {
       PolicyDocument: policy({
         Effect: "Allow", Principal: { Service: "s3.amazonaws.com" }, Action: "sqs:SendMessage", Resource: att(id),
         Condition: { ArnEquals: { "aws:SourceArn": sub(s3("files")) }, StringEquals: { "aws:SourceAccount": ref("AWS::AccountId") } },
-      }),
+      }, ...more),
     }, rest);
     add(`${id}Stuck`, "AWS::CloudWatch::Alarm", {
       AlarmName: sub(`${NAME}-${name}-stuck`), AlarmDescription: `Harbor gave up on work in ${name}. It is kept for 14 days in the holding queue.`,
@@ -99,12 +108,27 @@ export function template({ version, files, source, helper, updater }) {
   };
   queue("Jobs", "jobs", 960, 3);
   queue("Events", "events", 360, 5);
+  // A wake file rests here until something is due, so it is received a few times on the way.
+  queue("Outgoing", "outgoing", 180, 10, {}, [{
+    Effect: "Allow", Principal: { Service: "events.amazonaws.com" }, Action: "sqs:SendMessage", Resource: att("Outgoing"),
+    Condition: { ArnEquals: { "aws:SourceArn": sub(arn("events", `rule/${NAME}-mail`)) } },
+  }]);
   queue("UpdateRequests", "update-requests", 960, 2);
   queue("Hosted", "hosted", 960, 3, demoOnly);
   queue("Payments", "payments", 360, 5);
   queue("DirectoryRequests", "directory-requests", 180, 3);
   add("Alerts", "AWS::SNS::Topic", { TopicName: sub(`${NAME}-alerts`), Subscription: [{ Protocol: "email", Endpoint: ref("AdminEmail") }], Tags: tags });
   add("Bus", "AWS::Events::EventBus", { Name: sub(NAME), Tags: tags });
+  // What came back of the email this install sent. Amazon SES tells it to the account's own bus.
+  add("Mail", "AWS::SES::ConfigurationSet", { Name: sub(NAME), ReputationOptions: { ReputationMetricsEnabled: true }, DeliveryOptions: { TlsPolicy: "OPTIONAL" } });
+  add("MailWord", "AWS::SES::ConfigurationSetEventDestination", {
+    ConfigurationSetName: ref("Mail"),
+    EventDestination: { Name: "came-back", Enabled: true, MatchingEventTypes: ["bounce", "complaint"], EventBridgeDestination: { EventBusArn: sub(arn("events", "event-bus/default")) } },
+  });
+  add("MailRule", "AWS::Events::Rule", {
+    Name: sub(`${NAME}-mail`), EventPattern: { source: ["aws.ses"], detail: { eventType: ["Bounce", "Complaint"], mail: { tags: { "ses:configuration-set": [sub(NAME)] } } } },
+    Targets: [{ Id: "courier", Arn: att("Outgoing") }],
+  }, { DependsOn: "OutgoingPolicy" });
 
   // ------------------------------------------------------------------ network
   add("Network", "AWS::EC2::VPC", { CidrBlock: "10.46.0.0/22", EnableDnsSupport: true, EnableDnsHostnames: true, Tags: [...tags, { Key: "Name", Value: sub(NAME) }] });
@@ -121,7 +145,8 @@ export function template({ version, files, source, helper, updater }) {
   // The one way out of the network, and it leads only to this install's files.
   add("BucketDoor", "AWS::EC2::VPCEndpoint", {
     VpcId: ref("Network"), VpcEndpointType: "Gateway", ServiceName: sub("com.amazonaws.${AWS::Region}.s3"), RouteTableIds: [ref("Routes")],
-    PolicyDocument: policy({ Effect: "Allow", Principal: "*", Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], Resource: [sub(s3("files")), sub(s3("files", "/*"))] }),
+    PolicyDocument: policy({ Effect: "Allow", Principal: "*", Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], Resource: [sub(s3("files")), sub(s3("files", "/*"))] },
+      { Effect: "Allow", Principal: "*", Action: ["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ListBucket", "s3:ListBucketVersions"], Resource: [sub(s3("kept")), sub(s3("kept", "/*"))] }),
   });
   add("FunctionGroup", "AWS::EC2::SecurityGroup", {
     GroupDescription: "Harbor functions", VpcId: ref("Network"), Tags: tags,
@@ -177,13 +202,13 @@ export function template({ version, files, source, helper, updater }) {
   };
   const rust = (role, environment = {}) => ({
     Runtime: "provided.al2023", Handler: "bootstrap", Code: { S3Bucket: sub(bucketName("release")), S3Key: programKey },
-    Environment: { Variables: { HARBOR_ROLE: role, HARBOR_LOG: "info,sqlx=warn", HARBOR_BUCKET: sub(bucketName("files")), HARBOR_DEMO: ref("Demo"), ...environment } },
+    Environment: { Variables: { HARBOR_ROLE: role, HARBOR_LOG: "info,sqlx=warn", HARBOR_BUCKET: sub(bucketName("files")), HARBOR_KEPT: sub(bucketName("kept")), HARBOR_DEMO: ref("Demo"), ...environment } },
   });
   const python = (code, environment) => ({ Runtime: "python3.13", Handler: "index.handler", Code: { ZipFile: code }, Environment: { Variables: environment } });
   const database = (user) => ({ HARBOR_VERSION: version, HARBOR_DB_HOST: att("Database", "Endpoint.Address"), HARBOR_DB_USER: user, HARBOR_DB_CA: "/var/task/rds.pem" });
   const connect = (user) => allow("rds-db:connect", { "Fn::Sub": [arn("rds-db", `dbuser:\${Cluster}/${user}`), { Cluster: att("Database", "DBClusterResourceId") }] });
   // Without this, S3 says "not allowed" about a file that is not there, instead of "not there".
-  const canTellMissing = allow("s3:ListBucket", s3("files"));
+  const canTellMissing = allow("s3:ListBucket", [s3("files"), s3("kept")]);
   const inQueue = (id) => allow(["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], att(id));
 
   // Client secrets of company directories, and the key that seals what is kept elsewhere.
@@ -228,7 +253,8 @@ export function template({ version, files, source, helper, updater }) {
     }),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*"))],
-    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
+    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", s3("files", "/documents/photos/*")),
+      allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/documents/signed/*")), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
       allow("s3:GetObject", s3("files", "/directory/public.json")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/directory/answers/*"))],
   });
   // The only function that ever holds a client secret or a pass from a directory. It cannot reach the database.
@@ -254,7 +280,22 @@ export function template({ version, files, source, helper, updater }) {
   });
   fn("Worker", "worker", {
     ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration",
-    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*"))],
+    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")),
+      allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*")),
+      // It files letters, and takes back one that was filed already. A signed copy is never deleted.
+      allow("s3:PutObject", s3("files", "/documents/*")), allow("s3:DeleteObject", [s3("files", "/documents/letters/*"), s3("files", "/documents/attachments/*")]),
+      // A person's export and the seals read here. What is past its time is deleted here, and the storage refuses the rest.
+      allow("s3:GetObject", s3("files", "/documents/*")), allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/seals/*")),
+      allow(["s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"], s3("kept", "/documents/signed/*")), allow("s3:ListBucketVersions", s3("kept")),
+      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/*")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/sent/*"))],
+  });
+  fn("Courier", "courier", {
+    ...rust("courier", { HARBOR_QUEUE: ref("Outgoing"), HARBOR_MAIL: ref("Mail") }), Timeout: 30, MemorySize: 256, DependsOn: "Release",
+    statements: [
+      inQueue("Outgoing"), allow("sqs:ChangeMessageVisibility", att("Outgoing")), canTellMissing,
+      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/outgoing/*")), allow("s3:PutObject", [s3("files", "/sent/*"), s3("files", "/jobs/*")]),
+      allow("ses:SendEmail", [arn("ses", "identity/*"), arn("ses", `configuration-set/${NAME}`)]),
+    ],
   });
   fn("Relay", "relay", {
     ...rust("relay", { HARBOR_BUS: ref("Bus") }), Timeout: 60, MemorySize: 256, DependsOn: "Release",
@@ -287,10 +328,11 @@ export function template({ version, files, source, helper, updater }) {
       allow("iam:PassRole", att("DeployRole"), { Condition: { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } } }),
     ],
   });
-  const feed = (id, target, from, size, most, rest = {}) => add(id, "AWS::Lambda::EventSourceMapping", { FunctionName: ref(target), EventSourceArn: att(from), BatchSize: size, ...(most ? { ScalingConfig: { MaximumConcurrency: most } } : {}) }, rest);
+  const feed = (id, target, from, size, most, rest = {}, more = {}) => add(id, "AWS::Lambda::EventSourceMapping", { FunctionName: ref(target), EventSourceArn: att(from), BatchSize: size, ...more, ...(most ? { ScalingConfig: { MaximumConcurrency: most } } : {}) }, rest);
   feed("WorkerFeed", "Worker", "Jobs", 1, 5);
   feed("RelayFeed", "Relay", "Events", 10, 10);
   feed("TellerFeed", "Teller", "Payments", 1, 10);
+  feed("CourierFeed", "Courier", "Outgoing", 1, 10, {}, { FunctionResponseTypes: ["ReportBatchItemFailures"] });
   // One at a time each, because someone is waiting for the answer.
   feed("DirectoryFeed", "Directory", "DirectoryRequests", 1, 10);
   feed("UpdaterFeed", "Updater", "UpdateRequests", 1, 2);

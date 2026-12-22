@@ -1,0 +1,163 @@
+//! What is coming up: once for each thing and each time, as an event like any other.
+
+use chrono::{Timelike, Utc};
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use super::prepare::live;
+use crate::access::Club;
+use crate::app::App;
+use crate::change::event;
+use crate::error::Result;
+
+struct Coming {
+    kind: &'static str,
+    event: &'static str,
+    subject: &'static str,
+    /// Finds `id`, the time it is `due` as text, and `data`. `$2` is how far ahead the club wants to know. What was
+    /// due before a club began to send is not found.
+    find: &'static str,
+}
+
+const COMING: &[Coming] = &[
+    Coming {
+        kind: "freeze_ends_soon",
+        event: "membership.freeze_ends_soon",
+        subject: "membership",
+        find: "SELECT m.id, f.ends_on::text AS due, jsonb_build_object('club_id', m.club_id) AS data
+           FROM memberships.membership_freeze f JOIN memberships.membership m ON m.id = f.membership_id JOIN sending s ON s.club_id = m.club_id
+           WHERE m.state = 'frozen' AND f.starts_on <= f.ends_on - $2::int AND s.today BETWEEN f.ends_on - $2::int AND f.ends_on AND f.ends_on - $2::int >= s.since",
+    },
+    Coming {
+        kind: "renews_soon",
+        event: "membership.commitment_ends_soon",
+        subject: "membership",
+        find: "SELECT m.id, m.commitment_ends_on::text AS due, jsonb_build_object('club_id', m.club_id) AS data
+           FROM memberships.membership m JOIN sending s ON s.club_id = m.club_id
+           WHERE m.state IN ('active', 'frozen') AND m.ends_on IS NULL AND m.starts_on <= m.commitment_ends_on - $2::int
+             AND s.today BETWEEN m.commitment_ends_on - $2::int AND m.commitment_ends_on AND m.commitment_ends_on - $2::int >= s.since",
+    },
+    // A price decided late is written about at once.
+    Coming {
+        kind: "price_will_change",
+        event: "membership.price_changes_soon",
+        subject: "membership",
+        find: "SELECT m.id, n.starts_on::text AS due, jsonb_build_object('club_id', m.club_id) AS data
+           FROM memberships.membership m JOIN sending s ON s.club_id = m.club_id
+           CROSS JOIN LATERAL (SELECT starts_on, max(created_at)::date AS known FROM memberships.membership_price_line WHERE membership_id = m.id AND starts_on > s.today GROUP BY 1 ORDER BY 1 LIMIT 1) n
+           CROSS JOIN LATERAL (SELECT sum(amount_minor) FILTER (WHERE starts_on <= s.today AND (ends_on IS NULL OR ends_on >= s.today)) AS was,
+             sum(amount_minor) FILTER (WHERE starts_on <= n.starts_on AND (ends_on IS NULL OR ends_on >= n.starts_on)) AS will FROM memberships.membership_price_line WHERE membership_id = m.id) p
+           WHERE m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= n.starts_on) AND p.was <> p.will AND s.today >= n.starts_on - s.price_days
+             AND greatest(n.starts_on - s.price_days, n.known) >= s.since AND $2::int IS NOT NULL",
+    },
+    // A course has its own message before the first day, so its classes are not reminded of one by one.
+    Coming {
+        kind: "booking_reminder",
+        event: "booking.starts_soon",
+        subject: "booking",
+        find: "SELECT b.id, c.starts_at::text AS due, jsonb_build_object('session_id', c.id, 'person_id', b.person_id, 'send_at', c.starts_at - make_interval(hours => $2)) AS data
+           FROM bookings.booking b JOIN bookings.session c ON c.id = b.session_id JOIN sending s ON s.club_id = c.club_id
+           WHERE b.state = 'booked' AND b.enrolment_id IS NULL AND c.state = 'published' AND c.starts_at BETWEEN now() + interval '1 hour' AND now() + make_interval(hours => $2 + 2)
+             AND coalesce(b.promoted_at, b.created_at) < c.starts_at - make_interval(hours => $2) AND c.starts_at - make_interval(hours => $2) >= s.sends_from",
+    },
+    Coming {
+        kind: "course_starts_soon",
+        event: "enrolment.starts_soon",
+        subject: "enrolment",
+        find: "SELECT x.id, x.first::text AS due, jsonb_build_object('offering_id', x.offering_id, 'person_id', x.person_id) AS data
+           FROM (SELECT e.id, e.offering_id, e.person_id, e.created_at, n.club_id, coalesce(greatest(e.starts_on, p.first), p.first, e.starts_on, n.starts_on) AS first
+             FROM bookings.enrolment e JOIN bookings.offering o ON o.id = e.offering_id JOIN bookings.season n ON n.id = o.season_id
+             LEFT JOIN LATERAL (SELECT min(op.starts_on) AS first FROM bookings.enrolment_part ep JOIN bookings.offering_part op ON op.id = ep.part_id WHERE ep.enrolment_id = e.id) p ON true
+             WHERE e.state = 'enrolled' AND o.state = 'published') x JOIN sending s ON s.club_id = x.club_id
+           WHERE s.today BETWEEN x.first - $2::int AND x.first AND x.first - $2::int >= s.since AND x.created_at::date < x.first - $2::int",
+    },
+    Coming {
+        kind: "method_ends_soon",
+        event: "payment_method.ends_soon",
+        subject: "payment_method",
+        find: "SELECT p.id, p.expires_on::text AS due, jsonb_build_object('club_id', a.club_id) AS data FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id JOIN sending s ON s.club_id = a.club_id
+           WHERE p.is_default AND s.today BETWEEN p.expires_on - $2::int AND p.expires_on AND p.expires_on - $2::int >= s.since
+             AND EXISTS (SELECT 1 FROM memberships.membership m WHERE m.account_id = a.id AND m.state <> 'ended')",
+    },
+    Coming {
+        kind: "paper_reminder",
+        event: "sign_link.waiting",
+        subject: "sign_link",
+        find: "SELECT l.id, l.created_at::date::text AS due, jsonb_build_object('club_id', i.club_id, 'signer_id', l.signer_person_id) AS data
+           FROM documents.sign_link l CROSS JOIN LATERAL (SELECT club_id FROM documents.link_item WHERE link_id = l.id AND document_id IS NULL LIMIT 1) i JOIN sending s ON s.club_id = i.club_id
+           WHERE l.purpose = 'sign' AND l.handed <> 'desk' AND l.after_link IS NULL AND l.finished_at IS NULL AND l.ended_at IS NULL AND l.created_at + make_interval(days => $2) BETWEEN s.sends_from AND now()",
+    },
+];
+
+const SENDING: &str = "WITH sending AS (SELECT r.club_id, r.sends_from, r.price_days, (now() AT TIME ZONE c.time_zone)::date AS today, (r.sends_from AT TIME ZONE c.time_zone)::date AS since
+   FROM messages.club_rule r JOIN platform.club c ON c.id = r.club_id WHERE r.sends_from <= now())";
+
+/// Looks at everything that comes up. Safe to run at any time and twice at once.
+pub async fn run(app: &App) -> Result<()> {
+    let actor = json!({ "kind": "clock", "name": "Harbor" });
+    let mut db = app.pool.acquire().await?;
+    let kinds = live(&mut db).await?;
+    drop(db);
+    for c in COMING {
+        let Some(kind) = kinds.iter().find(|k| k.key == c.kind && k.on) else { continue };
+        let mut tx = app.pool.begin().await?;
+        let found: Vec<(Uuid, Value)> = sqlx::query_as(crate::db::fixed(format!(
+            "{SENDING}, due AS ({}), fresh AS (INSERT INTO messages.reminded (kind, subject_id, due) SELECT $1, id, due FROM due ON CONFLICT DO NOTHING RETURNING subject_id, due)
+             SELECT d.id, d.data FROM due d JOIN fresh f ON f.subject_id = d.id AND f.due = d.due",
+            c.find
+        )))
+        .bind(c.kind)
+        .bind(kind.ahead.unwrap_or(0))
+        .fetch_all(&mut *tx)
+        .await?;
+        for (id, data) in found {
+            event(&mut tx, &actor, c.event, (c.subject, id), 1, data).await?;
+        }
+        tx.commit().await?;
+    }
+    if kinds.iter().any(|k| k.key == "staff_day" && k.on) {
+        staff_day(app, &actor).await?;
+    }
+    Ok(())
+}
+
+/// Once each morning, by the clock of the first club, and only when something needs somebody.
+async fn staff_day(app: &App, actor: &Value) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let clubs: Vec<(Uuid,)> = sqlx::query_as("SELECT id FROM platform.club ORDER BY created_at, id").fetch_all(&mut *tx).await?;
+    let Some((first,)) = clubs.first() else { return Ok(()) };
+    let clock = Club::read(&mut tx, *first).await?.clock(Utc::now());
+    if clock.hour() < 7 {
+        return Ok(());
+    }
+    let fresh = sqlx::query("INSERT INTO messages.reminded (kind, subject_id, due) VALUES ('staff_day', $1, $2) ON CONFLICT DO NOTHING")
+        .bind(Uuid::nil())
+        .bind(clock.date().to_string())
+        .execute(&mut *tx)
+        .await?;
+    if fresh.rows_affected() == 0 {
+        return Ok(());
+    }
+    let to_do = needs_somebody(&mut tx).await?;
+    if !to_do.is_empty() {
+        event(&mut tx, actor, "staff.day_began", ("staff_day", Uuid::now_v7()), 1, json!({ "to_do": to_do })).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Counts only. Who it is about is seen after signing in.
+async fn needs_somebody(db: &mut PgConnection) -> Result<Vec<String>> {
+    let counts: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT what, n FROM (VALUES
+           (1, 'Messages that did not arrive since yesterday', (SELECT count(*) FROM messages.message WHERE state IN ('failed', 'unsure', 'came_back') AND created_at > now() - interval '1 day')),
+           (2, 'Calls to other programs that were given up since yesterday', (SELECT count(*) FROM platform.webhook_delivery WHERE state = 'failed' AND finished_at > now() - interval '1 day')),
+           (3, 'Cash drawers still open from yesterday', (SELECT count(*) FROM desk.drawer WHERE closed_at IS NULL AND opened_at < now() - interval '16 hours')),
+           (4, 'Links to sign that wait longer than three days', (SELECT count(*) FROM documents.sign_link WHERE purpose = 'sign' AND finished_at IS NULL AND ended_at IS NULL AND created_at BETWEEN now() - interval '7 days' AND now() - interval '3 days'))
+         ) x (at, what, n) WHERE n > 0 ORDER BY at",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(counts.into_iter().map(|(what, n)| format!("{what}: {n}")).collect())
+}

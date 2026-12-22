@@ -5,12 +5,13 @@
 | Subject | Rule |
 | --- | --- |
 | Address | Every route starts with `/v1`. JSON in and out. The description is served at `/v1/openapi.json` and generated from the code |
-| Who is calling | A staff session cookie, or a key in `X-Api-Key`. Member tokens arrive with member sign-in |
+| Who is calling | A staff session cookie, a secret key in `X-Api-Key`, a publishable key in `X-Harbor-Key` for `/v1/public`, or a member's token for `/v1/me`. See [developers](09-developers.md) |
 | Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer. Whatever moves money or changes what somebody owes is refused with `400` and `key_needed` when it has no key. The answer is kept for a day without its secrets: a gift card's code or an address to store a card is in the first answer only, and a repeat has `null` there and `shown_once` |
 | Record versions | A read returns `ETag`. A change sends it back in `If-Match`. A stale version gets `412` |
 | Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault |
 | Lists | `limit` and `after`. The answer carries `next` when there is more |
 | Formats | Times in ISO 8601 UTC, dates as `YYYY-MM-DD`, money as `amount_minor` and `currency` |
+| Limits | Routes for other sites count requests and answer with `RateLimit` and `RateLimit-Policy`, and `429` with `Retry-After` over the limit |
 | Compatibility | Within `/v1` fields are only added. Removing or changing one needs `/v2`, with the old version kept for at least twelve months |
 
 A read only GraphQL endpoint for screens that need many related records is planned. Changes will always go through the routes above, so there is one path to audit.
@@ -26,6 +27,11 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `memberships.read`, `memberships.write` | Reading memberships and what is planned, and selling, changing and undoing |
 | `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off |
+| `desk.use` | Checking people in, selling, counting the drawer and the stock |
+| `access.manage` | Entry rules, cards, desks, doors and machines |
+| `documents.read`, `documents.write` | Reading signed copies and letters, and changing templates and what must be signed |
+| `messages.send` | Sending messages, and choosing what is sent and when |
+| `webhooks.manage` | Webhook addresses, their secrets and their deliveries |
 | `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
 | `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
 | `bookings.write` | Booking, cancelling, checking in and enrolling |
@@ -35,13 +41,15 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `export.read` | Taking all data out |
 | `audit.read` | Reading the audit log |
 | `staff.manage` | Inviting staff and giving roles, never more than one holds |
-| `settings.manage` | Sign-in providers, keys, session times, updates and how a club bills |
+| `settings.manage` | Sign-in providers, keys, websites and apps, session times, updates and how a club bills |
 
 The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, and `prove_again` for the most serious actions.
 
 Inviting staff, roles, providers and keys take a person. A key is refused there, whatever it was given.
 
 In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, saying that nobody shares a bill, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
+
+A machine beside a desk or a door has its own key. It can open only `/v1/machine`, for its own club, until it is switched off.
 
 ## Events
 
@@ -76,7 +84,7 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 | `membership.change_undone`, `membership.change_passed_over` | It was undone, or the membership had ended by then |
 | `membership.state_changed` | From and to `pending`, `active`, `frozen` or `ended`, with the day |
 | `price_increase.committed`, `price_increase.dropped` | A price increase was decided |
-| `person.merged` | Two records became one. `data` has `kept_id` and `gone_id`, and the API goes on answering to both |
+| `person.merged` | Two records became one. `data` has `kept_id` and `gone_id`, and the API goes on answering to both. A place or an enrollment that both had is there once afterwards: the other is told as `booking.cancelled` or `enrolment.cancelled` with the `kept_id` of the one that stays, so nobody has to hear that a class was cancelled |
 | `person.blocked`, `person.unblocked`, `household.changed`, `relationship.changed`, `company.added`, `company.changed` | As they say |
 
 A reader that keeps its own copy of members needs `person.merged`.
@@ -106,8 +114,22 @@ A reader that keeps its own copy of members needs `person.merged`.
 | `instructor.qualification_expiring` | A qualification runs out soon. Written once |
 | `rental.asked`, `rental.answered` | Somebody asks for a room, and gets an answer |
 
-Harbor does not send messages yet. These events are what a message will start from.
+### Messages
+
+Every message Harbor can send is a **kind**, such as `booking_made`. `GET /v1/message-kinds` lists all of them, on or off, with the event that sets each one off. Where that event does not exist yet, `missing` says so, and the kind cannot be switched on.
+
+- **A club sends nothing until it begins.** `sends_from` in `/v1/message-rules` is the moment it began. What happened before sets nothing off, and an import sets nothing off either.
+- **One event makes one message** for each kind, person and way, also after a restart. Before it leaves, Harbor asks again whether it is still true, still wanted and still allowed. A reminder for a class that moved is not sent.
+- **Texts** are blocks: `text`, `button`, `details` and `address`. Words to fill in stand in double curly brackets. Every value is escaped and no HTML is accepted. A button names a page, such as `pay`, and never an address. A text with a word nobody knows, or without something its kind must say, cannot be published.
+- **News** needs a yes, and carries the two headers of RFC 8058, so that a mailbox can stop it with one press. A text message needs a yes too. Everything else by email is about what somebody has, and goes unless they said no.
+- **Some days ahead**, Harbor writes an event of its own: `membership.freeze_ends_soon`, `membership.commitment_ends_soon`, `membership.price_changes_soon`, `booking.starts_soon`, `enrolment.starts_soon`, `payment_method.ends_soon` and `sign_link.waiting`. Webhooks can listen to these as well.
+
+A program of your own that sends messages tells Harbor what came back with `POST /v1/message-adapters/{id}/word`: `came_back`, `complained`, `stop`, `start` or `help`. The body is signed with the secret of that way out, in the same form as a webhook.
 
 ### Webhooks
 
-Planned. Each delivery is a `POST` of the event, signed with HMAC SHA-256 over the time and the body. An answer in the 200s within ten seconds counts as delivered. Anything else is tried again with growing gaps for about a day, and staff can send any delivery again.
+Each delivery is a `POST` of the event as JSON. An answer in the 200s within ten seconds counts as delivered. Anything else is tried again after 1, 5 and 30 minutes and 2, 6, 12 and 24 hours, and then given up. Staff can see every try and send any delivery again.
+
+The header `Harbor-Signature` looks like `t=1893456000,v1=5257a8...`. To check it, take HMAC SHA-256 of the time, a dot and the exact body with your secret, compare it with each `v1` and refuse a time more than five minutes from now. After a secret is changed, both the old and the new one sign for 24 hours, so there are two `v1`.
+
+Addresses must use https and be on the public internet. Harbor checks the address again each time it connects and does not follow redirects, so a name cannot be pointed at a private network later. On your own machine, `harbor serve --allow-private-webhooks` turns that off.

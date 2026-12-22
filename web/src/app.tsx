@@ -5,6 +5,8 @@ import { Failure } from "./api";
 import { areasFor, placeOf, places } from "./areas";
 import { useClub } from "./club";
 import { Palette } from "./palette";
+import { Sign } from "./pages/desk/sign";
+import { Stop } from "./pages/desk/stop";
 import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
 import { Profile } from "./pages/settings/profile";
@@ -16,6 +18,8 @@ import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Me
 export function App() {
   const { pathname } = useLocation();
   if (pathname === "/sign-in") return <SignIn />;
+  if (pathname === "/sign") return <Sign />;
+  if (pathname === "/stop") return <Stop />;
   return <SignedIn />;
 }
 

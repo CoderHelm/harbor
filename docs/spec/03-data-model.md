@@ -24,14 +24,24 @@ Tables marked **built** exist today. The others are the agreed shape for work on
 | `household`, `household_member` | People who share a home, and each person in it | built |
 | `relationship_kind`, `relationship` | A kind of tie, and one person's standing toward another with its rights | built |
 | `person_note` | A note staff wrote | built |
-| `login_identity`, `login_invite` | A member's login, and an invitation to take over a profile | |
 | `person_merge` | Two records of one person made one: both as they were, what was chosen, who did it and why | built |
 | `company`, `company_agreement`, `company_employee` | A company and where its bills go, what it agreed to pay, and a person on its list | built |
 | `person_field`, `person_field_value` | A field the club adds, and its values | |
-| `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built. Buying is checked today, the others wait for the areas they belong to |
-| `consent` | A yes or no to contact | |
+| `person_photo` | The photo the front desk sees | built |
+| `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built. Coming in, buying and signing in are checked today, booking is not yet |
 
 Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
+
+### Members on other sites
+
+Kept in the schema `members`. See [developers](09-developers.md).
+
+| Table | One row is | |
+| --- | --- | --- |
+| `app` | A website or phone app the club lets in, with its publishable key and allowed origins | built |
+| `attempt` | One visit to the sign-in page | built |
+| `session`, `token` | A member signed in through one app, and its tokens, stored as hashes | built |
+| `rate` | How often somebody called in one minute or hour | built |
 
 ### Catalog
 
@@ -43,7 +53,6 @@ Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
 | `entitlement_kind`, `product_entitlement` | What a purchase lets a person do | |
 | `policy` | A freeze, cancellation, unpaid balance or booking rule | |
 | `accounting_map` | The account and tax category for a product at a club | |
-| `document_template`, `form`, `document_requirement`, `message_trigger` | Paperwork and messages | |
 
 When versioned products arrive, each existing plan becomes version one of a product and memberships keep pointing at it.
 
@@ -120,9 +129,51 @@ A club that is moving can keep its classes in its old system for a while and hav
 
 A course, a camp or a league season is an `offering` that people enroll in. An enrollment gives a place in each of its sessions. A room held for upkeep is a `space_hold`, so nobody needs to invent a fake class to block a room.
 
-### Access and documents
+### Access
 
-`desk`, `door`, `machine`, `entry_credential`, `entry`, `allow_list_version`, `file`, `document`, `signature`, `form_answer`, `message_log`. None are built yet.
+| Table | One row is | |
+| --- | --- | --- |
+| `club_rule`, `plan_access` | What a club chose about coming in, and where and when a plan opens the door | built |
+| `signing_key` | The key that signs entry codes and allow lists | built |
+| `card_system`, `entry_credential` | Where cards come from, and one person's card or barcode | built |
+| `point`, `machine_kind`, `machine` | A desk or a door, and a computer beside it with its own key | built |
+| `entry`, `entry_undone`, `guest_pass` | Someone came or was turned away, that this was a mistake, and a guest of a member | built |
+
+### Desk
+
+| Table | One row is | |
+| --- | --- | --- |
+| `item`, `item_barcode`, `item_club` | Something sold at a desk, its barcodes, and its price and count at a club | built |
+| `stock_movement` | Why a count changed: a sale, a return, a delivery, a recount, a transfer, an adjustment or a write off | built |
+| `sale`, `sale_line`, `sale_payment` | A sale or a return, what was in it and how it was paid | built |
+| `club_pay_method`, `drawer` | How a club lets people pay, and a cash drawer from opening to its count | built |
+
+### Documents
+
+| Table | One row is | |
+| --- | --- | --- |
+| `template`, `template_version` | A text people sign or receive, and one version of it, fixed once published | built |
+| `requirement`, `letter_rule` | Who must sign what and how often, and which letter an event writes | built |
+| `sign_link`, `link_item` | A link that lets one person sign, once, what it covers and how it was handed over | built |
+| `document`, `answer`, `attachment` | A signed copy or a letter, an answer to one of its questions, and a file staff added | built |
+| `club_rule`, `right_proof` | How a club lets people sign, and how staff know that somebody may sign for a child | built |
+| `withdrawal` | Why a signed paper no longer counts, and since when | built |
+| `keep_rule`, `hold`, `forget_request` | How long each kind is kept, what stops deleting for a claim, and who asked for papers to be deleted and who agreed | built |
+
+### Messages
+
+| Table | One row is | |
+| --- | --- | --- |
+| `adapter`, `sender_check` | How messages leave, and what the domain of a sender said about SPF, DKIM and DMARC | built |
+| `setup`, `club_rule` | Where buttons lead, and for each club when it began to send, its address, quiet hours and limit for a day | built |
+| `kind_rule`, `own_kind` | What was chosen for a kind of message, and the kinds a club made for events of its choice | built |
+| `text_version` | A draft or a published text of a kind, by club and language. A published one is never edited | built |
+| `reminded` | One thing that came up and was written about, so that it is written about once | built |
+| `address_stop` | An address nothing is sent to any more, and why | built |
+| `stop_link` | The code behind a link that stops news, as a hash | built |
+| `person_language` | The language somebody is written to in | built |
+| `consent` | A yes or no from one person for one channel | built |
+| `message` | One message to one person, and what became of it | built |
 
 ### Platform
 
@@ -132,6 +183,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `staff_user`, `staff_session`, `sign_in_link` | A staff member, a signed in browser, a link that works once | built |
 | `api_key` | A key a system calls with, stored as a hash | built |
 | `audit_log` | Who did what, with before and after | built |
+| `audit_seal` | A fingerprint over each stretch of the audit log and the seal before it | built |
 | `outbox_event` | An event, saved with its change | built |
 | `request_key` | A change request already seen, with its answer | built |
 | `import_batch`, `import_file`, `import_record`, `import_problem` | A load, its files, what each row became, and each refused row | built |
@@ -141,7 +193,8 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `feed` | A system Harbor follows, how often it delivers and what makes a delivery odd | built |
 | `move_change`, `incoming_change` | A change made in Harbor that the old system has to get, and one from the old system that was not applied | built |
 | `move_membership` | How a membership stood with its changes when it was given back. Its files count again from there. `membership.given_back_at` is that moment. What Harbor billed before it keeps its payer, its price and its parts, and is never corrected | built |
-| `legal_entity`, `role`, `role_grant`, `setting`, `webhook_subscription`, `webhook_delivery` | The rest of running an organization | |
+| `webhook_endpoint`, `webhook_delivery`, `webhook_try` | An address that is told about events, one event for it, and each time it was sent | built |
+| `legal_entity`, `role`, `role_grant`, `setting` | The rest of running an organization | |
 
 ## What the database itself refuses
 
@@ -163,6 +216,10 @@ These hold even if the program has a bug.
 - An invoice that does not add up, or one settled for more than it comes to.
 - Giving back more than was taken, or spending more credit than there is.
 - Two charges on their way for the same payer.
+- Changing a signed copy, or deleting one before its time.
+- Changing or deleting an entry, a sale, a stock movement, a yes or no to messages, or a published template. Only when two records of one person become one do they follow to the record that is kept, and a no on either record stays a no. While the papers of one of them are being deleted, the two cannot be made one.
+- A return of more than was sold.
+- The same entry from a machine, or the same message for one event and person, twice.
 - Two things in one room at one time, counting the minutes kept free after a session.
 - An instructor in two places at one time, at any club, or teaching while away.
 - One place, one waitlist place or one spot more than there is.

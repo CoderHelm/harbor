@@ -209,7 +209,9 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
             } else {
                 ""
             };
-            let id = f.add("people", "P", &[&first, last, "", &born.to_string(), category, club, "active", &joined_text]);
+            // In one home nobody wrote down a birth date, and staff said that they are adults.
+            let (born, adult) = if homes == 3 && !child { (String::new(), "true") } else { (born.to_string(), "") };
+            let id = f.add("people", "P", &[&first, last, "", &born, adult, category, club, "active", &joined_text]);
             Person { id, first }
         };
         let grown: Vec<Person> = (0..adults).map(|_| person(&mut f, &mut d, false)).collect();
@@ -341,8 +343,8 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
     }
     if mistakes {
         let (a, club) = ("P-00001", clubs[0].as_str());
-        f.add("people", "P", &["Wrong", "Birthday", "", "03/14/1988", "", club, "active", ""]);
-        let bad = f.add("people", "P", &["", "Noname", "", "", "", club, "active", ""]);
+        f.add("people", "P", &["Wrong", "Birthday", "", "03/14/1988", "", "", club, "active", ""]);
+        let bad = f.add("people", "P", &["", "Noname", "", "", "", "", club, "active", ""]);
         f.add("contacts", "K", &[&bad, "email", "someone@example.com", "", "", "", "", "", "", "", ""]);
         f.add("contacts", "K", &[a, "email", "not an email", "", "", "", "", "", "", "", ""]);
         f.add("contacts", "K", &[a, "email", "second.primary@example.com", "", "", "", "", "", "", "", "true"]);

@@ -20,7 +20,7 @@ flowchart TD
   worker --> db
 ```
 
-How longer work, sign-in questions and events travel:
+How longer work, sign-in questions, events and messages travel:
 
 ```mermaid
 flowchart TD
@@ -37,9 +37,12 @@ flowchart TD
   q3 --> payments[Payments function]
   payments --> provider[Payment provider]
   payments -- answers --> files
+  files -- messages --> q4[Queue]
+  q4 --> courier[Courier function]
+  courier --> out[Email and webhooks]
 ```
 
-- **The API and the worker have no route to the internet.** They reach the database and the file bucket, and nothing else. The relay can reach the event bus, the payments function can reach the payment provider, and neither can reach the database.
+- **The API and the worker have no route to the internet.** They reach the database and the install's own buckets, and nothing else. The relay can reach the event bus, the payments function can reach the payment provider, and the courier sends email through Amazon SES and calls webhooks. Each writes a file with how it ended, and none of them can reach the database.
 - **Company directories are asked by a function of their own.** The API leaves a question as a file under `directory/requests/`, and the answer comes back as one. That function holds the client secrets and cannot reach the database. What the API must keep, such as the pass for the hourly check, is sealed so that only that function can open it.
 - **Longer work is a file in the bucket.** Checking and loading an import or writing an export starts as a small file under `jobs/`, which puts a message in a queue. A job that needs more than one turn saves its place and puts itself back in line.
 - **Another system's database is read from outside.** `harbor bring` runs on a computer that system already lets in, and hands over files with a key like any other caller. The install itself opens no connection to it.
@@ -74,6 +77,7 @@ Compiling the interface from Rust was considered. The back office depends on foc
 | `crates/harbor-core` | Rules with no database and no network: money, dates, the import format and its checks |
 | `crates/harbor-server` | The `harbor` program: API, sign-in, storage, imports, exports, command line |
 | `crates/harbor-server/migrations` | Database changes, as plain SQL |
+| `crates/harbor-desk` | The small program beside a desk or a door: scanners, doors, and entries while the link is down |
 | `web` | The back office |
 | `infra` | The CloudFormation template, and the two small Python functions that install and update |
 | `installer`, `install.sh` | The terminal install |

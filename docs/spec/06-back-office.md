@@ -14,7 +14,7 @@ Staff use this all day, often with someone standing in front of them. It should 
 
 - **Frame.** A black bar with the areas, and a white one below it with the pages of the open area and the club somebody works in. On a phone the areas are behind a menu button. Every page is one line in `web/src/areas.tsx`; the bars, the menu, the search and the addresses all read it.
 - **Type.** One family, Figtree. A page title is 36 pixels, a section title 21, text 15 and small text 14. Nothing is smaller. Digits have equal widths, so money, dates and counts line up.
-- **Color.** Neutral greys, defined once for light and once for dark in `web/src/styles.css`. Blue is for links and for the button that moves money or finishes a job. Red is for a problem, in words. There is no other color, and a status is always a word.
+- **Color.** Neutral greys, defined once for light and once for dark in `web/src/styles.css`. Blue is for links and for the button that moves money or finishes a job. Red is for a problem, in words. Green is only the answer at the front desk. There is no other color, and a status is always a word.
 - **Rows.** A list is plain rows: a bold first line, a quiet second one, a thin line between. Facts are a label and a value. A box with a border is only for one thing that needs doing now.
 - **Space.** 1280 pixels wide at most. Space and a black line separate sections, not boxes.
 - **Buttons.** One black button on a page, for its main action.
@@ -41,7 +41,16 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Settings, Move data | Bring files, check, preview, load, reconcile, take data out | built |
 | Settings, Activity | The audit log in words | built |
 | Settings, Updates | The running version and the next one | built |
-| Front desk | Scan, see, sell, let in | |
+| Front desk | Scan, see, let in or turn away, sell, count the drawer | built |
+| Entries | Who came in, and who was not let in | built |
+| Desk sales | Receipts, returns and cash drawers | built |
+| Stock | What is sold, counts, deliveries and what is running low | built |
+| Documents | Who still has to sign, the texts, letters and what must be signed | built |
+| Signing | What a member or a parent signs, on their own phone or at the desk | built |
+| Settings, Access | Entry rules, desks, doors and machines | built |
+| Settings, Messages | What was sent and what did not arrive, every kind of message with its text, and how each club writes | built |
+| Stop news | What a link under news opens, without signing in | built |
+| Settings, Webhooks | Addresses, their deliveries and each try | built |
 | Schedule, Classes | The day and the week, moving classes, rosters and check in | built |
 | Schedule, Weekly plan | Classes that repeat, made weeks ahead, published after a look at what changes | built |
 | Schedule, Programs | Seasons, lessons, camps and leagues with enrollment and waitlists | built, payment comes with billing |
@@ -60,7 +69,7 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Settings, Sign-in | Company directories, two step, how long a sign-in lasts | built |
 | Settings, API keys | Keys for other programs | built |
 | Your account | Your role, how you sign in, and where you are signed in | built |
-| Settings, the rest | Clubs, webhooks | |
+| Settings, the rest | Clubs | |
 
 ## Changing a membership
 

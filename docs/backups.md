@@ -29,7 +29,7 @@ Aurora always restores into a new database cluster and leaves the running one al
 ## What is not in a snapshot
 
 - **Staff sign-in.** Staff are in Amazon Cognito. After installing from a snapshot, the first admin gets a new first password by email and the others are added again.
-- **Files.** Uploaded files are deleted after seven days in any case. The bucket also keeps past events, and it stays when the stack is deleted unless you chose otherwise.
+- **Files.** Files uploaded for a move are deleted after seven days in any case. The bucket also keeps past events, and it stays when the stack is deleted unless you chose otherwise.
 
 ## Rehearse it
 

@@ -30,4 +30,4 @@ On your own machine there is no bus. Events are written as files under `events/`
 
 ## Webhooks
 
-There are none yet. How they will work is settled in [the spec](spec/04-api-and-events.md#webhooks), and they are part of the second milestone on the [roadmap](spec/08-roadmap.md).
+Under **Webhooks** in the back office you add an address of your own and choose which events it hears. Each one is signed and tried again when your side does not answer, and you can see every try. [How to check the signature, and what is sent](spec/04-api-and-events.md#webhooks).

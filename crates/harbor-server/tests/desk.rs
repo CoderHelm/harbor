@@ -1,0 +1,351 @@
+//! Coming in, guests, cards and sales, on a real database.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::Client;
+use common::desk::{Place, account, id, member, person, place};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_scan_lets_in_or_says_why_not(pool: PgPool) {
+    let p = place(pool).await;
+    p.made(&format!("/v1/people/{}/cards", p.ada), json!({ "value": "TW0001" })).await;
+    let no = p.scan("tw0001").await;
+    assert_eq!(
+        (no["kind"].as_str(), no["card"]["decision"]["reason"].as_str(), no["entry"]["let_in"].as_bool()),
+        (Some("person"), Some("no_membership"), Some(false))
+    );
+
+    let m = member(&p.app.pool, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
+    let yes = p.scan("TW0001").await;
+    assert_eq!((&yes["card"]["decision"]["allowed"], &yes["entry"]["let_in"], &yes["again"]), (&json!(true), &json!(true), &json!(false)));
+    // The same card a moment later is the same visit.
+    let again = p.scan("TW0001").await;
+    assert_eq!((&again["again"], &again["entry"]["id"]), (&json!(true), &yes["entry"]["id"]));
+
+    // Everything that can stop someone, through the whole path.
+    let db = &p.app.pool;
+    let ask = async || {
+        let r = p.staff.get(&format!("/v1/desk/people/{}?club_id={}", p.ada, p.club)).await;
+        r.body["decision"]["reason"].as_str().unwrap().to_string()
+    };
+    assert_eq!(ask().await, "ok");
+    sqlx::query("INSERT INTO memberships.membership_freeze (id, membership_id, starts_on) VALUES ($1, $2, current_date - 2)")
+        .bind(Uuid::now_v7())
+        .bind(m)
+        .execute(db)
+        .await
+        .unwrap();
+    assert_eq!(ask().await, "frozen");
+    sqlx::query("DELETE FROM memberships.membership_freeze").execute(db).await.unwrap();
+    let other = p.staff.get(&format!("/v1/desk/people/{}?club_id={}", p.ada, p.other_club)).await;
+    assert_eq!(other.body["decision"]["reason"], "other_club");
+    let hours = json!({ "stretches": [{ "every_club": true, "days": [1, 2, 3, 4, 5, 6, 7], "opens": 0, "closes": 1440 }] });
+    assert_eq!(p.staff.send("PUT", &format!("/v1/access/plans/{}", p.plan), Some(hours)).await.status, 200);
+    let other = p.staff.get(&format!("/v1/desk/people/{}?club_id={}", p.ada, p.other_club)).await;
+    assert_eq!(other.body["decision"]["reason"], "ok");
+
+    // Owing stops nobody until the club says so.
+    let a = account(db, p.ada, p.club).await;
+    owe(db, a, 12_900).await;
+    assert_eq!(ask().await, "ok");
+    let rule = |limit: Value, version| json!({ "club_id": p.club, "owes_limit_minor": limit, "code_seconds": 30, "allow_list_hours": 24, "guest_passes_month": 2, "version": version });
+    assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!(10_000), 0))).await.status, 200);
+    assert_eq!(ask().await, "owes");
+    assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!(20_000), 0))).await.status, 412);
+    assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!(20_000), 1))).await.status, 200);
+    assert_eq!(ask().await, "ok");
+    sqlx::query("UPDATE people.person SET status = 'closed' WHERE id = $1").bind(p.ada).execute(db).await.unwrap();
+    assert_eq!(ask().await, "closed");
+}
+
+async fn owe(db: &PgPool, account: Uuid, amount: i64) {
+    let mut tx = db.begin().await.unwrap();
+    let txn = Uuid::now_v7();
+    for (code, a, n) in [("receivable", Some(account), amount), ("opening", None, -amount)] {
+        sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor) VALUES ($1, $2, current_date, $3, $4, $5, 'USD', '{}')")
+            .bind(Uuid::now_v7())
+            .bind(txn)
+            .bind(code)
+            .bind(a)
+            .bind(n)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn ten_scans_at_once_are_one_visit(pool: PgPool) {
+    let p = place(pool).await;
+    member(&p.app.pool, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    p.made(&format!("/v1/people/{}/cards", p.ada), json!({ "value": "TW0001" })).await;
+    let scans: Vec<_> = (0..10).map(|_| p.scan("TW0001")).collect();
+    let mut fresh = 0;
+    for s in futures(scans).await {
+        fresh += usize::from(s["again"] == json!(false));
+    }
+    assert_eq!((fresh, p.one::<i64>("SELECT count(*) FROM access.entry").await), (1, 1));
+}
+
+/// Runs them at the same time, on this one thread: every wait in the database lets the others go on.
+async fn futures<F: Future>(all: Vec<F>) -> Vec<F::Output> {
+    let mut all: Vec<_> = all.into_iter().map(|f| (Box::pin(f), None)).collect();
+    std::future::poll_fn(|cx| {
+        for (f, out) in all.iter_mut().filter(|a| a.1.is_none()) {
+            if let std::task::Poll::Ready(v) = f.as_mut().poll(cx) {
+                *out = Some(v);
+            }
+        }
+        if all.iter().all(|a| a.1.is_some()) { std::task::Poll::Ready(()) } else { std::task::Poll::Pending }
+    })
+    .await;
+    all.into_iter().map(|a| a.1.unwrap()).collect()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn codes_change_and_cards_end(pool: PgPool) {
+    let p = place(pool).await;
+    member(&p.app.pool, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    let code = p.staff.get(&format!("/v1/people/{}/entry-code", p.ada)).await.body;
+    assert!(code["picture"].as_str().unwrap().contains("<svg"));
+    assert_eq!(p.scan(code["code"].as_str().unwrap()).await["entry"]["how"], "code");
+    let mut forged = code["code"].as_str().unwrap().to_string();
+    forged.replace_range(20..21, if &forged[20..21] == "A" { "B" } else { "A" });
+    assert_eq!(p.scan(&forged).await["kind"], "unknown");
+
+    let cards = format!("/v1/people/{}/cards", p.ada);
+    // A card from the old system works, and can be switched off.
+    sqlx::query("INSERT INTO people.person_external_ref (id, person_id, system, value) VALUES ($1, $2, 'card', 'OLD7'), ($3, $2, 'legacy', 'P-77')")
+        .bind(Uuid::now_v7())
+        .bind(p.ada)
+        .bind(Uuid::now_v7())
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
+    assert_eq!(p.scan("old7").await["kind"], "person");
+    assert_eq!(p.scan("P-77").await["kind"], "unknown", "an old number that is not a card opens nothing");
+    assert_eq!(p.post(&format!("/v1/people/{}/cards", p.leo), json!({ "value": "OLD7" })).await.status, 409);
+    assert_eq!(p.post(&format!("{cards}/end"), json!({ "value": "OLD7", "reason": "" })).await.status, 422);
+    assert_eq!(p.post(&format!("{cards}/end"), json!({ "value": "OLD7", "reason": "Lost" })).await.status, 200);
+    let lost = p.scan("OLD7").await;
+    assert_eq!((&lost["card"]["decision"]["reason"], &lost["entry"]["let_in"]), (&json!("card_ended"), &json!(false)));
+    // Found again by someone else, the plastic can be used once more.
+    p.made(&format!("/v1/people/{}/cards", p.leo), json!({ "value": "OLD7" })).await;
+    assert_eq!(p.scan("OLD7").await["card"]["first_name"], "Leo");
+    assert_eq!(p.post(&cards, json!({ "value": "4111 1111 1111 1111" })).await.status, 422);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn letting_in_against_the_rules_needs_a_reason_and_can_be_taken_back(pool: PgPool) {
+    let p = place(pool).await;
+    let ask = |let_in: bool, note: Value| p.post("/v1/desk/entries", json!({ "club_id": p.club, "person_id": p.ada, "let_in": let_in, "note": note }));
+    let r = ask(true, json!(null)).await;
+    assert_eq!((r.status.as_u16(), r.body["field"].as_str()), (422, Some("note")));
+    assert_eq!(ask(false, json!(" ")).await.status, 422);
+    let r = ask(true, json!("Trial day")).await;
+    assert_eq!((r.status.as_u16(), &r.body["overruled"], &r.body["reason"]), (201, &json!(true), &json!("no_membership")));
+    let undo = format!("/v1/desk/entries/{}/undo", id(&r.body));
+    assert_eq!(p.post(&undo, json!({})).await.body["undone"], true);
+    assert_eq!(p.post(&undo, json!({})).await.status, 409);
+    let page = p.staff.get(&format!("/v1/desk/entries?club_id={}", p.club)).await.body;
+    assert_eq!((&page["in_today"], page["entries"].as_array().unwrap().len()), (&json!(0), 1), "taken back, it stays in the log");
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action IN ('entry.overruled', 'entry.undone')").await, 2);
+    // The log itself cannot be changed, whoever asks.
+    for sql in ["UPDATE access.entry SET let_in = false", "DELETE FROM access.entry", "TRUNCATE access.entry CASCADE"] {
+        assert!(sqlx::query(sql).execute(&p.app.pool).await.is_err(), "{sql}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn somebody_who_is_blocked_comes_in_nowhere(pool: PgPool) {
+    let p = place(pool).await;
+    member(&p.app.pool, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
+    p.made(&format!("/v1/people/{}/cards", p.ada), json!({ "value": "TW0001" })).await;
+    let made = p.made("/v1/access/machines", json!({ "point_id": p.desk, "club_id": p.club, "name": "Left", "kind": "desk" })).await;
+    let paired = Client::new(&p.app).with("x-harbor-pair", made["code"].as_str().unwrap()).send("POST", "/v1/machine/pair", None).await;
+    assert_eq!(paired.status, 200, "{}", paired.body);
+    let machine = Client::new(&p.app).with("x-harbor-machine", paired.body["key"].as_str().unwrap());
+    let check = async || machine.send("POST", "/v1/machine/check", Some(json!({ "text": "TW0001" }))).await.body["decision"].clone();
+    let on_list = async || machine.get("/v1/machine/allow-list").await.body["list"].as_str().unwrap().contains(&p.ada.to_string());
+    assert_eq!((check().await["allowed"].clone(), on_list().await), (json!(true), true));
+
+    let block = p.made(&format!("/v1/people/{}/blocks", p.ada), json!({ "scope": ["enter", "buy"], "reason": "Took a towel", "club_id": p.club })).await;
+    let desk = p.scan("TW0001").await;
+    let decision = &desk["card"]["decision"];
+    assert_eq!((&decision["reason"], &desk["entry"]["let_in"]), (&json!("blocked"), &json!(false)));
+    assert!(decision["words"].as_str().unwrap().contains("Took a towel"));
+    // A door says no and does not say why, also without its link.
+    let door = check().await;
+    assert_eq!((&door["allowed"], &door["words"]), (&json!(false), &json!("Please ask at the desk.")));
+    assert!(!on_list().await);
+    // A reason at the desk does not lift it.
+    let anyway = json!({ "club_id": p.club, "person_id": p.ada, "let_in": true, "note": "Only for today" });
+    assert_eq!(p.post("/v1/desk/entries", anyway).await.status, 409);
+    let towel = item(&p, "Towel", 500, 5).await;
+    let sale = json!({ "club_id": p.club, "person_id": p.ada, "lines": [{ "item_id": towel, "quantity": 1, "unit_minor": 500 }], "payments": [] });
+    let r = p.post("/v1/desk/sales", sale).await;
+    assert!(r.status == 409 && r.body["detail"].as_str().unwrap().contains("Took a towel"), "{}", r.body);
+    // The rest of the family, and once it is lifted.
+    let leo = p.staff.get(&format!("/v1/desk/people/{}?club_id={}", p.leo, p.club)).await.body;
+    assert_eq!(leo["decision"]["reason"], "ok");
+    sqlx::query("UPDATE people.block SET lifted_at = now(), lifted_by = '{}' WHERE id = $1").bind(id(&block)).execute(&p.app.pool).await.unwrap();
+    assert_eq!(check().await["allowed"], true);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn guests_are_counted_and_a_pass_works_once(pool: PgPool) {
+    let p = place(pool).await;
+    let ask = |name: &str, extra: Value| p.post("/v1/desk/guests", json!({ "club_id": p.club, "host_person_id": p.ada, "name": name, "extra_reason": extra }));
+    // Four at once, and two are left.
+    let all = futures(vec![ask("Una", json!(null)), ask("Dov", json!(null)), ask("Tre", json!(null)), ask("Kai", json!(null))]).await;
+    assert_eq!(all.iter().filter(|r| r.status == 201).count(), 2);
+    assert_eq!(ask("Mina", json!("Birthday party")).await.status, 201);
+    let pass = id(&all.iter().find(|r| r.status == 201).unwrap().body);
+    assert_eq!(p.scan(&format!("GP{pass}")).await["kind"], "guest");
+    let enter = || p.post("/v1/desk/entries", json!({ "club_id": p.club, "guest_pass_id": pass, "let_in": true }));
+    let both = futures(vec![enter(), enter()]).await;
+    let mut codes: Vec<u16> = both.iter().map(|r| r.status.as_u16()).collect();
+    codes.sort_unstable();
+    assert_eq!(codes, [201, 409]);
+    assert_eq!(p.post(&format!("/v1/desk/guests/{pass}/cancel"), json!({})).await.status, 409);
+}
+
+async fn item(p: &Place, name: &str, price: i64, on_hand: i32) -> Uuid {
+    id(&p.made("/v1/stock", json!({ "club_id": p.club, "name": name, "barcodes": [format!("BC-{name}")], "price_minor": price, "tax_rate": 800, "counted": true, "on_hand": on_hand })).await)
+}
+
+async fn balanced(p: &Place) {
+    assert_eq!(
+        p.one::<i64>("SELECT count(*) FROM (SELECT txn_id FROM billing.ledger_entry GROUP BY txn_id, currency HAVING sum(amount_minor) <> 0) x").await,
+        0
+    );
+}
+
+async fn on(p: &Place, code: &str) -> i64 {
+    sqlx::query_scalar("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_entry WHERE ledger_code = $1")
+        .bind(code)
+        .fetch_one(&p.app.pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
+    let p = place(pool).await;
+    let balls = item(&p, "Balls", 500, 10).await;
+    assert_eq!(p.scan("BC-Balls").await["item"]["on_hand"], 10);
+    let drawer = id(&p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 10_000 })).await);
+    // Two of them at 5.00, with 8 percent on top.
+    let sale = |unit: i64, pay: Value| json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "lines": [{ "item_id": balls, "quantity": 2, "unit_minor": unit }], "payments": pay });
+    let cash = |n: i64| json!([{ "method": "cash", "amount_minor": n }]);
+    assert_eq!(p.post("/v1/desk/sales", sale(400, cash(864))).await.status, 409, "the price changed since");
+    assert_eq!(p.post("/v1/desk/sales", sale(500, cash(1000))).await.status, 422);
+    assert_eq!(p.post("/v1/desk/sales", sale(500, json!([{ "method": "gift_card", "amount_minor": 1080 }]))).await.status, 422, "not a way this club takes");
+    assert_eq!(p.scan("BC-Balls").await["item"]["on_hand"], 10, "a refused sale leaves nothing behind");
+    let sold = p
+        .made(
+            "/v1/desk/sales",
+            sale(500, json!([{ "method": "cash", "amount_minor": 80 }, { "method": "on_account", "amount_minor": 1000, "payer_id": p.ada }])),
+        )
+        .await;
+    assert_eq!((on(&p, "desk_cash").await, on(&p, "receivable").await, on(&p, "desk_sales").await, on(&p, "sales_tax").await), (80, 1000, -1000, -80));
+    assert_eq!(p.scan("BC-Balls").await["item"]["on_hand"], 8);
+    // Leo is paid for by Ada, so Ada's account may be used, and Leo's own cannot stand in for a stranger's.
+    let stranger = person(&p.app.pool, p.club, "Una", "1990-01-01").await;
+    assert_eq!(p.post("/v1/desk/sales", sale(500, json!([{ "method": "on_account", "amount_minor": 1080, "payer_id": stranger }]))).await.status, 422);
+
+    // Two returns of the same two, at once: only one goes through.
+    let returns = format!("/v1/desk/sales/{}/returns", id(&sold));
+    let back = || {
+        p.post(&returns, json!({ "point_id": p.desk, "reason": "Wrong size", "lines": [{ "line_id": sold["lines"][0]["id"], "quantity": 2, "to_shelf": true }], "payments": [{ "method": "cash", "amount_minor": 80 }, { "method": "on_account", "amount_minor": 1000, "payer_id": p.ada }] }))
+    };
+    let mut codes: Vec<u16> = futures(vec![back(), back()]).await.iter().map(|r| r.status.as_u16()).collect();
+    codes.sort_unstable();
+    assert_eq!(codes, [201, 409]);
+    assert_eq!((on(&p, "desk_cash").await, on(&p, "receivable").await, on(&p, "desk_sales").await), (0, 0, 0));
+    assert_eq!(p.scan("BC-Balls").await["item"]["on_hand"], 10);
+
+    // Ten short: it needs a note, and the difference is posted.
+    p.made("/v1/desk/sales", sale(500, cash(1080))).await;
+    let path = format!("/v1/desk/drawers/{drawer}/count");
+    let count = |n: i64, note: Value| p.post(&path, json!({ "counted_minor": n, "note": note }));
+    assert_eq!(count(11_070, json!(null)).await.status, 422);
+    let counted = count(11_070, json!("A coin fell behind the counter")).await;
+    assert_eq!((counted.status.as_u16(), &counted.body["expected_minor"]), (200, &json!(11_080)));
+    assert_eq!(on(&p, "drawer_difference").await, 10);
+    assert_eq!(p.post("/v1/desk/sales", sale(500, cash(1080))).await.status, 422, "a counted drawer takes no more cash");
+    balanced(&p).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_repeated_sale_is_one_sale(pool: PgPool) {
+    let p = place(pool).await;
+    let water = item(&p, "Water", 200, 5).await;
+    let mut till = Client::new(&p.app);
+    till.headers.clone_from(&p.staff.headers);
+    let till = till.with("idempotency-key", "receipt 1");
+    let body = json!({ "club_id": p.club, "lines": [{ "item_id": water, "quantity": 1, "unit_minor": 200 }], "payments": [{ "method": "check", "amount_minor": 216, "reference": "1042" }] });
+    let all = futures((0..6).map(|_| till.send("POST", "/v1/desk/sales", Some(body.clone()))).collect()).await;
+    assert!(all.iter().all(|r| r.status == 201 && r.body["id"] == all[0].body["id"]), "{:?}", all.iter().map(|r| (r.status, &r.body)).collect::<Vec<_>>());
+    assert_eq!((p.one::<i64>("SELECT count(*) FROM desk.sale").await, p.one::<i32>("SELECT on_hand FROM desk.item_club").await), (1, 4));
+    balanced(&p).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_count_is_always_the_sum_of_its_movements(pool: PgPool) {
+    let p = place(pool).await;
+    let towel = item(&p, "Towel", 900, 20).await;
+    let path = format!("/v1/stock/{towel}/movements");
+    let go = |kind: &str, n: i32, more: Value| {
+        let mut body = json!({ "club_id": p.club, "kind": kind, "quantity": n });
+        body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        p.post(&path, body)
+    };
+    assert_eq!(go("write_off", 2, json!({})).await.status, 422);
+    assert_eq!(go("write_off", 2, json!({ "reason": "Torn" })).await.body["on_hand"], 18);
+    assert_eq!(go("transfer", 30, json!({ "to_club_id": p.other_club })).await.status, 422);
+    let moves: Vec<_> = (0..5).map(|_| go("transfer", 3, json!({ "to_club_id": p.other_club }))).collect();
+    assert!(futures(moves).await.iter().all(|r| r.status == 201));
+    assert_eq!(go("recount", 7, json!({})).await.body["on_hand"], 7);
+    let wrong: i64 = p
+        .one("SELECT count(*) FROM desk.item_club c WHERE on_hand <> (SELECT coalesce(sum(quantity), 0) FROM desk.stock_movement m WHERE m.item_id = c.item_id AND m.club_id = c.club_id)")
+        .await;
+    assert_eq!((wrong, p.one::<i64>("SELECT sum(on_hand)::bigint FROM desk.item_club").await), (0, 22));
+    assert!(sqlx::query("UPDATE desk.stock_movement SET quantity = 1").execute(&p.app.pool).await.is_err());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_desk_is_told_what_to_do(pool: PgPool) {
+    let p = place(pool).await;
+    member(&p.app.pool, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
+    sqlx::query("UPDATE people.person SET birth_date = (now() AT TIME ZONE 'America/New_York')::date - interval '9 years' WHERE id = $1")
+        .bind(p.leo)
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
+    let note =
+        p.made(&format!("/v1/people/{}/notes", p.leo), json!({ "body": "Left a racket here", "at_desk": true, "club_id": p.club, "club_only": true })).await;
+    let read = async || p.staff.get(&format!("/v1/desk/people/{}?club_id={}", p.leo, p.club)).await.body;
+    let codes = |card: &Value| card["todos"].as_array().unwrap().iter().map(|t| t["code"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let card = read().await;
+    assert_eq!(codes(&card), ["note", "birthday"]);
+    assert!(card["todos"][1]["text"].as_str().unwrap().contains("turns 9"));
+    assert_eq!(card["payers"][1]["name"], "Ada Moss");
+    assert_eq!(p.post(&format!("/v1/desk/notes/{}/done", id(&note)), json!({})).await.status, 204);
+    assert_eq!(codes(&read().await), ["birthday"]);
+    let photo = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3].to_vec();
+    let put = async |bytes: Vec<u8>| {
+        let mut r = axum::http::Request::builder().method("PUT").uri(format!("/v1/people/{}/photo", p.leo));
+        for (n, v) in &p.staff.headers {
+            r = r.header(n, v);
+        }
+        tower::ServiceExt::oneshot(harbor::app::router(p.app.clone()), r.body(axum::body::Body::from(bytes)).unwrap()).await.unwrap().status().as_u16()
+    };
+    assert_eq!((put(photo.clone()).await, put(b"<svg onload=alert(1)>".to_vec()).await), (204, 422));
+    assert_eq!(p.staff.get(&format!("/v1/people/{}/photo", p.leo)).await.bytes, photo);
+}

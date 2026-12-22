@@ -1,0 +1,435 @@
+//! Who may come in. The server and a door that has lost its link both decide here,
+//! so the two can never disagree about the same facts.
+
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Timelike, Utc};
+use ring::signature::{ED25519, Ed25519KeyPair, UnparsedPublicKey};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+/// Days and hours a plan opens the door, by the club's own clock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Hours {
+    /// 1 is Monday and 7 is Sunday.
+    pub days: Vec<u32>,
+    /// Minutes after midnight.
+    pub opens: u32,
+    pub closes: u32,
+}
+
+/// One plan a person is covered by, as it stands at one club.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Hold {
+    pub plan: String,
+    pub from: NaiveDate,
+    pub to: Option<NaiveDate>,
+    /// Frozen with no dates written down.
+    #[serde(default)]
+    pub frozen: bool,
+    #[serde(default)]
+    pub freezes: Vec<(NaiveDate, Option<NaiveDate>)>,
+    /// When it opens this club. Empty when it does not.
+    pub hours: Vec<Hours>,
+}
+
+/// Everything the decision rests on.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Facts {
+    pub closed: bool,
+    /// Why somebody at the club stopped them from coming in.
+    pub blocked: Option<String>,
+    /// Owes more than the club allows, in words.
+    pub owes: Option<String>,
+    /// Papers that must be signed before coming in.
+    pub unsigned: Vec<String>,
+    pub holds: Vec<Hold>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct EntryDecision {
+    pub allowed: bool,
+    /// `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`.
+    pub reason: String,
+    /// The same in a sentence for the person at the desk.
+    pub words: String,
+    /// The plan that opened the door.
+    pub plan: Option<String>,
+    /// The last day of that plan, when it has one.
+    pub until: Option<NaiveDate>,
+}
+
+impl EntryDecision {
+    pub fn no(reason: &str, words: impl Into<String>) -> Self {
+        Self { allowed: false, reason: reason.into(), words: words.into(), plan: None, until: None }
+    }
+}
+
+fn clock(minute: u32) -> String {
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
+/// `at` is the club's own clock.
+pub fn decide(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
+    if facts.closed {
+        return EntryDecision::no("closed", "This record is closed.");
+    }
+    if let Some(why) = &facts.blocked {
+        return EntryDecision::no("blocked", format!("Blocked from coming in. {why}"));
+    }
+    let today = at.date();
+    let minute = at.hour() * 60 + at.minute();
+    let day = at.weekday().number_from_monday();
+    // Of everything that says no, the one staff can do most about is told.
+    let mut best: (u8, EntryDecision) = (0, EntryDecision::no("no_membership", "No membership."));
+    let mut open: Option<&Hold> = None;
+    for h in &facts.holds {
+        let freeze = h.freezes.iter().find(|(from, to)| *from <= today && to.is_none_or(|t| t >= today));
+        let no = if h.to.is_some_and(|t| t < today) {
+            (1, EntryDecision::no("ended", format!("{} ended on {}.", h.plan, h.to.unwrap_or(today))))
+        } else if h.hours.is_empty() {
+            (2, EntryDecision::no("other_club", format!("{} does not open this club.", h.plan)))
+        } else if h.from > today {
+            (3, EntryDecision::no("not_started", format!("{} starts on {}.", h.plan, h.from)))
+        } else if h.frozen || freeze.is_some() {
+            let until = freeze.and_then(|f| f.1);
+            (4, EntryDecision::no("frozen", until.map_or(format!("{} is frozen.", h.plan), |d| format!("{} is frozen until {d}.", h.plan))))
+        } else if h.hours.iter().any(|w| w.days.contains(&day) && w.opens <= minute && minute < w.closes) {
+            if open.is_none_or(|o| o.to.is_some_and(|t| h.to.is_none_or(|n| n > t))) {
+                open = Some(h);
+            }
+            continue;
+        } else {
+            let times = h.hours.iter().filter(|w| w.days.contains(&day)).map(|w| format!("{} to {}", clock(w.opens), clock(w.closes))).collect::<Vec<_>>();
+            let words = if times.is_empty() {
+                format!("{} does not include today.", h.plan)
+            } else {
+                format!("{} is good from {} today.", h.plan, times.join(" and "))
+            };
+            (5, EntryDecision::no("outside_hours", words))
+        };
+        if no.0 > best.0 {
+            best = no;
+        }
+    }
+    let Some(hold) = open else { return best.1 };
+    if let Some(owes) = &facts.owes {
+        return EntryDecision::no("owes", owes);
+    }
+    if let Some(first) = facts.unsigned.first() {
+        let more = if facts.unsigned.len() > 1 { format!(" and {} more", facts.unsigned.len() - 1) } else { String::new() };
+        return EntryDecision::no("unsigned", format!("{first}{more} must be signed first."));
+    }
+    EntryDecision { allowed: true, reason: "ok".into(), words: hold.plan.clone(), plan: Some(hold.plan.clone()), until: hold.to }
+}
+
+const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const CODE: &str = "HB1";
+/// A phone and a door may disagree about the time by this much.
+const CLOCKS_DIFFER: i64 = 20;
+
+/// Capital letters and digits only: every scanner types them the same way on every keyboard.
+fn write32(bytes: &[u8]) -> String {
+    let (mut out, mut hold, mut bits) = (String::new(), 0u32, 0);
+    for b in bytes {
+        hold = (hold << 8) | u32::from(*b);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            out.push(LETTERS[(hold >> bits) as usize & 31] as char);
+        }
+    }
+    if bits > 0 {
+        out.push(LETTERS[(hold << (5 - bits)) as usize & 31] as char);
+    }
+    out
+}
+
+fn read32(text: &str) -> Option<Vec<u8>> {
+    let (mut out, mut hold, mut bits) = (Vec::new(), 0u32, 0);
+    for c in text.bytes() {
+        let value = LETTERS.iter().position(|l| *l == c.to_ascii_uppercase())? as u32;
+        hold = (hold << 5) | value;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((hold >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn code_message(person: Uuid, at: u32) -> Vec<u8> {
+    [b"harbor entry code 1".as_slice(), person.as_bytes(), &at.to_be_bytes()].concat()
+}
+
+/// A code for a member's phone. It says who and when, and only Harbor can write one.
+pub fn write_code(key: &Ed25519KeyPair, person: Uuid, at: DateTime<Utc>) -> String {
+    let at = at.timestamp() as u32;
+    let signed = key.sign(&code_message(person, at));
+    format!("{CODE}{}", write32(&[person.as_bytes().as_slice(), &at.to_be_bytes(), signed.as_ref()].concat()))
+}
+
+pub fn is_code(text: &str) -> bool {
+    text.len() > 100 && text.get(..3).is_some_and(|t| t.eq_ignore_ascii_case(CODE))
+}
+
+/// Who a code belongs to, or why it is no good.
+pub fn read_code(public_keys: &[Vec<u8>], text: &str, seconds: i64, now: DateTime<Utc>) -> Result<Uuid, EntryDecision> {
+    let forged = || EntryDecision::no("unknown", "This is not one of our codes.");
+    let bytes = read32(text.get(3..).unwrap_or_default()).filter(|b| b.len() == 84).ok_or_else(forged)?;
+    let (person, at, signed) = (&bytes[..16], &bytes[16..20], &bytes[20..]);
+    let person = Uuid::from_slice(person).map_err(|_| forged())?;
+    let at = u32::from_be_bytes([at[0], at[1], at[2], at[3]]);
+    let message = code_message(person, at);
+    if !public_keys.iter().any(|k| UnparsedPublicKey::new(&ED25519, k).verify(&message, signed).is_ok()) {
+        return Err(forged());
+    }
+    let old = now.timestamp() - i64::from(at);
+    if old > seconds + CLOCKS_DIFFER || old < -CLOCKS_DIFFER {
+        return Err(EntryDecision::no("code_old", "This code is old. Ask them to open it again."));
+    }
+    Ok(person)
+}
+
+/// One person a door may open for without asking.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Listed {
+    pub id: Uuid,
+    /// Fingerprints of their cards, never the numbers.
+    pub cards: Vec<String>,
+    pub holds: Vec<Hold>,
+}
+
+/// What a machine keeps so that doors work while the link is down.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AllowList {
+    pub club: Uuid,
+    pub time_zone: String,
+    pub issued_at: DateTime<Utc>,
+    pub good_until: DateTime<Utc>,
+    pub code_seconds: i64,
+    pub salt: String,
+    pub people: Vec<Listed>,
+}
+
+/// The list as it travels: the exact text that was signed, and the signature over it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct SignedList {
+    pub list: String,
+    pub signature: String,
+}
+
+fn list_message(list: &str) -> Vec<u8> {
+    [b"harbor allow list 1".as_slice(), list.as_bytes()].concat()
+}
+
+pub fn sign_list(key: &Ed25519KeyPair, list: &AllowList) -> Result<SignedList, serde_json::Error> {
+    let list = serde_json::to_string(list)?;
+    let signature = hex::encode(key.sign(&list_message(&list)).as_ref());
+    Ok(SignedList { list, signature })
+}
+
+/// The list, when Harbor signed it and it is for this club.
+pub fn open_list(public_key: &[u8], club: Uuid, signed: &SignedList) -> Result<AllowList, &'static str> {
+    let signature = hex::decode(&signed.signature).map_err(|_| "the signature cannot be read")?;
+    UnparsedPublicKey::new(&ED25519, public_key).verify(&list_message(&signed.list), &signature).map_err(|_| "the list was not signed by this Harbor")?;
+    let list: AllowList = serde_json::from_str(&signed.list).map_err(|_| "the list cannot be read")?;
+    if list.club != club {
+        return Err("the list is for another club");
+    }
+    Ok(list)
+}
+
+pub fn card_print(salt: &str, card: &str) -> String {
+    let mut print = hex::encode(Sha256::digest(format!("{salt}\n{}", card.trim().to_lowercase())));
+    print.truncate(32);
+    print
+}
+
+/// Decides from the list alone.
+pub fn decide_offline(list: &AllowList, public_key: &[u8], text: &str, now: DateTime<Utc>) -> (Option<Uuid>, EntryDecision) {
+    // A clock set back would make an old list good again, so a list from the future is refused too.
+    if now > list.good_until || now + chrono::Duration::minutes(10) < list.issued_at {
+        return (None, EntryDecision::no("not_on_list", "The door has been without its link for too long. Ask at the desk."));
+    }
+    let found = if is_code(text) {
+        match read_code(&[public_key.to_vec()], text, list.code_seconds, now) {
+            Ok(person) => list.people.iter().find(|p| p.id == person).ok_or(Some(person)),
+            Err(no) => return (None, no),
+        }
+    } else {
+        let print = card_print(&list.salt, text);
+        list.people.iter().find(|p| p.cards.contains(&print)).ok_or(None)
+    };
+    match found {
+        Err(person) => (person, EntryDecision::no("not_on_list", "Not on the list this door has. Ask at the desk.")),
+        Ok(p) => {
+            let zone: chrono_tz::Tz = list.time_zone.parse().unwrap_or(chrono_tz::UTC);
+            let facts = Facts { holds: p.holds.clone(), ..Default::default() };
+            (Some(p.id), decide(&facts, now.with_timezone(&zone).naive_local()))
+        }
+    }
+}
+
+/// What a machine is given once, when it is paired.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Paired {
+    pub machine_id: Uuid,
+    pub name: String,
+    pub club_id: Uuid,
+    pub club: String,
+    /// Its own key. It is shown to nobody and works for this club's doors and nothing else.
+    pub key: String,
+    /// Checks codes and allow lists.
+    pub public_key: String,
+    /// The last number taken from it. A machine that is paired again counts on from here.
+    pub sequence: i64,
+}
+
+/// Someone who came to a machine. The machine numbers them, and Harbor takes each number once.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct MachineEntry {
+    pub id: Uuid,
+    pub sequence: i64,
+    pub person_id: Option<Uuid>,
+    pub let_in: bool,
+    /// `code` or `card`.
+    pub how: String,
+    pub reason: String,
+    pub words: String,
+    pub offline: bool,
+    pub happened_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct Device {
+    pub name: String,
+    /// `scanner` or `door`.
+    pub kind: String,
+    pub working: bool,
+    pub detail: Option<String>,
+}
+
+/// How a machine is doing.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MachineReport {
+    pub program_version: String,
+    pub platform: String,
+    pub devices: Vec<Device>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MachineCheck {
+    /// What the scanner read.
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MachineAnswer {
+    pub person_id: Option<Uuid>,
+    pub decision: EntryDecision,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct EntriesTaken {
+    /// Every entry up to this number is safe in Harbor.
+    pub sequence: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ring::rand::SystemRandom;
+    use ring::signature::KeyPair;
+
+    fn day(text: &str) -> NaiveDate {
+        text.parse().unwrap()
+    }
+    fn at(text: &str) -> NaiveDateTime {
+        text.parse().unwrap()
+    }
+    fn hold(from: &str, to: Option<&str>) -> Hold {
+        let hours = vec![Hours { days: (1..=7).collect(), opens: 0, closes: 1440 }];
+        Hold { plan: "One Club".into(), from: day(from), to: to.map(day), frozen: false, freezes: vec![], hours }
+    }
+    fn key() -> Ed25519KeyPair {
+        Ed25519KeyPair::from_pkcs8(Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap().as_ref()).unwrap()
+    }
+
+    #[test]
+    fn each_no_has_its_reason() {
+        let noon = at("2030-06-05T12:00:00"); // a Wednesday
+        let says = |holds: Vec<Hold>| decide(&Facts { holds, ..Default::default() }, noon).reason;
+        let good = hold("2030-01-01", None);
+        assert_eq!(says(vec![]), "no_membership");
+        assert_eq!(says(vec![good.clone()]), "ok");
+        assert_eq!(says(vec![hold("2030-01-01", Some("2030-06-05"))]), "ok");
+        assert_eq!(says(vec![hold("2030-01-01", Some("2030-06-04"))]), "ended");
+        assert_eq!(says(vec![hold("2030-06-06", None)]), "not_started");
+        assert_eq!(says(vec![Hold { hours: vec![], ..good.clone() }]), "other_club");
+        assert_eq!(says(vec![Hold { frozen: true, ..good.clone() }]), "frozen");
+        assert_eq!(says(vec![Hold { freezes: vec![(day("2030-06-05"), Some(day("2030-06-05")))], ..good.clone() }]), "frozen");
+        assert_eq!(says(vec![Hold { freezes: vec![(day("2030-05-05"), Some(day("2030-06-04")))], ..good.clone() }]), "ok");
+        let off_peak = Hold { hours: vec![Hours { days: vec![1, 2, 3, 4, 5], opens: 600, closes: 720 }], ..good.clone() };
+        assert_eq!(says(vec![off_peak.clone()]), "outside_hours");
+        // One good plan is enough, whatever the others say.
+        assert_eq!(says(vec![off_peak, hold("2020-01-01", Some("2021-01-01")), good.clone()]), "ok");
+        let owes = Facts { owes: Some("Owes 129.00 USD.".into()), unsigned: vec!["Waiver".into()], holds: vec![good], ..Default::default() };
+        assert_eq!(decide(&owes, noon).reason, "owes");
+        assert_eq!(decide(&Facts { owes: None, ..owes.clone() }, noon).reason, "unsigned");
+        assert_eq!(decide(&Facts { blocked: Some("Took a towel.".into()), ..owes.clone() }, noon).reason, "blocked");
+        assert_eq!(decide(&Facts { closed: true, ..owes }, noon).reason, "closed");
+    }
+
+    #[test]
+    fn a_code_is_good_for_a_short_while_and_cannot_be_made_up() {
+        let (key, other, now, who) = (key(), key(), Utc::now(), Uuid::now_v7());
+        let keys = [key.public_key().as_ref().to_vec()];
+        let code = write_code(&key, who, now);
+        assert!(is_code(&code) && code.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()));
+        let after = |s| now + chrono::Duration::seconds(s);
+        assert_eq!(read_code(&keys, &code, 30, after(45)), Ok(who));
+        assert_eq!(read_code(&keys, &code.to_lowercase(), 30, now), Ok(who));
+        assert_eq!(read_code(&keys, &code, 30, after(51)).unwrap_err().reason, "code_old");
+        assert_eq!(read_code(&keys, &code, 30, after(-21)).unwrap_err().reason, "code_old");
+        assert_eq!(read_code(&keys, &write_code(&other, who, now), 30, now).unwrap_err().reason, "unknown");
+        let mut changed = code.into_bytes();
+        changed[10] = if changed[10] == b'A' { b'B' } else { b'A' };
+        assert_eq!(read_code(&keys, &String::from_utf8(changed).unwrap(), 30, now).unwrap_err().reason, "unknown");
+        for junk in ["", "HB1", "TW1000007", "HB1é"] {
+            assert!(!is_code(junk) && read_code(&keys, junk, 30, now).is_err(), "{junk}");
+        }
+    }
+
+    #[test]
+    fn a_list_works_alone_until_it_is_old() {
+        let (key, now, club, who) = (key(), Utc::now(), Uuid::now_v7(), Uuid::now_v7());
+        let public = key.public_key().as_ref().to_vec();
+        let salt = Uuid::now_v7().to_string();
+        let card = card_print(&salt, "TW0007");
+        let list = AllowList {
+            club,
+            time_zone: "America/New_York".into(),
+            issued_at: now,
+            good_until: now + chrono::Duration::hours(24),
+            code_seconds: 30,
+            salt,
+            people: vec![Listed { id: who, cards: vec![card], holds: vec![hold("2020-01-01", None)] }],
+        };
+        let signed = sign_list(&key, &list).unwrap();
+        assert!(!signed.list.contains("TW0007"));
+        assert_eq!(open_list(&public, club, &signed).unwrap(), list);
+        assert!(open_list(&public, Uuid::now_v7(), &signed).is_err());
+        let changed = SignedList { list: signed.list.replace("2020", "2019"), ..signed };
+        assert!(open_list(&public, club, &changed).is_err());
+
+        let ask = |text: &str, when| decide_offline(&list, &public, text, when);
+        assert_eq!((ask("tw0007 ", now).0, ask("tw0007", now).1.allowed), (Some(who), true));
+        assert!(ask(&write_code(&key, who, now), now).1.allowed);
+        assert_eq!(ask(&write_code(&key, club, now), now).1.reason, "not_on_list");
+        assert_eq!(ask("nobody", now).1.reason, "not_on_list");
+        assert!(!ask("tw0007", now + chrono::Duration::hours(25)).1.allowed);
+        assert!(!ask("tw0007", now - chrono::Duration::hours(1)).1.allowed);
+    }
+}

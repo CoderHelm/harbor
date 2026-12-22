@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Both, May, Nothing, SignedIn};
+use routes::Asks::{Any, Both, ItsOwnKey, May, Nothing, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -88,7 +88,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             none_of.insert(*list, someone(&app, &name, &without).await);
         }
     }
-    let guest = Browser::new(&app);
+    let (guest, everyone) = (Browser::new(&app), someone(&app, "with everything", auth::PERMISSIONS).await);
     for (name, asks, body) in &table {
         let (method, path, _) = spec.iter().find(|r| r.2 == *name).unwrap();
         let path = &body.as_str().map_or(path.clone(), |q| format!("{path}?{q}"));
@@ -96,6 +96,11 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         let r = ask(&guest).await;
         if *asks == Nothing {
             assert_ne!(r.body["type"], "signed_out", "{name}");
+            continue;
+        }
+        if *asks == ItsOwnKey {
+            let staff = ask(&everyone).await;
+            assert_eq!((r.status.as_u16(), staff.status.as_u16()), (401, 401), "{name} without a key of its own");
             continue;
         }
         assert_eq!((r.status.as_u16(), &r.body["type"]), (401, &json!("signed_out")), "{name} without signing in");
@@ -115,10 +120,19 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             let r = ask(b).await;
             assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs: {}", r.body);
         }
-        let with = needs(asks);
-        for p in if matches!(asks, Any(_)) { &with[..] } else { &with[..with.len().min(1)] } {
+        for p in needs(asks) {
             let r = ask(&people[p].1).await;
-            assert!(![401, 403].contains(&r.status.as_u16()), "{name} with {p}: {} {}", r.status, r.body);
+            // The role with it also has the two that everybody here is given.
+            let missing = |q: &&str| *q != p && !["staff.manage", "people.read"].contains(q);
+            if matches!(asks, Both(..)) && needs(asks).iter().any(missing) {
+                assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} with {p} alone: {}", r.body);
+            } else {
+                assert!(![401, 403].contains(&r.status.as_u16()), "{name} with {p}: {} {}", r.status, r.body);
+            }
+        }
+        if matches!(asks, Both(..)) {
+            let r = ask(&everyone).await;
+            assert!(![401, 403].contains(&r.status.as_u16()), "{name} with all it needs: {} {}", r.status, r.body);
         }
         // The same permission at one club only. What names a club names another one here.
         for p in needs(asks) {
@@ -135,13 +149,21 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 4] = [
+const BESIDE: [&str; 9] = [
     // A file for a local server. The test above asks for it as well.
     "/v1/imports/{id}/files/{n}",
     // Payment providers call it. They have no key and sign what they send.
     "/v1/payments/notices/{id}",
     // The description itself, which is public.
     "/v1/openapi.json",
+    // The pages where a member signs in, tried in developers.rs.
+    "/v1/oauth/email",
+    "/v1/oauth/code",
+    "/v1/oauth/person",
+    // The reference made from the description, and files for a club's own pages. All public.
+    "/v1/reference",
+    "/v1/pages/{file}",
+    "/elements/{file}",
     // Everything that does not exist.
     "/v1/{*rest}",
 ];

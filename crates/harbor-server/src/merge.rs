@@ -18,7 +18,8 @@ use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
-use crate::memberships;
+use crate::schedule::{By, joining};
+use crate::{keeping, memberships};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Side {
@@ -43,13 +44,23 @@ pub struct Side {
     pub old_ids: i64,
 }
 
+/// Something that has to be put right first, and the record where that is done.
+#[derive(Serialize, ToSchema)]
+pub struct MergeStop {
+    pub text: String,
+    pub person_id: Option<Uuid>,
+    pub program_id: Option<Uuid>,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct Pair {
     /// The record that would be kept.
     pub keep: Side,
     pub other: Side,
     /// What has to be put right first. Empty when they can be made one.
-    pub stops: Vec<String>,
+    pub stops: Vec<MergeStop>,
+    /// What both have, and how it becomes once.
+    pub settles: Vec<String>,
     /// Worth a second look, such as two different birth dates.
     pub doubts: Vec<String>,
 }
@@ -88,9 +99,21 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
     )
     .bind(keep.id)
     .bind(other.id)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
-    let stops = both.into_iter().map(|(plan,)| format!("One {plan} membership covers both records. Take one of them off it first.")).collect();
+    let mut stops: Vec<MergeStop> = both
+        .into_iter()
+        .map(|(plan,)| MergeStop {
+            text: format!("One {plan} membership covers both records. Take one of them off it first."),
+            person_id: Some(keep.id),
+            program_id: None,
+        })
+        .collect();
+    let twice = joining::look(db, keep.id, other.id).await?;
+    stops.extend(twice.stops.into_iter().map(|(text, program)| MergeStop { text, person_id: None, program_id: Some(program) }));
+    let papers = keeping::twice(db, keep.id, other.id).await?;
+    stops.extend(papers.stop.map(|(text, person)| MergeStop { text, person_id: Some(person), program_id: None }));
+    let settles = [twice.settles, papers.settles].concat();
     let mut doubts = Vec::new();
     if let (Some(a), Some(b)) = (keep.birth_date, other.birth_date)
         && a != b
@@ -100,7 +123,8 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
     if keep.last_name.to_lowercase() != other.last_name.to_lowercase() {
         doubts.push(format!("Their last names differ: {} and {}.", keep.last_name, other.last_name));
     }
-    Ok(Pair { keep, other, stops, doubts })
+    doubts.extend(twice.doubts);
+    Ok(Pair { keep, other, stops, settles, doubts })
 }
 
 /// Two records side by side, before they are made one.
@@ -145,10 +169,12 @@ const BY_HAND: &[&str] = &[
     "people.company_employee",
     "billing.account",
     "memberships.membership_person",
+    "bookings.person_level",
+    "bookings.team_member",
 ];
 
 /// Every column anywhere that points at this table, so an area added later is never forgotten.
-async fn pointing_at(db: &mut PgConnection, table: &str) -> Result<Vec<(String, String)>> {
+pub(crate) async fn pointing_at(db: &mut PgConnection, table: &str) -> Result<Vec<(String, String)>> {
     Ok(sqlx::query_as(
         "SELECT n.nspname || '.' || t.relname, a.attname::text FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
          JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
@@ -211,16 +237,18 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     };
     let tx = &mut change.tx;
     let gone = body.other_id;
+    joining::hold(tx, id, gone).await?;
     // Always locked in one order, so two merges of the same people wait and never lock up.
     let locked: Vec<(Uuid, i32)> =
         sqlx::query_as("SELECT id, version FROM people.person WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(vec![id, gone]).fetch_all(&mut **tx).await?;
+    keeping::wait_for_wishes(tx, id, gone).await?;
     let both = pair(tx, id, gone).await?;
     let version = |p: Uuid| locked.iter().find(|l| l.0 == p).map(|l| l.1);
     if version(id) != Some(expected) || version(gone) != Some(body.other_version) {
         return Err(Error::stale());
     }
     if let Some(stop) = both.stops.into_iter().next() {
-        return Err(Error::conflict(stop));
+        return Err(Error::conflict(stop.text));
     }
     let actor = caller.actor();
     let before = json!({ "kept": snapshot(tx, id).await?, "gone": snapshot(tx, gone).await? });
@@ -256,6 +284,8 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .await?;
     point(tx, &mut moved, "memberships.membership_person", "person_id", gone, id).await?;
     accounts(tx, &mut moved, &actor, id, gone).await?;
+    let by = By::from(actor.clone());
+    let freed = joining::settle(tx, &by, &mut moved, id, gone).await?;
     for (table, column) in pointing_at(tx, "people.person").await? {
         if !BY_HAND.contains(&table.as_str()) {
             point(tx, &mut moved, &table, &column, gone, id).await?;
@@ -267,7 +297,7 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let (version,): (i32,) = sqlx::query_as(
         "UPDATE people.person k SET first_name = CASE WHEN $3 THEN g.first_name ELSE k.first_name END, last_name = CASE WHEN $4 THEN g.last_name ELSE k.last_name END,
            preferred_name = CASE WHEN $5 THEN g.preferred_name ELSE coalesce(k.preferred_name, g.preferred_name) END,
-           birth_date = CASE WHEN $6 THEN g.birth_date ELSE coalesce(k.birth_date, g.birth_date) END, category = CASE WHEN $7 THEN g.category ELSE coalesce(k.category, g.category) END,
+           birth_date = CASE WHEN $6 THEN g.birth_date ELSE coalesce(k.birth_date, g.birth_date) END, adult_said = coalesce(k.adult_said, g.adult_said), category = CASE WHEN $7 THEN g.category ELSE coalesce(k.category, g.category) END,
            home_club_id = CASE WHEN $8 THEN g.home_club_id ELSE coalesce(k.home_club_id, g.home_club_id) END,
            joined_on = least(k.joined_on, g.joined_on), version = greatest(k.version, g.version) + 1, updated_at = now()
          FROM people.person g WHERE k.id = $1 AND g.id = $2 RETURNING k.version",
@@ -289,6 +319,7 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .execute(&mut **tx)
         .await?;
     memberships::people_became_one(tx, &shared).await?;
+    joining::finish(tx, &by, id, freed).await?;
 
     let merge = Uuid::now_v7();
     sqlx::query("INSERT INTO people.person_merge (id, kept_id, gone_id, before, choices, moved, reason, made_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
@@ -303,7 +334,7 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .execute(&mut **tx)
         .await?;
     let says = format!("With a second record of {} {}.", both.other.first_name, both.other.last_name);
-    let after = json!({ "title": "Two records made one", "says": says, "reason": reason, "gone_id": gone, "moved": moved });
+    let after = json!({ "title": "Two records made one", "says": says, "reason": reason, "gone_id": gone, "moved": moved, "settled": both.settles });
     audit(tx, &actor, "person.merged", ("person", id), Some(id), None, Some(after)).await?;
     event(tx, &actor, "person.merged", ("person", id), version, json!({ "kept_id": id, "gone_id": gone })).await?;
     let answer = Answer::new(StatusCode::OK, version, &Merged { id, version, moved })?;

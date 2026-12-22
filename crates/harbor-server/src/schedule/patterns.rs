@@ -45,6 +45,8 @@ pub struct Pattern {
     /// Harbor makes its sessions. False while it is still kept in another system.
     pub makes: bool,
     pub made_through: Option<NaiveDate>,
+    /// Someone has to teach it. A game or open time needs nobody.
+    pub needs_coach: bool,
     #[schema(value_type = Vec<sessions::Teaching>)]
     pub staff: sqlx::types::Json<Vec<sessions::Teaching>>,
     /// Dates from today on that could not be filled as asked.
@@ -61,6 +63,7 @@ pub struct Gap {
 
 const PATTERN: &str = "SELECT p.id, p.activity_id, a.group_id, coalesce(o.name, a.name) AS name, p.club_id, p.space_id, sp.name AS space, p.offering_id, p.part_id, p.weekdays,
      to_char(p.at_time, 'HH24:MI') AS at_time, p.minutes, p.capacity, p.starts_on, p.ends_on, p.weeks_ahead, p.publishes, p.makes, p.made_through, p.version,
+     (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS needs_coach,
      coalesce((SELECT jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', s.role, 'reason', s.reason) ORDER BY s.role = 'assistant', i.name)
        FROM bookings.pattern_staff s JOIN bookings.instructor i ON i.id = s.instructor_id WHERE s.pattern_id = p.id AND s.live), '[]') AS staff,
      coalesce((SELECT jsonb_agg(jsonb_build_object('on_date', g.on_date, 'why', g.why) ORDER BY g.on_date) FROM bookings.pattern_gap g

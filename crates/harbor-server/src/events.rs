@@ -10,6 +10,156 @@ use crate::files::Files;
 
 const BATCH: i64 = 500;
 
+/// Every event this program makes. A message, a letter or a webhook can wait only for one of these.
+pub const MADE: &[&str] = &[
+    "adapter.added",
+    "adapter.changed",
+    "address.allowed",
+    "address.stopped",
+    "app.added",
+    "app.changed",
+    "app.ended",
+    "attachment.added",
+    "attachment.cleared",
+    "attachment.removed",
+    "audit.broken",
+    "booking.attendance_undone",
+    "booking.attended",
+    "booking.cancelled",
+    "booking.made",
+    "booking.missed",
+    "booking.promoted",
+    "booking.session_changed",
+    "booking.spot_changed",
+    "booking.starts_soon",
+    "booking.waiting",
+    "card.added",
+    "card.ended",
+    "company.added",
+    "company.changed",
+    "cover.asked",
+    "cover.taken",
+    "cover.withdrawn",
+    "document.cleared",
+    "document.recorded",
+    "document.signed",
+    "document.taken_back",
+    "drawer.counted",
+    "drawer.opened",
+    "enrolment.cancelled",
+    "enrolment.made",
+    "enrolment.promoted",
+    "enrolment.starts_soon",
+    "enrolment.waiting",
+    "entry.let_in",
+    "entry.refused",
+    "entry.undone",
+    "entry_rules.changed",
+    "game.scored",
+    "guest.added",
+    "guest.cancelled",
+    "health_answers.cleared",
+    "hold.ended",
+    "hold.placed",
+    "household.changed",
+    "import.finished",
+    "instructor.created",
+    "instructor.qualification_expiring",
+    "instructor.updated",
+    "item.added",
+    "item.changed",
+    "item.retired",
+    "keep_rule.changed",
+    "letter.filed",
+    "letter_rule.added",
+    "letter_rule.ended",
+    "machine.added",
+    "machine.code_made",
+    "machine.devices_changed",
+    "machine.paired",
+    "machine.switched_off",
+    "membership.change_applied",
+    "membership.change_made",
+    "membership.change_passed_over",
+    "membership.change_undone",
+    "membership.changed",
+    "membership.commitment_ends_soon",
+    "membership.freeze_ends_soon",
+    "membership.joined",
+    "membership.price_changes_soon",
+    "membership.state_changed",
+    "message.tested",
+    "message_kind.added",
+    "message_kind.changed",
+    "message_kind.ended",
+    "message_rules.changed",
+    "message_setup.changed",
+    "message_text.published",
+    "papers.forget_agreed",
+    "papers.forget_asked",
+    "papers.forget_stopped",
+    "pattern.created",
+    "pattern.ended",
+    "pattern.extended",
+    "pattern.updated",
+    "pay_methods.changed",
+    "payment.taken",
+    "payment_method.ends_soon",
+    "person.blocked",
+    "person.consent_noted",
+    "person.created",
+    "person.level_passed",
+    "person.merged",
+    "person.note_added",
+    "person.note_done",
+    "person.photo_changed",
+    "person.unblocked",
+    "person.updated",
+    "plan_access.changed",
+    "point.added",
+    "point.closed",
+    "price_increase.committed",
+    "price_increase.dropped",
+    "price_increase.left_out",
+    "price_increase.put_back",
+    "program.published",
+    "program.updated",
+    "relationship.changed",
+    "rental.approved",
+    "rental.asked",
+    "rental.declined",
+    "rental.withdrawn",
+    "requirement.added",
+    "requirement.ended",
+    "right_proof.noted",
+    "sale.made",
+    "sale.returned",
+    "season.created",
+    "session.cancelled",
+    "session.changed",
+    "session.created",
+    "session.published",
+    "sign_link.finished",
+    "sign_link.made",
+    "sign_link.waiting",
+    "signing_rule.changed",
+    "space.freed",
+    "space.held",
+    "staff.day_began",
+    "team.created",
+    "team.declined",
+    "team.invited",
+    "team.left",
+    "team.playing",
+    "template.added",
+    "template.draft_saved",
+    "template.published",
+    "template.retired",
+    "webhook.added",
+    "webhook.changed",
+    "webhook.secret_changed",
+];
+
 /// Writes out every event not yet handed on. Safe to run twice and at the same time.
 pub async fn publish(pool: &PgPool, files: &Files) -> anyhow::Result<usize> {
     let mut total = 0;
@@ -49,5 +199,62 @@ pub async fn publish(pool: &PgPool, files: &Files) -> anyhow::Result<usize> {
         sqlx::query("UPDATE platform.outbox_event SET published_at = now() WHERE id = ANY($1)").bind(&ids).execute(&mut *tx).await?;
         tx.commit().await?;
         total += ids.len();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    fn sources(folder: &Path, out: &mut String) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs")
+                && !path.ends_with("kinds.rs")
+                && !path.ends_with("events.rs")
+                && !path.ends_with("demo_desk.rs")
+            {
+                out.push_str(&std::fs::read_to_string(&path).unwrap());
+            }
+        }
+    }
+
+    /// The first word in quotes that looks like the name of an event, after each call that makes one.
+    fn made(text: &str) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for call in text.split("event(").skip(1).chain(text.split("tell(").skip(1)) {
+            let head = call.split(".await").next().unwrap_or_default();
+            if head.split('"').next().unwrap_or_default().contains(['{', ';']) {
+                continue;
+            }
+            for word in head.split('"').skip(1).step_by(2) {
+                let named = word.split('.').count() == 2
+                    && word.chars().all(|c| c.is_ascii_lowercase() || c == '_' || c == '.')
+                    && !word.starts_with('.')
+                    && !word.ends_with('.');
+                if named {
+                    out.insert(word.to_string());
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_list_of_events_is_what_the_program_makes() {
+        let mut text = String::new();
+        sources(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut text);
+        let listed: BTreeSet<String> = super::MADE.iter().map(|e| (*e).to_string()).collect();
+        assert_eq!(listed.len(), super::MADE.len(), "an event is listed twice");
+        let missing: Vec<_> = made(&text).difference(&listed).cloned().collect();
+        assert_eq!(missing, Vec::<String>::new(), "made, and not in the list");
+        // Some names are put together from two parts, such as the state a rental was given.
+        let gone: Vec<_> =
+            listed.iter().filter(|e| !text.contains(&format!("\"{e}\"")) && !text.contains(&format!("\"{}.{{", e.split('.').next().unwrap()))).collect();
+        assert_eq!(gone, Vec::<&String>::new(), "in the list, and never made");
     }
 }

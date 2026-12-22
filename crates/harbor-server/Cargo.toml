@@ -24,6 +24,8 @@ aws-config = { version = "1.15.0", default-features = false, features = ["rt-tok
 aws-sdk-cognitoidentityprovider = { version = "1.156.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
 aws-sdk-eventbridge = { version = "1.134.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
 aws-sdk-rds = { version = "1.171.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
+aws-sdk-sesv2 = { version = "1.154.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
+aws-sdk-sqs = { version = "1.126.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
 aws-sdk-s3 = { version = "1.166.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
 aws-sdk-secretsmanager = { version = "1.133.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
 aws-sdk-ssm = { version = "1.143.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
@@ -39,17 +41,21 @@ harbor-core = { path = "../harbor-core" }
 hex = "0.4.3"
 hmac = "0.13.0"
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
+krilla = { version = "0.8.2", default-features = false, features = ["simple-text"] }
 lambda_http = { version = "1.3.3", optional = true }
 lambda_runtime = { version = "1.5.1", optional = true }
 mime_guess = "2.0.5"
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 rand = "0.10.5"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "form", "json", "stream"] }
 rpassword = "7.5.5"
+ring = "0.17.14"
 rust-embed = { version = "8.14.0", features = ["compression"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
+skrifa = "0.42.1"
 socket2 = "0.6"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "mysql", "uuid", "chrono", "json", "migrate", "macros"] }
 thiserror = "2.0.21"
@@ -60,6 +66,7 @@ tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["compression-gzip", "compression-br", "request-id", "trace", "set-header"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 utoipa = { version = "6.0.0", features = ["axum_extras", "uuid", "chrono"] }
 utoipa-axum = "0.3.0"
 url = "2.5.9"
@@ -78,4 +85,4 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 
 [features]
 # Everything the AWS install needs. Off for a plain server.
-aws = ["dep:aws-config", "dep:aws-sdk-cognitoidentityprovider", "dep:aws-sdk-ssm", "dep:aws-sdk-eventbridge", "dep:aws-sdk-s3", "dep:aws-sdk-rds", "dep:aws-sdk-secretsmanager", "dep:lambda_http", "dep:lambda_runtime"]
+aws = ["dep:aws-config", "dep:aws-sdk-cognitoidentityprovider", "dep:aws-sdk-eventbridge", "dep:aws-sdk-rds", "dep:aws-sdk-s3", "dep:aws-sdk-secretsmanager", "dep:aws-sdk-sesv2", "dep:aws-sdk-sqs", "dep:aws-sdk-ssm", "dep:lambda_http", "dep:lambda_runtime"]

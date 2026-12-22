@@ -8,6 +8,15 @@ import { Payments } from "./pages/billing/payments";
 import { RunPage } from "./pages/billing/run";
 import { Runs } from "./pages/billing/runs";
 import { Setup } from "./pages/billing/setup";
+import { Access } from "./pages/desk/access";
+import { Documents } from "./pages/desk/documents";
+import { Entries } from "./pages/desk/entries";
+import { FrontDesk } from "./pages/desk/front";
+import { Messages } from "./pages/desk/messages";
+import { Sales } from "./pages/desk/sales";
+import { Stock } from "./pages/desk/stock";
+import { Webhook, Webhooks } from "./pages/desk/webhooks";
+import { DeveloperApp, Developers } from "./pages/developers";
 import { Member } from "./pages/member";
 import { Members } from "./pages/members";
 import { Coming } from "./pages/memberships/coming";
@@ -52,6 +61,10 @@ export type Place = {
 /** Every page of Harbor. A new one adds its line here: the two bars, the menu of a phone, the search and the address all read this list. */
 export const places: Place[] = [
   { area: "Today", name: "Today", to: "/", page: Today, needs: ["people.read"], also: "overview home start" },
+  { area: "Today", name: "Front desk", to: "/desk", page: FrontDesk, needs: ["desk.use"], alone: true, also: "check in scan sell guest" },
+  { area: "Today", name: "Entries", to: "/entries", page: Entries, needs: ["desk.use"], also: "visits door log" },
+  { area: "Today", name: "Desk sales", to: "/sales", page: Sales, needs: ["desk.use"], also: "receipts returns cash drawer" },
+  { area: "Today", name: "Stock", to: "/stock", page: Stock, needs: ["desk.use"], also: "items barcode prices shop" },
   { area: "Today", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], also: "coach teach own classes" },
   { area: "Schedule", name: "Classes", to: "/schedule", page: Classes, needs: ["schedule.read"], also: "timetable calendar week check in" },
   { area: "Schedule", name: "Weekly plan", to: "/weekly", page: Weekly, needs: ["schedule.write"], also: "pattern repeat series" },
@@ -61,6 +74,7 @@ export const places: Place[] = [
   { area: "Schedule", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], inner: { "*": Closures }, also: "holds rent rental requests" },
   { area: "Schedule", name: "Set up", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications" },
   { area: "Members", name: "Everyone", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find" },
+  { area: "Members", name: "Documents", to: "/documents", page: Documents, needs: ["documents.read"], inner: { "*": Documents }, also: "waiver contract sign letters texts" },
   { area: "Members", name: "Coming changes", to: "/coming", page: Coming, needs: ["memberships.read"], also: "planned freezes leaving upcoming" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["people.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Billing", name: "Runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "stored/:id": Stored, "pretend/:id": PretendPage }, also: "bill month charge" },
@@ -76,6 +90,10 @@ export const places: Place[] = [
   { area: "Settings", name: "Sign-in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
   { area: "Settings", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs developers" },
   { area: "Settings", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import, "club/:id/*": MoveOf }, also: "import export files copy download" },
+  { area: "Settings", name: "Access", to: "/access", page: Access, needs: ["access.manage"], inner: { "*": Access }, also: "doors machines cards rules" },
+  { area: "Settings", name: "Messages", to: "/messages", page: Messages, needs: ["messages.send"], inner: { "*": Messages }, also: "email text quiet hours" },
+  { area: "Settings", name: "Webhooks", to: "/webhooks", page: Webhooks, needs: ["webhooks.manage"], inner: { ":id": Webhook }, also: "events deliveries secret" },
+  { area: "Settings", name: "Developers", to: "/developers", page: Developers, needs: ["settings.manage"], inner: { ":id": DeveloperApp }, also: "api website app keys react" },
   { area: "Settings", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   { area: "Settings", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
 ];

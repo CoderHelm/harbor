@@ -49,7 +49,7 @@ export const freeze = screen("Members", "Every change is shown like this first, 
   + `<p class="ui-go ui-end">${pill("Cancel")}${pill("Freeze until Jan 31, 2027", "black")}</p>`, { building: false });
 
 export const desk = `<figure class="screen desk-screen"><div class="glass"><div class="ui ui-desk"><p class="ui-find">theo</p><div class="ui-who"><span class="face big" aria-hidden="true">TO</span><div><p class="ui-name">Theo Okafor</p><p class="ui-answer good">Come in</p><p class="ui-sub">One Club. Booked for Row 45 at 18:30, Studio 2.</p></div></div><p class="ui-go">${pill("Check in", "black")}${pill("Somebody else")}</p></div></div>
-<figcaption><strong>Being built.</strong> The front desk gives one of three answers, as words: Come in, Ask first, Please wait.</figcaption></figure>`;
+<figcaption><strong>Works today.</strong> The front desk gives one of three answers, as words: Come in, Ask first, Please wait.</figcaption></figure>`;
 
 export const billing = screen("Billing", "Read the run before it happens. Nothing is charged until somebody approves it.", top("$77,515.00", "January run. 439 people will be charged on Jan 1", pill("Approve the run", "blue"))
   + `<p class="ui-head">Why it changed</p>` + `<dl class="ui-sum">${[["December", "$74,180.00"], ["31 joined", "$4,126.00"], ["14 left", "-$1,806.00"], ["9 back from a freeze", "$1,161.00"], ["New price for Off Peak", "$612.50"], ["Fewer one time charges", "-$758.50"], ["January", "$77,515.00"]].map(([k, v], n, all) => `<div${n === 0 || n === all.length - 1 ? ' class="sum"' : ""}><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>`

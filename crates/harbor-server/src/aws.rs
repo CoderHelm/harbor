@@ -19,11 +19,15 @@ use tokio::sync::Mutex;
 
 use crate::app::{App, Job, Work, router};
 use crate::db;
+use crate::developer::door::Address;
 use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
 use crate::files::Files;
-use crate::hosted::front::{self, Address, Demo};
+use crate::hosted::front::{self, Demo};
 use crate::hosted::{Limits, keeper};
+use crate::messages::setup::{MessageWord, look_up};
+use crate::outside::{End, Outcome, Parcel, Way};
+use crate::routing::{Lookup, Word};
 
 /// A pass for the database works for 15 minutes. It is renewed well before.
 const PASS_LASTS: Duration = Duration::from_secs(600);
@@ -43,6 +47,7 @@ pub async fn run() -> anyhow::Result<()> {
         "keeper" => keeper().await,
         "payments" => payments().await,
         "directory" => directory().await,
+        "courier" => courier().await,
         other => bail!("HARBOR_ROLE {other} is not known"),
     };
     ended.map_err(|e| anyhow::anyhow!("{e}"))
@@ -102,7 +107,7 @@ impl Database {
 
 async fn open(connections: u32) -> anyhow::Result<(Arc<Database>, App)> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? };
     let database = Arc::new(Database::open(config, connections).await?);
     let app = app_of(&database, files)?;
     Ok((database, app))
@@ -122,6 +127,13 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
     })
 }
 
+/// Where the caller is. The edge writes the caller's address after anything the caller wrote, and
+/// the gateway writes the edge's after that, so it is the last but one and cannot be made up.
+fn viewer(headers: &axum::http::HeaderMap) -> String {
+    let all: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).collect();
+    all.iter().rev().nth(1).map_or_else(|| "unknown".into(), |a| a.to_string())
+}
+
 async fn api() -> Result<(), lambda_http::Error> {
     let (database, app) = open(2).await?;
     let edge = var("HARBOR_EDGE_KEY")?;
@@ -138,7 +150,9 @@ async fn api() -> Result<(), lambda_http::Error> {
             }
             // Written by the edge over whatever the caller sent, and only the edge gets this far.
             let from = request.headers().get("x-harbor-address").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-            request.extensions_mut().insert(Address(from));
+            request.extensions_mut().insert(front::Address(from));
+            let address = viewer(request.headers());
+            request.extensions_mut().insert(Address(address));
             next.run(request).await
         }
     }));
@@ -199,7 +213,10 @@ async fn migrate() -> Result<(), lambda_runtime::Error> {
         db::grant(&database.pool).await?;
         if is_demo() {
             // Refuses when there is a real club here, and with it the change that turned the demo on.
-            let app = app_of(&database, Files::Bucket { client: aws_sdk_s3::Client::new(&database.config), bucket: var("HARBOR_BUCKET")? })?;
+            let app = app_of(
+                &database,
+                Files::Bucket { client: aws_sdk_s3::Client::new(&database.config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? },
+            )?;
             let next = keeper::keep(&app, &Limits::default(), true).await.map_err(anyhow::Error::from)?;
             app.files.put(NEXT, serde_json::to_vec(&next)?).await?;
         }
@@ -216,7 +233,7 @@ const NEXT: &str = "demo/next.json";
 async fn keeper() -> Result<(), lambda_runtime::Error> {
     lambda_runtime::run(service_fn(|event: LambdaEvent<Value>| async move {
         let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-        let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+        let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? };
         if event.payload.get("Records").is_none() {
             let next = files.get(NEXT).await?.and_then(|n| serde_json::from_slice::<keeper::Next>(&n).ok());
             if next.is_some_and(|n| !n.is_due(chrono::Utc::now())) {
@@ -236,7 +253,7 @@ async fn keeper() -> Result<(), lambda_runtime::Error> {
 /// Speaks to the directories staff sign in with. Runs outside the database's network and cannot reach the database.
 async fn directory() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? };
     let keep = Keep::Parameters { client: aws_sdk_ssm::Client::new(&config), prefix: var("HARBOR_SECRETS")? };
     let accounts = Accounts::Cognito { client: aws_sdk_cognitoidentityprovider::Client::new(&config), pool: var("HARBOR_POOL")? };
     let password: Kept = serde_json::from_str(&var("HARBOR_PASSWORD_PAGE")?).context("HARBOR_PASSWORD_PAGE could not be read")?;
@@ -254,7 +271,7 @@ async fn directory() -> Result<(), lambda_runtime::Error> {
 /// Puts saved events on the event bus. Runs outside the database's network and cannot reach the database.
 async fn relay() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? };
     let (bus, name) = (aws_sdk_eventbridge::Client::new(&config), var("HARBOR_BUS")?);
     let (files, bus, name) = (&files, &bus, &name);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
@@ -285,7 +302,7 @@ async fn relay() -> Result<(), lambda_runtime::Error> {
 /// the database's network, and is the only function that reads the providers' keys.
 async fn payments() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? };
     let (secrets, name) = (aws_sdk_secretsmanager::Client::new(&config), var("HARBOR_PAYMENT_SECRET")?);
     let (files, secrets, name) = (&files, &secrets, &name);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
@@ -301,9 +318,179 @@ async fn payments() -> Result<(), lambda_runtime::Error> {
     .await
 }
 
+/// SQS keeps a message out of sight for at most 12 hours. A longer wait is that, more than once.
+const LONGEST_REST: i64 = 11 * 3600;
+
+/// Sends messages and webhooks, and wakes the worker when something is due. Runs outside the
+/// database's network and cannot reach the database, so it writes down how each one ended.
+async fn courier() -> Result<(), lambda_runtime::Error> {
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let (s3, bucket) = (aws_sdk_s3::Client::new(&config), var("HARBOR_BUCKET")?);
+    let files = Files::Bucket { client: s3.clone(), bucket: bucket.clone(), kept: String::new() };
+    let (ses, sqs, queue) = (aws_sdk_sesv2::Client::new(&config), aws_sdk_sqs::Client::new(&config), var("HARBOR_QUEUE")?);
+    let set = var("HARBOR_MAIL")?;
+    let set = &set;
+    let (s3, bucket, files, ses, sqs, queue) = (&s3, &bucket, &files, &ses, &sqs, &queue);
+    lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        for word in came_back(&event.payload) {
+            tell(files, &Word::Heard(word)).await?;
+        }
+        // The queue hands over one at a time.
+        for key in keys(&event.payload)? {
+            let Some(file) = files.get(&key).await? else { continue };
+            if key.starts_with("outgoing/wake-") {
+                let at: chrono::DateTime<chrono::Utc> = serde_json::from_slice(&file)?;
+                let left = (at - chrono::Utc::now()).num_seconds();
+                if left > 0 {
+                    let record = &event.payload["Records"][0];
+                    let handle = record["receiptHandle"].as_str().context("a message has no receipt")?;
+                    sqs.change_message_visibility()
+                        .queue_url(queue)
+                        .receipt_handle(handle)
+                        .visibility_timeout(left.clamp(1, LONGEST_REST) as i32)
+                        .send()
+                        .await?;
+                    return Ok(json!({ "batchItemFailures": [{ "itemIdentifier": record["messageId"] }] }));
+                }
+                files.put(&format!("jobs/{}.json", uuid::Uuid::now_v7()), serde_json::to_vec(&Job::Send)?).await?;
+                files.remove(&key).await?;
+                continue;
+            }
+            if key.starts_with("outgoing/look-") {
+                let l: Lookup = serde_json::from_slice(&file)?;
+                let found = look_up(l.domain, l.dkim, l.ses).await;
+                tell(files, &Word::Looked { adapter: l.adapter, found }).await?;
+                files.remove(&key).await?;
+                continue;
+            }
+            let parcel: Parcel = serde_json::from_slice(&file)?;
+            // The queue may hand the same file over twice. The first to write this mark sends it.
+            let mark = format!("sent/{}-{}.mark", parcel.id, parcel.number);
+            if let Err(e) = s3.put_object().bucket(bucket).key(&mark).if_none_match("*").body(Vec::new().into()).send().await {
+                if e.raw_response().is_some_and(|r| r.status().as_u16() == 412) {
+                    files.remove(&key).await?;
+                    continue;
+                }
+                return Err(anyhow::Error::from(e).into());
+            }
+            let outcome = match &parcel.way {
+                Way::Email { .. } => email(ses, set, &parcel).await,
+                Way::Http { .. } => parcel.send().await,
+            };
+            tell(files, &Word::Went(outcome)).await?;
+            files.remove(&key).await?;
+        }
+        Ok::<_, lambda_runtime::Error>(json!({ "batchItemFailures": [] }))
+    }))
+    .await
+}
+
+/// Writes something down for the side that reaches the database, and wakes it.
+async fn tell(files: &Files, says: &Word) -> anyhow::Result<()> {
+    let word = uuid::Uuid::now_v7();
+    files.put(&format!("sent/{word}.json"), serde_json::to_vec(says)?).await?;
+    files.put(&format!("jobs/{word}.json"), serde_json::to_vec(&Job::Word(word))?).await?;
+    Ok(())
+}
+
+/// What Amazon SES says about addresses. A full mailbox or a busy server is no reason to stop writing.
+fn came_back(event: &Value) -> Vec<MessageWord> {
+    let mut out = Vec::new();
+    for message in event["Records"].as_array().into_iter().flatten() {
+        let body: Value = message["body"].as_str().and_then(|b| serde_json::from_str(b).ok()).unwrap_or_default();
+        if body["source"] != "aws.ses" {
+            continue;
+        }
+        let d = &body["detail"];
+        let (kind, who) = match d["eventType"].as_str() {
+            Some("Bounce") if d["bounce"]["bounceType"] == "Permanent" => ("came_back", &d["bounce"]["bouncedRecipients"]),
+            // Somebody who says it was no complaint after all is one too.
+            Some("Complaint") if d["complaint"]["complaintFeedbackType"] != "not-spam" => ("complained", &d["complaint"]["complainedRecipients"]),
+            _ => continue,
+        };
+        for r in who.as_array().into_iter().flatten() {
+            let Some(address) = r["emailAddress"].as_str() else { continue };
+            out.push(MessageWord {
+                kind: kind.into(),
+                address: address.into(),
+                message_id: d["mail"]["tags"]["message"][0].as_str().and_then(|v| v.parse().ok()),
+                reference: d["mail"]["messageId"].as_str().map(Into::into),
+                said: r["diagnosticCode"].as_str().map(Into::into),
+            });
+        }
+    }
+    out
+}
+
+async fn email(ses: &aws_sdk_sesv2::Client, set: &str, parcel: &Parcel) -> Outcome {
+    use aws_sdk_sesv2::types::{Body, Content, Destination, EmailContent, Message, MessageHeader, MessageTag};
+    let started = Instant::now();
+    let Way::Email { from, to, subject, text, html, headers } = &parcel.way else { return parcel.outcome(End::Never, None, None, None, started) };
+    let content = |t: &str| Content::builder().data(t).charset("UTF-8").build();
+    let message = (|| {
+        let mut body = Body::builder().text(content(text)?);
+        if let Some(html) = html {
+            body = body.html(content(html)?);
+        }
+        let mut message = Message::builder().subject(content(subject)?).body(body.build());
+        for (name, value) in headers {
+            message = message.headers(MessageHeader::builder().name(name).value(value).build()?);
+        }
+        let tag = MessageTag::builder().name("message").value(parcel.id.to_string()).build()?;
+        Ok::<_, aws_sdk_sesv2::error::BuildError>((EmailContent::builder().simple(message.build()).build(), tag))
+    })();
+    let (message, tag) = match message {
+        Ok(made) => made,
+        Err(e) => return parcel.outcome(End::Never, None, Some(e.to_string()), None, started),
+    };
+    let to = Destination::builder().to_addresses(to).build();
+    let sent = ses.send_email().from_email_address(from).destination(to).content(message).configuration_set_name(set).email_tags(tag).send().await;
+    match sent {
+        Ok(answer) => parcel.outcome(End::Taken, None, None, answer.message_id().map(Into::into), started),
+        Err(e) => {
+            let status = e.raw_response().map(|r| i32::from(r.status().as_u16()));
+            let said = e.as_service_error().map(|s| s.to_string());
+            let end = match (&e, status) {
+                // Too many at once, or SES is unwell and said so. It was not sent.
+                (_, Some(429 | 503)) => End::Later,
+                (_, Some(400..=499)) => End::Never,
+                (aws_sdk_sesv2::error::SdkError::ConstructionFailure(_), _) => End::Never,
+                _ => End::Unsure,
+            };
+            parcel.outcome(end, status, Some(said.unwrap_or_else(|| "Amazon SES could not be reached.".into())), None, started)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_caller_cannot_make_up_where_they_are() {
+        let mut headers = axum::http::HeaderMap::new();
+        assert_eq!(viewer(&headers), "unknown");
+        headers.insert("x-forwarded-for", "10.0.0.1, 203.0.113.9, 198.51.100.7".parse().unwrap());
+        assert_eq!(viewer(&headers), "203.0.113.9");
+    }
+
+    #[test]
+    fn only_what_came_back_for_good_stops_an_address() {
+        let id = uuid::Uuid::now_v7();
+        let note = |detail: Value| json!({ "Records": [{ "body": json!({ "source": "aws.ses", "detail": detail }).to_string() }] });
+        let mail = json!({ "messageId": "r-1", "tags": { "message": [id] } });
+        let bounce = |kind: &str| {
+            let who = json!([{ "emailAddress": "ada@example.com", "diagnosticCode": "550 no such user" }]);
+            came_back(&note(json!({ "eventType": "Bounce", "mail": mail, "bounce": { "bounceType": kind, "bouncedRecipients": who } })))
+        };
+        let gone = bounce("Permanent");
+        assert_eq!((gone.len(), gone[0].kind.as_str(), gone[0].message_id, gone[0].reference.as_deref()), (1, "came_back", Some(id), Some("r-1")));
+        assert!(bounce("Transient").is_empty() && bounce("Undetermined").is_empty());
+        let complained =
+            note(json!({ "eventType": "Complaint", "mail": mail, "complaint": { "complainedRecipients": [{ "emailAddress": "ada@example.com" }] } }));
+        assert_eq!(came_back(&complained)[0].kind, "complained");
+        assert!(came_back(&json!({ "Records": [{ "body": "{\"Records\":[]}" }] })).is_empty());
+    }
 
     #[test]
     fn files_are_read_from_queue_messages_and_test_notices_ignored() {

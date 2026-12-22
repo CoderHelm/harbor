@@ -42,7 +42,7 @@ export const parameters = {
   },
   KeepFilesOnDelete: {
     Type: "String", Default: "true", AllowedValues: ["true", "false"],
-    Description: "Whether deleting the stack keeps the bucket of files. A last snapshot of the database is always kept.",
+    Description: "Whether deleting the stack keeps the bucket of files. The bucket of signed papers and a last snapshot of the database are always kept.",
   },
   AutoUpdate: {
     Type: "String", Default: "off", AllowedValues: ["off", "on"],

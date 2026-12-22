@@ -1,0 +1,2 @@
+/* Optional: the typeface of the standard look, from this package. Leave it out to use your own. */
+@font-face { font-family: Figtree; src: url(figtree.woff2) format("woff2"); font-weight: 300 900; font-display: swap; }

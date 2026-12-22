@@ -170,3 +170,32 @@ test("only the payments function reads the payment keys, and it cannot reach the
   assert.ok(!text(statements(t.Resources.DeployRole)).includes("secretsmanager:GetSecretValue"));
   assert.equal(t.Resources.PaymentKeys.Properties.SecretString, "{}");
 });
+
+test("only the courier sends email, and a signed copy cannot be deleted before its day", () => {
+  const actions = (id) => statements(t.Resources[`${id}Role`]).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat().map((a) => [a, text(s.Resource)]));
+  for (const [id] of of("AWS::Lambda::Function")) assert.equal(actions(id).some(([a]) => a.startsWith("ses:")), id === "Courier", id);
+  // The bucket of signed copies holds each until the day it was stored with, and no role may set that aside.
+  const { Kept } = t.Resources;
+  assert.equal(Kept.Properties.ObjectLockEnabled, true);
+  assert.equal(Kept.Properties.VersioningConfiguration.Status, "Enabled");
+  assert.deepEqual([Kept.DeletionPolicy, Kept.UpdateReplacePolicy], ["RetainExceptOnCreate", "Retain"]);
+  assert.ok(!JSON.stringify(t).includes("BypassGovernanceRetention"));
+  for (const [id] of of("AWS::Lambda::Function")) {
+    for (const [a, where] of actions(id)) {
+      if (a.startsWith("s3:DeleteObject") && /-kept-|documents\/(\*|signed)/.test(where)) assert.ok(id === "Worker" && /-kept-.*documents\/signed/.test(where) && !where.includes("-files-"), id);
+    }
+  }
+  // Whatever a role is given, the boundary allows too, or it would fail only once it is used.
+  const most = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [s.Action].flat());
+  for (const a of ["ses:SendEmail", "sqs:ChangeMessageVisibility", "s3:PutObjectRetention", "s3:DeleteObjectVersion", "s3:ListBucketVersions"]) assert.ok(most.includes(a), a);
+});
+
+test("only this install's own bounces reach its courier", () => {
+  const rule = t.Resources.MailRule.Properties;
+  assert.deepEqual(rule.EventPattern.source, ["aws.ses"]);
+  assert.match(text(rule.EventPattern.detail.mail.tags["ses:configuration-set"]), /harbor-\$\{Stage\}/);
+  const says = t.Resources.OutgoingPolicy.Properties.PolicyDocument.Statement;
+  assert.deepEqual(says.map((s) => s.Principal.Service), ["s3.amazonaws.com", "events.amazonaws.com"]);
+  assert.match(text(says[1].Condition), /rule\/harbor-\$\{Stage\}-mail/);
+  for (const id of ["Jobs", "Events", "UpdateRequests"]) assert.equal(t.Resources[`${id}Policy`].Properties.PolicyDocument.Statement.length, 1);
+});
