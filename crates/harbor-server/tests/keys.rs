@@ -146,6 +146,7 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("ProviderField", "code"),
     ("ProviderKind", "code"),
     ("Settings", "default_ledger_code"),
+    ("Settings", "fee_ledger_code"),
     ("TaxCategory", "code"),
 ];
 
