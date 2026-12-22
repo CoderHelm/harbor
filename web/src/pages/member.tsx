@@ -1,21 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { Link, useParams } from "react-router";
 import api, { ask, Failure, once, type Schemas } from "../api";
-import { age, date, every, local, money, month, phone, today } from "../format";
-import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Page, Problem, Section, stateWord, TextButton, toast, Views } from "../ui";
-import { Log } from "./activity";
+import { age, date, local, money, month, phone } from "../format";
+import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, Problem, TextButton, toast, Views } from "../ui";
+import { BlockDialog, Blocked } from "./memberships/blocks";
+import { History } from "./memberships/history";
+import { Household } from "./memberships/household";
+import { Memberships } from "./memberships/membership";
+import { Merge } from "./memberships/merge";
 import { RunBy } from "./moving/run-by";
 import { MemberBookings } from "./schedule/member";
 
 type Person = Schemas["Person"];
-type Membership = Person["memberships"][number];
 const rights: Record<string, string> = { book_for: "book", pay_for: "pay", sign_for: "sign", pick_up: "pick up" };
 const list = new Intl.ListFormat(undefined, { type: "conjunction" });
 
 export function Member() {
   const { id = "", "*": view = "" } = useParams();
-  const [editing, setEditing] = useState(false);
+  const [doing, setDoing] = useState<"edit" | "block">();
   const q = useQuery({ queryKey: ["person", id], queryFn: () => ask(api.GET("/v1/people/{id}", { params: { path: { id } } })) });
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such person" action={<LinkButton to="/members">Go to members</LinkButton>} /></Page>;
   if (q.error) return <Page title="Member"><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -25,17 +28,20 @@ export function Member() {
   const live = p.memberships.find((m) => m.state !== "ended" && m.people.some((c) => c.person_id === p.id));
   const since = p.joined_on && `since ${month(p.joined_on, true)}`;
   const about = p.status === "closed" ? "This record is closed." : [live ? `${live.plan} member` : "No membership", since && (live ? since : `known ${since}`)].filter(Boolean).join(live ? " " : ", ");
+  if (view === "merge") return <Merge person={p.id} name={name} />;
   return (
-    <Page title={name} initials={name} about={about} actions={<Button kind="main" onClick={() => setEditing(true)}>Edit details</Button>}>
-      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/bookings`, name: "Bookings" }, { to: `/members/${id}/history`, name: "History" }]} />
+    <Page title={name} initials={name} about={about} actions={<><Menu words="More" items={[{ name: "Sell a membership", to: `/members/join?person=${id}` }, { name: "Make two records one", line: true, to: `/members/${id}/merge` }, { name: "Block", do: () => setDoing("block") }]} /><Button kind="main" onClick={() => setDoing("edit")}>Edit details</Button></>}>
+      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/bookings`, name: "Bookings" }, { to: `/members/${id}/household`, name: "Household" }, { to: `/members/${id}/history`, name: "History" }]} />
       {!view && <RunBy person={id} club={p.home_club_id} />}
-      {view === "history" ? <Log person={id} /> : view === "bookings" ? <MemberBookings person={p} /> : view ? <Empty title="There is nothing at this address" /> : (
+      {view === "history" ? <History person={id} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "household" ? <Household person={p.id} name={name} /> : view ? <Empty title="There is nothing at this address" /> : (
         <Columns aside={<Beside person={p} />}>
+          <Blocked person={p.id} />
           <Attention person={p} />
-          <Memberships person={p} />
+          <Memberships person={p.id} />
         </Columns>
       )}
-      {editing && <Edit person={p} onClose={() => setEditing(false)} />}
+      {doing === "edit" && <Edit person={p} onClose={() => setDoing(undefined)} />}
+      {doing === "block" && <BlockDialog person={p.id} name={name} onClose={() => setDoing(undefined)} />}
     </Page>
   );
 }
@@ -46,38 +52,6 @@ function Attention({ person: p }: { person: Person }) {
   const [first, ...others] = flags;
   if (!first) return null;
   return <Now label="Needs attention" problem title={first.replace(/\.$/, "")}>{others.map((o) => <p key={o}>{o}</p>)}</Now>;
-}
-
-function Memberships({ person: p }: { person: Person }) {
-  const now = p.memberships.filter((m) => m.state !== "ended"), over = p.memberships.filter((m) => m.state === "ended");
-  return (
-    <>
-      {now.map((m) => <Section key={m.id} title="Membership"><Facts rows={terms(m, p)} /></Section>)}
-      {!now.length && <Section title="Membership"><p className="quiet">None now.</p></Section>}
-      {over.length > 0 && (
-        <Section title="Earlier memberships">
-          <List label="Earlier memberships" first="Plan" rows={over} id={(m) => m.id} name={(m) => m.plan} sub={(m) => m.club} columns={[
-            { name: "When", phone: true, cell: (m) => `${date(m.starts_on)}${m.ends_on ? ` to ${date(m.ends_on)}` : ""}` },
-            { name: "Price", right: true, cell: (m) => <>{money(m.amount_minor, m.currency)}<small>{every[m.billing_cadence]}</small></> },
-          ]} />
-        </Section>
-      )}
-    </>
-  );
-}
-
-function terms(m: Membership, p: Person): [string, ReactNode][] {
-  const covers = m.people.map((c): ReactNode => (c.person_id === p.id ? c.first_name : <Link key={c.person_id} className="link" to={`/members/${c.person_id}`}>{c.last_name === p.last_name ? c.first_name : `${c.first_name} ${c.last_name}`}</Link>));
-  return [
-    ["Plan", `${m.plan}, ${money(m.amount_minor, m.currency)} ${every[m.billing_cadence] ?? ""}`],
-    ["Status", <>{stateWord(m.state)}{m.state === "pending" ? `, on ${date(m.starts_on)}` : ` since ${date(m.starts_on)}`}{m.freezes.map((f) => <small key={f.starts_on}>Frozen {date(f.starts_on)}{f.ends_on ? ` to ${date(f.ends_on)}` : ", no end date"}{f.reason && `. ${f.reason}`}</small>)}</>],
-    ["Ends", m.ends_on && date(m.ends_on)],
-    ["Club", m.club],
-    ["Covers", covers.length ? covers.flatMap((c, n) => (n === 0 ? [c] : [n === covers.length - 1 ? " and " : ", ", c])) : <Problem>Nobody</Problem>],
-    ["Paid by", m.payer_id !== p.id && <Link className="link" to={`/members/${m.payer_id}`}>{m.payer_name}</Link>],
-    ["Billed through", m.billed_through && date(m.billed_through)],
-    ["Commitment", m.commitment_ends_on ? `${m.commitment_ends_on < today() ? "Ended" : "Until"} ${date(m.commitment_ends_on)}` : "None"],
-  ];
 }
 
 /** Who may do what for whom. People with the same rights share a line: Can book and pay for Yara and Mateo. */
@@ -153,7 +127,7 @@ function Note({ person: p, onClose }: { person: Person; onClose: () => void }) {
   const [key] = useState(once);
   const add = useMutation({
     mutationFn: (body: string) => ask(api.POST("/v1/people/{id}/notes", { params: { path: { id: p.id } }, headers: key, body: { body } })),
-    onSuccess: () => { for (const k of ["person", "audit"]) client.invalidateQueries({ queryKey: [k] }); toast("Note saved."); onClose(); },
+    onSuccess: () => { for (const k of ["person", "audit", "timeline"]) client.invalidateQueries({ queryKey: [k] }); toast("Note saved."); onClose(); },
     onError: () => Object.assign(key, once()),
   });
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); if (!add.isPending) add.mutate(String(new FormData(e.currentTarget).get("body") ?? "")); };
@@ -171,7 +145,7 @@ function Edit({ person: p, onClose }: { person: Person; onClose: () => void }) {
   const client = useQueryClient();
   const clubs = useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
   const send = (version: number, body: Schemas["PersonChange"]) => ask(api.PATCH("/v1/people/{id}", { params: { path: { id: p.id }, header: { "If-Match": `"${version}"` } }, headers: once(), body }));
-  const fresh = () => { for (const key of ["person", "people", "audit"]) client.invalidateQueries({ queryKey: [key] }); };
+  const fresh = () => { for (const key of ["person", "people", "audit", "timeline", "family"]) client.invalidateQueries({ queryKey: [key] }); };
   const save = useMutation({
     mutationFn: (form: FormData) => {
       const get = (name: string) => String(form.get(name) ?? "").trim();

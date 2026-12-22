@@ -17,8 +17,11 @@ use uuid::Uuid;
 
 use crate::files::Files;
 
+/// The name of each setting, with the words for it.
+pub type Fields = &'static [(&'static str, &'static str)];
+
 /// The adapters there are, with the settings each one needs besides its keys.
-pub const PROVIDERS: &[(&str, &str, &[(&str, &str)])] = &[("demo", "Demo, with no real money", &[]), ("stripe", "Stripe", &[])];
+pub const PROVIDERS: &[(&str, &str, Fields)] = &[("demo", "Demo, with no real money", &[]), ("stripe", "Stripe", &[])];
 
 /// A question for a provider. `reference` is always Harbor's own id for the thing, and is
 /// also the key that makes the provider do it once however often it is asked.

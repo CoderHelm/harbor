@@ -1,5 +1,7 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
+pub mod club;
+
 use std::sync::Arc;
 
 use axum::body::Body;

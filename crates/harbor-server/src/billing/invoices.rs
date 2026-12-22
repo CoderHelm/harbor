@@ -18,7 +18,7 @@ use super::settings::{self, Club, Rates};
 use super::{debts, stops};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, event};
+use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -62,6 +62,8 @@ pub struct Line {
     pub plan_id: Option<Uuid>,
     pub person_id: Option<Uuid>,
     pub period: Option<(NaiveDate, NaiveDate)>,
+    /// The billed days this line is for.
+    pub days: Option<Uuid>,
     pub once_key: Option<String>,
 }
 
@@ -215,7 +217,7 @@ async fn write(tx: &mut PgConnection, club: &Club, payer: &Payer, w: Written<'_>
             .fetch_optional(&mut *tx)
             .await?
         }
-        (_, company) => sqlx::query_as("SELECT address, tax_number FROM billing.company WHERE id = $1").bind(company).fetch_optional(&mut *tx).await?,
+        (_, company) => sqlx::query_as("SELECT address, tax_number FROM people.company WHERE id = $1").bind(company).fetch_optional(&mut *tx).await?,
     };
     let (address, tax_number) = address.unwrap_or_default();
     let bill_to = json!({ "name": payer.name, "address": address, "tax_number": tax_number, "po_number": payer.po_number });
@@ -249,8 +251,8 @@ async fn write(tx: &mut PgConnection, club: &Club, payer: &Payer, w: Written<'_>
     stops::here().await;
     for (n, (l, (net, tax))) in lines.iter().zip(&priced.lines).enumerate() {
         sqlx::query(
-            "INSERT INTO billing.invoice_line (id, invoice_id, position, description, detail, net_minor, tax_minor, tax_category, ledger_code, membership_id, plan_id, person_id, period_start, period_end, once_key)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+            "INSERT INTO billing.invoice_line (id, invoice_id, position, description, detail, net_minor, tax_minor, tax_category, ledger_code, membership_id, plan_id, person_id, period_start, period_end, billed_days_id, once_key)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
         )
         .bind(Uuid::now_v7())
         .bind(w.id)
@@ -266,6 +268,7 @@ async fn write(tx: &mut PgConnection, club: &Club, payer: &Payer, w: Written<'_>
         .bind(l.person_id)
         .bind(l.period.map(|p| p.0))
         .bind(l.period.map(|p| p.1))
+        .bind(l.days)
         .bind(&l.once_key)
         .execute(&mut *tx)
         .await?;
@@ -333,7 +336,6 @@ pub async fn put(tx: &mut PgConnection, account: Uuid, amount: i64, kind: &str, 
 struct Held {
     account_id: Uuid,
     club_id: Uuid,
-    net_minor: i64,
     tax_minor: i64,
     total_minor: i64,
     credited_minor: i64,
@@ -343,12 +345,11 @@ struct Held {
 /// Takes an amount off an invoice with a credit note. What they had paid for it already
 /// becomes account credit.
 pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invoice: Uuid, amount: i64, reason: &str, actor: &Value) -> Result<Uuid> {
-    let i: Held =
-        sqlx::query_as("SELECT account_id, club_id, net_minor, tax_minor, total_minor, credited_minor, open_minor FROM billing.invoice_standing WHERE id = $1")
-            .bind(invoice)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(|| Error::not_found("invoice"))?;
+    let i: Held = sqlx::query_as("SELECT account_id, club_id, tax_minor, total_minor, credited_minor, open_minor FROM billing.invoice_standing WHERE id = $1")
+        .bind(invoice)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| Error::not_found("invoice"))?;
     if i.account_id != payer.id || i.club_id != club.id {
         return Err(Error::not_found("invoice"));
     }
@@ -356,7 +357,19 @@ pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invo
         let most = harbor_core::money::format(i.total_minor - i.credited_minor, &payer.currency);
         return Err(Error::invalid("amount_minor", format!("Choose an amount above zero and up to {most} {}.", payer.currency)));
     }
-    let lines: Vec<(String, Option<String>, i64, i64, String, String, Option<Uuid>, Option<Uuid>, Option<Uuid>)> =
+    #[derive(FromRow)]
+    struct Billed {
+        description: String,
+        detail: Option<String>,
+        net_minor: i64,
+        tax_minor: i64,
+        tax_category: String,
+        ledger_code: String,
+        membership_id: Option<Uuid>,
+        plan_id: Option<Uuid>,
+        person_id: Option<Uuid>,
+    }
+    let lines: Vec<Billed> =
         sqlx::query_as("SELECT description, detail, net_minor, tax_minor, tax_category, ledger_code, membership_id, plan_id, person_id FROM billing.invoice_line WHERE invoice_id = $1 ORDER BY position")
             .bind(invoice)
             .fetch_all(&mut *tx)
@@ -373,8 +386,8 @@ pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invo
         let at = |credited: i64| spread(of(credited, tax_at(credited), 0), weights);
         at(after).iter().zip(at(before)).map(|(a, b)| a - b).collect()
     };
-    let nets = share(|credited, tax, _| credited - tax, &lines.iter().map(|l| l.2).collect::<Vec<_>>());
-    let line_taxes = share(|_, tax, _| tax, &lines.iter().map(|l| l.3).collect::<Vec<_>>());
+    let nets = share(|credited, tax, _| credited - tax, &lines.iter().map(|l| l.net_minor).collect::<Vec<_>>());
+    let line_taxes = share(|_, tax, _| tax, &lines.iter().map(|l| l.tax_minor).collect::<Vec<_>>());
     let taxed = share(|_, tax, _| tax, &rates.iter().map(|r| r.tax_minor).collect::<Vec<_>>());
     let bases = share(|credited, tax, _| credited - tax, &rates.iter().map(|r| r.base_minor).collect::<Vec<_>>());
     let priced = Priced {
@@ -385,16 +398,17 @@ pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invo
     };
     let copies: Vec<Line> = lines
         .into_iter()
-        .map(|(description, detail, _, _, tax_category, ledger_code, membership_id, plan_id, person_id)| Line {
-            description,
-            detail,
+        .map(|l| Line {
+            description: l.description,
+            detail: l.detail,
             amount_minor: 0,
-            tax_category,
-            ledger_code,
-            membership_id,
-            plan_id,
-            person_id,
+            tax_category: l.tax_category,
+            ledger_code: l.ledger_code,
+            membership_id: l.membership_id,
+            plan_id: l.plan_id,
+            person_id: l.person_id,
             period: None,
+            days: None,
             once_key: None,
         })
         .collect();
@@ -713,7 +727,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     if body.lines.is_empty() || body.lines.len() > 100 {
         return Err(Error::invalid("lines", "Add between 1 and 100 lines."));
     }
-    let mut change = begin!(app, caller, headers, body, "POST /v1/invoices");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/invoices");
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
     caller.need_at("billing.write", payer.club_id)?;
@@ -744,6 +758,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
             plan_id: None,
             person_id: None,
             period: None,
+            days: None,
             once_key: None,
         });
     }
@@ -775,7 +790,7 @@ pub fn reason(text: &str) -> Result<&str> {
 pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewCredit>) -> Result<Answer> {
     caller.need("billing.write")?;
     let why = reason(&body.reason)?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/credit"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/credit"));
     let tx = &mut change.tx;
     let account: Option<Uuid> =
         sqlx::query_scalar("SELECT account_id FROM billing.invoice WHERE id = $1 AND kind = 'invoice'").bind(id).fetch_optional(&mut **tx).await?;
@@ -826,7 +841,7 @@ pub async fn installments(
     Json(body): Json<NewInstallments>,
 ) -> Result<Answer> {
     caller.need("billing.write")?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/installments"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/installments"));
     let tx = &mut change.tx;
     let account: Option<Uuid> =
         sqlx::query_scalar("SELECT account_id FROM billing.invoice WHERE id = $1 AND kind = 'invoice'").bind(id).fetch_optional(&mut **tx).await?;

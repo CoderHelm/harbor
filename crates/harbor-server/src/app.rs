@@ -20,7 +20,7 @@ use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
 use crate::moves::{self, after, feeds, look, owner, proof, sheet, steps, turn};
-use crate::{billing, events, export, imports, mapping, overview, people, plans, schedule, updates, web};
+use crate::{billing, blocks, companies, events, export, family, imports, mapping, memberships, merge, overview, people, plans, schedule, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -56,6 +56,9 @@ pub enum Job {
     Turn(Uuid),
     /// New deliveries from the systems that are followed.
     Follow,
+    /// Changes to memberships whose day has come.
+    Memberships,
+    PriceIncrease(Uuid),
     Tidy,
     Schedule,
     /// Work out a billing run.
@@ -115,8 +118,21 @@ impl App {
             Job::Export(id) => export::run(self, id).await?,
             Job::Turn(id) => turn::run(self, id).await?,
             Job::Follow => feeds::look(self).await?,
+            Job::Memberships => {
+                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
+                    self.queue(job).await?;
+                }
+            }
+            Job::PriceIncrease(id) => {
+                if !memberships::increases::run(self, id, deadline).await? {
+                    self.queue(job).await?;
+                }
+            }
             Job::Tidy => {
                 tidy(self).await?;
+                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
+                    self.queue(Job::Memberships).await?;
+                }
                 billing::daily(self).await;
                 self.keep_schedule(deadline).await?;
             }
@@ -195,6 +211,41 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))
         .routes(routes!(people::add_note))
+        .routes(routes!(family::read))
+        .routes(routes!(family::start))
+        .routes(routes!(family::rename))
+        .routes(routes!(family::add))
+        .routes(routes!(family::change_role))
+        .routes(routes!(family::leave))
+        .routes(routes!(family::add_tie))
+        .routes(routes!(family::change_tie))
+        .routes(routes!(family::end_tie))
+        .routes(routes!(blocks::add))
+        .routes(routes!(blocks::lift))
+        .routes(routes!(merge::compare))
+        .routes(routes!(merge::merge))
+        .routes(routes!(companies::list, companies::create))
+        .routes(routes!(companies::read, companies::update))
+        .routes(routes!(companies::agree))
+        .routes(routes!(companies::change_agreement))
+        .routes(routes!(companies::add_people))
+        .routes(routes!(companies::remove_person))
+        .routes(routes!(memberships::reading::person))
+        .routes(routes!(memberships::reading::timeline))
+        .routes(routes!(memberships::reading::upcoming))
+        .routes(routes!(memberships::reading::choices))
+        .routes(routes!(memberships::reading::endless))
+        .routes(routes!(memberships::reading::one))
+        .routes(routes!(memberships::join::join))
+        .routes(routes!(memberships::join::preview))
+        .routes(routes!(memberships::changes::make))
+        .routes(routes!(memberships::changes::preview))
+        .routes(routes!(memberships::changes::undo))
+        .routes(routes!(memberships::increases::list, memberships::increases::draft))
+        .routes(routes!(memberships::increases::read))
+        .routes(routes!(memberships::increases::items, memberships::increases::leave_out))
+        .routes(routes!(memberships::increases::commit))
+        .routes(routes!(memberships::increases::drop_draft))
         .routes(routes!(imports::list, imports::create))
         .routes(routes!(imports::template))
         .routes(routes!(imports::read))
@@ -283,7 +334,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::accounts::credit))
         .routes(routes!(billing::accounts::use_gift_card))
         .routes(routes!(billing::accounts::sell_gift_card))
-        .routes(routes!(billing::accounts::companies, billing::accounts::add_company))
+        .routes(routes!(billing::accounts::companies))
+        .routes(routes!(billing::accounts::company_billing))
         .routes(routes!(billing::accounts::split))
         .routes(routes!(billing::accounts::end_split))
         .routes(routes!(billing::matching::read))

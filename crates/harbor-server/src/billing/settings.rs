@@ -39,7 +39,6 @@ pub struct Settings {
     pub invoice_prefix: String,
     pub credit_prefix: String,
     pub terms_days: i32,
-    pub prorate: bool,
     pub prices_include_tax: bool,
     pub default_ledger_code: String,
     pub default_tax: String,
@@ -280,7 +279,6 @@ pub struct SettingsChange {
     pub invoice_prefix: Option<String>,
     pub credit_prefix: Option<String>,
     pub terms_days: Option<i32>,
-    pub prorate: Option<bool>,
     pub prices_include_tax: Option<bool>,
     pub default_ledger_code: Option<String>,
     pub default_tax: Option<String>,
@@ -331,8 +329,8 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         "UPDATE billing.club_settings SET legal_name = CASE WHEN $3::text IS NULL THEN legal_name ELSE nullif(trim($3), '') END,
            address = CASE WHEN $4::text IS NULL THEN address ELSE nullif(trim($4), '') END, tax_number = CASE WHEN $5::text IS NULL THEN tax_number ELSE nullif(trim($5), '') END,
            invoice_note = CASE WHEN $6::text IS NULL THEN invoice_note ELSE nullif(trim($6), '') END, invoice_prefix = coalesce($7, invoice_prefix), credit_prefix = coalesce($8, credit_prefix),
-           terms_days = coalesce($9, terms_days), prorate = coalesce($10, prorate), prices_include_tax = coalesce($11, prices_include_tax), default_ledger_code = coalesce($12, default_ledger_code),
-           default_tax = coalesce($13, default_tax), refund_limit_minor = coalesce($14, refund_limit_minor), grace_days = coalesce($15, grace_days), approve_runs = coalesce($16, approve_runs), version = version + 1, updated_at = now()
+           terms_days = coalesce($9, terms_days), prices_include_tax = coalesce($10, prices_include_tax), default_ledger_code = coalesce($11, default_ledger_code),
+           default_tax = coalesce($12, default_tax), refund_limit_minor = coalesce($13, refund_limit_minor), grace_days = coalesce($14, grace_days), approve_runs = coalesce($15, approve_runs), version = version + 1, updated_at = now()
          WHERE club_id = $1 AND version = $2",
     )
     .bind(id)
@@ -344,7 +342,6 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .bind(&body.invoice_prefix)
     .bind(&body.credit_prefix)
     .bind(body.terms_days)
-    .bind(body.prorate)
     .bind(body.prices_include_tax)
     .bind(&body.default_ledger_code)
     .bind(&body.default_tax)

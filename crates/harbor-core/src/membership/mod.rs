@@ -1,0 +1,326 @@
+//! A membership told as dates. What it was at the start, plus every change made to it in
+//! order, gives what holds on any day. Nothing about the past ever has to be overwritten.
+
+mod change;
+mod due;
+#[cfg(test)]
+mod tests;
+
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+pub use change::{Built, Change, Refused, What, build};
+pub use due::{Billed, Item, Line, Owed, due, next_charge, once, owed, period, unbilled};
+
+pub type Day = NaiveDate;
+
+pub(crate) fn before(day: Day) -> Day {
+    day.pred_opt().unwrap_or(day)
+}
+pub(crate) fn after(day: Day) -> Day {
+    day.succ_opt().unwrap_or(day)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cadence {
+    Once,
+    Monthly,
+    Yearly,
+}
+
+impl Cadence {
+    pub fn read(text: &str) -> Option<Self> {
+        Some(match text {
+            "once" => Self::Once,
+            "monthly" => Self::Monthly,
+            "yearly" => Self::Yearly,
+            _ => return None,
+        })
+    }
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Once => "once",
+            Self::Monthly => "monthly",
+            Self::Yearly => "yearly",
+        }
+    }
+}
+
+/// The plan, the club and who pays, from a day until the next one of these.
+/// The plan's own words are copied here, because a member keeps the terms they bought.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Term {
+    pub from: Day,
+    pub plan_id: Uuid,
+    pub plan: String,
+    pub cadence: Cadence,
+    pub covers: u32,
+    pub notice_days: u32,
+    pub club_id: Uuid,
+    /// Who pays, at this club.
+    pub account_id: Uuid,
+    pub currency: String,
+}
+
+/// What it costs for each period of the plan, and why.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Price {
+    pub from: Day,
+    pub to: Option<Day>,
+    pub amount_minor: i64,
+    pub reason: String,
+    pub note: Option<String>,
+    pub approved_by: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Freeze {
+    pub from: Day,
+    pub to: Option<Day>,
+    /// The kind of freeze, such as medical. None when it came from another system.
+    pub code: Option<String>,
+    /// What is charged for each month while frozen.
+    pub fee_minor: i64,
+    /// Whether the days are added to the end of the commitment.
+    pub extends: bool,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cover {
+    pub person_id: Uuid,
+    pub role: String,
+    pub from: Day,
+    pub to: Option<Day>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Addon {
+    pub id: Uuid,
+    pub name: String,
+    pub from: Day,
+    pub to: Option<Day>,
+    pub amount_minor: i64,
+    pub cadence: Cadence,
+    /// A locker is kept, and paid for, during a freeze. A class pack is not.
+    pub while_frozen: bool,
+}
+
+/// The part a company pays.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Share {
+    pub from: Day,
+    pub to: Option<Day>,
+    pub agreement_id: Uuid,
+    pub company_id: Uuid,
+    pub company: String,
+    /// In hundredths of a percent, so 5000 is half.
+    pub basis_points: u32,
+}
+
+/// Something owed once, such as the price of leaving early.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Charge {
+    pub on: Day,
+    pub amount_minor: i64,
+    pub what: String,
+    pub change_id: Uuid,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Free {
+    pub from: Day,
+    pub to: Day,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Pending,
+    Active,
+    Frozen,
+    Ended,
+}
+
+impl State {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Active => "active",
+            Self::Frozen => "frozen",
+            Self::Ended => "ended",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Life {
+    pub starts_on: Day,
+    /// The last day, when there is one.
+    pub ends_on: Option<Day>,
+    /// Called off or reversed on this day, as if it had never been sold. Nothing is owed for it.
+    #[serde(default)]
+    pub void_from: Option<Day>,
+    /// Before the days added by freezes. See [`Life::commitment`].
+    pub commitment_ends_on: Option<Day>,
+    pub terms: Vec<Term>,
+    pub prices: Vec<Price>,
+    /// Prices for a while, kept as the difference from the price under them.
+    #[serde(default)]
+    pub extras: Vec<Price>,
+    #[serde(default)]
+    pub freezes: Vec<Freeze>,
+    #[serde(default)]
+    pub people: Vec<Cover>,
+    #[serde(default)]
+    pub addons: Vec<Addon>,
+    #[serde(default)]
+    pub shares: Vec<Share>,
+    #[serde(default)]
+    pub charges: Vec<Charge>,
+    #[serde(default)]
+    pub free: Vec<Free>,
+}
+
+/// Whether a day falls in a range that may have no end.
+pub fn within(from: Day, to: Option<Day>, day: Day) -> bool {
+    from <= day && to.is_none_or(|t| day <= t)
+}
+
+pub(crate) fn overlap(a: (Day, Option<Day>), b: (Day, Option<Day>)) -> bool {
+    a.1.is_none_or(|t| b.0 <= t) && b.1.is_none_or(|t| a.0 <= t)
+}
+
+impl Life {
+    pub fn state_on(&self, day: Day) -> State {
+        if self.void_from.is_some_and(|v| day >= v) {
+            State::Ended
+        } else if day < self.starts_on {
+            State::Pending
+        } else if self.ends_on.is_some_and(|e| day > e) {
+            State::Ended
+        } else if self.freeze_on(day).is_some() {
+            State::Frozen
+        } else {
+            State::Active
+        }
+    }
+
+    /// The first term also answers for the days before it.
+    pub fn term_on(&self, day: Day) -> &Term {
+        self.terms.iter().rev().find(|t| t.from <= day).unwrap_or(&self.terms[0])
+    }
+
+    pub fn freeze_on(&self, day: Day) -> Option<&Freeze> {
+        self.freezes.iter().find(|f| within(f.from, f.to, day))
+    }
+
+    pub fn base_on(&self, day: Day) -> Option<&Price> {
+        self.prices.iter().find(|p| within(p.from, p.to, day))
+    }
+
+    pub fn extra_on(&self, day: Day) -> Option<&Price> {
+        self.extras.iter().find(|p| within(p.from, p.to, day))
+    }
+
+    /// The whole price of one period, by what holds on this day.
+    pub fn price_on(&self, day: Day) -> i64 {
+        self.base_on(day).map_or(0, |p| p.amount_minor) + self.extra_on(day).map_or(0, |p| p.amount_minor)
+    }
+
+    pub fn people_on(&self, day: Day) -> impl Iterator<Item = &Cover> {
+        self.people.iter().filter(move |p| within(p.from, p.to, day))
+    }
+
+    pub fn addons_on(&self, day: Day) -> impl Iterator<Item = &Addon> {
+        self.addons.iter().filter(move |a| within(a.from, a.to, day))
+    }
+
+    pub fn share_on(&self, day: Day) -> Option<&Share> {
+        self.shares.iter().find(|s| within(s.from, s.to, day))
+    }
+
+    /// The last day of the commitment, with the days a freeze added. A freeze with no
+    /// end adds its days once it is over.
+    pub fn commitment(&self) -> Option<Day> {
+        let mut end = self.commitment_ends_on?;
+        for f in self.freezes.iter().filter(|f| f.extends) {
+            if let Some(to) = f.to
+                && f.from <= end
+            {
+                end += to - f.from + chrono::Duration::days(1);
+            }
+        }
+        Some(end)
+    }
+
+    /// Adds prices that were set before it was moved in, as whole amounts. One without a last day
+    /// is the usual price from then on, and one with a last day is for a while.
+    pub fn with_dated_prices(mut self, mut dated: Vec<Price>) -> Life {
+        dated.sort_by_key(|p| p.from);
+        let (usual, whiles): (Vec<Price>, Vec<Price>) = dated.into_iter().partition(|p| p.to.is_none());
+        for p in usual {
+            let from = p.from.max(self.starts_on);
+            self.prices.retain(|x| x.from < from);
+            self.prices.iter_mut().filter(|x| within(x.from, x.to, from)).for_each(|x| x.to = Some(before(from)));
+            self.prices.push(Price { from, ..p });
+        }
+        for p in whiles {
+            let Some(last) = p.to else { continue };
+            // The usual price may change under it, and then the difference does too.
+            for under in &self.prices {
+                let (from, to) = (p.from.max(under.from).max(self.starts_on), under.to.map_or(last, |t| t.min(last)));
+                if from <= to && under.amount_minor != p.amount_minor {
+                    self.extras.push(Price { from, to: Some(to), amount_minor: p.amount_minor - under.amount_minor, ..p.clone() });
+                }
+            }
+        }
+        self.extras.sort_by_key(|p| p.from);
+        self
+    }
+
+    /// Every day on which something about it is different from the day before.
+    pub fn turns(&self) -> Vec<Day> {
+        let mut out = vec![self.starts_on];
+        out.extend(self.ends_on.map(after));
+        out.extend(self.void_from);
+        out.extend(self.terms.iter().map(|t| t.from));
+        let mut span = |from: Day, to: Option<Day>| {
+            out.push(from);
+            out.extend(to.map(after));
+        };
+        self.prices.iter().chain(&self.extras).for_each(|p| span(p.from, p.to));
+        self.freezes.iter().for_each(|f| span(f.from, f.to));
+        self.people.iter().for_each(|p| span(p.from, p.to));
+        self.addons.iter().for_each(|a| span(a.from, a.to));
+        self.shares.iter().for_each(|s| span(s.from, s.to));
+        self.free.iter().for_each(|f| span(f.from, Some(f.to)));
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The next day after this one on which something changes by itself.
+    pub fn next_turn(&self, day: Day) -> Option<Day> {
+        self.turns().into_iter().find(|t| *t > day)
+    }
+
+    /// The same life with nothing in it after its last day.
+    pub fn trimmed(&self) -> Life {
+        let mut life = self.clone();
+        let Some(end) = life.ends_on else { return life };
+        macro_rules! cut {
+            ($($track:ident),*) => { $(
+                life.$track.retain(|x| x.from <= end);
+                life.$track.iter_mut().for_each(|x| x.to = Some(x.to.map_or(end, |t| t.min(end))));
+            )* };
+        }
+        cut!(prices, extras, freezes, people, addons, shares);
+        life.terms.retain(|t| t.from <= end || t.from <= life.starts_on);
+        life.free.retain(|f| f.from <= end);
+        life.free.iter_mut().for_each(|f| f.to = f.to.min(end));
+        life
+    }
+}

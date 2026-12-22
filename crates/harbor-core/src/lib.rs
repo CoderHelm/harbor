@@ -3,6 +3,7 @@
 pub mod bring;
 pub mod check;
 pub mod format;
+pub mod membership;
 pub mod money;
 pub mod moving;
 pub mod tax;

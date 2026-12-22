@@ -187,9 +187,13 @@ impl World {
             "every transaction is even"
         );
         assert_eq!(
-            self.number("SELECT count(*) FROM (SELECT membership_id, l.period_start FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE i.club_id = $1 AND i.kind = 'invoice' AND membership_id IS NOT NULL GROUP BY 1, 2, i.account_id HAVING count(*) > 1) x").await,
+            self.number(
+                "SELECT count(*) FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id WHERE m.club_id = $1 AND d.billed_by = 'harbor'
+                   AND d.amount_minor <> (SELECT coalesce(sum(l.net_minor), 0) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.billed_days_id = d.id AND i.kind = 'invoice')"
+            )
+            .await,
             0,
-            "nobody is billed twice for the same days"
+            "the parts of all payers come to the whole, once"
         );
         assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
         // Invoice numbers run from one without a hole.

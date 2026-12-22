@@ -202,6 +202,8 @@ struct Here {
     edited: bool,
     /// The last complete export no longer had it.
     gone: bool,
+    /// Harbor holds more about it now than a file can say, so a file never replaces it.
+    settled: bool,
 }
 
 async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lock: bool) -> Result<HashMap<String, Here>> {
@@ -210,7 +212,32 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
     let sql = if source == HARBOR_SOURCE && classes::kind(file).is_some() {
         format!(
             "SELECT k.key, t.id, r.fingerprint, r.target_version, t.version, r.gone_at IS NOT NULL AS gone FROM unnest($3::text[]) k(key)
-             LEFT JOIN platform.import_record r ON r.source = $1 AND r.file = $2 AND r.source_key = k.key
+             LEFT     if ["membership_people", "freezes"].contains(&w.spec.name) {
+        // A membership that was changed here is worked out from those changes, so a new row from a file would be lost.
+        let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
+        let ids: Vec<Uuid> = ready.iter().filter_map(|r| of(&r.1)).collect();
+        let changed: Vec<(Uuid,)> =
+            sqlx::query_as("SELECT membership_id FROM memberships.membership_start WHERE membership_id = ANY($1)").bind(ids).fetch_all(&mut *db).await?;
+        let changed: HashSet<Uuid> = changed.into_iter().map(|c| c.0).collect();
+        ready.retain(|(_, r)| {
+            let held = of(r).is_some_and(|m| changed.contains(&m));
+            if held {
+                let message = "This membership was changed in Harbor since. Make this change there.".into();
+                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("membership_id"), message });
+            }
+            !held
+        });
+    }
+    let (fates, mut ready): (Vec<Fate>, Vec<Ready>) = ready.into_iter().unzip();
+    if classes::kind(w.spec.name).is_some() {
+        let written = write_classes(db, w, &mut ready, &mut refused).await?;
+        settle(w, links, counts, &ready, fates, written);
+        counts.refused += refused.len() as i64;
+        keep_incoming(db, w.source, w.spec.name, w.batch, &incoming).await?;
+        entered(db, &arrived).await?;
+        return Ok((refused, told));
+    }
+ platform.import_record r ON r.source = $1 AND r.file = $2 AND r.source_key = k.key
              JOIN {table} t ON t.id::text = coalesce(r.target_id::text, k.key) {lock}"
         )
     } else if source == HARBOR_SOURCE {
@@ -230,7 +257,8 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
         .iter()
         .map(|r| {
             let loaded: Option<i32> = r.get("target_version");
-            let here = Here { target: r.get("id"), fingerprint: r.get("fingerprint"), edited: loaded != Some(r.get("version")), gone: r.get("gone") };
+            let here =
+                Here { target: r.get("id"), fingerprint: r.get("fingerprint"), edited: loaded != Some(r.get("version")), gone: r.get("gone"), settled: false };
             (r.get("key"), here)
         })
         .collect())
@@ -254,7 +282,7 @@ fn fate(source: &str, file: &str, here: Option<&Here>, fingerprint: &str, overwr
         Some(h) if class && h.gone => Fate::Changed,
         Some(h) if h.fingerprint.as_deref() == Some(fingerprint) => Fate::Same,
         // Nobody can edit a class here while another system runs it.
-        Some(h) if h.edited && !overwrite && !class => Fate::Kept,
+        Some(h) if h.settled || (h.edited && !overwrite && !class) => Fate::Kept,
         Some(_) => Fate::Changed,
     }
 }
@@ -291,6 +319,25 @@ impl Counts {
     }
 }
 
+/// People who were made one from two records, and memberships with changes of their own. For the
+/// people and freezes of a membership, that membership counts.
+async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
+    let sql = match file {
+        "people" => "SELECT kept_id FROM people.person_merge WHERE kept_id = ANY($1)",
+        "memberships" => "SELECT membership_id FROM memberships.membership_start WHERE membership_id = ANY($1)",
+        "membership_people" => {
+            "SELECT p.id FROM memberships.membership_person p JOIN memberships.membership_start s USING (membership_id) WHERE p.id = ANY($1)"
+        }
+        "freezes" => "SELECT f.id FROM memberships.membership_freeze f JOIN memberships.membership_start s USING (membership_id) WHERE f.id = ANY($1)",
+        _ => return Ok(()),
+    };
+    let ids: Vec<Uuid> = here.values().map(|h| h.target).collect();
+    let settled: Vec<(Uuid,)> = sqlx::query_as(sql).bind(ids).fetch_all(db).await?;
+    let settled: HashSet<Uuid> = settled.into_iter().map(|s| s.0).collect();
+    here.values_mut().for_each(|h| h.settled = settled.contains(&h.target));
+    Ok(())
+}
+
 /// What a load has to respect besides the files.
 struct Around {
     reach: Reach,
@@ -305,7 +352,8 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
         let mut counts = Counts { file: file.spec.name.into(), rows: file.total as i64, refused: (file.total - file.rows.len()) as i64, ..Default::default() };
         for chunk in file.rows.chunks(5_000) {
             let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
-            let here = here(db, &checked.source, file.spec.name, &keys, false).await?;
+            let mut here = here(db, &checked.source, file.spec.name, &keys, false).await?;
+            mark_settled(db, file.spec.name, &mut here).await?;
             for row in chunk {
                 let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
                 match around.reach.of(file.spec.name, &row.id) {
@@ -420,10 +468,11 @@ fn statements(file: &str) -> &'static [&'static str] {
              FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, currency text, plan_id uuid, state text, starts_on date, ends_on date, commitment_ends_on date, billed_through date)
              JOIN billing.account a ON a.person_id = r.payer_person_id AND a.club_id = r.club_id AND a.currency = r.currency
              ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, plan_id = excluded.plan_id, club_id = excluded.club_id, state = excluded.state, starts_on = excluded.starts_on,
-               ends_on = excluded.ends_on, commitment_ends_on = excluded.commitment_ends_on, billed_through = excluded.billed_through, version = t.version + 1, updated_at = now()",
+               ends_on = excluded.ends_on, commitment_ends_on = excluded.commitment_ends_on, billed_through = excluded.billed_through, next_on = NULL, version = t.version + 1, updated_at = now()",
+            "DELETE FROM memberships.membership_price_line l USING jsonb_to_recordset($1) r(id uuid) WHERE l.membership_id = r.id AND l.reason <> 'imported'",
             "INSERT INTO memberships.membership_price_line AS t (id, membership_id, amount_minor, currency, reason, starts_on)
              SELECT gen_random_uuid(), id, amount, currency, 'imported', starts_on FROM jsonb_to_recordset($1) r(id uuid, amount bigint, currency text, starts_on date)
-             ON CONFLICT (membership_id) WHERE reason = 'imported' DO UPDATE SET amount_minor = excluded.amount_minor, currency = excluded.currency, starts_on = excluded.starts_on",
+             ON CONFLICT (membership_id) WHERE reason = 'imported' DO UPDATE SET amount_minor = excluded.amount_minor, currency = excluded.currency, starts_on = excluded.starts_on, ends_on = NULL",
             "SELECT m.id, m.version FROM memberships.membership m JOIN jsonb_to_recordset($1) r(id uuid) ON r.id = m.id",
         ],
         "membership_people" => &["INSERT INTO memberships.membership_person AS t (id, membership_id, person_id, role, starts_on, ends_on)
@@ -432,10 +481,14 @@ fn statements(file: &str) -> &'static [&'static str] {
             JOIN memberships.membership m ON m.id = r.membership_id ORDER BY r.ends_on NULLS LAST
             ON CONFLICT (id) DO UPDATE SET membership_id = excluded.membership_id, person_id = excluded.person_id, role = excluded.role, starts_on = excluded.starts_on,
               ends_on = excluded.ends_on, version = t.version + 1, updated_at = now() RETURNING id, version"],
-        "freezes" => &["INSERT INTO memberships.membership_freeze AS t (id, membership_id, starts_on, ends_on, reason)
+        "freezes" => &[
+            "UPDATE memberships.membership m SET next_on = least(m.next_on, current_date) FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
+            "DELETE FROM memberships.membership_freeze f USING jsonb_to_recordset($1) r(membership_id uuid) WHERE f.membership_id = r.membership_id AND f.undated",
+            "INSERT INTO memberships.membership_freeze AS t (id, membership_id, starts_on, ends_on, reason)
             SELECT id, membership_id, starts_on, ends_on, reason FROM jsonb_to_recordset($1) r(id uuid, membership_id uuid, starts_on date, ends_on date, reason text)
             ON CONFLICT (id) DO UPDATE SET membership_id = excluded.membership_id, starts_on = excluded.starts_on, ends_on = excluded.ends_on, reason = excluded.reason,
-              version = t.version + 1, updated_at = now() RETURNING id, version"],
+              version = t.version + 1, updated_at = now() RETURNING id, version",
+        ],
         "payment_methods" => &[
             "INSERT INTO billing.account (id, person_id, club_id, currency)
              SELECT gen_random_uuid(), payer_person_id, club_id, c.currency FROM jsonb_to_recordset($1) r(payer_person_id uuid, club_id uuid) JOIN platform.club c ON c.id = r.club_id
@@ -582,6 +635,8 @@ fn refusal(e: &sqlx::Error) -> Option<String> {
         "opening_balance_account_id_key" => "This payer already has an opening balance at this club, loaded from another row.".into(),
         "household_member_live" => "This person is already in this household in Harbor.".into(),
         "membership_person_live" => "This person is already covered by this membership in Harbor.".into(),
+        "membership_person_once" => "This person is covered by this membership twice at the same time.".into(),
+        "membership_freeze_once" => "This membership has another freeze on some of these days.".into(),
         "" => "Harbor could not store one of the values in this row.".into(),
         other => format!("This row breaks a rule Harbor keeps ({other})."),
     })
@@ -621,7 +676,8 @@ async fn load_chunk(
 ) -> Result<(Vec<Refused>, Vec<Told>)> {
     use sqlx::Connection;
     let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
-    let here = here(db, w.source, w.spec.name, &keys, true).await?;
+    let mut here = here(db, w.source, w.spec.name, &keys, true).await?;
+    mark_settled(db, w.spec.name, &mut here).await?;
     let mut refused = Vec::new();
     let mut told = Vec::new();
     let mut ready = Vec::new();
@@ -664,7 +720,7 @@ async fn load_chunk(
         }
         let row = match merged {
             // Harbor's own changes were set beside the export, so what comes out is written.
-            Some((row, true)) if found.is_some() => {
+            Some((row, true)) if found.is_some_and(|h| !h.settled) => {
                 what = Fate::Changed;
                 row
             }
@@ -688,16 +744,7 @@ async fn load_chunk(
             Err((column, message)) => refused.push(Refused { line: row.line, id: row.id.clone(), column: Some(column), message }),
         }
     }
-    let (fates, mut ready): (Vec<Fate>, Vec<Ready>) = ready.into_iter().unzip();
-    if classes::kind(w.spec.name).is_some() {
-        let written = write_classes(db, w, &mut ready, &mut refused).await?;
-        settle(w, links, counts, &ready, fates, written);
-        counts.refused += refused.len() as i64;
-        keep_incoming(db, w.source, w.spec.name, w.batch, &incoming).await?;
-        entered(db, &arrived).await?;
-        return Ok((refused, told));
-    }
-    let mut together = db.begin().await?;
+JOIN    let mut together = db.begin().await?;
     let written: Vec<bool> = match w.write(&mut together, &ready).await {
         Ok(()) => {
             together.commit().await?;

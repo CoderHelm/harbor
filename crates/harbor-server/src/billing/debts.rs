@@ -17,7 +17,7 @@ use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, event};
+use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -428,7 +428,7 @@ pub struct NewPromise {
     responses((status = 200, body = DebtNow), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn promise(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewPromise>) -> Result<Answer> {
     caller.need("billing.write")?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/billing/debts/{id}/promise"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/debts/{id}/promise"));
     let tx = &mut change.tx;
     let (payer, club) = held(tx, &caller, id, "billing.write").await?;
     if body.on.is_some_and(|on| on < club.today || on > club.today + Days::new(90)) {
@@ -467,7 +467,7 @@ pub async fn promise(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     responses((status = 200, body = DebtNow), (status = 409, body = Problem)))]
 pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("billing.write")?;
-    let mut change = begin!(app, caller, headers, (), &format!("POST /v1/billing/debts/{id}/charge"));
+    let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/billing/debts/{id}/charge"));
     let tx = &mut change.tx;
     let (payer, club) = held(tx, &caller, id, "billing.write").await?;
     let amount = overdue(tx, payer.id, club.today + Days::new(1)).await?;
@@ -496,7 +496,7 @@ pub struct NewWriteOff {
 pub async fn write_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewWriteOff>) -> Result<Answer> {
     caller.need("billing.write")?;
     let why = reason(&body.reason)?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/billing/debts/{id}/write-off"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/debts/{id}/write-off"));
     let tx = &mut change.tx;
     let (payer, club) = held(tx, &caller, id, "billing.write").await?;
     let due = overdue(tx, payer.id, club.today + Days::new(1)).await?;
@@ -524,16 +524,16 @@ pub async fn write_off(State(app): State<App>, caller: Caller, Path(id): Path<Uu
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct Decision {
+pub struct DebtDecision {
     pub approve: bool,
 }
 
 /// Approve or refuse a write off that somebody else asked for.
-#[utoipa::path(post, path = "/v1/billing/write-offs/{id}", operation_id = "decideWriteOff", tag = "Billing", params(("id" = Uuid, Path)), request_body = Decision,
+#[utoipa::path(post, path = "/v1/billing/write-offs/{id}", operation_id = "decideWriteOff", tag = "Billing", params(("id" = Uuid, Path)), request_body = DebtDecision,
     responses((status = 200, body = DebtNow), (status = 403, body = Problem), (status = 409, body = Problem)))]
-pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Decision>) -> Result<Answer> {
+pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<DebtDecision>) -> Result<Answer> {
     caller.need("billing.refund")?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/billing/write-offs/{id}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/write-offs/{id}"));
     let tx = &mut change.tx;
     let case: Option<Uuid> = sqlx::query_scalar("SELECT case_id FROM billing.write_off WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     let case = case.ok_or_else(|| Error::not_found("write off"))?;

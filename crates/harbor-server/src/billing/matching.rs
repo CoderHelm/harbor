@@ -22,7 +22,7 @@ use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, event};
+use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -396,7 +396,7 @@ pub async fn settle_line(State(app): State<App>, caller: Caller, Path(id): Path<
     if !["differences", "fees", "other_income"].contains(&body.to.as_str()) {
         return Err(Error::invalid("to", "Choose where this money belongs."));
     }
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/billing/payout-lines/{id}/settle"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/payout-lines/{id}/settle"));
     let tx = &mut change.tx;
     let row: Option<(Uuid, String, i64, bool)> = sqlx::query_as(
         "SELECT v.club_id, o.currency::text, l.unmatched_minor, l.problem IS NOT NULL AND l.settled_by IS NULL FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id
@@ -453,7 +453,7 @@ pub async fn deposit(State(app): State<App>, caller: Caller, headers: HeaderMap,
     if body.amount_minor <= 0 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
-    let mut change = begin!(app, caller, headers, body, "POST /v1/billing/deposits");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/deposits");
     let tx = &mut change.tx;
     let club = settings::club(tx, body.club_id).await?;
     if body.received_on > club.today {
@@ -462,10 +462,12 @@ pub async fn deposit(State(app): State<App>, caller: Caller, headers: HeaderMap,
     let mut ids = body.payment_ids.clone();
     ids.sort_unstable();
     ids.dedup();
+    // Two deposits of the same payments take turns here, and the second one sees what the first did.
+    sqlx::query("SELECT id FROM billing.payment WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&ids).execute(&mut **tx).await?;
     let rows: Vec<(Uuid, i64)> = sqlx::query_as(
         "SELECT p.id, p.taken_minor - (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state = 'done') FROM billing.payment p
          WHERE p.id = ANY($1) AND p.club_id = $2 AND p.currency = $3 AND p.state = 'paid' AND p.how IN ('cash', 'check', 'wire') AND p.cause <> 'deposit'
-           AND NOT EXISTS (SELECT 1 FROM billing.deposit_payment WHERE payment_id = p.id) ORDER BY p.id FOR UPDATE OF p",
+           AND NOT EXISTS (SELECT 1 FROM billing.deposit_payment WHERE payment_id = p.id) ORDER BY p.id",
     )
     .bind(&ids)
     .bind(club.id)
@@ -536,7 +538,7 @@ pub struct Whose {
     responses((status = 200, body = DepositRow), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn whose(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Whose>) -> Result<Answer> {
     caller.need("billing.write")?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/billing/deposits/{id}/match"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/deposits/{id}/match"));
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
     type Row = (Uuid, String, i64, String, NaiveDate, Option<String>, String);
