@@ -12,7 +12,7 @@ body:has(.days):has(.drawer) .top { flex-wrap: wrap; gap: 16px; } body:has(.days
 .plain-rows > li { display: flex; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--line); } .plain-rows span { color: var(--mute); }
 
 /* The days of the week, one of them chosen */
-.days { position: relative; margin-bottom: 12px; } .days + .section { margin-top: 28px; } .days ol { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
+.days { position: relative; margin-bottom: 12px; } .days + .section { margin-top: 28px; } .days:not(:has(.icon-button)) { padding-inline: 0; } .days ol { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
 .days :is(li > a, li > button) { display: grid; justify-items: center; gap: 2px; width: 100%; padding: 14px 4px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .days li span span { font-size: .875rem; line-height: 1.25rem; color: var(--mute); } .days li b { font-size: 1.875rem; line-height: 2.25rem; letter-spacing: -.01em; }
 .days :is(li > a, li > button):hover { border-color: var(--edge); } .days :is(li > a, li > button):focus-visible { border-radius: 10px; }
@@ -91,7 +91,6 @@ fieldset { min-width: 0; padding: 0; border: 0; } fieldset > legend { margin-bot
   .agenda .time { grid-row: 1 / 4; } .agenda .booked { grid-column: 3; grid-row: 1 / 4; text-align: right; } .agenda :is(tbody th, .coach, .room) { grid-column: 2; } .agenda :is(.coach, .room) { font-size: .875rem; line-height: 1.25rem; } .agenda .room { color: var(--mute); } .agenda .act { display: none; }
   .hours-row { flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--line); } .hours-row .field { flex: 1 1 40%; } .period .date-field { width: 100%; } .period > * { flex: 1 1 40%; }
   .roster .button { min-height: 44px; }
-  .days + .section { margin-top: 28px; }
   /* What is to be done stands under the class, so its date keeps the whole line */
   .covers thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .covers tbody th { display: block; padding-bottom: 0; border: 0; } .covers .list .phone { display: block; padding-top: 10px; text-align: left; }
 }
