@@ -8,12 +8,12 @@ mod common;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::{HeaderMap, Request};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::Datelike;
 use common::{Browser, actor, app, folder, with_key};
-use harbor::address::Address;
+use harbor::address::{Address, COUNTED_AS};
 use harbor::app::{App, Job, router_with};
 use harbor::developer::parts::{NotYet, Shared};
 use harbor::developer::sample::Sample;
@@ -434,7 +434,9 @@ async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
         }
         // Not read, wherever it says it comes from.
         let mut r = r.header("x-harbor-address", "192.0.2.77").body(Body::empty()).unwrap();
-        let from = Address::behind_the_edge(r.headers());
+        // Who the gateway says called it is the same as what it writes last.
+        let edge = forwarded.last().and_then(|l| l.rsplit(", ").next());
+        let from = Address::behind_the_edge(r.headers(), edge);
         r.extensions_mut().insert(from);
         router_with(w.app.clone(), w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
     };
@@ -451,7 +453,39 @@ async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
     assert_eq!(ask(&["203.0.113.9, 203.0.113.10, 198.51.100.7"]).await, 200);
     // With nothing there, everybody counts as one.
     assert_eq!(ask(&[]).await, 200);
-    assert_eq!(Address::behind_the_edge(&HeaderMap::new()).0, "unknown");
+}
+
+#[test]
+fn entries_in_another_order_are_not_believed() {
+    let read = |line: &str, gateway_saw: Option<&str>| {
+        let headers = HeaderMap::from_iter([(HeaderName::from_static("x-forwarded-for"), HeaderValue::from_str(line).unwrap())]);
+        Address::behind_the_edge(&headers, gateway_saw).0
+    };
+    assert_eq!(read("192.0.2.1, 203.0.113.9, 198.51.100.7", Some("198.51.100.7")), "203.0.113.9");
+    assert_eq!(read("2001:db8::9, 2001:DB8:0::7", Some("2001:db8::7")), "2001:db8::9");
+    for (line, gateway_saw) in [
+        // Without the gateway's entry, the one before the last is the caller's own writing.
+        ("192.0.2.1, 203.0.113.9", Some("198.51.100.7")),
+        ("192.0.2.1, 203.0.113.9, 198.51.100.7", Some("203.0.113.9")),
+        ("192.0.2.1, 203.0.113.9, 198.51.100.7", None),
+        ("198.51.100.7", Some("198.51.100.7")),
+        ("me, 198.51.100.7", Some("198.51.100.7")),
+        ("192.0.2.1, nobody", Some("nobody")),
+    ] {
+        assert_eq!(read(line, gateway_saw), "unknown", "{line}");
+    }
+    assert_eq!(Address::behind_the_edge(&HeaderMap::new(), None).0, "unknown");
+}
+
+#[test]
+fn a_caller_learns_only_whether_a_named_address_is_theirs() {
+    let ask = |named: &str| {
+        Address("203.0.113.9".into()).is_it(&HeaderMap::from_iter([(HeaderName::from_static(COUNTED_AS), HeaderValue::from_str(named).unwrap())]))
+    };
+    assert_eq!(ask("203.0.113.9").unwrap(), "yes");
+    assert_eq!(ask("192.0.2.1").unwrap(), "no");
+    assert_eq!(ask("").unwrap(), "no");
+    assert!(Address("203.0.113.9".into()).is_it(&HeaderMap::new()).is_none());
 }
 
 // -------------------------------------------------------------------- signing in
@@ -1215,9 +1249,51 @@ async fn an_adult_acts_for_their_children_and_nobody_else(pool: PgPool) {
     }
     // On their eighteenth birthday Ben's things become Ben's own.
     let ben = w.person("Ben").await;
-    sqlx::query("UPDATE people.person SET birth_date = current_date - interval '18 years' WHERE id = $1").bind(ben).execute(&w.app.pool).await.unwrap();
+    sqlx::query("UPDATE people.person SET birth_date = (now() AT TIME ZONE 'America/New_York')::date - interval '18 years' WHERE id = $1")
+        .bind(ben)
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
     assert_eq!(w.me(&ada, "GET", &format!("/v1/me/bookings?person_id={ben}"), None).await.status, 404);
     assert!(!w.me(&ada, "GET", "/v1/me/bookings", None).await.text.contains(&ben.to_string()));
+}
+
+/// The two zones are 25 hours apart, so it is never the same day in both.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_eighteenth_birthday_begins_at_midnight_in_the_club(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    let ben = w.person("Ben").await;
+    let mut clubs = Vec::new();
+    for zone in ["Pacific/Kiritimati", "Pacific/Pago_Pago"] {
+        clubs.push(Uuid::now_v7());
+        sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, $2, $2, 'USD', 'US')")
+            .bind(clubs.last())
+            .bind(zone)
+            .execute(&w.app.pool)
+            .await
+            .unwrap();
+    }
+    // Ben turns 18 today in Kiritimati, where the day begins first.
+    sqlx::query("UPDATE people.person SET birth_date = (now() AT TIME ZONE 'Pacific/Kiritimati')::date - interval '18 years' WHERE id = $1")
+        .bind(ben)
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    for (home, child) in [(Some(clubs[0]), false), (Some(clubs[1]), true), (None, true)] {
+        sqlx::query("UPDATE people.person SET home_club_id = $1 WHERE id = $2").bind(home).bind(ben).execute(&w.app.pool).await.unwrap();
+        let household = w.me(&ada, "GET", "/v1/me/household", None).await;
+        assert_eq!((household.status, household.text.contains(&ben.to_string())), (200, child), "{home:?}");
+        // The moment itself, for whoever has to know it ahead.
+        let (adult, by_the_moment): (bool, bool) =
+            sqlx::query_as("SELECT adult, adult_from <= now() FROM people.adult_now WHERE person_id = $1").bind(ben).fetch_one(&w.app.pool).await.unwrap();
+        assert_eq!((adult, by_the_moment), (!child, !child), "{home:?}");
+    }
+    let days: Vec<String> = sqlx::query_scalar("SELECT people.adult_on(d)::text FROM unnest(ARRAY['2004-02-28', '2004-02-29', '2004-03-01', '2004-12-31']::date[]) WITH ORDINALITY AS x(d, n) ORDER BY n")
+        .fetch_all(&w.app.pool)
+        .await
+        .unwrap();
+    assert_eq!(days, ["2022-02-28", "2022-03-01", "2022-03-01", "2022-12-31"]);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
