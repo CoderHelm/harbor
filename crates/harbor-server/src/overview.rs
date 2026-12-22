@@ -92,6 +92,7 @@ pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Ove
          UNION ALL SELECT 'nobody_covered', count(*) FROM memberships.membership m WHERE m.state IN ('active', 'frozen') AND NOT EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id)
          UNION ALL SELECT 'no_guardian', count(*) FROM people.person p WHERE p.status = 'active' AND p.birth_date > current_date - interval '18 years'
            AND NOT EXISTS (SELECT 1 FROM people.relationship WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= current_date))
+         UNION ALL SELECT 'endless_freeze', count(DISTINCT a.person_id) FROM memberships.endless_freeze e JOIN billing.account a ON a.id = e.account_id
          UNION ALL SELECT 'ending_soon', count(*) FROM memberships.membership WHERE state = 'active' AND ends_on BETWEEN current_date AND current_date + 30",
     ).fetch_all(&app.pool).await?;
     let attention = counts.into_iter().filter(|c| c.1 > 0).map(|(code, count)| Attention { code, count }).collect();

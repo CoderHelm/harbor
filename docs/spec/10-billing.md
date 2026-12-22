@@ -73,7 +73,7 @@ A payer's invoice, its ledger lines and how far the membership is billed are sav
 
 **A few first.** Start with a number of payers, or with chosen ones. They are billed and charged, and then the run pauses so that you can look at the result before anybody else is billed.
 
-**The check at the end.** Harbor goes through every membership that runs in the month and puts each in one of three lists: billed, excused for a named reason (frozen, free, paid ahead, billed before by another system), or to look at (not billed, still charged by the other system, not paid, no answer from the provider, paid too much, or costs something else now). It counts the days from the memberships and not from what the run worked out. The run keeps how many are left to look at. `GET /v1/billing/runs/{id}/check`.
+**The check at the end.** Harbor goes through every membership that runs in the month and puts each in one of three lists: billed, excused for a named reason (frozen, free, paid ahead, billed before by another system), or to look at (not billed, still charged by the other system, not paid, no answer from the provider, paid too much, or costs something else now). It counts the days from the memberships and not from what the run worked out. Members whose freeze has nothing that ends it are named as well, because nobody pays until somebody looks. The run keeps how many are left to look at. `GET /v1/billing/runs/{id}/check`.
 
 Payers who share a membership are billed in one step, so there is never one half of a shared bill.
 

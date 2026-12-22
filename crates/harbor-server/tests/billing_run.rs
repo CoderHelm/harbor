@@ -404,6 +404,7 @@ async fn the_check_names_everybody_who_was_missed(pool: PgPool) {
         .execute(&w.pool)
         .await
         .unwrap();
+    set("UPDATE memberships.membership SET state = 'frozen' WHERE account_id = $1", 4).await.unwrap();
     let run = w.started().await;
     // Changed after somebody looked, so it is held back.
     set(
@@ -418,7 +419,13 @@ async fn the_check_names_everybody_who_was_missed(pool: PgPool) {
     let check = w.get(&format!("/v1/billing/runs/{run}/check")).await;
     assert_eq!(check["memberships"], 6);
     assert_eq!(check["billed"], json!([{ "key": "paid", "count": 1, "amount_minor": PRICE }]), "{check}");
-    assert_eq!(check["excused"], json!([{ "key": "free", "count": 1, "amount_minor": 0 }, { "key": "frozen", "count": 1, "amount_minor": 0 }]), "{check}");
+    assert_eq!(
+        check["excused"],
+        json!([{ "key": "endless_freeze", "count": 1, "amount_minor": 0 }, { "key": "free", "count": 1, "amount_minor": 0 }]),
+        "{check}"
+    );
+    let endless = check["endless_freezes"].as_array().unwrap();
+    assert_eq!((endless.len(), endless[0]["payer"].as_str()), (1, Some("Ada4 Mossa")), "nothing says when it ends: {check}");
     let listed: Vec<(&str, i64)> = check["listed"].as_array().unwrap().iter().map(|l| (l["reason"].as_str().unwrap(), l["days"].as_i64().unwrap())).collect();
     assert_eq!(listed, [("not_paid", 0), ("not_paid", 0), ("not_billed", (last - first).num_days() + 1)], "{check}");
     assert!(check["listed"][2]["note"].as_str().unwrap().contains("changed after the preview"));

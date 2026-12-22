@@ -166,6 +166,52 @@ async fn a_year_is_billed_whole_when_it_begins(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_year_that_began_long_ago_with_nothing_recorded_is_named(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    sqlx::query("INSERT INTO catalog.plan (id, name, billing_cadence) VALUES ($1, 'Yearly', 'yearly')").bind(w.club).execute(&w.pool).await.unwrap();
+    // It began five months ago, and nobody knows whether the old system took the money.
+    sqlx::query("UPDATE memberships.membership SET plan_id = $2, billed_through = NULL WHERE account_id = $1")
+        .bind(w.accounts[0])
+        .bind(w.club)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let run = w.billed().await;
+    w.sound().await;
+    assert_eq!(w.provider_took().await, PRICE, "nobody is charged for a guess");
+    let found = check::check(&mut w.pool.acquire().await.unwrap(), run).await.unwrap();
+    let listed: Vec<(Uuid, &str, i64)> = found.listed.iter().map(|l| (l.account_id, l.reason.as_str(), l.days)).collect();
+    assert_eq!(listed, [(w.accounts[0], "not_billed", days_in_month())]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn prices_and_freezes_that_were_brought_along_count(pool: PgPool) {
+    let w = world(app(pool), &["good"; 5]).await;
+    let (first, last) = month();
+    // A free month, a lower price for ten days, and another price from the 16th on.
+    for (n, from, to, amount) in [(0, first, Some(last), 0), (1, first, Some(on(10)), 9_900), (2, on(16), None, 15_000)] {
+        sqlx::query("INSERT INTO memberships.brought_price (id, membership_id, starts_on, ends_on, amount_minor) VALUES (gen_random_uuid(), $1, $2, $3, $4)")
+            .bind(membership(&w, n).await)
+            .bind(from)
+            .bind(to)
+            .bind(amount)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO memberships.membership_freeze (id, membership_id, starts_on, ends_on) VALUES (gen_random_uuid(), $1, $2, $3)")
+        .bind(membership(&w, 3).await)
+        .bind(first - Days::new(20))
+        .bind(on(10))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let billed = agree(&w).await;
+    let of = |amount: i64, days: i64| amount * days / days_in_month();
+    assert_eq!(billed, [0, of(9_900, 10) + PRICE - of(PRICE, 10), of(PRICE, 15) + 15_000 - of(15_000, 15), PRICE - of(PRICE, 10), PRICE]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_company_pays_its_half_until_the_middle_of_the_month(pool: PgPool) {
     let w = world(app(pool), &["good", "good"]).await;
     let (company_id, agreement_id) = company(&w).await;
