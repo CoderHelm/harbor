@@ -3,8 +3,6 @@ import { expect, type Page, test } from "@playwright/test";
 import { provider } from "./provider";
 import { link } from "./sign-in";
 
-test.describe.configure({ mode: "serial" });
-
 /** Nothing for axe, and no sideways scroll, on a computer and a phone. */
 async function works(page: Page, what: string) {
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -62,6 +60,7 @@ test("a role is copied, changed and deleted", async ({ page }) => {
   await page.getByRole("link", { name: "Finance" }).first().click();
   await works(page, "one role");
   await page.getByRole("link", { name: "Copy role" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Add a role" })).toBeVisible();
   await page.getByLabel("Name").fill(`Books ${unique}`);
   await page.getByLabel("Refund a payment").uncheck();
   await page.getByRole("button", { name: "Add role" }).click();
