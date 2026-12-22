@@ -13,6 +13,7 @@ import { SharedBills } from "./shared-bills";
 import { useMoves } from "./moving/use";
 import { send } from "./send";
 import { Button, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section } from "../ui";
+import { plainly } from "./plainly";
 import "./move.css";
 
 type Import = Schemas["Import"];
@@ -36,7 +37,7 @@ export function MoveData() {
       {bring && <Section title="Earlier imports">
         {imports.error ? <Failed error={imports.error} again={() => imports.refetch()} /> : !imports.data ? <Loading rows={3} /> : !imports.data.length ? <p className="quiet">None yet.</p> : (
           <List
-            label="Earlier imports" rows={imports.data} id={(i) => i.id} to={(i) => `/move/${i.id}`} name={(i) => i.name} sub={(i) => i.source && `From ${i.source}`}
+            headed label="Earlier imports" rows={imports.data} id={(i) => i.id} to={(i) => `/move/${i.id}`} name={(i) => i.name} sub={(i) => i.source && `From ${i.source}`}
             columns={[
               { name: "Rows", cell: (i) => { const counts = i.state === "done" ? i.counts : i.preview ?? []; return counts.length > 0 && <>{count(sum(counts, "rows"))}<small>{count(sum(counts, "refused"))} refused</small></>; } },
               { name: "Sent by", cell: (i) => <>{i.started_by}<small>{ago(i.created_at)}</small></> },
@@ -131,7 +132,7 @@ export function Import() {
   const refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept");
   return (
     <Page title={i.name} about={<>{i.source && `From ${i.source}. `}{i.started_by}, {ago(i.created_at)}</>}>
-      <ol className="steps" aria-label="Progress">{steps.map((s, n) => <li key={s} className={n < at ? "done" : undefined} aria-current={n === at ? "step" : undefined}>{n + 1}. {s}{n < at && <span className="hidden">, done</span>}</li>)}</ol>
+      <ol className="steps" aria-label="Progress">{steps.map((s, n) => <li key={s} className={n < at ? "done" : undefined} aria-current={n === Math.min(at, steps.length - 1) ? "step" : undefined}>{n + 1}. {s}{n < at && <span className="hidden">, done</span>}</li>)}</ol>
       {matching && <Match id={id} onSaved={(saved) => { setAgain(false); client.setQueryData(["import", id], saved); }} />}
       {i.state === "checking" && <Working text="Reading every row and every link between files." />}
       {i.state === "loading" && <Working text={`${count(i.rows_done)} of ${count(i.rows_total)} rows. You can leave this page.`} value={i.rows_done} max={i.rows_total} />}
@@ -223,7 +224,7 @@ function Problems({ import: i }: { import: Import }) {
     <Section title="Rows to look at" aside={<a href={`/v1/imports/${i.id}/problems.csv`} download>Download as a spreadsheet</a>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : (
         <List
-          label="Rows to look at" first="What" rows={rows} id={(p) => String(p.id)} name={(p) => p.message}
+          headed label="Rows to look at" first="What" rows={rows} id={(p) => String(p.id)} name={(p) => plainly(p.message)}
           columns={[
             { name: "Where", cell: (p) => <>{p.their_file ?? (p.file.includes(".") ? p.file : `${p.file}.csv`)}{(p.their_line ?? p.line) != null && `, line ${count(p.their_line ?? p.line!)}`}{p.old_id && <small className="code">{p.old_id}</small>}</> },
             { name: "Result", right: true, phone: true, cell: (p) => (p.severity === "refused" ? <Problem>Refused</Problem> : "Loaded") },

@@ -15,7 +15,7 @@ export function NeverBilled({ import: i }: { import: Schemas["Import"] }) {
     <Section title="Never billed">
       <p><Problem>{many(i.never_billed_count, "membership")} began more than a month ago, and your files say that nobody was ever billed for {i.never_billed_count === 1 ? "it" : "them"}.</Problem> Harbor would start to bill. If somebody has paid, send the last day already billed instead.</p>
       {i.state === "done" && <p>These did not come in. Once you have said it, send your files again.</p>}
-      <List label="Never billed" first="Who pays" rows={rows} id={(m) => m.id} name={(m) => m.payer} sub={(m) => `Number ${m.id}`} columns={[
+      <List headed label="Never billed" first="Who pays" rows={rows} id={(m) => m.id} name={(m) => m.payer} sub={(m) => `Number ${m.id}`} columns={[
         { name: "Since", phone: true, cell: (m) => date(m.starts_on) },
         { name: "Price", cell: (m) => money(m.amount_minor, m.currency) },
         { name: "Never billed", phone: true, cell: (m) => <Tick label={<>Never billed<span className="hidden"> to {m.payer}, number {m.id}</span></>} checked={ids.includes(m.id)} onChange={(e) => setIds(e.target.checked ? [...ids, m.id] : ids.filter((x) => x !== m.id))} /> },

@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { date, many, moment, money } from "../../format";
 import { Button, Failed, List, Problem, Section, TextButton, Tick } from "../../ui";
+import { plainly } from "../plainly";
 import { type Move, useDo } from "./use";
 import { Why } from "./why";
 
@@ -46,16 +47,16 @@ export function WhoPays({ move: m, turn }: { move: Move; turn?: string }) {
         <p key={n.id}><Problem><Link className="link" to={`/move/${n.id}`}>{n.name}</Link> of {date(n.taken_at)} is newer and is not compared. {n.why === "changes" ? "It holds only what changed. Send a complete export to compare it." : "It was not loaded. Load it to compare it."}</Problem></p>
       ))}
       {nobody.length > 0 && <p><Problem>{many(nobody.length, "membership")} of these would be billed by nobody.</Problem> Your current system is paid for {nobody.length === 1 ? "it, and its rows were" : "them, and their rows were"} refused, so Harbor does not have {nobody.length === 1 ? "it" : "them"}. Correct the files and load them again. What should stay out needs a reason for each membership.</p>}
-      {shared.slice(0, 5).map(([what, of]) => <p key={what}><Problem>{of.length} have one cause: {what}</Problem> That is most likely one thing to correct in your current system or in the files, and not {of.length}.</p>)}
+      {shared.slice(0, 5).map(([what, of]) => <p key={what}><Problem>{of.length} have one cause: {plainly(what)}</Problem> That is most likely one thing to correct in your current system or in the files, and not {of.length}.</p>)}
       {q.data.skipped.map((s) => <p key={`${s.what} ${s.value}`}>{many(s.rows, "row")} {s.rows === 1 ? "was" : "were"} left out because {s.what} is "{s.value}"{s.priced > 0 && <Problem>, and {s.priced} of them {s.priced === 1 ? "has" : "have"} a price, {s.sums.map((x) => money(x.amount_minor, x.currency)).join(" and ")}{s.priced > 1 && " together"}</Problem>}.</p>)}
-      <List label="Who pays how much is not the same" first="Membership" rows={rows.slice(0, most)} id={(a) => a.key} name={(a) => (a.person_id ? <Link to={`/members/${a.person_id}`}>{a.payer}</Link> : a.payer)} sub={(a) => [a.plan, a.old_id && `number ${a.old_id}`, a.from && `from ${date(a.from)}`].filter(Boolean).join(", ")} columns={[
+      <List headed label="Who pays how much is not the same" first="Membership" rows={rows.slice(0, most)} id={(a) => a.key} name={(a) => (a.person_id ? <Link to={`/members/${a.person_id}`}>{a.payer}</Link> : a.payer)} sub={(a) => [a.plan, a.old_id && `number ${a.old_id}`, a.from && `from ${date(a.from)}`].filter(Boolean).join(", ")} columns={[
         { name: "What differs", wraps: true, cell: differs },
         { name: "Who pays how much", phone: true, wraps: true, cell: (a) => (
           <>
             <span className="line">In the import: {there(a)}</span>
             {unpaid(a) && a.prices.length > 0 && <span className="line">Its price: {a.prices.map((n) => money(n, a.currency)).join(" or ")}</span>}
             <span className="line">In Harbor: {here(a)}</span>
-            {a.why && <span className="line">{rowsOf(a)}: {a.why}</span>}
+            {a.why && <span className="line">{rowsOf(a)}: {plainly(a.why)}</span>}
             {a.reason ? <small>{unpaid(a) ? "Nobody pays." : "Harbor is right."} {a.reason}, {a.reason_by}</small> : (
               <>
                 {a.person_id && a.says.includes("payer") && <span className="line"><Link className="link" to={`/members/${a.person_id}/payments`}>Change who pays<span className="hidden"> for {a.payer}</span></Link></span>}

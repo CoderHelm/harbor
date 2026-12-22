@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, moment } from "../../format";
@@ -72,7 +72,7 @@ function Found({ connection: c }: { connection: Connection }) {
       {c.found ? (
         <>
           <p>{c.found.refreshed ? `The data there is from ${moment(c.found.at)}.` : `Read on ${moment(c.found.at)}. The other system does not say how old its data is.`} Compare the numbers with what it shows itself.</p>
-          <List label="What we found" first="What" rows={c.found.files} id={(f) => f.file} name={(f) => title(f.file)} columns={[{ name: "Rows", phone: true, right: true, cell: (f) => count(f.rows) }]} />
+          <List headed label="What we found" first="What" rows={c.found.files} id={(f) => f.file} name={(f) => title(f.file)} columns={[{ name: "Rows", phone: true, right: true, cell: (f) => count(f.rows) }]} />
         </>
       ) : <p className="quiet">{c.proposed && !c.recipe ? "Harbor is let in, and found tables that look like members or memberships." : "Nothing was counted yet."}</p>}
     </Section>
@@ -185,21 +185,25 @@ function Beside() {
 
 /** Most databases answer only to addresses on a list. */
 function Address() {
-  const q = useQuery({ queryKey: ["feeds", "address"], queryFn: () => ask(api.GET("/v1/connections/address")), refetchInterval: (x) => (x.state.data?.changing ? 15_000 : false) });
+  // Whoever looks after the install answers a moment later, with a change or with why not.
+  const [asked, setAsked] = useState(false);
+  useEffect(() => { if (!asked) return; const t = setTimeout(() => setAsked(false), 60_000); return () => clearTimeout(t); }, [asked]);
+  const q = useQuery({ queryKey: ["feeds", "address"], queryFn: () => ask(api.GET("/v1/connections/address")), refetchInterval: (x) => (x.state.data?.changing ? 15_000 : asked ? 3000 : false) });
   const may = useMay("settings.manage");
   const [asking, setAsking] = useState(false);
-  const fix = useDo((on: boolean, key) => sure(() => api.PUT("/v1/connections/address", { headers: key, body: { on } })), () => setAsking(false));
+  const fix = useDo((on: boolean, key) => sure(() => api.PUT("/v1/connections/address", { headers: key, body: { on } })), () => { setAsking(false); setAsked(true); });
   const a = q.data;
   if (!a) return null;
   let says: ReactNode = "Your provider has to let in the computer Harbor runs on.";
   if (a.changing) says = "AWS is changing the address. It takes up to half an hour.";
+  else if (asked && !a.problem) says = "Harbor asked for the change. The answer comes within a minute.";
   else if (a.address) says = <>Your provider has to let in <strong>{a.address}</strong>. It goes away by itself two weeks after nothing uses it.</>;
   else if (a.can) says = "Harbor calls from a different address each time. If your provider only lets in known addresses, Harbor needs one of its own.";
   return (
     <Aside title="The address to let in">
       <p>{says}</p>
       {a.problem && <p><Problem>{a.problem}</Problem></p>}
-      {a.can && !a.changing && may && <p className="links"><TextButton onClick={() => setAsking(true)}>{a.address ? "Give it back" : "Get an address"}</TextButton></p>}
+      {a.can && !a.changing && !(asked && !a.problem) && may && <p className="links"><TextButton onClick={() => setAsking(true)}>{a.address ? "Give it back" : "Get an address"}</TextButton></p>}
       {asking && (
         <Dialog title={a.address ? "Give the address back" : "Get an address"} onClose={() => setAsking(false)}>
           <p>{a.address ? "Harbor calls from other addresses again. If you want one later, it will not be the same." : "It costs about $37 a month on your AWS bill, from now until it is given back. Harbor gives it back by itself two weeks after nothing uses it."}</p>

@@ -93,7 +93,7 @@ function Gates({ move: m }: { move: Move }) {
       <List
         label="Five questions before the switch" first="Question" rows={m.gates} id={(g) => g.key} name={(g) => g.title} sub={(g) => local(g.evidence)}
         columns={[
-          { name: "Answer", phone: true, cell: (g) => (g.passed ? "Yes" : g.passed_over ? <>Passed over<small>{g.passed_over}, {g.passed_over_by}</small></> : <Problem>No</Problem>) },
+          { name: "Answer", phone: true, cell: (g) => (g.passed ? "Yes" : g.passed_over ? <>Passed over<small>{g.passed_over}, {g.passed_over_by}</small></> : "Not yet") },
           { name: "Pass over", quiet: true, right: true, cell: (g) => open && !g.passed && (g.passed_over ? <TextButton onClick={() => keep.mutate(g.key)}>Ask it again<span className="hidden"> {g.title}</span></TextButton> : <TextButton onClick={() => setOver(g)}>Go without<span className="hidden"> {g.title}</span></TextButton>) },
         ]}
       />
@@ -171,7 +171,7 @@ function Sheet({ move: m }: { move: Move }) {
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={10} /> : (
           <List headed label="Run sheet" first="What" rows={q.data} id={(l) => l.id} name={(l) => l.title} sub={(l) => l.detail} open={(l) => setOpen(l)} columns={[
             { name: "When", phone: true, cell: (l) => <>{l.starts_at.slice(0, 5)}<small>{l.day === m.switch_on && !rehearsal ? `${l.minutes} min` : `${date(l.day)}, ${l.minutes} min`}</small></> },
-            { name: "Who", cell: (l) => l.owner || <Problem>Nobody</Problem> },
+            { name: "Who", cell: (l) => l.owner || "Nobody" },
             { name: "Done", right: true, cell: (l) => (l.measured ? (l.done_at ? <>Yes<small>Harbor saw it</small></> : <span className="quiet">Harbor ticks it</span>) : <SavedTick label={<span className="hidden">{l.title} is done</span>} checked={Boolean(l.done_at)} busy={save.isPending} save={(done, failed) => save.mutate({ line: l, body: { ...choice(l), done } }, { onError: failed })} />) },
           ]} />
         )}

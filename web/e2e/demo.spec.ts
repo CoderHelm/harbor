@@ -215,7 +215,7 @@ test("the invented export is moved in, from its own headings to its members", as
   await works("matching");
   await page.getByRole("button", { name: "Check every row" }).click();
   // The person with an impossible birth date is named by number, and everybody else can be loaded.
-  await expect(page.getByText("birth_date is not a date like", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("The birth date is not a date like", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("20233").first()).toBeVisible();
   await works("checked");
   await page.getByRole("button", { name: /^Load [\d,]+ rows$/ }).click();

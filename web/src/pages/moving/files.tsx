@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, local, many, moment } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton } from "../../ui";
+import { plainly } from "../plainly";
 import { send } from "../send";
 import { Actions } from "./actions";
 import { Connect } from "./connect";
@@ -87,7 +88,7 @@ function Deliveries({ source, feed }: { source: string; feed?: Feed }) {
             columns={[
               { name: "What changed", cell: (i) => (i.state !== "done" ? null : [sum(i, "created") && `${count(sum(i, "created"))} new`, sum(i, "updated") && `${count(sum(i, "updated"))} changed`, i.whole && sum(i, "missing") && `${count(sum(i, "missing"))} missing there`].filter(Boolean).join(", ") || "Nothing") },
               { name: "Refused", right: true, cell: (i) => count(i.counts.reduce((n, c) => n + c.refused, 0)) },
-              { name: "Status", phone: true, right: true, cell: (i) => (["failed", "ready", "mapping"].includes(i.state) ? <Problem>{words[i.state]}</Problem> : words[i.state] ?? i.state) },
+              { name: "Status", phone: true, right: true, cell: (i) => (i.state === "failed" ? <Problem>{words[i.state]}</Problem> : words[i.state] ?? i.state) },
             ]}
           />
         )}
@@ -106,17 +107,17 @@ function Refusals({ move: m }: { move: Move }) {
       {nobody && <p><Problem>{nobody.message}</Problem> <Link className="link" to={viewOf(m.id, "switch")}>Go to Switch</Link></p>}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.length ? <p className="quiet">{nobody ? "No other rows in the last complete import." : "None in the last complete import."}</p> : (
         <List
-          headed label="Refused rows" first="What is wrong" rows={q.data} id={(r) => r.key} name={(r) => r.message} sub={(r) => `${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`}
+          headed label="Refused rows" first="What is wrong" rows={q.data} id={(r) => r.key} name={(r) => plainly(r.message)} sub={(r) => `${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`}
           columns={[
             { name: "Rows", right: true, cell: (r) => count(r.rows) },
-            { name: "Reason", phone: true, wraps: true, cell: (r) => (r.reason ? <>{r.reason}<small>{r.reason_by}</small></> : <Problem>None yet</Problem>) },
-            { name: "Say why", quiet: true, right: true, cell: (r) => <TextButton onClick={() => setAbout(r)}>{r.reason ? "Change" : "Say why"}<span className="hidden"> {r.message}</span></TextButton> },
+            { name: "Reason", phone: true, wraps: true, cell: (r) => (r.reason ? <>{r.reason}<small>{r.reason_by}</small></> : "None yet") },
+            { name: "Say why", quiet: true, right: true, cell: (r) => <TextButton onClick={() => setAbout(r)}>{r.reason ? "Change" : "Say why"}<span className="hidden"> {plainly(r.message)}</span></TextButton> },
           ]}
         />
       )}
       {about && (
         <Why title={`Leave ${many(about.rows, "row")} out`} does="Leave out" busy={say.isPending} error={say.error} onClose={() => setAbout(undefined)} onSay={(r) => say.mutate(r)}>
-          <p>{about.message}</p>
+          <p>{plainly(about.message)}</p>
           <p>If it can be corrected, correct it in your current system and export again. A reason is for what should stay out.</p>
         </Why>
       )}

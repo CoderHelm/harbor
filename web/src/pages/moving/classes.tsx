@@ -46,11 +46,11 @@ export function Classes({ move: m }: { move: Move }) {
       )}
       <Incoming move={m} />
       <Section title="Who writes what">
-        <List headed label="Who writes what" first="Part of a class" rows={parts} id={(p) => p.part} name={(p) => p.part} columns={[{ name: "Before", cell: (p) => p.before }, { name: "After Harbor takes over", phone: true, wraps: true, cell: (p) => p.after }]} />
+        <List headed label="Who writes what" first="Part of a class" rows={parts} id={(p) => p.part} name={(p) => p.part} columns={[{ name: "Until you take it over", cell: (p) => p.before }, { name: "After", phone: true, wraps: true, cell: (p) => p.after }]} />
       </Section>
       {turns.length > 0 && (
         <Section title="Taken over so far">
-          <List label="Taken over so far" first="Classes" rows={turns} id={(t) => t.id} name={(t) => t.name} to={(t) => `/move/club/${m.id}/switch/${t.id}`} columns={[{ name: "When", cell: (t) => ago(t.switched_at ?? t.started_at) }, { name: "By", cell: (t) => t.started_by }, { name: "Status", phone: true, right: true, cell: (t) => turnWords[t.state] }]} />
+          <List headed label="Taken over so far" first="Classes" rows={turns} id={(t) => t.id} name={(t) => t.name} to={(t) => `/move/club/${m.id}/switch/${t.id}`} columns={[{ name: "When", cell: (t) => ago(t.switched_at ?? t.started_at) }, { name: "By", cell: (t) => t.started_by }, { name: "Status", phone: true, right: true, cell: (t) => turnWords[t.state] }]} />
         </Section>
       )}
       {picked.length > 0 && <Finish actions={<><Button onClick={() => setChosen([])}>Clear</Button><Button kind="blue" onClick={() => setAsking(true)}>Take these over</Button></>}>{many(picked.length, "type of class", "types of class")} chosen</Finish>}
@@ -59,7 +59,7 @@ export function Classes({ move: m }: { move: Move }) {
           <p>{picked.map((k) => k.name).join(", ")}</p>
           <Effect title="What comes along">
             <p>{many(total("series"), "weekly time")}, {many(total("sessions"), "class", "classes")} ahead, {many(total("booked"), "person", "people")} booked and {count(total("waiting"))} waiting, in the same order.</p>
-            {total("without_coach") + total("without_room") > 0 && <p><Problem>{count(total("without_coach"))} without a coach and {count(total("without_room"))} without a room. You can settle that afterwards.</Problem></p>}
+            {total("without_coach") + total("without_room") > 0 && <p>{count(total("without_coach"))} without a coach and {count(total("without_room"))} without a room. You can settle that afterwards.</p>}
             <p>From then on staff change these classes in Harbor. What still comes from your current system is listed and not applied. You can give them back later.</p>
           </Effect>
           <p>Stop bookings for them in your current system first, and send one more delivery.</p>
@@ -83,7 +83,7 @@ export function Incoming({ move: m }: { move: Move }) {
     <Section title="Still changed in your current system">
       <p>Harbor runs these now, so nothing of this was applied. Make the change in Harbor if it is right, and find out who still works there.</p>
       <List
-        label="Still changed in your current system" first="What" rows={q.data} id={(i) => i.id} name={(i) => i.person ?? `${i.file.replaceAll("_", " ")} ${i.source_key}`} sub={(i) => told(i.values)}
+        headed label="Still changed in your current system" first="What" rows={q.data} id={(i) => i.id} name={(i) => i.person ?? `${i.file.replaceAll("_", " ")} ${i.source_key}`} sub={(i) => told(i.values)}
         columns={[
           { name: "Came", cell: (i) => ago(i.first_at) },
           { name: "Member", cell: (i) => i.person_id && <Link className="link" to={`/members/${i.person_id}`}>Open</Link> },

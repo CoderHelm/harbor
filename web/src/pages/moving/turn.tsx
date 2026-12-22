@@ -62,7 +62,7 @@ function GoBack({ move: m, turn: t, onClose }: { move: Move; turn: Turn; onClose
       {bills && (q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : list.length > 0 && (
         <>
           <p>Several people pay one bill together. Set up in your current system who pays what, before it bills again. <a className="link" href={`/v1/moves/${m.id}/turns/${t.id}/shares.csv`} download>Download the list</a></p>
-          <List label="Shared bills" first="Payer" rows={list} id={(s) => `${s.membership_id}${s.payer_id}${s.from}`} name={(s) => s.payer} sub={(s) => [s.plan, s.old_id && `number ${s.old_id}`, s.to && `until ${date(s.to)}`].filter(Boolean).join(", ")} columns={[
+          <List headed label="Shared bills" first="Payer" rows={list} id={(s) => `${s.membership_id}${s.payer_id}${s.from}`} name={(s) => s.payer} sub={(s) => [s.plan, s.old_id && `number ${s.old_id}`, s.to && `until ${date(s.to)}`].filter(Boolean).join(", ")} columns={[
             { name: "Pays", phone: true, cell: (s) => s.pays }, { name: "Amount", phone: true, right: true, cell: (s) => <>{money(s.amount_minor, s.currency)}<small>of {money(s.whole_minor, s.currency)}</small></> },
           ]} />
           <Tick label="Our current system has every one of these" checked={told === mark} onChange={(e) => setTold(e.target.checked ? mark : undefined)} />
@@ -176,7 +176,7 @@ function Unbilled({ move: m, turn: t }: { move: Move; turn: Turn }) {
       {!q.data.length ? <p className="quiet">None. Every day is billed by one system.</p> : (
         <>
           <p>Harbor knows of no bill for these days. They fell due, or the last export says that your current system has billed them already. Look each up there.</p>
-          <List label="Days to settle" first="Payer" rows={q.data} id={(d) => d.membership_id} name={(d) => (d.person_id ? <Link to={`/members/${d.person_id}`}>{d.payer}</Link> : d.payer)} sub={(d) => (d.parts.length > 1 ? `${d.plan}. ${shared(d)}` : d.plan)} columns={[
+          <List headed label="Days to settle" first="Payer" rows={q.data} id={(d) => d.membership_id} name={(d) => (d.person_id ? <Link to={`/members/${d.person_id}`}>{d.payer}</Link> : d.payer)} sub={(d) => (d.parts.length > 1 ? `${d.plan}. ${shared(d)}` : d.plan)} columns={[
             { name: "Days", cell: (d) => <>{date(d.from)} to {date(d.to)}{d.gap && <small><Problem>Too old for a run. Bill the older days by hand.</Problem></small>}{d.there && <small><Problem>Billed there through {date(d.there)}, by the last export.</Problem></small>}</> },
             { name: "Amount", right: true, cell: (d) => money(d.amount_minor, d.currency) },
             { name: "Who bills it", phone: true, right: true, cell: (d) => (d.reason ? <>Harbor<small>{d.reason}, {d.reason_by}</small></> : <Menu words="Say who" look="link" label={`Say who bills ${d.payer}`} items={[{ name: "Our current system did", do: () => start([d], true) }, { name: "Harbor should", do: () => start([d], false) }]} />) },
@@ -224,7 +224,7 @@ function Parts({ move: m, here }: { move: Move; here: boolean }) {
   return (
     <Section title="Parts of bills still open">
       <p>{open ? <Problem>Nobody has billed {many(open, "part")}. {here ? "Bill each of them, or let it go with a reason." : "Bill each of them in your current system, then let it go here."}</Problem> : "Every one is dealt with."}</p>
-      <List label="Parts of bills still open" first="Payer" rows={q.data} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.payer}</Link> : p.payer)} sub={(p) => p.plan} columns={[
+      <List headed label="Parts of bills still open" first="Payer" rows={q.data} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.payer}</Link> : p.payer)} sub={(p) => p.plan} columns={[
         { name: "Days", cell: (p) => `${date(p.from)} to ${date(p.to)}` },
         { name: "Amount", phone: true, right: true, cell: (p) => money(p.amount_minor, p.currency) },
         { name: "What happened", phone: true, right: true, cell: (p) => (p.state === "open" ? <Menu words="Settle" look="link" label={`Settle the part of ${p.payer}`} items={choices(p)} /> : p.state === "billed" ? <><Link to={`/invoices/${p.invoice_id}`}>Billed</Link><small>{p.settled_by}</small></> : <>Let go<small>{p.reason}, {p.settled_by}</small></>) },
@@ -254,7 +254,7 @@ function Billed({ move: m, turn: t }: { move: Move; turn: Turn }) {
       {!q.data.length ? <p className="quiet">Nothing. Your current system can bill as before.</p> : (
         <>
           <p><Problem>Set these paid through dates in your current system before you turn its billing on.</Problem></p>
-          <List label="What Harbor billed" first="Payer" rows={q.data} id={(b) => `${b.old_id}${b.payer}${b.plan}${b.from}`} name={(b) => b.payer} sub={(b) => b.plan} columns={[
+          <List headed label="What Harbor billed" first="Payer" rows={q.data} id={(b) => `${b.old_id}${b.payer}${b.plan}${b.from}`} name={(b) => b.payer} sub={(b) => b.plan} columns={[
             { name: "Paid through", phone: true, cell: (b) => date(b.to) }, { name: "Amount", right: true, cell: (b) => money(b.amount_minor, b.currency) }, { name: "Payment", right: true, cell: (b) => b.state },
           ]} />
         </>
@@ -284,7 +284,7 @@ function Changes({ move: m, turn: t }: { move: Move; turn: Turn }) {
       {!all.length ? <p className="quiet">Nothing was changed in Harbor while it ran this.</p> : (
         <>
           <p>{open ? `${many(open, "change is", "changes are")} not in your current system yet. Type each in there. Harbor ticks it when the next export has it, and no export writes over it before.` : "Every change is dealt with."}</p>
-          <List label="Changed in Harbor" first="Who or what" rows={all} id={(c) => c.id} name={(c) => c.person ?? c.file.replaceAll("_", " ")} sub={(c) => `${kinds[c.kind] ?? c.kind}, ${c.file.replaceAll("_", " ")}${c.source_key ? ` ${c.source_key}` : ""}`} columns={[
+          <List headed label="Changed in Harbor" first="Who or what" rows={all} id={(c) => c.id} name={(c) => c.person ?? c.file.replaceAll("_", " ")} sub={(c) => `${kinds[c.kind] ?? c.kind}, ${c.file.replaceAll("_", " ")}${c.source_key ? ` ${c.source_key}` : ""}`} columns={[
             { name: "What to type in", cell: (c) => (c.kind === "removed" ? "Take it out there" : c.lines.map((l) => <span className="line" key={l.field}>{l.field}: <strong>{l.now || "nothing"}</strong>{c.kind === "changed" && `, was ${l.was || "nothing"}`}</span>)) },
             { name: "Status", phone: true, right: true, cell: (c) => <Menu look="link" label={`${words[c.state]}, ${c.person ?? c.file}`} words={words[c.state] ?? c.state} items={[
               { name: "To type in", on: c.state === "open", do: () => settle.mutate({ c, state: "open" }) },
@@ -324,7 +324,7 @@ function Debts({ move: m, turn: t }: { move: Move; turn: Turn }) {
   return (
     <Section title="Still owed to Harbor">
       <p>{open ? <Problem>Say for each of these who collects it: Harbor or your current system.</Problem> : "Each of these is collected by one system."} Harbor made these bills. They are not in the list of changes above.</p>
-      <List label="Still owed to Harbor" first="Payer" rows={rows} id={(c) => c.id} name={(c) => (c.person_id ? <Link to={`/members/${c.person_id}`}>{about(c).payer}</Link> : about(c).payer)} sub={(c) => `Bill ${about(c).bill}`} columns={[
+      <List headed label="Still owed to Harbor" first="Payer" rows={rows} id={(c) => c.id} name={(c) => (c.person_id ? <Link to={`/members/${c.person_id}`}>{about(c).payer}</Link> : about(c).payer)} sub={(c) => `Bill ${about(c).bill}`} columns={[
         { name: "Amount", phone: true, right: true, cell: owes },
         { name: "Who collects it", phone: true, right: true, cell: (c) => (c.state === "theirs" ? <>Your current system<small>{c.settled_by}</small></> : (
           <Menu look="link" label={`Who collects from ${about(c).payer}`} words={c.state === "harbor" ? "Harbor" : "Say who"} items={[

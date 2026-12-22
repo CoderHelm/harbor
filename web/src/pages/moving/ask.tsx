@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
+import { today } from "../../format";
 import { Button, Dialog, Failed, List, Loading, Menu, Problem, Section, toast } from "../../ui";
 import { Actions } from "./actions";
 import { type Move, useDo } from "./use";
@@ -17,7 +18,8 @@ export function Ask({ move: m }: { move: Move }) {
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={10} />;
   const { asks, letter, cannot_move } = q.data;
-  const word = (a: Asked) => (a.state === "here" ? "Here" : a.state === "asked" ? "Asked" : a.state === "none" ? "Doing without" : a.needed ? <Problem>Needed</Problem> : a.later ? "Keep for later" : "If you have it");
+  const due = m.dates.find((d) => d.key === "collect")?.to, late = m.state === "preparing" && due !== undefined && due < today();
+  const word = (a: Asked) => (a.state === "here" ? "Here" : a.state === "asked" ? "Asked" : a.state === "none" ? "Doing without" : a.needed ? (late ? <Problem>Still needed</Problem> : "Needed") : a.later ? "Keep for later" : "If you have it");
   const copy = async () => { try { await navigator.clipboard.writeText(letter); toast("The letter is copied."); } catch { setReading(true); } };
   return (
     <>
@@ -25,7 +27,7 @@ export function Ask({ move: m }: { move: Move }) {
       <p className="lead">Ask first for whatever takes longest, which is nearly always the payment references. The letter asks for everything that is not here yet.</p>
       <Section title="What to ask for">
         <List
-          label="What to ask for" first="Kind of data" rows={asks} id={(a) => a.key} name={(a) => a.label} sub={(a) => a.holds}
+          headed label="What to ask for" first="Kind of data" rows={asks} id={(a) => a.key} name={(a) => a.label} sub={(a) => a.holds}
           columns={[
             { name: "Why", cell: (a) => <>{a.why}<small>Usually called {a.called}{a.from_payments && ". From your payment provider"}</small></> },
             { name: "Status", phone: true, cell: (a) => <>{word(a)}{a.note && <small>{a.note}</small>}{a.measured && <small>Seen in your files</small>}</> },

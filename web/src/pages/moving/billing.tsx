@@ -79,7 +79,7 @@ function Differing({ cause: c, currency }: { cause: Cause; currency: string }) {
   return (
     <>
       <List
-        label={c.title} first="Payer" rows={c.payers.slice(0, most)} id={(d) => d.key} name={(d) => d.payer} to={c.payers.every((d) => d.person_id) ? (d) => `/members/${d.person_id}` : undefined} sub={(d) => d.lines.length > 0 && `Line ${d.lines.join(", ")}`}
+        headed label={c.title} first="Payer" rows={c.payers.slice(0, most)} id={(d) => d.key} name={(d) => d.payer} to={c.payers.every((d) => d.person_id) ? (d) => `/members/${d.person_id}` : undefined} sub={(d) => d.lines.length > 0 && `Line ${d.lines.join(", ")}`}
         columns={[
           { name: "Your system", right: true, cell: (d) => money(d.there_minor, currency) },
           { name: "Harbor", right: true, cell: (d) => money(d.here_minor, currency) },
