@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::{self, Caller};
-use crate::change::{self, Answer, Begin, audit, event};
+use crate::change::{self, Answer, Begin, Secret, audit, event};
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -37,7 +37,7 @@ pub struct MadeKey {
     #[serde(flatten)]
     pub about: ApiKey,
     /// The key itself, only in the first answer. Harbor does not keep it.
-    pub key: Option<String>,
+    pub key: Option<Secret>,
 }
 
 const ROW: &str = "SELECT id, name, key_prefix, permissions, clubs, made_by, created_at, expires_at, last_used_at, revoked_at FROM platform.api_key";
@@ -100,11 +100,9 @@ pub async fn make(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let after = json!({ "name": name, "permissions": body.permissions, "clubs": body.clubs, "expires_at": body.expires_at });
     audit(&mut c.tx, &caller.actor(), "key.made", ("api_key", id), None, None, Some(after)).await?;
     event(&mut c.tx, &caller.actor(), "key.made", ("api_key", id), 1, json!({})).await?;
-    let made = MadeKey { about: one(&mut c.tx, id).await?, key: None };
-    // What is kept for a repeat leaves the key out, so it is never in the database.
-    let mut answer = c.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await?;
-    answer.body["key"] = json!(key);
-    Ok(answer)
+    let made = MadeKey { about: one(&mut c.tx, id).await?, key: Some(Secret(key)) };
+    let answer = Answer::unversioned(StatusCode::CREATED, &made)?;
+    c.finish(&app, answer).await
 }
 
 /// Stop a key from working, at once and for good.
@@ -124,6 +122,6 @@ pub async fn revoke(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         event(&mut c.tx, &caller.actor(), "key.revoked", ("api_key", id), 2, json!({})).await?;
     }
     let now = one(&mut c.tx, id).await?;
-    let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&now)? };
+    let answer = Answer::unversioned(StatusCode::OK, &now)?;
     c.finish(&app, answer).await
 }

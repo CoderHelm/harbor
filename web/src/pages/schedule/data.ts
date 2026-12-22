@@ -1,4 +1,4 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import api, { ask as plainAsk, Failure, once, type Schemas } from "../../api";
 import { useClub } from "../../club";
@@ -18,10 +18,14 @@ export type Setup = Schemas["ScheduleSetup"];
 export type Place = Schemas["Place"];
 export type Instructor = Schemas["Instructor"];
 
-/** A schedule is always of one club. With none chosen at the top it is the first. */
+/** A schedule is always of one club. With none chosen at the top it is the last one used, or else the one with the most classes today. */
 export function useOneClub() {
-  const { clubs, club, id, choose } = useClub();
-  const one = club ?? clubs[0];
+  const client = useQueryClient();
+  const { clubs, club, last, id, choose } = useClub();
+  const asks = !club && !last && clubs.length > 1;
+  // Asked once, so that nobody is moved to another club while they work.
+  const busiest = useQuery({ queryKey: ["busiest-club"], enabled: asks, staleTime: Infinity, queryFn: async () => (await client.fetchQuery(setupQuery)).busiest_club_id ?? null });
+  const one = club ?? last ?? (asks && busiest.isPending ? undefined : (clubs.find((c) => c.id === busiest.data) ?? clubs[0]));
   return { clubs, club: one, id: one?.id ?? "", chosen: id !== "", choose };
 }
 
@@ -31,7 +35,8 @@ const watch = (changed: () => void) => { narrow.addEventListener("change", chang
 export const useNarrow = () => useSyncExternalStore(watch, () => narrow.matches);
 
 const slow = 60_000;
-export const useSetup = () => useQuery({ queryKey: ["schedule", "setup"], queryFn: () => ask(api.GET("/v1/schedule/setup")), staleTime: slow });
+const setupQuery = queryOptions({ queryKey: ["schedule", "setup"], queryFn: () => ask(api.GET("/v1/schedule/setup")), staleTime: slow });
+export const useSetup = () => useQuery(setupQuery);
 export const useInstructors = () => useQuery({ queryKey: ["schedule", "instructors"], queryFn: () => ask(api.GET("/v1/instructors")), staleTime: slow });
 export const spanKey = (club: string, from: string, to: string) => ["schedule", "span", club, from, to];
 export const useSpan = (club: string, from: string, to: string) =>
