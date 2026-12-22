@@ -8,6 +8,7 @@ import { Messages } from "./pages/desk/messages";
 import { Sales } from "./pages/desk/sales";
 import { Stock } from "./pages/desk/stock";
 import { Webhook, Webhooks } from "./pages/desk/webhooks";
+import { DeveloperApp, Developers } from "./pages/developers";
 import { Member } from "./pages/member";
 import { Members } from "./pages/members";
 import { Import, MoveData } from "./pages/move";
@@ -59,6 +60,7 @@ export const places: Place[] = [
   { area: "Settings", name: "Access", to: "/access", page: Access, inner: { "*": Access }, also: "doors machines cards rules" },
   { area: "Settings", name: "Messages", to: "/messages", page: Messages, inner: { "*": Messages }, also: "email text quiet hours" },
   { area: "Settings", name: "Webhooks", to: "/webhooks", page: Webhooks, inner: { ":id": Webhook }, also: "events deliveries secret" },
+  { area: "Settings", name: "Developers", to: "/developers", page: Developers, inner: { ":id": DeveloperApp }, also: "api website app keys react" },
   { area: "Settings", name: "Activity", to: "/activity", page: Activity, also: "history log audit" },
   { area: "Settings", name: "Updates", to: "/updates", page: Updates, also: "version release" },
 ];

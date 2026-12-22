@@ -20,7 +20,8 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
         let path = path.replace("{id}", "0190a000-0000-7000-8000-000000000000");
         for method in methods.as_object().unwrap().keys() {
             let open = matches!((method.as_str(), path.as_str()), ("get", "/v1/health" | "/v1/session/options") | ("post", "/v1/session"));
-            if open {
+            // Members sign in there, with tests of their own in developers.rs.
+            if open || path.starts_with("/v1/oauth/") {
                 continue;
             }
             let reply = Client::new(&app).send(&method.to_uppercase(), &path, Some(json!({}))).await;

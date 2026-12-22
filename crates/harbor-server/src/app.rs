@@ -17,10 +17,11 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::auth::{self, SignInOptions};
+use crate::developer::{self, parts};
 use crate::error::Result;
 use crate::files::Files;
 use crate::{access, desk, documents, machines, messages, routing, sales, signing, stock, webhooks};
-use crate::{events, export, imports, mapping, overview, people, plans, schedule, updates, web};
+use crate::{adults, events, export, imports, mapping, overview, people, plans, schedule, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -50,6 +51,8 @@ pub enum Job {
     Check(Uuid),
     Load(Uuid),
     Export(Uuid),
+    /// Sends the code of a member's visit to the sign-in page.
+    MemberCode(Uuid),
     Tidy,
     /// Looks at what happened, for messages, letters and webhooks.
     Route,
@@ -145,9 +148,11 @@ impl App {
                 }
             }
             Job::Export(id) => export::run(self, id).await?,
+            Job::MemberCode(id) => developer::oauth::send_code(self, id).await?,
             Job::Tidy => {
                 tidy(self).await?;
                 routing::route(self).await?;
+                developer::tidy(&self.pool).await?;
                 self.keep_schedule(deadline).await?;
             }
             Job::Route => routing::route(self).await?,
@@ -210,7 +215,7 @@ async fn tidy(app: &App) -> Result<()> {
 struct Api;
 
 fn api() -> OpenApiRouter<App> {
-    OpenApiRouter::with_openapi(Api::openapi())
+    let api = OpenApiRouter::with_openapi(Api::openapi())
         .routes(routes!(health))
         .routes(routes!(auth::options))
         .routes(routes!(auth::current, auth::sign_in, auth::sign_out))
@@ -221,6 +226,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))
         .routes(routes!(people::add_note))
+        .routes(routes!(adults::say))
         .routes(routes!(imports::list, imports::create))
         .routes(routes!(imports::template))
         .routes(routes!(imports::read))
@@ -237,7 +243,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
         .merge(front_desk())
-        .merge(schedule::routes())
+        .merge(schedule::routes());
+    developer::routes(api)
 }
 
 /// The front desk and what stands behind it.
@@ -318,7 +325,7 @@ fn front_desk() -> OpenApiRouter<App> {
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    api().split_for_parts().1
+    developer::describe::finish(api().split_for_parts().1)
 }
 
 /// Whether Harbor and its database answer.
@@ -334,7 +341,13 @@ struct Health {
 }
 
 pub fn router(app: App) -> Router {
+    router_with(app, Arc::new(parts::NotYet))
+}
+
+/// The same, with what answers for classes, prices and bills on a club's own site.
+pub fn router_with(app: App, parts: parts::Shared) -> Router {
     let (routes, spec) = api().split_for_parts();
+    let spec = developer::describe::finish(spec);
     let calls = app.may_call.iter().map(|a| format!(" {a}")).collect::<String>();
     let policy = format!(
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'{calls}; \
@@ -342,14 +355,17 @@ pub fn router(app: App) -> Router {
     );
     let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
-    routes
+    developer::pages(routes)
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
-        .route("/v1/openapi.json", get(move || async move { axum::Json(spec) }))
+        .route("/v1/openapi.json", get(move || async move { ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], axum::Json(spec)) }))
         .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
+        .layer(axum::middleware::from_fn_with_state(app.clone(), developer::door::stand))
+        .layer(axum::Extension(parts))
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
-        .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, policy))
+        // The sign-in pages of members set their own, stricter one.
+        .layer(SetResponseHeaderLayer::if_not_present(header::CONTENT_SECURITY_POLICY, policy))
         .layer(fixed(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(fixed(header::REFERRER_POLICY, "same-origin"))
         .layer(fixed(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"))

@@ -6,7 +6,7 @@
 - **First admin.** The email given at install gets a first password from AWS that must be changed. There is no default password.
 - **On your own machine.** `harbor sign-in-link` prints a link that works once and expires in fifteen minutes. It needs access to the database.
 - **Roles by club** and your own directory are next on the roadmap. Until then every member of staff who can sign in can do everything.
-- **Members.** A separate OpenID Connect provider. A member's login can never open the back office.
+- **Members.** An email and a code on a page of Harbor's own, then OAuth 2.1 with PKCE for the club's website or app. A member's token opens that member's own things and can never reach a staff route. See [developers](09-developers.md).
 - **Systems.** API keys with named permissions, shown once and stored as a hash.
 
 A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It ends after twelve hours or on sign out. Changes made with a session must also carry a header that another site cannot send.

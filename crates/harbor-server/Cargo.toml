@@ -53,6 +53,7 @@ tower-http = { version = "0.7.1", features = ["compression-gzip", "compression-b
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
+url = "2.5.9"
 utoipa = { version = "6.0.0", features = ["axum_extras", "uuid", "chrono"] }
 utoipa-axum = "0.3.0"
 uuid = { version = "1.29.3", features = ["v7", "serde"] }

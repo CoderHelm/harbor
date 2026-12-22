@@ -6,6 +6,7 @@ pub fn version() -> String {
 }
 
 pub mod access;
+pub mod adults;
 pub mod app;
 pub mod auth;
 #[cfg(feature = "aws")]
@@ -16,6 +17,7 @@ pub mod demo;
 pub mod demo_desk;
 pub mod desk;
 pub mod documents;
+pub mod developer;
 pub mod error;
 pub mod events;
 pub mod export;

@@ -11,3 +11,6 @@ GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA access, desk, documents, me
 GRANT DELETE ON access.plan_access, desk.club_pay_method, desk.item_barcode TO harbor_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA desk TO harbor_app;
 REVOKE UPDATE ON access.entry, access.entry_undone, desk.sale, desk.sale_line, desk.sale_payment, desk.stock_movement, documents.document, documents.answer, messages.consent, platform.webhook_try FROM harbor_app;
+GRANT USAGE ON SCHEMA members TO harbor_app;
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA members TO harbor_app;
+GRANT DELETE ON members.attempt, members.session, members.token, members.rate TO harbor_app;

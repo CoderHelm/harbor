@@ -6,7 +6,9 @@ import { age, date, every, local, money, month, phone, today } from "../format";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Page, Problem, Section, stateWord, TextButton, toast, Views } from "../ui";
 import { Log } from "./activity";
 import { MemberMessages, MemberPapers, MemberVisits } from "./desk/member-parts";
+import { AdultOrNot } from "./adult";
 import { MemberBookings } from "./schedule/member";
+import { SignedIn } from "./signed-in";
 
 type Person = Schemas["Person"];
 type Membership = Person["memberships"][number];
@@ -119,7 +121,7 @@ function Beside({ person: p }: { person: Person }) {
       <Aside title="Details">
         <ul>
           {p.preferred_name && <li>Goes by {p.preferred_name}</li>}
-          <li>{p.birth_date ? `${age(p.birth_date)} years old, born ${date(p.birth_date)}` : "No birth date"}</li>
+          <li>{p.birth_date ? `${age(p.birth_date)} years old, born ${date(p.birth_date)}` : <AdultOrNot person={p} />}</li>
           <li>{p.home_club ?? "No home club"}</li>
         </ul>
       </Aside>
@@ -138,6 +140,7 @@ function Beside({ person: p }: { person: Person }) {
         </Aside>
       )}
       {p.old_ids.length > 0 && <Aside title="Numbers"><ul>{p.old_ids.map((o) => <li key={o.system + o.value}>{o.value}<small>{o.system === "card" ? "Card" : o.system}</small></li>)}</ul></Aside>}
+      <SignedIn id={p.id} name={p.first_name} />
       <Aside title="Notes">
         <ul className="notes">{p.notes.map((n) => <li key={n.id}><p>{n.body}</p><small>{n.author ?? "Unknown"}, {date(n.written_at.slice(0, 10))}</small></li>)}</ul>
         <TextButton onClick={() => setWriting(true)}>Add a note</TextButton>

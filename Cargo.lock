@@ -1705,6 +1705,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "url",
  "utoipa",
  "utoipa-axum",
  "uuid",

@@ -61,11 +61,15 @@ pub enum Begin {
 /// Begins a change. With an `Idempotency-Key`, a repeat of the same request gets
 /// the first answer, and waits for it if it is still being made.
 pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
+    begin_for(app, caller.id().to_string(), headers, request, route).await
+}
+
+/// The same for a caller who is not staff, such as a member.
+pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
     let fingerprint = auth::hash(&format!("{route}\n{}", serde_json::to_string(request)?));
     let mut tx = app.pool.begin().await?;
     let key = headers.get("idempotency-key").and_then(|v| v.to_str().ok()).filter(|k| !k.is_empty() && k.len() <= 200);
     let Some(key) = key else { return Ok(Begin::New(Change { tx, key: None })) };
-    let who = caller.id().to_string();
     // The insert waits here while another request holds the same key.
     let fresh = sqlx::query(
         "INSERT INTO platform.request_key (caller, key, request_hash, expires_at) VALUES ($1, $2, $3, $4)

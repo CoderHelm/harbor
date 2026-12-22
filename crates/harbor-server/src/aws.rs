@@ -22,6 +22,7 @@ use tokio::sync::Mutex;
 use crate::app::{App, Job, Work, router};
 use crate::auth::Verified;
 use crate::db;
+use crate::developer::door::Address;
 use crate::error::Error;
 use crate::files::Files;
 use crate::outside::{End, Outcome, Parcel, Way};
@@ -112,6 +113,13 @@ fn verified(context: Option<&RequestContext>) -> Option<Verified> {
     Some(Verified { email, name: claims.get("name").cloned().unwrap_or_default() })
 }
 
+/// Where the caller is. The edge writes the caller's address after anything the caller wrote, and
+/// the gateway writes the edge's after that, so it is the last but one and cannot be made up.
+fn viewer(headers: &axum::http::HeaderMap) -> String {
+    let all: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).collect();
+    all.iter().rev().nth(1).map_or_else(|| "unknown".into(), |a| a.to_string())
+}
+
 async fn api() -> Result<(), lambda_http::Error> {
     let (database, app) = open(2).await?;
     let edge = var("HARBOR_EDGE_KEY")?;
@@ -126,6 +134,8 @@ async fn api() -> Result<(), lambda_http::Error> {
                 tracing::error!(error = %format!("{e:#}"), "the database pass could not be renewed");
             }
             request.extensions_mut().remove::<Verified>();
+            let address = viewer(request.headers());
+            request.extensions_mut().insert(Address(address));
             if let Some(who) = verified(request.request_context_ref()) {
                 request.extensions_mut().insert(who);
             }
@@ -305,6 +315,14 @@ async fn email(ses: &aws_sdk_sesv2::Client, parcel: &Parcel) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_caller_cannot_make_up_where_they_are() {
+        let mut headers = axum::http::HeaderMap::new();
+        assert_eq!(viewer(&headers), "unknown");
+        headers.insert("x-forwarded-for", "10.0.0.1, 203.0.113.9, 198.51.100.7".parse().unwrap());
+        assert_eq!(viewer(&headers), "203.0.113.9");
+    }
 
     #[test]
     fn files_are_read_from_queue_messages_and_test_notices_ignored() {
