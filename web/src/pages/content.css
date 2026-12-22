@@ -36,13 +36,13 @@
 .questions li { padding: 14px 0; } .blank { display: block; height: 40px; margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; } .blank.tall { height: 80px; } .answers { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 8px; } .answers span { display: flex; align-items: center; gap: 8px; } .answers i { width: 16px; height: 16px; border: 1px solid var(--edge); border-radius: 50%; }
 
 /* What differs */
-.changes { max-width: 860px; } .changes > li { padding: 18px 0; border-bottom: 1px solid var(--line); } .changes > li:first-child { padding-top: 4px; } .changes h3 { margin-bottom: 6px; } .changes > li > p:last-child { margin-top: 8px; }
+.changes { max-width: 860px; } .changes > li { padding: 18px 0; border-bottom: 1px solid var(--line); } .changes > li:first-child { padding-top: 4px; } .changes :is(h2, h4) { margin-bottom: 6px; color: var(--ink); font-size: .9375rem; line-height: 1.375rem; font-weight: 700; letter-spacing: normal; } .changes > li > p:last-child { margin-top: 8px; }
 .was-now > div { display: grid; grid-template-columns: 56px minmax(0, 1fr); padding: 2px 0; } .was-now dt { color: var(--mute); } .was-now dd { white-space: pre-line; } .was-now > div:last-child dd { color: var(--ink); font-weight: 600; }
 .marked { white-space: pre-line; } .marked ins { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; } .marked del { color: var(--mute); }
 :is(td, .in-row) summary { padding: 0; font-weight: 400; list-style: none; color: var(--blue); } :is(td, .in-row) summary::-webkit-details-marker { display: none; } :is(td, .in-row) summary:hover { text-decoration: underline; text-underline-offset: 3px; } :is(td, .in-row) details .changes { margin-top: 8px; } :is(td, .in-row) details .changes > li { padding: 10px 0; }
 
 /* Lists with pictures, and the images themselves */
-.with-pictures tbody th { padding-left: 124px; height: 96px; } .with-pictures .opens > img { position: absolute; left: 0; top: 14px; width: 104px; height: 68px; border-radius: 6px; object-fit: cover; }
+.with-pictures tbody th { min-width: 300px; padding-left: 124px; height: 96px; } .with-pictures .opens > img { position: absolute; left: 0; top: 14px; width: 104px; height: 68px; border-radius: 6px; object-fit: cover; }
 .pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 32px 24px; } .pictures button { display: block; width: 100%; text-align: left; } .pictures img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 8px; background: var(--soft); } .pictures span { display: block; margin-top: 10px; } .pictures button:hover span, .pictures [aria-current] span { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; } .pictures button:focus-visible { outline-offset: 4px; border-radius: 8px; }
 .pictures.small { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; min-height: 120px; } .library { min-height: 50vh; } .aimed { outline: 2px dashed var(--edge); outline-offset: 10px; border-radius: 4px; }
 .whole, .sending { display: block; width: 100%; border-radius: 8px; margin-bottom: 20px; } .sending { max-height: 280px; object-fit: contain; margin: 0; background: var(--soft); } .drawer form + .facts { margin-top: 24px; }
@@ -60,7 +60,7 @@
 @media (max-width: 1100px) { .editor { gap: 40px; } .article { padding: 24px; } }
 @media (max-width: 820px) {
   .editor { grid-template-columns: minmax(0, 1fr); } .month { display: none; } .by-day { display: block; } .by-day li { padding: 14px 0; border-bottom: 1px solid var(--line); }
-  .marks { flex-wrap: nowrap; gap: 0; } .marks button { flex: 1 1 0; min-width: 0; height: 40px; } .inside > li { flex-direction: column; gap: 10px; } .pictures { grid-template-columns: 1fr 1fr; gap: 20px 14px; } .with-pictures tbody th { padding-left: 100px; } .with-pictures .opens > img { width: 86px; height: 60px; }
+  .marks { flex-wrap: nowrap; gap: 0; } .marks button { flex: 1 1 0; min-width: 0; height: 40px; } .inside > li { flex-direction: column; gap: 10px; } .pictures { grid-template-columns: 1fr 1fr; gap: 20px 14px; } .with-pictures tbody th { min-width: 0; padding-left: 100px; } .with-pictures .opens > img { width: 86px; height: 60px; }
   .fill button { min-height: 40px; } .through-form { grid-template-columns: minmax(0, 1fr); }
 }
 .in-row { display: block; margin-top: 4px; }

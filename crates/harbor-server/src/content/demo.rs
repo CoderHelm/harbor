@@ -219,7 +219,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         ),
         (
             "one",
-            "gym",
+            "lockers",
             "One Club",
             "Your home club, every day.",
             ("monthly", 1, None, 30),
@@ -252,7 +252,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     let courts = d.all(&["lakeside", "foundry"]);
     for (word, picture, name, about, minutes, people, clubs) in [
         ("lesson", "hall", "Swim lesson, one to one", "Half an hour in the teaching pool with a coach.", 30, 1, None),
-        ("training", "gym", "Personal training", "An hour with a coach who knows your plan.", 60, 1, None),
+        ("training", "studio", "Personal training", "An hour with a coach who knows your plan.", 60, 1, None),
         ("court", "court_photo", "Tennis court", "An indoor court, rackets included.", 60, 4, Some(courts)),
     ] {
         let image = d.id(picture);
@@ -260,7 +260,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
             .await?;
     }
     for (word, picture, name, about, sessions, service, days, share) in [
-        ("pack10", "gym", "Ten training sessions", "One to one, at times you agree with your coach.", 10, "training", 180, false),
+        ("pack10", "studio", "Ten training sessions", "One to one, at times you agree with your coach.", 10, "training", 180, false),
         ("pack5", "pool", "Five swim lessons", "Enough to go from the steps to the deep end.", 5, "lesson", 90, true),
     ] {
         let values = json!({ "name": name, "description": about, "image": d.id(picture), "sessions": sessions, "services": [d.id(service)], "good_for_days": days, "can_share": share });
@@ -514,7 +514,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
         (
             "c_foundry",
             "foundry",
-            "gym",
+            "lockers",
             "Tidewater Foundry",
             "Free weights, racks and a studio in the old iron works.",
             "77 Saltbox Way\nFoundry, CO 80202",

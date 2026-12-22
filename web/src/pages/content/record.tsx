@@ -112,15 +112,15 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
   return (
     <Page title={item.title || `New ${kind.name.toLowerCase()}`} about={stands(item, kind)} actions={(main || more.length > 0) && <>{more.length > 0 && <Menu words="More" items={more} />}{main}</>}>
       {waiting && (
-        <Now title={`${draft.asked?.by.name ?? "Somebody"} asks for a review`} action={item.may.not_approve ? undefined : <><Button onClick={() => setOpen("back")}>Send back</Button><Button kind="main" busy={approve.isPending} onClick={() => approve.mutate()}>Approve</Button></>}>
+        <Now label="Review" title={`${draft.asked?.by.name ?? "Somebody"} asks for a review`} action={item.may.not_approve ? undefined : <><Button onClick={() => setOpen("back")}>Send back</Button><Button kind="main" busy={approve.isPending} onClick={() => approve.mutate()}>Approve</Button></>}>
           {draft.asked?.note && <p className="their-words">{draft.asked.note}</p>}
           {item.may.not_approve && <p>{item.may.not_approve}</p>}
           {approve.error && <p className="wrong" role="alert">{approve.error.message}</p>}
         </Now>
       )}
-      {draft?.status === "sent_back" && draft.answer && <Now title={`${draft.answer.by.name} sent it back`}><p className="their-words">{draft.answer.note}</p></Now>}
-      {draft?.outdated && <Now title="An import changed this after the draft was begun" action={<Button busy={seen.isPending} onClick={() => seen.mutate()}>Keep the draft as it is</Button>}><p>What changed shows how the draft differs from what is live now.</p></Now>}
-      {draft?.retires && <Now title="This draft takes it away" action={item.may.write && <Button onClick={() => void d.save({ retires: false })}>Keep offering it</Button>}><p>Once published, nobody can buy or see it. People who have it keep it.</p></Now>}
+      {draft?.status === "sent_back" && draft.answer && <Now label="Sent back" title={`${draft.answer.by.name} sent it back`}><p className="their-words">{draft.answer.note}</p></Now>}
+      {draft?.outdated && <Now label="Changed by an import" title="An import changed this after the draft was begun" action={<Button busy={seen.isPending} onClick={() => seen.mutate()}>Keep the draft as it is</Button>}><p>What changed shows how the draft differs from what is live now.</p></Now>}
+      {draft?.retires && <Now label="Taken away" title="This draft takes it away" action={item.may.write && <Button onClick={() => void d.save({ retires: false })}>Keep offering it</Button>}><p>Once published, nobody can buy or see it. People who have it keep it.</p></Now>}
       <Views label={item.title} items={tabs} />
       {view === "history" ? <History item={item} kind={kind} onBack={(next) => { fresh(next); void go(base); }} onChange={fresh} />
         : view === "changes" ? draft && <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
@@ -225,10 +225,10 @@ function Both({ clash, who, onChoose }: { clash: Clash; who?: string; onChoose: 
   );
 }
 
-/** What differs, field by field, the old beside the new. */
-export function Changes({ changes, back }: { changes: Change[]; back?: (change: Change) => void }) {
+/** What differs, field by field, the old beside the new. The names are headings, one level below what stands above. */
+export function Changes({ changes, back, as: Name = "h2" }: { changes: Change[]; back?: (change: Change) => void; as?: "h2" | "h4" }) {
   if (!changes.length) return <Empty title="Nothing differs">The draft says the same as what is published.</Empty>;
-  return <ul className="changes">{changes.map((c) => <li key={c.field}><h3>{c.label}</h3><Differs change={c} />{back && <p><TextButton aria-label={`Put back ${c.label}`} onClick={() => back(c)}>Put back</TextButton></p>}</li>)}</ul>;
+  return <ul className="changes">{changes.map((c) => <li key={c.field}><Name>{c.label}</Name><Differs change={c} />{back && <p><TextButton aria-label={`Put back ${c.label}`} onClick={() => back(c)}>Put back</TextButton></p>}</li>)}</ul>;
 }
 
 function Differs({ change: c }: { change: Change }): ReactNode {

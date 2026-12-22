@@ -41,8 +41,6 @@ const PHOTOS: &[Photo] = &[
     Photo { word: "morning", file: "open-water.jpg", shows: "A swimmer and a boat on calm open water", bytes: include_bytes!("photos/morning.jpg") },
     // Chris Chondrogiannis, CC0, https://stocksnap.io/photo/tennis-court-T4LLIX5GEX
     Photo { word: "court_photo", file: "court-three.jpg", shows: "The corner of an empty tennis court", bytes: include_bytes!("photos/court.jpg") },
-    // Humphrey Muleba, CC0, https://stocksnap.io/photo/gym-interior-LNCLN1NE6K
-    Photo { word: "gym", file: "gym-floor.jpg", shows: "Exercise bikes and weights in a bright gym", bytes: include_bytes!("photos/gym.jpg") },
     // Jan Laugesen, CC0, https://commons.wikimedia.org/?curid=61744166
     Photo { word: "lockers", file: "changing-room.jpg", shows: "Numbered metal lockers and a bench", bytes: include_bytes!("photos/lockers.jpg") },
 ];

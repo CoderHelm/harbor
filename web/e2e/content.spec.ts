@@ -11,7 +11,7 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(() => page.close());
 
 const saved = () => expect(page.locator(".saving")).toContainText("Saved");
-const title = `Night swim ${Date.now()}`;
+const title = `Night swim ${Date.now() % 1000}`;
 
 test("a page is written beside its preview, published, changed and brought back", async () => {
   await page.goto("/website");
@@ -116,12 +116,12 @@ test("a change waits for a second person, and goes out once it is approved", asy
 test("nobody approves what they wrote", async () => {
   await page.goto("/prices/offer");
   await page.getByRole("button", { name: "New price rule or offer" }).click();
-  await page.getByLabel("Name").fill(`Rowers ${Date.now()}`);
+  await page.getByLabel("Name").fill("Rowers");
   await page.getByLabel("Percentage off").fill("10");
   await page.getByRole("button", { name: "Start a draft" }).click();
   await page.getByRole("button", { name: "Send for review" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Send" }).click();
-  await expect(page.getByRole("region").filter({ hasText: "asks for a review" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Review" })).toContainText("Grace Lin asks for a review");
   await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
 });
 
