@@ -33,6 +33,8 @@ uuid = { version = "1.29.3", features = ["v4", "serde"] }
 stories = []
 # A club with its old system beside Harbor. It has a switch of its own because it needs the guided move.
 beside = []
+# Somebody who signs in, where the other stories use a key. It needs a Harbor that asks them to do so again.
+people = []
 
 [[test]]
 name = "stories"
@@ -69,3 +71,7 @@ required-features = ["beside"]
 [[test]]
 name = "companies_beside"
 required-features = ["beside"]
+
+[[test]]
+name = "people"
+required-features = ["people"]

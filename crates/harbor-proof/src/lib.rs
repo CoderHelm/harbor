@@ -8,6 +8,7 @@ pub mod checks;
 pub mod cloud;
 pub mod company;
 pub mod old;
+pub mod person;
 pub mod plain;
 pub mod random;
 pub mod reader;

@@ -2,7 +2,8 @@
 # Builds the programs, starts a database with a clock that can be moved, and runs the stories.
 #   crates/harbor-proof/run.sh [name of a story]
 # CARGO, PROOF_TARGET and PROOF_HARBOR can point to another cargo, folder or built Harbor, and
-# PROOF_FEATURES=stories leaves out the stories with the old system.
+# PROOF_FEATURES=stories leaves out the stories with the old system. With `people` in it there are
+# also those of somebody who signs in.
 # PROOF_PATH=aws runs them through Harbor's functions, with a stand-in for the services of AWS.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -91,6 +92,16 @@ case ",$features," in
   *,beside,*)
     prove beside --test beside -- "$story" ${PROOF_PATH:+--skip power_was_cut}
     prove "companies beside" --test companies_beside -- "$story"
+    ;;
+esac
+case ",$features," in
+  *,people,*)
+    # The functions let people in through the company's directory, which has no stand-in here.
+    if [ "${PROOF_PATH:-}" = aws ]; then
+      echo "== people: not on this path, nobody can sign in by link there"
+    else
+      prove people --test people -- "$story"
+    fi
     ;;
 esac
 echo "==$said"

@@ -577,15 +577,19 @@ impl World {
                 .await?;
             }
         }
+        let set = self.post(&format!("/v1/clubs/{}/billing", self.club), self.provider_part()).await?.done()?;
+        self.provider_account = list(&set["providers"]).iter().find(|p| p["state"] == "on").map(|p| string(p, "/id")).context("no provider is on")?;
+        Ok(())
+    }
+
+    /// The provider as it is written into a club's settings.
+    pub(crate) fn provider_part(&self) -> Value {
         let mut settings = json!({ "merchant_account": MERCHANT, "environment": "test", "test_host": self.provider.url });
         // On AWS they are in the secret.
         if self.rented.is_none() {
             settings["test_keys"] = json!({ "api_key": KEY, "notice_secret": NOTICE_KEY });
         }
-        let part = json!({ "provider": { "provider": "adyen", "key_name": "proof", "settings": settings, "on": true } });
-        let set = self.post(&format!("/v1/clubs/{}/billing", self.club), part).await?.done()?;
-        self.provider_account = list(&set["providers"]).iter().find(|p| p["state"] == "on").map(|p| string(p, "/id")).context("no provider is on")?;
-        Ok(())
+        json!({ "provider": { "provider": "adyen", "key_name": "proof", "settings": settings, "on": true } })
     }
 
     // ------------------------------------------------------------- the desk
@@ -948,7 +952,20 @@ impl World {
 
     /// Works this month out and writes down what the preview shows.
     pub async fn preview(&mut self) -> Result<String> {
-        let run = self.post("/v1/billing/runs", json!({ "club_id": self.club, "month": self.today()? })).await?.done()?;
+        self.work_out(false).await
+    }
+
+    /// The same, and somebody has to approve it before it starts.
+    pub async fn preview_to_approve(&mut self) -> Result<String> {
+        self.work_out(true).await
+    }
+
+    async fn work_out(&mut self, approve: bool) -> Result<String> {
+        let mut what = json!({ "club_id": self.club, "month": self.today()? });
+        if approve {
+            what["needs_approval"] = true.into();
+        }
+        let run = self.post("/v1/billing/runs", what).await?.done()?;
         let run = string(&run, "/id");
         self.run_in(&run, &["ready"]).await?;
         let page = self.get(&format!("/v1/billing/runs/{run}/items?limit=200")).await?;
