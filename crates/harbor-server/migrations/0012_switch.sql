@@ -519,15 +519,29 @@ BEGIN
 END $$;
 
 -- Ways to pay are looked up and stored here before Harbor charges anybody with them, so staff may
--- always work on them. Only an import has to stop once Harbor runs the club's payments.
+-- always work on them. Only an import has to stop once Harbor runs the club's payments, and it always
+-- did where no other system is named. The first import of such a club names the clubs it may still fill.
 CREATE FUNCTION platform.guard_method() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE a record; filling uuid[];
 BEGIN
   PERFORM platform.steady();
   IF coalesce(current_setting('harbor.follows', true), '') = 'on' THEN
-    PERFORM platform.guard(platform.runner(a.club_id, 'payments', a.person_id), 'payments') FROM billing.account a WHERE a.id = NEW.account_id;
+    filling := coalesce(nullif(current_setting('harbor.first_ways', true), ''), '{}')::uuid[];
+    -- the payer it is taken from has a say as well
+    FOR a IN SELECT club_id, person_id FROM billing.account WHERE id = NEW.account_id OR (TG_OP = 'UPDATE' AND id = OLD.account_id) LOOP
+      PERFORM platform.guard(coalesce(platform.runner(a.club_id, 'payments', a.person_id), CASE WHEN a.club_id = ANY(filling) THEN 'there' ELSE 'here' END), 'payments');
+    END LOOP;
   END IF;
   RETURN NEW;
 END $$;
+
+-- Clubs that were always run by Harbor and have no way to pay yet but those that this import brought itself.
+CREATE FUNCTION platform.first_ways(batch uuid) RETURNS uuid[] LANGUAGE sql STABLE AS $$
+  SELECT coalesce(array_agg(c.id), '{}') FROM platform.club c
+  WHERE NOT EXISTS (SELECT 1 FROM platform.run_by r WHERE r.club_id = c.id AND r.area = 'payments' AND r.activity_id IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = c.id
+      AND NOT EXISTS (SELECT 1 FROM platform.import_record i WHERE i.target_id = m.id AND i.file = 'payment_methods' AND i.batch_id = batch))
+$$;
 
 -- How a bill is shared may be set up under either system, but not while one hands over to the other.
 CREATE FUNCTION platform.guard_split() RETURNS trigger LANGUAGE plpgsql AS $$

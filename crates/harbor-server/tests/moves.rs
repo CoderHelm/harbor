@@ -311,6 +311,88 @@ async fn the_database_itself_refuses_a_write_in_the_wrong_place(pool: PgPool) {
     assert_eq!((label("off").await, label("on").await), (true, false));
 }
 
+/// The reference and the payer of every way to pay.
+async fn ways(pool: &PgPool) -> Vec<(String, String)> {
+    let sql = "SELECT m.token_ref, p.first_name FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id JOIN people.person p ON p.id = a.person_id ORDER BY 1";
+    sqlx::query_as(sql).fetch_all(pool).await.unwrap()
+}
+
+fn of_ways(i: &Value) -> (Value, Value, Value) {
+    let c = i["counts"].as_array().unwrap().iter().find(|c| c["file"] == "payment_methods").unwrap();
+    (c["created"].clone(), c["updated"].clone(), c["held"].clone())
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_import_brings_the_first_ways_to_pay_of_a_club_and_changes_none_that_harbor_charges(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let first = load(&app, &clubs(&[])).await;
+    assert_eq!(of_ways(&json!(first)), (json!(3), json!(0), json!(0)));
+    let was = ways(&pool).await;
+    assert_eq!(was.len(), 3);
+
+    // Another card, another payer for the same card, and a card for somebody who had none.
+    let changed = clubs(&[
+        ("payment_methods", "tok_ada", "tok_other"),
+        ("payment_methods", "t3,fay,N,demo,tok_fay,card,true", "t3,ada,N,demo,tok_fay,card,false"),
+        ("payment_methods", "t2,di,S,demo,tok_di,card,true\n", "t2,di,S,demo,tok_di,card,true\nt4,cy,N,demo,tok_cy,card,true\n"),
+    ]);
+    for overwrite in [false, true] {
+        let done = run_folder(&app, &changed, "again", overwrite, &actor()).await.unwrap();
+        assert_eq!(done.state, "done", "{:?}", done.failure);
+        assert_eq!((of_ways(&json!(done)), ways(&pool).await), ((json!(0), json!(0), json!(3)), was.clone()), "overwrite {overwrite}");
+        let told: Vec<String> = sqlx::query_scalar(
+            "SELECT source_key FROM platform.import_problem WHERE batch_id = $1 AND file = 'payment_methods' AND severity = 'warning' ORDER BY 1",
+        )
+        .bind(done.id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(told, ["t1", "t3", "t4"]);
+    }
+
+    // The same by a regular delivery.
+    let choice = json!({ "every_minutes": 5, "full_every_days": 1, "shrink_percent": 20, "stopped": false });
+    assert_eq!(boss.send("PUT", "/v1/feeds/old", Some(choice)).await.status, 200);
+    let at = harbor::moves::feeds::put(&app, "old", &changed, true, chrono::Utc::now()).await.unwrap();
+    app.run(Job::Follow, None).await.unwrap();
+    let batch: Uuid = sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE name = $1").bind(at).fetch_one(&pool).await.unwrap();
+    app.run(Job::Check(batch), None).await.unwrap();
+    app.run(Job::Load(batch), None).await.unwrap();
+    let read = boss.get(&format!("/v1/imports/{batch}")).await.body;
+    assert_eq!((&read["state"], of_ways(&read)), (&json!("done"), (json!(0), json!(0), json!(3))), "{read}");
+    assert_eq!(ways(&pool).await, was);
+
+    // And the database itself says no to whatever says it is an import.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
+    let refused = sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_other' WHERE token_ref = 'tok_ada'").execute(&mut *tx).await;
+    assert_eq!(refused.unwrap_err().into_database_error().unwrap().code().unwrap(), "HB013");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_card_is_not_taken_from_somebody_harbor_charges_by_giving_it_to_another_payer(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &clubs(&[])).await;
+    let fay = id(&pool, "people", "fay").await;
+    let reason = json!({ "about": "payer", "key": fay, "reason": "Matched by hand." });
+    assert_eq!(boss.send("POST", &format!("/v1/moves/{north}/reasons"), Some(reason)).await.status, 201);
+    let moved = turn(&app, &boss, &north, json!({ "what": "people", "who": { "people": [fay] } })).await;
+    assert_eq!(moved["state"], "switched", "{moved}");
+    let was = ways(&pool).await;
+    // Ada is still run by the other system, so only what Fay has holds this back.
+    let given = load(&app, &clubs(&[("payment_methods", "t3,fay,N,demo,tok_fay,card,true", "t3,ada,N,demo,tok_fay,card,false")])).await;
+    assert_eq!((of_ways(&json!(given)), ways(&pool).await), ((json!(0), json!(0), json!(1)), was));
+
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
+    let give = "UPDATE billing.payment_method SET is_default = false, account_id = (SELECT account_id FROM billing.payment_method WHERE token_ref = 'tok_ada') WHERE token_ref = 'tok_fay'";
+    let refused = sqlx::query(give).execute(&mut *tx).await;
+    assert_eq!(refused.unwrap_err().into_database_error().unwrap().code().unwrap(), "HB013");
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
     let app = app(pool.clone());

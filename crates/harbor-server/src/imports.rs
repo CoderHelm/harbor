@@ -372,8 +372,8 @@ pub struct Stands {
 }
 
 impl Stands {
-    async fn read(db: &mut PgConnection, checked: &Checked, last_for: Option<Uuid>, chosen: Option<&Chosen>) -> Result<Self> {
-        let reach = reach(db, checked, last_for, chosen).await?;
+    async fn read(db: &mut PgConnection, checked: &Checked, batch: Option<Uuid>, last_for: Option<Uuid>, chosen: Option<&Chosen>) -> Result<Self> {
+        let reach = reach(db, checked, batch, last_for, chosen).await?;
         let runs: Vec<(Uuid, bool, bool)> = sqlx::query_as(
             "SELECT r.club_id, r.runner = 'here' OR EXISTS (SELECT 1 FROM platform.move o WHERE o.club_id = r.club_id AND o.state IN ('preparing', 'switched') AND o.source <> $2),
                EXISTS (SELECT 1 FROM platform.move m WHERE m.club_id = r.club_id AND m.state = 'preparing' AND m.frozen_at IS NOT NULL AND m.id IS DISTINCT FROM $1)
@@ -430,7 +430,10 @@ impl Stands {
             "membership_payers" => self.payers(row.text("membership_id").unwrap_or_default()),
             "companies" if self.companies.contains(&row.id) => Stand::Here,
             "companies" => Stand::Take,
-            "payment_methods" if row.text("payer_company_id").is_some() => club(),
+            "payment_methods" if row.text("payer_company_id").is_some() => match self.reach.of(file, &row.id) {
+                Stand::Take => club(),
+                stand => stand,
+            },
             "balances" if row.text("company_id").is_some() => club(),
             _ => self.reach.of(file, &row.id),
         }
@@ -860,6 +863,10 @@ async fn load_chunk(
                 counts.held += 1;
                 if stand == Stand::Here {
                     incoming.push(about(row, &fingerprint));
+                    if w.spec.name == "payment_methods" && around.stands.reach.always_ours(&row.id) {
+                        let message = "Harbor charges the payers of this club, so an import does not add or change a way to pay. Nothing was changed. If this one is right, set it in Harbor with the payer.";
+                        told.push(Told { line: row.line, id: row.id.clone(), message: message.into() });
+                    }
                 }
                 continue;
             }
@@ -1321,7 +1328,7 @@ async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked) -> Result
     let chosen: Option<Chosen> = chosen.map(serde_json::from_value).transpose()?;
     // Leaving people out is not the same as their being gone.
     let whole = whole && chosen.as_ref().is_none_or(Chosen::is_empty);
-    Ok(Around { stands: Stands::read(db, checked, last_for, chosen.as_ref()).await?, open: Open::read(db, &checked.source).await?, whole })
+    Ok(Around { stands: Stands::read(db, checked, Some(batch), last_for, chosen.as_ref()).await?, open: Open::read(db, &checked.source).await?, whole })
 }
 
 /// Every load takes this to write, and a preview of the month waits for it.
@@ -1429,6 +1436,9 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             let mut tx = app.pool.begin().await?;
             follow(&mut tx).await?;
             sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(WRITES)).execute(&mut *tx).await?;
+            if file.spec.name == "payment_methods" {
+                sqlx::query("SELECT set_config('harbor.first_ways', platform.first_ways($1)::text, true)").bind(batch).execute(&mut *tx).await?;
+            }
             // With the first rows and never again, or it would take away what these rows made.
             if from == 0 && file.spec.name == "membership_payers" {
                 let stay = clear_parts(&mut tx, &checked, &around.stands, &links, around.whole, overwrite).await?;
@@ -1822,7 +1832,7 @@ async fn here_ids(db: &mut PgConnection, source: &str, file: &str, keys: &[&str]
 pub async fn reconcile_folder(app: &App, folder: &Folder) -> Result<Reconcile> {
     let (checked, _) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
-    let stands = Stands::read(&mut db, &checked, None, None).await?;
+    let stands = Stands::read(&mut db, &checked, None, None, None).await?;
     reconcile(&mut db, &checked, &stands).await
 }
 
@@ -1837,7 +1847,11 @@ pub(crate) async fn check_folder(app: &App, folder: &Folder) -> Result<(Checked,
 pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Result<(Checked, Vec<Counts>)> {
     let (checked, _) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
-    let around = Around { stands: Stands::read(&mut db, &checked, None, None).await?, open: Open::read(&mut db, &checked.source).await?, whole: true };
+    let around = Around {
+        stands: Stands::read(&mut db, &checked, Some(Uuid::nil()), None, None).await?,
+        open: Open::read(&mut db, &checked.source).await?,
+        whole: true,
+    };
     let counts = Box::pin(preview(&mut db, &checked, overwrite, &around)).await?;
     Ok((checked, counts))
 }

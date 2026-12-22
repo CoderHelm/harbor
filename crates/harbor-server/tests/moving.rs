@@ -87,6 +87,8 @@ async fn a_row_the_database_refuses_does_not_hold_back_the_rest(pool: PgPool) {
     run_folder(&app, &folder(&[("payment_methods", "id,payer_person_id,club_id,provider,token_ref,kind\nT1,P1,C1,demo,tok_1,card\n")]), "one", false, &actor())
         .await
         .unwrap();
+    // Files say how payers pay only while another system charges them.
+    common::charged_elsewhere(&pool, true).await;
     // T2 repeats a reference that is only known to the database.
     let next = folder(&[("payment_methods", "id,payer_person_id,club_id,provider,token_ref,kind\nT2,P1,C1,demo,tok_1,card\nT3,P1,C1,demo,tok_3,card\n")]);
     let done = run_folder(&app, &next, "two", false, &actor()).await.unwrap();

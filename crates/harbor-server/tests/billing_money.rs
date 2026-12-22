@@ -495,6 +495,14 @@ fn cards(rows: &[&str]) -> harbor_core::check::Folder {
     folder(&[("clubs", "id,name,time_zone,currency,country\nCa,Tidewater a,America/New_York,USD,US\n"), ("payment_methods", &file)])
 }
 
+/// Loads files that another system sends while it charges the club.
+async fn sent(w: &billing_help::World, files: &harbor_core::check::Folder, overwrite: bool) -> harbor::imports::Import {
+    common::charged_elsewhere(&w.pool, true).await;
+    let done = run_folder(&w.app, files, "a", overwrite, &actor()).await.unwrap();
+    common::charged_elsewhere(&w.pool, false).await;
+    done
+}
+
 async fn removed(w: &billing_help::World, n: usize) -> Uuid {
     let method: Uuid = sqlx::query_scalar("SELECT id FROM billing.payment_method WHERE account_id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap();
     let left = w.done("POST", &format!("/v1/billing/methods/{method}"), json!({ "action": "remove" })).await;
@@ -524,7 +532,7 @@ async fn a_removed_card_is_not_exported_and_no_import_brings_it_back(pool: PgPoo
     let renamed = "Tb0,Pa0,Ca,demo,tok_good_a0,card,Visa,true";
     for (n, (row, counts)) in [(same, (0, 0, 1, 0, 0)), (relabelled, (0, 0, 0, 1, 0)), (renamed, (0, 0, 0, 0, 1))].into_iter().enumerate() {
         for overwrite in [false, true] {
-            let done = run_folder(&app, &cards(&[row]), "a", overwrite, &actor()).await.unwrap();
+            let done = sent(&w, &cards(&[row]), overwrite).await;
             assert_eq!((done.state.as_str(), of(&done)), ("done", counts), "row {n}, overwrite {overwrite}: {:?}", done.failure);
             assert!(done.reconcile.unwrap().agrees, "row {n}, overwrite {overwrite}");
             assert_eq!((w.number(ended).await, w.number("SELECT count(*) FROM billing.payment_method WHERE $1::uuid IS NOT NULL").await), (1, 1));
@@ -532,12 +540,12 @@ async fn a_removed_card_is_not_exported_and_no_import_brings_it_back(pool: PgPoo
     }
     // Nor does an export that was made while it was still there.
     let before = before.into_iter().filter(|(name, _)| ["harbor.json", "clubs.csv", "people.csv", "payment_methods.csv"].contains(&name.as_str())).collect();
-    let done = run_folder(&app, &before, "export", true, &actor()).await.unwrap();
+    let done = sent(&w, &before, true).await;
     assert_eq!((of(&done).1, w.number(ended).await), (0, 1), "{:?}", done.failure);
 
     // Another card of the member comes in and is the one to charge.
     let other = "Tc0,Pa0,Ca,demo,tok_good_c0,card,Visa ending 1111,true";
-    let done = run_folder(&app, &cards(&[relabelled, other]), "a", true, &actor()).await.unwrap();
+    let done = sent(&w, &cards(&[relabelled, other]), true).await;
     assert_eq!(of(&done), (1, 0, 0, 1, 0));
     let account = w.get(&format!("/v1/billing/accounts/{}", w.accounts[0])).await;
     assert_eq!((account["methods"].as_array().unwrap().len(), account["methods"][0]["label"].as_str()), (1, Some("Visa ending 1111")));
@@ -557,7 +565,7 @@ async fn removing_the_usual_card_says_what_is_used_from_then_on(pool: PgPool) {
         "Tb0,Pa0,Ca,demo,tok_good_b0,card,Visa ending 1111,false",
         "Tc0,Pa0,Ca,demo,tok_good_c0,bank,Account ending 22,false",
     ];
-    run_folder(&app, &cards(&rows), "a", false, &actor()).await.unwrap();
+    sent(&w, &cards(&rows), false).await;
     let named = |label: &'static str| sqlx::query_scalar::<_, Uuid>("SELECT id FROM billing.payment_method WHERE label = $1").bind(label).fetch_one(&w.pool);
     let (second, third) = (named("Visa ending 1111").await.unwrap(), named("Account ending 22").await.unwrap());
     let person: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
