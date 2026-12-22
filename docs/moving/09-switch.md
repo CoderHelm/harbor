@@ -51,6 +51,12 @@ The club says **Run by Harbor**. A member's page lets you change a phone number.
 | **You find a mistake at half past six** | One member: correct it in Harbor. Everybody: [go back](going-back.md) |
 | **An export of the old system still arrives** | It changes nothing here. Harbor lists it, so that you see somebody is still working there |
 
+## Days nobody has billed
+
+A bill that falls due around the switch may be made by both systems, or by neither. Harbor lists the days it knows no bill for, under **Days nobody has billed**. Look each one up in your current system and say who bills it.
+
+When several people share the bill, tick those who were billed there. Harbor keeps the others under **Parts of bills still open**, by name and amount. Each stays there until you press **Bill it in Harbor** or **Let it go** and say why. The move cannot be closed before that.
+
 ## In the evening
 
 Sit down together and decide to stay or to go back. Going back is easiest on the first evening, because the list of changes is short. If you do, follow [Going back](going-back.md) to the end: billing in your current system is still off, and has to be turned on again after the paid through dates are set.

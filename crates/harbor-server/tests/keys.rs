@@ -47,6 +47,7 @@ const FREE: &[&str] = &[
     "DELETE /v1/moves/{id}/gates/{gate}/pass",
     "PUT /v1/moves/{id}/gates/{gate}/pass",
     "POST /v1/moves/{id}/incoming/{change}/settle",
+    "POST /v1/moves/{id}/parts/{part}/waive",
     "POST /v1/moves/{id}/people",
     "POST /v1/moves/{id}/proofs",
     "POST /v1/moves/{id}/reasons",

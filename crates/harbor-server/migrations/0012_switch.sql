@@ -114,6 +114,31 @@ CREATE TABLE platform.move_reason (
 );
 CREATE UNIQUE INDEX move_reason_live ON platform.move_reason (move_id, about, key) WHERE ended_at IS NULL;
 
+-- What one of several payers still owes for days the current system billed only to somebody else.
+CREATE TABLE platform.move_part (
+  id             uuid PRIMARY KEY,
+  move_id        uuid NOT NULL REFERENCES platform.move (id),
+  turn_id        uuid NOT NULL REFERENCES platform.move_turn (id),
+  membership_id  uuid NOT NULL REFERENCES memberships.membership (id),
+  account_id     uuid NOT NULL REFERENCES billing.account (id),
+  first_day      date NOT NULL,
+  last_day       date NOT NULL CHECK (last_day >= first_day),
+  amount_minor   bigint NOT NULL CHECK (amount_minor > 0),
+  currency       char(3) NOT NULL,
+  -- the lines of its bill, as they were worked out when the answer was given
+  lines          jsonb NOT NULL,
+  because        text NOT NULL CHECK (because <> ''),
+  invoice_id     uuid UNIQUE REFERENCES billing.invoice (id),
+  waived_why     text CHECK (waived_why <> ''),
+  settled_by     jsonb,
+  settled_at     timestamptz,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  CHECK (num_nonnulls(invoice_id, waived_why) <= 1),
+  CHECK ((num_nonnulls(invoice_id, waived_why) = 1) = (settled_at IS NOT NULL AND settled_by IS NOT NULL))
+);
+CREATE INDEX move_part_move ON platform.move_part (move_id);
+CREATE INDEX move_part_membership ON platform.move_part (membership_id);
+
 CREATE TABLE platform.move_look (
   id          uuid PRIMARY KEY,
   move_id     uuid NOT NULL REFERENCES platform.move (id),
@@ -388,19 +413,20 @@ CREATE OR REPLACE FUNCTION platform.why_not_charged(club uuid, person uuid, happ
 $$;
 
 -- Everyone who pays for a membership of a club: its own payer, whoever else pays a part of the bill, and a
--- company by its agreement, which has no account before its first bill. Days are empty for the own payer.
+-- company by its agreement, which has no account before its first bill. The own payer pays the rest, and has no days.
 CREATE FUNCTION platform.who_pays(club uuid) RETURNS TABLE (membership_id uuid, payer uuid, account_id uuid, person_id uuid, company_id uuid, name text, sorted_by text,
-  own boolean, collect text, starts_on date, ends_on date) LANGUAGE sql STABLE AS $$
+  own boolean, company_share boolean, rest boolean, share_ppm int, fixed_minor bigint, made_at timestamptz, split_id uuid, collect text, starts_on date, ends_on date) LANGUAGE sql STABLE AS $$
   SELECT x.membership_id, coalesce(p.id, co.id, x.account_id), x.account_id, p.id, co.id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name'),
-    lower(coalesce(p.last_name || ' ' || p.first_name, co.name)), x.own, x.collect, x.starts_on, x.ends_on
+    lower(coalesce(p.last_name || ' ' || p.first_name, co.name)), x.own, x.company_share, x.rest, x.share_ppm, x.fixed_minor, x.made_at, x.split_id, x.collect, x.starts_on, x.ends_on
   FROM (
-    SELECT m.id AS membership_id, a.id AS account_id, a.person_id, a.company_id, true AS own, a.collect, NULL::date AS starts_on, NULL::date AS ends_on
+    SELECT m.id AS membership_id, a.id AS account_id, a.person_id, a.company_id, true AS own, false AS company_share, true AS rest, NULL::int AS share_ppm, NULL::bigint AS fixed_minor,
+        NULL::timestamptz AS made_at, NULL::uuid AS split_id, a.collect, NULL::date AS starts_on, NULL::date AS ends_on
       FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.club_id = $1
     UNION ALL
-    SELECT m.id, a.id, a.person_id, a.company_id, false, a.collect, s.starts_on, s.ends_on
+    SELECT m.id, a.id, a.person_id, a.company_id, false, false, false, s.share_ppm, s.amount_minor, s.created_at, s.id, a.collect, s.starts_on, s.ends_on
       FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account a ON a.id = s.account_id WHERE m.club_id = $1
     UNION ALL
-    SELECT m.id, a.id, NULL, s.company_id, false, coalesce(a.collect, 'invoice'), s.starts_on, s.ends_on
+    SELECT m.id, a.id, NULL, s.company_id, false, true, false, s.basis_points * 100, NULL, NULL, NULL, coalesce(a.collect, 'invoice'), s.starts_on, s.ends_on
       FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account o ON o.id = m.account_id
       LEFT JOIN billing.account a ON a.company_id = s.company_id AND a.club_id = m.club_id AND a.currency = o.currency WHERE m.club_id = $1
   ) x LEFT JOIN people.person p ON p.id = x.person_id LEFT JOIN people.company co ON co.id = x.company_id
@@ -473,6 +499,14 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+
+-- How a bill is shared may be set up under either system, but not while one hands over to the other.
+CREATE FUNCTION platform.guard_split() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM platform.steady();
+  RETURN NEW;
+END $$;
+CREATE TRIGGER steady BEFORE INSERT OR UPDATE ON billing.split FOR EACH ROW EXECUTE FUNCTION platform.guard_split();
 
 CREATE TRIGGER person_run_by BEFORE INSERT OR UPDATE ON people.person FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people');
 CREATE TRIGGER person_contact_run_by BEFORE INSERT OR UPDATE ON people.person_contact FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people');

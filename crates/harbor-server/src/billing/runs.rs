@@ -336,16 +336,10 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, club: &Club) -
     out
 }
 
-/// Who pays how much of each membership that is owed for: the membership, the account and the amount.
-/// Gives a company an account when it has none.
-pub async fn parts(db: &mut PgConnection, club: &Club, owed: &[Owed]) -> Result<Vec<(Uuid, Uuid, i64)>> {
-    let mut sums: BTreeMap<(Uuid, Uuid), i64> = BTreeMap::new();
-    for (account, due) in dues(owed, &payers(db, club, owed).await?, &Books::new(), club) {
-        for (membership, minor) in due.lines.iter().filter_map(|(_, l)| Some((l.membership_id?, l.amount_minor))) {
-            *sums.entry((membership, account)).or_default() += minor;
-        }
-    }
-    Ok(sums.into_iter().map(|((membership, account), minor)| (membership, account, minor)).collect())
+/// The lines each account would get for what is owed. Gives a company an account when it has none.
+pub async fn parts(db: &mut PgConnection, club: &Club, owed: &[Owed]) -> Result<Vec<(Uuid, Line)>> {
+    let (payers, books) = (payers(db, club, owed).await?, books(db, club.id).await?);
+    Ok(dues(owed, &payers, &books, club).into_iter().flat_map(|(account, due)| due.lines.into_iter().map(move |(_, line)| (account, line))).collect())
 }
 
 /// Why a payer's bill is not what it was last month.
