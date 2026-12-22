@@ -982,7 +982,7 @@ pub struct OwnRole {
 }
 
 #[derive(Serialize, ToSchema)]
-pub struct Profile {
+pub struct StaffProfile {
     pub name: String,
     pub email: String,
     pub roles: Vec<OwnRole>,
@@ -993,8 +993,8 @@ pub struct Profile {
 }
 
 /// Your own account: what you may do, how you sign in, and where you are signed in.
-#[utoipa::path(get, path = "/v1/session/profile", operation_id = "readProfile", tag = "Session", responses((status = 200, body = Profile)))]
-pub async fn profile(State(app): State<App>, Someone(caller): Someone) -> Result<Json<Profile>> {
+#[utoipa::path(get, path = "/v1/session/profile", operation_id = "readProfile", tag = "Session", responses((status = 200, body = StaffProfile)))]
+pub async fn profile(State(app): State<App>, Someone(caller): Someone) -> Result<Json<StaffProfile>> {
     let staff = caller.person()?;
     let Caller::Staff { session, name, email, .. } = caller else { return Err(Error::signed_out()) };
     let roles = sqlx::query_as(
@@ -1023,7 +1023,7 @@ pub async fn profile(State(app): State<App>, Someone(caller): Someone) -> Result
     .fetch_all(&app.pool)
     .await?;
     let add_passkey_url = app.sign_in.password.as_ref().filter(|_| ways.iter().any(|w| w.provider_id.is_none())).map(|p| p.add_passkey_url.clone());
-    Ok(Json(Profile { name, email, roles, ways, add_passkey_url, sessions }))
+    Ok(Json(StaffProfile { name, email, roles, ways, add_passkey_url, sessions }))
 }
 
 /// Sign out somewhere else.

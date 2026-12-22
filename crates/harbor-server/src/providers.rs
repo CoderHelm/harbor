@@ -139,7 +139,7 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Pro
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct Proof {
+pub struct ProviderProof {
     /// `amr` or `acr`, whichever the provider sends.
     pub claim: String,
     /// Any one of these is enough.
@@ -161,7 +161,7 @@ pub struct NewProvider {
     pub domains: Vec<String>,
     pub groups_claim: Option<String>,
     /// Proof of a second step to insist on.
-    pub proof: Option<Proof>,
+    pub proof: Option<ProviderProof>,
 }
 
 #[derive(Default, Serialize, Deserialize, ToSchema)]
@@ -177,7 +177,7 @@ pub struct ProviderChange {
     /// Empty for no groups.
     pub groups_claim: Option<String>,
     /// An empty claim asks for no proof.
-    pub proof: Option<Proof>,
+    pub proof: Option<ProviderProof>,
 }
 
 fn admin(caller: &Caller) -> Result<()> {
@@ -216,7 +216,7 @@ fn domains(given: &[String]) -> Result<Vec<String>> {
     Ok(all)
 }
 
-fn proof(given: Option<&Proof>) -> Result<(Option<String>, Vec<String>)> {
+fn proof(given: Option<&ProviderProof>) -> Result<(Option<String>, Vec<String>)> {
     let Some(p) = given.filter(|p| !p.claim.is_empty()) else { return Ok((None, Vec::new())) };
     let values: Vec<String> = p.values.iter().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect();
     if !["amr", "acr"].contains(&p.claim.as_str()) || values.is_empty() {
