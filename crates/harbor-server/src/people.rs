@@ -52,13 +52,14 @@ pub struct Find {
     pub search: Option<String>,
     pub club_id: Option<Uuid>,
     /// `active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or
-    /// what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`.
+    /// what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`.
     pub standing: Option<String>,
     pub after: Option<String>,
     pub limit: Option<i64>,
 }
 
-const STANDINGS: &[&str] = &["active", "frozen", "pending", "ended", "none", "owes", "ending_soon", "no_payment_method", "no_guardian", "nobody_covered"];
+const STANDINGS: &[&str] =
+    &["active", "frozen", "pending", "ended", "none", "owes", "ending_soon", "no_payment_method", "no_guardian", "nobody_covered", "endless_freeze"];
 
 type Cursor = (String, String, Uuid);
 
@@ -95,6 +96,7 @@ const MATCHES: &str = "
           OR ($5 = 'no_payment_method' AND m.state = 'active' AND pl.billing_cadence <> 'once'
             AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id)
             AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0))))
+    OR ($5 = 'endless_freeze' AND p.id IN (SELECT a.person_id FROM memberships.endless_freeze e JOIN billing.account a ON a.id = e.account_id))
     OR ($5 IN ('active', 'frozen', 'pending', 'ended') AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
         WHERE mp.person_id = p.id AND m.state = $5)))";
 

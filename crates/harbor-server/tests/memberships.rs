@@ -621,3 +621,32 @@ async fn a_freeze_that_was_moved_in_ends_on_its_day(pool: PgPool) {
     assert_eq!(c.row(&undated).await.0, "active");
     assert_eq!(c.count("SELECT count(*) FROM memberships.membership_freeze").await, 1);
 }
+
+#[sqlx::test]
+async fn a_freeze_that_nothing_ends_is_on_a_list(pool: PgPool) {
+    let c = open(pool).await;
+    let (undated, dated, here) =
+        (c.old(FAMILY, ADA, 12900, -30, None).await, c.old(FAMILY, BEN, 12900, -30, None).await, c.old(FAMILY, CAM, 12900, -30, None).await);
+    let sql = format!(
+        "INSERT INTO memberships.membership_freeze (id, membership_id, starts_on, ends_on) VALUES (gen_random_uuid(), '{dated}', '{}', '{}');
+         UPDATE memberships.membership SET state = 'frozen' WHERE id IN ('{dated}', '{undated}')",
+        day(-5),
+        day(5)
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&c.pool).await.unwrap();
+    c.made(&here, json!({ "kind": "freeze", "freeze_kind": "medical", "on": day(0) })).await;
+    // Before the day was worked out, and after.
+    for _ in 0..2 {
+        let all = c.desk.get("/v1/endless-freezes").await.body;
+        assert_eq!((all["moved_in"].as_i64(), all["made_here"].as_i64()), (Some(1), Some(1)), "{all}");
+        let moved = c.desk.get("/v1/endless-freezes?moved_in=true").await.body;
+        let f = &moved["freezes"][0];
+        assert_eq!((&f["membership_id"], &f["person"], &f["since"]), (&json!(undated), &json!("Ada Moss"), &Value::Null), "{moved}");
+        let made = c.desk.get("/v1/endless-freezes?moved_in=false").await.body;
+        assert_eq!((&made["freezes"][0]["membership_id"], &made["freezes"][0]["since"]), (&json!(here), &json!(day(0))), "{made}");
+        assert_eq!(c.desk.get("/v1/people?standing=endless_freeze").await.body["people"].as_array().unwrap().len(), 2);
+        c.settle(0).await;
+    }
+    c.made(&undated, json!({ "kind": "unfreeze", "on": day(0) })).await;
+    assert_eq!(c.desk.get("/v1/endless-freezes").await.body["moved_in"], json!(0));
+}

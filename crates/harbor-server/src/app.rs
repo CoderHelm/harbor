@@ -193,6 +193,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(memberships::reading::timeline))
         .routes(routes!(memberships::reading::upcoming))
         .routes(routes!(memberships::reading::choices))
+        .routes(routes!(memberships::reading::endless))
         .routes(routes!(memberships::reading::one))
         .routes(routes!(memberships::join::join))
         .routes(routes!(memberships::join::preview))

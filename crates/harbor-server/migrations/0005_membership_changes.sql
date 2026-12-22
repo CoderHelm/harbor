@@ -140,6 +140,18 @@ ALTER TABLE memberships.membership_freeze
   ADD COLUMN undated boolean NOT NULL DEFAULT false,
   ADD CONSTRAINT membership_freeze_once EXCLUDE USING gist (membership_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&);
 
+-- Frozen now, and nothing says when that ends, so nobody pays for the plan until somebody looks.
+CREATE VIEW memberships.endless_freeze AS
+  SELECT m.id AS membership_id, m.club_id, m.account_id,
+    -- null when it was moved in as frozen and nothing said since when
+    CASE WHEN NOT f.undated THEN f.starts_on END AS since,
+    coalesce(f.fee_minor, 0) AS fee_minor,
+    -- it came from another system, and was not made in Harbor
+    f.code IS NULL AS moved_in
+  FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
+  LEFT JOIN memberships.membership_freeze f ON f.membership_id = m.id AND f.starts_on <= t.today AND (f.ends_on IS NULL OR f.ends_on >= t.today)
+  WHERE m.state = 'frozen' AND f.ends_on IS NULL;
+
 CREATE TABLE memberships.membership_addon (
   id            uuid PRIMARY KEY,
   membership_id uuid NOT NULL REFERENCES memberships.membership (id),

@@ -619,3 +619,77 @@ pub async fn choices(State(app): State<App>, caller: Caller) -> Result<Json<Choi
         .await?,
     }))
 }
+
+/// A membership that is frozen now, with nothing that says until when.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct EndlessFreeze {
+    pub membership_id: Uuid,
+    pub person_id: Option<Uuid>,
+    pub person: Option<String>,
+    pub club_id: Uuid,
+    pub club: String,
+    pub plan: String,
+    /// Null when it was moved in as frozen and nothing said since when.
+    pub since: Option<NaiveDate>,
+    /// It came from another system, and was not made in Harbor.
+    pub moved_in: bool,
+    /// What is charged for each month of it.
+    pub fee_minor: i64,
+    pub currency: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct EndlessFreezes {
+    pub freezes: Vec<EndlessFreeze>,
+    /// Send this back as `after` for more.
+    pub next: Option<Uuid>,
+    /// How many came from another system, for the same club.
+    pub moved_in: i64,
+    /// How many were made in Harbor, for the same club.
+    pub made_here: i64,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Endless {
+    pub club_id: Option<Uuid>,
+    /// Only those that came from another system, or only those made in Harbor.
+    pub moved_in: Option<bool>,
+    pub after: Option<Uuid>,
+    pub limit: Option<i64>,
+}
+
+/// Memberships whose freeze has no last day. Nobody pays for the plan until somebody ends it.
+#[utoipa::path(get, path = "/v1/endless-freezes", operation_id = "listEndlessFreezes", tag = "Memberships", params(Endless), responses((status = 200, body = EndlessFreezes)))]
+pub async fn endless(State(app): State<App>, caller: Caller, Query(q): Query<Endless>) -> Result<Json<EndlessFreezes>> {
+    let clubs = caller.clubs("memberships.read")?;
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let mut freezes: Vec<EndlessFreeze> = sqlx::query_as(
+        "SELECT e.membership_id, p.id AS person_id, p.first_name || ' ' || p.last_name AS person, e.club_id, c.name AS club, pl.name AS plan, e.since, e.moved_in, e.fee_minor, a.currency::text AS currency
+         FROM memberships.endless_freeze e JOIN memberships.membership m ON m.id = e.membership_id JOIN platform.club c ON c.id = e.club_id JOIN catalog.plan pl ON pl.id = m.plan_id
+         JOIN billing.account a ON a.id = e.account_id
+         LEFT JOIN LATERAL (SELECT person_id FROM memberships.membership_person WHERE membership_id = m.id ORDER BY (role = 'holder') DESC, starts_on DESC, id LIMIT 1) h ON true
+         LEFT JOIN people.person p ON p.id = coalesce(h.person_id, a.person_id)
+         WHERE ($1::uuid IS NULL OR e.club_id = $1) AND ($2::uuid[] IS NULL OR e.club_id = ANY($2)) AND ($3::boolean IS NULL OR e.moved_in = $3) AND ($4::uuid IS NULL OR e.membership_id > $4)
+         ORDER BY e.membership_id LIMIT $5",
+    )
+    .bind(q.club_id)
+    .bind(&clubs)
+    .bind(q.moved_in)
+    .bind(q.after)
+    .bind(limit + 1)
+    .fetch_all(&app.pool)
+    .await?;
+    let more = freezes.len() as i64 > limit;
+    freezes.truncate(limit as usize);
+    let next = freezes.last().filter(|_| more).map(|f| f.membership_id);
+    let (moved_in, made_here): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE moved_in), count(*) FILTER (WHERE NOT moved_in) FROM memberships.endless_freeze
+         WHERE ($1::uuid IS NULL OR club_id = $1) AND ($2::uuid[] IS NULL OR club_id = ANY($2))",
+    )
+    .bind(q.club_id)
+    .bind(&clubs)
+    .fetch_one(&app.pool)
+    .await?;
+    Ok(Json(EndlessFreezes { freezes, next, moved_in, made_here }))
+}
