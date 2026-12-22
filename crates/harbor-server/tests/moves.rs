@@ -100,8 +100,25 @@ async fn start(boss: &Client, name: &str) -> String {
     made.body["id"].as_str().unwrap().into()
 }
 
+/// Says that nobody shares a bill, when no file does.
+async fn nobody_shares(boss: &Client, id: &str) {
+    let last: Option<Uuid> = sqlx::query_scalar(
+        "SELECT b.id FROM platform.move m JOIN platform.import_batch b ON b.source = m.source
+         WHERE m.id = $1 AND b.state = 'done' AND b.whole AND platform.shares_open(m.source) = 'not_said' ORDER BY b.finished_at DESC, b.id DESC LIMIT 1",
+    )
+    .bind(id.parse::<Uuid>().unwrap())
+    .fetch_optional(&boss.app.pool)
+    .await
+    .unwrap();
+    if let Some(last) = last {
+        let said = boss.send("POST", &format!("/v1/imports/{last}/nobody-shares"), Some(json!({ "name": "Rosa Hale" }))).await;
+        assert_eq!(said.status, 200, "{}", said.body);
+    }
+}
+
 /// Lets a club switch although nothing is proved.
 async fn pass(boss: &Client, id: &str) {
+    nobody_shares(boss, id).await;
     for gate in ["data", "billing", "payments", "staff", "back"] {
         let r = boss.send("PUT", &format!("/v1/moves/{id}/gates/{gate}/pass"), Some(json!({ "reason": "This is only a test club." }))).await;
         assert_eq!(r.status, 200, "{}", r.body);
@@ -109,6 +126,7 @@ async fn pass(boss: &Client, id: &str) {
 }
 
 async fn turn(app: &App, boss: &Client, id: &str, body: Value) -> Value {
+    nobody_shares(boss, id).await;
     let asked = boss.send("POST", &format!("/v1/moves/{id}/turns"), Some(body)).await;
     assert_eq!(asked.status, 202, "{}", asked.body);
     let turn: Uuid = asked.body["id"].as_str().unwrap().parse().unwrap();
@@ -451,6 +469,134 @@ async fn a_switch_happens_once_however_often_it_is_run_and_can_be_stopped_before
     assert!(!may_charge(&pool, club, ada).await);
     assert_eq!(boss.send("POST", &confirm, Some(json!({ "payers": 2 }))).await.status, 200);
     assert!(may_charge(&pool, club, ada).await);
+}
+
+/// Every way in which it can be open who shares a bill, how it comes about, and what the answer has to say.
+const SHARES_OPEN: &[(&str, &str, &str)] = &[
+    ("no_import", "UPDATE platform.import_batch SET whole = false", "no complete import is in"),
+    ("not_checked", "UPDATE platform.import_batch SET shares = NULL", "from before Harbor looked at shared bills"),
+    ("not_said", "UPDATE platform.nobody_shares SET source = 'another'", "open the last import and say so there"),
+    (
+        "shown",
+        "UPDATE platform.import_batch SET shares = '{\"said\": \"nobody\", \"against\": [\"m1\", \"m4\"]}'",
+        "for these memberships: m1, m4. Load all files again",
+    ),
+    ("file_missing", "UPDATE platform.import_batch SET shares = '{\"said\": \"before\", \"against\": []}'", "An earlier import said who shares a bill"),
+    (
+        "of_a_later_version",
+        "CREATE OR REPLACE FUNCTION platform.shares_open(source text) RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'of_a_later_version' $$",
+        "(of_a_later_version)",
+    ),
+];
+
+async fn shares_open(pool: &PgPool) -> Option<String> {
+    sqlx::query_scalar("SELECT platform.shares_open('old')").fetch_one(pool).await.unwrap()
+}
+
+/// Puts back what the test changed, so that it is settled again.
+async fn settle_shares(pool: &PgPool, function: &str) {
+    let mut db = pool.acquire().await.unwrap();
+    for sql in [
+        "UPDATE platform.import_batch SET whole = true, shares = '{\"said\": \"nobody\", \"against\": []}'",
+        "UPDATE platform.nobody_shares SET source = 'old'",
+    ] {
+        sqlx::raw_sql(sql).execute(&mut *db).await.unwrap();
+    }
+    sqlx::raw_sql(sqlx::AssertSqlSafe(function.to_string())).execute(&mut *db).await.unwrap();
+    drop(db);
+    assert_eq!(shares_open(pool).await, None);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_is_switched_or_charged_while_it_is_open_who_shares_a_bill(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &clubs(&[])).await;
+    pass(&boss, &north).await;
+    let real: String = sqlx::query_scalar("SELECT pg_get_functiondef('platform.shares_open(text)'::regprocedure)").fetch_one(&pool).await.unwrap();
+    let (n, ada, fay) = (id(&pool, "clubs", "N").await, id(&pool, "people", "ada").await, id(&pool, "people", "fay").await);
+    let path = format!("/v1/moves/{north}/turns");
+
+    for (why, sql, says) in SHARES_OPEN {
+        sqlx::raw_sql(*sql).execute(&pool).await.unwrap();
+        assert_eq!(shares_open(&pool).await.as_deref(), Some(*why));
+        for body in [json!({ "what": "club" }), json!({ "what": "people", "who": { "people": [fay] } })] {
+            let no = boss.send("POST", &path, Some(body)).await;
+            assert_eq!(no.status, 409, "{why}: {}", no.body);
+            assert!(no.body["detail"].as_str().unwrap().contains(says), "{why}: {}", no.body);
+        }
+        let steps = boss.get(&format!("/v1/moves/{north}")).await.body["steps"].clone();
+        let way = steps.as_array().unwrap().iter().find(|s| s["key"] == "switch").unwrap()["in_the_way"].clone();
+        assert!(way.as_array().unwrap().iter().any(|w| w["step"] == "check" && w["message"].as_str().unwrap().contains(says)), "{why}: {way}");
+        settle_shares(&pool, &real).await;
+    }
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.move_turn").fetch_one(&pool).await.unwrap(), 0);
+
+    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+    let confirm = format!("{path}/{}/confirm", switched["id"].as_str().unwrap());
+    for (why, sql, says) in SHARES_OPEN {
+        sqlx::raw_sql(*sql).execute(&pool).await.unwrap();
+        let no = boss.send("POST", &confirm, Some(json!({ "payers": 2 }))).await;
+        assert_eq!(no.status, 409, "{why}: {}", no.body);
+        assert!(no.body["detail"].as_str().unwrap().contains(says), "{why}: {}", no.body);
+        assert!(!may_charge(&pool, n, ada).await, "{why}");
+        settle_shares(&pool, &real).await;
+    }
+    stopped(&boss, &north, &switched, 2).await;
+    assert!(may_charge(&pool, n, ada).await);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_shares_a_bill_is_asked_again_inside_the_switch_however_many_press(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let clerk = with_key(&app, &["imports.run", "people.read"]).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &clubs(&[])).await;
+    pass(&boss, &north).await;
+    let path = format!("/v1/moves/{north}/turns");
+    let club = || Some(json!({ "what": "club" }));
+    // Two people press at the same moment, and one of them starts it.
+    let press = async || -> Uuid {
+        let (one, two) = tokio::join!(boss.send("POST", &path, club()), clerk.send("POST", &path, club()));
+        let mut both = [one.status.as_u16(), two.status.as_u16()];
+        both.sort();
+        assert_eq!(both, [202, 409], "{} {}", one.body, two.body);
+        let begun = if one.status == 202 { one.body } else { two.body };
+        begun["id"].as_str().unwrap().parse().unwrap()
+    };
+    let run_twice = async |turn: Uuid| {
+        let runs = [app.clone(), app.clone()].map(|app| tokio::spawn(async move { app.run(Job::Turn(turn), None).await }));
+        for run in runs {
+            run.await.unwrap().unwrap();
+        }
+    };
+
+    // It was settled when they pressed, and is not when the switch happens.
+    let first = press().await;
+    let shown = "UPDATE platform.import_batch SET shares = '{\"said\": \"nobody\", \"against\": [\"m4\"]}'";
+    sqlx::raw_sql(shown).execute(&pool).await.unwrap();
+    run_twice(first).await;
+    let held = now(&boss, &north, &first.to_string()).await;
+    assert_eq!(held["state"], "stopped", "{held}");
+    assert!(held["failure"].as_str().unwrap().contains("for these memberships: m4."), "{held}");
+    assert_eq!(rename(&boss, id(&pool, "people", "ada").await, "Addie").await.body["type"], "run_there", "nothing was switched");
+
+    sqlx::raw_sql("UPDATE platform.import_batch SET shares = '{\"said\": \"nobody\", \"against\": []}'").execute(&pool).await.unwrap();
+    let second = press().await;
+    let (_, late) = tokio::join!(run_twice(second), clerk.send("POST", &path, club()));
+    assert_eq!(late.status, 409, "{}", late.body);
+    assert_eq!(now(&boss, &north, &second.to_string()).await["state"], "switched");
+    let times: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'move.switched'").fetch_one(&pool).await.unwrap();
+    assert_eq!(times, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_bill_refused_because_an_import_is_not_finished_says_so(pool: PgPool) {
+    let e = sqlx::raw_sql("DO $$ BEGIN RAISE EXCEPTION 'not finished' USING ERRCODE = 'HB015'; END $$").execute(&pool).await.unwrap_err();
+    let harbor::error::Error::Told(told) = harbor::error::Error::from(e) else { panic!("staff would see an error without words") };
+    assert_eq!((told.status, told.detail.as_str()), (409, harbor::imports::HALF_WRITTEN));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

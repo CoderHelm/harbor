@@ -11,7 +11,7 @@ use sqlx::{FromRow, PgConnection, Row as _};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{MoveRow, asks_now, feeds, hold, joins, one, proof, reasons};
+use super::{MoveRow, asks_now, feeds, hold, joins, one, proof, reasons, shares};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
@@ -309,6 +309,9 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     if !switched {
         for g in gates.iter().filter(|g| !g.passed && g.passed_over.is_none()) {
             way(&mut switch, "switch", format!("{}: {}", g.title, g.evidence));
+        }
+        if let Some(why) = shares::unsettled(db, about.source.as_deref()).await? {
+            way(&mut switch, "check", why);
         }
     }
     steps.push(switch);
