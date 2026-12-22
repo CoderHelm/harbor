@@ -959,7 +959,7 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     // Finding rows that were typed in there since is part of a load, so here it is undone again.
     sqlx::query("SAVEPOINT look").execute(&mut *tx).await?;
     around.open.adopt(&mut tx, &checked, batch).await?;
-    let preview = preview(&mut tx, &checked, false, &around).await?;
+    let preview = Box::pin(preview(&mut tx, &checked, false, &around)).await?;
     sqlx::query("ROLLBACK TO SAVEPOINT look").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM platform.import_problem WHERE batch_id = $1").bind(batch).execute(&mut *tx).await?;
     // Refusals first, so the limit never hides one behind a warning.
@@ -1091,7 +1091,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             let writing = Writing { batch, source, spec: file.spec, actor: &actor };
             let mut tx = app.pool.begin().await?;
             follow(&mut tx).await?;
-            let (refused, told) = load_chunk(&mut tx, &writing, chunk, &mut links, &mut all[at], overwrite, &around).await?;
+            let (refused, told) = Box::pin(load_chunk(&mut tx, &writing, chunk, &mut links, &mut all[at], overwrite, &around)).await?;
             let told = told.into_iter().map(|t| json!({ "severity": "warning", "file": file.spec.name, "line": t.line, "old_id": t.id, "message": t.message }));
             let told: Vec<Value> = told.map(|p| origin.mark(p)).collect();
             save_problems(&mut tx, batch, &told).await?;
@@ -1303,7 +1303,7 @@ pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Resu
     let (checked, _) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
     let around = Around { reach: reach(&mut db, &checked, None, None).await?, open: Open::read(&mut db, &checked.source).await?, whole: true };
-    let counts = preview(&mut db, &checked, overwrite, &around).await?;
+    let counts = Box::pin(preview(&mut db, &checked, overwrite, &around)).await?;
     Ok((checked, counts))
 }
 
