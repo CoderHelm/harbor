@@ -440,7 +440,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             starts_local: Some(date.and_time(at).format("%Y-%m-%dT%H:%M").to_string()),
             minutes: Some(minutes),
             space_id: body.space_id.clone(),
-            capacity: Some(capacity).filter(|_| body.capacity.is_some()),
+            capacity: body.capacity.is_some().then_some(capacity),
             staff: body.staff.clone(),
             ..Default::default()
         };

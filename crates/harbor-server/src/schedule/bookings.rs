@@ -70,8 +70,6 @@ pub async fn places(db: &mut PgConnection, s: &Session) -> Result<(Vec<Place>, V
     Ok((roster, waitlist))
 }
 
-// ------------------------------------------------------------------ who may book
-
 /// Something that stands between a person and a place.
 #[derive(Serialize, ToSchema, Clone, Debug)]
 pub struct Refusal {
@@ -225,8 +223,6 @@ pub async fn check(State(app): State<App>, caller: Caller, Query(q): Query<Check
     }))
 }
 
-// ---------------------------------------------------------------------- booking
-
 #[derive(Serialize, Deserialize, ToSchema, Clone)]
 pub struct NewBooking {
     pub session_id: Uuid,
@@ -367,8 +363,6 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await
 }
-
-// ------------------------------------------------------------- when places come free
 
 /// Moves people up from the waitlist while there are places, in the order they joined.
 /// Someone who may no longer book is passed over and keeps their place in line. The caller holds the session.
@@ -534,8 +528,6 @@ pub async fn tell(tx: &mut PgConnection, actor: &By, session: Uuid, kind: &str, 
     Ok(())
 }
 
-// ------------------------------------------------------------------------ spots
-
 /// After a change of room the old spots mean nothing, so everyone gets one in the new room, in the order they booked.
 pub async fn reseat(tx: &mut PgConnection, session: Uuid) -> Result<()> {
     let all: Vec<(Uuid,)> =
@@ -586,8 +578,6 @@ pub async fn choose_spot(State(app): State<App>, caller: Caller, Path(id): Path<
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
 }
-
-// ------------------------------------------------------------------- attendance
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct Mark {
@@ -663,8 +653,6 @@ pub async fn attendance(State(app): State<App>, caller: Caller, Path(id): Path<U
     let answer = Answer::new(StatusCode::OK, s.version, &roster)?;
     change.finish(&app, answer).await
 }
-
-// ------------------------------------------------------------- one person's bookings
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct PersonBooking {
@@ -757,8 +745,6 @@ pub async fn of_person(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     .await?;
     Ok(Json(PersonBookings { upcoming, past, packs, levels }))
 }
-
-// ----------------------------------------------------------------- appointments
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
