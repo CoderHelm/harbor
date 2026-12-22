@@ -7,7 +7,7 @@ const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwri
   session: [async ({ browser }, use) => {
     const page = await browser.newPage();
     await page.goto(link());
-    await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
     await use(await page.context().storageState());
     await page.close();
   }, { scope: "worker" }],
@@ -17,9 +17,10 @@ test.describe.configure({ mode: "parallel" });
 
 type Row = { id: string };
 const places: Record<string, string | ((get: (path: string) => Promise<unknown>) => Promise<string>)> = {
-  overview: "/", members: "/members", plans: "/plans", "move data": "/move", activity: "/activity", updates: "/updates", "a wrong address": "/nowhere",
+  today: "/", members: "/members", plans: "/plans", "move data": "/move", activity: "/activity", updates: "/updates", "a wrong address": "/nowhere",
   "a member who owes": async (get) => `/members/${((await get("/v1/people?standing=owes&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
+  "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
   "an import": async (get) => `/move/${((await get("/v1/imports")) as Row[]).at(-1)!.id}`,
 };
 

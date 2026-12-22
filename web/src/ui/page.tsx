@@ -1,0 +1,107 @@
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Link, NavLink } from "react-router";
+import { Failure } from "../api";
+import { clock } from "../format";
+import { Button } from "./button";
+
+/** The head of a page: its name, one plain fact, and at most one black button. `initials` is for the page of a person. */
+export function Page({ title, about, actions, initials, children }: { title: string; about?: ReactNode; actions?: ReactNode; initials?: string; children: ReactNode }) {
+  useEffect(() => { document.title = `${title} · Harbor`; }, [title]);
+  return (
+    <>
+      <header className={initials ? "top person" : "top"}>
+        {initials && <span className="initials" aria-hidden="true">{lettersOf(initials)}</span>}
+        <div><h1 tabIndex={-1}>{title}</h1>{about && <p>{about}</p>}</div>
+        {actions && <div className="actions">{actions}</div>}
+      </header>
+      {children}
+    </>
+  );
+}
+
+/** Ana Reyes is AR. */
+export function lettersOf(name: string) {
+  const words = name.split(/\s+/).filter(Boolean);
+  return [words[0], words.length > 1 ? words.at(-1) : ""].map((w) => (w ? [...w][0] : "")).join("").toUpperCase();
+}
+
+/** Views of a list and tabs of a page. Each has its own address, so back works and a link opens the same one. */
+export function Views({ label, items }: { label: string; items: { to: string; name: string; count?: ReactNode; on?: boolean; end?: boolean }[] }) {
+  const bar = useRef<HTMLElement>(null);
+  return (
+    <nav
+      className="views" aria-label={label} ref={bar}
+      onKeyDown={(e) => {
+        const all = [...bar.current!.querySelectorAll("a")], n = all.indexOf(document.activeElement as HTMLAnchorElement);
+        const to = { ArrowRight: n + 1, ArrowLeft: n - 1, Home: 0, End: all.length - 1 }[e.key];
+        if (to !== undefined) { e.preventDefault(); all[(to + all.length) % all.length]?.focus(); }
+      }}
+    >
+      {items.map((t) => {
+        const inside = <>{t.name}{t.count !== undefined && <> {t.count}</>}</>;
+        return t.on === undefined ? <NavLink key={t.to} to={t.to} end={t.end} replace>{inside}</NavLink> : <Link key={t.to} to={t.to} replace aria-current={t.on ? "page" : undefined}>{inside}</Link>;
+      })}
+    </nav>
+  );
+}
+
+/** A heading with a black line under it, and what belongs to it. `aside` is its links, at the right. */
+export function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+  const id = useId();
+  return <section className="section" aria-labelledby={id}><header><h2 id={id}>{title}</h2>{aside && <div className="links">{aside}</div>}</header>{children}</section>;
+}
+
+/** The page of one thing: its sections, and a narrow column of short facts beside them, each an Aside. */
+export const Columns = ({ aside, children }: { aside: ReactNode; children: ReactNode }) => <div className="columns"><div>{children}</div><aside aria-label="Details">{aside}</aside></div>;
+export const Aside = ({ title, children }: { title: string; children: ReactNode }) => <div className="aside"><h3>{title}</h3>{children}</div>;
+
+/** Label and value rows. An empty value leaves its row out. */
+export const Facts = ({ rows }: { rows: [name: string, value: ReactNode][] }) => <dl className="facts">{rows.filter(([, v]) => v !== null && v !== undefined && v !== false && v !== "").map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>;
+
+/** The only box on a page, for the one thing that needs doing now. */
+export const Now = ({ title, problem, action, label, children }: { title: ReactNode; problem?: boolean; action?: ReactNode; label?: string; children?: ReactNode }) =>
+  <section className="now" aria-label={label}><div><h2 className={problem ? "problem" : undefined}>{title}</h2>{children}</div>{action && <div className="actions">{action}</div>}</section>;
+
+/** What a sum is made of. The last line is the sum. */
+export const Sum = ({ lines, total }: { lines: [name: ReactNode, amount: ReactNode][]; total: [name: ReactNode, amount: ReactNode] }) =>
+  <dl className="sum">{[...lines, total].map(([name, amount], n) => <div key={n}><dt>{name}</dt><dd>{amount}</dd></div>)}</dl>;
+
+/** Stays at the foot of the page while something is about to be saved or done. */
+export const Finish = ({ children, actions }: { children: ReactNode; actions: ReactNode }) => <div className="finish"><p role="status">{children}</p><div className="actions">{actions}</div></div>;
+
+/** Nothing here yet, or nothing that fits a search: what it is, and the way on. */
+export const Empty = ({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) => <div className="empty"><h2>{title}</h2>{children && <p>{children}</p>}{action}</div>;
+
+/** What went wrong and what to do now, where it happened. Someone who may not see a thing is not told to try again. */
+export function Failed({ error, again }: { error: unknown; again?: () => void }) {
+  const refused = error instanceof Failure && error.status === 403;
+  return (
+    <div className="failed" role="alert">
+      <p className={refused ? undefined : "problem"}>{error instanceof Failure ? error.message : "Something went wrong. Try again."}</p>
+      {again && !refused && <Button small onClick={again}>Try again</Button>}
+    </div>
+  );
+}
+
+/** Holds the place of what is coming, so nothing jumps. Shows only when it takes a moment. */
+export function Loading({ rows = 6, label = "Loading" }: { rows?: number; label?: string }) {
+  const [long, setLong] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setLong(true), 10_000); return () => clearTimeout(t); }, []);
+  return (
+    <div className="loading" role="status" aria-label={label}>
+      {long && <p>This takes longer than usual.</p>}
+      {Array.from({ length: rows }, (_, n) => <span key={n} />)}
+    </div>
+  );
+}
+
+export function Offline() {
+  const [since, setSince] = useState<string | undefined>(() => (navigator.onLine ? undefined : new Date().toISOString()));
+  useEffect(() => {
+    const off = () => setSince(new Date().toISOString()), on = () => setSince(undefined);
+    window.addEventListener("offline", off);
+    window.addEventListener("online", on);
+    return () => { window.removeEventListener("offline", off); window.removeEventListener("online", on); };
+  }, []);
+  return <div role="status">{since && <p className="offline">No connection. This is from {clock(since)} or earlier.</p>}</div>;
+}

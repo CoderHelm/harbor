@@ -137,7 +137,6 @@ impl Making<'_> {
             // For these, only some values have to agree: a member listed once for each pass is one member.
             let telling: Option<&[&str]> = match file {
                 "people" => Some(&["first_name", "last_name", "birth_date"]),
-                "memberships" => Some(&["plan_id", "club_id", "state", "starts_on", "amount"]),
                 _ => None,
             };
             let differs = |c: &(&str, &str)| {
@@ -403,11 +402,12 @@ impl Making<'_> {
             .into();
         }
         let id = if r.get("membership_id").is_empty() { slug(&format!("{person} {plan} {starts}")) } else { r.get("membership_id").to_string() };
-        let payer = if r.get("payer_id").is_empty() { person } else { r.get("payer_id") };
         let (commitment, billed, price) = (r.date("commitment_ends_on"), r.date("billed_through"), r.money("price"));
         let place = r.place();
         // The first person listed on a shared membership holds it.
         let holder = !self.out.get("memberships").is_some_and(|m| m.ids.contains_key(&id));
+        // Whoever holds it pays, unless a row names somebody else.
+        let payer = if r.get("payer_id").is_empty() && holder { person } else { r.get("payer_id") };
         self.add(
             "memberships",
             &[

@@ -18,6 +18,7 @@ use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
 use crate::moves::{self, after, feeds, look, owner, proof, sheet, steps, turn};
+use crate::hosted::Place;
 use crate::{events, export, imports, mapping, overview, people, plans, updates, web};
 
 #[derive(Clone)]
@@ -30,6 +31,8 @@ pub struct App {
     pub sign_in: Arc<SignInOptions>,
     /// Other addresses the back office may call: the upload bucket and the sign-in page.
     pub may_call: Arc<Vec<String>>,
+    /// Set when this is one visitor's copy of the demo. Nothing leaves it.
+    pub place: Option<Arc<Place>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,6 +61,9 @@ pub enum Job {
 impl App {
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
+        if self.place.is_some() {
+            return;
+        }
         if let Err(e) = events::publish(&self.pool, &self.files).await {
             tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
         }
@@ -232,8 +238,24 @@ struct Health {
 }
 
 pub fn router(app: App) -> Router {
+    let calls = app.may_call.clone();
+    dress(routes(), &calls).with_state(app)
+}
+
+/// Every route, before it is said which database they work on.
+pub(crate) fn routes() -> Router<App> {
     let (routes, spec) = api().split_for_parts();
-    let calls = app.may_call.iter().map(|a| format!(" {a}")).collect::<String>();
+    routes
+        // Only a local server takes files itself. With a bucket the browser sends them there.
+        .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
+        .route("/v1/openapi.json", get(move || async move { axum::Json(spec) }))
+        .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
+        .fallback(web::page)
+}
+
+/// What every answer carries, whoever gives it.
+pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_call: &[String]) -> Router<S> {
+    let calls = may_call.iter().map(|a| format!(" {a}")).collect::<String>();
     let policy = format!(
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'{calls}; \
          manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -241,11 +263,6 @@ pub fn router(app: App) -> Router {
     let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
     routes
-        // Only a local server takes files itself. With a bucket the browser sends them there.
-        .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
-        .route("/v1/openapi.json", get(move || async move { axum::Json(spec) }))
-        .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
-        .fallback(web::page)
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
         .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, policy))
         .layer(fixed(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
@@ -253,5 +270,4 @@ pub fn router(app: App) -> Router {
         .layer(fixed(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"))
         .layer(fixed(header::HeaderName::from_static("cross-origin-opener-policy"), "same-origin"))
         .layer(CompressionLayer::new())
-        .with_state(app)
 }

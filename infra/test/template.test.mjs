@@ -4,7 +4,7 @@ import { build } from "../build.mjs";
 
 const t = build({ version: "v1.2.3", program: "a".repeat(64) });
 const of = (type) => Object.entries(t.Resources).filter(([, r]) => r.Type === type);
-const statements = (role) => role.Properties.Policies.flatMap((p) => p.PolicyDocument.Statement);
+const statements = (role) => role.Properties.Policies.flatMap((p) => (p["Fn::If"]?.[1] ?? p).PolicyDocument.Statement);
 const text = (v) => (typeof v === "string" ? v : JSON.stringify(v));
 
 test("only the email has to be filled in", () => {
@@ -54,7 +54,7 @@ test("the deploy role cannot loosen itself or the boundary", () => {
 test("functions that reach the database have no way out, and the others cannot reach it", () => {
   assert.equal(of("AWS::EC2::NatGateway").length + of("AWS::EC2::InternetGateway").length + of("AWS::EC2::Route").length, 0);
   const inside = of("AWS::Lambda::Function").filter(([, f]) => f.Properties.VpcConfig).map(([id]) => id).toSorted();
-  assert.deepEqual(inside, ["Api", "Migrate", "Worker"]);
+  assert.deepEqual(inside, ["Api", "Keeper", "Migrate", "Worker"]);
   assert.equal(t.Resources.DatabaseWriter.Properties.PubliclyAccessible, false);
 });
 
@@ -92,6 +92,40 @@ test("the worker can take deliveries away, and a clock tells it to look for them
   assert.ok(files.some((s) => JSON.stringify(s.Resource).includes("/incoming/*")));
   assert.ok(files.every((s) => !JSON.stringify(s.Resource).includes("/moves/*")));
   assert.equal(t.Resources.Follow.Properties.Targets[0].Input, '{"job":"follow"}');
+});
+
+test("the demo is off unless asked for, and leaves nothing of itself in a club's install", () => {
+  assert.equal(t.Parameters.Demo.Default, "off");
+  const only = Object.entries(t.Resources).filter(([, r]) => r.Condition === "IsDemo").map(([id]) => id).toSorted();
+  assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFeed", "KeeperLog", "KeeperRole", "SayAddress"]);
+  // Whatever names one of them stands behind the same condition, or the stack would not be made.
+  const loose = (value) => {
+    if (Array.isArray(value)) return value.flatMap(loose);
+    if (!value || typeof value !== "object") return [];
+    if (value["Fn::If"]?.[0] === "IsDemo") return loose(value["Fn::If"][2]);
+    const named = value.Ref ?? value["Fn::GetAtt"]?.[0];
+    return [...(only.includes(named) ? [named] : []), ...Object.values(value).flatMap(loose)];
+  };
+  for (const [id, r] of Object.entries(t.Resources)) if (r.Condition !== "IsDemo") assert.deepEqual(loose(r.Properties), [], id);
+  // Turning it on goes through the migration, which refuses a real club before anything else changes.
+  assert.deepEqual(t.Resources.Migration.Properties.Demo, { Ref: "Demo" });
+  for (const id of ["Api", "Worker", "Keeper"]) assert.equal(t.Resources[id].DependsOn, "Migration", id);
+});
+
+test("a zone in the account is enough for an address, and an own certificate still works", () => {
+  const { Certificate, Record, RecordV6, Edge } = t.Resources;
+  assert.equal(Certificate.Condition, "MakesCertificate");
+  assert.deepEqual([Record.Condition, RecordV6.Condition], ["HasZone", "HasZone"]);
+  const arn = Edge.Properties.DistributionConfig.ViewerCertificate["Fn::If"][1].AcmCertificateArn;
+  assert.deepEqual(arn, { "Fn::If": ["MakesCertificate", { Ref: "Certificate" }, { Ref: "DomainCertificateArn" }] });
+  const may = statements(t.Resources.DeployRole).find((s) => s.Action === "route53:ChangeResourceRecordSets");
+  assert.ok(may.Condition["ForAllValues:StringLike"]);
+});
+
+test("the demo is told the address the edge saw, never one a visitor sent", () => {
+  const handler = new Function(`${t.Resources.SayAddress.Properties.FunctionCode}; return handler;`)();
+  const sent = { viewer: { ip: "192.0.2.7" }, request: { headers: { "x-harbor-address": { value: "10.0.0.1", multiValue: [{ value: "10.0.0.1" }, { value: "10.0.0.2" }] } } } };
+  assert.deepEqual(handler(sent).headers["x-harbor-address"], { value: "192.0.2.7" });
 });
 
 test("a version that is not a release is refused", () => {
