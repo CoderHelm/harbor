@@ -3,6 +3,7 @@ import { Activity } from "./pages/activity";
 import { Member } from "./pages/member";
 import { Members } from "./pages/members";
 import { Import, MoveData } from "./pages/move";
+import { MovingPayments } from "./pages/moving-payments";
 import { Plans } from "./pages/plans";
 import { Today } from "./pages/today";
 import { Updates } from "./pages/updates";
@@ -26,6 +27,7 @@ export const places: Place[] = [
   { area: "Members", name: "Everyone", to: "/members", page: Members, inner: { ":id/*": Member }, also: "people find" },
   { area: "Plans", name: "Plans", to: "/plans", page: Plans, also: "prices memberships" },
   { area: "Settings", name: "Move data", to: "/move", page: MoveData, inner: { ":id": Import }, also: "import export files copy download" },
+  { area: "Settings", name: "Moving payments", to: "/moving-payments", page: MovingPayments, inner: { ":view": MovingPayments }, also: "cards switch provider old system charge import" },
   { area: "Settings", name: "Activity", to: "/activity", page: Activity, also: "history log audit" },
   { area: "Settings", name: "Updates", to: "/updates", page: Updates, also: "version release" },
 ];

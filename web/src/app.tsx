@@ -5,6 +5,8 @@ import api, { ask, Failure } from "./api";
 import { areas, placeOf, places } from "./areas";
 import { useClub } from "./club";
 import { Palette } from "./palette";
+import { PayLink } from "./pages/pay-link";
+import { WhoCharges } from "./pages/who-charges";
 import { SignIn, signOut } from "./pages/sign-in";
 import { applyTheme, type Theme, theme } from "./theme";
 import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Menu, Offline, Options, Page, Toasts } from "./ui";
@@ -12,6 +14,7 @@ import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Me
 export function App() {
   const { pathname } = useLocation();
   if (pathname === "/sign-in") return <SignIn />;
+  if (pathname.startsWith("/pay/")) return <Routes><Route path="/pay/:secret" element={<PayLink />} /></Routes>;
   return <SignedIn />;
 }
 
@@ -62,6 +65,7 @@ function Shell({ name }: { name: string }) {
       {!here?.alone && <Bars name={name} onFind={() => setFinding(true)} />}
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
+        {here?.area === "Billing" && <WhoCharges />}
         <Routes>
           {places.flatMap((p) => [
             <Route key={p.to} path={p.to} element={<p.page />} />,
