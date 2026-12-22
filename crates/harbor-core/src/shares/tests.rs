@@ -75,7 +75,18 @@ fn a_missing_cent_refuses_the_membership_with_its_money_on_top() {
     let told = refusal(&c);
     assert!(told.contains("the parts come to 128.99 USD and the price is 129.00 USD. Say who pays the other 0.01 USD"), "{told}");
     assert!(told.contains("Nobody is billed for it until this is settled. The price is 129.00 USD. Who pays: ada 40.00, quayside 88.99."), "{told}");
-    assert_eq!(c.unsettled[0], Unsettled { id: "M1".into(), club: "C1".into(), currency: "USD".into(), amount_minor: 12_900 });
+    let who = |file: &str, key: &str| Listed { file: file.into(), key: key.into() };
+    let left = Unsettled {
+        id: "M1".into(),
+        club: "C1".into(),
+        plan: "L1".into(),
+        currency: "USD".into(),
+        amount_minor: 12_900,
+        payers: vec![who("people", "ada"), who("companies", "quayside")],
+        covers: vec![],
+        from: Some(d("2030-04-01")),
+    };
+    assert_eq!(c.unsettled[0], left);
     let c = paid("S1,M1,ada,,amount,40.00,USD,,,\nS2,M1,,quayside,amount,89.00,USD,,,\n");
     assert_eq!(c.refused(), 0, "{:?}", c.problems);
     let c = paid("S1,M1,ada,,amount,40.00,USD,,,\nS2,M1,,quayside,amount,89.01,USD,,,\n");
@@ -171,8 +182,28 @@ fn a_part_with_no_way_to_pay_is_listed() {
 #[test]
 fn one_agreement_with_two_payers_is_never_one_of_them() {
     let twice = format!("{MEMBERSHIPS}M1,ben,C1,L1,active,129.00,USD,2030-01-01,2030-03-31\n");
-    let c = with(&[("memberships", &twice)], &Known::new());
-    assert!(refusal(&c).contains("payer_person_id is \"ada\" here and \"ben\" in line 3"));
+    let people = "id,membership_id,person_id\nX1,M1,cleo\n";
+    let c = with(&[("memberships", &twice), ("membership_people", people)], &Known::new());
+    assert!(refusal(&c).contains("they do not name the same payer: ada or ben. Harbor does not choose"));
+    // Both rows are refused, each with its line, and both name both payers.
+    let mut rows: Vec<_> = c.problems.iter().filter(|p| p.file == "memberships").map(|p| (p.line, p.column.as_deref(), p.message.as_str())).collect();
+    rows.sort_unstable();
+    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), [Some(2), Some(3)]);
+    assert_eq!((rows[0].1, rows[0].2), (rows[1].1, rows[1].2));
+    // Nobody bills it, and everybody it is about is known.
+    let left = &c.unsettled[0];
+    assert_eq!(left.payers.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), ["ada", "ben"]);
+    assert_eq!((left.covers.as_slice(), left.from), (["cleo".to_string()].as_slice(), Some(d("2030-04-01"))));
+}
+
+#[test]
+fn one_that_ended_before_the_next_bill_is_left_to_nobody_only_when_the_file_is_clear() {
+    let over = MEMBERSHIPS.replace(",active,", ",ended,");
+    let payers = format!("{HEAD}S1,M1,ben,,amount,200.00,USD,,,\n");
+    let c = with(&[("memberships", &over), ("membership_payers", &payers)], &Known::new());
+    assert_eq!((c.unsettled.len(), c.unsettled[0].from), (1, None));
+    let twice = format!("{over}M1,ben,C1,L1,active,129.00,USD,2030-01-01,2030-03-31\n");
+    assert!(with(&[("memberships", &twice)], &Known::new()).unsettled[0].from.is_some());
 }
 
 #[test]

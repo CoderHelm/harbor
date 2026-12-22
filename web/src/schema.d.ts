@@ -7971,7 +7971,7 @@ export interface components {
              */
             state: string;
         };
-        /** @description A membership for which Harbor would ask others, or for another amount, than the last complete import says. */
+        /** @description A membership for which Harbor would ask others, or for another amount, than the last complete import says, or nobody. */
         PayersApart: {
             currency: string;
             /**
@@ -7997,11 +7997,14 @@ export interface components {
             import_minor?: number | null;
             /** @description Names it when somebody says that Harbor is right. It is another one as soon as either side changes. */
             key: string;
-            /** Format: uuid */
-            membership_id: string;
+            /**
+             * Format: uuid
+             * @description Nothing when it is not in Harbor.
+             */
+            membership_id?: string | null;
             /** @description The membership's number in the current system. */
             old_id: string;
-            /** @description The membership's own payer in Harbor. */
+            /** @description The membership's own payer in Harbor. Everybody the import names when it is not in Harbor. */
             payer: string;
             /**
              * Format: uuid
@@ -8015,7 +8018,8 @@ export interface components {
             /**
              * @description What is not the same: `payer`, `price`, `payer_and_price` or `currency`. `ended` when it costs nothing any more by
              *     the import, `unclear` when that does not say clearly who pays, `unread` when it has the membership and Harbor
-             *     could not read it, and `missing` when it does not have it.
+             *     could not read it, and `missing` when it does not have it. `nobody` when Harbor did not load it, because the import
+             *     does not say clearly who pays, so that nobody would be billed.
              */
             says: string;
         };

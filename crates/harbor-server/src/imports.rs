@@ -1300,6 +1300,8 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     );
     save_problems(&mut tx, batch, &problems).await?;
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
+    let mut shares = json!(checked.shares);
+    shares["unsettled"] = json!(checked.unsettled);
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'ready', source = $2, preview = $3, rows_total = $4, rows_done = 0, counts = '[]', reconcile = NULL,
            failure = NULL, shares = $5, updated_at = now() WHERE id = $1 AND state = 'checking'",
@@ -1308,7 +1310,7 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     .bind(&checked.source)
     .bind(json!(preview))
     .bind(total as i32)
-    .bind(json!(checked.shares))
+    .bind(shares)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

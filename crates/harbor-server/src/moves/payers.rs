@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use harbor_core::membership::Life;
 use harbor_core::money;
-use harbor_core::shares::{Listed, Part, Paying, Side, Sides, apart, both};
+use harbor_core::shares::{Listed, Part, Paying, Side, Sides, Unsettled, apart, both};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -33,22 +33,24 @@ pub struct WhoPays {
     pub amount_minor: i64,
 }
 
-/// A membership for which Harbor would ask others, or for another amount, than the last complete import says.
+/// A membership for which Harbor would ask others, or for another amount, than the last complete import says, or nobody.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PayersApart {
     /// Names it when somebody says that Harbor is right. It is another one as soon as either side changes.
     pub key: String,
-    pub membership_id: Uuid,
+    /// Nothing when it is not in Harbor.
+    pub membership_id: Option<Uuid>,
     /// The membership's number in the current system.
     pub old_id: String,
     pub plan: String,
-    /// The membership's own payer in Harbor.
+    /// The membership's own payer in Harbor. Everybody the import names when it is not in Harbor.
     pub payer: String,
     /// Nothing for a company.
     pub person_id: Option<Uuid>,
     /// What is not the same: `payer`, `price`, `payer_and_price` or `currency`. `ended` when it costs nothing any more by
     /// the import, `unclear` when that does not say clearly who pays, `unread` when it has the membership and Harbor
-    /// could not read it, and `missing` when it does not have it.
+    /// could not read it, and `missing` when it does not have it. `nobody` when Harbor did not load it, because the import
+    /// does not say clearly who pays, so that nobody would be billed.
     pub says: String,
     /// The first day that is not billed yet on which the two differ. Both sides are worked out for that day.
     pub from: NaiveDate,
@@ -130,8 +132,75 @@ fn costs(days: impl Iterator<Item = NaiveDate>, from: NaiveDate, until: Option<N
     days.into_iter().find(|d| holds(*d))
 }
 
-/// The memberships of a club, or of these people there, on which the two do not agree.
+/// Memberships of a club, or that concern these people, that the last complete import left out because it does not say
+/// clearly who pays. They are in no list of Harbor's own, so nobody would miss their bills.
+async fn left_out(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) -> Result<Vec<PayersApart>> {
+    let (Some(club), Some(source)) = (about.club_id, about.source.as_deref()) else { return Ok(Vec::new()) };
+    let rows: Vec<(Held<Unsettled>, String, Vec<String>, Vec<Uuid>)> = sqlx::query_as(
+        "WITH last AS (SELECT shares FROM platform.import_batch WHERE source = $2 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1),
+           here AS (SELECT file, source_key, target_id FROM platform.import_record WHERE source = $2)
+         SELECT u.it, coalesce(pl.name, 'Plan ' || (u.it ->> 'plan')),
+           ARRAY(SELECT coalesce(p.first_name || ' ' || p.last_name, co.name, 'Number ' || (w.who ->> 'key')) FROM jsonb_array_elements(u.it -> 'payers') WITH ORDINALITY w(who, at)
+             LEFT JOIN here h ON h.file = w.who ->> 'file' AND h.source_key = w.who ->> 'key'
+             LEFT JOIN people.person p ON p.id = h.target_id LEFT JOIN people.company co ON co.id = h.target_id ORDER BY w.at),
+           ARRAY(SELECT h.target_id FROM here h WHERE h.file = 'people' AND (h.source_key IN (SELECT jsonb_array_elements_text(u.it -> 'covers'))
+             OR h.source_key IN (SELECT w ->> 'key' FROM jsonb_array_elements(u.it -> 'payers') w WHERE w ->> 'file' = 'people')))
+         FROM last CROSS JOIN LATERAL jsonb_array_elements(last.shares -> 'unsettled') WITH ORDINALITY u(it, at)
+         LEFT JOIN here c ON c.file = 'clubs' AND c.source_key = u.it ->> 'club'
+         LEFT JOIN here l ON l.file = 'plans' AND l.source_key = u.it ->> 'plan' LEFT JOIN catalog.plan pl ON pl.id = l.target_id
+         -- One whose club did not come in could be of any club.
+         WHERE (c.target_id = $1 OR c.target_id IS NULL) AND NOT EXISTS (SELECT 1 FROM here m WHERE m.file = 'memberships' AND m.source_key = u.it ->> 'id')
+         ORDER BY u.at",
+    )
+    .bind(club)
+    .bind(source)
+    .fetch_all(db)
+    .await?;
+    let mut out = Vec::new();
+    for (Held(u), plan, payers, concerns) in rows {
+        let Some(from) = u.from else { continue };
+        if people.is_some_and(|p| !concerns.iter().any(|c| p.contains(c))) {
+            continue;
+        }
+        let mark = serde_json::to_vec(&u).map_err(|e| Error::Broken(e.into()))?;
+        out.push(PayersApart {
+            key: format!("{} {}", u.id, hex::encode(&Sha256::digest(mark)[..12])),
+            membership_id: None,
+            old_id: u.id,
+            plan,
+            payer: payers.join(" or "),
+            person_id: None,
+            says: "nobody".into(),
+            from,
+            import_minor: Some(u.amount_minor),
+            import_currency: Some(u.currency.clone()),
+            harbor_minor: 0,
+            currency: u.currency,
+            import: Vec::new(),
+            harbor: Vec::new(),
+            reason: None,
+            reason_by: None,
+        });
+    }
+    Ok(out)
+}
+
+/// The memberships of a club, or of these people there, on which the two do not agree, and those that nobody would bill.
 async fn all(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) -> Result<Vec<PayersApart>> {
+    let mut out = left_out(db, about, people).await?;
+    if !out.is_empty() {
+        let mut said = reasons(db, about, "who_pays").await?;
+        for a in &mut out {
+            (a.reason, a.reason_by) = said.remove(&a.key).unzip();
+        }
+    }
+    out.append(&mut in_harbor(db, about, people).await?);
+    out.sort_by_key(|a| a.reason.is_some());
+    Ok(out)
+}
+
+/// The memberships in Harbor on which the two do not agree.
+async fn in_harbor(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) -> Result<Vec<PayersApart>> {
     let (Some(club), Some(source)) = (about.club_id, about.source.as_deref()) else { return Ok(Vec::new()) };
     let memberships: Vec<Membership> = sqlx::query_as(
         "SELECT m.id, r.source_key AS old_id, r.gone_at IS NOT NULL AS gone, t.membership_key IS NOT NULL AS known, t.told, coalesce(a.person_id, a.company_id, a.id) AS own,
@@ -227,7 +296,7 @@ async fn all(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) ->
             serde_json::to_vec(&(says, m.told.as_ref().map(|t| &t.0), m.own, &ours, &m.currency, m.ends_on, segments)).map_err(|e| Error::Broken(e.into()))?;
         let row = PayersApart {
             key: format!("{} {}", m.id, hex::encode(&Sha256::digest(mark)[..12])),
-            membership_id: m.id,
+            membership_id: Some(m.id),
             old_id: m.old_id.clone(),
             plan: m.plan.clone(),
             payer: m.payer.clone(),
@@ -265,7 +334,7 @@ async fn all(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) ->
         out.sort_by_key(|p| p.payer.to_lowercase());
         out
     };
-    let mut out: Vec<PayersApart> = found
+    Ok(found
         .into_iter()
         .map(|(row, sides)| {
             let reason = said.remove(&row.key);
@@ -277,9 +346,7 @@ async fn all(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) ->
                 ..row
             }
         })
-        .collect();
-    out.sort_by_key(|a| a.reason.is_some());
-    Ok(out)
+        .collect())
 }
 
 /// How many memberships a refusal names with both sides.
@@ -292,6 +359,13 @@ pub(super) async fn apart_now(db: &mut PgConnection, about: &MoveRow, people: Op
         return Ok(None);
     }
     let one = |a: &PayersApart| {
+        if a.says == "nobody" {
+            let price = money::format(a.import_minor.unwrap_or_default(), &a.currency);
+            return format!(
+                "{} of {} ({}): the import does not say clearly who pays, so it is not in Harbor and nobody would be billed the {price} {}.",
+                a.plan, a.payer, a.old_id, a.currency
+            );
+        }
         let list = |side: &[WhoPays], currency: &str| {
             let all: Vec<String> = side.iter().map(|p| format!("{} {}", p.payer, money::format(p.amount_minor, currency))).collect();
             if all.is_empty() { "nobody".into() } else { all.join(" and ") }
@@ -313,7 +387,7 @@ pub(super) async fn apart_now(db: &mut PgConnection, about: &MoveRow, people: Op
     let more = if open.len() > NAMED { format!(" And {} more.", open.len() - NAMED) } else { String::new() };
     let head = if open.len() == 1 { "one membership".into() } else { format!("{} memberships", open.len()) };
     Ok(Some(format!(
-        "Harbor and the last complete import do not agree on who pays how much for {head}. {}{more} Set each right in Harbor, or say why Harbor is right.",
+        "Harbor and the last complete import do not agree on who pays how much for {head}. {}{more} Set each right in Harbor or in the files, or say why Harbor is right.",
         shown.join(" ")
     )))
 }

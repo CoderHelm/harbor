@@ -37,6 +37,8 @@ For each membership, do one of these:
 - **Change the price** on the membership, from the first day that is not billed.
 - Tick **Harbor is right** and say why. You can tick several that differ for the same cause and answer them together. Each is kept by itself with your name, and Harbor asks again when either side changes. Only a person can say this, never a program with a key.
 
+**Nobody would be billed** stands beside a membership that is not in Harbor, because your files do not say clearly who pays for it. That happens when the parts do not come to the price, or when it is there twice with two payers. The import names the payers and the rows. Correct them and load again, or say why nobody has to pay. Until then the club cannot switch, and Harbor charges nobody.
+
 A membership that your last import does not have at all is listed too, because Harbor would charge for it. One that ended in Harbor before the first day that is not billed is no question.
 
 > **Not joined yet.** The third question needs what the payment part of Harbor finds out. Until your version has it, that question stays shut, and can only be passed over with a reason. Do not pass over it with real cards.

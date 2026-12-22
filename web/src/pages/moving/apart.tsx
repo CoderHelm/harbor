@@ -8,10 +8,10 @@ import { type Move, useDo } from "./use";
 import { Why } from "./why";
 
 type Apart = Schemas["PayersApart"];
-const silent: Record<string, string> = { unclear: "not clear who pays", unread: "could not be read", missing: "not there", ended: "it has ended" };
-const causes: Record<string, string> = { payer: "Who pays", price: "The price", payer_and_price: "Who pays, and the price", currency: "The currency", ended: "Ended in the import", unclear: "Not clear in the import", unread: "Not read in the import", missing: "Not in the import" };
+const silent: Record<string, string> = { unclear: "not clear who pays", nobody: "not clear who pays", unread: "could not be read", missing: "not there", ended: "it has ended" };
+const causes: Record<string, string> = { payer: "Who pays", price: "The price", payer_and_price: "Who pays, and the price", currency: "The currency", ended: "Ended in the import", unclear: "Not clear in the import", nobody: "Nobody would be billed", unread: "Not read in the import", missing: "Not in the import" };
 const said = (side: Schemas["WhoPays"][], currency: string) => side.map((p) => `${p.payer} ${money(p.amount_minor, currency)}`).join(", ") || "nobody";
-const here = (a: Apart) => said(a.harbor, a.currency);
+const here = (a: Apart) => (a.says === "nobody" ? "it is not here, so nobody pays" : said(a.harbor, a.currency));
 const there = (a: Apart) => silent[a.says] ?? said(a.import, a.import_currency ?? a.currency);
 
 /** Memberships for which Harbor would ask others, or for another amount, than the last complete import says. */
@@ -30,7 +30,7 @@ export function WhoPays({ move: m, turn }: { move: Move; turn?: string }) {
   const cause = picked[0]?.says, same = rows.filter((a) => !a.reason && a.says === cause);
   return (
     <Section title="Who pays how much is not the same">
-      <p>{open ? <Problem>Harbor and the last complete import do not agree on {many(open, "membership")}.</Problem> : "Somebody has said for each of these that Harbor is right."} {open > 0 && "Set each right in Harbor, or say why Harbor is right. Nobody is charged before that."}</p>
+      <p>{open ? <Problem>Harbor and the last complete import do not agree on {many(open, "membership")}.</Problem> : "Somebody has said for each of these that Harbor is right."} {open > 0 && "Set each right in Harbor or in the files, or say why Harbor is right. Nobody is charged before that."}</p>
       {last && <p>Compared with <Link className="link" to={`/move/${last.id}`}>{last.name}</Link>, made on {date(last.taken_at)}.</p>}
       {newer.map((n) => (
         <p key={n.id}><Problem><Link className="link" to={`/move/${n.id}`}>{n.name}</Link> of {date(n.taken_at)} is newer and is not compared. {n.why === "changes" ? "It holds only what changed. Send a complete export to compare it." : "It was not loaded. Load it to compare it."}</Problem></p>
@@ -45,6 +45,7 @@ export function WhoPays({ move: m, turn }: { move: Move; turn?: string }) {
               <>
                 {a.person_id && ["payer", "payer_and_price"].includes(a.says) && <span className="line"><Link className="link" to={`/members/${a.person_id}/payments`}>Change who pays<span className="hidden"> for {a.payer}</span></Link></span>}
                 {a.person_id && ["price", "payer_and_price"].includes(a.says) && <span className="line"><Link className="link" to={`/members/${a.person_id}`}>Change the price<span className="hidden"> of {a.payer}</span></Link></span>}
+                {a.says === "nobody" && last && <span className="line"><Link className="link" to={`/move/${last.id}`}>See the refused rows<span className="hidden"> of {a.payer}, number {a.old_id}</span></Link></span>}
                 <Tick label={<>Harbor is right<span className="hidden"> about {a.payer}, number {a.old_id}</span></>} disabled={Boolean(cause) && a.says !== cause} checked={keys.includes(a.key)} onChange={(e) => setKeys(e.target.checked ? [...keys, a.key] : keys.filter((k) => k !== a.key))} />
               </>
             )}
@@ -59,7 +60,7 @@ export function WhoPays({ move: m, turn }: { move: Move; turn?: string }) {
       )}
       {why && picked.length > 0 && (
         <Why title="Harbor is right" does="Harbor is right" busy={say.isPending} error={say.error} hint="It is kept for each membership with your name, and counts until either side changes." onClose={() => setWhy(false)} onSay={(reason) => say.mutate(reason, { onError: () => { q.refetch(); } })}>
-          <p>{picked.length === 1 ? `Harbor will charge ${here(picked[0]!)} for ${picked[0]!.plan}.` : `Harbor will charge these ${picked.length} memberships as it has them. What differs: ${causes[cause!]?.toLowerCase() ?? cause}.`}</p>
+          <p>{cause === "nobody" ? `Nobody will be billed for ${picked.length === 1 ? picked[0]!.plan : `these ${picked.length} memberships`}.` : picked.length === 1 ? `Harbor will charge ${here(picked[0]!)} for ${picked[0]!.plan}.` : `Harbor will charge these ${picked.length} memberships as it has them. What differs: ${causes[cause!]?.toLowerCase() ?? cause}.`}</p>
         </Why>
       )}
     </Section>
