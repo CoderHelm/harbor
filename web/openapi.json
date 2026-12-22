@@ -13339,6 +13339,75 @@
           }
         }
       }
+    },
+    "/v1/bookings/{id}/bill-fee": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "billBookingFee",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BillFee"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -31058,7 +31127,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`not_billed`, or `give_back` when it was billed and the booking has no fee any more."
+            "description": "- `not_billed`: the next bill has it.\n- `before_harbor`: from before Harbor began to charge this payer.\n- `went_back`: another system charges the payer again since.\n- `theirs`: another system runs and charges this payer.\n- `give_back`: it was billed, and the booking has no fee any more.\n\nHarbor never bills the three in the middle by itself. Somebody bills them once, or lets them go."
           },
           "what": {
             "type": "string",
@@ -31143,6 +31212,18 @@
             ],
             "format": "uuid",
             "description": "Set when the fee was billed already. What was paid of it is then account credit."
+          }
+        }
+      },
+      "BillFee": {
+        "type": "object",
+        "required": [
+          "not_charged_elsewhere"
+        ],
+        "properties": {
+          "not_charged_elsewhere": {
+            "type": "boolean",
+            "description": "Yes, the other system has not charged this fee and will not."
           }
         }
       }

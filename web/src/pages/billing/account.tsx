@@ -3,7 +3,7 @@ import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { date, money } from "../../format";
-import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, toast } from "../../ui";
+import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { how, Sure, useDo, wrong, Wrong } from "./shared";
 
@@ -47,10 +47,10 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
       {a.splits.length > 0 && <Section title="Shared bills"><Facts rows={a.splits.map((s) => [s.plan, <>{s.share_ppm ? `${s.share_ppm / 10_000}%` : money(s.amount_minor ?? 0, c)} {s.account_id === a.id ? `of the membership of ${s.member ?? "somebody"}` : `paid by ${s.payer}`}{(s.note || s.ends_on) && <small>{[s.note, s.ends_on && `Until ${date(s.ends_on)}`].filter(Boolean).join(". ")}</small>}</>])} /></Section>}
       {a.booking_fees.length > 0 && (
         <Section title="Late cancels and no shows">
-          <p className="quiet">Fees that are not billed yet come with the next bill.</p>
+          {a.booking_fees.some((f) => f.reason === "not_billed") && <p className="quiet">Fees that are not billed yet come with the next bill.</p>}
           <Facts rows={a.booking_fees.map((f) => [date(f.on), (
-            <span key={f.booking_id} className="method"><span>{money(f.amount_minor, c)}<small>{f.what}, {f.missed ? "did not come" : "cancelled late"}{a.person_id !== f.person_id && `, ${f.person}`}{f.reason === "give_back" && ". Billed, and not owed any more"}</small></span>
-              <span className="links"><TextButton onClick={() => setWaiving(f)}>{f.reason === "give_back" ? "Give it back" : "Let it go"}</TextButton></span></span>
+            <span key={f.booking_id} className="method"><span>{money(f.amount_minor, c)}<small>{f.what}, {f.missed ? "did not come" : "cancelled late"}{a.person_id !== f.person_id && `, ${f.person}`}</small>{f.reason !== "not_billed" && <small><Problem>{feeWords[f.reason]}</Problem></small>}</span>
+              <span className="links"><TextButton onClick={() => setWaiving(f)}>{f.reason === "give_back" ? "Give it back" : f.reason === "not_billed" ? "Let it go" : "Settle it"}</TextButton></span></span>
           )])} />
         </Section>
       )}
@@ -67,20 +67,43 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
       {asking === "credit" && <Credit account={a} onClose={close} />}
       {asking === "card" && <GiftCard account={a} onClose={close} />}
       {removing && <Remove key={removing.id} method={removing} others={a.methods.filter((m) => m.id !== removing.id && !m.expired)} busy={change.isPending} error={change.error} onYes={(instead) => change.mutate({ id: removing.id, action: "remove", instead })} onClose={() => setRemoving(undefined)} />}
-      {waiving && <WaiveFee fee={waiving} currency={c} onClose={() => setWaiving(undefined)} />}
+      {waiving && <SettleFee fee={waiving} currency={c} onClose={() => setWaiving(undefined)} />}
       {open && <PaymentPanel key={open} id={open} onClose={() => setOpen(undefined)} />}
     </>
   );
 }
 
+/** Why a fee is listed. */
+export const feeWords: Record<string, string> = {
+  not_billed: "Not billed", before_harbor: "From before Harbor charged here", went_back: "The payer went back to the other system before it was billed",
+  theirs: "Another system charges this payer", give_back: "Billed, and not owed any more",
+};
+
+/** What somebody does about a fee: bill it, let it go, or give it back. */
+export function SettleFee({ fee: f, currency, onClose }: { fee: Schemas["BookingFee"]; currency: string; onClose: () => void }) {
+  const [letGo, setLetGo] = useState(false), [sure, setSure] = useState(false);
+  const bill = useDo((_: void, key) => ask(api.POST("/v1/bookings/{id}/bill-fee", { params: { path: { id: f.booking_id } }, headers: key, body: { not_charged_elsewhere: sure } })), () => { toast("Billed."); onClose(); });
+  if (letGo || f.reason === "not_billed" || f.reason === "give_back") return <WaiveFee fee={f} currency={currency} onClose={onClose} />;
+  return (
+    <Dialog title={`A fee of ${money(f.amount_minor, currency)}`} onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!bill.isPending) bill.mutate(); }}>
+        <p>{f.person}, {f.what} on {date(f.on)}. {feeWords[f.reason]}, so Harbor does not bill it by itself.</p>
+        <Tick label="The other system has not charged it and will not" checked={sure} onChange={(e) => setSure(e.target.checked)} />
+        <Wrong error={bill.error} />
+        <footer><Button onClick={() => setLetGo(true)}>Let it go</Button><Button type="submit" kind="main" busy={bill.isPending} disabled={!sure}>Bill it</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
+
 /** Lets a fee go. One that was billed is taken off that bill. */
-export function WaiveFee({ fee: f, currency, onClose }: { fee: Schemas["BookingFee"]; currency: string; onClose: () => void }) {
+function WaiveFee({ fee: f, currency, onClose }: { fee: Schemas["BookingFee"]; currency: string; onClose: () => void }) {
   const [reason, setReason] = useState(""), billed = f.reason === "give_back";
   const waive = useDo((_: void, key) => ask(api.POST("/v1/bookings/{id}/waive-fee", { params: { path: { id: f.booking_id } }, headers: key, body: { reason } })), () => { toast(billed ? "Given back." : "The fee is let go."); onClose(); });
   return (
     <Dialog title={billed ? `Give back ${money(f.amount_minor, currency)}?` : `Let the fee of ${money(f.amount_minor, currency)} go?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!waive.isPending) waive.mutate(); }}>
-        <p>{f.person}, {f.what} on {date(f.on)}. {billed ? "It is taken off the bill with a credit note. What was paid is kept as credit." : "It will not be on the next bill."}</p>
+        <p>{f.person}, {f.what} on {date(f.on)}. {billed ? "It is taken off the bill with a credit note. What was paid is kept as credit." : "It will not be billed."}</p>
         <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(waive.error, "reason")} />
         <Wrong error={waive.error} fields={["reason"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={waive.isPending} disabled={!reason.trim()}>{billed ? "Give it back" : "Let it go"}</Button></footer>

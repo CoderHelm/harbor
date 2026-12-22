@@ -547,6 +547,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
                     Part::Plan => why(&plan_only(n), &plan_only(b), going_on.contains(m), month, amount, was),
                     Part::Extra => "extra",
                     Part::Once => "leaving",
+                    Part::Fee => "booking_fee",
                 };
                 changes.push(BillChange {
                     kind: kind.into(),

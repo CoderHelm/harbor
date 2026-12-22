@@ -899,3 +899,6 @@ CREATE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANG
 CREATE FUNCTION platform.may_charge_for(club uuid, person uuid, happened_at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT platform.may_charge(club, person)
 $$;
+
+-- Why it may not, for the person who decides what becomes of it: 'before_harbor', 'went_back' or 'theirs'. Empty when it may.
+CREATE FUNCTION platform.why_not_charged(club uuid, person uuid, happened_at timestamptz) RETURNS text LANGUAGE sql STABLE AS $$ SELECT NULL::text $$;

@@ -99,6 +99,17 @@ CREATE OR REPLACE FUNCTION platform.may_charge_for(club uuid, person uuid, happe
     (SELECT charge_from FROM platform.run_by WHERE club_id = club AND area = 'payments'), '-infinity')
 $$;
 
+CREATE OR REPLACE FUNCTION platform.why_not_charged(club uuid, person uuid, happened_at timestamptz) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT CASE
+    WHEN platform.may_charge_for(club, person, happened_at) THEN NULL
+    WHEN platform.may_charge(club, person) THEN 'before_harbor'
+    WHEN EXISTS (SELECT 1 FROM platform.move_turn t JOIN platform.move v ON v.id = t.move_id
+        WHERE v.club_id = club AND t.confirmed_at <= happened_at AND t.returned_at > happened_at
+          AND (t.what = 'club' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = t.id AND h.person_id = person))) THEN 'went_back'
+    ELSE 'theirs'
+  END
+$$;
+
 -- Somebody who pays in person with the card in their hand is not charged by a system, and a payment
 -- the other system took is only written down.
 CREATE OR REPLACE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpgsql AS $$

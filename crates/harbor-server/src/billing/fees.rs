@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::accounts::account_for;
-use super::invoices::{self, Line, hold, limit, reason};
+use super::invoices::{self, Invoice, Line, New, hold, limit, reason};
 use super::settings::{self, Club};
 use super::{debts, stops};
 use crate::app::App;
@@ -45,6 +45,9 @@ pub(super) struct Fee {
     /// The own payer of the membership they came with. Empty when no person pays for them.
     pub account_id: Option<Uuid>,
     pub membership_id: Option<Uuid>,
+    club_id: Uuid,
+    /// `not_billed` when the next bill has it, or why it never will by itself.
+    reason: String,
 }
 
 #[derive(Default)]
@@ -56,13 +59,16 @@ pub(super) struct Which<'a> {
     pub until: Option<DateTime<Utc>>,
     /// Hold them, so that nobody lets one go meanwhile. One that somebody is changing right now is left out.
     pub hold: bool,
+    /// Also the ones that Harbor may not bill by itself.
+    pub refused: bool,
 }
 
 /// The fees a run at this club would bill. Whoever pays a membership at another club gets them there.
-pub(super) async fn open(db: &mut PgConnection, club: Uuid, which: Which<'_>) -> Result<Vec<Fee>> {
+pub(super) async fn open(db: &mut PgConnection, club: impl Into<Option<Uuid>>, which: Which<'_>) -> Result<Vec<Fee>> {
     let sql = format!(
         "SELECT b.id AS booking_id, b.person_id, p.first_name || ' ' || p.last_name AS person, coalesce(s.title, a.name) AS what, s.on_date AS on, b.state = 'no_show' AS missed,
-           b.fee_minor AS amount_minor, pay.account_id, pay.membership_id
+           b.fee_minor AS amount_minor, pay.account_id, pay.membership_id, own.club_id,
+           CASE WHEN own.may THEN 'not_billed' ELSE coalesce(platform.why_not_charged(own.club_id, own.person_id, own.at), 'before_harbor') END AS reason
          FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity a ON a.id = s.activity_id JOIN people.person p ON p.id = b.person_id
            JOIN platform.club c ON c.id = s.club_id
          LEFT JOIN LATERAL (SELECT o.id AS account_id, o.club_id, o.person_id, m.id AS membership_id
@@ -70,15 +76,18 @@ pub(super) async fn open(db: &mut PgConnection, club: Uuid, which: Which<'_>) ->
            WHERE mp.person_id = b.person_id AND o.person_id IS NOT NULL AND o.currency = c.currency AND mp.starts_on <= s.on_date AND (mp.ends_on IS NULL OR mp.ends_on >= s.on_date)
              AND m.starts_on <= s.on_date AND (m.ends_on IS NULL OR m.ends_on >= s.on_date)
            ORDER BY o.club_id = s.club_id DESC, m.starts_on DESC, m.id LIMIT 1) pay ON true
-         WHERE b.penalty = 'fee' AND b.fee_minor > 0 AND coalesce(pay.club_id, s.club_id) = $1 AND ($2::uuid[] IS NULL OR b.id = ANY($2))
+         CROSS JOIN LATERAL (SELECT x.*, platform.may_charge_for(x.club_id, x.person_id, x.at) AS may
+           FROM (SELECT coalesce(pay.club_id, s.club_id) AS club_id, coalesce(pay.person_id, b.person_id) AS person_id, coalesce(b.cancelled_at, s.ends_at) AS at) x) own
+         WHERE b.penalty = 'fee' AND b.fee_minor > 0 AND ($1::uuid IS NULL OR own.club_id = $1) AND ($2::uuid[] IS NULL OR b.id = ANY($2))
            AND ($3::uuid IS NULL OR b.person_id IN (SELECT person_id FROM billing.account WHERE id = $3 UNION SELECT mp.person_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id WHERE m.account_id = $3))
-           AND ($4::timestamptz IS NULL OR coalesce(b.cancelled_at, s.ends_at) <= $4)
-           AND platform.may_charge_for(coalesce(pay.club_id, s.club_id), coalesce(pay.person_id, b.person_id), coalesce(b.cancelled_at, s.ends_at))
+           AND ($4::timestamptz IS NULL OR own.at <= $4)
+           AND (own.may OR $5)
            AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = '{KEY}' || b.id)
          ORDER BY s.on_date, b.id {}",
         if which.hold { "FOR NO KEY UPDATE OF b SKIP LOCKED" } else { "" }
     );
-    let mut found: Vec<Fee> = sqlx::query_as(fixed(sql)).bind(club).bind(which.bookings).bind(which.account).bind(which.until).fetch_all(&mut *db).await?;
+    let mut found: Vec<Fee> =
+        sqlx::query_as(fixed(sql)).bind(club.into()).bind(which.bookings).bind(which.account).bind(which.until).bind(which.refused).fetch_all(&mut *db).await?;
     if let Some(account) = which.account {
         let own: Option<Uuid> = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(account).fetch_one(db).await?;
         found.retain(|f| f.account_id.map_or(own == Some(f.person_id), |a| a == account));
@@ -160,7 +169,13 @@ pub struct BookingFee {
     pub missed: bool,
     /// The fee as the club writes prices. One that is to be given back is with its tax.
     pub amount_minor: i64,
-    /// `not_billed`, or `give_back` when it was billed and the booking has no fee any more.
+    /// - `not_billed`: the next bill has it.
+    /// - `before_harbor`: from before Harbor began to charge this payer.
+    /// - `went_back`: another system charges the payer again since.
+    /// - `theirs`: another system runs and charges this payer.
+    /// - `give_back`: it was billed, and the booking has no fee any more.
+    ///
+    /// Harbor never bills the three in the middle by itself. Somebody bills them once, or lets them go.
     pub reason: String,
 }
 
@@ -181,7 +196,7 @@ pub(super) async fn to_do(db: &mut PgConnection, club: Uuid, which: Which<'_>) -
     .bind(account)
     .fetch_all(&mut *db)
     .await?;
-    out.extend(open(db, club, which).await?.into_iter().map(|f| BookingFee {
+    out.extend(open(db, club, Which { refused: true, ..which }).await?.into_iter().map(|f| BookingFee {
         booking_id: f.booking_id,
         person_id: f.person_id,
         person: f.person,
@@ -189,9 +204,46 @@ pub(super) async fn to_do(db: &mut PgConnection, club: Uuid, which: Which<'_>) -
         on: f.on,
         missed: f.missed,
         amount_minor: f.amount_minor,
-        reason: "not_billed".into(),
+        reason: f.reason,
     }));
     Ok(out)
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct BillFee {
+    /// Yes, the other system has not charged this fee and will not.
+    pub not_charged_elsewhere: bool,
+}
+
+/// Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once.
+#[utoipa::path(post, path = "/v1/bookings/{id}/bill-fee", operation_id = "billBookingFee", tag = "Billing", params(("id" = Uuid, Path)), request_body = BillFee,
+    responses((status = 201, body = Invoice), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<BillFee>) -> Result<Answer> {
+    caller.need("billing.write")?;
+    if !body.not_charged_elsewhere {
+        return Err(Error::invalid("not_charged_elsewhere", "Make sure first that the other system has not charged it."));
+    }
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/bookings/{id}/bill-fee"));
+    let tx = &mut change.tx;
+    let person: Option<Uuid> = sqlx::query_scalar("SELECT person_id FROM bookings.booking WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
+    let person = person.ok_or_else(|| Error::not_found("booking"))?;
+    let fee = open(tx, None::<Uuid>, Which { bookings: Some(&[id]), refused: true, ..Which::default() }).await?.pop();
+    let fee = fee.ok_or_else(|| Error::conflict("There is no fee on this booking, or it is on a bill already."))?;
+    caller.need_at("billing.write", fee.club_id)?;
+    if fee.reason == "not_billed" {
+        return Err(Error::conflict("This fee comes with the next bill by itself."));
+    }
+    let club = settings::club(tx, fee.club_id).await?;
+    let (line, why) = (fee.line(&club), fee.reason.clone());
+    let (account, _) = with_payers(tx, &club, vec![fee]).await?.remove(0);
+    let payer = hold(tx, account).await?;
+    let actor = caller.actor();
+    let made =
+        invoices::issue(tx, &club, &payer, New { lines: vec![line], due_on: None, period: None, run_id: None, taxed_on: club.today, actor: &actor }).await?;
+    audit(tx, &actor, "booking.fee_billed", ("booking", id), Some(person), None, Some(json!({ "invoice_id": made.id, "was": why }))).await?;
+    let invoice = invoices::one(tx, made.id).await?;
+    let answer = Answer::new(StatusCode::CREATED, 1, &invoice)?;
+    change.finish(&app, answer).await
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

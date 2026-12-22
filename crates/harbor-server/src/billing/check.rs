@@ -146,7 +146,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
         corrected_next: Vec::new(),
         credit_left: credit_left(db, club, last).await?,
         old_days: Vec::new(),
-        booking_fees_minor: booking_fees.iter().filter(|f| f.reason == "not_billed").map(|f| f.amount_minor).sum(),
+        booking_fees_minor: booking_fees.iter().filter(|f| f.reason != "give_back").map(|f| f.amount_minor).sum(),
         booking_fees,
     };
     let the_club = settings::club(db, club).await?;

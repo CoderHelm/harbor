@@ -187,7 +187,8 @@ async fn the_database_refuses_a_day_of_the_old_system_by_itself(pool: PgPool) {
     assert_eq!(m.number("SELECT count(*) FROM billing.billed_days").await, 0);
     let bills = async |day: chrono::NaiveDate| {
         let mut tx = m.pool.begin().await.unwrap();
-        let days = "INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by, club_id, amount_minor, tax_rates, prices_include_tax, made_of)
+        let days =
+            "INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by, club_id, amount_minor, tax_rates, prices_include_tax, made_of)
            SELECT gen_random_uuid(), id, $1, $1, 'harbor', club_id, 0, '{}', false, '[]' FROM memberships.membership";
         sqlx::query(days).bind(day).execute(&mut *tx).await.map(|_| ()).map_err(|e| e.to_string())
     };
@@ -946,13 +947,29 @@ async fn the_stand_in_answers_like_the_documentation() {
 async fn a_fee_from_before_harbor_charges_is_left_to_the_old_system(pool: PgPool) {
     let m = moved(app(pool), files(1), 1).await;
     let may = async |ago: &'static str| -> bool {
-        sqlx::query_scalar("SELECT bool_and(platform.may_charge_for(club_id, person_id, now() - $1::interval)) FROM billing.account WHERE person_id IS NOT NULL")
-            .bind(ago)
-            .fetch_one(&m.pool)
-            .await
-            .unwrap()
+        sqlx::query_scalar(
+            "SELECT bool_and(platform.may_charge_for(club_id, person_id, now() - $1::interval)) FROM billing.account WHERE person_id IS NOT NULL",
+        )
+        .bind(ago)
+        .fetch_one(&m.pool)
+        .await
+        .unwrap()
     };
     assert!(!may("1 minute").await, "nobody confirmed that the old system stopped");
     sqlx::query("UPDATE platform.run_by SET runner = 'here', charge_from = now() - interval '1 day'").execute(&m.pool).await.unwrap();
     assert_eq!((may("2 days").await, may("1 minute").await), (false, true));
+    let why = "SELECT array_agg(DISTINCT platform.why_not_charged(club_id, person_id, now() - $1::interval)) FROM billing.account WHERE person_id IS NOT NULL";
+    let why = async |ago: &'static str| -> Vec<Option<String>> { sqlx::query_scalar(why).bind(ago).fetch_one(&m.pool).await.unwrap() };
+    assert_eq!((why("2 days").await, why("1 minute").await), (vec![Some("before_harbor".into())], vec![None]));
+    sqlx::query("UPDATE platform.run_by SET runner = 'there', charge_from = NULL").execute(&m.pool).await.unwrap();
+    assert_eq!(why("1 minute").await, vec![Some("theirs".into())]);
+    sqlx::raw_sql(
+        "INSERT INTO platform.move (id, name, club_id, size, switch_on, billing_day) SELECT gen_random_uuid(), 'Tidewater', id, 'small', current_date, 1 FROM platform.club;
+         INSERT INTO platform.move_turn (id, move_id, what, name, state, snapshot_key, started_by, switched_at, confirmed_at, returned_at)
+           SELECT gen_random_uuid(), id, 'club', name, 'back', 'x', '{}', now() - interval '1 day', now() - interval '1 day', now() FROM platform.move",
+    )
+    .execute(&m.pool)
+    .await
+    .unwrap();
+    assert_eq!((why("1 minute").await, why("2 days").await), (vec![Some("went_back".into())], vec![Some("theirs".into())]));
 }
