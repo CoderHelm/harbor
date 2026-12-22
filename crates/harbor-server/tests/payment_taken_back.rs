@@ -15,6 +15,9 @@ use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
 
+/// What a case is called, the kind of the way to pay, and what is heard of it first.
+type Way = (&'static str, &'static str, fn(Uuid) -> About);
+
 fn no(payment: Uuid, code: &str) -> About {
     let provider_ref = format!("demo_{}", payment.simple());
     let outcome = Outcome::Declined { provider_ref: Some(provider_ref.clone()), code: code.into(), text: "Words that decide nothing.".into() };
@@ -53,7 +56,7 @@ async fn taken(pool: &PgPool, name: &str, kind: &'static str) -> (World, Uuid) {
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn one_return_under_two_names_is_owed_once(pool: PgPool) {
-    let ways: [(&str, &'static str, fn(Uuid) -> About); 3] =
+    let ways: [Way; 3] =
         [("returned", "bank", |p| no(p, "R01")), ("cancelled", "card", |p| no(p, "cancelled")), ("capture", "card", |p| named(p, "capture", PRICE, "open"))];
     for (way, kind, first) in ways {
         for turned in [false, true] {

@@ -4202,7 +4202,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish planned sessions, or with `dry_run` see which they are. */
+        /** Publish planned sessions, or with `dry_run` see which they are. Classes that another system still runs are never among them. */
         post: operations["publishSchedule"];
         delete?: never;
         options?: never;
@@ -6560,11 +6560,6 @@ export interface components {
             /** @description It is for something else than billed days. When neither is said, Harbor asks before it corrects any. */
             something_else?: boolean;
         };
-        GoBack: {
-            reason: string;
-            /** @description The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any. */
-            shares?: string | null;
-        };
         GivenAgreement: {
             /** Format: date-time */
             agreed_at?: string | null;
@@ -6588,6 +6583,11 @@ export interface components {
             /** @description Exactly what they read. Another system's words stay there. */
             words?: string | null;
             words_version?: string | null;
+        };
+        GoBack: {
+            reason: string;
+            /** @description The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any. */
+            shares?: string | null;
         };
         Grant: {
             /** @description Null for every club. */
@@ -8536,38 +8536,6 @@ export interface components {
             system: string;
             value: string;
         };
-        /** @description The part of a bill that one payer still owes, because the previous system billed only somebody else's part. */
-        OpenPart: {
-            /** Format: uuid */
-            account_id: string;
-            /** Format: int64 */
-            amount_minor: number;
-            /** @description What the answer rested on that somebody else's part was billed there. */
-            because: string;
-            currency: string;
-            /** Format: date */
-            from: string;
-            /** Format: uuid */
-            id: string;
-            /** Format: uuid */
-            invoice_id?: string | null;
-            /** Format: uuid */
-            membership_id: string;
-            payer: string;
-            /**
-             * Format: uuid
-             * @description Nothing for a company.
-             */
-            person_id?: string | null;
-            plan: string;
-            /** @description Why it was let go. */
-            reason?: string | null;
-            settled_by?: string | null;
-            /** @description `open`, `billed` or `waived`. */
-            state: string;
-            /** Format: date */
-            to: string;
-        };
         /** @description A bill the old system made. */
         OldInvoice: {
             /** Format: int64 */
@@ -8689,6 +8657,38 @@ export interface components {
             /** @description The version of the words on the page, which the payer agrees to by going on. A link to pay has none. */
             agreed?: string | null;
             secret: string;
+        };
+        /** @description The part of a bill that one payer still owes, because the previous system billed only somebody else's part. */
+        OpenPart: {
+            /** Format: uuid */
+            account_id: string;
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description What the answer rested on that somebody else's part was billed there. */
+            because: string;
+            currency: string;
+            /** Format: date */
+            from: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            invoice_id?: string | null;
+            /** Format: uuid */
+            membership_id: string;
+            payer: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
+            plan: string;
+            /** @description Why it was let go. */
+            reason?: string | null;
+            settled_by?: string | null;
+            /** @description `open`, `billed` or `waived`. */
+            state: string;
+            /** Format: date */
+            to: string;
         };
         OpenSession: {
             /** @description The browser and the kind of machine. */

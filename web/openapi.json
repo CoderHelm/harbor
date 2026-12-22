@@ -13426,7 +13426,7 @@
         "tags": [
           "Schedule"
         ],
-        "summary": "Publish planned sessions, or with `dry_run` see which they are.",
+        "summary": "Publish planned sessions, or with `dry_run` see which they are. Classes that another system still runs are never among them.",
         "operationId": "publishSchedule",
         "requestBody": {
           "content": {
@@ -20316,24 +20316,6 @@
           }
         }
       },
-      "GoBack": {
-        "type": "object",
-        "required": [
-          "reason"
-        ],
-        "properties": {
-          "reason": {
-            "type": "string"
-          },
-          "shares": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any."
-          }
-        }
-      },
       "GivenAgreement": {
         "type": "object",
         "required": [
@@ -20404,6 +20386,24 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "GoBack": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "shares": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any."
           }
         }
       },
@@ -26333,94 +26333,6 @@
           }
         }
       },
-      "OpenPart": {
-        "type": "object",
-        "description": "The part of a bill that one payer still owes, because the previous system billed only somebody else's part.",
-        "required": [
-          "id",
-          "membership_id",
-          "plan",
-          "account_id",
-          "payer",
-          "from",
-          "to",
-          "amount_minor",
-          "currency",
-          "because",
-          "state"
-        ],
-        "properties": {
-          "account_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "amount_minor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "because": {
-            "type": "string",
-            "description": "What the answer rested on that somebody else's part was billed there."
-          },
-          "currency": {
-            "type": "string"
-          },
-          "from": {
-            "type": "string",
-            "format": "date"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "invoice_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "membership_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "payer": {
-            "type": "string"
-          },
-          "person_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Nothing for a company."
-          },
-          "plan": {
-            "type": "string"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why it was let go."
-          },
-          "settled_by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "description": "`open`, `billed` or `waived`."
-          },
-          "to": {
-            "type": "string",
-            "format": "date"
-          }
-        }
-      },
       "OldInvoice": {
         "type": "object",
         "description": "A bill the old system made.",
@@ -26768,6 +26680,94 @@
           },
           "secret": {
             "type": "string"
+          }
+        }
+      },
+      "OpenPart": {
+        "type": "object",
+        "description": "The part of a bill that one payer still owes, because the previous system billed only somebody else's part.",
+        "required": [
+          "id",
+          "membership_id",
+          "plan",
+          "account_id",
+          "payer",
+          "from",
+          "to",
+          "amount_minor",
+          "currency",
+          "because",
+          "state"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "because": {
+            "type": "string",
+            "description": "What the answer rested on that somebody else's part was billed there."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invoice_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "payer": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing for a company."
+          },
+          "plan": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it was let go."
+          },
+          "settled_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`open`, `billed` or `waived`."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
           }
         }
       },
