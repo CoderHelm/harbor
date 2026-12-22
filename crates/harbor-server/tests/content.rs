@@ -626,6 +626,50 @@ async fn an_editor_of_one_club_keeps_to_that_club(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_record_is_not_widened_and_the_refusal_tells_nothing(pool: PgPool) {
+    let c = Club::open(pool).await;
+    let (south, dan) = one_club(&c).await;
+    let page = |title: &str, path: &str, clubs: Value| json!({ "title": title, "path": path, "clubs": clubs, "body": [{ "type": "text", "text": [{ "text": "Come by." }] }] });
+    c.out("page", page("South only", "spring", json!([south])), None).await;
+    // The first has the web address of a page at South, and the second one that nobody has.
+    let taken = c.out("page", page("Spring", "spring", json!([c.club])), None).await;
+    let free = c.out("page", page("Autumn", "autumn", json!([c.club])), None).await;
+    let nowhere = Uuid::now_v7();
+    let mut refusals = Vec::new();
+    for (id, path) in [(&taken, "spring"), (&free, "autumn")] {
+        let draft = format!("/v1/content/{id}/draft");
+        assert_eq!(dan.post(&draft, json!({})).await.status, 200);
+        for clubs in [json!([south]), json!([c.club, south]), json!([c.club, nowhere])] {
+            refusals.push(dan.send("PATCH", &draft, Some(1), Some(json!({ "values": { "clubs": clubs } }))).await);
+            refusals.push(dan.post("/v1/content", json!({ "kind": "page", "values": page("New", path, clubs) })).await);
+        }
+        let kept = dan.get(&format!("/v1/content/{id}")).await.body;
+        assert_eq!((&kept["draft"]["version"], &kept["draft"]["values"]["clubs"]), (&json!(1), &json!([c.club])));
+        // Every club is refused too, whether the list is empty or cleared.
+        for clubs in [json!([]), json!(null)] {
+            let every = dan.send("PATCH", &draft, Some(1), Some(json!({ "values": { "clubs": clubs } }))).await;
+            assert_eq!(every.status, 403, "{}", every.body);
+            assert!(!every.body.to_string().contains("South"), "{}", every.body);
+        }
+        // At their own club the page at South is not in the way, and nothing speaks of it.
+        let check = dan.post(&format!("/v1/content/{id}/check"), json!({})).await.body;
+        assert_eq!((&check["ready"], &check["found"]), (&json!(true), &json!([])));
+    }
+    for r in &refusals {
+        assert_eq!((r.status.as_u16(), &r.body), (403, &refusals[0].body));
+    }
+    assert_eq!(c.number("SELECT count(*) FROM catalog.item WHERE kind = 'page'").await, 3);
+
+    // A draft for both clubs would run into the page at South. Only somebody who sees that page is told.
+    let both = c.write("page", page("Two clubs", "spring", json!([c.club, south]))).await;
+    let check = format!("/v1/content/{both}/check");
+    let (mine, all) = (dan.post(&check, json!({})).await.body, ok(c.ada.send("POST", &check, Some(json!({}))).await));
+    assert!(all.to_string().contains("South only"), "{all}");
+    assert_eq!(mine["ready"], json!(false));
+    assert!(mine.to_string().contains("The page Spring has this address") && !mine.to_string().contains("South only"), "{mine}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_release_of_two_clubs_goes_out_by_somebody_who_covers_both(pool: PgPool) {
     let c = Club::open(pool).await;
     let (south, dan) = one_club(&c).await;

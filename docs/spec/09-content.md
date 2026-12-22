@@ -58,6 +58,7 @@ A role can be for some clubs only. For records that means:
 | Only other clubs | Do not see it. The answer is the same `404` as for an id that does not exist |
 
 - A new record starts with the clubs they cover. They cannot make it for more.
+- A refusal says nothing about other clubs. It is the same whether or not another club has such a record, and the check before publishing names only records they see.
 - What counts is every club the record is for now, in versions still to come and in its draft. So nobody at one club takes a record away from another by narrowing a draft.
 - A release shows them the parts for their clubs. Its name, its day and publishing it take somebody who covers everything in it. They can put in and take out their own.
 - Images are shared by every club. Anybody who writes can add one. Changing what an image says it shows takes `content.write` at every club, because it changes everywhere at once.

@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{Kinds, OpenClub, Status, Stored, by_code, drafts, kind_of, open_clubs, reach, read::as_version, seen, sees, stored, today};
+use super::{Kinds, OpenClub, Status, Stored, by_code, drafts, kind_of, open_clubs, overlaps, reach, read::as_version, seen, sees, stored, today};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::catalog::{self, Shelf, Version};
@@ -65,6 +65,8 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
     after.extend(set.iter().filter(|d| !d.retires).map(|d| as_version(d, on)));
     let find = |id: Uuid| after.iter().find(|v| v.item_id == id);
     let mut out = Vec::new();
+    // The whole shelf is compared, and only what the caller may see is named.
+    let mine = sees(caller);
 
     for d in set {
         let kind = kind_of(kinds, &d.kind)?;
@@ -103,7 +105,8 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
                 let Some(k) = kinds.get(&v.kind) else { continue };
                 // A price goes quiet with its plan. A signature rule without its document would be broken.
                 if content::links(k, &v.values).iter().any(|(_, to, id)| *id == d.item_id && !to.iter().any(|t| kinds.get(t).is_some_and(|t| t.sold))) {
-                    say("in_use", None, format!("{} still uses this. Change that first.", v.title));
+                    let who = if overlaps(&mine, &v.clubs) { v.title.as_str() } else { "A record of another club" };
+                    say("in_use", None, format!("{who} still uses this. Change that first."));
                 }
             }
             if d.newest.is_none() {
@@ -123,11 +126,17 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
         }
         for (field, to, id) in content::links(kind, &d.body) {
             match find(id) {
-                Some(v) if !to.contains(&v.kind) => say("not_finished", Some(&field), format!("{} cannot be used here.", v.title)),
+                Some(v) if !to.contains(&v.kind) => {
+                    let what = if overlaps(&mine, &v.clubs) { v.title.as_str() } else { "This record" };
+                    say("not_finished", Some(&field), format!("{what} cannot be used here."));
+                }
                 Some(_) => {}
                 None => {
-                    let what: Option<String> =
-                        sqlx::query_scalar("SELECT title FROM catalog.draft WHERE item_id = $1").bind(id).fetch_optional(&mut *db).await?;
+                    let what: Option<String> = match seen(&mut *db, caller, id).await {
+                        Err(Error::Told(_)) => None,
+                        Err(e) => return Err(e),
+                        Ok(_) => sqlx::query_scalar("SELECT title FROM catalog.draft WHERE item_id = $1").bind(id).fetch_optional(&mut *db).await?,
+                    };
                     let message = match what {
                         Some(t) => format!("{t} is not published yet. Publish it first, or put both in one release."),
                         None => "This points at something that is not there on that day.".into(),
@@ -151,7 +160,8 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
         for (field, message) in currencies(kind, d, &clubs) {
             say("not_finished", Some(&field), message);
         }
-        for other in after.iter().filter(|v| v.item_id != d.item_id && v.kind == d.kind) {
+        // One they do not see can only be in the way at a club they do not cover, and that stops them already.
+        for other in after.iter().filter(|v| v.item_id != d.item_id && v.kind == d.kind && overlaps(&mine, &v.clubs)) {
             if let Some((field, message)) = clash(d, other) {
                 say("twice", Some(field), message);
             }
@@ -170,7 +180,7 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
     // Everything sold that this touches: the products in it, and those whose price or account it changes.
     let changed: BTreeSet<Uuid> = set.iter().map(|d| d.item_id).collect();
     let sold = |v: &&Version| kinds.get(&v.kind).is_some_and(|k| k.sold);
-    for club in &clubs {
+    for club in clubs.iter().filter(|c| overlaps(&mine, &[c.id])) {
         let (was, will) = (Shelf::from(&before, club.id, on), Shelf::from(&after, club.id, on));
         for p in after.iter().filter(sold).filter(|p| p.clubs.is_empty() || p.clubs.contains(&club.id)) {
             let own = changed.contains(&p.item_id);
