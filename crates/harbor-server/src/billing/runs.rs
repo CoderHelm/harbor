@@ -119,13 +119,11 @@ async fn payers(db: &mut PgConnection, club: &Club, owed: &[Owed]) -> Result<Pay
         splits.entry(membership).or_default().push(Split { account_id, share_ppm, amount_minor, starts_on, ends_on });
     }
     let mut companies = HashMap::new();
-    for l in owed.iter().flat_map(|o| &o.lines).filter(|l| l.company_minor != 0) {
-        let Some(company) = l.company_id else { continue };
-        let key = (company, l.currency.clone());
-        if !companies.contains_key(&key) {
-            let account = account_for(db, (club.id, &l.currency), None, Some(company)).await?;
-            companies.insert(key, account);
-        }
+    let paying: HashSet<(Uuid, String)> =
+        owed.iter().flat_map(|o| &o.lines).filter(|l| l.company_minor != 0).filter_map(|l| Some((l.company_id?, l.currency.clone()))).collect();
+    for (company, currency) in paying {
+        let account = account_for(db, (club.id, &currency), None, Some(company)).await?;
+        companies.insert((company, currency), account);
     }
     Ok(Payers { splits, companies })
 }
@@ -798,8 +796,10 @@ impl Run<'_> {
             tx.commit().await?;
             return Ok(Some(Vec::new()));
         }
-        for o in owed.iter().filter(|o| !left_out.contains_key(&o.membership_id)) {
-            owed::billed(&mut tx, o).await?;
+        for o in &owed {
+            if !left_out.contains_key(&o.membership_id) {
+                owed::billed(&mut tx, o).await?;
+            }
         }
         stops::here().await;
         let mut out = Vec::new();
