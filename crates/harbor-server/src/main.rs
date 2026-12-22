@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
-use harbor::app::{App, Job, Work, openapi, router};
+use harbor::app::{App, Job, Work, openapi, router, router_with};
+use harbor::developer::sample::Sample;
 use harbor::files::Files;
 use harbor::imports::{self, Counts};
 use harbor::{auth, db, demo, export};
@@ -36,6 +37,9 @@ enum Command {
         store: Store,
         #[arg(long, env = "HARBOR_LISTEN", default_value = "127.0.0.1:4600")]
         listen: String,
+        /// Answer a club's website with invented classes, prices and bills. For building a website, never for a club.
+        #[arg(long)]
+        sample_parts: bool,
     },
     /// Apply database changes.
     Migrate {
@@ -147,7 +151,7 @@ fn main() -> anyhow::Result<()> {
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen } => {
+        Command::Serve { store, listen, sample_parts } => {
             let app = open(&store, Work::Here).await?;
             db::migrate(&app.pool).await?;
             // A load cut off by a stop carries on where it was.
@@ -158,7 +162,10 @@ async fn run(command: Command) -> anyhow::Result<()> {
             }
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
-            axum::serve(listener, router(app)).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
+            let service = if sample_parts { router_with(app, Arc::new(Sample::default())) } else { router(app) };
+            axum::serve(listener, service.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                .with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() })
+                .await?;
         }
         Command::Migrate { store } => {
             db::migrate(&open(&store, Work::Caller).await?.pool).await?;
@@ -174,6 +181,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             load(&app, &folder, "Tidewater demo", false).await?;
+            harbor::developer::demo::add(&app.pool).await?;
         }
         Command::SignInLink { store, email, name, url } => {
             if !email.contains('@') {

@@ -12,6 +12,7 @@ pub mod aws;
 pub mod change;
 pub mod db;
 pub mod demo;
+pub mod developer;
 pub mod error;
 pub mod events;
 pub mod export;
