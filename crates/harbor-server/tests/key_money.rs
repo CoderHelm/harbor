@@ -4,12 +4,13 @@
 mod billing_help;
 mod common;
 
-use billing_help::{EVERYTHING, World, send, world};
+use billing_help::{EVERYTHING, World, membership, month, send, world};
 use chrono::Days;
 use common::{Browser, Client, app, with_key, with_person};
 use harbor::auth;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 /// A key with all there is.
 async fn everything(w: &World) -> Client {
@@ -124,13 +125,45 @@ async fn only_a_person_changes_the_payment_provider(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn only_a_person_changes_who_pays_a_bill(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let key = everything(&w).await;
+    let ben = Uuid::now_v7();
+    sqlx::query("INSERT INTO people.person (id, first_name, last_name, home_club_id) VALUES ($1, 'Ben', 'Reed', $2)")
+        .bind(ben)
+        .bind(w.club)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let first = month().0;
+    let part = json!({ "membership_id": membership(&w, 0).await, "person_id": ben, "amount_minor": 2_000, "starts_on": first });
+    // Looking changes nothing, so a program may show it.
+    assert_eq!(ask(&key, "/v1/billing/splits/preview", json!({ "add": part })).await.0, 200);
+    for_a_person(ask(&key, "/v1/billing/splits", part.clone()).await);
+    assert_eq!(ask(&w.desk, "/v1/billing/splits", part.clone()).await.0, 201);
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM billing.split").fetch_one(&w.pool).await.unwrap();
+    let (change, end) = (format!("/v1/billing/splits/{id}"), format!("/v1/billing/splits/{id}/end"));
+    let less = json!({ "from": first, "amount_minor": 1_000 });
+    let r = send(&key, "POST", &change, less.clone(), Some(1)).await;
+    for_a_person((r.status.as_u16(), r.body.to_string()));
+    for_a_person(ask(&key, &end, json!({})).await);
+    proved_long_ago(&w).await;
+    let r = send(&w.desk, "POST", &change, less, Some(1)).await;
+    asks_again((r.status.as_u16(), r.body.to_string()));
+    for (path, body) in [("/v1/billing/splits", part), (end.as_str(), json!({}))] {
+        asks_again(ask(&w.desk, path, body).await);
+    }
+    assert_eq!(w.number("SELECT sum(amount_minor)::bigint FROM billing.split WHERE $1::uuid IS NOT NULL").await, 2_000, "it stands as it was made");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_key_takes_payments_and_gives_back_only_with_a_permission_for_each(pool: PgPool) {
     let w = world(app(pool), &["good", "declined"]).await;
     w.billed().await;
     let account = w.accounts[0];
     let payment = w.last(0).await.0;
     let debt = w.get("/v1/billing/debts").await["debts"][0]["id"].as_str().unwrap().to_string();
-    let bill: uuid::Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1").bind(account).fetch_one(&w.pool).await.unwrap();
+    let bill: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1").bind(account).fetch_one(&w.pool).await.unwrap();
     let card = |how: &str| json!({ "account_id": account, "amount_minor": 1_000, "how": how });
     let why = json!({ "amount_minor": 500, "reason": "Closed for a day" });
     let takes = [

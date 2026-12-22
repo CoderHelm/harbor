@@ -38,7 +38,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 
 The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, and `prove_again` for the most serious actions.
 
-Inviting staff, roles, providers and keys take a person. So do approving, starting or resuming a billing run, approving a write off, changing the payment provider and giving back more than the club's limit, and those need a sign in from the last ten minutes. A key is refused there with `403`, whatever it was given.
+Inviting staff, roles, providers and keys take a person. So do approving, starting or resuming a billing run, approving a write off, changing the payment provider or who shares a bill, and giving back more than the club's limit, and those need a sign in from the last ten minutes. A key is refused there with `403`, whatever it was given.
 
 With `billing.write` a key sends bills, works out runs and takes payments, and gives nothing back. With `billing.refund` it gives back up to the club's limit, and no key goes above it. What a key does is in the audit log with its name and `made_by`, the person who made it.
 

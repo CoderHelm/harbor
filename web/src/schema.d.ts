@@ -682,7 +682,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Let somebody else pay a part of a membership. Its own payer pays what is left.
+         * Let somebody else pay a part of a membership. Its own payer pays what is left. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["splitBill"];
@@ -719,7 +719,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Change what somebody pays, from a day on that is not billed yet. The days before keep what they had.
+         * Change what somebody pays, from a day on that is not billed yet. The days before keep what they had. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeSplit"];
@@ -739,7 +739,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * End a shared bill. From the next bill after that day its own payer pays all of it.
+         * End a shared bill. From the next bill after that day its own payer pays all of it. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["endSplit"];
@@ -5172,7 +5172,11 @@ export interface components {
         LeftOver: {
             /** Format: uuid */
             account_id: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description For `not_paid`, `unknown` and `paid_too_much` what the bill comes to. When several here are on one bill it is with the
+             *     first of them, and zero with the others, so the amounts can be added up.
+             */
             amount_minor: number;
             /**
              * Format: uuid

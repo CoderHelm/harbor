@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useParams } from "react-router";
-import api, { ask, Failure, type Schemas } from "../../api";
+import api, { ask, Failure, type Schemas, sure } from "../../api";
 import { date, every, local, moment, money } from "../../format";
 import { Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, Loading, MoneyField, Page, type Someone, PersonField, Problem, Section, Sum, TextButton, toast } from "../../ui";
 import { useSettled } from "../memberships/data";
@@ -119,8 +119,8 @@ function Pays({ shares: s, part, onClose }: { shares: Shares; part?: Part; onClo
   const { shown, error, ready } = usePreview(wish);
   const name = part?.payer ?? (kind === "person" ? person?.name : companies.data?.find((c) => c.id === company)?.name) ?? "They";
   const save = useDo((w: Wish, key) => (w.change
-    ? ask(api.POST("/v1/billing/splits/{id}", { params: { path: { id: part!.id }, header: { "If-Match": `"${part!.version}"` } }, headers: key, body: w.change }))
-    : ask(api.POST("/v1/billing/splits", { headers: key, body: w.add! }))), () => { toast(`${name} pays ${way === "rest" ? "the rest" : "a part"} from ${date(from!)}.`); onClose(); });
+    ? sure(() => api.POST("/v1/billing/splits/{id}", { params: { path: { id: part!.id }, header: { "If-Match": `"${part!.version}"` } }, headers: key, body: w.change }))
+    : sure(() => api.POST("/v1/billing/splits", { headers: key, body: w.add! }))), () => { toast(`${name} pays ${way === "rest" ? "the rest" : "a part"} from ${date(from!)}.`); onClose(); });
   const failed = save.error ?? error;
   const wrong = (...at: string[]) => (failed instanceof Failure && failed.field && at.includes(failed.field) ? local(failed.message) : undefined);
   const tooMuch = share.trim() && ppm === null ? "Write a percent above 0 and below 100. For all of it, choose the rest." : undefined;
@@ -157,7 +157,7 @@ function Ends({ shares: s, part: p, onClose }: { shares: Shares; part: Part; onC
   const [last, setLast] = useState<string | null>(least);
   const wish: Wish | null = never ? { split_id: p.id, end: {} } : last ? { split_id: p.id, end: { ends_on: last } } : null;
   const { shown, error, ready } = usePreview(wish);
-  const save = useDo((w: Wish, key) => ask(api.POST("/v1/billing/splits/{id}/end", { params: { path: { id: p.id } }, headers: key, body: w.end! })), () => { toast(never ? `${p.payer} no longer pays a part.` : `${p.payer} pays until ${date(last!)}.`); onClose(); });
+  const save = useDo((w: Wish, key) => sure(() => api.POST("/v1/billing/splits/{id}/end", { params: { path: { id: p.id } }, headers: key, body: w.end! })), () => { toast(never ? `${p.payer} no longer pays a part.` : `${p.payer} pays until ${date(last!)}.`); onClose(); });
   const failed = save.error ?? error;
   return (
     <Dialog title={`${p.payer} stops paying`} wide onClose={onClose}>
