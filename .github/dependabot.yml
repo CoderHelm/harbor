@@ -75,3 +75,8 @@ updates:
       npm-security:
         applies-to: security-updates
         patterns: ["*"]
+    ignore:
+      # openapi-typescript, which writes the API types, does not run on TypeScript 7 yet.
+      # Security updates still come.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
