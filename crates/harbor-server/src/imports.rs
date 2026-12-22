@@ -1865,7 +1865,7 @@ pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadCho
 
 /// What the files say about bills that several people or companies share.
 #[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct SharedBills {
+pub struct WhoShares {
     /// `file` when membership_payers.csv is there, `nothing` when there is no membership, `before` when the file came
     /// earlier and is missing now, `nobody` when no file says it, and `changes` when only what changed was sent.
     pub said: String,
@@ -1904,7 +1904,7 @@ pub struct Import {
     /// The files were in another system's shape, so there is a mapping to look at.
     pub mapped: bool,
     /// Set once the files were checked.
-    pub shared_bills: Option<SharedBills>,
+    pub shared_bills: Option<WhoShares>,
     /// Everything there was, or only what changed since the delivery before.
     pub whole: bool,
     /// When the export was made in the other system.
@@ -1928,7 +1928,7 @@ pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
     let shared_bills = r.get::<Option<Value>, _>("shares").map(|told| {
         let told: shares::Told = serde_json::from_value(told)?;
         let said = json!(told.said).as_str().unwrap_or_default().into();
-        Ok::<_, Error>(SharedBills { said, against: told.against, nobody_shares })
+        Ok::<_, Error>(WhoShares { said, against: told.against, nobody_shares })
     });
     Ok(Import {
         id: r.get("id"),
