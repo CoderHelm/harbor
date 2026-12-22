@@ -87,7 +87,7 @@ pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Ove
     let counts: Vec<(String, i64)> = sqlx::query_as(
         "SELECT 'owes', count(*) FROM (SELECT a.id FROM billing.account a JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' GROUP BY a.id HAVING sum(l.amount_minor) > 0) x
          UNION ALL SELECT 'no_payment_method', count(DISTINCT m.account_id) FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id
-           WHERE m.state = 'active' AND p.billing_cadence <> 'once' AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = m.account_id)
+           WHERE m.state = 'active' AND p.billing_cadence <> 'once' AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = m.account_id AND ended_at IS NULL)
              AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0)
          UNION ALL SELECT 'nobody_covered', count(*) FROM memberships.membership m WHERE m.state IN ('active', 'frozen') AND NOT EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id)
          UNION ALL SELECT 'no_guardian', count(*) FROM people.person p WHERE p.status = 'active' AND p.birth_date > current_date - interval '18 years'

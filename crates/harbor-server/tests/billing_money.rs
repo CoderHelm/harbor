@@ -6,9 +6,10 @@ mod common;
 
 use axum::http::StatusCode;
 use billing_help::{dispute, month, paid, send, world};
-use common::{app, with_key};
+use common::{actor, app, folder, with_key};
 use harbor::billing::provider::{About, Outcome, Payout, PayoutLine, RefundOutcome};
 use harbor::billing::{debts, payments, runs, stops};
+use harbor::imports::run_folder;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -483,6 +484,113 @@ async fn a_card_is_stored_on_the_providers_page(pool: PgPool) {
     let method = id(&account["methods"][0]);
     let left = w.done("POST", &format!("/v1/billing/methods/{method}"), json!({ "action": "remove" })).await;
     assert_eq!(left["methods"].as_array().unwrap().len(), 1);
+}
+
+/// The cards of the one member here, as a file from the old system has them.
+fn cards(rows: &[&str]) -> harbor_core::check::Folder {
+    let mut file = String::from("id,payer_person_id,club_id,provider,token_ref,kind,label,is_default\n");
+    for row in rows {
+        file += &format!("{row}\n");
+    }
+    folder(&[("clubs", "id,name,time_zone,currency,country\nCa,Tidewater a,America/New_York,USD,US\n"), ("payment_methods", &file)])
+}
+
+async fn removed(w: &billing_help::World, n: usize) -> Uuid {
+    let method: Uuid = sqlx::query_scalar("SELECT id FROM billing.payment_method WHERE account_id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap();
+    let left = w.done("POST", &format!("/v1/billing/methods/{method}"), json!({ "action": "remove" })).await;
+    assert_eq!(left["methods"], json!([]));
+    method
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_removed_card_is_not_exported_and_no_import_brings_it_back(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["good"]).await;
+    let rows = |files: &harbor_core::check::Folder| csv::Reader::from_reader(files["payment_methods.csv"].as_slice()).records().count();
+    let (before, _) = harbor::export::folder(&w.pool).await.unwrap();
+    assert_eq!(rows(&before), 1);
+    let method = removed(&w, 0).await;
+    let (after, _) = harbor::export::folder(&w.pool).await.unwrap();
+    assert_eq!(rows(&after), 0);
+
+    let ended = "SELECT count(*) FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id WHERE a.club_id = $1 AND p.ended_at IS NOT NULL AND NOT p.is_default";
+    let of = |i: &harbor::imports::Import| {
+        let c = i.counts.iter().find(|c| c.file == "payment_methods").unwrap();
+        (c.created, c.updated, c.same, c.kept, c.refused)
+    };
+    // The row that was loaded, the row with a new label, and the same reference under another id.
+    let same = "Ta0,Pa0,Ca,demo,tok_good_a0,card,Visa ending 4242,true";
+    let relabelled = "Ta0,Pa0,Ca,demo,tok_good_a0,card,Visa,true";
+    let renamed = "Tb0,Pa0,Ca,demo,tok_good_a0,card,Visa,true";
+    for (n, (row, counts)) in [(same, (0, 0, 1, 0, 0)), (relabelled, (0, 0, 0, 1, 0)), (renamed, (0, 0, 0, 0, 1))].into_iter().enumerate() {
+        for overwrite in [false, true] {
+            let done = run_folder(&app, &cards(&[row]), "a", overwrite, &actor()).await.unwrap();
+            assert_eq!((done.state.as_str(), of(&done)), ("done", counts), "row {n}, overwrite {overwrite}: {:?}", done.failure);
+            assert!(done.reconcile.unwrap().agrees, "row {n}, overwrite {overwrite}");
+            assert_eq!((w.number(ended).await, w.number("SELECT count(*) FROM billing.payment_method WHERE $1::uuid IS NOT NULL").await), (1, 1));
+        }
+    }
+    // Nor does an export that was made while it was still there.
+    let before = before.into_iter().filter(|(name, _)| ["harbor.json", "clubs.csv", "people.csv", "payment_methods.csv"].contains(&name.as_str())).collect();
+    let done = run_folder(&app, &before, "export", true, &actor()).await.unwrap();
+    assert_eq!((of(&done).1, w.number(ended).await), (0, 1), "{:?}", done.failure);
+
+    // Another card of the member comes in and is the one to charge.
+    let other = "Tc0,Pa0,Ca,demo,tok_good_c0,card,Visa ending 1111,true";
+    let done = run_folder(&app, &cards(&[relabelled, other]), "a", true, &actor()).await.unwrap();
+    assert_eq!(of(&done), (1, 0, 0, 1, 0));
+    let account = w.get(&format!("/v1/billing/accounts/{}", w.accounts[0])).await;
+    assert_eq!((account["methods"].as_array().unwrap().len(), account["methods"][0]["label"].as_str()), (1, Some("Visa ending 1111")));
+    invoice(&w, 0, 1_000).await;
+    let paid = charge(&w, 0, 1_000).await;
+    let with: Uuid = sqlx::query_scalar("SELECT method_id FROM billing.payment WHERE id = $1::uuid").bind(id(&paid)).fetch_one(&w.pool).await.unwrap();
+    assert_ne!(with, method);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_removed_card_is_never_charged_again(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["declined", "good"]).await;
+    w.billed().await;
+    let method = removed(&w, 0).await;
+    removed(&w, 1).await;
+    // From here on it would be paid.
+    sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_good_again' WHERE id = $1").bind(method).execute(&w.pool).await.unwrap();
+    let tries = "SELECT count(*) FROM billing.payment WHERE club_id = $1";
+    assert_eq!(w.number(tries).await, 2);
+
+    let made = invoice(&w, 1, 2_000).await;
+    let today = harbor::billing::settings::today("America/New_York");
+    w.done(
+        "POST",
+        &format!("/v1/invoices/{}/installments", id(&made)),
+        json!({ "parts": [{ "due_on": today, "amount_minor": 1_000 }, { "due_on": today + chrono::Days::new(30), "amount_minor": 1_000 }] }),
+    )
+    .await;
+    for days in [0, 3, 11] {
+        sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
+        debts::installments(&app, w.club).await.unwrap();
+        debts::daily(&app, w.club).await.unwrap();
+        payments::loose_ends(&app, w.club, None).await.unwrap();
+    }
+    for asked in [json!(null), json!(method)] {
+        let r = w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "stored", "method_id": asked })).await;
+        assert_eq!((r.status, r.body["detail"].as_str()), (StatusCode::CONFLICT, Some("There is no way to pay on file.")));
+    }
+    let again = w.ask("POST", &format!("/v1/billing/methods/{method}"), json!({ "action": "use" })).await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+    let e = sqlx::query("UPDATE billing.payment_method SET is_default = true WHERE id = $1").bind(method).execute(&w.pool).await.unwrap_err();
+    assert!(e.to_string().contains("removed_is_not_the_default"), "{e}");
+    assert_eq!((w.number(tries).await, w.provider_took().await), (2, PRICE));
+
+    // Everybody who looks is told that there is nothing to charge.
+    let person: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
+    let desk = with_key(&app, &["people.read", "memberships.read", "billing.read"]).await;
+    let member = desk.get(&format!("/v1/people/{person}")).await;
+    assert_eq!(member.status, StatusCode::OK, "{}", member.body);
+    assert!(member.body["accounts"][0]["pays_with"].is_null(), "{}", member.body);
+    let list = desk.get("/v1/people?standing=no_payment_method").await;
+    assert_eq!((list.status, list.body.to_string().contains(&person.to_string())), (StatusCode::OK, true), "{}", list.body);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

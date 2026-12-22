@@ -651,11 +651,14 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need("billing.write")?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/methods/{id}"));
     let tx = &mut change.tx;
-    let row: Option<(Uuid, Option<String>)> =
-        sqlx::query_as("SELECT account_id, label FROM billing.payment_method WHERE id = $1 AND ended_at IS NULL").bind(id).fetch_optional(&mut **tx).await?;
-    let (account, label) = row.ok_or_else(|| Error::not_found("way to pay"))?;
+    let account: Option<Uuid> = sqlx::query_scalar("SELECT account_id FROM billing.payment_method WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
+    let account = account.ok_or_else(|| Error::not_found("way to pay"))?;
     let payer = hold(tx, account).await?;
     caller.need_at("billing.write", payer.club_id)?;
+    // Read once the payer is held, because somebody else may just have removed it.
+    let label: Option<Option<String>> =
+        sqlx::query_scalar("SELECT label FROM billing.payment_method WHERE id = $1 AND ended_at IS NULL").bind(id).fetch_optional(&mut **tx).await?;
+    let label = label.ok_or_else(|| Error::not_found("way to pay"))?;
     let done = match body.action.as_str() {
         "use" => {
             sqlx::query("UPDATE billing.payment_method SET is_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND is_default")

@@ -15,6 +15,7 @@ How Harbor bills members, takes payments and proves that the money adds up.
 | A payment is charged once | It is saved with an id of its own before the provider is asked, and that id is the key the provider knows it by |
 | No more is given back than was taken | The database adds up the refunds of a payment before it saves one |
 | A card number never reaches Harbor | The card is typed into the provider's own page. Harbor keeps the provider's reference |
+| A card that was removed is not charged again | It cannot be the default, no charge or retry picks it, it is not exported and an import leaves it removed |
 
 ## The ledger
 
