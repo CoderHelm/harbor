@@ -15,8 +15,8 @@
 *, *::before, *::after { box-sizing: border-box; }
 * { margin: 0; }
 html { -webkit-text-size-adjust: 100%; scroll-padding: 24px 0 96px; }
-body { background: var(--page); color: var(--text); font: 400 .9375rem/1.375rem "Figtree Variable", system-ui, sans-serif; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
-h1, h2 { color: var(--ink); font-weight: 700; font-variant-numeric: normal; text-wrap: balance; overflow-wrap: anywhere; }
+body { background: var(--page); color: var(--text); font: 400 .9375rem/1.375rem "Figtree Variable", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+h1, h2 { color: var(--ink); font-weight: 700; text-wrap: balance; overflow-wrap: anywhere; }
 h1 { font-size: 2.25rem; line-height: 2.625rem; letter-spacing: -.022em; }
 h2 { font-size: 1.3125rem; line-height: 1.75rem; letter-spacing: -.012em; }
 h3 { color: var(--ink); font-size: .9375rem; font-weight: 700; }
@@ -52,7 +52,7 @@ code, .code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .bar button.account { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #fff; color: #000; font-size: .8125rem; font-weight: 600; } .bar button.account:hover { color: #000; }
 .only-small, #menu { display: none; }
 .pages { border-bottom: 1px solid var(--line); } .pages > div { display: flex; align-items: center; gap: 28px; height: 60px; white-space: nowrap; }
-.pages b { margin-right: 8px; font-size: 1.125rem; font-weight: 700; font-variant-numeric: normal; } .pages nav { display: flex; gap: 28px; } .pages :is(a, .club) { color: var(--mute); } .pages a:hover, button.club:hover { color: var(--ink); } .pages [aria-current] { color: var(--ink); font-weight: 600; }
+.pages b { margin-right: 8px; font-size: 1.125rem; font-weight: 700; } .pages nav { display: flex; gap: 28px; } .pages :is(a, .club) { color: var(--mute); } .pages a:hover, button.club:hover { color: var(--ink); } .pages [aria-current] { color: var(--ink); font-weight: 600; }
 /* The open one is bolder. Its place is kept, so the others do not move */
 [data-words]::after { content: attr(data-words); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .club { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
@@ -61,7 +61,7 @@ code, .code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 
 /* A page */
 .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 32px; padding: 44px 0 28px; } .top > .actions { justify-content: flex-end; margin-top: 1px; } .top > div:not(.actions) { flex: 1; min-width: 0; }
-.top p { margin-top: 6px; max-width: 46em; font-size: 1.0625rem; line-height: 1.625rem; color: var(--mute); font-variant-numeric: normal; }
+.top p { margin-top: 6px; max-width: 46em; font-size: 1.0625rem; line-height: 1.625rem; color: var(--mute); }
 .person { align-items: center; gap: 24px; } .person > .actions { align-self: flex-start; margin-top: 8px; } .initials { display: grid; place-items: center; flex: none; width: 88px; height: 88px; border-radius: 50%; background: var(--soft); color: var(--mute); font-size: 1.625rem; font-weight: 600; }
 .views { display: flex; gap: 28px; margin-bottom: 24px; font-size: 1rem; overflow-x: auto; scrollbar-width: none; } .views a { flex: none; padding-bottom: 6px; border-bottom: 2px solid transparent; color: var(--mute); white-space: nowrap; } .views a:hover { color: var(--ink); } .views [aria-current] { border-color: var(--ink); color: var(--ink); font-weight: 600; } .views a:focus-visible { outline-offset: -2px; }
 .columns { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 72px; padding-top: 8px; }
@@ -81,6 +81,8 @@ thead th { padding: 0 16px 12px 0; border-bottom: 1px solid var(--ink); font-siz
 tbody > tr > * { padding: 17px 16px 17px 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; }
 tbody th, .log td { overflow-wrap: anywhere; } .log td:last-child { overflow-wrap: break-word; } .log time { white-space: nowrap; } .log .by { display: none; }
 tbody th { color: var(--ink); font-size: 1rem; font-weight: 600; } tr > :last-child { padding-right: 0; }
+/* Figures of one width, only where they stand under each other to be compared */
+td.right, .log time, .sum dd, .money-field input { font-variant-numeric: tabular-nums; } td small { font-variant-numeric: normal; }
 .first-big::first-letter { text-transform: uppercase; } .right { text-align: right; } .right + :is(th, td):not(.right) { padding-left: 32px; } td.right { white-space: nowrap; } td.right small { white-space: normal; }
 .list tbody tr { position: relative; } .opens { color: inherit; font-weight: inherit; text-align: left; } .opens::after { content: ""; position: absolute; inset: 0; } .list tbody tr:hover :is(.opens, span.link), .list tr:has(.opens:focus-visible) span.link, tr[aria-current] .opens { text-decoration: underline; text-underline-offset: 3px; }
 .opens:focus-visible { outline: none; } .opens:focus-visible::after { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 2px; } .list td :is(a, button) { position: relative; z-index: 1; }
@@ -107,7 +109,7 @@ input:is([type="checkbox"], [type="radio"]) { flex: none; width: 18px; height: 1
 form { display: grid; gap: 20px; }
 .field { display: grid; gap: 6px; align-content: start; min-width: 0; } .field > label { color: var(--ink); font-weight: 600; } .field > label small { display: inline; } .hint { font-size: .875rem; line-height: 1.25rem; color: var(--mute); } .wrong { font-size: .875rem; line-height: 1.25rem; color: var(--red); font-weight: 600; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 16px; }
-.tick { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.tick { display: flex; align-items: center; gap: 10px; min-height: 40px; } .dialog :is(.tick, .two) + .tick { margin-top: -12px; }
 .money-field, .date-field, .person-field { position: relative; display: block; } .money-field { width: 180px; } .date-field { width: 220px; max-width: 100%; } .two .date-field { width: auto; }
 .money-field > span { position: absolute; inset: 0 auto 0 14px; display: flex; align-items: center; color: var(--mute); } .field .money-field input { padding-left: 44px; text-align: right; } .field :is(.date-field:has(button), .person-field) input { padding-right: 44px; } :is(.date-field, .person-field) > .icon-button { position: absolute; right: 2px; top: 2px; }
 .quick { display: flex; flex-wrap: wrap; gap: 4px 20px; }

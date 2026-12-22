@@ -69,12 +69,15 @@ function Months({ months }: { months: Schemas["Month"][] }) {
   );
 }
 
-const latest = queryOptions({ queryKey: ["audit", "latest"], queryFn: () => ask(api.GET("/v1/audit-log", { params: { query: { limit: 5 } } })) });
+const latest = queryOptions({ queryKey: ["audit", "latest"], queryFn: () => ask(api.GET("/v1/audit-log", { params: { query: { limit: 50 } } })),
+  // Who signed in is on the activity page. One that was refused is news.
+  select: (d) => d.entries.filter((e) => !e.action.startsWith("session.")).slice(0, 5),
+});
 
-function Latest({ q }: { q: { data?: Schemas["AuditPage"]; error: unknown; refetch: () => unknown } }) {
+function Latest({ q }: { q: { data?: Schemas["AuditEntry"][]; error: unknown; refetch: () => unknown } }) {
   return (
     <Section title="Latest changes" aside={<Link to="/activity">All activity</Link>}>
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data?.entries.length ? <p className="quiet">None yet.</p> : <Entries entries={q.data.entries} />}
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data?.length ? <p className="quiet">None yet.</p> : <Entries entries={q.data} />}
     </Section>
   );
 }

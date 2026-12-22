@@ -142,7 +142,7 @@ function Waiting({ since, making, onStop }: { since: number; making?: boolean; o
   const gone = Math.max(0, Math.floor((Date.now() - since) / 1000));
   return (
     <Door title={making ? "Making your copy" : "Starting the demo"}>
-      <p role="status">{gone >= 60 ? "This is taking longer than usual. Harbor is still trying." : making ? "This takes a few seconds, or up to a minute when many people start at once." : "The database stops when nobody uses the demo. Starting it takes about 15 seconds, or up to a minute after a quiet day."}</p>
+      <p role="status">{gone >= 60 ? "This is taking longer than usual. Harbor is still trying." : making ? "This takes a few seconds, or up to a minute when many people start at once." : "This takes about 15 seconds, or up to a minute after a quiet day."}</p>
       <div className="so-far"><progress aria-label={making ? "Making your copy" : "Starting"} /><span className="quiet">{count(gone)} s</span></div>
       {onStop && <div className="actions"><Button onClick={onStop}>Stop waiting</Button></div>}
     </Door>

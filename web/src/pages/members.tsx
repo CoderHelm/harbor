@@ -6,6 +6,7 @@ import { useClub } from "../club";
 import { age, count, money, phone } from "../format";
 import { useMay } from "../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Search, stateWord, Views } from "../ui";
+import { wrongIn } from "./memberships/saving";
 import { howMany, useCount, useOverview } from "./people";
 
 const views = [["", "All"], ["owes", "Owing"], ["frozen", "Frozen"], ["ending_soon", "Leaving soon"]] as const;
@@ -84,7 +85,7 @@ export function AddPerson({ onClose, clubs, club, typed = "", onAdded }: { onClo
     // Something was put right, so the next press is a new request.
     onError: () => Object.assign(key, once()),
   });
-  const wrong = (field: string) => (add.error instanceof Failure && add.error.field === field ? add.error.message : undefined);
+  const wrong = wrongIn(add, ["first_name", "last_name"]);
   const placed = add.error instanceof Failure && ["first_name", "last_name", "birth_date", "email", "phone"].includes(add.error.field ?? "");
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); if (!add.isPending) add.mutate(new FormData(e.currentTarget)); };
   return (

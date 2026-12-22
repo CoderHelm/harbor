@@ -26,7 +26,7 @@ export function ScheduleSetup() {
   const close = () => setOpen(undefined);
   const s = q.data;
   const buttons: Record<string, string> = { "": "Add a class", rooms: "Add a room", rules: "Add a rule", levels: "Add a level" };
-  const titles: Record<string, string> = { "": "What you teach", rooms: "Rooms", rules: "Booking rules", levels: "Levels and qualifications" };
+  const titles: Record<string, string> = { "": "Set up", rooms: "Rooms", rules: "Booking rules", levels: "Levels and qualifications" };
   if (!(view in titles)) return <Page title="Not found"><Empty title="There is nothing at this address" /></Page>;
   const groups = s?.groups.map((g) => ({ g, its: s.activities.filter((a) => a.group_id === g.id && (!a.club_id || a.club_id === id)) })) ?? [];
   return (

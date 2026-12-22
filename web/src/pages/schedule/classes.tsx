@@ -42,11 +42,11 @@ export function Classes() {
   const inView = (shown?.sessions ?? []).filter((s) => s.state !== "cancelled" && (view === "week" || dayOf(s.starts_local) === day));
   const booked = inView.reduce((n, s) => n + s.taken, 0);
   const planned = span.data?.planned ?? 0;
-  const about = shown && (inView.length ? `${many(inView.length, "class", "classes")}, ${many(booked, "person", "people")} booked.` : "No classes.");
+  const about = shown && `${inView.length ? `${many(inView.length, "class", "classes")}, ${many(booked, "person", "people")} booked.` : "No classes."}${planned > 0 ? ` ${many(planned, "planned class is", "planned classes are")} not public yet.` : ""}`;
   const now = span.data?.now_local.slice(0, 10) ?? here;
   return (
     <Page title={view === "week" ? daySpan(from, to) : longDay(day)} about={about} actions={<>
-      {writes && planned > 0 && <><span className="quiet">{many(planned, "planned class", "planned classes")} not public yet</span><Button onClick={() => setPublishing(true)}>Publish</Button></>}
+      {writes && planned > 0 && <Button onClick={() => setPublishing(true)}>Publish</Button>}
       {writes && <Button kind="main" onClick={() => setAdding({ local: `${day}T09:00`, space: room || undefined, coach: coach || undefined })}>Add a class</Button>}
     </>}>
       <nav className="days" aria-label="Days">

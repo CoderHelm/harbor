@@ -21,7 +21,7 @@
 
 /* One day */
 .agenda { table-layout: fixed; } .agenda thead th:nth-child(1) { width: 12.2%; } .agenda thead th:nth-child(2) { width: 21.9%; } .agenda thead th:nth-child(3) { width: 16.3%; } .agenda thead th:nth-child(4) { width: 14.7%; } .agenda thead th:nth-child(5) { width: 14%; }
-body:has(.drawer) .agenda thead th:nth-child(1) { width: 90px; } .agenda .time b { white-space: nowrap; }
+body:has(.drawer) .agenda thead th:nth-child(1) { width: 90px; } .agenda .time b { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .agenda tbody tr { position: relative; } .agenda tbody th { width: auto; } .agenda .time b { font-size: 1rem; } .agenda .act { text-align: right; } .agenda tbody tr:hover .opens { text-decoration: underline; text-underline-offset: 3px; }
 .agenda .over :is(b, th, td) { color: var(--mute); }
 
