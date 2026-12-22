@@ -1,6 +1,6 @@
 # Events and webhooks
 
-Each change to a person, and each finished import, leaves an event, saved in the same transaction. On AWS it is put on an EventBridge bus in your account, where your own software can pick it up.
+Each change to a person or to the schedule, and each finished import, leaves an event, saved in the same transaction. On AWS it is put on an EventBridge bus in your account, where your own software can pick it up.
 
 The shape of an event and what is promised about delivery are in [API and events](spec/04-api-and-events.md#events).
 
@@ -11,6 +11,7 @@ The shape of an event and what is promised about delivery are in [API and events
 | `person.created` | A person is added | Empty |
 | `person.updated` | A person is changed | `changed`: the names of the fields |
 | `person.note_added` | A note is written | `note_id` |
+| `session.*`, `booking.*`, `enrolment.*`, `cover.*` and others | The schedule changes, or somebody books, comes or gives a place back | [The list](spec/04-api-and-events.md#what-the-schedule-tells) |
 | `import.finished` | An import has loaded | `source`, `reconciled`, and how many rows were `created`, `updated`, `same`, `kept` and `refused` |
 
 An event never holds a name, an email or the text of a note. Ask the API for those, with your own key.

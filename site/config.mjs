@@ -8,6 +8,8 @@ export const DEMO = { url: "https://demo.harborforclubs.com", live: false };
 /**
  * The docs, in reading order. `file` is where the text lives in the repository. There is no second copy.
  * Every Markdown file in a section's `folder` is added by itself, after the pages named here or before them if `first` is set.
+ * With `waits` the folder is left out until no link or picture in it is missing, and the build says what it waits for.
+ * Take `waits` away once the folder is out, so that a broken link stops the build and cannot hide the section.
  * Its front matter may say title, menu, description, order, version, building (true) and print (true).
  */
 export const DOCS = [
@@ -15,15 +17,15 @@ export const DOCS = [
     { slug: "try-it", file: "docs/try-it.md", name: "Try it on your machine", about: "Harbor with an invented club, in one command." },
     { slug: "status", file: "docs/status.md", name: "What works today", about: "What works, what is being built, and what has been proven." },
   ] },
-  { name: "Moving to Harbor", folder: "docs/moving", first: true, pages: [
+  { name: "Moving to Harbor", folder: "docs/moving", waits: true, first: true, pages: [
     { slug: "moving-in", file: "docs/moving-in.md", name: "Moving your data in", about: "Send any export, match, check, load, prove." },
     { slug: "how-a-move-goes", file: "docs/spec/05-moving-your-data.md", name: "How a move goes", about: "Every step from the first test to the day you switch, and back if you must." },
     { slug: "import-format", file: "docs/import-format-v1.md", name: "Import format", about: "Every file and every column, version 1." },
     { slug: "taking-data-out", file: "docs/taking-data-out.md", name: "Taking your data out", about: "The same plain files, whenever you ask." },
   ] },
   { name: "Using Harbor", folder: "docs/using", first: true, pages: [] },
-  { name: "Payments", folder: "docs/payments", first: true, pages: [] },
-  { name: "Developers", folder: "docs/developers", first: true, pages: [
+  { name: "Payments", folder: "docs/payments", waits: true, first: true, pages: [] },
+  { name: "Developers", folder: "docs/developers", waits: true, first: true, pages: [
     { slug: "api", file: "docs/api.md", name: "API reference", about: "Every route, generated from the code." },
     { slug: "api-rules", file: "docs/spec/04-api-and-events.md", name: "API and events", about: "What every route and every event has in common." },
     { slug: "events", file: "docs/events.md", name: "Events and webhooks", about: "What Harbor tells your other software." },

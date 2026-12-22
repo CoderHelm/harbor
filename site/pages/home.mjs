@@ -13,7 +13,7 @@ export function home({ photo, code, status }) {
 <section class="hero">
   ${photo("swimmer", "A swimmer glides through a dark pool, early in the morning", { first: true })}
   <div class="wrap"><h1>Club software that belongs to your club.</h1>
-  <p>Members, families, memberships and balances in one place. Open source, and it runs in your own AWS account.</p>
+  <p>Members, families, memberships and classes in one place. Open source, and it runs in your own AWS account.</p>
   <p class="go">${first}<a class="pill clear" href="/docs/">Read the docs</a></p></div>
 </section>
 

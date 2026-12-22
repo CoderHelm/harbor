@@ -5,7 +5,7 @@
 import { mark } from "./shell.mjs";
 
 /** What works today is drawn as it is in Harbor now, with the areas it has now. */
-const NOW = ["Today", "Members", "Plans"], NEXT = ["Today", "Schedule", "Members", "Billing", "Plans"];
+const NOW = ["Today", "Schedule", "Members", "Plans"], NEXT = ["Today", "Schedule", "Members", "Billing", "Plans"];
 /** One screen: the black bar, the name of the area, the page, and a line under it that says whether it exists. */
 const screen = (area, says, body, { building = true, cls = "" } = {}) => `<figure class="screen ${cls}"><div class="glass">
 <div class="ui-bar" aria-hidden="true"><b>${mark}Harbor</b>${(building ? NEXT : NOW).map((a) => `<span${a === area ? ' class="on"' : ""}>${a}</span>`).join("")}<span class="far">Settings</span><i>MM</i></div>
@@ -34,14 +34,14 @@ export const junia = screen("Members", "Everything about one person on one page.
 <div class="ui-aside"><p><b>Household</b></p><p><u>Amara Okafor</u><br><u>Emeka Okafor</u><br><u>Theo Okafor</u>, 13<small>Amara can book, pay, pick up, and sign for Junia</small><small>Emeka can book and pick up for Junia</small></p>
 <p><b>Notes</b></p><p>Allergic to latex. Swim caps are in the drawer under the desk.<small>Front desk, Sep 17, 2026</small></p></div></div>`, { building: false });
 
-export const schedule = screen("Schedule", "The day's classes, with what needs you in red.", top("Tuesday, December 22", "9 classes, 128 people booked", pill("Add a class", "black"))
+export const schedule = screen("Schedule", "Members cannot book for themselves yet.", top("Tuesday, December 22", "9 classes, 128 people booked.", pill("Add a class", "black"))
   + `<p class="ui-days" aria-hidden="true">${["Mon 21", "Tue 22", "Wed 23", "Thu 24", "Fri 25", "Sat 26", "Sun 27"].map((d) => { const [a, b] = d.split(" "); return `<span${b === "22" ? ' class="on"' : ""}>${a}<b>${b}</b></span>`; }).join("")}</p>`
-  + list("Classes on Tuesday", ["Time", "Class", "Coach", "Booked", ""], [
-    [["06:00", "45 min"], ["Ride 45", "Studio 1"], "Mateo", "20 of 20<small>3 waiting</small>", pill("View")],
-    [["07:15", "60 min"], ["Yoga flow", "Hall"], "Lena", "14 of 16", pill("View")],
-    [["09:30", "50 min"], ["Barre", "Studio 2"], bad("No coach"), "10 of 14", pill("Find cover")],
-    [["17:15", "45 min"], ["Kids swim", "Pool"], "Ines", "7 of 8", pill("Check in")],
-  ], "times"));
+  + list("Classes on Tuesday", ["Time", "Class", "Coach", "Room", "Booked", ""], [
+    [["7:00 AM", "60 min"], ["Morning Flow", "Yoga"], "Ines", "Studio 1", "14 of 16", pill("View")],
+    [["10:00 AM", "50 min"], ["Mat Pilates", "Pilates"], bad("Needs cover"), "Studio 2", "10 of 14", pill("Find cover")],
+    [["5:15 PM", "45 min"], ["Swimmers", "Swimming"], "Rafael", "Small Pool", "7 of 8", pill("View")],
+    [["6:30 PM", "45 min"], ["Row 45", "Rowing"], "Maya", "Rowing Loft", "12 of 12<small>3 waiting</small>", pill("View")],
+  ], "times"), { building: false });
 
 export const desk = `<figure class="screen desk-screen"><div class="glass"><div class="ui ui-desk"><p class="ui-find">theo</p><div class="ui-who"><span class="face big" aria-hidden="true">TO</span><div><p class="ui-name">Theo Okafor</p><p class="ui-answer good">Come in</p><p class="ui-sub">One Club. Booked for Row 45 at 18:30, Studio 2.</p></div></div><p class="ui-go">${pill("Check in", "black")}${pill("Somebody else")}</p></div></div>
 <figcaption><strong>Being built.</strong> The front desk gives one of three answers, as words: Come in, Ask first, Please wait.</figcaption></figure>`;

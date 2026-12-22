@@ -7,7 +7,7 @@ import { api, routes } from "./lib/api.mjs";
 import { store } from "./lib/files.mjs";
 import { esc, plain } from "./lib/html.mjs";
 import { codeBlock, page as render, part, twin } from "./lib/markdown.mjs";
-import { PAGES, SECTIONS } from "./lib/pages.mjs";
+import { PAGES, SECTIONS, WAITING } from "./lib/pages.mjs";
 import { home } from "./pages/home.mjs";
 import { docs, docsHome, shell } from "./pages/shell.mjs";
 
@@ -39,7 +39,7 @@ export function build(dist = join(HERE, "dist")) {
 
   const pages = [], index = [], whole = [];
   const add = (path, options) => { pages.push({ path, ...options }); };
-  add("/", { title: "Harbor: club software that belongs to your club", front: true, kind: "home-page", about: "Members, families, memberships and balances in one place. Open source, in your own AWS account. Moving in starts with the files your old system exports.", body: home({ photo, code: codeBlock, status }) });
+  add("/", { title: "Harbor: club software that belongs to your club", front: true, kind: "home-page", about: "Members, families, memberships and classes in one place. Open source, in your own AWS account. Moving in starts with the files your old system exports.", body: home({ photo, code: codeBlock, status }) });
   add("/docs/", { title: "Docs", about: "How to try Harbor, install it on AWS, move your club in and out, and use its API.", kind: "docs-page", body: docsHome({ status }) });
   for (const p of PAGES) {
     const out = render(p.body, p.file, { picture });
@@ -85,4 +85,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!existsSync(join(HERE, "node_modules"))) throw new Error("Run npm ci first.");
   const { dist, pages } = build();
   console.log(`${pages.length} pages in ${dist}`);
+  for (const { folder, missing } of WAITING) console.log(`${process.env.GITHUB_ACTIONS ? "::warning::" : ""}${folder} is left out of the site until it is whole: ${missing.join(", ")}`);
 }

@@ -57,4 +57,4 @@ Say only what Harbor does today. Mark a page about something that is not finishe
 | A file's name on its code | `` ```js title="join.jsx" `` |
 | A picture | `![What it shows](pictures/match-light.webp)`, taken at twice the size it is shown at. `match-dark.webp` beside it is used in the dark, and `match-phone-light.webp` beside `match-wide-light.webp` on a phone |
 
-A link to a file that does not exist, a heading that is gone or a picture without words stops the build.
+A link to a file that does not exist, a heading that is gone or a picture without words stops the build. A folder with `waits: true` in `site/config.mjs` is left out until every link and picture in it is there, and the build says what it waits for. Take `waits` away once the folder is out.

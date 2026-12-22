@@ -3,7 +3,7 @@
 This is the one page that says how far along Harbor is. Everything else links here.
 
 <!-- short -->
-**Harbor is being built and is not ready to run a club yet.** Moving a club in and out, people, families, plans, memberships and balances work today. Billing runs, bookings, the front desk and doors do not exist yet.
+**Harbor is being built and is not ready to run a club yet.** Moving a club in and out, people, families, plans, memberships, balances and the schedule work today. Billing runs, the front desk and doors do not exist yet, and members cannot book for themselves.
 <!-- /short -->
 
 ## The install on AWS
@@ -20,7 +20,8 @@ When you do install it, use an account that holds nothing you need, and [tell us
 - **Moving out.** One button or one command writes everything back as plain files.
 - **People and families.** One record for each person, with households, who may do what for whom, contacts, notes and the keys they had in the old system.
 - **Plans, memberships and balances**, as they were brought in, with who pays and who is covered.
-- **The back office** for all of that: today, members, plans, moving data, activity and updates. Light, dark and on a phone.
+- **The schedule**, for staff: classes and the weekly plan, coaches and cover, rooms and closures, lessons, camps and leagues, bookings, waitlists and check in. A fee or a program is noted and not charged.
+- **The back office** for all of that: today, schedule, members, plans, moving data, activity and updates. Light, dark and on a phone.
 - **The API** behind it, with keys and permissions, an audit log, and events on AWS.
 - **Installing, updating and removing** as one CloudFormation stack.
 
@@ -31,7 +32,8 @@ When you do install it, use an account that holds nothing you need, and [tell us
 - Joining, freezing, cancelling and changing a plan in Harbor.
 - Publishing what you sell and show: draft, preview, a second person approves, publish on a date, go back.
 - Invoices, monthly billing runs, payments and refunds.
-- Timetables, classes, courses and bookings.
+- Booking by members themselves, and messages about a booking.
+- Bringing classes and bookings over from an old system.
 - The front desk, door codes and cards.
 - Contracts, waivers, signatures and messages.
 - A login for members.

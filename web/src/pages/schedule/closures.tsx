@@ -1,0 +1,114 @@
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { Link, useParams } from "react-router";
+import api, { type Schemas } from "../../api";
+import { many } from "../../format";
+import { Button, Choose, DateField, Dialog, Empty, Failed, Field, List, Loading, Page, PersonField, Problem, type Someone, Views } from "../../ui";
+import { ask, longDay, loose, useChange, useLists, useOneClub, useSpan, wrong } from "./data";
+import { HoldForm, NewHold } from "./hold-form";
+import { dayOf, localOf, shift, span } from "./plan";
+import "../schedule.css";
+
+type Rental = Schemas["Rental"];
+const answers: Record<string, string> = { approved: "Approved", declined: "Declined", withdrawn: "Withdrawn" };
+
+/** When rooms are closed or kept, and who asks to rent one. */
+export function Closures() {
+  const { "*": view = "" } = useParams();
+  const { club, id } = useOneClub();
+  const rentals = useQuery({ queryKey: ["schedule", "rentals", id], enabled: id !== "", queryFn: () => ask(api.GET("/v1/rentals", { params: { query: { club_id: id } } })) });
+  const today = useMemo(() => localOf(Date.now() / 60_000 - new Date().getTimezoneOffset()).slice(0, 10), []);
+  const [adding, setAdding] = useState(false);
+  const waiting = rentals.data?.filter((r) => r.state === "asked").length;
+  const asks = view === "requests";
+  return (
+    <Page title={asks ? "Requests to rent" : "Closures"} about={asks ? undefined : club && `When rooms at ${club.name} are closed or kept for something else, in the next six weeks.`} actions={<Button kind="main" onClick={() => setAdding(true)}>{asks ? "Add a request" : "Close a room"}</Button>}>
+      <Views label="Closures" items={[{ to: "/closures", name: "Closed rooms", end: true }, { to: "/closures/requests", name: "Requests to rent", count: waiting || undefined }]} />
+      {asks ? (rentals.error ? <Failed error={rentals.error} again={() => rentals.refetch()} /> : !rentals.data ? <Loading rows={5} /> : <Rentals rows={rentals.data} />) : <Closed club={id} from={today} onAdd={() => setAdding(true)} />}
+      {adding && (asks ? <AskForm club={id} day={shift(today, 7)} onClose={() => setAdding(false)} /> : <NewHold club={id} local={`${today}T09:00`} onClose={() => setAdding(false)} />)}
+    </Page>
+  );
+}
+
+function Closed({ club, from, onAdd }: { club: string; from: string; onAdd: () => void }) {
+  const q = useSpan(club, from, shift(from, 41));
+  const [open, setOpen] = useState<Schemas["Hold"]>();
+  if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
+  if (!q.data) return <Loading rows={5} />;
+  if (!q.data.holds.length) return <Empty title="No room is closed" action={<Button onClick={onAdd}>Close a room</Button>}>Every room is open for the next six weeks.</Empty>;
+  return (
+    <>
+      <List label="Closed rooms" first="What for" rows={q.data.holds} id={(h) => h.id} name={(h) => h.title} sub={(h) => h.kind_name} open={setOpen} columns={[
+        { name: "Room", cell: (h) => h.space }, { name: "When", phone: true, cell: (h) => <>{longDay(dayOf(h.starts_local))}<small>{span(h)}</small></> },
+      ]} />
+      {open && <HoldForm hold={open} onClose={() => setOpen(undefined)} />}
+    </>
+  );
+}
+
+function Rentals({ rows }: { rows: Rental[] }) {
+  const [open, setOpen] = useState<Rental>();
+  if (!rows.length) return <Empty title="Nobody has asked to rent a room" />;
+  return (
+    <>
+      <List label="Requests to rent" first="Who" rows={rows} id={(r) => r.id} name={(r) => r.person} sub={(r) => r.purpose} open={setOpen} columns={[
+        { name: "Room", cell: (r) => <>{r.space}{r.people && <small>{many(r.people, "person", "people")}</small>}</> },
+        { name: "When", cell: (r) => <>{longDay(dayOf(r.starts_local))}<small>{span(r)}</small></> },
+        { name: "Answer", phone: true, cell: (r) => (r.state !== "asked" ? answers[r.state] : r.taken ? <Problem>Room is taken</Problem> : "Waiting for you") },
+      ]} />
+      {open && <Answer r={open} onClose={() => setOpen(undefined)} />}
+    </>
+  );
+}
+
+function Answer({ r, onClose }: { r: Rental; onClose: () => void }) {
+  const [words, setWords] = useState("");
+  const [no, setNo] = useState(false);
+  const send = useChange((state: string, key) => ask(api.POST("/v1/rentals/{id}/answer", { params: { path: { id: r.id } }, headers: key, body: { state, answer: words || null } })), (_, state) => { onClose(); return state === "approved" ? `${r.space} is kept for ${r.person}.` : "Request declined."; });
+  const waiting = r.state === "asked";
+  return (
+    <Dialog title={`${r.person}, ${r.space}`} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (!send.isPending) send.mutate(no ? "declined" : "approved"); }} noValidate>
+        {loose(send.error, "answer") && <Failed error={send.error} />}
+        <p>{r.purpose}. {longDay(dayOf(r.starts_local))}, {span(r)}{r.people ? `, for ${many(r.people, "person", "people")}` : ""}.</p>
+        <p><Link className="link" to={`/members/${r.person_id}`}>See {r.person}</Link></p>
+        {!waiting && <p className="quiet">{answers[r.state]}{r.answer && `. ${r.answer}`}</p>}
+        {waiting && r.taken && <p><Problem>Something else fills {r.space} then.</Problem> Decline with another time, or move what is there first.</p>}
+        {waiting && (no || r.taken) && <Field label="Why not" hint="The person asking can read it." value={words} error={wrong(send.error, "answer")} onChange={(e) => { setWords(e.target.value); setNo(true); }} />}
+        <footer>{!waiting ? <Button onClick={onClose}>Close</Button> : no || r.taken ? <><Button onClick={() => (r.taken ? onClose() : setNo(false))}>Back</Button><Button type="submit" kind="main" busy={send.isPending} disabled={!words.trim()}>Decline</Button></> : <><Button onClick={() => setNo(true)}>Decline</Button><Button type="submit" kind="main" busy={send.isPending}>Approve</Button></>}</footer>
+      </form>
+    </Dialog>
+  );
+}
+
+function AskForm({ club, day: first, onClose }: { club: string; day: string; onClose: () => void }) {
+  const lists = useLists(club);
+  const [who, setWho] = useState<Someone | null>(null);
+  const [space, setSpace] = useState("");
+  const [day, setDay] = useState<string | null>(first);
+  const [time, setTime] = useState("18:00");
+  const [minutes, setMinutes] = useState("60");
+  const [purpose, setPurpose] = useState("");
+  const [people, setPeople] = useState("");
+  const save = useChange((_: void, key) => ask(api.POST("/v1/rentals", { headers: key, body: { person_id: who!.id, space_id: space, starts_local: `${day}T${time}`, minutes: Number(minutes), purpose, people: Number(people) || null } })), () => { onClose(); return "Request added. The room is kept once you approve it."; });
+  const own = ["person_id", "space_id", "starts_local", "minutes", "purpose", "people"];
+  return (
+    <Dialog title="Add a request" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
+        {loose(save.error, ...own) && <Failed error={save.error} />}
+        <PersonField label="Who asks" value={who} onChange={setWho} error={wrong(save.error, "person_id")} />
+        <Field label="What for" value={purpose} error={wrong(save.error, "purpose")} onChange={(e) => setPurpose(e.target.value)} />
+        <div className="two">
+          <Choose label="Room" value={space} error={wrong(save.error, "space_id")} onChange={(e) => setSpace(e.target.value)}><option value="">Choose a room</option>{lists.spaces.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Choose>
+          <Field label="People" optional inputMode="numeric" value={people} error={wrong(save.error, "people")} onChange={(e) => setPeople(e.target.value.replace(/\D/g, ""))} />
+        </div>
+        <DateField label="Day" value={day} onChange={setDay} />
+        <div className="two">
+          <Field label="Starts at" type="time" step={300} value={time} error={wrong(save.error, "starts_local")} onChange={(e) => setTime(e.target.value)} />
+          <Field label="Minutes" inputMode="numeric" value={minutes} error={wrong(save.error, "minutes")} onChange={(e) => setMinutes(e.target.value.replace(/\D/g, ""))} />
+        </div>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!who || !space || !day || !purpose.trim() || !Number(minutes)}>Add request</Button></footer>
+      </form>
+    </Dialog>
+  );
+}

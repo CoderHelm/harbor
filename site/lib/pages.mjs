@@ -1,6 +1,6 @@
 /** Finds every page of the docs: the ones named in config.mjs, and whatever else is in a section's folder. */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DOCS } from "../config.mjs";
 import { slug } from "./html.mjs";
 
@@ -21,9 +21,21 @@ export function read(file) {
 
 const words = (md) => md.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
 
+/** What a file links to or shows that is not in the repository. */
+export function gaps(file, body) {
+  const text = body.replace(/^( *)(`{3,})[\s\S]*?^\1\2 *$/gm, "").replace(/`[^`\n]*`/g, "");
+  return [...text.matchAll(/\]\(([^)\s#]+)(?:#[^)\s]*)?\)/g)].map((m) => m[1]).filter((to) => !/^([a-z]+:|\/)/i.test(to) && !existsSync(join(ROOT, dirname(file), decodeURI(to)))).map((to) => `${file} needs ${to}`);
+}
+/** What is missing from the folders that wait until they are whole. */
+export const WAITING = [];
+
 const named = new Set(DOCS.flatMap((s) => s.pages.map((p) => p.file)));
-function found({ folder }) {
+function found({ folder, waits }) {
   if (!existsSync(join(ROOT, folder))) return [];
+  if (waits) {
+    const missing = readdirSync(join(ROOT, folder)).filter((f) => f.endsWith(".md")).flatMap((f) => gaps(`${folder}/${f}`, read(`${folder}/${f}`).body));
+    if (missing.length) { WAITING.push({ folder, missing }); return []; }
+  }
   return readdirSync(join(ROOT, folder)).filter((f) => f.endsWith(".md") && !named.has(`${folder}/${f}`)).map((f) => {
     const file = `${folder}/${f}`, { meta, body } = read(file), stem = basename(f, ".md"), home = /^(readme|index)$/i.test(stem);
     const heading = body.match(/^# (.+)$/m)?.[1];

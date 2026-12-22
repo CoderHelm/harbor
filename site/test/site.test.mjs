@@ -8,6 +8,7 @@ import { build } from "../build.mjs";
 import { SITE } from "../config.mjs";
 import { TEMPLATE } from "../infra/headers.mjs";
 import { store } from "../lib/files.mjs";
+import { gaps } from "../lib/pages.mjs";
 import { page as render } from "../lib/markdown.mjs";
 import { PAGES } from "../lib/pages.mjs";
 
@@ -113,6 +114,11 @@ test("a plan over weeks becomes rows with bars, and a line it cannot read stops 
   const plan = (last) => render("# T\n\n```mermaid\ngantt\n  dateFormat YYYY-MM-DD\n  section Desk\n  Old system :a, 2030-01-07, 28d\n  Harbor :active, b, after a, " + last + "\n```\n", "docs/costs.md", {}).html;
   assert.match(plan("3w"), /Harbor<\/span><svg[^>]*aria-label="weeks 5 to 7">.*class="active" x="571.4" width="428.6"/);
   assert.throws(() => plan("soon"), /cannot be drawn/);
+});
+
+test("a folder that waits names each link and picture that is missing, and nothing in code", () => {
+  const text = "[a](costs.md#x) [b](gone.md) ![c](images/gone.png) [d](https://example.com) [e](#here) `[f](no.md)`\n\n```md\n[g](no.md)\n```\n";
+  assert.deepEqual(gaps("docs/status.md", text), ["docs/status.md needs gone.md", "docs/status.md needs images/gone.png"]);
 });
 
 test("security.txt has not run out", () => {
