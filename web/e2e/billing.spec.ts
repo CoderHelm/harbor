@@ -108,3 +108,34 @@ test("a paid bill gives the money back or keeps it as credit, and never both", a
   await expect(page.getByRole("dialog").getByRole("button", { name: /^Refund / })).toBeVisible();
   await page.screenshot({ path: "shots/billing-refund.png" });
 });
+
+test("a page to pay on that the desk closed says so, and asks for nothing", async ({ page }) => {
+  const debt = (await debts(page)).filter((d) => d.person_id && !d.in_flight).at(-1)!;
+  await page.goto(`/members/${debt.person_id}/payments`);
+  await page.getByRole("button", { name: "More", exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Make a link to pay" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Make the link" }).click();
+  const secret = new URL((await dialog.locator("code").textContent())!).hash;
+  // Two tabs come to the same page.
+  const other = await page.context().newPage();
+  for (const tab of [page, other]) {
+    await tab.goto("about:blank");
+    await tab.goto(`/pay${secret}`);
+    await tab.getByRole("button", { name: /pay$/i }).click();
+    await expect(tab).toHaveURL(/pretend-pay/);
+  }
+  expect(page.url()).toBe(other.url());
+
+  await page.goto(`/members/${debt.person_id}/payments`);
+  await page.getByRole("button", { name: "Take payment" }).click();
+  await dialog.getByLabel("How").selectOption("cash");
+  await dialog.getByRole("button", { name: /^Record / }).click();
+  await expect(dialog.getByText(/Harbor is closing it/)).toBeVisible();
+
+  // The payer paid nothing there, and comes back to the link.
+  await other.goto(`/pay${secret}`);
+  await expect(other.getByRole("heading", { name: "The payment page is closed" })).toBeVisible();
+  await expect(other.getByRole("button")).toHaveCount(0);
+  await sound(other, "billing a closed page to pay on");
+});
