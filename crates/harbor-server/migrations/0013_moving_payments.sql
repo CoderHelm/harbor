@@ -469,9 +469,10 @@ CREATE TABLE billing.switch_exception (
   -- both are empty for something that is about the whole club
   membership_id  uuid REFERENCES memberships.membership (id),
   problem        text NOT NULL,
-  -- something about the whole club that is fine for the people who move first is asked again
-  -- when the rest of the club moves
+  -- Something about the whole club that is fine for people who move first is asked again for
+  -- every other group and for the rest of the club. Without a turn it is for the next group.
   covers         text NOT NULL DEFAULT 'club' CHECK (covers IN ('club', 'people')),
+  turn_id        uuid REFERENCES platform.move_turn (id),
   note           text NOT NULL CHECK (note <> ''),
   -- what the list said about it when it was taken on
   said           text,
@@ -481,8 +482,18 @@ CREATE TABLE billing.switch_exception (
   settled_at     timestamptz,
   settled_by     jsonb,
   settled_why    text,
-  UNIQUE NULLS NOT DISTINCT (club_id, account_id, membership_id, problem, covers)
+  UNIQUE NULLS NOT DISTINCT (club_id, account_id, membership_id, problem, covers, turn_id),
+  CHECK (covers = 'people' OR turn_id IS NULL)
 );
+
+CREATE FUNCTION billing.taken_on_for_this_turn() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE billing.switch_exception e SET turn_id = NEW.id FROM platform.move m
+    WHERE m.id = NEW.move_id AND e.club_id = m.club_id AND e.covers = 'people' AND e.turn_id IS NULL AND e.settled_at IS NULL;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER taken_on_for_this_turn AFTER INSERT ON platform.move_turn FOR EACH ROW
+  WHEN (NEW.what = 'people' AND NOT NEW.rehearsal) EXECUTE FUNCTION billing.taken_on_for_this_turn();
 
 -- Why Harbor may not see whom the old system still charges, or null when the newest notice of
 -- every provider account that is used leaves nothing out.
@@ -505,11 +516,11 @@ CREATE FUNCTION billing.old_charges_unseen(club uuid) RETURNS text LANGUAGE sql 
   WHERE x.what <> 'nothing' ORDER BY array_position(ARRAY['payer', 'silent', 'blind', 'how'], x.what) LIMIT 1
 $$;
 
--- The same, or null once somebody took it on by name for what moves: 'club', or 'people' who come
--- first. While it says something, payments do not move.
-CREATE FUNCTION billing.unseen_open(club uuid, what text DEFAULT 'club') RETURNS text LANGUAGE sql STABLE AS $$
+-- The same, or null once somebody took it on by name for what moves: the 'club', or the 'people' of
+-- a turn, or of the next one while there is no turn yet. While it says something, payments do not move.
+CREATE FUNCTION billing.unseen_open(club uuid, what text DEFAULT 'club', turn uuid DEFAULT NULL) RETURNS text LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM billing.switch_exception e
-      WHERE e.club_id = club AND e.account_id IS NULL AND e.problem = 'old_charges_unseen' AND e.settled_at IS NULL AND (e.covers = 'club' OR what = 'people'))
+      WHERE e.club_id = club AND e.account_id IS NULL AND e.problem = 'old_charges_unseen' AND e.settled_at IS NULL AND (e.covers = 'club' OR (what = 'people' AND e.turn_id IS NOT DISTINCT FROM turn)))
     THEN billing.old_charges_unseen(club) END
 $$;
 

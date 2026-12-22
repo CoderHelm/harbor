@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
-import { date, dayOf, moment, money } from "../../format";
+import { date, dayOf, many, moment, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, List, Loading, Problem, Section, Tick, toast } from "../../ui";
 import { PaymentPanel } from "./payment";
 import { useDo, wrong, Wrong } from "./shared";
@@ -40,7 +40,7 @@ export function ToDecide({ club }: { club?: string }) {
       )}
       {unseen.error ? <Failed error={unseen.error} again={() => unseen.refetch()} /> : unseen.data && unseen.data.length > 0 && (
         <Section title="Harbor may not see what the old system charges">
-          <List label="Harbor may not see what the old system charges" first="Club" rows={unseen.data} id={(u) => u.id} name={(u) => u.club} sub={(u) => u.covers === "people" && "Those who moved first"} open={setSettling} current={settling?.id} columns={[
+          <List label="Harbor may not see what the old system charges" first="Club" rows={unseen.data} id={(u) => u.id} name={(u) => u.club} sub={(u) => [u.covers === "people" ? u.group ?? "The next people who move first" : "The whole club", u.size != null && (u.covers === "people" ? many(u.size, "person", "people") : many(u.size, "payer"))].filter(Boolean).join(", ")} open={setSettling} current={settling?.id} columns={[
             { name: "What to do", phone: true, cell: (u) => <Problem>{u.said}</Problem> },
             { name: "Taken on by", cell: (u) => <>{u.accepted_by}<small>{moment(u.created_at)}</small></> },
           ]} />

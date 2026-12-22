@@ -305,7 +305,7 @@ function OpenOnes({ club }: { club: Club }) {
       {taken.data && taken.data.length > 0 && (
         <Section title="Taken on by name">
           {back.error && <Failed error={back.error} />}
-          <List label="Taken on by name" first="Who" rows={taken.data} id={(e) => e.id} name={(e) => e.payer ?? (e.covers === "people" ? "Those who move first" : "The whole club")} sub={(e) => saying(e.problem)} columns={[
+          <List label="Taken on by name" first="Who" rows={taken.data} id={(e) => e.id} name={(e) => e.payer ?? (e.covers === "people" ? e.group ?? "The next people who move first" : "The whole club")} sub={(e) => saying(e.problem)} columns={[
             { name: "Why", cell: (e) => <>{e.note}<small>{[e.accepted_by, ago(e.created_at)].filter(Boolean).join(", ")}</small></> },
             { name: "Take back", quiet: true, right: true, phone: true, cell: (e) => <Button small disabled={back.isPending} onClick={() => back.mutate(e.id)}>Take back</Button> },
           ]} />
@@ -326,7 +326,7 @@ function TakeOn({ club, turn, chosen, onDone, onClose }: { club: Club; turn?: st
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(undefined); }}>
         <p>They no longer stop the switch. Your name and the reason stay in the activity log.</p>
         <ul className="links-made">{chosen.map((o) => <li key={keyOf(o)}>{o.payer ?? "The whole club"}: {saying(o.problem).toLowerCase()}{o.note && <small>{o.note}</small>}</li>)}</ul>
-        {wide && <Tick label="Only for people who move before their club" checked={first} onChange={(e) => setFirst(e.target.checked)} />}
+        {wide && <Tick label="Only for the next people who move before their club" checked={first} onChange={(e) => setFirst(e.target.checked)} />}
         <Field label="Why it is fine, or who takes care of it" required value={note} onChange={(e) => setNote(e.target.value)} error={wrong(save.error, "note")} />
         {save.error && !wrong(save.error, "note") && <Failed error={save.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>Take on</Button></footer>

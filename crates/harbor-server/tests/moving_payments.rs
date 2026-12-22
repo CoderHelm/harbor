@@ -1398,30 +1398,53 @@ async fn a_provider_that_never_tells_of_the_old_system_stops_the_switch_too(pool
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn what_is_taken_on_for_those_who_move_first_is_asked_again_for_the_club(pool: PgPool) {
-    let m = moved(app(pool), files(3), 3).await;
+async fn what_is_taken_on_for_one_group_is_asked_again_for_the_next_and_for_the_club(pool: PgPool) {
+    let m = moved(app(pool), files(5), 5).await;
     m.proved().await;
     sqlx::query("DELETE FROM billing.provider_notice").execute(&m.pool).await.unwrap();
-    let open = async |what: &'static str| -> bool {
-        sqlx::query_scalar("SELECT billing.unseen_open($1, $2) IS NOT NULL").bind(m.club).bind(what).fetch_one(&m.pool).await.unwrap()
+    let open = async |what: &'static str, turn: Option<Uuid>| -> bool {
+        sqlx::query_scalar("SELECT billing.unseen_open($1, $2, $3) IS NOT NULL").bind(m.club).bind(what).bind(turn).fetch_one(&m.pool).await.unwrap()
     };
-    let accept = |covers: &str| json!({ "note": "I compare the payouts", "covers": covers, "accept": [{ "problem": "old_charges_unseen" }] });
-    assert_eq!((open("people").await, open("club").await), (true, true));
-    let early = m.done("POST", &m.at("moving/exceptions"), accept("people")).await;
-    assert_eq!((early[0]["covers"].as_str(), open("people").await, open("club").await), (Some("people"), false, true));
+    let person = async |key: &'static str| -> Uuid {
+        sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE file = 'people' AND source_key = $1").bind(key).fetch_one(&m.pool).await.unwrap()
+    };
+    let accept = |more: Value| {
+        let mut body = json!({ "note": "I compare the payouts", "accept": [{ "problem": "old_charges_unseen" }] });
+        body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        body
+    };
+    let turn_of = |path: &str| path.rsplit('/').next().unwrap().parse::<Uuid>().unwrap();
 
-    let ada: Uuid = sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE source_key = 'P1'").fetch_one(&m.pool).await.unwrap();
-    let turn = m.turn(json!({ "what": "people", "who": { "people": [ada] } })).await;
-    assert_eq!(m.confirm(&turn).await.status, StatusCode::OK);
+    // Taken on before there is a turn: it counts for the next one, and for no other.
+    m.done("POST", &m.at("moving/exceptions"), accept(json!({ "covers": "people" }))).await;
+    assert_eq!((open("people", None).await, open("club", None).await), (false, true));
+    let first = m.turn(json!({ "what": "people", "who": { "people": [person("P1").await] } })).await;
+    assert_eq!((open("people", Some(turn_of(&first))).await, open("people", None).await, open("club", None).await), (false, true, true));
+    assert_eq!(m.confirm(&first).await.status, StatusCode::OK);
     assert_eq!(m.chargeable().await, ["P1 at C1"]);
 
-    // The rest of the club is another decision, and leaves the first one as it was.
-    assert_eq!((m.blockers().await, m.take_over().await.status), (vec![("old_charges_unseen".into(), 1, 0)], StatusCode::CONFLICT));
-    assert_eq!(m.chargeable().await, ["P1 at C1"]);
-    let both = m.done("POST", &m.at("moving/exceptions"), accept("club")).await;
-    assert_eq!(both.as_array().unwrap().len(), 2, "{both}");
-    assert_eq!(m.take_over().await.status, StatusCode::OK);
+    // The second group is another decision.
+    let second = m.turn(json!({ "what": "people", "who": { "people": [person("P2").await, person("P3").await] } })).await;
+    assert_eq!((open("people", Some(turn_of(&second))).await, m.confirm(&second).await.status), (true, StatusCode::CONFLICT));
+    m.done("POST", &m.at("moving/exceptions"), accept(json!({ "turn": turn_of(&second) }))).await;
+    assert_eq!((open("people", Some(turn_of(&second))).await, open("people", None).await), (false, true));
+    assert_eq!(m.confirm(&second).await.status, StatusCode::OK);
     assert_eq!(m.chargeable().await, ["P1 at C1", "P2 at C1", "P3 at C1"]);
-    let list = m.get("/v1/billing/unseen").await;
-    assert_eq!(list.as_array().unwrap().iter().map(|u| u["covers"].as_str().unwrap()).collect::<Vec<_>>(), ["people", "club"]);
+
+    // And so is the rest of the club.
+    assert_eq!((m.blockers().await, m.take_over().await.status), (vec![("old_charges_unseen".into(), 1, 0)], StatusCode::CONFLICT));
+    m.done("POST", &m.at("moving/exceptions"), accept(json!({}))).await;
+    assert!(!open("club", None).await);
+    assert_eq!(m.take_over().await.status, StatusCode::OK);
+    assert_eq!(m.chargeable().await.len(), 5);
+
+    // Each is listed with its size, and settled by itself.
+    let listed = async || m.get("/v1/billing/unseen").await.as_array().unwrap().clone();
+    let of = |u: &Value| (u["covers"].as_str().unwrap().to_string(), u["size"].as_i64(), u["group"].is_string());
+    let all = listed().await;
+    assert_eq!(all.iter().map(of).collect::<Vec<_>>(), [("people".into(), Some(1), true), ("people".into(), Some(2), true), ("club".into(), Some(5), false)]);
+    let path = format!("/v1/switch-exceptions/{}", all[0]["id"].as_str().unwrap());
+    assert_eq!(m.ask("DELETE", &path, json!({})).await.status, StatusCode::CONFLICT);
+    m.done("POST", &format!("{path}/settle"), json!({ "reason": "Asked them" })).await;
+    assert_eq!(listed().await.len(), 2);
 }

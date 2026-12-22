@@ -125,7 +125,7 @@ At Adyen these are settings of the standard webhook, and a club has to turn them
 **Payments do not move while something is missing:** the newest notice leaves one of the two out, no notice about the old system came in the last 31 days, or your provider is Stripe, where Harbor does not recognize payments of another system. This goes for a whole club and for people who move first. Moving only the classes, or a rehearsal, is not held up.
 
 - **Turn the settings on.** Harbor sees it in the next notice and lets the payments move.
-- **Or take it on by name,** if the provider can send its notices to only one place, for example. You then take on this: Harbor will not notice when the old system charges somebody too. Compare the payouts of both every day for the first month. If you take it on only for a few people who move first, the rest of the club is asked again. Your name, your reason and the time are kept, and the club stays under **Billing**, **Owed**, **To decide**, until you say how you know that the old system charges nobody any more.
+- **Or take it on by name,** if the provider can send its notices to only one place, for example. You then take on this: Harbor will not notice when the old system charges somebody too. Compare the payouts of both every day for the first month. If you take it on for people who move first, it counts for that group only. The next group and the rest of the club are asked again. Your name, your reason and the time are kept, and the club stays under **Billing**, **Owed**, **To decide**, until you say how you know that the old system charges nobody any more.
 
 ## The day of the switch
 
