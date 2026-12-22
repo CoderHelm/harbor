@@ -849,7 +849,7 @@ CREATE TABLE messages.message (
   notice        boolean NOT NULL DEFAULT false,
   -- waiting, sending, sent. unsure: it was handed on and nobody can say whether it left, so it is not sent again.
   -- kept: over the day's limit, for the next morning. gathered: it went in that one message
-  state         text NOT NULL CHECK (state IN ('waiting', 'sending', 'sent', 'failed', 'not_sent', 'unsure', 'kept', 'gathered', 'came_back')),
+  state         text NOT NULL CHECK (state IN ('waiting', 'sending', 'sent', 'failed', 'not_sent', 'unsure', 'kept', 'gathered', 'came_back', 'would_send')),
   why           text,
   gathered_in   uuid REFERENCES messages.message (id),
   due_at        timestamptz NOT NULL,

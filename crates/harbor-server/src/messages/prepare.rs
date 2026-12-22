@@ -453,7 +453,7 @@ impl Around {
     /// How to stop belongs under news, and under the first text message in a while.
     async fn sms_end(&self, db: &mut PgConnection, address: Option<&str>, news: bool, language: &str) -> Result<String> {
         let (seen,): (bool,) =
-            sqlx::query_as("SELECT EXISTS (SELECT 1 FROM messages.message WHERE channel = 'sms' AND address = $1 AND state IN ('sent', 'sending', 'waiting') AND created_at > now() - interval '30 days')")
+            sqlx::query_as("SELECT EXISTS (SELECT 1 FROM messages.message WHERE channel = 'sms' AND address = $1 AND state IN ('sent', 'sending', 'waiting', 'would_send') AND created_at > now() - interval '30 days')")
                 .bind(address)
                 .fetch_one(&mut *db)
                 .await?;
@@ -471,7 +471,7 @@ async fn over_the_limit(db: &mut PgConnection, person: Option<Uuid>, club: &Club
     // One after the other for each person, so two events at once do not both take the last place.
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("messages {person:?}"))).execute(&mut *db).await?;
     let (sent,): (i64,) = sqlx::query_as(
-        "SELECT count(*) FROM messages.message WHERE person_id = $1 AND channel = 'email' AND NOT test AND state IN ('waiting', 'sending', 'sent', 'unsure', 'kept') AND NOT kind = ANY($2)
+        "SELECT count(*) FROM messages.message WHERE person_id = $1 AND channel = 'email' AND NOT test AND state IN ('waiting', 'sending', 'sent', 'unsure', 'kept', 'would_send') AND NOT kind = ANY($2)
            AND (created_at AT TIME ZONE $3)::date = ($4 AT TIME ZONE $3)::date",
     )
     .bind(person)

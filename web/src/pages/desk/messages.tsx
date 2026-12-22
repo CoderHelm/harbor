@@ -11,7 +11,7 @@ import { ClubSending, LeftAlone, Pages, SenderDialog } from "./message-setup";
 import { MessageEditor } from "./message-text";
 
 type Message = Schemas["MessageRow"];
-const states: Record<string, string> = { waiting: "Waiting", sending: "On its way", sent: "Sent", failed: "Did not arrive", not_sent: "Not sent", unsure: "May not have arrived", came_back: "Came back", kept: "Kept for the morning", gathered: "Sent with others" };
+const states: Record<string, string> = { waiting: "Waiting", sending: "On its way", sent: "Sent", failed: "Did not arrive", not_sent: "Not sent", unsure: "May not have arrived", came_back: "Came back", kept: "Kept for the morning", gathered: "Sent with others", would_send: "Would be sent" };
 const stateOf = (m: Message) => (["failed", "unsure", "came_back"].includes(m.state) ? <Problem>{states[m.state]}</Problem> : states[m.state] ?? m.state);
 
 export const useMessages = (filter: { state?: string; person_id?: string }) => useInfiniteQuery({
@@ -31,7 +31,7 @@ export function MessageList({ query, person }: { query: ReturnType<typeof useMes
     <>
       <List label="Messages" first="Subject" rows={rows} old={query.isPlaceholderData} id={(x) => x.id} name={(x) => x.subject} sub={(x) => (x.test ? "Test" : names.get(x.kind) ?? (x.kind === "way_changed" ? "To those who run Harbor" : undefined))} open={(x) => setOpen(x.id)} current={open} columns={[
         ...(person ? [] : [{ name: "To", cell: (x: Message) => <>{x.person ?? x.address}{x.about && x.about !== x.person && <small>About {x.about}</small>}</> }]),
-        { name: "When", cell: (x) => moment(x.sent_at ?? x.created_at) }, { name: "Status", phone: true, cell: (x) => <>{stateOf(x)}{x.state === "waiting" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>Goes {moment(x.due_at)}</small>}</> },
+        { name: "When", cell: (x) => moment(x.sent_at ?? x.created_at) }, { name: "Status", phone: true, cell: (x) => <>{stateOf(x)}{x.state === "waiting" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>Goes {moment(x.due_at)}</small>}{x.state === "would_send" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>On {moment(x.due_at)}</small>}</> },
       ]} more={query.hasNextPage ? { busy: query.isFetchingNextPage, load: () => query.fetchNextPage() } : undefined} />
       {m && (
         <SidePanel title={m.subject} about={moment(m.sent_at ?? m.created_at)} onClose={() => setOpen(undefined)}>

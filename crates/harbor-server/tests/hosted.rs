@@ -760,7 +760,7 @@ async fn a_copy_sends_no_mail_and_calls_no_webhook(pool: PgPool) {
         job(&demo, &of_a, work).await;
     }
     let told: (String, String) = sqlx::query_as("SELECT state, why FROM messages.message WHERE id = $1").bind(message).fetch_one(&of_a.pool).await.unwrap();
-    assert_eq!(told, ("not_sent".into(), "Nothing is sent from the demo.".into()));
+    assert_eq!(told, ("would_send".into(), "Nothing is sent from the demo.".into()));
     let harbor::files::Files::Folder(folder) = &main.files else { unreachable!() };
     for kind in ["outbox", "outgoing", "sent", "events"] {
         assert!(!folder.join(kind).exists(), "{kind}");
@@ -779,6 +779,75 @@ async fn a_copy_sends_no_mail_and_calls_no_webhook(pool: PgPool) {
     harbor::routing::send(&own).await.unwrap();
     assert!(called.await.unwrap());
     assert!(folder.join(format!("outbox/{message}.json")).exists());
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_booking_in_a_copy_shows_the_message_that_would_go(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let (mut a, mut b) = (Visitor::new(&demo, "192.0.2.1"), Visitor::new(&demo, "192.0.2.2"));
+    a.enter().await;
+    b.enter().await;
+    let of_a = a.place(&main).await;
+    const NEW: &str = "SELECT count(*) FROM messages.message WHERE state = 'would_send'";
+    let new = async || sqlx::query_scalar::<_, i64>(NEW).fetch_one(&of_a.pool).await.unwrap();
+    // The invented past sets nothing off.
+    of_a.publish().await;
+    assert_eq!(new().await, 0);
+    let hooks = count(&of_a, "platform.webhook_delivery").await;
+
+    let free: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "SELECT s.id, p.id, p.email FROM bookings.session s
+           JOIN LATERAL (SELECT w.id, c.value AS email FROM people.person w JOIN people.person_contact c ON c.person_id = w.id AND c.kind = 'email' AND c.is_primary AND c.ended_at IS NULL
+             WHERE w.home_club_id = s.club_id AND w.birth_date < current_date - interval '20 years' AND NOT EXISTS (SELECT 1 FROM messages.address_stop t WHERE lower(t.address) = lower(c.value)) ORDER BY w.id LIMIT 3) p ON true
+         WHERE s.state = 'published' AND s.offering_id IS NULL AND s.taken < s.capacity AND s.starts_at BETWEEN now() + interval '1 day' AND now() + interval '5 days' ORDER BY s.starts_at, s.id, p.id LIMIT 30",
+    )
+    .fetch_all(&of_a.pool)
+    .await
+    .unwrap();
+    let mut booked = None;
+    for (session, person, email) in free {
+        let body = json!({ "session_id": session, "person_id": person, "reason": "They asked at the desk" });
+        let reply = a.send("POST", "/v1/bookings", body).await;
+        if reply.status == 201 {
+            booked = Some((session, person, email));
+            break;
+        }
+    }
+    let (session, person, email) = booked.expect("somebody can book something");
+    let class: String =
+        sqlx::query_scalar("SELECT coalesce(s.title, a.name) FROM bookings.session s JOIN bookings.activity a ON a.id = s.activity_id WHERE s.id = $1")
+            .bind(session)
+            .fetch_one(&of_a.pool)
+            .await
+            .unwrap();
+
+    // To whom, and what it says.
+    let find = format!("/v1/messages?person_id={person}&kind=booking_made&state=would_send");
+    let page = a.get(&find).await;
+    let all = page.body["messages"].as_array().unwrap();
+    assert_eq!(all.len(), 1, "{}", page.body);
+    assert_eq!((all[0]["address"].as_str(), all[0]["why"].as_str()), (Some(email.as_str()), Some("Nothing is sent from the demo.")));
+    assert!(all[0]["body"].as_str().unwrap().contains(&class), "{}", all[0]["body"]);
+    assert!(all[0]["sent_at"].is_null());
+    assert_eq!(b.get(&find).await.body["messages"], json!([]));
+
+    // Once, however often it is looked at, and never on its way.
+    let shown = new().await;
+    for _ in 0..2 {
+        of_a.publish().await;
+        job(&demo, &of_a, Job::Route).await;
+        job(&demo, &of_a, Job::Send).await;
+    }
+    assert_eq!(new().await, shown);
+    let (going,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM messages.message WHERE state IN ('waiting', 'kept', 'sending')").fetch_one(&of_a.pool).await.unwrap();
+    assert_eq!(going, 0);
+    // Also not when something asks the sender itself.
+    harbor::routing::send(&of_a).await.unwrap();
+    assert_eq!((new().await, count(&of_a, "platform.webhook_delivery").await), (shown, hooks));
     end(&main).await;
 }
 

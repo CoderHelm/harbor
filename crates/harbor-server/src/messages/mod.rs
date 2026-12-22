@@ -426,7 +426,8 @@ pub struct MessageRow {
     pub adapter: Option<String>,
     pub test: bool,
     /// `waiting`, `sending`, `sent`, `failed`, `not_sent`, `unsure` when nobody can say whether it left, `came_back`,
-    /// `kept` for the next morning, or `gathered` when it went in one message with others.
+    /// `kept` for the next morning, `gathered` when it went in one message with others, or `would_send` in a copy of
+    /// the demo, where nothing goes out.
     pub state: String,
     pub why: Option<String>,
     pub due_at: DateTime<Utc>,

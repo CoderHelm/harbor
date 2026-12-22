@@ -85,8 +85,8 @@ impl App {
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
         if self.place.is_some() {
-            if let Err(e) = routing::stay(&self.pool).await {
-                tracing::error!(error = %e, "messages of a demo are still waiting");
+            if let Err(e) = routing::stay(self).await {
+                tracing::error!(error = %e, "a copy of the demo does not show its messages yet");
             }
             return;
         }

@@ -98,6 +98,8 @@ pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
     schedule::demo::seed(app).await?;
     developer::demo::add(&app.pool).await?;
     demo_staff::coach(&app.pool).await?;
+    // What the invented past holds sets nothing off. What happens from here on does.
+    sqlx::query("UPDATE platform.outbox_event SET routed_at = now() WHERE routed_at IS NULL").execute(&app.pool).await?;
     Ok(import)
 }
 
