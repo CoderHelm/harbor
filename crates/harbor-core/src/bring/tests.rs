@@ -172,6 +172,71 @@ fn a_person_on_two_rows_is_one_and_two_people_with_one_number_are_refused() {
 }
 
 #[test]
+fn an_agreement_listed_twice_is_one_only_when_both_rows_agree() {
+    let through = |second: &str| {
+        let folder = files(&[
+            ("members.csv", "Member ID,First Name,Last Name,DOB\n1,Ada,Moss,1980-02-03\n2,Ben,Moss,1981-02-03\n"),
+            (
+                "agreements.csv",
+                &format!("Agreement No,Member ID,Payer,Plan,Start,End,Paid To,Price\nA1,1,1,Swim,2030-01-01,2030-12-31,2030-07-31,50\nA1,2,{second},50\n"),
+            ),
+        ]);
+        let (tables, sketches) = sketches(&folder);
+        let mut recipe = settled(guess(&sketches));
+        let columns = &mut recipe.tables.iter_mut().find(|t| t.subject == Subject::Memberships).unwrap().columns;
+        columns.extend([("Payer".to_string(), "payer_id".to_string()), ("Paid To".into(), "billed_through".into())]);
+        let checked = through(&tables, &recipe).1;
+        let said = |file: &str| checked.problems.iter().filter(|p| p.file == file).map(|p| p.old_id.clone().unwrap()).collect::<Vec<_>>();
+        (rows(&checked, "memberships"), rows(&checked, "membership_people"), said("memberships"))
+    };
+    let shared = (1, 2, vec![]);
+    assert_eq!(through("1,Swim,2030-01-01,2030-12-31,2030-07-31"), shared);
+    assert_eq!(through(",Swim,2030-01-01,,"), shared);
+    // Another payer, another end, another day it is paid to.
+    for second in ["2,Swim,2030-01-01,2030-12-31,2030-07-31", "1,Swim,2030-01-01,2030-06-30,2030-07-31", "1,Swim,2030-01-01,2030-12-31,2030-08-31"] {
+        assert_eq!(through(second).2, ["A1"], "{second}");
+    }
+}
+
+#[test]
+fn a_quotation_mark_that_is_never_closed_does_not_hide_the_rows_after_it() {
+    let read = |text: &str| read(&files(&[("members.csv", text)]));
+    let line = |text: &str| read(text).unwrap_err().0;
+    // To the end of the file, and to the next value in quotes.
+    assert!(line("id,name\n1,Ada\n2,\"Ben\n3,Cy\n4,Di\n").contains("line 3 "));
+    assert!(line("id,name\n1,\"Ada\n2,Ben\n3,\"Reed, Cy\"\n").contains("line 2 "));
+    // These lose nobody.
+    for fine in [
+        "id,name\n1,\"Ada\nMoss\"\n2,Ben\n",
+        "id,name\n1,Ada \"Bee\" Moss\n2,5\"\n",
+        "id,name\n1,\"Ada \"\"Bee\"\" Moss\"\n2,Ben\n",
+        "id,name\n1,\"Ada \"Bee\" Moss\"\n2,Ben\n",
+    ] {
+        assert_eq!(read(fine).unwrap()[0].rows.len(), 2, "{fine}");
+    }
+}
+
+#[test]
+fn a_further_row_that_says_something_else_about_a_person_is_named() {
+    let folder = files(&[(
+        "members.csv",
+        "Member ID,First Name,Last Name,Home Club,Person Status,Joined\n1,Ada,Moss,North,active,2028-01-01\n1,Ada,Moss,South,inactive,2029-02-01\n2,Ben,Reed,North,active,\n2,Ben,Reed,north,,2029-03-01\n1,Ada,Moss,,Active,2028-01-01\n",
+    )]);
+    let (tables, sketches) = sketches(&folder);
+    let mut recipe = settled(guess(&sketches));
+    recipe.tables[0].columns.extend([("Home Club", "club"), ("Person Status", "status"), ("Joined", "joined_on")].map(|(h, f)| (h.to_string(), f.to_string())));
+    let (made, checked) = through(&tables, &recipe);
+    // The first row is kept. Filling its blanks is nothing to say, and neither is a row without a club.
+    let people = &checked.files.iter().find(|f| f.spec.name == "people").unwrap().rows;
+    assert_eq!(
+        people.iter().map(|p| (p.text("home_club_id"), p.text("joined_on"))).collect::<Vec<_>>(),
+        [(Some("north"), Some("2028-01-01")), (Some("north"), Some("2029-03-01"))]
+    );
+    let why = "Ada Moss is on an earlier row too, and that one is kept. This row has the home club South and not North, the status closed and not active, the joining day 2029-02-01 and not 2028-01-01.";
+    assert_eq!(made.differing, [(("members.csv".into(), 3), why.into())]);
+}
+
+#[test]
 fn two_people_with_only_the_same_name_are_not_taken_for_one() {
     let (tables, sketches) = sketches(&files(&[("members.csv", "First Name,Last Name,Phone\nAda,Moss,5550101234\nAda,Moss,5550104321\n")]));
     let recipe = settled(guess(&sketches));

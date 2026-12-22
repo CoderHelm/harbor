@@ -89,6 +89,7 @@ Anything that differs between clubs sits behind a Rust trait with a fake version
 | Trying it, or working on it | `./dev` starts a database and Harbor on your machine with an invented club |
 | A club | [Install in your AWS account](../install.md), from a browser or a terminal |
 | A club that is open | The same, with the database kept awake and a standby copy in another zone |
+| Letting anyone look around | [A public demo](../demo.md), with a database for each visitor that is thrown away |
 
 Settings are the parameters of the stack. Database changes are written so that the previous release still runs against them, so an update never needs a pause and can be taken back.
 

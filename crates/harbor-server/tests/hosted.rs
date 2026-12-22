@@ -1,0 +1,587 @@
+//! The demo: a database for each visitor, and nothing that reaches from one into another.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+#[allow(dead_code)]
+mod routes;
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, header};
+use common::{Client, Reply, actor, app, folder, with_key};
+use harbor::app::{App, Job};
+use harbor::demo;
+use harbor::demo_memberships::WAITING;
+use harbor::hosted::front::{self, Address, Demo};
+use harbor::hosted::keeper::keep;
+use harbor::hosted::{Limits, Places};
+use harbor::imports::run_folder;
+use http_body_util::BodyExt;
+use routes::Asks::{Both, May};
+use routes::NOBODY;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+fn limits() -> Limits {
+    Limits { copies: 6, from_one_address: 6, ready: 2, people: 60, ..Limits::default() }
+}
+
+/// A browser that keeps its cookies.
+struct Visitor {
+    demo: Arc<Demo>,
+    address: String,
+    cookies: Vec<(String, String)>,
+    extra: Vec<(String, String)>,
+}
+
+impl Visitor {
+    fn new(demo: &Arc<Demo>, address: &str) -> Self {
+        Self { demo: demo.clone(), address: address.into(), cookies: vec![], extra: vec![] }
+    }
+
+    async fn raw(&mut self, method: &str, path: &str, kind: &str, body: Vec<u8>) -> Reply {
+        let mut r = Request::builder().method(method).uri(path).header("x-harbor-request", "1").header("content-type", kind);
+        if !self.cookies.is_empty() {
+            r = r.header(header::COOKIE, self.cookies.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; "));
+        }
+        for (n, v) in &self.extra {
+            r = r.header(n, v);
+        }
+        let mut r = r.body(Body::from(body)).unwrap();
+        r.extensions_mut().insert(Address(self.address.clone()));
+        let (parts, body) = front::router(self.demo.clone()).oneshot(r).await.unwrap().into_parts();
+        for cookie in parts.headers.get_all(header::SET_COOKIE) {
+            let (name, value) = cookie.to_str().unwrap().split(';').next().unwrap().split_once('=').unwrap();
+            self.cookies.retain(|c| c.0 != name);
+            self.cookies.push((name.into(), value.into()));
+        }
+        let bytes = body.collect().await.unwrap().to_bytes().to_vec();
+        Reply { status: parts.status, headers: parts.headers, body: serde_json::from_slice(&bytes).unwrap_or(Value::Null), bytes }
+    }
+    async fn send(&mut self, method: &str, path: &str, body: Value) -> Reply {
+        self.raw(method, path, "application/json", body.to_string().into_bytes()).await
+    }
+    async fn get(&mut self, path: &str) -> Reply {
+        self.raw("GET", path, "application/json", vec![]).await
+    }
+    fn cookie(&self, name: &str) -> String {
+        self.cookies.iter().find(|c| c.0 == name).unwrap().1.clone()
+    }
+    async fn enter(&mut self) -> &mut Self {
+        let reply = self.send("POST", "/v1/demo", json!({})).await;
+        assert_eq!((reply.status.as_u16(), reply.body["state"].as_str()), (200, Some("ready")), "{:?}", reply.body);
+        self
+    }
+    /// The database and folder this visitor was given. Only the test may ask.
+    async fn place(&self, main: &App) -> App {
+        let places = Places::new(main.clone(), 2, 1);
+        places.app(places.find(&self.cookie("harbor-visit")).await.unwrap().unwrap())
+    }
+}
+
+/// The databases a test made are its own to remove.
+async fn end(main: &App) {
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM platform.place").fetch_all(&main.pool).await.unwrap();
+    for name in names {
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))).execute(&main.pool).await.unwrap();
+    }
+}
+
+async fn databases(main: &App, names: &[String]) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM pg_database WHERE datname = ANY($1)").bind(names).fetch_one(&main.pool).await.unwrap()
+}
+
+async fn job(demo: &Demo, place: &App, job: Job) {
+    // As the worker does it: the file's name says whose job it is.
+    let name = &place.place.as_ref().unwrap().name;
+    demo.of_job(&format!("jobs/{name}/{}.json", Uuid::now_v7())).await.unwrap().unwrap().run(job, None).await.unwrap();
+}
+
+/// Everything at the same moment, as a crowd does it.
+async fn join_all<T: Send + 'static>(work: impl Iterator<Item = impl Future<Output = T> + Send + 'static>) -> Vec<T> {
+    let mut set = tokio::task::JoinSet::new();
+    work.for_each(|w| {
+        set.spawn(w);
+    });
+    set.join_all().await
+}
+
+fn id(reply: &Reply) -> Uuid {
+    reply.body["id"].as_str().unwrap().parse().unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 1);
+    let (mut a, mut b) = (Visitor::new(&demo, "192.0.2.1"), Visitor::new(&demo, "192.0.2.2"));
+    a.enter().await;
+    b.enter().await;
+    let (of_a, of_b) = (a.place(&main).await, b.place(&main).await);
+    assert_ne!(of_a.place.as_ref().unwrap().name, of_b.place.as_ref().unwrap().name);
+    assert_eq!(a.get("/v1/session").await.body["name"], "Grace Lin");
+
+    // What is typed.
+    let made = a.send("POST", "/v1/people", json!({ "first_name": "Quillon", "last_name": "Zebedee" })).await;
+    assert_eq!(made.status, 201, "{:?}", made.body);
+    let person = id(&made);
+    assert_eq!(a.get(&format!("/v1/people/{person}")).await.status, 200);
+    assert_eq!(b.get(&format!("/v1/people/{person}")).await.status, 404);
+    assert!(!String::from_utf8(b.get("/v1/people?q=Quillon").await.bytes).unwrap().contains("Zebedee"));
+    assert!(!String::from_utf8(b.get("/v1/audit-log").await.bytes).unwrap().contains(&person.to_string()));
+
+    // Sessions. One works only together with the copy it was made in.
+    let mut mixed = Visitor::new(&demo, "192.0.2.3");
+    mixed.cookies = vec![("harbor".into(), a.cookie("harbor"))];
+    assert_eq!(mixed.get("/v1/session").await.status, 401);
+    mixed.cookies.push(("harbor-visit".into(), b.cookie("harbor-visit")));
+    assert_eq!(mixed.get("/v1/session").await.status, 401);
+    // The name of a copy opens nothing, wherever it is written.
+    let name = of_a.place.as_ref().unwrap().name.clone();
+    mixed.cookies = vec![("harbor".into(), a.cookie("harbor")), ("harbor-visit".into(), name.clone())];
+    mixed.extra = vec![("host".into(), format!("{name}.example.com")), ("x-harbor-place".into(), name.clone())];
+    assert_eq!(mixed.get(&format!("/v1/session?place={name}")).await.status, 401);
+
+    // Keys. None can be made in a copy, so the test opens the lock first.
+    sqlx::query("ALTER TABLE platform.api_key DISABLE TRIGGER closed_in_the_demo").execute(&of_a.pool).await.unwrap();
+    let key = harbor::auth::create_key(&of_a.pool, "test", &["people.read".into()]).await.unwrap();
+    let mut keyed = Visitor::new(&demo, "192.0.2.4");
+    keyed.extra = vec![("x-api-key".into(), key)];
+    assert_eq!(keyed.get("/v1/people").await.status, 401);
+    keyed.cookies = vec![("harbor-visit".into(), b.cookie("harbor-visit"))];
+    assert_eq!(keyed.get("/v1/people").await.status, 401);
+    keyed.cookies = vec![("harbor-visit".into(), a.cookie("harbor-visit"))];
+    assert_eq!(keyed.get("/v1/people").await.status, 200);
+
+    // Files and the jobs that read them.
+    let sheet = b"Member,First,Last,Joined\n1,Wystan,Umberleigh,2024-02-03\n".to_vec();
+    let import = a.send("POST", "/v1/imports", json!({ "files": [{ "name": "members.csv", "size": sheet.len() }] })).await;
+    let url = import.body["files"][0]["url"].as_str().unwrap().to_string();
+    assert_eq!(b.raw("PUT", &url, "application/octet-stream", sheet.clone()).await.status, 404);
+    assert_eq!(a.raw("PUT", &url, "application/octet-stream", sheet.clone()).await.status, 204);
+    let import = id(&import);
+    assert_eq!(b.send("POST", &format!("/v1/imports/{import}/check"), json!({})).await.status, 404);
+    assert_eq!(a.send("POST", &format!("/v1/imports/{import}/check"), json!({})).await.status, 202);
+    assert_eq!(main.files.get(&format!("imports/{name}/{import}/0")).await.unwrap().unwrap(), sheet);
+    assert_eq!(main.files.get(&format!("imports/{import}/0")).await.unwrap(), None);
+    // A job in the other's name finds nothing there.
+    demo.of_job(&format!("jobs/{}/1.json", of_b.place.as_ref().unwrap().name)).await.unwrap().unwrap().run(Job::Check(import), None).await.ok();
+    assert_eq!(a.get(&format!("/v1/imports/{import}")).await.body["state"], "checking");
+    job(&demo, &of_a, Job::Check(import)).await;
+    assert_eq!(a.get(&format!("/v1/imports/{import}")).await.body["state"], "mapping");
+    for path in ["", "/mapping", "/problems", "/problems.csv"] {
+        // The same answer as for an import that never was.
+        let (theirs, none) = (b.get(&format!("/v1/imports/{import}{path}")).await, b.get(&format!("/v1/imports/{}{path}", Uuid::nil())).await);
+        assert_eq!((theirs.status, theirs.bytes), (none.status, none.bytes), "{path}");
+    }
+    for key in [
+        "jobs/1.json",
+        "jobs/x/1.json",
+        "jobs//1.json",
+        "exports/x/1.json",
+        "jobs/../jobs/1.json",
+        &format!("jobs/{name}/more/1.json"),
+        &format!("jobs/{name}"),
+    ] {
+        assert!(demo.of_job(key).await.unwrap().is_none(), "{key}");
+    }
+
+    // The schedule, and a coach's photo.
+    let club = |clubs: &Reply| clubs.body.as_array().unwrap().iter().find(|c| c["name"] == "Tidewater Harbour").unwrap()["id"].as_str().unwrap().to_string();
+    let today = common::day();
+    let week = format!("/v1/schedule?club_id={}&from={}&to={}", club(&a.get("/v1/clubs").await), today + chrono::Days::new(1), today + chrono::Days::new(6));
+    let before = a.get(&week).await.body["sessions"].clone();
+    let session = before.as_array().unwrap().iter().find(|s| s["state"] == "published").unwrap()["id"].as_str().unwrap().to_string();
+    let cancelled = a.send("POST", &format!("/v1/schedule/sessions/{session}/cancel"), json!({ "reason": "The room is being painted." })).await;
+    assert_eq!(cancelled.status, 200, "{:?}", cancelled.body);
+    assert_ne!(a.get(&week).await.body["sessions"], before);
+    assert_eq!(b.get(&week).await.body["sessions"], before);
+    let coach = a.get("/v1/instructors").await.body[0]["id"].as_str().unwrap().to_string();
+    let photo = format!("/v1/instructors/{coach}/photo");
+    assert_eq!(a.raw("PUT", &photo, "image/png", b"\x89PNG mine".to_vec()).await.status, 204);
+    assert_eq!(a.get(&photo).await.bytes, b"\x89PNG mine");
+    assert_eq!(b.get(&photo).await.status, 404);
+    // Companies, whose people have memberships that they help pay.
+    let companies = b.get("/v1/companies").await.body.clone();
+    assert_eq!(companies.as_array().unwrap().len(), 3);
+    assert_eq!(a.send("POST", "/v1/companies", json!({ "name": "Zebedee and Sons" })).await.status, 201);
+    assert_eq!(a.get("/v1/companies").await.body.as_array().unwrap().len(), 4);
+    assert_eq!(b.get("/v1/companies").await.body, companies);
+    // Whoever comes next finds everything as it was.
+    keep(&main, &limits(), false).await.unwrap();
+    let mut next = Visitor::new(&demo, "192.0.2.5");
+    next.enter().await;
+    assert_eq!(next.get(&week).await.body["sessions"], before);
+    assert_eq!(next.get(&photo).await.status, 404);
+    assert_eq!(next.get("/v1/companies").await.body, companies);
+
+    // Copies of everything.
+    let export = id(&a.send("POST", "/v1/exports", json!({})).await);
+    job(&demo, &of_a, Job::Export(export)).await;
+    let link = a.get(&format!("/v1/exports/{export}")).await.body["url"].as_str().unwrap().to_string();
+    let zip = a.get(&link).await;
+    assert_eq!((zip.status.as_u16(), &zip.bytes[..2]), (200, &b"PK"[..]));
+    assert_eq!(b.get(&link).await.status, 404);
+    assert_eq!(b.get(&format!("/v1/exports/{export}")).await.status, 404);
+
+    // Events are saved with the change and go nowhere.
+    let events = "SELECT count(*) FROM platform.outbox_event WHERE subject_id = $1";
+    let of = async |app: &App| sqlx::query_scalar::<_, i64>(events).bind(person).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((of(&of_a).await, of(&of_b).await), (1, 0));
+    of_a.publish().await;
+    let harbor::files::Files::Folder(folder) = &main.files else { unreachable!() };
+    assert!(!folder.join("events").exists());
+    assert!(of_a.files.put("events/1.json", vec![]).await.is_err());
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_copy_ends_on_time_and_leaves_nothing(pool: PgPool) {
+    let main = app(pool);
+    let small = Limits { ready: 1, ..limits() };
+    keep(&main, &small, true).await.unwrap();
+    let demo = Demo::new(main.clone(), small.clone(), 2, 4);
+    let (mut a, mut b) = (Visitor::new(&demo, "192.0.2.1"), Visitor::new(&demo, "192.0.2.2"));
+    a.enter().await;
+    // The only spare is gone, so the next one waits for a new one to be made.
+    let waits = b.send("POST", "/v1/demo", json!({})).await;
+    assert_eq!((waits.status.as_u16(), waits.body["state"].as_str()), (202, Some("making")));
+    assert!(b.cookies.is_empty());
+    let next = keep(&main, &small, false).await.unwrap();
+    assert!(!next.is_due(chrono::Utc::now()) && next.is_due(chrono::Utc::now() + chrono::Duration::hours(4)));
+    b.enter().await;
+
+    let of_a = a.place(&main).await;
+    let name = of_a.place.as_ref().unwrap().name.clone();
+    of_a.files.put("imports/1/0", b"typed".to_vec()).await.unwrap();
+    of_a.files.put("exports/1.zip", b"typed".to_vec()).await.unwrap();
+    of_a.files.put("photos/1", b"typed".to_vec()).await.unwrap();
+    // Coming back is the same copy, also after signing out.
+    a.send("DELETE", "/v1/session", json!({})).await;
+    assert_eq!(a.get("/v1/session").await.status, 401);
+    a.enter().await;
+    assert_eq!(a.place(&main).await.place.as_ref().unwrap().name, name);
+
+    sqlx::query("UPDATE platform.place SET ends_at = now() - interval '1 second' WHERE name = $1").bind(&name).execute(&main.pool).await.unwrap();
+    // Closed at once, before anything has been removed.
+    assert_eq!(a.get("/v1/session").await.status, 401);
+    assert_eq!(a.get("/v1/demo").await.status, 401);
+    assert!(demo.of_job(&format!("jobs/{name}/1.json")).await.unwrap().is_none());
+    // One whose making was cut off goes too.
+    sqlx::query("INSERT INTO platform.place (name, state, made_on) VALUES ('harbor_demo_0123456789abcdef', 'making', current_date)")
+        .execute(&main.pool)
+        .await
+        .unwrap();
+    sqlx::query("CREATE DATABASE harbor_demo_0123456789abcdef").execute(&main.pool).await.unwrap();
+    let gone = [name.clone(), "harbor_demo_0123456789abcdef".into()];
+    assert_eq!(databases(&main, &gone).await, 2);
+    // Two at once, as a second notice from a queue would do.
+    let (one, two) = tokio::join!(keep(&main, &small, false), keep(&main, &small, false));
+    assert_eq!(one.unwrap(), two.unwrap());
+    assert_eq!(databases(&main, &gone).await, 0);
+    assert_eq!(main.files.get(&format!("imports/{name}/1/0")).await.unwrap(), None);
+    assert_eq!(main.files.get(&format!("exports/{name}/1.zip")).await.unwrap(), None);
+    assert_eq!(main.files.get(&format!("photos/{name}/1")).await.unwrap(), None);
+    assert_eq!(b.get("/v1/session").await.status, 200);
+
+    // The next morning there is new data. Who is inside stays inside.
+    let template: String =
+        sqlx::query_scalar("UPDATE platform.place SET made_on = made_on - 1 WHERE state = 'template' RETURNING name").fetch_one(&main.pool).await.unwrap();
+    keep(&main, &small, false).await.unwrap();
+    assert_eq!(databases(&main, &[template]).await, 0);
+    assert_eq!(b.get("/v1/session").await.status, 200);
+    // A new release ends every copy, because its program may not fit the old ones.
+    keep(&main, &small, true).await.unwrap();
+    assert_eq!(b.get("/v1/session").await.status, 401);
+    let kinds: Vec<String> = sqlx::query_scalar("SELECT state FROM platform.place ORDER BY state").fetch_all(&main.pool).await.unwrap();
+    assert_eq!(kinds, ["spare", "template"]);
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_limits_hold_when_everybody_comes_at_once(pool: PgPool) {
+    let main = app(pool);
+    let small = Limits { copies: 3, from_one_address: 2, ready: 3, people: 60, ..Limits::default() };
+    keep(&main, &small, true).await.unwrap();
+    let demo = Demo::new(main.clone(), small, 2, 4);
+    let all = |addresses: Vec<String>| {
+        join_all(addresses.into_iter().map(|address| {
+            let mut v = Visitor::new(&demo, &address);
+            async move { (v.send("POST", "/v1/demo", json!({})).await, v) }
+        }))
+    };
+    let count = |replies: &[(Reply, Visitor)], state: &str| replies.iter().filter(|r| r.0.body["state"] == state).count();
+
+    let one_home = all((0..8).map(|n| format!("2001:db8:1:2::{n}")).collect()).await;
+    assert_eq!((count(&one_home, "ready"), count(&one_home, "enough")), (2, 6));
+    let many = all((0..10).map(|n| format!("192.0.2.{n}")).collect()).await;
+    assert_eq!((count(&many, "ready"), count(&many, "full")), (1, 9));
+    let full = many.iter().find(|r| r.0.body["state"] == "full").unwrap();
+    assert_eq!(full.0.status, 503);
+    assert!(full.0.body["next_at"].is_string());
+    let mut names = HashSet::new();
+    for (_, visitor) in one_home.iter().chain(&many).filter(|r| r.0.status == 200) {
+        names.insert(visitor.place(&main).await.place.unwrap().name.clone());
+    }
+    assert_eq!(names.len(), 3);
+    // An address is kept only as a hash.
+    let kept: Vec<String> = sqlx::query_scalar("SELECT to_jsonb(p)::text FROM platform.place p").fetch_all(&main.pool).await.unwrap();
+    assert!(!kept.iter().any(|row| row.contains("192.0.2") || row.contains("2001:")));
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
+    let main = app(pool);
+    let small = Limits { ready: 1, ..limits() };
+    keep(&main, &small, true).await.unwrap();
+    let demo = Demo::new(main.clone(), small, 2, 4);
+    let mut a = Visitor::new(&demo, "192.0.2.1");
+    // Another site's page cannot start a visit or change who somebody is.
+    let r = Request::post("/v1/demo").body(Body::empty()).unwrap();
+    assert_eq!(front::router(demo.clone()).oneshot(r).await.unwrap().status(), 403);
+    a.enter().await;
+    for path in ["/v1/session", "/v1/session/begin", "/v1/session/return", "/v1/session/lock", "/v1/updates"] {
+        assert_eq!(a.send("POST", path, json!({ "token": "x", "version": "v9.9.9" })).await.status, 403, "{path}");
+    }
+    main.files.put("updates/status.json", br#"{"running":"v0.1.0","can_update":true}"#.to_vec()).await.unwrap();
+    assert_eq!(a.get("/v1/updates").await.body["can_update"], false);
+
+    let files = |n: usize, size: i64| json!({ "files": (0..n).map(|i| json!({ "name": format!("{i}.csv"), "size": size })).collect::<Vec<_>>() });
+    assert_eq!(a.send("POST", "/v1/imports", files(11, 10)).await.status, 422);
+    assert_eq!(a.send("POST", "/v1/imports", files(2, 3 * 1024 * 1024)).await.status, 422);
+    let cookies = a.cookies.clone();
+    let tries = |path: &'static str, body: Value| {
+        let tries: Vec<_> = (0..14)
+            .map(|_| {
+                let mut v = Visitor::new(&demo, "192.0.2.1");
+                v.cookies = cookies.clone();
+                let body = body.clone();
+                async move { v.send("POST", path, body).await.status.as_u16() }
+            })
+            .collect();
+        join_all(tries.into_iter())
+    };
+    let done = tries("/v1/imports", files(1, 10)).await;
+    // The one Tidewater came in with counts.
+    assert_eq!((done.iter().filter(|s| **s == 201).count(), done.iter().filter(|s| **s == 409).count()), (9, 5), "{done:?}");
+    let done = tries("/v1/exports", json!({})).await;
+    assert_eq!(done.iter().filter(|s| **s < 300).count(), 10, "{done:?}");
+
+    // Who somebody is can be changed to the invented staff and to nobody else.
+    let staff = a.get("/v1/demo").await.body["staff"].clone();
+    let names: Vec<&str> = staff.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Grace Lin", "Maya Lund", "Jo Ek", "Priya Santoro"]);
+    let place = a.place(&main).await;
+    let omar: Uuid = sqlx::query_scalar("SELECT id FROM platform.staff_user WHERE name = 'Omar Dahl'").fetch_one(&place.pool).await.unwrap();
+    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "id": omar })).await.status, 404);
+    assert_eq!(a.get("/v1/imports").await.status, 200);
+    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "id": staff[2]["id"] })).await.status, 200);
+    let session = a.get("/v1/session").await.body;
+    assert_eq!(session["name"], "Jo Ek");
+    assert!(session["permissions"]["people.read"].is_array(), "{session}");
+    // Only what the front desk does, and only at its clubs.
+    assert_eq!(a.get("/v1/people").await.status, 200);
+    assert_eq!(a.get("/v1/imports").await.status, 403);
+    assert_eq!(a.get("/v1/staff").await.status, 403);
+    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "id": staff[3]["id"] })).await.status, 200);
+    let day = a.get("/v1/my-day").await.body;
+    assert!(!day["sessions"].as_array().unwrap().is_empty(), "{day}");
+    assert_eq!(day["busy_days"].as_array().unwrap().len(), 7, "{day}");
+    assert_eq!(a.get("/v1/people").await.status, 403);
+
+    // Without a copy there is nothing to see but the page, and it says what it is.
+    let mut nobody = Visitor::new(&demo, "192.0.2.9");
+    for path in ["/v1/demo", "/v1/people", "/v1/exports/1", "/v1/nothing"] {
+        assert_eq!(nobody.get(path).await.status, 401, "{path}");
+    }
+    assert_eq!(nobody.get("/v1/health").await.status, 200);
+    assert_eq!(&nobody.get("/v1/demo/old-system.zip").await.bytes[..2], b"PK");
+    end(&main).await;
+}
+
+/// Tables that say who comes in and what they may do.
+const DOORS: [&str; 10] = [
+    "role",
+    "role_grant",
+    "group_rule",
+    "sign_in_provider",
+    "sign_in_setting",
+    "sign_in_link",
+    "sign_in_attempt",
+    "staff_identity",
+    "api_key",
+    // When somebody was last here is the one thing that changes.
+    "(SELECT id, email, name, disabled_at, invited_to, asked, problem FROM platform.staff_user)",
+];
+
+async fn doors(app: &App) -> Vec<Value> {
+    let mut all = Vec::new();
+    for table in DOORS {
+        let from = if table.starts_with('(') { table.to_string() } else { format!("platform.{table}") };
+        let sql = format!("SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM {from} t");
+        all.push(sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).fetch_one(&app.pool).await.unwrap());
+    }
+    all
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let (mut a, mut b) = (Visitor::new(&demo, "192.0.2.1"), Visitor::new(&demo, "192.0.2.2"));
+    a.enter().await;
+    b.enter().await;
+    let (of_a, of_b) = (a.place(&main).await, b.place(&main).await);
+    let before = doors(&of_a).await;
+    assert_eq!(doors(&of_b).await, before);
+    let first = |at: usize| before[at][0]["id"].as_str().unwrap().to_string();
+    let (role, key, staff) = (first(0), first(8), first(9));
+
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut routes = Vec::new();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        for (method, about) in methods.as_object().unwrap() {
+            routes.push((about["operationId"].as_str().unwrap(), method.to_uppercase(), path));
+        }
+    }
+    let (mut read, mut refused) = (0, 0);
+    let table = routes::all();
+    // Every route about it there is, also those added later.
+    for (name, asks, body) in &table {
+        if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _)) {
+            continue;
+        }
+        let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
+        // Things that are there, so that only the demo itself can be what refuses.
+        let its = if path.starts_with("/v1/roles") {
+            &role
+        } else if path.starts_with("/v1/keys") {
+            &key
+        } else {
+            &staff
+        };
+        let path = path.replace("{id}", its).replace("{rule}", NOBODY);
+        a.extra = vec![("if-match".into(), "\"1\"".into())];
+        let reply = a.send(method, &path, body.clone()).await;
+        if method == "GET" {
+            read += 1;
+            assert_eq!(reply.status, 200, "{name}: {}", reply.body);
+        } else {
+            refused += 1;
+            assert_eq!(reply.status, 403, "{name}: {}", reply.body);
+            assert!(reply.body["detail"].as_str().unwrap().contains("switched off in the demo"), "{name}: {}", reply.body);
+        }
+    }
+    assert!(read >= 6 && refused >= 16, "{read} {refused}");
+    a.extra.clear();
+
+    // Past that refusal, the database of a copy says no as well.
+    let sure: Vec<String> = vec!["people.read".into()];
+    assert!(harbor::auth::create_key(&of_a.pool, "mine", &sure).await.is_err());
+    assert!(harbor::auth::ensure_staff(&mut of_a.pool.acquire().await.unwrap(), "mine@example.com", "Mine").await.is_err());
+    assert!(harbor::auth::sign_in_link(&of_a.pool, "grace.lin@tidewater.example.com", "Grace Lin").await.is_err());
+    for sql in [
+        "UPDATE platform.role SET permissions = '{}'",
+        "DELETE FROM platform.role_grant",
+        "UPDATE platform.staff_user SET disabled_at = now()",
+        "UPDATE platform.sign_in_setting SET idle_minutes = 5",
+        "UPDATE platform.api_key SET revoked_at = now()",
+    ] {
+        let error = sqlx::query(sql).execute(&of_a.pool).await.unwrap_err().to_string();
+        assert!(error.contains("cannot be changed in the demo"), "{sql}: {error}");
+    }
+    assert_eq!(doors(&of_a).await, before);
+    assert_eq!(doors(&of_b).await, before);
+    // Someone who has been here a while is not asked to prove who they are.
+    sqlx::query("UPDATE platform.staff_session SET created_at = now() - interval '2 hours', last_seen_at = now() - interval '2 hours'")
+        .execute(&of_a.pool)
+        .await
+        .unwrap();
+    assert!(a.send("POST", "/v1/exports", json!({})).await.status.is_success());
+    // Whoever comes next finds the same.
+    keep(&main, &limits(), false).await.unwrap();
+    let mut next = Visitor::new(&demo, "192.0.2.3");
+    next.enter().await;
+    assert_eq!(doors(&next.place(&main).await).await, before);
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_real_club_is_never_run_as_a_demo(pool: PgPool) {
+    let main = app(pool);
+    let refused = async || {
+        assert!(keep(&main, &limits(), true).await.unwrap_err().to_string().contains("will not run it as a demo"));
+        let reply = Visitor::new(&Demo::new(main.clone(), limits(), 1, 1), "192.0.2.1").send("POST", "/v1/demo", json!({})).await;
+        assert_eq!(reply.status, 409);
+        let places: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.place").fetch_one(&main.pool).await.unwrap();
+        assert_eq!(places, 0);
+    };
+    // One person typed in is enough.
+    let client = with_key(&main, &["people.write"]).await;
+    assert_eq!(client.send("POST", "/v1/people", Some(json!({ "first_name": "Ada", "last_name": "Moss" }))).await.status, 201);
+    refused().await;
+    // So is a club, also one that calls itself what the invented ones do.
+    let mut mine = folder(&[]);
+    mine.insert("clubs.csv".into(), b"id,name,time_zone,currency,country\nC1,Tidewater Harbour,America/New_York,USD,US\n".to_vec());
+    run_folder(&main, &mine, "mine", false, &actor()).await.unwrap();
+    refused().await;
+}
+
+/// Fills a demo, and says how many could be on a company's list.
+async fn filled(main: &App, people: usize) -> i64 {
+    demo::fill(main, people, false).await.unwrap();
+    demo::only_invented(&main.pool).await.unwrap();
+    let waiting: Vec<(String, Vec<String>)> = sqlx::query_as(
+        "SELECT c.name, array_agg(e.name ORDER BY e.name) FILTER (WHERE e.person_id IS NULL) FROM people.company c JOIN people.company_employee e ON e.company_id = c.id GROUP BY c.id",
+    )
+    .fetch_all(&main.pool)
+    .await
+    .unwrap();
+    assert_eq!(waiting.len(), 3);
+    let mut names = WAITING.map(String::from);
+    names.sort();
+    for (company, on_the_list) in waiting {
+        assert_eq!(on_the_list, names, "{company}");
+    }
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM bookings.session").fetch_one(&main.pool).await.unwrap();
+    assert!(sessions > 100, "{sessions}");
+    sqlx::query_scalar(
+        "SELECT count(*) FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE p.name = 'All Clubs' AND m.state = 'active'",
+    )
+    .fetch_one(&main.pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_small_demo_has_all_companies(pool: PgPool) {
+    // Too few for three companies of nine.
+    assert!(filled(&app(pool), limits().people).await < 27);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_demo_with_hardly_anyone_has_all_companies(pool: PgPool) {
+    assert!(filled(&app(pool), 12).await < 9);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_install_that_is_no_demo_has_none_of_it(pool: PgPool) {
+    let main = app(pool);
+    demo::fill(&main, 60, false).await.unwrap();
+    let client = Client::new(&main).with("x-harbor-request", "1");
+    for (method, path) in [("POST", "/v1/demo"), ("GET", "/v1/demo"), ("POST", "/v1/demo/staff"), ("GET", "/v1/demo/old-system.zip")] {
+        assert!([404, 405].contains(&client.send(method, path, Some(json!({}))).await.status.as_u16()), "{method} {path}");
+    }
+    // A cookie of the demo opens nothing here, and signing in works as it always did.
+    let visit = Client::new(&main).with("cookie", "harbor-visit=x");
+    assert_eq!(visit.get("/v1/session").await.status, 401);
+    let (link, _) = harbor::auth::sign_in_link(&main.pool, "ada@example.com", "Ada Moss").await.unwrap();
+    assert_eq!(client.send("POST", "/v1/session", Some(json!({ "token": link }))).await.status, 204);
+}
