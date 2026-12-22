@@ -248,7 +248,8 @@ export function template({ version, files, source, helper, updater }) {
     add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, Targets: [{ Id: "it", Arn: att(target) }] });
     add(`${id}Allowed`, "AWS::Lambda::Permission", { FunctionName: ref(target), Action: "lambda:InvokeFunction", Principal: "events.amazonaws.com", SourceArn: att(id) });
   };
-  clock("Tidy", "tidy", "Worker", "cron(20 9 * * ? *)");
+  // Every hour, because midnight comes at another hour for each club, and changes to memberships wait for it.
+  clock("Tidy", "tidy", "Worker", "cron(4 * * * ? *)");
   clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)");
 
   // ------------------------------------------------------------------ sign in

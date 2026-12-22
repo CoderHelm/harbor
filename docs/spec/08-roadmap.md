@@ -15,6 +15,8 @@ Work is ordered so that data can arrive first. Everything after that can then be
 | **7. Documents and messages** | Templates, signatures, forms, message adapters | A guardian signs a waiver on a phone with no staff help |
 | **8. First stable release** | Upgrade path, signed releases, load tests, an outside security review | A club has run a full billing month on it |
 
+Milestone 3 is part built: memberships can be sold, frozen, cancelled, bought out, moved to another plan, club or person, repriced and shared with a company, and each change is shown first and can be undone before its day. Versioned products and published prices are not part of it yet. Nothing charges anyone, so a price shown as next to pay is worked out and not taken.
+
 The server part of milestone 4 is built and has only been tried with a pretend payment provider. Its screens are not there yet. The Stripe adapter follows Stripe's documentation and has never been used with a real account, and no club has billed with it.
 
 Milestone 1 is built and is being proven. It can be tried on your own machine. The AWS install is written and its template is checked on every change, and nobody has run it in a real account yet, so treat it as untested. Milestones ship when their "done when" is true, so there are no dates here.

@@ -157,6 +157,22 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
             harbor::billing::runs::carry_on(&app).await?;
+            // Changes to memberships take effect soon after midnight in each club. A day that was missed is caught up.
+            let clock = app.clone();
+            tokio::spawn(async move {
+                let mut every = tokio::time::interval(std::time::Duration::from_secs(600));
+                loop {
+                    every.tick().await;
+                    if let Err(e) = clock.run(Job::Memberships, None).await {
+                        tracing::error!(error = %e, "changes to memberships could not take effect");
+                    }
+                }
+            });
+            let increases: Vec<(uuid::Uuid,)> =
+                sqlx::query_as("SELECT id FROM memberships.price_increase WHERE state = 'scheduling'").fetch_all(&app.pool).await?;
+            for (id,) in increases {
+                app.start(Job::PriceIncrease(id)).await?;
+            }
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             axum::serve(listener, router(app)).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
@@ -175,6 +191,9 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             load(&app, &folder, "Tidewater demo", false).await?;
+            if !mistakes {
+                harbor::demo_memberships::more(&app).await?;
+            }
             harbor::billing::demo::fill(&app).await?;
         }
         Command::SignInLink { store, email, name, url } => {
