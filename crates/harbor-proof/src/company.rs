@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::bank::Event;
 use crate::plain;
-use crate::world::{Told, World, string, token};
+use crate::world::{Told, World, number, string, token};
 
 impl World {
     /// A new company pays an amount of every bill of a member from the first month on that is not
@@ -15,7 +15,7 @@ impl World {
     pub async fn company_pays(&mut self, member: usize, amount: i64, method: &str) -> Result<usize> {
         let n = self.told.len();
         let name = format!("Company{n}");
-        let company = string(&self.post("/v1/billing/companies", json!({ "name": name })).await?.done()?, "/id");
+        let company = string(&self.post("/v1/companies", json!({ "name": name })).await?.done()?, "/id");
         let (membership,): (String,) = sqlx::query_as("SELECT id::text FROM memberships.membership WHERE account_id = $1::uuid")
             .bind(self.account(member))
             .fetch_one(&self.pool)
@@ -29,6 +29,12 @@ impl World {
         self.post("/v1/billing/splits", part).await?.done().context("the company's part")?;
         let account = self.post("/v1/billing/accounts", json!({ "club_id": self.club, "company_id": company })).await?.done()?;
         let account = string(&account, "/id");
+
+        // A company gets its bills to pay by itself unless somebody says that Harbor charges it.
+        let path = format!("/v1/billing/accounts/{account}");
+        let version = number(&self.get(&path).await?, "/version");
+        let charge = json!({ "collect": "charge", "terms_days": null, "po_number": null });
+        self.post_version(0, "PATCH", &path, version, charge).await?.done().context("the company is to be charged")?;
 
         let kind = if method == "visa" { "card" } else { "bank" };
         let page = self.post(&format!("/v1/billing/accounts/{account}/methods"), json!({ "kind": kind })).await?.done()?;

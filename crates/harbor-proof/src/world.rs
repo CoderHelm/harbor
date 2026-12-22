@@ -508,6 +508,11 @@ impl World {
         if self.get(&path).await?["state"] == "ready" {
             self.act(&run, json!({ "action": "start" })).await?;
         }
+        // Harbor leaves a charge alone for ten minutes, since its answer may be on its way. Then
+        // the regular work asks what became of it.
+        self.asked_everybody(&run, false).await?;
+        self.minutes(11)?;
+        self.nightly().await?;
         self.finished(&run).await?;
         Ok(off)
     }
@@ -747,7 +752,14 @@ impl World {
 
     /// Staff send an amount to a card reader for a member.
     pub async fn pay_at_reader(&self, reader: &str, n: usize, amount: i64) -> Result<Reply> {
-        self.post(&format!("/v1/terminals/{reader}/payments"), json!({ "account_id": self.account(n), "amount_minor": amount, "invoice_id": null })).await
+        let mut said = self
+            .post(&format!("/v1/terminals/{reader}/payments"), json!({ "account_id": self.account(n), "amount_minor": amount, "invoice_id": null }))
+            .await?;
+        if self.rented.is_some() && said.went()? {
+            // The reader was asked by way of a queue, so how it went is known only now.
+            said.body = self.get(&format!("/v1/payments/{}", string(&said.body, "/id"))).await?;
+        }
+        Ok(said)
     }
 
     pub fn minutes(&self, minutes: i64) -> Result<()> {
@@ -799,7 +811,8 @@ impl World {
     }
 
     pub async fn ask_again(&self, payment: &str) -> Result<()> {
-        self.send(0, "POST", &format!("/v1/payments/{payment}/ask"), &[], None).await?.done().map(drop)
+        self.send(0, "POST", &format!("/v1/payments/{payment}/ask"), &[], None).await?.done()?;
+        self.quiet().await
     }
 
     // ------------------------------------------------------------- the provider
@@ -939,6 +952,11 @@ impl World {
 
     /// Waits until a run billed one member of a shared bill and still hears out the other.
     pub async fn between(&self, run: &str, waits: usize) -> Result<()> {
+        if self.rented.is_some() {
+            // There the charges wait in a queue, and the run does not wait for any of them.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            return Ok(());
+        }
         for _ in 0..600 {
             let (now,): (bool,) = sqlx::query_as(
                 "SELECT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = $1::uuid AND account_id = $2::uuid AND state = 'invoiced')
@@ -968,23 +986,28 @@ impl World {
 
     /// Waits until a run has asked for all it can and heard what there is to hear. No notice comes.
     pub async fn finished_without_word(&mut self, run: &str) -> Result<()> {
+        self.asked_everybody(run, true).await?;
+        self.month_is_billed()
+    }
+
+    async fn asked_everybody(&self, run: &str, and_heard: bool) -> Result<()> {
         let mut waited = 0;
         loop {
             let (left,): (i64,) = sqlx::query_as(
-                "SELECT count(*) FROM billing.run_item i LEFT JOIN billing.payment p ON p.run_item_id = i.id WHERE i.run_id = $1::uuid AND (i.state IN ('new', 'invoiced') OR p.state = 'sent')",
+                "SELECT count(*) FROM billing.run_item i LEFT JOIN billing.payment p ON p.run_item_id = i.id WHERE i.run_id = $1::uuid AND (i.state IN ('new', 'invoiced') OR $2 AND p.state = 'sent')",
             )
             .bind(run)
+            .bind(and_heard)
             .fetch_one(&self.pool)
             .await?;
             let state = self.get(&format!("/v1/billing/runs/{run}")).await?;
             if left == 0 && matches!(string(&state, "/state").as_str(), "running" | "done") {
-                break;
+                return Ok(());
             }
             waited += 1;
             ensure!(waited < 600 && state["state"] != "failed", "the run did not finish: {state}");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        self.month_is_billed()
     }
 
     pub(crate) fn month_is_billed(&mut self) -> Result<()> {

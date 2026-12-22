@@ -157,7 +157,17 @@ async fn never_began(body: Bytes) -> StatusCode {
     StatusCode::ACCEPTED
 }
 
+/// Every answer says the story's time, because a function takes the time from the service when the two differ.
 async fn services(State(cloud): State<Arc<Cloud>>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+    let Ok(now) = cloud.clock.now() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
+    let mut said = service(&cloud, method, uri, headers, body);
+    if let Ok(date) = now.format("%a, %d %b %Y %H:%M:%S GMT").to_string().parse() {
+        said.headers_mut().insert("date", date);
+    }
+    said
+}
+
+fn service(cloud: &Arc<Cloud>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     cloud.look_at_the_clock(&headers);
     if headers.get("x-amz-target").is_some_and(|t| t == "secretsmanager.GetSecretValue") {
         let said = json!({ "ARN": "arn:aws:secretsmanager:us-east-1:000000000000:secret:payments", "Name": "payments", "SecretString": *hold(&cloud.secret) });

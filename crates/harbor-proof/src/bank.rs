@@ -738,13 +738,15 @@ mod tests {
     #[test]
     fn a_method_stored_on_a_page_can_be_charged() {
         let (mut b, now) = (bank(), Utc::now());
-        let page = json!({ "merchantAccount": "Shop", "amount": { "value": 0, "currency": "USD" }, "reference": "SETUP", "shopperReference": "S1", "returnUrl": "https://club.invalid" });
+        let page = json!({ "merchantAccount": "Shop", "amount": { "value": 0, "currency": "USD" }, "reference": "SETUP", "shopperReference": "SHOP9", "returnUrl": "https://club.invalid" });
         assert_eq!(b.session("page", &page, now).0, 201);
         b.happen(Event::StoredOnPage { token: "NEW".into(), method: "visa".into(), last_four: "4242".into() }, now).unwrap();
         let said = letter(&b.outbox[0], b"key");
         assert_eq!(text(&said, "/notificationItems/0/NotificationRequestItem/additionalData/tokenization.storedPaymentMethodId"), "NEW");
         assert_eq!(b.book.charges.len(), 0);
-        b.pay("k", "one", &ask("NEW", "R1"), now);
+        let mut wanted = ask("NEW", "R1");
+        wanted["shopperReference"] = "SHOP9".into();
+        b.pay("k", "one", &wanted, now);
         assert_eq!(b.book.charges[0].state, State::Taken);
     }
 
