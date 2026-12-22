@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,6 +8,13 @@ export const HELP = `Harbor in your own AWS account.
   npx -y github:CoderHelm/harbor status       Where it is, what it runs and whether it is well
   npx -y github:CoderHelm/harbor update       Update to the newest release
   npx -y github:CoderHelm/harbor uninstall    Delete it. A last copy of the database is always kept
+
+On a server with many teams, for whoever runs it. None of it shows what is in a team:
+
+  teams                          Which teams there are, their version, size and last use
+  teams close <team> --by <you>  Let nobody in any more. Nothing is thrown away
+  teams open <team> --by <you>   Open it again
+  teams help <team> --by <you>   A link in, while an administrator of the team lets support in
 
 Options: --name prod  --region us-east-1  --version v1.2.3  --email you@example.com  --yes
          --restore <snapshot>  Install with the database kept from an earlier install`;
@@ -21,7 +28,8 @@ export const missing = (error) => /does not exist/.test(error.message);
 
 export function options(args) {
   const out = { command: "install", yes: false };
-  const names = new Set(["name", "region", "version", "email", "restore"]);
+  const names = new Set(["name", "region", "version", "email", "restore", "by"]);
+  const words = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--yes") out.yes = true;
@@ -32,8 +40,10 @@ export function options(args) {
       out[name] = inline ?? args[++i];
       if (!out[name]) throw new Error(`--${name} needs a value.`);
     } else if (i === 0) out.command = a;
+    else if (out.command === "teams" && words.length < 2) words.push(a);
     else throw new Error(`"${a}" was not expected.\n\n${HELP}`);
   }
+  if (out.command === "teams") [out.what = "list", out.team] = words;
   if (out.name && !STAGE.test(out.name)) throw new Error("--name takes up to 15 lower case letters and digits, starting with a letter.");
   if (out.region && !REGION.test(out.region)) throw new Error(`"${out.region}" is not an AWS region.`);
   return out;
@@ -232,7 +242,40 @@ async function uninstall(io, o) {
   return 0;
 }
 
-const commands = { install, status, update, uninstall };
+const size = (bytes) => (bytes === null ? "" : `${Math.round(bytes / 1024 / 1024)} MB`);
+const day = (time) => (time ?? "never").slice(0, 10);
+
+/** Asks the one function that looks after teams. Whoever may invoke it in this account may do this. */
+async function teams(io, o) {
+  if (!["list", "close", "open", "help"].includes(o.what)) throw new Error(`There is no "teams ${o.what}".\n\n${HELP}`);
+  if (o.what !== "list" && !(o.team && o.by)) throw new Error(`Say which team, and who you are: teams ${o.what} tidewater --by "Your name"`);
+  const at = await where(io, o);
+  const folder = mkdtempSync(join(tmpdir(), "harbor-"));
+  const file = join(folder, "answer.json");
+  let told;
+  try {
+    const ask = o.what === "list" ? { do: "list" } : { do: o.what, team: o.team, by: o.by };
+    const ran = await io.aws(["lambda", "invoke", "--function-name", `${at.name}-operator`, "--cli-binary-format", "raw-in-base64-out", "--payload", JSON.stringify(ask), file], { region: at.region })
+      .catch((e) => { throw /ResourceNotFound/.test(e.message) ? new Error(`${at.name} in ${at.region} does not hold many teams.`) : e; });
+    if (ran.FunctionError) throw new Error(`That did not work. The log /aws/lambda/${at.name}-operator says why.`);
+    told = JSON.parse(readFileSync(file, "utf8"));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+  if (told.problem) throw new Error(told.problem);
+  if (told.url) io.say(`Open this within 5 minutes. It works once. The team sees that you came.\n${told.url}\nThey let support in until ${told.until}.`);
+  else if (told.team) io.say(`${told.team} is ${told.state}.`);
+  else {
+    const rows = told.teams.map((t) => [t.address, t.name, t.state, t.version === null ? "" : t.version < told.newest ? `${t.version}, behind` : String(t.version), size(t.bytes), day(t.last_used_at)]);
+    const all = [["Address", "Name", "State", "Version", "Size", "Last used"], ...rows];
+    const wide = all[0].map((_, n) => Math.max(...all.map((r) => r[n].length)));
+    for (const r of all) io.say(r.map((c, n) => c.padEnd(wide[n])).join("  ").trimEnd());
+    for (const t of told.teams.filter((t) => t.problem)) io.say(`\n${t.address}: ${t.problem}`);
+  }
+  return 0;
+}
+
+const commands = { install, status, update, uninstall, teams };
 
 export async function main(args, io) {
   const o = options(args);

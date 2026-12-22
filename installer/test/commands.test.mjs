@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { main, options } from "../lib/commands.mjs";
 import { fetchRelease } from "../lib/release.mjs";
@@ -132,4 +133,34 @@ test("a template that is not the released one is refused", async () => {
   assert.equal((await fetchRelease("latest", files(right))).version, "v1.2.3");
   await assert.rejects(fetchRelease("latest", files("0".repeat(64))), /not the one that was released/);
   await assert.rejects(fetchRelease("../../evil", files(right)), /not a release/);
+});
+
+test("teams are listed, closed and helped only by saying who does it", async () => {
+  const asked = [];
+  const answering = (told) => {
+    const it = account();
+    it.io.aws = async (args) => {
+      if (args[1] !== "invoke") return { Account: "123456789012", Arn: "arn:x" };
+      asked.push([args[3], JSON.parse(args[args.indexOf("--payload") + 1])]);
+      writeFileSync(args.at(-1), JSON.stringify(told));
+      return { StatusCode: 200 };
+    };
+    return it;
+  };
+  const on = ["--name", "hosted", "--region", "us-east-1"];
+  const team = { address: "tidewater", name: "Tidewater", state: "open", version: 22, bytes: 20 * 1024 * 1024, last_used_at: "2030-01-02T03:04:05Z", problem: null };
+  const list = answering({ newest: 23, teams: [team, { ...team, address: "saltmarsh", version: 23, problem: "bad column" }] });
+  assert.equal(await main(["teams", ...on], list.io), 0);
+  assert.match(list.io.said.join("\n"), /tidewater +Tidewater +open +22, behind +20 MB +2030-01-02[^]*saltmarsh: bad column/);
+
+  const help = answering({ url: "https://tidewater.app.example.com/sign-in#x", until: "2030-01-02T03:04:05Z" });
+  await main(["teams", "help", "tidewater", "--by", "Robin", ...on], help.io);
+  assert.match(help.io.said[0], /sign-in#x/);
+  assert.deepEqual(asked, [["harbor-hosted-operator", { do: "list" }], ["harbor-hosted-operator", { do: "help", team: "tidewater", by: "Robin" }]]);
+
+  await assert.rejects(main(["teams", "close", "tidewater", ...on], answering({}).io), /who you are/);
+  await assert.rejects(main(["teams", "delete", "tidewater", "--by", "Robin", ...on], answering({}).io), /no "teams delete"/);
+  await assert.rejects(main(["teams", "help", "tidewater", "--by", "Robin", ...on], answering({ problem: "Nobody in that team lets support in now." }).io), /lets support in/);
+  assert.equal(asked.length, 3);
+  assert.throws(() => options(["status", "tidewater"]), /not expected/);
 });

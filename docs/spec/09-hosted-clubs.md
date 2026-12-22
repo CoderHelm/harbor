@@ -1,86 +1,118 @@
-# 9. Hosted clubs
+# 9. Many teams on one server
 
-**This is a plan, and Harbor does not do it yet.** Harbor today runs one club organization in its own AWS account. This page says how one install could hold many, for clubs that want Harbor without an account of their own. What exists is the piece it stands on: the [public demo](../demo.md) keeps a database for every visitor in the same way.
+One install can hold many teams, for organizations that want Harbor without an account of their own. A team has its own staff, roles, settings and data, and one club or many. This page says how that is built and what is still a plan.
 
-Running Harbor yourself stays free and complete. Nothing on this page may take anything away from it.
+> **It has not run on AWS yet, and nobody from outside has reviewed the walls.** No real team belongs on it before both are done. [The walls between teams](../hosted-doors.md) lists every door and the test that tries it.
 
-## One database for each club
+Running Harbor yourself stays free and complete. It is the same program and the same template, with `Hosting` left at `one`.
+
+## One database for each team
 
 | Way | Why or why not |
 | --- | --- |
-| **A database for each club, on one server** | **Chosen.** A query cannot reach another club, whatever its author forgot. One club can be restored, moved or deleted whole. The program is the one a club would run itself |
-| Shared tables with a club column | Every query and every new table is a chance to show one club's members to another |
-| A stack for each club | The best walls, and what self hosting is. Each costs its own firewall and database, and 20 minutes to make |
+| **A database for each team, on one server** | **Chosen.** A query cannot reach another team, whatever its author forgot. One team can be restored, moved or deleted whole. The program is the one a club would run itself |
+| Shared tables with a team column | Every query and every new table is a chance to show one team's members to another |
+| A stack for each team | The best walls, and what self hosting is. Each costs its own firewall and database, and 20 minutes to make |
 
-What it costs us: a change to the tables runs once for each club, and connections are kept for each database apart. Both are dealt with below.
+What it costs us: a change to the tables runs once for each team, and connections are kept for each database apart. Both are dealt with below.
 
 ## Which database a request belongs to
 
-One place decides, `hosted::Places`, before any route runs. It reads the main database, which holds the list of clubs and nothing about their members.
+One place decides, `hosted/teams`, before any route runs. It reads the main database, which holds the list of teams and nothing about their members.
 
-- **A request** belongs to the club its host name is registered to. The demo uses a secret cookie in place of the host name.
-- **A job** belongs to the club in the name of its file, which only the program can write.
-- **A caller cannot name a database** in a header, a path or a body. Sessions, API keys and links live in the club's own database, so one club's key is unknown in every other.
-- **Files** are under the club's own part of the bucket. The program that serves a club is given only that part.
+- **A request** belongs to the team its host name is registered to.
+- **A job** belongs to the team in the name of its file, which only the program can write.
+- **A caller cannot name a database** in a header, a path or a body. Sessions, API keys and links live in the team's own database, so one team's key is unknown in every other.
+- **Files** are in the team's own folders. On AWS the program takes on a role that reaches no others.
+- **Each connection** is asked which database it is in every time it is used.
 
-Tests hold two copies side by side and try each of these from one into the other.
+## Making a team
 
-## Signing up
+1. Somebody types an email on the first page and opens the link that is sent. The page says the same whether or not the email is known.
+2. They give the name, the country and an address, such as `tidewater.app.example.com`. Names of Harbor's own services and names that look like another team's are refused.
+3. The team gets a database that was kept ready, a database user of its own, and accounts for passwords.
+4. They are its first administrator, and add a first club or move their data in.
 
-1. A person gives the club's name, country and their email, and proves the email with a link.
-2. They choose an address, such as `tidewater.clubs.example.com`. Names of our own services, names that look like another club's and names that were given up lately are refused.
-3. The club's database is copied from an empty one that is kept ready. A copy of 17 MB, with 1,200 people in it, took a fifth of a second on a laptop. It has not been measured on Aurora.
-4. They are the first owner, and the first page is **Move data**.
+Whatever stops halfway, such as a limit of AWS, is carried on by the keeper, which looks every minute. Until then the address says that the team is being made. An email that is not proven holds nothing.
 
-A sign up that stops halfway is carried on or removed by the same keeper that cleans up the demo. An unproven email holds nothing and reserves nothing.
+Somebody who works for two teams sees both on the first page, and going to one does not sign them out of the other.
 
 ## Their own host name
 
-The club adds a CNAME record and presses check. A certificate is asked for only after the record is seen, and the name is served only after the certificate exists. A name belongs to one club at a time. When a club leaves, its name stops being served before anything else is removed, so that nobody else can pick it up.
+A plan. Today a team is at a name below the base address.
+
+The team adds a CNAME record and presses check. A certificate is asked for only after the record is seen, and the name is served only after the certificate exists. A name belongs to one team at a time. When a team leaves, its name stops being served before anything else is removed, so that nobody else can pick it up.
 
 CloudFront can serve many host names with their own certificates from one setup. Which of its ways to use is **not decided**: price and limits have to be compared first.
 
 ## Signing in
 
-Each club has its own list of staff and its own directory settings. A token from a directory is accepted only on the host name of the club it was made for. People who work for two clubs have a login in each.
+As in every Harbor, and set by each team for itself: Microsoft, Okta, Google or any other directory, or a password with a second step.
+
+Passwords are in Cognito, in **a user pool for each team**. One pool for all would cost less to look after, and we did not choose it:
+
+- Being signed in on Cognito's page counts for every program of that pool. Somebody in one team would be let through for another.
+- An administrator who switches off an account or resets a second step would do it for every team that person works for.
+- A pool of its own has its own issuer, so a token of one team is refused by the others before anything is looked up.
+
+The price of it is AWS's limits: 1,000 pools in an account, which AWS can raise, and 15 changes to pools a second. A team that meets the limit waits, and the keeper carries on. The page for passwords is still Cognito's own, with the team's name on it and an address of AWS. Our own page is a later step.
 
 ## Updates
 
-Changes to the tables always work with the release before, as they do today. That lets clubs be updated one after another: the list of clubs holds the version each database is at, the keeper works through them, and the new program goes live when all are done. One that fails is left on its old version, stops the release and rings an alarm.
+Changes to the tables always work with the release before. So teams are updated one after another while the program before still runs, and the new program goes live when all are done. The list of teams holds the version each is at.
 
-## Backups for each club
+A change is applied whole or not at all. A team where one fails stays on its old tables, stops the release, is named in the reason, and rings an alarm. The ones already updated keep working with the program before.
 
-- **The server** can go back to any second of the last 35 days. That brings back every club at once, so it is done into a second server, and the one club's database is copied from there.
-- **Each club** also gets its own copy every night, in the [import format](../import-format-v1.md), in its own part of the bucket, kept for 30 days. An owner can download it. It holds only what the format holds, so it is a second line and not the first.
-- **Restoring is practiced** each month on an invented club, and the time it took is written down.
+## Backups for each team
+
+- **The server** can go back to any second of the last 35 days. That brings back every team at once, so it is done into a second server, and the one team's database is copied from there.
+
+The rest is a plan:
+
+- **Each team** also gets its own copy every night, in the [import format](../import-format-v1.md), in its own part of the bucket, kept for 30 days. An administrator can download it. It holds only what the format holds, so it is a second line and not the first.
+- **Restoring is practiced** each month on an invented team, and the time it took is written down.
 
 ## Taking everything out
 
-**Move data**, then **Make a copy**, works as it does in every Harbor. It is never slowed, limited or refused because of an unpaid bill or a planned deletion. A club that moves to its own AWS account loads the copy there. What the format does not hold yet, such as staff, settings and signed papers, has to be added before a first club is hosted.
+**Move data**, then **Make a copy**, works as it does in every Harbor. It is never slowed, limited or refused because of an unpaid bill or a planned deletion. A team that moves to its own AWS account loads the copy there. What the format does not hold yet, such as staff, settings and signed papers, has to be added before a first team is hosted.
 
-## Deleting a club
+## Deleting a team
 
-1. An owner types the club's name. They are offered a copy first.
-2. The club is closed at once: nobody signs in, no job runs, no bill is made. For 30 days an owner can open it again.
-3. Then its database, its files, its nightly copies, its host name and its keys are removed. The keeper repeats this until all of it is gone.
+Closing and opening again work, by a command of whoever runs the server. The rest is a plan.
+
+1. An administrator types the team's name. They are offered a copy first.
+2. The team is closed at once: nobody signs in, no job runs, no bill is made. For 30 days an administrator can open it again.
+3. Then its database, its files, its nightly copies, its host name, its accounts and its keys are removed. The keeper repeats this until all of it is gone.
 4. The server's own backups forget it 35 days later. We say so, and do not claim it was sooner.
 
-What is left is the club's name, the dates and who asked.
+What is left is the team's name, the dates and who asked.
 
 ## Limits
 
-| What | Plan |
+All limits of a team are in one file, `hosted/teams/allowance.rs`.
+
+| What | Limit |
 | --- | --- |
-| Connections | Each running function holds a few connections to the clubs it served last. Aurora allows [up to 2,000](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.setting-capacity.html) when it may sleep. The number of functions is capped so that they can never use them all, and each club's database has a cap of its own |
-| A busy club | Limits on requests, jobs at once and the length of a query for each club, so one cannot slow the rest |
-| Clubs on one server | Some hundreds at first. The list of clubs says which server a club is on, so one can be moved. The true number has to be measured |
-| Storage | Counted for each club, told before it is reached, and never a reason to stop a front desk |
-| Sleeping | A server that holds clubs that are open is never allowed to sleep |
+| Requests | 30,000 in five minutes for each host name, in the firewall. Every address has its own limit beside that |
+| Jobs | Two at once for each team. The others wait their turn |
+| Connections | 20 to each team's database, from all functions together. The number of functions is capped too |
+| A question to the database | 25 seconds for a page, 14 minutes for a job |
+| Teams made by one person | 5 |
+| Teams on one server | Some hundreds at first. The true number has to be measured |
+| Storage | Counted for each team, and never a reason to stop a front desk |
+| Sleeping | Such a server never sleeps, and the template refuses it |
+
+What it costs to be on such a server is not decided, and nothing in Harbor asks for money or limits a team that has not paid.
+
+## Who can look in
+
+Whoever runs the server sees names, versions, sizes and when a team was last used, with [a command](../commands.md#the-installer). No command shows what is in a team. An administrator can let support in for up to 72 hours, to read and not to change, and each visit is in the team's activity.
 
 ## What is there and what is missing
 
 | | |
 | --- | --- |
-| **Built, for the demo** | A list of places in the main database, one place that chooses, copies from a template, files kept apart, a keeper that can stop anywhere and carry on, tests that try to cross over |
-| **Missing** | Everything above that names sign up, host names, updating many databases, backups for each club, deletion with a waiting time, limits for each club and paying for it. Events from a hosted club also need to say which club they are from; the demo sends none |
-| **Before a first club** | An outside review of the walls between clubs, a restore of one club that was timed, and an answer to who may see a club's data when they ask for help. Our answer is: nobody, until an owner lets them in for a set time, and it is in their activity |
+| **Built** | Making a team, the first page, staff and sign in for each team, updates one after another, limits, closing and opening, letting support in, and tests that try to cross over |
+| **Missing** | A nightly copy of each team, restoring one, their own host name, deletion after a waiting time, and leaving with everything |
+| **Switched off** | Payments and member sign in, until each has had its own review |
+| **Before a first team** | A run on AWS, an outside review of the walls, and a restore of one team that was timed |

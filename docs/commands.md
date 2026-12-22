@@ -11,6 +11,8 @@ Every command prints its own help with `--help`.
 | `harbor serve` | Runs Harbor on this machine, and applies database changes first |
 | `harbor migrate` | Applies database changes and stops |
 | `harbor demo` | Loads Tidewater, an invented group of clubs |
+| `harbor serve --teams <address>` | The same for [many teams](spec/09-hosted-clubs.md), each at a name below that address |
+| `harbor teams ...` | Looks after those teams on this machine: `list`, `close`, `open` and `help` |
 | `harbor sign-in-link <email>` | Prints a link that signs a staff member in once, within fifteen minutes |
 | `harbor api-key <name> <permission>...` | Makes a key another program can use. It is shown once |
 | `harbor import ...` | Moves data in. See below |
@@ -74,6 +76,9 @@ npx -y github:CoderHelm/harbor
 | *(none)* | Installs Harbor, one question at a time |
 | `status` | Where it is, what it runs and whether an alarm is ringing. Fails if something is wrong |
 | `update` | [Updates](updating.md) to the newest release |
+| `teams` | On a server with many teams: which there are, their version, size and last use |
+| `teams close <team>`, `teams open <team>` | Lets nobody in any more, or opens it again. Nothing is thrown away |
+| `teams help <team>` | A link into a team, to read, while an administrator of that team lets support in |
 | `uninstall` | [Deletes it](uninstalling.md), after you type its name |
 
 | Option | What it does |
@@ -82,6 +87,7 @@ npx -y github:CoderHelm/harbor
 | `--region us-east-1` | The AWS region |
 | `--version v1.2.3` | A release other than the newest |
 | `--email you@example.com` | The first admin, who also gets the alarms |
+| `--by "Your name"` | Who closes, opens or helps a team. The team sees it |
 | `--yes` | Answers yes, for a script. Installing with it needs `--email` too |
 
 It uses the AWS account you are signed in to in that terminal, and says which one before it does anything.

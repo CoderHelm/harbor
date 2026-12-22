@@ -19,7 +19,7 @@ Milestone 3 is part built: memberships can be sold, frozen, cancelled, bought ou
 
 Milestone 1 is built and is being proven. It can be tried on your own machine. Of milestone 5 the server and the staff screens are written. Members cannot book for themselves yet, no message is sent about a booking, and a fee or a program is noted but not charged. [What works today](../status.md) says what has been proven on AWS. Milestones ship when their "done when" is true, so there are no dates here.
 
-A public demo with a copy for each visitor is built and tested on one machine, and has not run on AWS yet. Hosting many clubs in one install is [a plan](09-hosted-clubs.md) and not a milestone.
+A public demo with a copy for each visitor is built and tested on one machine, and has not run on AWS yet. [Many teams on one server](09-hosted-clubs.md) is built and tested in part, has not run on AWS, and is not a milestone.
 
 ## How to help
 
