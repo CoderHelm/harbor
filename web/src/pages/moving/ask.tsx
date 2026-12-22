@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { Button, Dialog, Failed, List, Loading, Menu, Problem, Section, toast } from "../../ui";
+import { Actions } from "./actions";
 import { type Move, useDo } from "./use";
 import { Why } from "./why";
 
@@ -20,10 +21,8 @@ export function Ask({ move: m }: { move: Move }) {
   const copy = async () => { try { await navigator.clipboard.writeText(letter); toast("The letter is copied."); } catch { setReading(true); } };
   return (
     <>
-      <div className="lead">
-        <p>Ask first for whatever takes longest, which is nearly always the payment references. The letter asks for everything that is not here yet.</p>
-        <div className="actions"><Button onClick={() => setReading(true)}>Read the letter</Button><Button kind="main" onClick={copy}>Copy the letter</Button></div>
-      </div>
+      <Actions><Button onClick={() => setReading(true)}>Read the letter</Button><Button kind="main" onClick={copy}>Copy the letter</Button></Actions>
+      <p className="lead">Ask first for whatever takes longest, which is nearly always the payment references. The letter asks for everything that is not here yet.</p>
       <Section title="What to ask for">
         <List
           label="What to ask for" first="Kind of data" rows={asks} id={(a) => a.key} name={(a) => a.label} sub={(a) => a.holds}

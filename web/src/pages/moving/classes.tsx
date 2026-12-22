@@ -28,7 +28,7 @@ export function Classes({ move: m }: { move: Move }) {
   const total = (of: "series" | "sessions" | "booked" | "waiting" | "without_coach" | "without_room") => picked.reduce((n, k) => n + k[of], 0);
   return (
     <>
-      <div className="lead"><p>{!kinds.length ? "No class with a time ahead has come in for this club." : there.length === 0 ? "Harbor runs all classes of this club." : there.length === kinds.length ? "Your current system runs all classes. Names, descriptions and photographs are yours to write in Harbor already." : `Harbor runs ${kinds.length - there.length} of ${kinds.length} types of class.`}</p></div>
+      <p className="lead">{!kinds.length ? "No class with a time ahead has come in for this club." : there.length === 0 ? "Harbor runs all classes of this club." : there.length === kinds.length ? "Your current system runs all classes. Names, descriptions and photographs are yours to write in Harbor already." : `Harbor runs ${kinds.length - there.length} of ${kinds.length} types of class.`}</p>
       {busy && <Now label="Progress" title={`${turnWords[busy.state]}: ${busy.name}`} action={busy.state === "switching" && <Button busy={stop.isPending} onClick={() => stop.mutate(busy.id)}>Stop</Button>}><p role="status">This takes a few seconds.{busy.state === "switching" && " If it is still here after a minute, stop it and try again. Until it is done, nothing has changed."}</p>{busy.failure && <p><Problem>{busy.failure}</Problem></p>}{stop.error && <Failed error={stop.error} />}</Now>}
       {failed && <Now label="Progress" title={`${turnWords[failed.state]}: ${failed.name}`} problem><p role="status"><Problem>{failed.failure} Nothing changed.</Problem></p></Now>}
       {kinds.length > 0 && (

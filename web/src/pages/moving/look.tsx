@@ -3,6 +3,7 @@ import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { local } from "../../format";
 import { Button, Empty, Facts, Failed, List, Loading, Problem, Section, SidePanel, toast } from "../../ui";
+import { Actions } from "./actions";
 import { match, type Move, useDo } from "./use";
 import { Why } from "./why";
 
@@ -34,10 +35,8 @@ export function Look({ move: m }: { move: Move }) {
   const word = (p: Member) => (p.changed_since ? "Look again" : p.state === "right" ? "Right" : p.state === "wrong" ? <Problem>Wrong</Problem> : "To look at");
   return (
     <>
-      <div className="lead">
-        <p>{good.length} of {all.length} are right{bad.length > 0 && <>, <Problem>{bad.length} wrong</Problem></>}. Open one, find the same member in your current system, and compare line by line.</p>
-        <div className="actions"><Button busy={pick.isPending} onClick={() => pick.mutate()}>Pick more</Button><Button kind="main" onClick={() => setOpen(all.find(waits)?.person_id ?? all[0]!.person_id)}>{all.some(waits) ? "Look at the next" : "Look again"}</Button></div>
-      </div>
+      <Actions><Button busy={pick.isPending} onClick={() => pick.mutate()}>Pick more</Button><Button kind="main" onClick={() => setOpen(all.find(waits)?.person_id ?? all[0]!.person_id)}>{all.some(waits) ? "Look at the next" : "Look again"}</Button></Actions>
+      <p className="lead">{good.length} of {all.length} are right{bad.length > 0 && <>, <Problem>{bad.length} wrong</Problem></>}. Open one, find the same member in your current system, and compare line by line.</p>
       {pick.error && <Failed error={pick.error} />}
       {bad.length > 0 && (
         <Section title="To put right">

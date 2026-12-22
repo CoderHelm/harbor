@@ -5,6 +5,7 @@ import api, { ask, type Schemas, sure } from "../../api";
 import { count, difference, many, money, month, today } from "../../format";
 import { Button, Choose, Dialog, Failed, Field, List, Loading, More, Now, Problem, Section, Sum, TextButton } from "../../ui";
 import { addMonths } from "../../ui/dates";
+import { Actions } from "./actions";
 import { failure, type Move, other, useDo, viewOf } from "./use";
 import { Why } from "./why";
 
@@ -27,10 +28,8 @@ export function Billing({ move: m }: { move: Move }) {
   const gate = m.gates.find((g) => g.key === "billing");
   return (
     <>
-      <div className="lead">
-        <p>{gate?.evidence ?? "Two months in a row have to match, or be explained."} Harbor works each month out and bills nobody.</p>
-        <div className="actions"><Button kind="main" disabled={!m.club_id} onClick={() => setAdding(true)}>Compare a month</Button></div>
-      </div>
+      <Actions><Button kind="main" disabled={!m.club_id} onClick={() => setAdding(true)}>Compare a month</Button></Actions>
+      <p className="lead">{gate?.evidence ?? "Two months in a row have to match, or be explained."} Harbor works each month out and bills nobody.</p>
       {q.data.length > 0 && (
         <Section title="Months compared">
           <List

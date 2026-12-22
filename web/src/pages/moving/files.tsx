@@ -5,6 +5,7 @@ import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, local, many, moment } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton } from "../../ui";
 import { send } from "../send";
+import { Actions } from "./actions";
 import { Connect } from "./connect";
 import { failure, match, type Move, other, useDo } from "./use";
 import { Why } from "./why";
@@ -38,14 +39,12 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
   };
   return (
     <>
-      <div className="lead">
-        <p>{!feed ? "Until the switch Harbor can follow your current system by itself, so that the copy is never old." : feed.stopped_at ? <Problem>Regular updates are stopped.</Problem> : <>{feed.data_from ? <>The newest data is from {moment(feed.data_from)}, {ago(feed.data_from)}. </> : "Nothing came yet. "}{feed.late && <Problem>The next delivery is overdue. </Problem>}{feed.full_late && <Problem>A complete delivery is overdue, so a deleted member may still be shown.</Problem>}</>}</p>
-        <div className="actions">
-          <Button onClick={() => setEditing(true)}>{feed ? "Change the updates" : "Set up regular updates"}</Button>
-          <Button kind="main" busy={Boolean(sending)} onClick={() => picker.current?.click()}>{sending ? `Sending ${sending}` : "Send files now"}</Button>
-          <input ref={picker} type="file" multiple hidden data-testid="delivery" onChange={(e) => { deliver([...(e.target.files ?? [])]); e.target.value = ""; }} />
-        </div>
-      </div>
+      <Actions>
+        <Button onClick={() => setEditing(true)}>{feed ? "Change the updates" : "Set up regular updates"}</Button>
+        <Button kind="main" busy={Boolean(sending)} onClick={() => picker.current?.click()}>{sending ? `Sending ${sending}` : "Send files now"}</Button>
+        <input ref={picker} type="file" multiple hidden data-testid="delivery" onChange={(e) => { deliver([...(e.target.files ?? [])]); e.target.value = ""; }} />
+      </Actions>
+      <p className="lead">{!feed ? "Until the switch Harbor can follow your current system by itself, so that the copy is never old." : feed.stopped_at ? <Problem>Regular updates are stopped.</Problem> : <>{feed.data_from ? <>The newest data is from {moment(feed.data_from)}, {ago(feed.data_from)}. </> : "Nothing came yet. "}{feed.late && <Problem>The next delivery is overdue. </Problem>}{feed.full_late && <Problem>A complete delivery is overdue, so a deleted member may still be shown.</Problem>}</>}</p>
       {error !== undefined && <Failed error={error} />}
       {feed && (
         <Section title="How the updates come">
