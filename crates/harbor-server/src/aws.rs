@@ -497,8 +497,9 @@ mod tests {
         let of = |kind: &str| format!("arn:aws:s3:::{bucket}/{kind}/{team}");
         assert_eq!(places(0), [of("directory/answers") + "/*", of("directory/public") + ".json", of("incoming") + "/*", of("reading/*") + "*"]);
         assert!(!policy["Statement"][0]["Action"].to_string().contains("Put"));
-        let written: Vec<_> = TEAM_KINDS.iter().filter(|k| may_write(k)).map(|k| of(k) + "/*").collect();
-        assert_eq!((places(1), written.len()), (written.iter().map(String::as_str).collect(), 9));
+        // Never the answers, the public keys or what was brought.
+        let written = ["imports", "exports", "jobs", "moves", "photos", "images", "events", "directory/requests", "reading/requests"];
+        assert_eq!(places(1), written.map(|k| of(k) + "/*"));
         for place in places(0).into_iter().chain(places(1)) {
             assert!(place.contains(&format!("/{team}")) && place.starts_with(&format!("arn:aws:s3:::{bucket}/")), "{place}");
             assert!(!place.split(&team.to_string()).nth(1).unwrap().trim_end_matches('*').contains('*'), "{place}");
