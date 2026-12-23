@@ -16,6 +16,8 @@ use tokio::task::JoinHandle;
 pub enum Cut {
     Before(u64),
     After(u64),
+    /// Once the next transaction is saved, and before Harbor hears so.
+    AfterCommit,
 }
 
 /// How many places of some work the power is cut at. The nightly job asks for all of them.
@@ -81,12 +83,16 @@ impl Shared {
                 first = false;
                 // A plain query, or the execution of a prepared one.
                 if matches!(kind, b'Q' | b'E') {
+                    let saves = kind == b'Q' && bytes[5..].starts_with(b"COMMIT");
                     let n = self.statements.fetch_add(1, Ordering::SeqCst) + 1;
                     match self.cut() {
                         Some(Cut::Before(at)) if at == n => {
                             self.off.send_replace(true);
                         }
                         Some(Cut::After(at)) if at == n => {
+                            lose.send_replace(true);
+                        }
+                        Some(Cut::AfterCommit) if saves => {
                             lose.send_replace(true);
                         }
                         _ => {}
@@ -151,6 +157,7 @@ impl Relay {
         let at = cut.map(|c| match c {
             Cut::Before(n) => Cut::Before(from + n),
             Cut::After(n) => Cut::After(from + n),
+            Cut::AfterCommit => Cut::AfterCommit,
         });
         *self.shared.cut.lock().unwrap_or_else(PoisonError::into_inner) = at;
     }
@@ -230,6 +237,20 @@ mod tests {
         c.write_all(&said(b'Q', b"COMMIT")).await.unwrap();
         assert!(relay.went_off(Duration::from_secs(5)).await);
         assert_eq!(got.recv().await.unwrap(), b"COMMIT");
+        assert!(tokio::time::timeout(SOON, message(&mut c, false)).await.is_err(), "the answer arrived");
+    }
+
+    #[tokio::test]
+    async fn the_power_goes_once_a_transaction_is_saved() {
+        let (address, mut got) = database().await;
+        let relay = Relay::open(address).await.unwrap();
+        let mut c = harbor(&relay).await;
+        relay.cut(Some(Cut::AfterCommit));
+        c.write_all(&said(b'Q', b"BEGIN")).await.unwrap();
+        assert_eq!(message(&mut c, false).await.unwrap().0, b'Z');
+        c.write_all(&said(b'Q', b"COMMIT")).await.unwrap();
+        assert!(relay.went_off(Duration::from_secs(5)).await);
+        assert_eq!((got.recv().await.unwrap(), got.recv().await.unwrap()), (b"BEGIN".to_vec(), b"COMMIT".to_vec()));
         assert!(tokio::time::timeout(SOON, message(&mut c, false)).await.is_err(), "the answer arrived");
     }
 }

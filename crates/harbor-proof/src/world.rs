@@ -1307,7 +1307,26 @@ impl World {
 
     /// Two notices about one payment arrive in the same moment. Harbor has read how the payment stands for the first, and
     /// has not written down yet what became of it, when it takes in the second, which says that the payment was taken.
-    pub async fn notices_cross(&self, first: &str, second: &str, payment: &str) -> Result<()> {
+    ///
+    /// With `dies` the power goes right after the first is written down, and Harbor starts again. Nobody sends that
+    /// notice again.
+    pub async fn notices_cross(&mut self, first: &str, second: &str, payment: &str, dies: bool) -> Result<()> {
+        self.they_cross(first, second, payment, dies).await?;
+        if dies {
+            self.power_cut().await?;
+            let (kept,): (i64,) = sqlx::query_as("SELECT count(*) FROM billing.provider_notice WHERE kind = $1").bind(first).fetch_one(&self.pool).await?;
+            ensure!(kept == 1, "the power went before {first} was written down, so this story shows nothing");
+        } else {
+            self.quiet().await?;
+        }
+        sqlx::raw_sql("DROP TRIGGER proof_waits ON billing.provider_notice; DROP FUNCTION public.proof_waits()").execute(&self.pool).await?;
+        if dies {
+            self.start().await?;
+        }
+        Ok(())
+    }
+
+    async fn they_cross(&self, first: &str, second: &str, payment: &str, dies: bool) -> Result<()> {
         let mut holds = self.pool.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(77)").execute(&mut *holds).await?;
         sqlx::raw_sql(
@@ -1342,6 +1361,11 @@ impl World {
                     }
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
+                if dies {
+                    // Nothing else is saved any more by then.
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    self.relay.cut(Some(Cut::AfterCommit));
+                }
                 holds.commit().await?;
                 anyhow::Ok(())
             };
@@ -1349,13 +1373,29 @@ impl World {
             let_go?;
             second
         };
-        let (one, two) = tokio::join!(self.sends(false, Some(first)), both);
-        for (name, sent) in [(first, one?), (second, two?)] {
+        let once = |name: &str, sent: Vec<Delivered>| {
             ensure!(matches!(&sent[..], [d] if (200..300).contains(&d.status)), "{name} was not taken in once: {sent:?}");
+            Ok(())
+        };
+        if dies {
+            // Whoever sends the first hears nothing any more.
+            let hears = async {
+                let _ = self.sends(false, Some(first)).await;
+                std::future::pending::<()>().await;
+            };
+            let both = async {
+                both.await?;
+                std::future::pending::<Result<()>>().await
+            };
+            let off = async {
+                ensure!(self.relay.went_off(Duration::from_secs(60)).await, "nothing was saved any more, so this story shows nothing");
+                Ok(())
+            };
+            return tokio::select! { () = hears => Ok(()), wrong = both => wrong, ended = off => ended };
         }
-        self.quiet().await?;
-        sqlx::raw_sql("DROP TRIGGER proof_waits ON billing.provider_notice; DROP FUNCTION public.proof_waits()").execute(&self.pool).await?;
-        Ok(())
+        let (one, two) = tokio::join!(self.sends(false, Some(first)), both);
+        once(first, one?)?;
+        once(second, two?)
     }
 
     /// The provider pays out what has moved, and says that its report is ready.
