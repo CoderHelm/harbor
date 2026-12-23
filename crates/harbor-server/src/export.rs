@@ -102,9 +102,10 @@ pub async fn folder(pool: &PgPool) -> anyhow::Result<(Folder, i64)> {
 
 pub async fn run(app: &App, id: Uuid) -> Result<()> {
     let made = async {
-        let person: Option<Uuid> = sqlx::query_scalar("SELECT person_id FROM platform.export WHERE id = $1").bind(id).fetch_one(&app.pool).await?;
+        let (person, left_out): (Option<Uuid>, Vec<String>) =
+            sqlx::query_as("SELECT person_id, left_out FROM platform.export WHERE id = $1").bind(id).fetch_one(&app.pool).await?;
         let (folder, rows) = match person {
-            Some(person) => crate::keeping::everything(app, person).await?,
+            Some(person) => crate::privacy::copy::folder(app, person, &left_out.into_iter().collect()).await?,
             None => folder(&app.pool).await?,
         };
         let bytes = tokio::task::spawn_blocking(move || zip_up(&folder)).await??;
@@ -202,6 +203,7 @@ pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let (key, person) = key.ok_or_else(|| Error::not_found("export"))?;
     if person.is_some() {
         caller.need("health.read")?;
+        caller.person()?;
     }
     let name = format!("harbor-{}-{}.zip", app.team.as_ref().map_or("export", |t| &t.address), Utc::now().format("%Y-%m-%d"));
     if let Some(url) = app.files.link(&key, &name).await? {

@@ -1,0 +1,67 @@
+use super::Purpose::{Club, Log, Privacy, Staff, Teams};
+use super::{End, Held, held};
+
+pub const HELD: &[Held] = &[
+    held("platform.audit_log", "Who changed what, and who looked at what", Log)
+        .of("person_id = ANY($1)")
+        .end(End::Log)
+        .them("before after")
+        .staff("actor")
+        .plain("action subject_type"),
+    held("platform.export", "Copies of data that were asked for", Privacy)
+        .of("person_id = ANY($1)")
+        .goes()
+        .staff("started_by")
+        .secret("object_key")
+        .plain("state left_out")
+        .file("object_key"),
+    held("platform.request_key", "Answers kept for a day, so that a repeat does nothing twice", Club).secret("caller key request_hash response"),
+    held("platform.outbox_event", "What happened, by ids, for a month", Club).staff("actor").plain("type subject_type data"),
+    held("platform.webhook_delivery", "What connected programs were told, by ids", Club).plain("event_type body state"),
+    held("platform.webhook_endpoint", "Connected programs", Club).secret("secret old_secret").plain("name url events"),
+    held("platform.webhook_try", "Each try to reach one", Club).plain("problem"),
+    held("platform.audit_seal", "Seals over the audit log", Club).plain("seal"),
+    held("platform.club", "The clubs", Club).plain("name time_zone state"),
+    held("platform.run_by", "Which system runs what", Club).plain("area runner"),
+    held("platform.staff_user", "Staff who can sign in", Staff).others("email name invited_to problem").plain("role"),
+    held("platform.staff_identity", "How a member of staff signs in", Staff).others("issuer subject email groups").secret("sealed"),
+    held("platform.staff_session", "Where staff are signed in", Staff).others("device").secret("token_hash"),
+    held("platform.sign_in_link", "Links for staff to sign in", Staff).secret("token_hash"),
+    held("platform.sign_in_attempt", "Staff on their way through a sign-in page", Staff)
+        .secret("state_hash browser_hash nonce verifier")
+        .plain("purpose address"),
+    held("platform.sign_in_provider", "Directories staff sign in with", Club)
+        .others("trial")
+        .plain("kind name issuer client_id address domains groups_claim proof_claim proof_values authorize_url scopes problem"),
+    held("platform.sign_in_setting", "How long staff stay signed in", Club),
+    held("platform.api_key", "Keys for programs", Staff).staff("made_by").secret("key_prefix key_hash").plain("name permissions"),
+    held("platform.role", "Roles", Club).plain("name about permissions"),
+    held("platform.role_grant", "Who has which role", Staff),
+    held("platform.group_rule", "Which group of a directory gets which role", Club).plain("group_value label"),
+    held("platform.help_grant", "Help from whoever runs the server, let in for a while", Staff).staff("made_by").plain("permissions"),
+    held("platform.place", "A visitor's copy of the demo, for a day", Teams).secret("token_hash address_hash").plain("name state staff"),
+    held("platform.front_link", "Links sent to somebody who starts a team, for an hour", Teams).others("email").secret("token_hash code_hash address_hash"),
+    held("platform.front_session", "Somebody who starts or looks for a team", Teams).others("email").secret("token_hash"),
+    held("platform.team", "Teams of the server, and who owns each", Teams)
+        .others("owner_email owner_name")
+        .plain("name address looks_like database state sign_in problem terms made_from ended_by"),
+    held("platform.team_copy", "Copies of a team", Teams).plain("pictures"),
+    held("platform.team_database", "Databases for teams", Teams).plain("name state problem"),
+    held("platform.team_gone", "Teams that were deleted, by name", Teams).plain("name address looks_like ended_by"),
+    held("platform.team_invite", "Who may start a team, as a print", Teams).secret("email_hash").plain("by"),
+    held("platform.team_job", "Work for a team", Teams).plain("key state"),
+    held("platform.team_log", "What was done with a team", Teams).plain("by did"),
+    held("platform.team_person", "Which team an email address belongs to, as a print", Teams).secret("email_hash"),
+    held("platform.team_restore", "Teams that were put back", Teams).plain("source by state replaced problem"),
+    held("catalog.approval", "Prices and texts a second person approved", Club).staff("by").plain("body note"),
+    held("catalog.called_off", "Versions that were called off", Club).staff("by"),
+    held("catalog.draft", "Drafts", Club).staff("writers asked").plain("title body"),
+    held("catalog.due", "Versions whose day comes", Club),
+    held("catalog.image", "Pictures", Club).staff("added_by").plain("name alt state sizes"),
+    held("catalog.item", "What a club sells and says", Club).plain("kind"),
+    held("catalog.kind", "Kinds of content", Club).plain("code definition"),
+    held("catalog.plan", "Plans", Club).plain("name description billing_cadence"),
+    held("catalog.plan_reach", "Where a plan is sold", Club),
+    held("catalog.release", "What is published together", Club).staff("published_by created_by").plain("name"),
+    held("catalog.version", "Every version of it", Club).staff("written_by published_by").plain("title body origin"),
+];

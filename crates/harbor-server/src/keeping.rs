@@ -5,7 +5,6 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
-use harbor_core::check::Folder;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -20,8 +19,8 @@ use crate::db::{fixed, lock_key, today};
 use crate::documents::{self, club_of, of_person, paper_of};
 use crate::error::{Error, Problem, Result};
 use crate::export::Export;
-use crate::merge::pointing_at;
 use crate::people;
+use crate::privacy::copy::{self, FreeText};
 
 /// Something a person has to write in a few words.
 pub(crate) fn words(field: &str, text: &str, detail: &str) -> Result<String> {
@@ -740,99 +739,73 @@ pub async fn sweep(app: &App) -> Result<()> {
     Ok(())
 }
 
-/// Write out everything Harbor holds about one person, with their signed papers and files. It is ready some seconds
-/// later, at the export it answers with.
-#[utoipa::path(post, path = "/v1/people/{id}/export", operation_id = "exportPerson", tag = "Moving data", params(("id" = Uuid, Path)),
-    responses((status = 202, body = Export), (status = 404, body = Problem)))]
-pub async fn export(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+/// For whom a copy is made, and what stays out of it.
+#[derive(Default, Serialize, Deserialize, ToSchema)]
+pub struct CopyFor {
+    /// The guardian who gets the copy of a child. Empty when the person gets it.
+    pub given_to: Option<Uuid>,
+    /// Texts that say something about another person, by the keys `readTextsOfPerson` gives.
+    #[serde(default)]
+    pub leave_out: Vec<String>,
+}
+
+/// Write out everything Harbor holds about one person, with their signed papers and files. Nothing about anybody else
+/// is in it. It is ready some seconds later, at the export it answers with.
+#[utoipa::path(post, path = "/v1/people/{id}/export", operation_id = "exportPerson", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Option<CopyFor>,
+    responses((status = 202, body = Export), (status = 404, body = Problem), (status = 422, body = Problem)))]
+pub async fn export(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Option<Json<CopyFor>>) -> Result<Answer> {
     caller.need("export.read")?;
     caller.need("health.read")?;
-    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/export"));
+    caller.proved_person()?;
+    let body = body.map(|b| b.0).unwrap_or_default();
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/export"));
     let tx = &mut change.tx;
     let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     known.ok_or_else(|| Error::not_found("person"))?;
+    if let Some(guardian) = body.given_to {
+        let grown: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.adult_now WHERE person_id = $1 AND adult)").bind(id).fetch_one(&mut **tx).await?;
+        if grown || !signers(tx, id).await?.iter().any(|s| s.person_id == guardian && s.proof.is_some()) {
+            return Err(Error::invalid(
+                "given_to",
+                "Only the person gets this copy. For a child it can also be a guardian who may sign for them. Note first how you know that they may.",
+            ));
+        }
+    }
+    if body.leave_out.len() > 1_000 || body.leave_out.iter().any(|k| k.len() > 120) {
+        return Err(Error::invalid("leave_out", "Send the keys as they were given."));
+    }
     if let Some(place) = &app.place {
         place.allow_export(tx).await?;
     }
     let (export, actor) = (Uuid::now_v7(), caller.actor());
-    let created_at = sqlx::query_scalar("INSERT INTO platform.export (id, state, started_by, person_id) VALUES ($1, 'writing', $2, $3) RETURNING created_at")
-        .bind(export)
-        .bind(&actor)
-        .bind(id)
-        .fetch_one(&mut **tx)
-        .await?;
-    audit(tx, &actor, "person.exported", ("person", id), Some(id), None, None).await?;
+    let created_at = sqlx::query_scalar(
+        "INSERT INTO platform.export (id, state, started_by, person_id, left_out, given_to) VALUES ($1, 'writing', $2, $3, $4, $5) RETURNING created_at",
+    )
+    .bind(export)
+    .bind(&actor)
+    .bind(id)
+    .bind(&body.leave_out)
+    .bind(body.given_to)
+    .fetch_one(&mut **tx)
+    .await?;
+    let after = json!({ "given_to": body.given_to, "left_out": body.leave_out.len() });
+    audit(tx, &actor, "person.exported", ("person", id), Some(id), None, Some(after)).await?;
     let answer = Answer::new(StatusCode::ACCEPTED, 1, &Export { id: export, state: "writing".into(), rows: None, size: None, url: None, created_at })?;
     let answer = change.finish(&app, answer).await?;
     app.start(Job::Export(export)).await?;
     Ok(answer)
 }
 
-/// Takes out what only Harbor itself needs, such as the hash of a link.
-fn without_secrets(mut row: Value) -> Value {
-    if let Some(o) = row.as_object_mut() {
-        o.retain(|k, _| {
-            !(k.ends_with("_hash") || k.ends_with("token") || k.contains("secret") || k == "object_key" || k == "token_ref" || k == "stop_code" || k == "html")
-        });
-    }
-    row
-}
-
-/// Every row of every table that names the person, or their memberships, accounts, papers and sales. The tables come
-/// from the database's own catalog, so one that is added later is in it too.
-pub async fn everything(app: &App, person: Uuid) -> anyhow::Result<(Folder, i64)> {
-    let mut tx = app.pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
-    let mut out: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
-    let mut roots = vec![("people.person", vec![person])];
-    for (table, of) in [
-        ("billing.account", "SELECT id FROM billing.account WHERE person_id = $1"),
-        ("memberships.membership", "SELECT DISTINCT membership_id FROM memberships.membership_person WHERE person_id = $1"),
-        ("documents.document", "SELECT id FROM documents.document WHERE person_id = $1"),
-        ("desk.sale", "SELECT id FROM desk.sale WHERE person_id = $1"),
-    ] {
-        roots.push((table, sqlx::query_scalar(of).bind(person).fetch_all(&mut *tx).await?));
-    }
-    for (root, ids) in roots {
-        let mut places = pointing_at(&mut tx, root).await?;
-        places.push((root.to_string(), "id".into()));
-        for (table, column) in places {
-            // Both names come from the database's own catalog.
-            let rows: Vec<Value> =
-                sqlx::query_scalar(fixed(format!("SELECT to_jsonb(t) FROM {table} t WHERE {column} = ANY($1)"))).bind(&ids).fetch_all(&mut *tx).await?;
-            let there = out.entry(table).or_default();
-            for row in rows.into_iter().map(without_secrets) {
-                if !there.contains(&row) {
-                    there.push(row);
-                }
-            }
-        }
-    }
-    let log: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(a) FROM platform.audit_log a WHERE person_id = $1 ORDER BY occurred_at, id")
-        .bind(person)
-        .fetch_all(&mut *tx)
-        .await?;
-    out.insert("platform.audit_log".into(), log);
-    let files: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT id, 'papers/' || id || '.pdf', object_key FROM documents.document WHERE person_id = $1 AND object_key IS NOT NULL
-         UNION ALL SELECT id, 'files/' || id || CASE content_type WHEN 'application/pdf' THEN '.pdf' WHEN 'image/png' THEN '.png' ELSE '.jpg' END, object_key
-           FROM documents.attachment WHERE person_id = $1 AND cleared_at IS NULL",
-    )
-    .bind(person)
-    .fetch_all(&mut *tx)
-    .await?;
-    drop(tx);
-    let mut folder = Folder::new();
-    let mut total = 0;
-    for (table, rows) in out.into_iter().filter(|(_, rows)| !rows.is_empty()) {
-        total += rows.len() as i64;
-        folder.insert(format!("{table}.json"), serde_json::to_vec_pretty(&rows)?);
-    }
-    for (id, name, key) in files {
-        match documents::stored(app, id, &key).await? {
-            Some(bytes) => drop(folder.insert(name, bytes)),
-            None => tracing::error!(file = %id, "a file of an export is missing"),
-        }
-    }
-    Ok((folder, total))
+/// What staff wrote about one person in their own words. To be read before a copy is given out, as it can name others.
+#[utoipa::path(get, path = "/v1/people/{id}/export/texts", operation_id = "readTextsOfPerson", tag = "Moving data", params(("id" = Uuid, Path)),
+    responses((status = 200, body = Vec<FreeText>), (status = 404, body = Problem)))]
+pub async fn texts(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<FreeText>>> {
+    caller.need("export.read")?;
+    caller.need("health.read")?;
+    caller.person()?;
+    let mut db = app.pool.acquire().await?;
+    let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
+    known.ok_or_else(|| Error::not_found("person"))?;
+    Ok(Json(copy::texts(&mut db, id).await?))
 }

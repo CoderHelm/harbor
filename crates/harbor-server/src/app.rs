@@ -765,6 +765,7 @@ fn signing_routes() -> OpenApiRouter<App> {
         .routes(routes!(keeping::agree))
         .routes(routes!(keeping::stop))
         .routes(routes!(keeping::export))
+        .routes(routes!(keeping::texts))
         .routes(routes!(seal::read))
 }
 

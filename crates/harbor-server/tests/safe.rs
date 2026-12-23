@@ -498,7 +498,10 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
     assert_eq!(p.staff.get(&file).await.status, 200);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.opened'").await, 1);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.refused'").await, 1);
-    let r = p.post(&export, json!({})).await;
+    // A key never gets a copy of a person, whatever it may do.
+    assert_eq!(p.post(&export, json!({})).await.status, 403);
+    let boss = staff(&p, "Boss").await.with("idempotency-key", common::A_NEW_KEY);
+    let r = boss.send("POST", &export, None).await;
     assert_eq!(r.status, 202, "{}", r.body);
     p.app.run(Job::Export(id(&r.body)), None).await.unwrap();
     let key: String = p.one("SELECT object_key FROM platform.export").await;
@@ -510,13 +513,13 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
         std::io::Read::read_to_string(&mut zip.by_name(n).unwrap(), &mut all).unwrap();
     }
     for there in [
-        "people.person.json",
-        "people.person_contact.json",
-        "billing.account.json",
-        "memberships.membership.json",
-        "documents.document.json",
-        "documents.answer.json",
-        "platform.audit_log.json",
+        "data/people.person.json",
+        "data/people.person_contact.json",
+        "data/billing.account.json",
+        "data/memberships.membership.json",
+        "data/documents.document.json",
+        "data/documents.answer.json",
+        "data/platform.audit_log.json",
     ] {
         assert!(names.iter().any(|n| n == there), "{there} is missing from {names:?}");
     }

@@ -50,6 +50,7 @@ pub mod overview;
 pub mod pdf;
 pub mod people;
 pub mod plans;
+pub mod privacy;
 pub mod providers;
 pub mod routing;
 pub mod sales;
