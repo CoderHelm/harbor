@@ -110,7 +110,7 @@ test("a key is tried, refused, corrected, and then the app is followed", async (
   await expect(page.getByLabel("API key")).toHaveValue("");
   await type("harbour-key");
   await page.getByRole("button", { name: "Save and try it" }).click();
-  await expect(page.getByRole("table", { name: "What we found" }).getByRole("row", { name: /People/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("table", { name: "What we found" }).getByRole("row", { name: /^People \d/ })).toBeVisible({ timeout: 30_000 });
   await works("found");
   const top = async (name: string) => (await page.getByRole("heading", { name }).boundingBox())!.y;
   await page.setViewportSize({ width: 390, height: 900 });
