@@ -323,6 +323,28 @@ impl World {
     }
 }
 
+/// Holds a payer, as whoever records an answer does, and then what `next` takes. `other` has to wait for the payer, and
+/// hold nothing of theirs until then.
+pub async fn payer_first<T>(pool: &PgPool, payer: Uuid, next: &'static str, id: Uuid, other: impl Future<Output = T>) -> T {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(payer).execute(&mut *tx).await.unwrap();
+    let answer = async {
+        let waits = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')";
+        for n in 0.. {
+            if sqlx::query_scalar(waits).fetch_one(pool).await.unwrap() {
+                break;
+            }
+            assert!(n < 200, "nobody waited for the payer");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        sqlx::query(next).bind(id).execute(&mut *tx).await.expect("the payer is taken first");
+        tx.commit().await.unwrap();
+    };
+    tokio::join!(other, answer).0
+}
+
+pub const THE_PAYMENT: &str = "SELECT 1 FROM billing.payment WHERE id = $1 FOR UPDATE NOWAIT";
+
 pub fn paid(id: Uuid, amount_minor: i64) -> About {
     let provider_ref = format!("demo_{}", id.simple());
     About::Charge { reference: Some(id), provider_ref: provider_ref.clone(), outcome: Outcome::Paid { provider_ref, amount_minor, currency: "USD".into() } }
