@@ -1,9 +1,9 @@
 ---
 menu: How we write docs
-description: The kinds of page, how each is built, the words we use, and how pictures and examples are made.
+description: The kinds of page, how each is built, the words we use, and how pictures, drawings and examples are made.
 order: 10
 needs: Node.js 22 or newer
-also: style guide documentation markdown screenshots pictures template
+also: style guide documentation markdown screenshots pictures drawings diagrams template
 ---
 
 # How we write docs
@@ -101,6 +101,14 @@ HARBOR_LINK="http://127.0.0.1:4600/sign-in#..." node shots/docs.mjs freeze
 4. Put it on the page: `![What it shows](../images/freeze-light.webp)`. The dark one is found by itself.
 
 Show the part the step is about, not the whole screen. The words in the brackets say what is on it, for somebody who cannot see it.
+
+## Drawings
+
+A drawing earns its place when it shows how things hang together faster than a sentence, steps or a table. Each one is made in `site/drawings.mjs`, twice: one arrangement for a page and one for a phone.
+
+1. Add it to `DRAWINGS`. The parts, such as `card`, `region` and `arrow`, come from `site/lib/draw.mjs`, so that all drawings look alike. One thing in it may be blue: the one it is about.
+2. Run `npm run draw` in `site`. It writes the files for GitHub to `docs/images/drawings`.
+3. Copy a `<picture>` block from [Architecture](../spec/02-architecture.md), change the name, and say in `alt` what the drawing says. The site draws it in the page itself.
 
 ## Examples of the API
 
