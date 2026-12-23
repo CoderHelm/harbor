@@ -12,7 +12,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use billing_help::month;
 use chrono::{Days, Months};
-use common::{actor, app};
+use common::{Browser, actor, app};
 use harbor::address::Address;
 use harbor::app::Job;
 use harbor::billing::owed::{Before, Since, billed_before, owed};
@@ -1028,6 +1028,22 @@ async fn a_club_nobody_charges_is_said_from_the_first_day(pool: PgPool) {
         assert_eq!(&m.get(&format!("/v1/billing?club_id={}", m.club)).await["nobody_charges"], one);
     };
     said("nobody_said").await;
+
+    // Whoever works at another club learns nothing of this one.
+    let other = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Saltmarsh', 'America/New_York', 'USD', 'US')")
+        .bind(other)
+        .execute(&m.pool)
+        .await
+        .unwrap();
+    Browser::staff(&m.app, "ada@example.com", &[]).await;
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Looks', '{people.read,billing.read}')").execute(&m.pool).await.unwrap();
+    for (email, club, sees) in [("grace@example.com", other, 0), ("tess@example.com", m.club, 1)] {
+        let who = Browser::staff(&m.app, email, &[("Looks", Some(vec![club]))]).await;
+        let (all, today) = (who.get("/v1/billing/nobody-charges").await, who.get("/v1/overview").await);
+        assert_eq!((all.body.as_array().map(Vec::len), &today.body["nobody_charges"]), (Some(sees), &all.body), "{email}");
+    }
+
     for _ in 0..2 {
         harbor::billing::daily(&m.app).await;
     }
