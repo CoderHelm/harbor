@@ -605,7 +605,7 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
         "WITH ours AS (
            SELECT w.payer, w.person_id, w.name, w.sorted_by, string_agg(DISTINCT CASE WHEN w.own THEN c.name ELSE 'a part of ' || c.name END, ', ') AS plans
            FROM platform.who_pays($2) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id JOIN billing.account own ON own.id = m.account_id
-           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date)
+           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= (SELECT platform.today($2)))
              AND CASE WHEN $4 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $1 AND h.person_id = w.person_id)
                -- Somebody who came earlier may pay a part for a member who comes only now.
                ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = w.person_id AND h.club_id = $2 AND h.ended_at IS NULL)
@@ -614,7 +614,7 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
          elsewhere AS (
            SELECT w.payer, string_agg(DISTINCT CASE WHEN w.own THEN '' ELSE 'a part of ' END || c.name || ' at ' || b.name, ', ') AS stays
            FROM platform.club b CROSS JOIN LATERAL platform.who_pays(b.id) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
-           WHERE b.id <> $2 AND m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND w.payer IN (SELECT payer FROM ours)
+           WHERE b.id <> $2 AND m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= platform.today(b.id)) AND w.payer IN (SELECT payer FROM ours)
              AND platform.runner(b.id, 'payments', w.person_id) = 'there'
            GROUP BY 1)
          SELECT o.payer AS id, o.person_id, (SELECT source_key FROM platform.import_record r WHERE r.source = $3 AND r.file = 'people' AND r.target_id = o.person_id LIMIT 1) AS old_id,
