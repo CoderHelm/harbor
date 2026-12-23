@@ -262,8 +262,8 @@ async fn left_out(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]
            ARRAY(SELECT h.target_id FROM (SELECT jsonb_array_elements_text(u.it -> 'covers') UNION SELECT w ->> 'key' FROM jsonb_array_elements(u.it -> 'payers') w WHERE w ->> 'file' = 'people') k(key)
              JOIN platform.import_record h ON h.source = $2 AND h.file = 'people' AND h.source_key = k.key) AS concerns,
            EXISTS (SELECT 1 FROM platform.import_record r JOIN memberships.membership m ON m.id = r.target_id WHERE r.source = $2 AND r.file = 'memberships' AND r.source_key = u.it ->> 'id'
-             AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= current_date) AND EXISTS (SELECT 1 FROM memberships.membership_price_line l
-               WHERE l.membership_id = m.id AND l.amount_minor > 0 AND (l.ends_on IS NULL OR l.ends_on >= current_date))) AS billed
+             AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= platform.today(m.club_id)) AND EXISTS (SELECT 1 FROM memberships.membership_price_line l
+               WHERE l.membership_id = m.id AND l.amount_minor > 0 AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id)))) AS billed
          FROM (SELECT shares FROM platform.import_batch WHERE source = $2 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1) b
          CROSS JOIN LATERAL jsonb_array_elements(b.shares -> 'unbilled') WITH ORDINALITY u(it, at)
          LEFT JOIN platform.import_record c ON c.source = $2 AND c.file = 'clubs' AND c.source_key = u.it ->> 'club'

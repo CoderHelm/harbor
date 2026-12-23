@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { count, difference, many, money, month, today } from "../../format";
+import { useToday } from "../../club";
+import { count, difference, many, money, month } from "../../format";
 import { Button, Choose, Dialog, Failed, Field, List, Loading, More, Now, Problem, Section, Sum, TextButton } from "../../ui";
 import { addMonths } from "../../ui/dates";
 import { Actions } from "./actions";
@@ -93,7 +94,7 @@ function Differing({ cause: c, currency }: { cause: Cause; currency: string }) {
 function NewProof({ move: m, onClose, onMade }: { move: Move; onClose: () => void; onMade: (id: string) => void }) {
   const [file, setFile] = useState<File>();
   const add = useDo((body: Schemas["NewProof"], key) => ask(api.POST("/v1/moves/{id}/proofs", { params: { path: { id: m.id } }, headers: key, body })), (made) => { onMade(made.id); onClose(); });
-  const first = `${today().slice(0, 7)}-01`;
+  const first = `${useToday(m.club_id ?? "").slice(0, 7)}-01`;
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
