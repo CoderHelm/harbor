@@ -170,15 +170,16 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
       </div>
       {r.money.length > 0 && (
         <Section title="Money, in your files and in Harbor">
-          <div className="scroll"><table className="headed">
+          <div className="scroll"><table className="headed agree">
             <thead><tr><th scope="col">Club</th><th scope="col" className="right">Your files</th><th scope="col" className="right">Harbor</th><th scope="col"><span className="hidden">Result</span></th></tr></thead>
             <tbody>
-              {r.money.map((m, n) => (
-                <Fragment key={m.file + m.club + m.currency}>
+              {r.money.map((m, n) => {
+                const result = m.files_minor === m.harbor_minor ? "Agrees" : <Problem>Off by {money(Math.abs(m.files_minor - m.harbor_minor), m.currency)}</Problem>;
+                return <Fragment key={m.file + m.club + m.currency}>
                   {m.file !== r.money[n - 1]?.file && <tr className="group"><th scope="rowgroup" colSpan={4}>{m.file === "balances" ? "Balances owed" : "Membership prices"}</th></tr>}
-                  <tr><th scope="row">{m.club}</th><td className="right">{money(m.files_minor, m.currency)}</td><td className="right">{money(m.harbor_minor, m.currency)}</td><td>{m.files_minor === m.harbor_minor ? "Agrees" : <Problem>Off by {money(Math.abs(m.files_minor - m.harbor_minor), m.currency)}</Problem>}</td></tr>
-                </Fragment>
-              ))}
+                  <tr><th scope="row">{m.club}<small className="only-small">{result}</small></th><td className="right">{money(m.files_minor, m.currency)}</td><td className="right">{money(m.harbor_minor, m.currency)}</td><td>{result}</td></tr>
+                </Fragment>;
+              })}
             </tbody>
           </table></div>
         </Section>

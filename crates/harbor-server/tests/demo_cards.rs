@@ -17,7 +17,10 @@ const WHO: &str = "coalesce((SELECT p.last_name || ', ' || p.first_name || ' ' |
 async fn told(pool: &PgPool) -> Vec<String> {
     let mut out = Vec::new();
     for (what, sql) in [
-        ("card", "concat_ws(' ', m.label, m.token_ref, m.is_default) FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id"),
+        (
+            "card",
+            "concat_ws(' ', m.label, regexp_replace(m.token_ref, '[0-9a-f-]{36}', 'new'), m.is_default, m.expires_on) FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id",
+        ),
         ("bill", "concat_ws(' ', b.kind, b.total_minor, b.period_start) FROM billing.invoice b JOIN billing.account a ON a.id = b.account_id"),
         (
             "part",

@@ -2,10 +2,10 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { useClub, useToday } from "../../club";
+import { choose, useClub, useOnly, useToday } from "../../club";
 import { date, dayOf, many, money } from "../../format";
 import { addMonths } from "../../ui/dates";
-import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Menu, MoneyField, Page, Problem, Section, Sum, toast, Views } from "../../ui";
+import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Menu, MoneyField, Page, Problem, Search, Section, Sum, toast, Views } from "../../ui";
 import { TakePayment } from "./payment";
 import { how, NothingHere, sums, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
@@ -15,7 +15,8 @@ const views: [string, string][] = [["", "All"], ["open", "Not paid"], ["overdue"
 const stateOf = (state: string) => (state === "overdue" ? <Problem>Overdue</Problem> : word[state] ?? state);
 
 export function Invoices() {
-  const { id: club } = useClub();
+  const { id: club, clubs } = useClub(), all = !club && clubs.length > 1;
+  // Every club counts its invoices from one, so with all clubs the number alone names nothing.
   const [params] = useSearchParams();
   const [search, setSearch] = useState("");
   const state = params.get("state") ?? "";
@@ -29,9 +30,10 @@ export function Invoices() {
   return (
     <Page title="Invoices" about={first && `${many(first.count, "invoice")}${open.length ? `, ${sums(open)} not paid` : ""}.`}>
       <Views label="Invoices" items={views.map(([key, name]) => ({ to: key ? `?state=${key}` : ".", name, on: state === key }))} />
-      <div className="search"><input type="search" aria-label="Find an invoice" placeholder="Number or name" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+      <Search label="Find an invoice" hint="Number or name" value={search} onChange={setSearch} />
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? (state || search ? <NothingHere /> : <p className="quiet">None yet. A billing run makes them.</p>) : (
-        <List label="Invoices" first="Number" rows={rows} id={(i) => i.id} to={(i) => `/invoices/${i.id}`} name={(i) => i.number} sub={(i) => i.payer} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => q.fetchNextPage() } : undefined} columns={[
+        <List label="Invoices" first="Number" rows={rows} id={(i) => i.id} to={(i) => `/invoices/${i.id}`} name={(i) => i.number} sub={(i) => i.payer} short={(i) => (all || i.state !== "paid") && <>{all && i.club}{i.state !== "paid" && <>{all && ", "}{stateOf(i.state)}</>}</>} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => q.fetchNextPage() } : undefined} columns={[
+          ...(all ? [{ name: "Club", cell: (i: (typeof rows)[number]) => i.club }] : []),
           { name: "Date", cell: (i) => date(i.issued_on) },
           { name: "Status", cell: (i) => <>{stateOf(i.state)}{i.open_minor > 0 && i.state !== "overdue" && <small>Due {date(i.due_on)}</small>}</> },
           { name: "Not paid", right: true, cell: (i) => (i.open_minor > 0 ? money(i.open_minor, i.currency) : null) },
@@ -49,6 +51,8 @@ export function InvoicePage() {
   const [asking, setAsking] = useState<"pay" | "credit" | "parts">();
   const q = useQuery({ queryKey: ["billing", "invoice", id], queryFn: () => ask(api.GET("/v1/invoices/{id}", { params: { path: { id } } })) });
   const account = useQuery({ queryKey: ["billing", "account", q.data?.account_id], enabled: Boolean(q.data), queryFn: () => ask(api.GET("/v1/billing/accounts/{id}", { params: { path: { id: q.data!.account_id } } })) });
+  const go = useNavigate();
+  useOnly(q.data?.club_id ?? "", (id) => { choose(id); go("/invoices"); });
   const writes = useCan(q.data?.club_id ?? "")("billing.write"), today = useToday(q.data?.club_id);
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such invoice" action={<LinkButton to="/invoices">Go to invoices</LinkButton>} /></Page>;
   if (q.error) return <Page title="Invoice"><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -57,10 +61,10 @@ export function InvoicePage() {
   const kept = -i.settlements.filter((s) => s.kind === "to_credit").reduce((sum, s) => sum + s.amount_minor, 0);
   const payer = i.person_id ? <Link className="link" to={`/members/${i.person_id}/payments`}>{i.payer}</Link> : i.payer;
   return (
-    <Page title={i.number} about={bill ? (open ? <>{money(i.open_minor, i.currency)} of {money(i.total_minor, i.currency)} is not paid, due {date(i.due_on)}.</> : `${money(i.total_minor, i.currency)}, ${(word[i.state] ?? i.state).toLowerCase()}.`) : `Credit note for ${money(i.total_minor, i.currency)}.`} actions={
+    <Page title={i.number} about={bill ? (open ? <>{money(i.open_minor, i.currency)}{i.open_minor < i.total_minor && <> of {money(i.total_minor, i.currency)}</>} is not paid, due {date(i.due_on)}.</> : `${money(i.total_minor, i.currency)}, ${(word[i.state] ?? i.state).toLowerCase()}.`) : `Credit note for ${money(i.total_minor, i.currency)}.`} actions={
       <>
-        {writes && bill && i.state !== "credited" && <Menu words="More" items={[{ name: "Take an amount off", do: () => setAsking("credit") }, ...(open && !i.installments.length ? [{ name: "Pay in parts", do: () => setAsking("parts" as const) }] : [])]} />}
-        <Button onClick={() => window.print()}>Print</Button>
+        {writes && bill && i.state !== "credited" && <Menu words="More" items={[{ name: "Take an amount off", do: () => setAsking("credit") }, ...(open && !i.installments.length ? [{ name: "Pay in parts", do: () => setAsking("parts" as const) }] : []), ...(open ? [{ name: "Print", do: () => setTimeout(() => window.print()) }] : [])]} />}
+        {!(writes && open) && <Button onClick={() => window.print()}>Print</Button>}
         {writes && open && <Button kind="blue" disabled={!account.data} onClick={() => setAsking("pay")}>Take payment</Button>}
       </>
     }>

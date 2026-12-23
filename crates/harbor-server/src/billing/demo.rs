@@ -11,9 +11,9 @@ use super::accounts::account_for;
 use super::invoices::{Line, New, hold, issue};
 use super::owed::month_of;
 use super::payments::{ByHand, by_hand};
-use super::provider::{Payout, PayoutLine};
+use super::provider::{About, Notice, Outcome, Payout, PayoutLine};
 use super::settings::{self, Club};
-use super::{debts, matching, runs};
+use super::{debts, matching, payments, runs};
 use crate::app::App;
 use crate::db::fixed;
 use crate::error::Result;
@@ -79,6 +79,8 @@ pub async fn fill(app: &App) -> Result<()> {
             }
             app.publish().await;
             after(app, &club).await?;
+        } else {
+            debts::daily(app, id).await?;
         }
         a_run(app, id, this + Months::new(1)).await?;
     }
@@ -132,12 +134,24 @@ async fn decide(tx: &mut PgConnection, club: &Club, n: usize) -> Result<()> {
     Ok(())
 }
 
-/// Some cards are out of money, one was stolen, and one answer gets lost.
+/// Some cards are out of money, a few have expired, one was stolen, and one answer gets lost. Two bank debits stay on
+/// their way, and two people have no way to pay.
 async fn behave(tx: &mut PgConnection, club: Uuid) -> Result<()> {
     sqlx::query(fixed(format!(
-        "UPDATE billing.payment_method m SET token_ref = m.token_ref || x.word FROM (
-           SELECT m.id, CASE WHEN n % 29 = 7 THEN '_declined' WHEN n % 97 = 11 THEN '_stolen' WHEN n = 20 THEN '_silent' END AS word
-           FROM (SELECT m.id, row_number() OVER (ORDER BY {BY_NAME}, m.token_ref) AS n FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id
+        "INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind, label, is_default)
+         SELECT gen_random_uuid(), id, 'demo', 'tok_demo_later_' || id, 'card', 'Visa ending ' || lpad((n * 37 % 10000)::text, 4, '0'), true
+         FROM (SELECT a.id, row_number() OVER (ORDER BY {BY_NAME}) AS n FROM billing.account a WHERE a.club_id = $1 AND a.person_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id)
+           AND EXISTS (SELECT 1 FROM memberships.membership s WHERE s.account_id = a.id AND s.state = 'active' AND s.ends_on IS NULL)) x WHERE n > 2"
+    )))
+    .bind(club)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(fixed(format!(
+        "UPDATE billing.payment_method m SET token_ref = m.token_ref || x.word, expires_on = CASE WHEN x.word = '_expired' THEN date_trunc('month', platform.today($1))::date - 1 ELSE m.expires_on END FROM (
+           SELECT m.id, CASE WHEN kind = 'bank' THEN CASE WHEN n <= 2 THEN '_pending' END WHEN n = 20 THEN '_silent' WHEN n % 97 = 11 THEN '_stolen'
+             WHEN n = 31 OR n % 53 = 13 THEN '_expired' WHEN n % 16 = 7 THEN '_declined' END AS word
+           FROM (SELECT m.id, m.kind, row_number() OVER (PARTITION BY m.kind ORDER BY {BY_NAME}, m.token_ref) AS n FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id
              WHERE a.club_id = $1 AND EXISTS (SELECT 1 FROM memberships.membership s WHERE s.account_id = a.id AND s.state = 'active' AND s.ends_on IS NULL)) m) x
          WHERE x.id = m.id AND x.word IS NOT NULL"
     )))
@@ -217,6 +231,7 @@ fn line(description: &str, amount_minor: i64, ledger_code: &str) -> Line {
 
 /// What the desk and the office did since the run.
 async fn after(app: &App, club: &Club) -> Result<()> {
+    returned(app, club).await?;
     let actor = staff();
     let mut tx = app.pool.begin().await?;
     // People paying at the desk.
@@ -276,10 +291,11 @@ async fn after(app: &App, club: &Club) -> Result<()> {
     };
     super::ledger::post(&mut tx, p, &[("bank", None, 77_400), ("unmatched", None, -77_400)]).await?;
     payout(&mut tx, club).await?;
-    // Debts that are not all from today.
+    // Debts that are not all from today. The bank debit that came back is.
     sqlx::query(fixed(format!(
         "UPDATE billing.debt_case d SET opened_on = opened_on - (ARRAY[0, 3, 4, 7, 9, 15, 22, 1])[1 + n % 8]
-         FROM (SELECT c.id, row_number() OVER (ORDER BY {BY_NAME})::int AS n FROM billing.debt_case c JOIN billing.account a ON a.id = c.account_id WHERE c.club_id = $1) x WHERE x.id = d.id"
+         FROM (SELECT c.id, row_number() OVER (ORDER BY {BY_NAME})::int AS n FROM billing.debt_case c JOIN billing.account a ON a.id = c.account_id WHERE c.club_id = $1
+           AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = c.account_id AND p.how = 'bank' AND p.state = 'declined')) x WHERE x.id = d.id"
     )))
     .bind(club.id)
     .execute(&mut *tx)
@@ -318,6 +334,21 @@ async fn after(app: &App, club: &Club) -> Result<()> {
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// The bank sends one debit back.
+async fn returned(app: &App, club: &Club) -> Result<()> {
+    let sent: Option<(Uuid, Uuid, String)> = sqlx::query_as(fixed(format!(
+        "SELECT m.id, m.provider_account_id, m.provider_ref FROM billing.payment m JOIN billing.account a ON a.id = m.account_id WHERE m.club_id = $1 AND m.how = 'bank' AND m.state = 'pending' ORDER BY {BY_NAME} LIMIT 1"
+    )))
+    .bind(club.id)
+    .fetch_optional(&app.pool)
+    .await?;
+    let Some((payment, account, provider_ref)) = sent else { return Ok(()) };
+    let text = "The bank sent it back. There was not enough money in the account.";
+    let outcome = Outcome::Declined { provider_ref: Some(provider_ref.clone()), code: "R01".into(), text: text.into() };
+    let about = About::Charge { reference: Some(payment), provider_ref, outcome };
+    payments::pretend_notice(app, account, &Notice { id: format!("returned:{payment}"), kind: "charge".into(), about, seen: Default::default() }).await
 }
 
 /// The first payout, with one payment short and one nobody knows.
