@@ -138,7 +138,7 @@ fn messages() -> Vec<Route> {
         ("listMessageAdapters", May("messages.send", Its), none()),
         ("addMessageAdapter", May("settings.manage", Every), json!({ "name": "x", "kind": "x" })),
         ("changeMessageAdapter", May("settings.manage", Every), json!({ "switched_on": false })),
-        ("approveMessageLinks", May("settings.manage", Every), json!({ "approved": true })),
+        ("approveMessageLinks", person(May("settings.manage", Every)), json!({ "approved": true })),
         ("listConsents", May("people.read", Its), none()),
         ("addConsent", May("people.write", Its), json!({ "channel": "email", "purpose": "news", "agreed": true, "how": "x" })),
         ("listMessages", May("messages.send", Its), none()),
