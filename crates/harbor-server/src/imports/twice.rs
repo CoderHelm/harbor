@@ -27,7 +27,7 @@ use crate::moves::owner::Reach;
 
 /// A new membership at a club that Harbor charges.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
-pub struct Waiting {
+pub struct Arrival {
     /// Its number in the files.
     pub number: String,
     /// The number of one that covers the same person on the same plan and the same days, which may be this one.
@@ -94,7 +94,7 @@ pub(super) struct Found {
     pub refused: HashMap<String, (&'static str, String)>,
     /// The last billed day to write, where the row names an earlier one and a person said it is the same membership.
     pub billed: HashMap<String, NaiveDate>,
-    pub waiting: Vec<Waiting>,
+    pub waiting: Vec<Arrival>,
 }
 
 fn day(row: &Row, column: &str) -> Option<NaiveDate> {
@@ -334,12 +334,12 @@ impl Listed {
         .bind(charged.keys().cloned().collect::<Vec<_>>())
         .fetch_all(&mut *db)
         .await?;
-        let mut waiting: Vec<Waiting> = here
+        let mut waiting: Vec<Arrival> = here
             .into_iter()
             // The files may say that the other one ends before this one begins.
             .filter(|(number, _, other, ..)| brief(other).zip(brief(number)).is_none_or(|(o, n)| o.meets(n)))
             .filter_map(|(number, id, other, person, day)| {
-                Some(Waiting { other: Some(other), person, other_starts_on: Some(day), membership_id: Some(id), ..self.waiting(charged.get(&number)?)? })
+                Some(Arrival { other: Some(other), person, other_starts_on: Some(day), membership_id: Some(id), ..self.waiting(charged.get(&number)?)? })
             })
             .collect();
         waiting.extend(self.inside(&charged, links));
@@ -371,11 +371,11 @@ impl Listed {
     }
 
     /// A new membership that Harbor would charge for, before anything else is known of it.
-    fn waiting(&self, c: &Charged) -> Option<Waiting> {
+    fn waiting(&self, c: &Charged) -> Option<Arrival> {
         let b = self.rows.get(&c.number).filter(|b| !b.ended && b.amount > 0)?;
         let known = b.people.iter().all(|p| self.names.contains_key(&("people", p.clone())));
         let people = || b.people.iter().map(|p| self.name("people", p)).collect::<Vec<_>>().join(", ");
-        Some(Waiting {
+        Some(Arrival {
             number: c.number.clone(),
             other: None,
             person: c.people.clone().filter(|_| !known).unwrap_or_else(people),
@@ -390,7 +390,7 @@ impl Listed {
     }
 
     /// The same inside the files, where neither has to be in Harbor yet. The later one of two is asked about.
-    fn inside(&self, charged: &HashMap<String, Charged>, links: &Links) -> Vec<Waiting> {
+    fn inside(&self, charged: &HashMap<String, Charged>, links: &Links) -> Vec<Arrival> {
         let mut by: HashMap<(&str, &str), Vec<&String>> = HashMap::new();
         for (number, b) in &self.rows {
             for person in &b.people {
@@ -404,7 +404,7 @@ impl Listed {
                 let b = &self.rows[*number];
                 let before = numbers[..n].iter().find(|o| **o != *number && self.stands_for(o).is_none() && self.rows[**o].meets(b));
                 if let Some((other, waiting)) = before.zip(self.waiting(&charged[*number])) {
-                    out.push(Waiting {
+                    out.push(Arrival {
                         other: Some((*other).clone()),
                         person: self.name("people", person),
                         other_starts_on: Some(self.rows[*other].starts),
@@ -458,7 +458,7 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let Some(source) = import.source.clone().filter(|_| ["ready", "done", "failed"].contains(&import.state.as_str())) else {
         return Err(Error::conflict("Check the files first."));
     };
-    let asked: Vec<Waiting> = import.preview.iter().flatten().flat_map(|c: &Counts| c.waiting.clone()).collect();
+    let asked: Vec<Arrival> = import.preview.iter().flatten().flat_map(|c: &Counts| c.waiting.clone()).collect();
     if body.choices.is_empty() {
         return Err(Error::invalid("choices", "Say it for one membership at least."));
     }

@@ -326,7 +326,7 @@ pub struct Counts {
     pub left: i64,
     /// New memberships that Harbor would charge for. They stay out until a person says so.
     #[serde(default)]
-    pub waiting: Vec<twice::Waiting>,
+    pub waiting: Vec<twice::Arrival>,
 }
 
 impl Counts {
