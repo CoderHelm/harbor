@@ -39,7 +39,8 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Work of the clock | One job for each open team. What a team publishes for a later day begins in its own database | `what_a_team_publishes_is_shown_only_at_its_own_address` |
 | Regular work that fails | What goes wrong with one part, or at one team, is written down, and the rest goes on | `what_goes_wrong_at_one_team_holds_up_nothing_else` |
 | Regular work on payments | Part of that one job for each team, in its own database: pages payers have open, card readers, and cards that are looked up before a switch | `the_regular_work_on_payments_is_done_for_each_team` |
-| Link to pay or to add a card | Its secret is in the team's own database, and it leads to that team's own address, whoever asks for it | `a_link_leads_to_the_address_of_its_own_team` |
+| Old payments, exceptions of a switch and card readers | The records are in the team's own database, and the clubs they belong to as well | `old_payments_exceptions_and_card_readers_stay_in_their_team` |
+| Link to pay or to add a card | Its secret is in the team's own database, and it leads to that team's own address, whoever asks for it | `a_link_leads_to_the_address_of_its_own_team`, and `old_payments_exceptions_and_card_readers_stay_in_their_team` for the secret |
 | Link to sign | The same. A code that is asked for with it is in the same database | `papers_messages_doors_and_webhooks_stay_in_their_team` |
 | Link that stops news | Its code is on a message in the team's own database | `no_route_opens_for_the_login_or_the_key_of_another_team` |
 | Machine at a door | Its key is known only in the database of its own team, and so is the code it is paired with | `papers_messages_doors_and_webhooks_stay_in_their_team` |
