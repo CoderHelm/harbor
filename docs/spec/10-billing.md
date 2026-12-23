@@ -279,6 +279,8 @@ Each counts at the clubs a person has it for. A record of another club answers a
 
 `billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges`, `billing.returns_high`, `billing_run.trouble`, `payment.pending_long`, `payment.needs_a_person`, `old_payment.needs_a_person`, `notice.needs_a_person`, `payment_method.renewed`, `payment_method.new_details` and others by the same pattern. They carry ids, and the cause where there is one, and no names or amounts.
 
+`payment.pending_long` is sent once for each payment, when Harbor first finds that nobody knows what became of it: a debit or a charge without an answer for days, a card reader that no longer knows the payment, or a page to pay on whose end the provider has not said for a day. It is not sent again when what is said about the payment changes. The payment stands under **Needs attention** until it is settled or a person lets go of it.
+
 ## A link to pay
 
 Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Whoever opens it pays what is due on that day, less their credit, on the provider's own page. The link works for 30 days, is shown once, and names the club and nobody.

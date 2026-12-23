@@ -24,7 +24,8 @@ pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
 /// newer program that has been taken back, and works with this one.
 pub(crate) async fn apply(changes: &Migrator, pool: &PgPool) -> anyhow::Result<()> {
     let mut changes = Migrator::with_migrations(changes.iter().cloned().collect());
-    changes.set_ignore_missing(true).run(pool).await.context("the database changes could not be applied")
+    changes.set_ignore_missing(true).run(pool).await.context("the database changes could not be applied")?;
+    crate::billing::failures::read_earlier(pool).await.context("the earlier payments that failed could not be read")
 }
 
 /// Lets the program's own user work in this database. On a developer's machine there is no such user.

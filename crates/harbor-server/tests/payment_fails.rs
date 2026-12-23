@@ -195,6 +195,109 @@ async fn a_card_rests_after_six_refusals_whoever_asked(pool: PgPool) {
     assert_eq!(staff_charge(&w, 0).await, StatusCode::CREATED);
 }
 
+/// The database as an earlier version left it, which kept the code of a refused payment and the disputes, and nothing more.
+async fn as_before(w: &World) {
+    for sql in [
+        "DELETE FROM billing.payment_failure",
+        "UPDATE billing.payment SET retry_of = NULL",
+        "UPDATE billing.payment_method SET finished = NULL, finished_cause = NULL",
+    ] {
+        sqlx::query(sql).execute(&w.pool).await.unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_failed_before_an_update_still_counts_after_it(pool: PgPool) {
+    let [stolen, forbidden, no_money, disputed, works_again, late_dispute, tired, no_code] = [0, 1, 2, 3, 4, 5, 6, 7];
+    let mut tokens = ["pending"; 8];
+    tokens[tired] = "declined";
+    let w = world(app(pool), &tokens).await;
+    w.billed().await;
+    for (n, code) in [(stolen, "5 raw:41"), (forbidden, "26 raw:R0"), (no_money, "12 raw:51"), (works_again, "5 raw:41"), (no_code, "12 raw:51")] {
+        assert_eq!(w.notice(no(w.last(n).await.0, code), &format!("no {n}")).await, StatusCode::OK);
+    }
+    sqlx::query("UPDATE billing.payment SET decline_code = NULL WHERE account_id = $1").bind(w.accounts[no_code]).execute(&w.pool).await.unwrap();
+    for n in [disputed, late_dispute] {
+        w.notice(paid(w.last(n).await.0, PRICE), &format!("paid {n}")).await;
+    }
+    w.notice(dispute(w.last(disputed).await.0, PRICE, "open"), "asked").await;
+    for _ in 0..5 {
+        assert_eq!(staff_charge(&w, tired).await, StatusCode::CREATED);
+    }
+    // These two were charged again and it worked. One of them was taken back after that.
+    let first = w.last(late_dispute).await.0;
+    sqlx::query("UPDATE billing.payment_method SET finished = NULL, finished_cause = NULL").execute(&w.pool).await.unwrap();
+    for n in [works_again, late_dispute] {
+        assert_eq!(staff_charge(&w, n).await, StatusCode::CREATED);
+        w.notice(paid(w.last(n).await.0, PRICE), &format!("paid again {n}")).await;
+    }
+    w.notice(dispute(first, PRICE, "lost"), "lost").await;
+    for account in &w.accounts {
+        w.done("POST", "/v1/invoices", json!({ "account_id": account, "lines": [{ "description": "Towels", "amount_minor": 500 }] })).await;
+    }
+    common::age_bills(&w.pool, w.club, 30).await;
+    as_before(&w).await;
+    let mut before = vec![];
+    for n in 0..tokens.len() {
+        before.push(tries(&w, n).await);
+    }
+    assert_eq!(before, [1, 1, 1, 1, 2, 2, 6, 1]);
+
+    // The new version works already and has not read them yet.
+    pass(&w, 0).await;
+    pass(&w, 3).await;
+    for (n, before) in before.iter().enumerate() {
+        assert_eq!(staff_charge(&w, n).await, StatusCode::CONFLICT, "{n}: nobody charges it before it is read");
+        assert_eq!(tries(&w, n).await, *before, "{n}: the provider is not asked");
+    }
+
+    let written = async || {
+        w.text("SELECT to_jsonb(f)::text FROM billing.payment_failure f JOIN billing.account a ON a.id = f.account_id WHERE a.club_id = $1 ORDER BY f.id").await
+    };
+    harbor::db::migrate(&w.pool).await.unwrap();
+    let once = written().await;
+    assert_eq!(once.len(), 13, "one for each payment that failed or was taken back");
+    harbor::db::migrate(&w.pool).await.unwrap();
+    assert_eq!(written().await, once);
+
+    pass(&w, 7).await;
+    let expected = [
+        (stolen, 0, false),
+        (forbidden, 0, false),
+        (no_money, 1, true),
+        (disputed, 0, true),
+        (works_again, 1, true),
+        (late_dispute, 0, true),
+        (tired, 0, false),
+        (no_code, 0, true),
+    ];
+    for (n, more, by_hand) in expected {
+        assert_eq!(tries(&w, n).await, before[n] + more, "{n}: charged by itself");
+        if more == 0 {
+            assert_eq!(staff_charge(&w, n).await == StatusCode::CREATED, by_hand, "{n}: staff may charge it");
+        }
+    }
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_debit_that_was_sent_again_twice_before_an_update_is_not_sent_after_it(pool: PgPool) {
+    let w = waiting(pool, 1, "bank").await;
+    for days in [3, 7, 0] {
+        assert_eq!(w.notice(no(w.last(0).await.0, "R01"), &format!("before {days}")).await, StatusCode::OK);
+        if days > 0 {
+            pass(&w, days).await;
+        }
+    }
+    assert_eq!(tries(&w, 0).await, 3);
+    as_before(&w).await;
+    // The daily work reads it as well, for what the earlier version wrote while the database was changed.
+    harbor::billing::daily(&w.app).await;
+    pass(&w, 14).await;
+    assert_eq!((tries(&w, 0).await, staff_charge(&w, 0).await), (3, StatusCode::CONFLICT));
+    w.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_is_charged_by_itself_from_the_moment_a_payment_is_questioned(pool: PgPool) {
     for (n, state) in ["warned", "open", "back", "lost", "won"].into_iter().enumerate() {

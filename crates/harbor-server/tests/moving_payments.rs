@@ -1368,6 +1368,27 @@ async fn after_days_without_harbor_a_person_is_told_what_to_do(pool: PgPool) {
     r.allowed(payment).await;
 }
 
+/// The daily work finds it first, then the reader answers this and that. It is one payment that hangs.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn that_a_payment_hangs_is_told_once_whoever_finds_it(pool: PgPool) {
+    const TOLD: &str = "SELECT count(*) FROM platform.outbox_event WHERE type = 'payment.pending_long'";
+    let r = no_answer_from_the_reader(pool).await;
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '50 hours'").execute(&r.m.pool).await.unwrap();
+    let mut said = vec![];
+    for (away, busy) in [(true, false), (false, false), (false, true), (false, false), (false, true), (false, false)] {
+        {
+            let mut books = r.m.fake.books.lock().unwrap();
+            (books.terminal_away, books.terminal_busy) = (away, busy);
+            books.terminal.clear();
+        }
+        r.nights(1).await;
+        said.push(r.at_reader().await.2.expect("it stays listed"));
+        assert_eq!(r.m.number(TOLD).await, 1, "{said:?}");
+    }
+    assert!(said[0] != said[1] && said[2] == said[0] && said[3] == said[1], "what is said about it changes: {said:?}");
+    assert_eq!(r.charged(), 0);
+}
+
 /// A reader that was reset or exchanged forgets sooner than one that is only old.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_reader_that_does_not_know_a_payment_ends_nothing(pool: PgPool) {

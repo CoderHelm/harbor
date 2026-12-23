@@ -71,6 +71,10 @@ When payment after payment meets the same trouble, Harbor stops the run and says
 2. Try the connection in **Billing**, **Setup**.
 3. When it works, press **Go on billing**. Nobody who was charged is charged again.
 
+## After an update
+
+Payments that failed or were disputed before Harbor kept why are read once by the same rules, as part of the update. A card that was refused as stolen stays unused, and what worked again since then is left alone. Until an earlier payment has been read, nobody can charge the card or account it was made with. Where the reason was not kept, as for a bank debit that came back, nothing is charged by itself and the payer stands under **Needs attention**.
+
 ## What members should hear
 
 Harbor has the words for each reason, and shows them with the debt. They say what happened, what comes next and by when. Two rules if you write your own:

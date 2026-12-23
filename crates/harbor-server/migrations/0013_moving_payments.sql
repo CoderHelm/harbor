@@ -160,6 +160,8 @@ ALTER TABLE billing.run_item ADD COLUMN method_id uuid REFERENCES billing.paymen
 ALTER TABLE billing.run_item ADD COLUMN held_back boolean NOT NULL DEFAULT false;
 -- the club's day, for a charge nobody pressed a button for
 ALTER TABLE billing.payment ADD COLUMN tried_on date;
+UPDATE billing.payment p SET tried_on = (p.created_at AT TIME ZONE c.time_zone)::date FROM platform.club c
+  WHERE c.id = p.club_id AND p.cause IN ('run', 'retry', 'installment');
 CREATE INDEX payment_tried_on ON billing.payment (account_id, tried_on) WHERE tried_on IS NOT NULL;
 -- no page to pay on is opened before then
 ALTER TABLE billing.club_settings ADD COLUMN pages_stopped_until timestamptz;
@@ -247,6 +249,15 @@ CREATE TABLE billing.payment_failure (
 CREATE INDEX payment_failure_account ON billing.payment_failure (account_id, created_at DESC);
 CREATE INDEX payment_failure_method ON billing.payment_failure (method_id, created_at DESC);
 
+-- What failed or was taken back while Harbor kept only the payment, until it is read by the same rules
+-- as what fails now. Nobody charges these ways to pay before that.
+CREATE VIEW billing.unread_failure AS
+  SELECT p.id AS payment_id, p.account_id, p.method_id, p.how, d.state AS dispute, p.decline_code, coalesce(d.updated_at, p.settled_at, p.created_at) AS happened_at
+  FROM billing.payment p LEFT JOIN LATERAL (
+    SELECT x.state, x.updated_at FROM billing.dispute x WHERE x.payment_id = p.id AND x.state <> 'won' ORDER BY x.state = 'open' DESC, x.updated_at DESC LIMIT 1) d ON true
+  WHERE p.cause <> 'history' AND (d.state IS NOT NULL OR (p.state = 'declined' AND p.method_id IS NOT NULL))
+    AND NOT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id);
+
 -- The first of the debits that were tried for the same debt.
 ALTER TABLE billing.payment ADD COLUMN retry_of uuid REFERENCES billing.payment (id);
 CREATE INDEX payment_retry ON billing.payment (retry_of) WHERE retry_of IS NOT NULL;
@@ -260,6 +271,8 @@ $$;
 
 -- The provider's number for a payment that somebody found there, while its notice has not come.
 ALTER TABLE billing.payment ADD COLUMN found_ref text;
+-- since when a person has to find out what became of it. Other programs are told once
+ALTER TABLE billing.payment ADD COLUMN hangs_since timestamptz;
 
 -- Whether nothing is charged by itself until a person allows it. A payment that somebody let go of may
 -- have been taken after all, so it holds back every way its payer has to pay.
@@ -274,6 +287,9 @@ $$;
 CREATE FUNCTION billing.why_not(payer uuid, method uuid, asked_for text) RETURNS text LANGUAGE plpgsql STABLE AS $$
 DECLARE m billing.payment_method; first billing.payment;
 BEGIN
+  IF EXISTS (SELECT 1 FROM billing.unread_failure u WHERE u.account_id = payer AND u.method_id = method) THEN
+    RETURN 'unread';
+  END IF;
   SELECT * INTO m FROM billing.payment_method x WHERE x.id = method;
   IF m.finished IS NOT NULL THEN
     RETURN m.finished;
