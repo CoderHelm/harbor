@@ -270,7 +270,7 @@ One action, for all or a part of a payment, with a reason. The person also owes 
 
 ## Matching with the bank
 
-Each night Harbor asks the provider for its payouts and matches every line with a payment, a refund or a dispute. Whatever it cannot place is listed with the reason and held apart in the ledger until somebody says what it was. Cash, checks and wires are matched by hand: a deposit is made of payments, or waits until it is known whose money it is.
+Each night Harbor asks the provider for its payouts and matches every line with a payment, a refund or a dispute. Whatever it cannot place is listed with the reason and held apart in the ledger until somebody says what it was. A line can come before the notice about its payment, refund or dispute. Harbor looks at it again when it hears of that, and each night, and places it by itself. What a person has settled stays. Cash, checks and wires are matched by hand: a deposit is made of payments, or waits until it is known whose money it is.
 
 ## Permissions
 

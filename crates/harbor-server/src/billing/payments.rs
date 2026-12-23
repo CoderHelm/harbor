@@ -1179,10 +1179,13 @@ async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
     let actor = provider_said(tx, pay.provider_account_id).await?;
     sqlx::query("UPDATE billing.refund SET state = 'failed', provider_ref = coalesce($2, provider_ref), failure = $3, settled_at = now(), version = version + 1 WHERE id = $1")
         .bind(id)
-        .bind(provider_ref)
+        .bind(&provider_ref)
         .bind(&why)
         .execute(&mut *tx)
         .await?;
+    if let (Some(account), Some(its)) = (pay.provider_account_id, provider_ref.as_ref().or(back.provider_ref.as_ref())) {
+        matching::learned(tx, account, its).await?;
+    }
     if back.state == "done" {
         // It was on its way and came back, so the club holds the member's money again.
         let club = settings::club(tx, pay.club_id).await?;
