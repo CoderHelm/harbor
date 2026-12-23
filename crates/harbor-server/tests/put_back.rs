@@ -59,11 +59,16 @@ fn over(m: &Mover, pool: PgPool, files: Files) -> Mover {
 
 /// A club whose two members Harbor charges.
 async fn club(pool: PgPool) -> (Mover, Copies) {
+    let (m, copies) = club_before_the_switch(pool).await;
+    let r = m.take_over().await;
+    assert!(r.status.is_success(), "{}", r.body);
+    (m, copies)
+}
+
+async fn club_before_the_switch(pool: PgPool) -> (Mover, Copies) {
     let main = PgPoolOptions::new().max_connections(1).connect_with(pool.connect_options().as_ref().clone().database("postgres")).await.unwrap();
     let m = moved(app(pool), files(2), 2).await;
     m.proved().await;
-    let r = m.take_over().await;
-    assert!(r.status.is_success(), "{}", r.body);
     (m, Copies { main, names: vec![] })
 }
 
@@ -504,8 +509,7 @@ async fn a_member_who_paid_on_a_page_after_the_copy_is_not_charged_and_is_found_
 
     let found = back.ask("POST", &format!("/v1/payments/{page}/found"), json!({ "provider_ref": "PSPONPAGE", "reason": "It is in the list there" })).await;
     assert_eq!(found.status, StatusCode::OK, "{}", found.body);
-    billing::daily(&back.app).await;
-    assert_eq!(mine(), 0, "the notice is waited for");
+    assert_eq!(found.body["state"], "paid", "its notice went to the database that is gone, so the person's word counts");
     for _ in 0..2 {
         assert_eq!(back.notice(std::slice::from_ref(&notice)).await, StatusCode::OK);
     }
@@ -564,5 +568,154 @@ async fn a_payer_whose_payment_is_not_on_the_list_yet_is_charged_for_nothing_els
     for (n, rows) in [(1, 0), (2, 1)] {
         assert_eq!(sqlx::query(next).bind(m.account(n).await).execute(&m.pool).await.unwrap().rows_affected(), rows, "payer {n}");
     }
+    copies.end(vec![]).await;
+}
+
+/// At the time of the copy the old system still charges the members, and Harbor charges them after it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_copy_from_before_the_switch_does_not_charge_the_month_again_after_the_next_switch(pool: PgPool) {
+    let (m, mut copies) = club_before_the_switch(pool).await;
+    let (m, old) = copies.take(m, 1).await;
+    let r = m.take_over().await;
+    assert!(r.status.is_success(), "{}", r.body);
+    m.first_run().await;
+    let taken = m.fake.taken();
+    assert_eq!(taken.len(), 2);
+
+    let back = over(&m, old[0].clone(), m.app.files.clone());
+    billing::daily(&back.app).await;
+    assert!(back.chargeable().await.is_empty(), "at that time Harbor charges nobody");
+    let stop = stopped(&back).await;
+    let all: Vec<&Value> = stop["asked"].as_array().unwrap().iter().map(|a| &a["state"]).collect();
+    assert_eq!(all, ["listed", "listed"], "{stop}");
+    assert_eq!((&stop["total"], &stop["open"]), (&json!(2), &json!(2)));
+    assert_eq!(go_on(&back, &stop).await, StatusCode::OK);
+
+    let r = back.take_over().await;
+    assert!(r.status.is_success(), "{}", r.body);
+    back.first_run().await;
+    for _ in 0..2 {
+        billing::daily(&back.app).await;
+    }
+    assert_eq!(press(&back, 1, 700).await.status, StatusCode::CONFLICT);
+    assert_eq!(m.fake.taken(), taken, "the month is not charged a second time");
+
+    // A person finds both at the provider. Should the notices come once more, nothing changes.
+    for t in &taken {
+        let found = json!({ "provider_ref": t.psp, "reason": "It is in the list there" });
+        let r = back.ask("POST", &format!("/v1/payments/{}/found", t.reference), found).await;
+        assert_eq!((r.status, &r.body["state"]), (StatusCode::OK, &json!("paid")), "{}", r.body);
+        assert_eq!(back.notice(&[item("AUTHORISATION", &t.psp, "", &t.reference, t.amount, true, json!({}))]).await, StatusCode::OK);
+    }
+    billing::daily(&back.app).await;
+    assert_eq!(back.number("SELECT count(*) FROM billing.invoice_standing WHERE open_minor <> 0").await, 0);
+    assert_eq!(back.number("SELECT count(*) FROM billing.invoice WHERE run_id IS NOT NULL").await, 2, "billed once");
+    let held: i64 = taken.iter().map(|t| t.amount).sum();
+    assert_eq!(back.number("SELECT sum(amount_minor)::bigint FROM billing.ledger_line WHERE ledger_code = 'clearing'").await, held);
+    assert_eq!(back.number("SELECT count(*) FROM billing.payment WHERE look IS NOT NULL").await, 0);
+    assert_eq!(m.fake.taken(), taken);
+    copies.end(old).await;
+}
+
+/// When the copy is made a person has let go of a payment. The provider says after it that it was taken, and it is given back.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refund_whose_payment_the_copy_takes_for_missed_is_not_made_twice(pool: PgPool) {
+    let (m, mut copies) = club(pool).await;
+    press(&m, 1, 500).await;
+    let good = std::fs::read(last_mark(&m)).unwrap();
+    std::fs::write(last_mark(&m), "no mark").unwrap();
+    let id = press(&m, 1, 1_000).await.body["id"].as_str().unwrap().to_string();
+    std::fs::write(last_mark(&m), good).unwrap();
+    sqlx::query("UPDATE billing.payment SET created_at = now() - interval '3 days' WHERE amount_minor = 1000").execute(&m.pool).await.unwrap();
+    let looked = json!({ "looked_there": true, "reason": "It is not in the list there" });
+    assert_eq!(m.done("POST", &format!("/v1/payments/{id}/let-go"), looked).await["state"], "missed");
+    let (m, old) = copies.take(m, 1).await;
+    let late = item("AUTHORISATION", "PSPLATE", "", &id, 1_000, true, json!({}));
+    assert_eq!(m.notice(std::slice::from_ref(&late)).await, StatusCode::OK);
+    let path = format!("/v1/payments/{id}/refunds");
+    let give_back = json!({ "amount_minor": 1_000, "reason": "Moved away" });
+    m.done("POST", &path, give_back.clone()).await;
+    let refunds = || m.fake.books.lock().unwrap().refunds.len();
+    assert_eq!(refunds(), 1);
+
+    let back = over(&m, old[0].clone(), m.app.files.clone());
+    billing::daily(&back.app).await;
+    let stop = stopped(&back).await;
+    assert_eq!((&stop["asked"][0]["state"], &stop["asked"][0]["is_refund"]), (&json!("by_hand"), &json!(true)), "{stop}");
+    assert_eq!(go_on(&back, &stop).await, StatusCode::OK);
+    let listed = back.get("/v1/billing/put-back/asks").await;
+    assert_eq!((&listed["total"], &listed["asks"][0]["state"]), (&json!(1), &json!("by_hand")), "it stays where a person finds it");
+
+    // The notice comes once more, and then the refund belongs to a payment that was taken.
+    assert_eq!(back.notice(&[late]).await, StatusCode::OK);
+    assert_eq!(back.ask("POST", &path, give_back.clone()).await.status, StatusCode::CONFLICT);
+    billing::daily(&back.app).await;
+    assert_eq!(back.texts("SELECT state FROM billing.refund").await, ["unknown"]);
+    let no = back.ask("POST", &path, give_back).await;
+    assert!(no.status.is_client_error(), "{}", no.body);
+    assert_eq!(refunds(), 1, "given back once");
+    copies.end(old).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payment_of_somebody_who_is_not_in_the_copy_waits_until_a_person_has_looked(pool: PgPool) {
+    let (m, mut copies) = club(pool).await;
+    let (m, old) = copies.take(m, 1).await;
+    let paid = press(&m, 1, 1_500).await.body;
+    // The one who paid came after the copy.
+    let mark = last_mark(&m).with_file_name(format!("{}.json", {
+        let last: Value = serde_json::from_slice(&std::fs::read(last_mark(&m)).unwrap()).unwrap();
+        last["mark"].as_str().unwrap().to_string()
+    }));
+    let mut under: Value = serde_json::from_slice(&std::fs::read(&mark).unwrap()).unwrap();
+    under["asks"][0]["account_id"] = json!(Uuid::now_v7());
+    std::fs::write(&mark, under.to_string()).unwrap();
+
+    let back = over(&m, old[0].clone(), m.app.files.clone());
+    billing::daily(&back.app).await;
+    let stop = stopped(&back).await;
+    assert_eq!(go_on(&back, &stop).await, StatusCode::OK);
+    billing::daily(&back.app).await;
+    let page = format!("/v1/billing/put-back/asks?club_id={}", back.club);
+    let ask = back.get(&page).await["asks"][0].clone();
+    assert_eq!((&ask["id"], &ask["payer"], &ask["amount_minor"], &ask["state"]), (&paid["id"], &Value::Null, &json!(1_500), &json!("by_hand")));
+    let overview = format!("/v1/billing?club_id={}", back.club);
+    assert_eq!(back.get(&overview).await["asked_before"], 1);
+
+    let path = format!("/v1/billing/put-back/asks/{}/looked-up", ask["id"].as_str().unwrap());
+    let there = json!({ "there": true, "provider_ref": m.fake.taken()[0].psp, "reason": "They joined that morning" });
+    for wrong in [json!({ "there": true, "reason": "It is there" }), json!({ "there": false, "reason": " " })] {
+        assert_eq!(back.ask("POST", &path, wrong).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let r = back.ask("POST", &path, there.clone()).await;
+    assert_eq!((r.status, &r.body["outcome"]), (StatusCode::OK, &json!("done")), "{}", r.body);
+    assert_eq!(back.ask("POST", &path, there).await.status, StatusCode::CONFLICT);
+    assert_eq!((back.get(&page).await["total"].clone(), back.get(&overview).await["asked_before"].clone()), (json!(0), json!(0)));
+    assert_eq!(back.number("SELECT count(*) FROM platform.audit_log WHERE action = 'billing.asked_looked_up'").await, 1);
+    copies.end(old).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_long_list_says_how_long_it_is_and_can_be_read_to_its_end(pool: PgPool) {
+    let (m, copies) = club(pool).await;
+    let many = "WITH b AS (INSERT INTO billing.put_back (id, why) VALUES (gen_random_uuid(), 'older') RETURNING id)
+         INSERT INTO billing.put_back_ask (id, put_back_id, asked, asked_at, state)
+         SELECT x.id, b.id, jsonb_build_object('id', x.id, 'account_id', gen_random_uuid(), 'club_id', $1::uuid, 'amount_minor', x.n, 'currency', 'USD'), now() - x.n * interval '1 minute',
+           CASE WHEN x.n % 50 = 0 THEN 'by_hand' ELSE 'waiting' END
+         FROM b, (SELECT gen_random_uuid() AS id, n FROM generate_series(1, 250) n) x";
+    sqlx::query(many).bind(m.club).execute(&m.pool).await.unwrap();
+    let stop = stopped(&m).await;
+    assert_eq!((&stop["total"], &stop["open"], stop["asked"].as_array().unwrap().len()), (&json!(250), &json!(250), 200));
+    let (mut read, mut after) = (vec![], String::new());
+    loop {
+        let page = m.get(&format!("/v1/billing/put-back/asks?limit=100{after}")).await;
+        assert_eq!(page["total"], 250);
+        read.extend(page["asks"].as_array().unwrap().clone());
+        let Some(next) = page["next"].as_str() else { break };
+        after = format!("&after={next}");
+    }
+    assert!(read.iter().take(5).all(|a| a["state"] == "by_hand"), "those for a person come first");
+    let ids: std::collections::HashSet<&str> = read.iter().map(|a| a["id"].as_str().unwrap()).collect();
+    assert_eq!((read.len(), ids.len()), (250, 250));
     copies.end(vec![]).await;
 }

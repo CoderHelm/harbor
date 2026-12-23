@@ -650,6 +650,13 @@ pub async fn found(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         let what = json!({ "provider_ref": number.or(pay.found_ref.as_deref()), "club_id": pay.club_id, "reason": reason, "amount_minor": pay.amount_minor, "currency": pay.currency });
         audit(&mut tx, &caller.actor(), action, ("payment", id), payer.person_id, None, Some(what)).await?;
         event(&mut tx, &caller.actor(), action, ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
+        // The notice went to the database that is gone, and may never come again. If it does, it finds this paid already.
+        if let Some(number) = number
+            && put_back::from_before(&mut tx, id).await?
+        {
+            let paid = Outcome::Paid { provider_ref: number.into(), amount_minor: pay.amount_minor, currency: pay.currency.clone() };
+            payments::charge_said(&mut tx, id, &Said::Charge(paid)).await?;
+        }
     }
     let payment = payments::one(&mut tx, id).await?;
     tx.commit().await?;

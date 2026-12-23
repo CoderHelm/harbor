@@ -38,9 +38,16 @@ CREATE TABLE billing.put_back_ask (
   was_open     boolean NOT NULL DEFAULT false,
   -- waiting: it comes onto the list after another one of the same payer. listed: it is among the payments.
   -- by_hand: something it needs is not in this database, so only a person can look at it
-  state        text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'listed', 'by_hand'))
+  state        text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'listed', 'by_hand')),
+  -- what a person found out about one that is by_hand: whether the money moved
+  outcome      text CHECK (outcome IN ('done', 'not_done')),
+  provider_ref text,
+  reason       text,
+  decided_at   timestamptz,
+  decided_by   jsonb,
+  CHECK ((outcome IS NULL) = (decided_at IS NULL) AND (outcome IS NULL) = (decided_by IS NULL) AND (outcome IS NULL) = (reason IS NULL))
 );
-CREATE INDEX put_back_ask_waiting ON billing.put_back_ask (asked_at) WHERE state = 'waiting';
+CREATE INDEX put_back_ask_waiting ON billing.put_back_ask (asked_at) WHERE state <> 'listed';
 
 CREATE FUNCTION billing.is_put_back() RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (SELECT 1 FROM billing.put_back WHERE went_on_at IS NULL)
@@ -49,10 +56,30 @@ $$;
 -- A payer with a payment that is not on the list yet is charged for nothing else, the same as with an open one.
 CREATE FUNCTION billing.waits_for_list() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM billing.put_back_ask k WHERE k.state = 'waiting' AND (k.asked ->> 'account_id')::uuid = NEW.account_id AND k.asked ->> 'refund_of' IS NULL)
+  IF EXISTS (SELECT 1 FROM billing.put_back_ask k WHERE k.state <> 'listed' AND k.outcome IS NULL AND (k.asked ->> 'account_id')::uuid = NEW.account_id AND k.asked ->> 'refund_of' IS NULL)
     AND NOT EXISTS (SELECT 1 FROM billing.put_back_ask WHERE id = NEW.id) THEN
     RETURN NULL;
   END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER waits_for_list BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (NEW.state IN ('sent', 'unknown', 'pending')) EXECUTE FUNCTION billing.waits_for_list();
+
+-- As before, and what was asked for before the database was put back can always be written down, also for a payer
+-- whom Harbor does not charge at that earlier time. It is only looked for and never sent.
+CREATE OR REPLACE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE payer uuid; r jsonb := to_jsonb(NEW);
+BEGIN
+  IF TG_TABLE_NAME = 'invoice' AND (r ->> 'kind' <> 'invoice' OR r ->> 'period_start' IS NULL AND r ->> 'run_id' IS NULL)
+    OR TG_TABLE_NAME = 'payment' AND (r ->> 'how' NOT IN ('card', 'bank') OR r ->> 'cause' IN ('desk', 'history') OR r ->> 'cause' = 'link' AND r ->> 'state' = 'paid') THEN
+    RETURN NEW;
+  END IF;
+  IF TG_TABLE_NAME = 'payment' AND r ->> 'state' = 'unknown' AND EXISTS (SELECT 1 FROM billing.put_back_ask WHERE id = NEW.id) THEN
+    RETURN NEW;
+  END IF;
+  PERFORM platform.steady();
+  SELECT person_id INTO payer FROM billing.account WHERE id = NEW.account_id;
+  IF NOT platform.may_charge(NEW.club_id, payer) THEN
+    RAISE EXCEPTION 'this payer may still be billed by the current system' USING ERRCODE = 'HB014';
+  END IF;
+  RETURN NEW;
+END $$;

@@ -707,7 +707,7 @@ async fn tried_today(tx: &mut PgConnection, payer: &Payer, method: Uuid, want: &
 pub(super) async fn not_saved(tx: &mut PgConnection, payer: Uuid) -> Result<&'static str> {
     let on_its_way: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = $1 AND state IN ('sent', 'unknown', 'pending'))
-           OR EXISTS (SELECT 1 FROM billing.put_back_ask WHERE state = 'waiting' AND asked ->> 'account_id' = $1::uuid::text)",
+           OR EXISTS (SELECT 1 FROM billing.put_back_ask WHERE state <> 'listed' AND outcome IS NULL AND asked ->> 'refund_of' IS NULL AND asked ->> 'account_id' = $1::uuid::text)",
     )
     .bind(payer)
     .fetch_one(tx)
@@ -2081,6 +2081,9 @@ pub struct PaymentRow {
     pub look: Option<String>,
     /// The provider's number for it, from somebody who found it there while Harbor waits for the notice.
     pub found_ref: Option<String>,
+    /// Whether it was asked for before the database was put back. The provider told that database what became of it, so a
+    /// person who finds it there says so, and it counts at once.
+    pub asked_before: bool,
     /// Until when the provider can still collect it, after it could not at first. From then on somebody has to
     /// decide, and marking it as looked at is not enough.
     pub collects_until: Option<DateTime<Utc>>,
@@ -2115,7 +2118,7 @@ fn rows() -> String {
     format!(
         "SELECT p.id, p.club_id, p.account_id, a.person_id, {PAYER} AS payer, p.how, m.label, p.amount_minor, p.taken_minor,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state <> 'failed') AS refunded_minor,
-           p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, p.found_ref, {COLLECTS_UNTIL} AS collects_until, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
+           p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, p.found_ref, EXISTS (SELECT 1 FROM billing.put_back_ask WHERE id = p.id) AS asked_before, {COLLECTS_UNTIL} AS collects_until, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
            (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone
          FROM billing.payment p JOIN billing.account a ON a.id = p.account_id LEFT JOIN billing.payment_method m ON m.id = p.method_id"
     )

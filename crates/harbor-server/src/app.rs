@@ -423,6 +423,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::overview::read))
         .routes(routes!(billing::put_back::read))
         .routes(routes!(billing::put_back::go_on))
+        .routes(routes!(billing::put_back::list_asks))
+        .routes(routes!(billing::put_back::looked_up))
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))

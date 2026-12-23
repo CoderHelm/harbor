@@ -9,14 +9,14 @@ use crate::billing::ledger::PAYER;
 use crate::db::fixed;
 use crate::files::Files;
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{Connection, FromRow, PgConnection, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool};
 use tokio::sync::Mutex;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::invoices::hold;
@@ -57,6 +57,7 @@ struct Asked {
     id: Uuid,
     provider_account_id: Uuid,
     provider: Option<String>,
+    club_id: Option<Uuid>,
     account_id: Uuid,
     amount_minor: i64,
     currency: String,
@@ -92,7 +93,7 @@ pub(super) async fn from_before(db: &mut PgConnection, id: Uuid) -> Result<bool>
 
 /// Whether a refund of this payment is not on the list yet.
 pub(super) async fn refund_waits(db: &mut PgConnection, payment: Uuid) -> Result<bool> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM billing.put_back_ask WHERE state = 'waiting' AND asked ->> 'refund_of' = $1::uuid::text)";
+    let sql = "SELECT EXISTS (SELECT 1 FROM billing.put_back_ask WHERE state <> 'listed' AND outcome IS DISTINCT FROM 'not_done' AND asked ->> 'refund_of' = $1::uuid::text)";
     Ok(sqlx::query_scalar(sql).bind(payment).fetch_one(db).await?)
 }
 
@@ -290,11 +291,11 @@ async fn under(pool: &PgPool, mark: Uuid, ask: Option<Uuid>) -> Result<Vec<Asked
     .execute(&mut *tx)
     .await?;
     let asks = sqlx::query_as(
-        "SELECT p.id, p.provider_account_id, p.provider, p.account_id, p.amount_minor, p.currency::text AS currency, p.created_at AS asked_at, NULL::uuid AS refund_of, NULL::boolean AS owes_less,
+        "SELECT p.id, p.provider_account_id, p.provider, p.club_id, p.account_id, p.amount_minor, p.currency::text AS currency, p.created_at AS asked_at, NULL::uuid AS refund_of, NULL::boolean AS owes_less,
            p.cause, p.how, p.invoice_id, p.method_id, p.terminal_id
          FROM billing.payment p WHERE p.provider_account_id IS NOT NULL AND p.id IN (SELECT subject_id FROM billing.provider_ask WHERE mark_id = $1)
          UNION ALL
-         SELECT r.id, p.provider_account_id, p.provider, r.account_id, r.amount_minor, r.currency::text, r.created_at, r.payment_id, r.owes_less, NULL, NULL, NULL, NULL, NULL
+         SELECT r.id, p.provider_account_id, p.provider, p.club_id, r.account_id, r.amount_minor, r.currency::text, r.created_at, r.payment_id, r.owes_less, NULL, NULL, NULL, NULL, NULL
          FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id
          WHERE p.provider_account_id IS NOT NULL AND r.id IN (SELECT subject_id FROM billing.provider_ask WHERE mark_id = $1)",
     )
@@ -357,13 +358,21 @@ async fn read_marks(app: &App) -> Result<()> {
 /// nobody heard back about, and its payer is charged for nothing else before it has an end.
 pub(super) async fn put_on_the_list(app: &App) -> Result<()> {
     let waiting: Vec<Uuid> =
-        sqlx::query_scalar("SELECT id FROM billing.put_back_ask WHERE state = 'waiting' ORDER BY asked_at, id").fetch_all(&app.pool).await?;
+        sqlx::query_scalar(
+        // One for a person comes back here when the payer or the payment it belongs to has become known after all.
+        "SELECT id FROM billing.put_back_ask k WHERE state = 'waiting'
+           OR state = 'by_hand' AND outcome IS NULL AND asked ->> 'refund_of' IS NULL AND EXISTS (SELECT 1 FROM billing.account WHERE id = (k.asked ->> 'account_id')::uuid)
+           OR state = 'by_hand' AND outcome IS DISTINCT FROM 'not_done' AND EXISTS (SELECT 1 FROM billing.payment WHERE id = (k.asked ->> 'refund_of')::uuid AND taken_minor IS NOT NULL)
+         ORDER BY asked_at, id",
+    )
+    .fetch_all(&app.pool)
+    .await?;
     let mut listed = Vec::new();
     for id in waiting {
         let mut tx = app.pool.begin().await?;
         // Somebody else may have put it there meanwhile.
         let one: Option<(sqlx::types::Json<Asked>, bool)> =
-            sqlx::query_as("SELECT asked, was_open FROM billing.put_back_ask WHERE id = $1 AND state = 'waiting' FOR UPDATE")
+            sqlx::query_as("SELECT asked, was_open FROM billing.put_back_ask WHERE id = $1 AND state <> 'listed' FOR UPDATE")
                 .bind(id)
                 .fetch_optional(&mut *tx)
                 .await?;
@@ -396,7 +405,6 @@ async fn payment_listed(tx: &mut PgConnection, a: &Asked) -> Result<&'static str
         return Ok("by_hand");
     }
     hold(tx, a.account_id).await?;
-    let mut saving = Connection::begin(&mut *tx).await?;
     let saved = sqlx::query(
         // What it was paid with may be newer than this database. The payer is held all the same.
         "INSERT INTO billing.payment (id, club_id, account_id, invoice_id, method_id, terminal_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor, created_at, look, tried_on)
@@ -419,21 +427,10 @@ async fn payment_listed(tx: &mut PgConnection, a: &Asked) -> Result<&'static str
     .bind(ASKED_BEFORE)
     .bind(a.provider_account_id)
     .bind(&a.provider)
-    .execute(&mut *saving)
-    .await;
-    match saved {
-        Ok(done) => {
-            saving.commit().await?;
-            // Another payment of the same payer is open, and only one can be at a time.
-            Ok(if done.rows_affected() == 1 { "listed" } else { "waiting" })
-        }
-        // At that earlier time Harbor did not charge this payer yet.
-        Err(e) if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("HB014") => {
-            saving.rollback().await?;
-            Ok("by_hand")
-        }
-        Err(e) => Err(e.into()),
-    }
+    .execute(tx)
+    .await?;
+    // Another payment of the same payer is open, and only one can be at a time.
+    Ok(if saved.rows_affected() == 1 { "listed" } else { "waiting" })
 }
 
 async fn refund_listed(tx: &mut PgConnection, a: &Asked) -> Result<&'static str> {
@@ -489,7 +486,10 @@ pub struct PutBack {
     pub before_first: bool,
     /// Payments and refunds that wait for another one of the same payer to end.
     pub waiting: i64,
-    /// What was asked for since, at the clubs of whoever asks.
+    /// How many there are at the clubs of whoever asks, and how many of them have no end yet.
+    pub total: i64,
+    pub open: i64,
+    /// The first 200 of them. The others are read with `listPutBackAsks`.
     pub asked: Vec<PutBackAsk>,
 }
 
@@ -511,6 +511,65 @@ pub struct PutBackAsk {
     pub stands: Option<String>,
     /// Whether this database knew it already, and only not what became of it.
     pub was_open: bool,
+    /// What a person found out about one that is `by_hand`: `done` or `not_done`.
+    pub outcome: Option<String>,
+}
+
+#[derive(Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AsksFind {
+    pub club_id: Option<Uuid>,
+    /// Those that have an end too.
+    #[serde(default)]
+    pub all: bool,
+    /// The last one of the page before.
+    pub after: Option<Uuid>,
+    /// Up to 200. Without it 50.
+    pub limit: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PutBackAsks {
+    /// How many there are in all, whichever page this is.
+    pub total: i64,
+    pub asks: Vec<PutBackAsk>,
+    pub next: Option<Uuid>,
+}
+
+/// Where one belongs. Empty when neither its payer nor its club is in this database.
+const CLUB: &str = "coalesce(a.club_id, (SELECT id FROM platform.club WHERE id = (k.asked ->> 'club_id')::uuid))";
+const JOINED: &str = "billing.put_back_ask k LEFT JOIN billing.payment p ON p.id = k.id LEFT JOIN billing.refund r ON r.id = k.id
+           LEFT JOIN billing.account a ON a.id = (k.asked ->> 'account_id')::uuid";
+/// Whether it still needs an end.
+const OPEN: &str =
+    "(k.state = 'waiting' OR k.state = 'by_hand' AND k.outcome IS NULL OR k.state = 'listed' AND coalesce(p.state, r.state) IN ('sent', 'unknown', 'pending'))";
+
+/// How many wait for a person because their payer or payment is not in this database. One without a club counts at each.
+pub(super) async fn by_hand(db: &mut PgConnection, club: Uuid) -> Result<i64> {
+    let sql = format!("SELECT count(*) FROM {JOINED} WHERE k.state = 'by_hand' AND k.outcome IS NULL AND coalesce({CLUB}, $1) = $1");
+    Ok(sqlx::query_scalar(fixed(sql)).bind(club).fetch_one(db).await?)
+}
+
+/// Those of one time the database was put back, or of all, with the ones for a person first.
+async fn asks(db: &mut PgConnection, clubs: Option<&[Uuid]>, put_back: Option<Uuid>, q: &AsksFind, limit: i64) -> Result<Vec<PutBackAsk>> {
+    let sql = format!(
+        "SELECT k.id, {PAYER} AS payer, coalesce(p.id, r.payment_id) AS payment_id, k.asked ->> 'refund_of' IS NOT NULL AS is_refund, (k.asked ->> 'amount_minor')::bigint AS amount_minor, k.asked ->> 'currency' AS currency,
+           k.asked_at, k.state, coalesce(p.state, r.state) AS stands, k.was_open, k.outcome
+         FROM {JOINED}
+         WHERE ($1::uuid IS NULL OR k.put_back_id = $1) AND ($2::uuid[] IS NULL OR {CLUB} IS NULL OR {CLUB} = ANY($2)) AND ($3::uuid IS NULL OR coalesce({CLUB}, $3) = $3) AND ($4 OR {OPEN})
+           AND ($5::uuid IS NULL OR (k.state <> 'by_hand', k.asked_at, k.id) > (SELECT l.state <> 'by_hand', l.asked_at, l.id FROM billing.put_back_ask l WHERE l.id = $5))
+         ORDER BY k.state <> 'by_hand', k.asked_at, k.id LIMIT $6"
+    );
+    Ok(sqlx::query_as(fixed(sql)).bind(put_back).bind(clubs).bind(q.club_id).bind(q.all).bind(q.after).bind(limit).fetch_all(db).await?)
+}
+
+/// How many there are, and how many of them have no end yet.
+async fn how_many(db: &mut PgConnection, clubs: Option<&[Uuid]>, put_back: Option<Uuid>, club: Option<Uuid>) -> Result<(i64, i64)> {
+    let sql = format!(
+        "SELECT count(*), count(*) FILTER (WHERE {OPEN}) FROM {JOINED}
+         WHERE ($1::uuid IS NULL OR k.put_back_id = $1) AND ($2::uuid[] IS NULL OR {CLUB} IS NULL OR {CLUB} = ANY($2)) AND ($3::uuid IS NULL OR coalesce({CLUB}, $3) = $3)"
+    );
+    Ok(sqlx::query_as(fixed(sql)).bind(put_back).bind(clubs).bind(club).fetch_one(db).await?)
 }
 
 async fn now(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<PaymentsNow> {
@@ -521,15 +580,9 @@ async fn now(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<PaymentsNo
     let Some((id, why, found_at, knows_until, all_known, before_first)) = row else { return Ok(PaymentsNow { put_back: None }) };
     let waiting =
         sqlx::query_scalar("SELECT count(*) FROM billing.put_back_ask WHERE put_back_id = $1 AND state = 'waiting'").bind(id).fetch_one(&mut *db).await?;
-    let sql = format!(
-        "SELECT k.id, {PAYER} AS payer, coalesce(p.id, r.payment_id) AS payment_id, k.asked ->> 'refund_of' IS NOT NULL AS is_refund, (k.asked ->> 'amount_minor')::bigint AS amount_minor, k.asked ->> 'currency' AS currency,
-           k.asked_at, k.state, coalesce(p.state, r.state) AS stands, k.was_open
-         FROM billing.put_back_ask k LEFT JOIN billing.payment p ON p.id = k.id LEFT JOIN billing.refund r ON r.id = k.id
-           LEFT JOIN billing.account a ON a.id = (k.asked ->> 'account_id')::uuid
-         WHERE k.put_back_id = $1 AND ($2::uuid[] IS NULL OR a.club_id = ANY($2)) ORDER BY k.state = 'by_hand' DESC, k.asked_at, k.id LIMIT 200"
-    );
-    let asked = sqlx::query_as(fixed(sql)).bind(id).bind(clubs).fetch_all(db).await?;
-    Ok(PaymentsNow { put_back: Some(PutBack { id, why, found_at, knows_until, all_known, before_first, waiting, asked }) })
+    let asked = asks(&mut *db, clubs, Some(id), &AsksFind { all: true, ..Default::default() }, 200).await?;
+    let (total, open) = how_many(db, clubs, Some(id), None).await?;
+    Ok(PaymentsNow { put_back: Some(PutBack { id, why, found_at, knows_until, all_known, before_first, waiting, total, open, asked }) })
 }
 
 /// Whether payments wait because the database was put back to an earlier time.
@@ -537,6 +590,74 @@ async fn now(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<PaymentsNo
 pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<PaymentsNow>> {
     let clubs = caller.clubs("billing.read")?;
     Ok(Json(now(&mut *app.pool.acquire().await?, clubs.as_deref()).await?))
+}
+
+/// What was asked for before the database was put back and has no end yet, page by page. Those that only a person can look up come first.
+#[utoipa::path(get, path = "/v1/billing/put-back/asks", operation_id = "listPutBackAsks", tag = "Billing", params(AsksFind), responses((status = 200, body = PutBackAsks), (status = 403, body = Problem)))]
+pub async fn list_asks(State(app): State<App>, caller: Caller, Query(q): Query<AsksFind>) -> Result<Json<PutBackAsks>> {
+    let clubs = caller.clubs("billing.read")?;
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let mut db = app.pool.acquire().await?;
+    let mut asks = asks(&mut db, clubs.as_deref(), None, &q, limit + 1).await?;
+    let (total, open) = how_many(&mut db, clubs.as_deref(), None, q.club_id).await?;
+    let more = asks.len() as i64 > limit;
+    asks.truncate(limit as usize);
+    let next = asks.last().filter(|_| more).map(|a| a.id);
+    Ok(Json(PutBackAsks { total: if q.all { total } else { open }, asks, next }))
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AskLookedUp {
+    /// Whether the provider has it: the payment was taken, or the refund went out.
+    pub there: bool,
+    /// The provider's number for it, when it is there.
+    pub provider_ref: Option<String>,
+    /// What was found, and what was done about it.
+    pub reason: String,
+}
+
+/// Say what became of a payment or refund whose payer or payment is not in this database. It is then off the list. Takes a person who just signed in.
+#[utoipa::path(post, path = "/v1/billing/put-back/asks/{id}/looked-up", operation_id = "lookedUpPutBackAsk", tag = "Billing", params(("id" = Uuid, Path)), request_body = AskLookedUp,
+    responses((status = 200, body = PutBackAsk), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn looked_up(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AskLookedUp>) -> Result<Answer> {
+    caller.need_any(&["billing.refund"])?;
+    caller.proved_person()?;
+    let club: Option<Option<Uuid>> =
+        sqlx::query_scalar(fixed(format!("SELECT {CLUB} FROM {JOINED} WHERE k.id = $1"))).bind(id).fetch_optional(&app.pool).await?;
+    match club.ok_or_else(|| Error::not_found("payment"))? {
+        Some(club) => caller.need_of("billing.refund", club, "payment")?,
+        None => caller.need("billing.refund")?,
+    }
+    let reason = super::invoices::reason(&body.reason)?;
+    let number = body.provider_ref.as_deref().map(str::trim);
+    if body.there != number.is_some() || number.is_some_and(|n| n.is_empty() || n.len() > 100 || n.contains(char::is_whitespace)) {
+        return Err(Error::invalid("provider_ref", "Copy the number from the provider when it is there, and leave it out when it is not."));
+    }
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/put-back/asks/{id}/looked-up"));
+    let tx = &mut change.tx;
+    let actor: Value = caller.actor();
+    let done = sqlx::query(
+        "UPDATE billing.put_back_ask SET outcome = $2, provider_ref = $3, reason = $4, decided_at = now(), decided_by = $5 WHERE id = $1 AND state = 'by_hand' AND outcome IS NULL",
+    )
+    .bind(id)
+    .bind(if body.there { "done" } else { "not_done" })
+    .bind(number)
+    .bind(reason)
+    .bind(&actor)
+    .execute(&mut **tx)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::conflict("This is among the payments, or somebody has said already what became of it."));
+    }
+    let what = json!({ "there": body.there, "provider_ref": number, "reason": reason, "club_id": club.flatten() });
+    audit(tx, &actor, "billing.asked_looked_up", ("put_back_ask", id), None, None, Some(what)).await?;
+    let one = format!(
+        "SELECT k.id, {PAYER} AS payer, r.payment_id, k.asked ->> 'refund_of' IS NOT NULL AS is_refund, (k.asked ->> 'amount_minor')::bigint AS amount_minor, k.asked ->> 'currency' AS currency,
+           k.asked_at, k.state, r.state AS stands, k.was_open, k.outcome FROM {JOINED} WHERE k.id = $1"
+    );
+    let one: PutBackAsk = sqlx::query_as(fixed(one)).bind(id).fetch_one(&mut **tx).await?;
+    let answer = Answer::unversioned(StatusCode::OK, &one)?;
+    change.finish(&app, answer).await
 }
 
 /// Take payments again after the database was put back. From then on no other copy of it does. Takes a person who just signed in.

@@ -181,7 +181,9 @@ A database put back to an earlier time does not know what was charged since, and
 - **The payer is named and held.** Until such a payment has an end its payer is charged for nothing else, by a run, by hand or on a page. That goes for payments on a page and at a card reader too, also when the card, the reader or the provider is newer than the database. When it turns out that nothing was taken, a person allows the next charge. Whoever looks at the provider and does not find it can let go of it at once.
 - **A person who just signed in says that payments are taken again.** Before that the page says what no list can hold: cash that was taken, payments that somebody let go of and money that was given back by hand since the last thing the database knows. The new mark makes every other copy stop.
 
-A payer who is not in the database that was put back is on the list without a name, for a person to look up.
+- **What a person finds there counts at once.** The provider sent its notice to the database that is gone. So whoever finds such a payment enters its number, and it is paid. When the notice comes once more, nothing changes.
+- **A payer the old system still charged at that time** is on the list like any other. The next switch does not bill them a second time.
+- **What belongs to nobody here stays for a person:** a payment whose payer is not in the database, and a refund whose payment is not known there as taken. Billing counts them under what needs attention, and `/v1/billing/put-back/asks` lists them, page by page, until a person who just signed in says what the provider shows, with a reason. That is kept in the log. Until then no other refund of that payment is made. When the payer or the payment becomes known after all, it goes on the list by itself.
 
 ### On AWS
 

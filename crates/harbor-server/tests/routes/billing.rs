@@ -14,6 +14,8 @@ pub fn routes() -> Vec<Route> {
         ("readBilling", May("billing.read", Named), club()),
         ("readPutBack", May("billing.read", Its), none()),
         ("goOnAfterPutBack", person(Both("settings.manage", "billing.write")), none()),
+        ("listPutBackAsks", May("billing.read", Its), none()),
+        ("lookedUpPutBackAsk", person(May("billing.refund", Its)), json!({ "there": false, "reason": "x" })),
         ("readLedger", May("billing.read", Named), club()),
         ("readJournal", May("billing.read", Named), days()),
         ("downloadJournal", May("billing.read", Named), days()),

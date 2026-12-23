@@ -740,6 +740,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/put-back/asks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What was asked for before the database was put back and has no end yet, page by page. Those that only a person can look up come first. */
+        get: operations["listPutBackAsks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/put-back/asks/{id}/looked-up": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say what became of a payment or refund whose payer or payment is not in this database. It is then off the list. Takes a person who just signed in. */
+        post: operations["lookedUpPutBackAsk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/put-back/{id}/go-on": {
         parameters: {
             query?: never;
@@ -5650,6 +5684,14 @@ export interface components {
             instructor_id: string;
             note?: string | null;
         };
+        AskLookedUp: {
+            /** @description The provider's number for it, when it is there. */
+            provider_ref?: string | null;
+            /** @description What was found, and what was done about it. */
+            reason: string;
+            /** @description Whether the provider has it: the payment was taken, or the refund went out. */
+            there: boolean;
+        };
         AskNow: {
             /** @description What the report is usually called. */
             called: string;
@@ -5859,6 +5901,11 @@ export interface components {
             way_to_pay: string;
         };
         BillingOverview: components["schemas"]["Waits"] & {
+            /**
+             * Format: int64
+             * @description Payments and refunds from before the database was put back that only a person can look up.
+             */
+            asked_before: number;
             currency: string;
             has_provider: boolean;
             /** @description Whoever a run left out because something went wrong, until they are billed or owe nothing for these days. */
@@ -10340,6 +10387,11 @@ export interface components {
             account_id: string;
             /** Format: int64 */
             amount_minor: number;
+            /**
+             * @description Whether it was asked for before the database was put back. The provider told that database what became of it, so a
+             *     person who finds it there says so, and it counts at once.
+             */
+            asked_before: boolean;
             /** @description `run`, `retry`, `staff`, `installment`, `deposit`, `desk`, or `history` for one an old system took. */
             cause: string;
             /** Format: uuid */
@@ -10921,7 +10973,7 @@ export interface components {
         PutBack: {
             /** @description Whether Harbor could read everything that was asked for since. */
             all_known: boolean;
-            /** @description What was asked for since, at the clubs of whoever asks. */
+            /** @description The first 200 of them. The others are read with `listPutBackAsks`. */
             asked: components["schemas"]["PutBackAsk"][];
             /** @description Whether this database is from before Harbor kept a list at all. What was asked for before that is not on it. */
             before_first: boolean;
@@ -10934,6 +10986,13 @@ export interface components {
              * @description The last thing this database knows is from then. What was done since, such as cash that was taken, is not in it.
              */
             knows_until?: string | null;
+            /** Format: int64 */
+            open: number;
+            /**
+             * Format: int64
+             * @description How many there are at the clubs of whoever asks, and how many of them have no end yet.
+             */
+            total: number;
             /**
              * Format: int64
              * @description Payments and refunds that wait for another one of the same payer to end.
@@ -10957,6 +11016,8 @@ export interface components {
              */
             id: string;
             is_refund: boolean;
+            /** @description What a person found out about one that is `by_hand`: `done` or `not_done`. */
+            outcome?: string | null;
             /** @description Who was asked to pay, or got it back. Nobody when they are not in this database. */
             payer?: string | null;
             /**
@@ -10970,6 +11031,16 @@ export interface components {
             state: string;
             /** @description Whether this database knew it already, and only not what became of it. */
             was_open: boolean;
+        };
+        PutBackAsks: {
+            asks: components["schemas"]["PutBackAsk"][];
+            /** Format: uuid */
+            next?: string | null;
+            /**
+             * Format: int64
+             * @description How many there are in all, whichever page this is.
+             */
+            total: number;
         };
         Qualification: {
             /** Format: uuid */
@@ -14331,6 +14402,90 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPutBackAsks: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                /** @description Those that have an end too. */
+                all?: boolean;
+                /** @description The last one of the page before. */
+                after?: string;
+                /** @description Up to 200. Without it 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PutBackAsks"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lookedUpPutBackAsk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskLookedUp"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PutBackAsk"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -137,7 +137,7 @@ function LetGo({ payment: p, onClose }: { payment: Payment; onClose: () => void 
           <p>Look for {p.reference ?? p.id} in the provider's own list of payments first.</p>
           <Choose label="At the provider" value={there ? "there" : "gone"} onChange={(e) => setThere(e.target.value === "there")}><option value="gone">It is not there</option><option value="there">I found it</option></Choose>
         </>}
-        {there ? !p.found_ref && <Field label="The provider's number for it" value={number} onChange={(e) => setNumber(e.target.value)} error={wrong(found.error, "provider_ref")} hint="Harbor waits for the provider's notice and charges nothing else until then." /> : <>
+        {there ? !p.found_ref && <Field label="The provider's number for it" value={number} onChange={(e) => setNumber(e.target.value)} error={wrong(found.error, "provider_ref")} hint={p.asked_before ? "It then counts as paid, because the provider's notice went to the database that was replaced." : "Harbor waits for the provider's notice and charges nothing else until then."} /> : <>
           {!took && <p className="quiet">If {sum} was paid there and you let go, {payer} can be charged a second time. Harbor charges {payer} nothing by itself until somebody allows it. If the provider still sends its notice later, the payment counts.</p>}
           <Tick label={took ? "I gave it back at the provider" : "I looked at the provider, and it was not paid"} checked={looked} onChange={(e) => setLooked(e.target.checked)} />
           {(silent || anyway) && <><p className="problem">{silent ?? "The card reader gave no answer."}</p><Tick label="Let go without an answer from the card reader" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} /></>}

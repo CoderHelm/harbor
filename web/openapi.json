@@ -2166,6 +2166,143 @@
         }
       }
     },
+    "/v1/billing/put-back/asks": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "What was asked for before the database was put back and has no end yet, page by page. Those that only a person can look up come first.",
+        "operationId": "listPutBackAsks",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "all",
+            "in": "query",
+            "description": "Those that have an end too.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The last one of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Up to 200. Without it 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutBackAsks"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/put-back/asks/{id}/looked-up": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Say what became of a payment or refund whose payer or payment is not in this database. It is then off the list. Takes a person who just signed in.",
+        "operationId": "lookedUpPutBackAsk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskLookedUp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutBackAsk"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/billing/put-back/{id}/go-on": {
       "post": {
         "tags": [
@@ -18067,6 +18204,30 @@
           }
         }
       },
+      "AskLookedUp": {
+        "type": "object",
+        "required": [
+          "there",
+          "reason"
+        ],
+        "properties": {
+          "provider_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's number for it, when it is there."
+          },
+          "reason": {
+            "type": "string",
+            "description": "What was found, and what was done about it."
+          },
+          "there": {
+            "type": "boolean",
+            "description": "Whether the provider has it: the payment was taken, or the refund went out."
+          }
+        }
+      },
       "AskNow": {
         "type": "object",
         "required": [
@@ -18711,9 +18872,15 @@
               "next_month",
               "has_provider",
               "left_out",
+              "asked_before",
               "runs"
             ],
             "properties": {
+              "asked_before": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Payments and refunds from before the database was put back that only a person can look up."
+              },
               "currency": {
                 "type": "string"
               },
@@ -32097,6 +32264,7 @@
           "currency",
           "state",
           "cause",
+          "asked_before",
           "created_at",
           "version"
         ],
@@ -32108,6 +32276,10 @@
           "amount_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "asked_before": {
+            "type": "boolean",
+            "description": "Whether it was asked for before the database was put back. The provider told that database what became of it, so a\nperson who finds it there says so, and it counts at once."
           },
           "cause": {
             "type": "string",
@@ -34043,6 +34215,8 @@
           "all_known",
           "before_first",
           "waiting",
+          "total",
+          "open",
           "asked"
         ],
         "properties": {
@@ -34055,7 +34229,7 @@
             "items": {
               "$ref": "#/components/schemas/PutBackAsk"
             },
-            "description": "What was asked for since, at the clubs of whoever asks."
+            "description": "The first 200 of them. The others are read with `listPutBackAsks`."
           },
           "before_first": {
             "type": "boolean",
@@ -34076,6 +34250,15 @@
             ],
             "format": "date-time",
             "description": "The last thing this database knows is from then. What was done since, such as cash that was taken, is not in it."
+          },
+          "open": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are at the clubs of whoever asks, and how many of them have no end yet."
           },
           "waiting": {
             "type": "integer",
@@ -34119,6 +34302,13 @@
           "is_refund": {
             "type": "boolean"
           },
+          "outcome": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What a person found out about one that is `by_hand`: `done` or `not_done`."
+          },
           "payer": {
             "type": [
               "string",
@@ -34148,6 +34338,33 @@
           "was_open": {
             "type": "boolean",
             "description": "Whether this database knew it already, and only not what became of it."
+          }
+        }
+      },
+      "PutBackAsks": {
+        "type": "object",
+        "required": [
+          "total",
+          "asks"
+        ],
+        "properties": {
+          "asks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PutBackAsk"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are in all, whichever page this is."
           }
         }
       },
