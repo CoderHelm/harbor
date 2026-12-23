@@ -1,3 +1,4 @@
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,15 +15,15 @@ use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::developer::{self, parts};
 use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
+use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
 use crate::{
-    adults, billing, blocks, change, companies, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers,
-    schedule, staff, updates, web,
+    billing, blocks, change, companies, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers, schedule,
+    staff, updates, web,
 };
 
 #[derive(Clone)]
@@ -57,21 +58,21 @@ pub enum Job {
     Check(Uuid),
     Load(Uuid),
     Export(Uuid),
-    /// Sends the code of a member's visit to the sign-in page.
-    MemberCode(Uuid),
-    /// Writes down that the sign-in page refused somebody.
-    MemberRefused(Uuid, developer::oauth::Refused),
+    /// A switch, or the way back.
+    Turn(Uuid),
+    /// New deliveries from the systems that are followed.
+    Follow,
     /// Changes to memberships whose day has come.
     Memberships,
     PriceIncrease(Uuid),
     Tidy,
+    Schedule,
     /// Work out a billing run.
     Preview(Uuid),
     /// Bill and charge what is left of one.
     Bill(Uuid),
     /// An answer from a payment provider.
     Heard(Uuid),
-    Schedule,
 }
 
 impl App {
@@ -82,9 +83,6 @@ impl App {
         }
         if let Err(e) = events::publish(&self.pool, &self.files).await {
             tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
-        }
-        if let Err(e) = developer::notice::tell(self).await {
-            tracing::error!(error = %e, "somebody could not be told that their email was changed");
         }
     }
 
@@ -103,21 +101,24 @@ impl App {
         Ok(())
     }
 
-    pub async fn start(&self, job: Job) -> Result<()> {
-        match self.work {
-            Work::Caller => {}
-            Work::Here => {
-                let app = self.clone();
-                tokio::spawn(async move {
-                    // No deadline here, so the job is always finished in one go.
-                    if let Err(e) = app.run(job, None).await {
-                        tracing::error!(error = %e, "a job failed");
-                    }
-                });
+    /// The type is written out because a job may start another one, and the compiler cannot work it out in a circle.
+    pub fn start(&self, job: Job) -> Pin<Box<dyn Future<Output = Result<()>> + Send + '_>> {
+        Box::pin(async move {
+            match self.work {
+                Work::Caller => {}
+                Work::Here => {
+                    let app = self.clone();
+                    tokio::spawn(async move {
+                        // No deadline here, so the job is always finished in one go.
+                        if let Err(e) = app.run(job, None).await {
+                            tracing::error!(error = %e, "a job failed");
+                        }
+                    });
+                }
+                Work::Queue => self.queue(job).await?,
             }
-            Work::Queue => self.queue(job).await?,
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     async fn queue(&self, job: Job) -> Result<()> {
@@ -136,8 +137,8 @@ impl App {
                 }
             }
             Job::Export(id) => export::run(self, id).await?,
-            Job::MemberCode(id) => developer::oauth::send_code(self, id).await?,
-            Job::MemberRefused(id, what) => developer::oauth::note_refused(self, id, what).await?,
+            Job::Turn(id) => turn::run(self, id).await?,
+            Job::Follow => feeds::look(self).await?,
             Job::Memberships => {
                 if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
                     self.queue(job).await?;
@@ -150,7 +151,6 @@ impl App {
             }
             Job::Tidy => {
                 tidy(self).await?;
-                developer::tidy(&self.pool).await?;
                 if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
                     self.queue(Job::Memberships).await?;
                 }
@@ -222,7 +222,7 @@ async fn tidy(app: &App) -> Result<()> {
 struct Api;
 
 fn api() -> OpenApiRouter<App> {
-    let api = OpenApiRouter::with_openapi(Api::openapi())
+    OpenApiRouter::with_openapi(Api::openapi())
         .routes(routes!(health))
         .routes(routes!(signin::options))
         .routes(routes!(signin::current, signin::sign_in, signin::sign_out))
@@ -252,7 +252,6 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))
         .routes(routes!(people::add_note))
-        .routes(routes!(adults::say))
         .routes(routes!(family::read))
         .routes(routes!(family::start))
         .routes(routes!(family::rename))
@@ -298,11 +297,60 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(mapping::file))
         .routes(routes!(imports::problems))
         .routes(routes!(imports::problems_file))
+        .routes(routes!(owner::list))
+        .routes(routes!(feeds::list))
+        .routes(routes!(feeds::save))
+        .routes(routes!(feeds::deliveries))
+        .routes(routes!(moves::list, moves::create))
+        .routes(routes!(moves::read, moves::update))
+        .routes(routes!(moves::drop_move))
+        .routes(routes!(moves::plan_file))
+        .routes(routes!(moves::example_file))
+        .routes(routes!(moves::asks))
+        .routes(routes!(moves::save_ask))
+        .routes(routes!(moves::add_reason))
+        .routes(routes!(steps::refused))
+        .routes(routes!(steps::payers))
+        .routes(routes!(steps::pass, steps::unpass))
+        .routes(routes!(steps::staff, steps::save_staff))
+        .routes(routes!(look::read, look::pick))
+        .routes(routes!(look::mark))
+        .routes(routes!(proof::list, proof::create))
+        .routes(routes!(sheet::read, sheet::add))
+        .routes(routes!(sheet::file))
+        .routes(routes!(sheet::update))
+        .routes(routes!(turn::freeze))
+        .routes(routes!(turn::who))
+        .routes(routes!(turn::start))
+        .routes(routes!(turn::stop))
+        .routes(routes!(turn::back))
+        .routes(routes!(turn::payers))
+        .routes(routes!(turn::payers_file))
+        .routes(routes!(turn::confirm))
+        .routes(routes!(turn::unbilled_now, turn::who_billed))
+        .routes(routes!(shares::list))
+        .routes(routes!(shares::file))
+        .routes(routes!(shares::parts))
+        .routes(routes!(shares::bill))
+        .routes(routes!(shares::waive))
+        .routes(routes!(turn::billed))
+        .routes(routes!(turn::billed_file))
+        .routes(routes!(turn::changes))
+        .routes(routes!(turn::changes_list))
+        .routes(routes!(turn::changes_file))
+        .routes(routes!(turn::settle))
+        .routes(routes!(turn::classes))
+        .routes(routes!(turn::incoming))
+        .routes(routes!(turn::settle_incoming))
+        .routes(routes!(after::days))
+        .routes(routes!(after::look))
+        .routes(routes!(after::close))
         .routes(routes!(export::create))
         .routes(routes!(export::read))
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .merge(schedule::routes())
         .routes(routes!(billing::overview::read))
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
@@ -351,8 +399,6 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::ledger::journal))
         .routes(routes!(billing::ledger::journal_file))
         .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part))
-        .merge(schedule::routes());
-    developer::routes(api)
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
@@ -373,7 +419,7 @@ fn described() -> (Router<App>, utoipa::openapi::OpenApi) {
             of.description = Some("Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.".into());
         }
     }
-    (routes, developer::describe::finish(spec))
+    (routes, spec)
 }
 
 /// Whether Harbor and its database answer.
@@ -389,25 +435,19 @@ struct Health {
 }
 
 pub fn router(app: App) -> Router {
-    router_with(app, Arc::new(parts::NotYet))
-}
-
-/// The same, with what answers for classes, prices and bills on a club's own site.
-pub fn router_with(app: App, parts: parts::Shared) -> Router {
     let calls = app.may_call.clone();
-    let routes = on(routes(), app.clone());
-    dress(routes.layer(axum::middleware::from_fn_with_state(app, developer::door::stand)).layer(axum::Extension(parts)), &calls)
+    dress(on(routes(), app), &calls)
 }
 
-/// Every route, before it is said which database they work on.
+/// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
 pub(crate) fn routes() -> Router<App> {
     let (routes, spec) = described();
-    developer::pages(routes)
+    routes
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
         // Called by payment providers, who sign what they send.
         .route("/v1/payments/notices/{id}", axum::routing::post(billing::payments::notice).layer(DefaultBodyLimit::max(256 * 1024)))
-        .route("/v1/openapi.json", get(move || async move { ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], axum::Json(spec)) }))
+        .route("/v1/openapi.json", get(move || async move { axum::Json(spec) }))
         .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
 }
@@ -428,8 +468,7 @@ pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_cal
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
     routes
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
-        // The sign-in pages of members set their own, stricter one.
-        .layer(SetResponseHeaderLayer::if_not_present(header::CONTENT_SECURITY_POLICY, policy))
+        .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, policy))
         .layer(fixed(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(fixed(header::REFERRER_POLICY, "same-origin"))
         .layer(fixed(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"))

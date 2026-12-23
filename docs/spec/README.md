@@ -2,7 +2,7 @@
 
 Harbor is an open source system of record for clubs: gyms, sports centers, swim and racquet clubs, and anyone who runs memberships, classes, courses and a front desk.
 
-This folder says what Harbor is, how it is built and in what order. When code and spec disagree, one of them is a bug: fix it in the same pull request.
+This folder says what Harbor is, and how it is built. When code and spec disagree, one of them is a bug: fix it in the same pull request.
 
 | Page | What it settles |
 | --- | --- |
@@ -13,10 +13,9 @@ This folder says what Harbor is, how it is built and in what order. When code an
 | [5. Moving your data](05-moving-your-data.md) | Getting out of an old system safely, and out of Harbor too |
 | [6. The back office](06-back-office.md) | What staff see, and the standard every screen meets |
 | [7. Security and privacy](07-security.md) | Sign-in, permissions, personal data, reporting a problem |
-| [8. Roadmap](08-roadmap.md) | What is built, what is next, and when each part counts as done |
 | [9. Hosted clubs](09-hosted-clubs.md) | A plan for many clubs in one install, and what the demo already proves |
 | [10. Billing](10-billing.md) | The ledger, the monthly run, payments, debts and matching |
-| [11. Building on Harbor](11-developers.md) | Who may call the API, member sign-in, and the elements for a club's own site |
+| [12. Side by side](12-side-by-side.md) | A design, not built: two systems at once, and no payer charged by both |
 
 The import file format is a contract with its own page: [Import format, version 1](../import-format-v1.md). It is generated from the code.
 
