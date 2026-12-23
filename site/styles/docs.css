@@ -6,7 +6,6 @@
 .side li a { display: block; padding-block: 6px; color: var(--quiet); text-decoration: none; }
 .side li a:hover { color: var(--ink); } .side li a[aria-current] { color: var(--ink); font-weight: 600; }
 .menu nav details[open] { padding-bottom: 14px; }
-.soon { font-size: 14px; font-weight: 400; color: var(--quiet); white-space: nowrap; }
 .find { display: flex; align-items: center; gap: 8px; width: 100%; height: 44px; margin-bottom: 18px; padding-inline: 14px; background: var(--page); border: 1px solid var(--edge); border-radius: 8px; color: var(--quiet); text-align: left; }
 .find[hidden] { display: none; } .find span { flex: 1; } .find:hover { border-color: var(--ink); } .find kbd { font: 14px Figtree; } @media (pointer: coarse) { .find kbd { display: none; } }
 @media (min-width: 900px) { .menu > summary { display: none; } .menu::details-content { content-visibility: visible; display: block; } }

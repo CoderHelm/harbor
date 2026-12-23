@@ -32,14 +32,13 @@ ${robots ? `<meta name="robots" content="${robots}">` : `<link rel="canonical" h
 <main id="main" tabindex="-1">${body}</main>
 <footer class="foot"><div class="wrap">
 <p class="home">${mark}Harbor</p>
-<nav aria-label="More"><a href="/docs/">Docs</a><a href="/docs/roadmap/">Roadmap</a><a href="${REPO}">GitHub</a><a href="/docs/reporting/">Report a security problem</a><a href="/privacy/">Privacy</a></nav>
+<nav aria-label="More"><a href="/docs/">Docs</a><a href="${REPO}">GitHub</a><a href="/docs/reporting/">Report a security problem</a><a href="/privacy/">Privacy</a></nav>
 <p class="says">Open source under Apache 2.0. Tidewater and everybody in it are invented. This site does not track you.</p>
 </div></footer>
 </body></html>`;
 }
 
-const soon = (p) => (p.building ? ' <span class="soon">being built</span>' : "");
-const menu = (path, all = false) => SECTIONS.map(({ name, pages }) => `<details${all || pages.some((p) => p.path === path) ? " open" : ""}><summary>${name}</summary><ul>${pages.map((p) => `<li><a href="${p.path}"${p.path === path ? ' aria-current="page"' : ""}>${esc(p.name)}${soon(p)}</a></li>`).join("")}</ul></details>`).join("");
+const menu = (path, all = false) => SECTIONS.map(({ name, pages }) => `<details${all || pages.some((p) => p.path === path) ? " open" : ""}><summary>${name}</summary><ul>${pages.map((p) => `<li><a href="${p.path}"${p.path === path ? ' aria-current="page"' : ""}>${esc(p.name)}</a></li>`).join("")}</ul></details>`).join("");
 const search = `<button class="find" type="button" hidden><span>Search the docs</span><kbd>K</kbd></button>
 <dialog class="search" aria-label="Search the docs"><form method="dialog"><input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="found" aria-autocomplete="list"><button>Close</button></form><p class="count" role="status"></p><ul id="found" role="listbox" aria-label="Pages"></ul></dialog>`;
 const side = (path, name) => `<div class="side">${search}<details class="menu"><summary>${esc(name)}</summary><nav aria-label="Docs">${menu(path, path === "/docs/")}</nav></details></div>`;
@@ -47,22 +46,21 @@ const side = (path, name) => `<div class="side">${search}<details class="menu"><
 export function docs({ page, html, headings }) {
   const n = PAGES.indexOf(page), before = PAGES[n - 1], after = PAGES[n + 1];
   const here = headings.filter((h) => h.level <= 3 && !h.quiet), version = page.meta.version ?? VERSION;
-  const notice = page.building ? `<div class="note"><p><strong class="kind">Being built.</strong> What this page describes is not in Harbor yet. <a href="/docs/status/">What works today</a></p></div>` : "";
   const print = page.meta.print === "true" ? `<p class="to-print"><button class="pill print" type="button" hidden>Print this page</button></p>` : "";
   return `<div class="docs wrap">
 ${side(page.path, page.name)}
-<article class="prose"><p class="where">${esc(page.section)}</p>${html.replace("</h1>", `</h1>${print}${notice}`)}
+<article class="prose"><p class="where">${esc(page.section)}</p>${html.replace("</h1>", `</h1>${print}`)}
 <nav class="turn" aria-label="Next and previous">${before ? `<a href="${before.path}"><span>Previous</span>${esc(before.name)}</a>` : "<span></span>"}${after ? `<a class="after" href="${after.path}"><span>Next</span>${esc(after.name)}</a>` : ""}</nav>
-<p class="about-page">Written for Harbor ${esc(version)}${version === VERSION ? ", before its first release" : ""}. <span><a href="${REPO}/edit/main/${page.file}">Edit this page</a><a href="${page.path.slice(0, -1)}.md">Markdown</a></span></p></article>
+<p class="about-page">Written for Harbor ${esc(version)}. <span><a href="${REPO}/edit/main/${page.file}">Edit this page</a><a href="${page.path.slice(0, -1)}.md">Markdown</a></span></p></article>
 ${here.length > 1 ? `<nav class="toc" aria-label="On this page"><h2>On this page</h2><ul>${here.map((h) => `<li class="l${h.level}"><a href="#${h.id}">${esc(h.text)}</a></li>`).join("")}</ul></nav>` : ""}
 </div>`;
 }
 
-export function docsHome({ status }) {
+export function docsHome() {
   const moving = SECTIONS.find((s) => s.name === "Moving to Harbor").pages[0];
   return `<div class="docs wrap">${side("/docs/", "All pages")}
 <article class="prose index"><h1>Harbor docs</h1>
-<div class="intro">${status.short}</div>
+<div class="intro"><p>Harbor runs a club: its members and families, their memberships, the bills and the schedule.</p></div>
 <p class="go"><a class="pill black" href="${moving.path}">Moving to Harbor</a><a class="pill" href="/docs/try-it/">Try it on your machine</a></p>
-${SECTIONS.map(({ name, pages }) => `<section><h2>${name}</h2><dl>${pages.map((p) => `<div><dt><a href="${p.path}">${esc(p.name)}</a>${soon(p)}</dt><dd>${esc(p.about)}</dd></div>`).join("")}</dl></section>`).join("")}</article></div>`;
+${SECTIONS.map(({ name, pages }) => `<section><h2>${name}</h2><dl>${pages.map((p) => `<div><dt><a href="${p.path}">${esc(p.name)}</a></dt><dd>${esc(p.about)}</dd></div>`).join("")}</dl></section>`).join("")}</article></div>`;
 }

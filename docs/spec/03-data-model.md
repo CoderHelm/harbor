@@ -12,7 +12,7 @@
 
 ## Tables
 
-Tables marked **built** exist today. The others are the agreed shape for work on the [roadmap](08-roadmap.md) and may gain detail when they are built.
+Tables marked **built** exist today. The others are the agreed shape for later work and may gain detail when they are built.
 
 ### People
 
