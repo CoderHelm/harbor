@@ -17,7 +17,8 @@ use crate::files::Files;
 
 const VERSION: &str = "2026-12-16.endive";
 pub const HOST: &str = "https://api.stripe.com/v1";
-/// Stripe forgets a key after 24 hours. Before that, asking again is always safe.
+/// Stripe forgets a key after 24 hours. Before that, the same charge sent again is taken once at most. Whether it may still
+/// be taken at all is asked before a question leaves.
 const KEY_LASTS: Duration = Duration::hours(23);
 /// How old a signed notice may be.
 const TOLERANCE: i64 = 300;
@@ -340,6 +341,24 @@ impl Stripe<'_> {
         or(self.post("/payment_intents", &charge_form(c), c.reference.to_string()).await, |r| read_charge(&r))
     }
 
+    async fn look_for_charge(&self, c: &Charge, sure: bool) -> Answer {
+        let mut query = vec![("created[gte]", (c.asked_at - Duration::hours(1)).timestamp().to_string())];
+        if let Some(payer) = &c.payer {
+            query.push(("customer", payer.clone()));
+        }
+        or(self.all("/payment_intents", &query).await, |list| {
+            let never = || if sure { Answer::Charge(Outcome::Never) } else { not_there() };
+            list.iter().find(|v| our(v, "harbor_payment") == Some(c.reference)).map_or_else(never, intent)
+        })
+    }
+
+    async fn look_for_refund(&self, r: &Refund, sure: bool) -> Answer {
+        or(self.all("/refunds", &[("payment_intent", r.payment_ref.clone())]).await, |list| {
+            let never = || if sure { Answer::Refund(RefundOutcome::Never) } else { not_there() };
+            list.iter().find(|v| our(v, "harbor_refund") == Some(r.reference)).map_or_else(never, refund_outcome)
+        })
+    }
+
     async fn give_back(&self, r: &Refund) -> Answer {
         or(self.post("/refunds", &refund_form(r), r.reference.to_string()).await, |r| read_refund(&r))
     }
@@ -463,14 +482,14 @@ impl Provider for Stripe<'_> {
             // The same key gives the first answer again, or charges now if the first never arrived.
             return self.take(c).await;
         }
-        let mut query = vec![("created[gte]", (c.asked_at - Duration::hours(1)).timestamp().to_string())];
-        if let Some(payer) = &c.payer {
-            query.push(("customer", payer.clone()));
+        self.look_for_charge(c, sure).await
+    }
+
+    async fn find_charge(&self, c: &Charge) -> Answer {
+        match self.at_its_account(c.reference, false).await {
+            Ok(sure) => self.look_for_charge(c, sure).await,
+            Err(answer) => answer,
         }
-        or(self.all("/payment_intents", &query).await, |list| {
-            let never = || if sure { Answer::Charge(Outcome::Never) } else { not_there() };
-            list.iter().find(|v| our(v, "harbor_payment") == Some(c.reference)).map_or_else(never, intent)
-        })
     }
 
     async fn refund(&self, r: &Refund) -> Answer {
@@ -488,10 +507,14 @@ impl Provider for Stripe<'_> {
         if Utc::now() - r.asked_at < KEY_LASTS {
             return self.give_back(r).await;
         }
-        or(self.all("/refunds", &[("payment_intent", r.payment_ref.clone())]).await, |list| {
-            let never = || if sure { Answer::Refund(RefundOutcome::Never) } else { not_there() };
-            list.iter().find(|v| our(v, "harbor_refund") == Some(r.reference)).map_or_else(never, refund_outcome)
-        })
+        self.look_for_refund(r, sure).await
+    }
+
+    async fn find_refund(&self, r: &Refund) -> Answer {
+        match self.at_its_account(r.reference, false).await {
+            Ok(sure) => self.look_for_refund(r, sure).await,
+            Err(answer) => answer,
+        }
     }
 
     async fn store_page(&self, p: &StorePage) -> Answer {

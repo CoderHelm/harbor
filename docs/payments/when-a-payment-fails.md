@@ -39,7 +39,7 @@ Do not take cash for a bill while a card payment for it has no answer yet. Harbo
 4. If you win, Harbor goes on as before by itself.
 5. If you lose, the amount is owed again and Harbor charges nothing. Agree with the member how it is paid, or give the debt up.
 
-**A dispute is not a refund.** Do not refund a payment that is disputed. The member would have the money twice. If it did happen, the payment says so.
+**A dispute is not a refund.** Do not refund a payment that is disputed. The member would have the money twice. If a refund was already on its way when the payment was taken back, it can still go out. The payment says so. Do not give the money back a second time, and wait for what the provider says.
 
 **Before you charge again** after somebody said that they did not agree, let them agree again: add the way to pay once more, and let them read the words. Then open the payment, press **Allow charging again**, and write down what was agreed. That is kept with your name.
 

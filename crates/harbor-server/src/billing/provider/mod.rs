@@ -73,8 +73,11 @@ pub enum What {
     Charge(Charge),
     /// What became of a charge nobody heard back about.
     ChargeState(Charge),
+    /// Looks for a charge without sending it, once it may no longer be taken.
+    FindCharge(Charge),
     Refund(Refund),
     RefundState(Refund),
+    FindRefund(Refund),
     /// The provider's own page for storing a way to pay.
     StorePage(StorePage),
     /// The provider's own page for paying one amount.
@@ -439,6 +442,14 @@ pub(crate) trait Provider {
     /// Checks the signature, then reads the notice. `Refused` when the signature is not right.
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer;
 
+    /// Looks for a charge and never sends it.
+    async fn find_charge(&self, _: &Charge) -> Answer {
+        only_by_sending()
+    }
+    /// Looks for a refund and never sends it.
+    async fn find_refund(&self, _: &Refund) -> Answer {
+        only_by_sending()
+    }
     async fn cancel(&self, _: &Charge) -> Answer {
         cannot()
     }
@@ -459,8 +470,10 @@ pub(crate) trait Provider {
         match what {
             What::Charge(c) => self.charge(c).await,
             What::ChargeState(c) => self.charge_state(c).await,
+            What::FindCharge(c) => self.find_charge(c).await,
             What::Refund(r) => self.refund(r).await,
             What::RefundState(r) => self.refund_state(r).await,
+            What::FindRefund(r) => self.find_refund(r).await,
             What::StorePage(p) => self.store_page(p).await,
             What::PayPage(p) => self.pay_page(p).await,
             What::PayPageState(p) => self.pay_page_state(p).await,
@@ -482,6 +495,15 @@ pub(crate) trait Provider {
     }
 }
 
+fn only_by_sending() -> Answer {
+    Answer::Unknown { why: "This provider can only be asked by sending the same once more, so it was not asked.".into() }
+}
+
+/// Whether a provider can look for a charge without sending it. A person looks at the others.
+pub fn looks(provider: &str) -> bool {
+    matches!(provider, PRETEND | "stripe")
+}
+
 fn cannot() -> Answer {
     Answer::Refused { why: "This payment provider cannot do that.".into() }
 }
@@ -490,15 +512,57 @@ fn cannot() -> Answer {
 /// days, the soonest after one, and a charge sent then would be taken a second time.
 pub const KEYS_LAST: chrono::TimeDelta = chrono::TimeDelta::hours(20);
 
+/// For this long a question that was sent before can still arrive and move money.
+const MAY_ARRIVE: chrono::TimeDelta = chrono::TimeDelta::hours(24);
+
 /// For this long a payment can still be on its way to a card reader.
 pub const READER_HEARS: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 
 const DESK_WAITS: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
 
+/// Money that a question can move.
+pub enum Moves<'a> {
+    Charge(&'a Charge),
+    Refund(&'a Refund),
+    Nothing,
+}
+
 impl What {
+    /// What can move because of this question, at any provider. Asking what became of something counts, since a provider
+    /// may only be able to say it when the same is sent once more.
+    pub fn moves(&self) -> Moves<'_> {
+        match self {
+            What::Charge(c) | What::ChargeState(c) => Moves::Charge(c),
+            What::Refund(r) | What::RefundState(r) => Moves::Refund(r),
+            What::FindCharge(_) | What::FindRefund(_) | What::Cancel(_) | What::Look(_) | What::Works | What::Payouts { .. } | What::Notice { .. } => {
+                Moves::Nothing
+            }
+            // Only the person in front of the page or the reader pays there. A reader is asked once, minutes after the checks at most.
+            What::StorePage(_) | What::PayPage(_) | What::PayPageState(_) | What::PayPageClose(_) | What::DeskCharge(_) | What::DeskState(_) => Moves::Nothing,
+        }
+    }
+
+    /// The same question without anything that could move money.
+    pub fn only_find(self) -> What {
+        match self {
+            What::Charge(c) | What::ChargeState(c) => What::FindCharge(c),
+            What::Refund(r) | What::RefundState(r) => What::FindRefund(r),
+            other => other,
+        }
+    }
+
     /// Whether this asks what became of money that may have moved already.
     pub fn only_asks(&self) -> bool {
-        matches!(self, What::ChargeState(_) | What::RefundState(_) | What::DeskState(_) | What::PayPageState(_) | What::PayPageClose(_))
+        matches!(
+            self,
+            What::ChargeState(_)
+                | What::FindCharge(_)
+                | What::RefundState(_)
+                | What::FindRefund(_)
+                | What::DeskState(_)
+                | What::PayPageState(_)
+                | What::PayPageClose(_)
+        )
     }
 
     /// Whether this asks for money to move, for the first time as far as whoever asks knows.
@@ -536,7 +600,18 @@ fn in_time(what: &What) -> What {
 pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
     let ask = &Ask { what: in_time(&ask.what), ..ask.clone() };
     let said = asked(files, keys, ask).await;
-    if ask.what.only_asks() { said.for_a_repeat() } else { said }
+    let young = match &ask.what {
+        What::FindCharge(c) => Utc::now() - c.asked_at < MAY_ARRIVE,
+        What::FindRefund(r) => Utc::now() - r.asked_at < MAY_ARRIVE,
+        _ => false,
+    };
+    match said {
+        Answer::Charge(Outcome::Never) | Answer::Refund(RefundOutcome::Never) if young && ask.provider != PRETEND => {
+            Answer::Unknown { why: "The provider does not have it, and the first question may still arrive there.".into() }
+        }
+        said if ask.what.only_asks() => said.for_a_repeat(),
+        said => said,
+    }
 }
 
 /// Forgets where money was asked for, once it is certain how that ended and nobody asks again.
@@ -549,8 +624,10 @@ pub async fn over(files: &Files, ask: &Ask, said: &Answer) -> anyhow::Result<()>
     match &ask.what {
         What::Charge(Charge { reference, .. })
         | What::ChargeState(Charge { reference, .. })
+        | What::FindCharge(Charge { reference, .. })
         | What::Refund(Refund { reference, .. })
         | What::RefundState(Refund { reference, .. })
+        | What::FindRefund(Refund { reference, .. })
             if ended && ask.provider == "stripe" =>
         {
             files.remove(&stripe::place(*reference)).await

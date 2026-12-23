@@ -145,11 +145,13 @@ A run made to compare works out a month as if Harbor had billed all along, and c
 
 A provider remembers a charge's key only for some days. A charge or refund older than 20 hours is therefore only ever looked up, and never sent again.
 
+Before that, asking what became of one can send the same once more, and take the money now if the first never arrived. So before every question that can move money Harbor asks whether it still may: not when the card or account was removed, the bank questioned an earlier payment, less is owed, Harbor may not charge the payer any more, or, for a refund, the payment was taken back. Then it only looks. Stripe has a list to look in. What is there counts. What is not there stays open and the payer stays held for at least a day, because the first question may still arrive. Adyen has no such list, so a person looks.
+
 Every repeat of a charge or refund goes to the address and the merchant account the first one went to, also when the settings have changed since. A provider's regions do not know each other's keys, so the same charge at another address could take the money twice.
 
 If a provider takes another amount than it was asked for, Harbor records what was really taken and marks the payment for somebody to look at.
 
-**Who may be charged** is asked of the database, `platform.may_charge(club, person)`, when a charge is saved and again right before it is sent, also when it is a second try. Every charge goes through `payments::send`, which asks. One that may no longer be sent is recorded as `missed`, nothing is taken, and no debt is opened for it. A billing run holds such payers back and lists them.
+**Who may be charged** is asked of the database, `platform.may_charge(club, person)`, when a charge is saved and again right before it is sent, also when Harbor asks what became of it. Every charge goes through `payments::send`, which asks. One that may no longer be sent is recorded as `missed`, nothing is taken, and no debt is opened for it. A billing run holds such payers back and lists them.
 
 **Notices** from the provider arrive at `/v1/payments/notices/{account}`. The signature is checked before anything is read. The same notice twice counts once, and they may come in any order: a dispute that arrives before its payment waits for it. A notice about a payment Harbor did not make changes nothing. When it fits no payer, or several, it is listed at `GET /v1/billing/notices`. Clubs that share a merchant account and its keys at Adyen can have all notices sent to the address of one of them. Each account with the pretend provider has a random key of its own for its notices. It is made with the account, and no screen, answer or export shows it.
 
@@ -228,7 +230,7 @@ Every provider's code leads to one cause, and the cause to what happens. The lis
 - **New details.** When a bank says that an account has a new number, that is no failure. The payment counts, and Harbor asks for the account to be added again. When a card network replaces a card, the stored card takes over the new date and digits, and stays the same card with its history.
 - **On its way for long.** A payment that is still `pending` after 10 days is listed once for a person. It is not a debt, and nothing else is charged meanwhile.
 - **A run that meets trouble pauses.** When the last five charges got no answer or met a problem of the provider, or ten of the last twenty were turned down with the same code that is not about money, the run stops before the next payer and says why. Somebody looks and lets it go on.
-- **A bank return stops a refund that has not gone out.** If the refund went out after all, the payment says that the payer may have the money twice.
+- **A refund and a return that cross.** When a payment is taken back while its refund is on its way, the refund stays open until the provider says how it ended, and the payment says that it may still go out. Harbor sends no refund of a payment that was taken back, neither again nor a new one. A question that already waits for the function outside the network cannot be called back and can still go out. When it does, the payment says that the payer may have the money twice, and they owe it.
 - **How often debits come back** is counted for each club over 60 days, at `GET /v1/billing/return-rates`. The network for bank payments in the United States allows 0.5 percent because the payer did not agree, 3 percent because of a wrong or closed account, and 15 percent in all. Harbor warns from four fifths of a limit, and sends `billing.returns_high` once a day while it lasts.
 - **What the payer agreed to** is kept with the words they saw, their version, the time, the address and the browser, and cannot be changed. `GET /v1/billing/accounts/{id}/agreements`. A bank account is not stored without it.
 - **A card payment that could not be collected** is held for a person, because the provider can still collect it by itself for ten days. After that somebody asks the provider and says which it was.
@@ -268,7 +270,7 @@ One action, for all or a part of a payment, with a reason. The person also owes 
 
 ## Matching with the bank
 
-Each night Harbor asks the provider for its payouts and matches every line with a payment, a refund or a dispute. Whatever it cannot place is listed with the reason and held apart in the ledger until somebody says what it was. Cash, checks and wires are matched by hand: a deposit is made of payments, or waits until it is known whose money it is.
+Each night Harbor asks the provider for its payouts and matches every line with a payment, a refund or a dispute. Whatever it cannot place is listed with the reason and held apart in the ledger until somebody says what it was. A line can come before the notice about its payment, refund or dispute. Harbor looks at it again when it hears of that, and each night, and places it by itself. What a person has settled stays. Cash, checks and wires are matched by hand: a deposit is made of payments, or waits until it is known whose money it is.
 
 ## Permissions
 

@@ -343,9 +343,9 @@ instead = '''  IF false AND NOT platform.may_charge(NEW.club_id, payer) THEN
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
 line = '''    if !may_charge(db, account).await? {
-        return Ok(Some(NOT_OURS));'''
+        return Ok(Some(NOT_OURS.into()));'''
 instead = '''    if false && !may_charge(db, account).await? {
-        return Ok(Some(NOT_OURS));'''
+        return Ok(Some(NOT_OURS.into()));'''
 
 [[break]]
 name = "a charge that is taken up again goes under a new key"
