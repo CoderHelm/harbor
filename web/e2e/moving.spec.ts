@@ -169,6 +169,12 @@ test("staff compare members and say what is wrong", async () => {
   await say("Pays 79 there, 89 here", "Save");
   await expect(page.getByRole("heading", { name: "To put right" })).toBeVisible();
   await page.keyboard.press("Escape");
+  // A message stays while the pointer is on it, and does not follow to the next page.
+  const message = page.locator(".toast").getByRole("button", { name: "Close this message" });
+  await message.hover();
+  await page.waitForTimeout(1_100);
+  await view("Billing");
+  await expect(message).toHaveCount(0, { timeout: 3_000 });
 });
 
 test("two months of billing are compared, by cause", async () => {

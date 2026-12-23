@@ -44,7 +44,7 @@ export function Steps({ move: m, onEdit }: { move: Move; onEdit: () => void }) {
             columns={[
               { name: "Who", cell: (s) => s.who },
               { name: "When", cell: (s) => { const p = planned(s.key); return p && span(p.from, p.to, begins); } },
-              { name: "Status", phone: true, right: true, cell: (s) => words[s.state] ?? s.state },
+              { name: "Status", phone: true, right: true, cell: (s) => s.state === "doing" ? <strong>{words.doing}</strong> : words[s.state] ?? s.state },
             ]}
           />
         </Section>

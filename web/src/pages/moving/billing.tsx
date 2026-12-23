@@ -62,7 +62,6 @@ function Causes({ proof: p, onSay }: { proof: Proof; onSay: (c: Cause) => void }
   if (!p.causes.length) return <Now title={`${month(p.month, true)} is the same to the last cent`}><p>{many(p.sums.same, "payer")}, {money(p.sums.here_minor, cur)}.</p></Now>;
   return (
     <div className="differ">
-      <p>Difference: what Harbor would take more or less.</p>
       {p.causes.map((c) => (
         <Section key={c.key} title={`${c.title}: ${count(c.payers.length)}`} aside={<TextButton onClick={() => onSay(c)}>{c.reason ? "Change the reason" : "Explain it"}<span className="hidden"> {c.title}</span></TextButton>}>
           <p>{c.advice}</p>
@@ -83,7 +82,7 @@ function Differing({ cause: c, currency }: { cause: Cause; currency: string }) {
         columns={[
           { name: "Your system", right: true, cell: (d) => money(d.there_minor, currency) },
           { name: "Harbor", right: true, cell: (d) => money(d.here_minor, currency) },
-          { name: "Difference", right: true, phone: true, cell: (d) => difference(d.here_minor - d.there_minor, currency) },
+          { name: "More or less in Harbor", right: true, phone: true, cell: (d) => difference(d.here_minor - d.there_minor, currency) },
         ]}
       />
       {c.payers.length > most && <More busy={false} load={() => setMost(most + 100)} />}
