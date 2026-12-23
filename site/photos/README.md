@@ -6,9 +6,8 @@ The people in them are not Harbor's customers or staff, and a page must not say 
 
 | File | What it shows | Photographer | Source |
 | --- | --- | --- | --- |
-| `swimmer` | A swimmer in a dark pool, early in the morning | Chrissie Kremer | [Wikimedia Commons](https://commons.wikimedia.org/?curid=59694164) |
-| `class` | A yoga class in a hall | Jeremy Hess Photography | [Wikimedia Commons](https://commons.wikimedia.org/?curid=36589267) |
+| `pool` | An indoor pool, seen from the water | Artem Verbo | [Wikimedia Commons](https://commons.wikimedia.org/?curid=59695286) |
+| `weights` | Two hands on a rack of dumbbells | Scott Webb | [Wikimedia Commons](https://commons.wikimedia.org/?curid=61744498) |
 | `lockers` | Lockers and a bench | Jan Laugesen | [Wikimedia Commons](https://commons.wikimedia.org/?curid=61744166) |
-| `climb` | A climber on an indoor wall | Burst | [StockSnap](https://stocksnap.io/photo/indoors-rock-KL2Y9YDUMN) |
 
-`swimmer` was made lighter and `class` was cropped. A new photograph needs the same: CC0 or public domain, a line in this table, and no brand, logo or name that can be read in it.
+Taken in a real club or pool, and never made by a program. `weights` was cropped to the hands. In `pool` the names on the flags and on one banner were painted over. A new photograph needs the same: CC0 or public domain, a line in this table, and no brand, logo or name that can be read in it. No face is what a picture is about.

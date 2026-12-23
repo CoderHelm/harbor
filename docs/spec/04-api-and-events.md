@@ -45,6 +45,8 @@ Inviting staff, roles, providers and keys take a person. So do approving, starti
 
 Changing the payer of a membership takes such a person too, now or for a later day, as a change of its own or because the membership goes to somebody else. So does taking such a change back. A key that sells a membership names the holder as the payer, or somebody who pays for a membership of the holder already.
 
+Writing down an agreement with a company takes such a person, and so does making one last longer or cover more memberships of family. A key can end one sooner, and can put a membership under an agreement that is there.
+
 With `billing.write` a key sends bills, works out runs and takes payments, and gives nothing back. With `billing.refund` it gives back up to the club's limit, and no key goes above it. What a key does is in the audit log with its name and `made_by`, the person who made it.
 
 ## Events

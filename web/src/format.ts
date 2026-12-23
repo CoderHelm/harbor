@@ -15,8 +15,13 @@ const monthShort = new Intl.DateTimeFormat(undefined, { month: "short", timeZone
 const monthLong = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
 export const month = (text: string, long = false) => (long ? monthLong : monthShort).format(day(text));
 
-const momentFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-export const moment = (text: string) => momentFormat.format(new Date(text));
+/** A moment by the clock of a club, or of this device without one. The year is left out when it is this one, and no line breaks inside the time. */
+export function moment(text: string, timeZone?: string) {
+  const at = new Date(text), year = (d: Date) => d.toLocaleDateString("en", { year: "numeric", timeZone });
+  const parts = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, ...(year(at) !== year(new Date()) && { year: "numeric" }) }).formatToParts(at);
+  const time = parts.findIndex((p) => p.type === "hour");
+  return parts.map((p, n) => (n > time ? p.value.replace(/\s/g, "\u00a0") : p.value)).join("");
+}
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 export function ago(text: string) {
@@ -69,8 +74,8 @@ export const weekdayDate = (text: string) => `${weekday.format(day(text))}, ${da
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 export const clock = (text: string) => time.format(new Date(text));
 
-/** Today where this device is, as 2030-01-31. A club's own day comes from the server. */
-export const today = () => dayOf(new Date().toISOString());
+/** Today as 2030-01-31, in a club's time zone, or without one where this device is. */
+export const today = (timeZone?: string) => (timeZone ? new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone }).format(new Date()) : dayOf(new Date().toISOString()));
 /** The day a moment falls on, on this device. */
 export const dayOf = (moment: string) => {
   const d = new Date(moment);
