@@ -43,6 +43,12 @@ test("the web function can put a file in every folder it hands work over in", ()
   for (const folder of ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"]) assert.ok(may.some((r) => r.includes(`/${folder}/*`)), folder);
 });
 
+test("the worker can send the payments of a monthly run and take in the answers", () => {
+  const may = (action) => statements(t.Resources.WorkerRole).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
+  assert.ok(may("s3:PutObject").includes("/payments/asks/*"));
+  assert.ok(may("s3:GetObject").includes("/payments/answers/*"));
+});
+
 test("photos can be stored, shown and replaced, and go with a copy of the demo", () => {
   const may = (role) => statements(t.Resources[role]).filter((s) => [s.Resource].flat().some((r) => text(r).includes("/photos/*"))).flatMap((s) => s.Action).toSorted();
   assert.deepEqual(may("ApiRole"), ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"]);

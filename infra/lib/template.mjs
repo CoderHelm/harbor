@@ -257,7 +257,7 @@ export function template({ version, files, source, helper, updater }) {
   });
   fn("Worker", "worker", {
     ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration", inDemo: [pretends],
-    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs"].map((p) => s3("files", `/${p}/*`))), allow("s3:PutObject", [s3("files", "/events/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*"))],
+    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs"].map((p) => s3("files", `/${p}/*`))), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*"))],
   });
   fn("Relay", "relay", {
     ...rust("relay", { HARBOR_BUS: ref("Bus") }), Timeout: 60, MemorySize: 256, DependsOn: "Release",
