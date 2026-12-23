@@ -129,17 +129,18 @@ class Helper(unittest.TestCase):
         class Gone(Exception):
             response = {"Error": {"Code": "ResourceNotFoundException"}}
 
-        def begin(free, there=False, kind="Create"):
+        def begin(free, there=False, kind="Create", hosting="many"):
             self.fitted(free=free, own=60 if there else 0)
             if not there:
                 self.it.functions.get_function_concurrency.side_effect = Gone()
-            self.it.act({"RequestType": kind, "ResourceProperties": {"Kind": "enough"}})
+            self.it.act({"RequestType": kind, "ResourceProperties": {"Kind": "enough", "Hosting": hosting}})
 
         with self.assertRaisesRegex(ValueError, "needs 60"):
             begin(150)
         begin(160)
         begin(10, there=True)
         begin(10, kind="Update")
+        begin(10, hosting="one")
 
     def test_a_release_file_is_stored_only_when_it_is_the_right_one(self):
         with mock.patch.object(self.it.urllib.request, "urlopen", return_value=reply(b"something else")):

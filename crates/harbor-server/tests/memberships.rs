@@ -164,12 +164,12 @@ async fn work_that_is_stopped_carries_on(pool: PgPool) {
 #[sqlx::test]
 async fn work_that_is_overdue_is_noticed(pool: PgPool) {
     let c = open(pool).await;
-    c.old(FAMILY, ADA, 12900, -10, None).await;
+    let id = c.old(FAMILY, ADA, 12900, -10, None).await;
     c.settle(0).await;
     c.app.publish().await;
     assert_eq!(harbor::watch::overdue(&c.app).await.unwrap(), [], "a day like any other");
     // A day nobody changed the membership on, and an event nobody handed on.
-    sqlx::query("UPDATE memberships.membership SET next_on = (now() - interval '3 days')::date").execute(&c.pool).await.unwrap();
+    sqlx::query("UPDATE memberships.membership SET next_on = (now() - interval '3 days')::date WHERE id = $1::uuid").bind(&id).execute(&c.pool).await.unwrap();
     let late = "INSERT INTO platform.outbox_event (id, occurred_at, type, subject_type, subject_id, sequence, actor, data)
                 VALUES (gen_random_uuid(), now() - interval '3 hours', 'person.updated', 'person', gen_random_uuid(), 1, '{}', '{}')";
     sqlx::query(late).execute(&c.pool).await.unwrap();

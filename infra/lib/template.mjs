@@ -16,6 +16,7 @@
 import { allow, arn, assumedBy, att, bucketName, iam, NAME, policy, ref, s3, signInName, sub, tags, when } from "./names.mjs";
 import { conditions, metadata, parameters, rules } from "./parameters.mjs";
 import { alarms, GATEWAY } from "./alarms.mjs";
+import { dashboard } from "./dashboard.mjs";
 import { access, ifMany, makesPools, PEOPLE } from "./access.mjs";
 
 const POSTGRES = "16.8";
@@ -247,8 +248,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // The release's files, fetched into this account and refused unless each matches its fingerprint here.
   custom("Release", { Kind: "release", Version: version, Source: source, Files: Object.entries(files).map(([name, sha256]) => ({ name, sha256 })) }, { DependsOn: ["ReleaseBucket", "HelperRole"] });
   custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo"), Hosting: ref("Hosting") }, { DependsOn: ["DatabaseWriter", "HelperSecret"] });
-  // Before anything that takes long or costs money.
-  custom("Enough", { Kind: "enough" }, { ...manyOnly, DependsOn: "HelperRole" });
+  // Before anything that takes long or costs money. Always there, since the database waits for it.
+  custom("Enough", { Kind: "enough", Hosting: ref("Hosting") }, { DependsOn: "HelperRole" });
   // How many requests fit the database and the account. Looked at again with each release and each day.
   const fit = { Kind: "room", Wanted: ref("RequestsAtOnce"), Hosting: ref("Hosting"), Demo: ref("Demo"), Min: ref("DatabaseMin"), Max: ref("DatabaseMax"), Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn") };
   custom("Room", { ...fit, Version: version }, { DependsOn: ["Api", "DatabaseUsers"] });
@@ -510,6 +511,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
 
   // ------------------------------------------------------------------- alarms
   alarms(add, out);
+  dashboard(add, out);
   // What the program writes down as an alarm. For one organization it hands the number over itself (watch.rs).
   const counted = (id, log, MetricName, FilterPattern) => add(id, "AWS::Logs::MetricFilter", {
     LogGroupName: ref(log), FilterPattern, MetricTransformations: [{ MetricNamespace: sub(NAME), MetricName, MetricValue: "1" }],
@@ -529,6 +531,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       Version: { Value: version },
       EventBus: { Description: "Every change is an event here.", Value: ref("Bus") },
       FailingAlarm: { Value: att("Failing") },
+      Dashboard: { Condition: "RunsByTheClock", Description: "How Harbor is doing, on one page.", Value: sub("https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/" + NAME) },
       Room: { Description: "How much Harbor does at once, and whether the database needs a restart for a new DatabaseMax.", Value: att("Room", "Says") },
     },
   };

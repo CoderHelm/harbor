@@ -222,7 +222,7 @@ def act(event):
     elif kind == "room":
         # What was set goes with the function.
         return {"Says": ""} if deleting else room(props)
-    elif kind == "enough" and event["RequestType"] == "Create":
+    elif kind == "enough" and event["RequestType"] == "Create" and props["Hosting"] == "many":
         enough()
     elif kind == "secrets" and deleting:
         forget_secrets(props["Path"])

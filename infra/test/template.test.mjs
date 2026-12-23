@@ -363,7 +363,7 @@ test("an install fits its requests to its account by itself, and never fails for
   }
   assert.deepEqual(Object.keys(read).toSorted(), Object.keys(Room.Properties).filter((k) => !["Kind", "Version", "ServiceToken", "ServiceTimeout"].includes(k)).toSorted());
   // With many teams the account is asked before there is a database, so the helper cannot wait for one.
-  assert.equal(Enough.Condition, "HoldsMany");
+  assert.equal(Enough.Condition, undefined, "the database waits for it in every install");
   assert.equal(Database.DependsOn, "Enough");
   for (const id of ["Helper", "HelperRole", "HelperLog", "Enough"]) assert.ok(!JSON.stringify(t.Resources[id]).includes('["Database",'), id);
 });
@@ -448,6 +448,18 @@ test("a failure of the billing work calls for itself, and not a second time with
   for (const [, says] of filters.filter(([name]) => name === "alarms")) assert.ok(says.includes('$.fields.alarm != "billing_work"'));
   assert.equal(t.Resources.BillingWork.Properties.MetricName, "billing_work");
   assert.equal(t.Resources.BillingWork.Condition, undefined);
+});
+
+test("the dashboard is one that AWS charges nothing for, and shows only what an install has", () => {
+  const { DashboardBody } = t.Resources.Dashboard.Properties;
+  for (const [kind, raw] of Object.entries({ many: DashboardBody["Fn::If"][1], one: DashboardBody["Fn::If"][2] })) {
+    // A number stays a number, and every name is one of the template.
+    const filled = raw["Fn::Sub"].replace(/\$\{([\w:]+)\}/g, (_, name) => { assert.ok(name.startsWith("AWS::") || t.Parameters[name] || t.Resources[name], name); return name.startsWith("Database") && name !== "Database" ? "8" : "x"; });
+    const { widgets } = JSON.parse(filled), lines = widgets.flatMap((w) => w.properties.metrics);
+    assert.ok(lines.length > 20 && lines.length <= 50, `${kind}: ${lines.length} numbers, and more than 50 cost $3 a month`);
+    assert.equal(raw["Fn::Sub"].includes("-keeper"), kind === "many");
+    for (const w of widgets) assert.ok(w.x + w.width <= 24 && w.properties.title && w.properties.region);
+  }
 });
 
 test("the docs name the number of alarms, and what AWS charges for them", () => {

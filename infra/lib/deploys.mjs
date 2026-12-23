@@ -54,7 +54,7 @@ function parts({ name, id, making }) {
     // These carry the stack's name, so the name is the limit.
     named: [
       arn("lambda", `function:${name}-*`), arn("sqs", `${name}-*`), arn("sns", `${name}-*`), arn("events", `event-bus/${name}`), arn("events", `rule/${name}-*`),
-      arn("logs", `log-group:/aws/*/${name}*`), arn("cloudwatch", `alarm:${name}-*`),
+      arn("logs", `log-group:/aws/*/${name}*`), arn("cloudwatch", `alarm:${name}-*`), iam(`dashboard/${name}`).replace(":iam:", ":cloudwatch:"),
       arn("rds", `*:${name}`), arn("rds", `*:${name}-*`),
       arn("wafv2", `global/webacl/${name}/*`), cloudfront(`function/${name}-*`),
       ...(id === "Hosted" ? [arn("ses", "identity/${HostedHost}")] : []),

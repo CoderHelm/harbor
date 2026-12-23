@@ -38,6 +38,7 @@ export const AREAS = [
       { slug: "install", file: "docs/install.md", name: "Install on AWS", about: "One stack in your own account, from a browser or a terminal." },
       { slug: "costs", file: "docs/costs.md", name: "AWS costs", about: "What AWS charges for, with the sums and where each price comes from." },
       { slug: "alarms", file: "docs/alarms.md", name: "Alarms", about: "What each email from AWS means, and what to do first." },
+      { slug: "speed", file: "docs/speed.md", name: "Speed and scaling", about: "What grows by itself, what holds it back, and how to measure how fast Harbor is." },
       { slug: "updating", file: "docs/updating.md", name: "Update Harbor", about: "One press, and it is taken back if requests start to fail." },
       { slug: "backups", file: "docs/backups.md", name: "Back up and restore", about: "What is kept, for how long, and how to go back." },
       { slug: "uninstalling", file: "docs/uninstalling.md", name: "Uninstall Harbor", about: "What goes, what is kept, and how to come back." },
