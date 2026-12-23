@@ -345,6 +345,9 @@ Resources:
             Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
             Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/harbor-demo-*:*" }]
           - Effect: Allow
+            Action: "logs:PutRetentionPolicy"
+            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/rds/cluster/harbor-demo/postgresql*" }]
+          - Effect: Allow
             Action: ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]
             Resource: ["*"]
           - Effect: Allow
@@ -613,6 +616,9 @@ Resources:
           - Effect: Allow
             Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
             Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/harbor-hosted-*:*" }]
+          - Effect: Allow
+            Action: "logs:PutRetentionPolicy"
+            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/rds/cluster/harbor-hosted/postgresql*" }]
           - Effect: Allow
             Action: ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]
             Resource: ["*"]

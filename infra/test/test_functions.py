@@ -68,6 +68,22 @@ class Helper(unittest.TestCase):
         self.it.act({**event, "RequestType": "Delete"})
         ssm.delete_parameters.assert_called_once_with(Names=["/harbor-test/directory/key", "/harbor-test/directory/1"])
 
+    def test_the_log_of_the_database_is_not_kept_for_good(self):
+        logs = self.it.boto3.client("logs")
+        logs.exceptions.ResourceNotFoundException = Missing
+        logs.put_retention_policy.side_effect = [Missing(), None]
+        event = {"RequestType": "Create", "ResourceProperties": {"Kind": "database-log", "Log": "/aws/rds/cluster/harbor-test/postgresql", "Days": "90"}}
+        with mock.patch.object(self.it.time, "sleep"):
+            self.it.act(event)
+            logs.put_retention_policy.assert_called_with(logGroupName="/aws/rds/cluster/harbor-test/postgresql", retentionInDays=90)
+            self.assertEqual(logs.put_retention_policy.call_count, 2)
+            # A log that never comes does not stop an install.
+            logs.put_retention_policy.side_effect = Missing()
+            self.it.act(event)
+            logs.put_retention_policy.reset_mock()
+            self.it.act({**event, "RequestType": "Delete"})
+        logs.put_retention_policy.assert_not_called()
+
     def test_a_release_file_is_stored_only_when_it_is_the_right_one(self):
         with mock.patch.object(self.it.urllib.request, "urlopen", return_value=reply(b"something else")):
             with self.assertRaisesRegex(ValueError, "not the file"):

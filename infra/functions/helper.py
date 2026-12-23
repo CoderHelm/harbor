@@ -109,6 +109,20 @@ def forget_secrets(path):
             ssm.delete_parameters(Names=names)
 
 
+def keep_log(props):
+    """AWS makes the log of the database by itself, and would keep it for good."""
+    logs = boto3.client("logs")
+    for attempt in range(20):
+        try:
+            logs.put_retention_policy(logGroupName=props["Log"], retentionInDays=int(props["Days"]))
+            return
+        except logs.exceptions.ResourceNotFoundException:
+            # It is there from the first line the database writes. An install does not fail for want of one.
+            if attempt < 19:
+                time.sleep(15)
+    print(json.dumps({"waits": "the log of the database is not there yet, so the next update sets how long it is kept"}))
+
+
 def act(event):
     """Says whether it has to be called once more for the same thing."""
     props, kind, deleting = event["ResourceProperties"], event["ResourceProperties"]["Kind"], event["RequestType"] == "Delete"
@@ -121,6 +135,8 @@ def act(event):
         database_users(props)
     elif kind == "migrate" and not deleting:
         return migrate(props)
+    elif kind == "database-log" and not deleting:
+        keep_log(props)
     elif kind == "secrets" and deleting:
         forget_secrets(props["Path"])
     elif kind == "files" and deleting and props.get("Keep") == "false":

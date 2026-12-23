@@ -66,7 +66,7 @@ pub const STORES: &[Store] = &[
         "Not changed. The first print over lines that something was taken out of stays, because the prints after it are made from it. It is made of all lines of a stretch together and holds no words",
     ),
     store("documents/erased/", "The ids of everybody who was erased, for a database that is put back", Privacy, "For good", "Added to"),
-    store("copies/", "Copies of a team on a hosted server", Teams, "30 days", "Not changed. The person is erased again when a copy is put back"),
+    store("copies/", "Copies of a team on a hosted server", Teams, "30 days. The newest one until there is a newer one", "Not changed. The person is erased again when a copy is put back"),
     store(
         "",
         "Copies of the database that AWS makes",
@@ -75,5 +75,5 @@ pub const STORES: &[Store] = &[
         "Not changed. The person is erased again when a copy is put back",
     ),
     store("", "Technical logs of the functions and the front door, with network addresses", Log, "90 days", "Go by themselves. They hold ids and no names"),
-    store("", "The log of the database at AWS", Log, "For good, until a time is set at AWS", "Not changed. A line about a refused change can hold a value"),
+    store("", "The log of the database at AWS", Log, "90 days", "Goes by itself. A line about a refused change can hold a value"),
 ];

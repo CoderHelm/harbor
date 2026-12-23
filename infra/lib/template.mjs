@@ -258,6 +258,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // Client secrets of company directories, and the key that seals what is kept elsewhere.
   const secrets = arn("ssm", `parameter/${NAME}/directory`);
 
+  const DATABASE_LOG = `/aws/rds/cluster/${NAME}/postgresql`;
   fn("Helper", "helper", {
     ...python(helper, { NAME: sub(NAME), FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")) }), Timeout: 900, MemorySize: 512,
     statements: [
@@ -269,6 +270,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow("rds-data:ExecuteStatement", arn("rds", `cluster:${NAME}`)),
       allow("secretsmanager:GetSecretValue", att("Database", "MasterUserSecret.SecretArn")),
       allow(["ssm:GetParametersByPath", "ssm:DeleteParameters"], [secrets, `${secrets}/*`]),
+      // The one log that AWS makes by itself.
+      allow("logs:PutRetentionPolicy", [arn("logs", `log-group:${DATABASE_LOG}`), arn("logs", `log-group:${DATABASE_LOG}:*`)]),
     ],
     forMany: [allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))],
   });
@@ -276,6 +279,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // The release's files, fetched into this account and refused unless each matches its fingerprint here.
   custom("Release", { Kind: "release", Version: version, Source: source, Files: Object.entries(files).map(([name, sha256]) => ({ name, sha256 })) }, { DependsOn: ["ReleaseBucket", "HelperRole"] });
   custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo"), Hosting: ref("Hosting") }, { DependsOn: "DatabaseWriter" });
+  // The version is there so that each update sets it again.
+  custom("DatabaseLog", { Kind: "database-log", Log: sub(DATABASE_LOG), Days: 90, Version: version }, { DependsOn: ["DatabaseUsers", "HelperRole"] });
   custom("FilesEnd", { Kind: "files", Keep: ref("KeepFilesOnDelete") }, { DependsOn: ["Files", "HelperRole"] });
   custom("DirectoryEnd", { Kind: "secrets", Path: sub(`/${NAME}/directory`) }, { DependsOn: "HelperRole" });
 
