@@ -838,7 +838,8 @@ async fn a_refund_of_what_was_taken_back_is_only_looked_for(pool: PgPool) {
         assert_eq!(given(), 1, "asking sends nothing");
         let states: Vec<String> = sqlx::query_scalar("SELECT state FROM billing.refund ORDER BY id").fetch_all(&b.w.pool).await.unwrap();
         assert_eq!(states, ["unknown", "done"]);
-        assert_eq!((b.w.owes(0).await, b.w.owes(1).await), (OWED, OWED * 2));
+        // The refund took the second bill away too, so what is owed is what the payer was given twice.
+        assert_eq!((b.w.owes(0).await, b.w.owes(1).await), (OWED, OWED));
     }
     assert!(b.look(refunds[0]).await.unwrap().contains("may still go out"));
     assert!(b.look(refunds[1]).await.unwrap().contains("refunded and also taken back"));
