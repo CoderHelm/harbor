@@ -36,20 +36,12 @@ Answers carry `Access-Control-Allow-Origin` with the one origin that asked, neve
 
 OAuth 2.1, authorization code with PKCE. This is the plain way through. Passkeys, passwords, providers, tokens tied to a device, apps of other companies and the threats are in [How members sign in](18-member-sign-in.md).
 
-```mermaid
-sequenceDiagram
-  participant app as Website or app
-  participant harbor as Harbor's own page
-  participant worker as Worker
-  participant mail as The member's email
-  app->>harbor: /v1/oauth/authorize, with the S256 challenge
-  harbor->>worker: "somebody typed this address"
-  worker->>mail: a code, if there is a reason to
-  mail-->>harbor: the member types the code
-  harbor-->>app: back to the exact address, with a code that works once
-  app->>harbor: /v1/oauth/token, with the verifier
-  harbor-->>app: access token (10 minutes), refresh token
-```
+1. The website or app sends the browser to `/v1/oauth/authorize`, with a `state` and an `S256` challenge.
+2. On Harbor's own page the member types their email address. The page answers the same for every address.
+3. A worker looks the address up and sends a code by email, if there is a reason to.
+4. The member types the code from the email on Harbor's page.
+5. Harbor sends the browser back to the exact redirect address, with the `state` and an authorization code.
+6. The website or app sends the authorization code and its verifier to `/v1/oauth/token`, and gets an access token and a refresh token.
 
 - The email address and the code are typed only on Harbor's own page. The app never sees them. The page cannot be put in a frame.
 - **`state`, `S256` and an exact redirect address are required.** When the app or the address is not known, Harbor shows an error and sends nobody anywhere.

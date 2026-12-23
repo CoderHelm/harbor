@@ -109,10 +109,33 @@ function switchPhone() {
   ] };
 }
 
+/** Where a member signs in, and who holds what afterwards. */
+const browser = { icon: "people", name: "Browser", says: "Holds no tokens" };
+const server = { icon: "code", name: "Your server", says: "Holds the tokens", main: true };
+const harbor = { icon: "shield", name: "Harbor", says: "Signs members in" };
+function signInWide() {
+  const w = 156, gap = 94, [a, b, c] = [0, w + gap, 2 * (w + gap)], mid = HIGH / 2, low = HIGH + 36;
+  return { size: [656, low + 26], parts: [
+    card(a, 0, w, browser), card(b, 0, w, server), card(c, 0, w, harbor),
+    arrow([a + w, mid], [b, mid]), text("d-sub", a + w + gap / 2, mid - 10, "Your cookie", "middle"),
+    arrow([b + w, mid], [c, mid]), text("d-sub", b + w + gap / 2, mid - 10, "Code, secret", "middle"),
+    arrow([a + w / 2, HIGH], [a + w / 2, low], [c + w / 2, low], [c + w / 2, HIGH]), text("d-sub", 328, low + 22, "The member signs in on Harbor's own page", "middle"),
+  ] };
+}
+function signInPhone() {
+  const w = 306, step = HIGH + 44, at = 23, side = 336;
+  return { size: [350, 2 * step + HIGH], parts: [
+    ...[browser, server, harbor].map((one, n) => card(0, n * step, w, one)),
+    arrow([at, HIGH], [at, step]), text("d-sub", at + 14, HIGH + 27, "Your cookie"), arrow([at, step + HIGH], [at, 2 * step]), text("d-sub", at + 14, step + HIGH + 27, "Code and secret"),
+    arrow([w, HIGH / 2], [side, HIGH / 2], [side, 2 * step + HIGH / 2], [w, 2 * step + HIGH / 2]), text("d-sub", side - 12, HIGH + 27, "Signs in on Harbor's page", "end"),
+  ] };
+}
+
 export const DRAWINGS = {
   request: { wide: requestWide(), phone: requestPhone() },
   files: { wide: filesWide(), phone: filesPhone() },
   switch: { wide: switchWide(), phone: switchPhone() },
+  "sign-in": { wide: signInWide(), phone: signInPhone() },
 };
 
 /** What the folder holds: a file for each arrangement and theme, named the way pictures are. */
