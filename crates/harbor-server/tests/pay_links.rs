@@ -724,6 +724,26 @@ async fn a_bill_that_is_paid_is_not_charged_again_when_something_else_is_owed(po
     w.sound().await;
 }
 
+/// Nothing else is owed either, and it is still the bill that is named.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_bill_that_was_all_they_owed_is_not_paid_again(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let locker = bill(&w, LOCKER).await;
+    w.done("POST", "/v1/payments", for_bill(&w, locker, "stored")).await;
+    assert_eq!(w.owes(0).await, 0);
+    for how in ["stored", "cash"] {
+        for more in [false, true] {
+            let mut ask = for_bill(&w, locker, how);
+            ask["more_than_owed"] = json!(more);
+            let again = w.ask("POST", "/v1/payments", ask).await;
+            assert_eq!(again.status, StatusCode::CONFLICT, "{how} {more}: {}", again.body);
+            assert_eq!(again.body["detail"], "This bill has been paid already. Nothing was taken.", "{how} {more}");
+        }
+    }
+    assert_eq!((tries(&w).await, w.provider_took().await, w.credit(0).await), (1, LOCKER, 0));
+    w.sound().await;
+}
+
 /// The page is paid, the run starts and twenty people at the desk press for the same bill, all in one moment.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn whoever_presses_at_once_takes_the_money_for_a_bill_once(pool: PgPool) {
