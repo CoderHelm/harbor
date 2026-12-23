@@ -3,6 +3,7 @@ import { Activity } from "./pages/activity";
 import { Calendar, OneRelease, Releases, Reviews } from "./pages/content/going";
 import { Images } from "./pages/content/images";
 import { Paperwork, Prices, Rules, Sell, Website } from "./pages/content/lists";
+import { NewMembers } from "./pages/content/new-members";
 import { Entry } from "./pages/content/record";
 import { PretendPage, Stored } from "./pages/billing/account";
 import { InvoicePage, Invoices } from "./pages/billing/invoices";
@@ -74,7 +75,7 @@ export const places: Place[] = [
   { area: "Billing", name: "Matching", to: "/matching", page: Matching, needs: ["billing.read"], inner: { ":id": PayoutPage }, also: "bank payouts deposits checks cash" },
   { area: "Billing", name: "Setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings" },
   { area: "Plans", name: "What you sell", to: "/plans", page: Sell, needs: ["content.read"], inner: { ":kind": Sell, ":kind/:id/*": Entry }, also: "plans memberships packs services fees shop" },
-  { area: "Plans", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], inner: { ":kind": Prices, ":kind/:id/*": Entry }, also: "offers discounts accounting tax" },
+  { area: "Plans", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], inner: { "new-members": NewMembers, ":kind": Prices, ":kind/:id/*": Entry }, also: "offers discounts accounting tax" },
   { area: "Plans", name: "Rules", to: "/rules", page: Rules, needs: ["content.read"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel unpaid booking policy" },
   { area: "Plans", name: "Paperwork", to: "/paperwork", page: Paperwork, needs: ["content.read"], inner: { ":kind": Paperwork, ":kind/:id/*": Entry }, also: "documents waivers contracts forms messages signatures" },
   { area: "Plans", name: "Changes", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar" },

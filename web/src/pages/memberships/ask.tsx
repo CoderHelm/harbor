@@ -1,9 +1,10 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import api, { ask, Failure, once, type Schemas, sure } from "../../api";
 import { date, local } from "../../format";
 import { Button, Choose, DateField, Dialog, Field, MoneyField, Problem, TextButton, Tick, toast } from "../../ui";
-import { type Held, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
+import { type Held, type PlanForSale, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
 import { WhatChanges } from "./effect";
 
 export type Wish = { on?: string | null; change: Wanted };
@@ -61,9 +62,9 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const ready = shown && settled === text && !effect.isPlaceholderData;
   const below = useBelow(form, shown);
   const save = useMutation({
-    mutationFn: () => sure(() => api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, waive } })),
+    mutationFn: () => sure(() => api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, waive, shown: shown!.plan_price } })),
     onSuccess: (made) => { fresh(); toast(said?.(shown!) ?? `${made.title}, from ${date(made.on)}.`, () => undo(made)); onClose(); },
-    onError: (e) => { Object.assign(key, once()); if (e instanceof Failure && e.status === 412) void effect.refetch(); },
+    onError: (e) => { Object.assign(key, once()); if (e instanceof Failure && (e.status === 412 || e.kind === "price_changed")) void effect.refetch(); },
   });
   const failed = (save.error ?? (wish ? effect.error : null)) as Error | null;
   const [placed] = useState(() => new Set<string>(["reason", "waive"]));
@@ -79,6 +80,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
         <div className="outcome" aria-busy={wish !== null && !ready}>
           {shown ? <WhatChanges effect={shown} /> : wish && !failed ? <p className="quiet">Working it out...</p> : !wish && <p className="quiet">Fill in the rest to see what it does.</p>}
           {loose && <p role="alert"><Problem>{loose}</Problem></p>}
+          {loose && failed instanceof Failure && failed.kind === "no_price" && <p><Link className="link" to={`/plans/plan/${held.plan_id}`}>Open {held.plan}</Link></p>}
         </div>
         {shown?.needs_waiver && <div><Tick label="Do it anyway, against the terms" checked={waive} onChange={(e) => setWaive(e.target.checked)} />{wrong("waive") && <p className="wrong">Tick this to go ahead.</p>}</div>}
         <footer>
@@ -110,6 +112,10 @@ export function OwnPrice({ value, onChange, currency, wrong }: { value: Own; onC
     </>
   );
 }
+/** Plans that cannot be sold there on that day, why not, and where to put it right. */
+export const NotForSale = ({ plans }: { plans: PlanForSale[] }) =>
+  plans.map((p) => p.why && <p key={p.id} className="quiet">{local(p.why)} <Link className="link" to={`/plans/plan/${p.id}`}>Open {p.name}</Link></p>);
+
 /** Whole enough to ask for. */
 export const priced = (own: Own) => (own.price_minor === null || !own.price_reason ? null : { price_minor: own.price_minor, price_reason: own.price_reason, approved_by: own.approved_by });
 

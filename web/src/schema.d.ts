@@ -3555,6 +3555,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plans-for-sale": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The plans of a club on a day, with their published prices. */
+        get: operations["listPlansForSale"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/price-increases": {
         parameters: {
             query?: never;
@@ -3643,6 +3660,60 @@ export interface paths {
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["leaveOutOfPriceIncrease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/prices-for-new-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The draft prices for new members, with where each number comes from. */
+        get: operations["listPricesForNewMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/prices-for-new-members/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish these draft prices together, all of them or none. They count at once, for new members only.
+         *     It is your approval of each one that nobody has approved yet, so it is refused for one you changed yourself.
+         */
+        post: operations["publishPricesForNewMembers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/prices-for-new-members/step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How many plans have a price for new members, in words and numbers, and which have none. */
+        get: operations["readPricesForNewMembersStep"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4926,6 +4997,16 @@ export interface components {
             reason?: string | null;
             /** @description `lead`, `assistant` or `cover`. Lead when it is left out. */
             role?: string | null;
+        };
+        /** @description A lower price at the beginning. */
+        AtFirst: {
+            /** Format: int64 */
+            price_minor: number;
+            /**
+             * Format: date
+             * @description Its last day.
+             */
+            until: string;
         };
         Attention: {
             code: string;
@@ -6397,6 +6478,15 @@ export interface components {
             /** @description `open`, `won` or `lost`. */
             state: string;
         };
+        DraftLookedAt: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int32
+             * @description The version you looked at. A draft that changed since is not published.
+             */
+            version: number;
+        };
         /** @description Exactly what a change would do. */
         Effect: {
             after: components["schemas"]["Outlook"];
@@ -6426,6 +6516,7 @@ export interface components {
              * @description The same for days that another system billed. Harbor does not give this back or take it by itself.
              */
             paid_elsewhere_minor: number;
+            plan_price?: components["schemas"]["PlanPrice"] | null;
             /** @description Planned changes that will not happen any more. */
             set_aside: components["schemas"]["Set"][];
             terms: components["schemas"]["Says"][];
@@ -6934,6 +7025,8 @@ export interface components {
             reason: string;
             /** Format: date */
             to?: string | null;
+            /** @description The published versions it was taken from, the plan's own price first. */
+            versions: string[];
         };
         HeldShare: {
             /** Format: int32 */
@@ -8194,11 +8287,75 @@ export interface components {
             ledger_code?: string | null;
             tax_category?: string | null;
         };
+        /** @description A draft price that nobody can buy at yet. */
+        NewMemberPrice: {
+            /** Format: int64 */
+            amount_minor: number;
+            billing_cadence: string;
+            /** @description Who changed it last, when somebody has. */
+            changed_by?: string | null;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            may_change: boolean;
+            /** Format: int64 */
+            members: number;
+            /** @description Why you cannot publish it, in words. Missing when you can. */
+            not_publish?: string | null;
+            /** @description What the members who do not pay this amount pay, the most common first. Ten at most. */
+            others: components["schemas"]["PaidByOthers"][];
+            /**
+             * Format: int64
+             * @description How many do not pay this amount.
+             */
+            pay_else: number;
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+            source?: components["schemas"]["PriceSource"] | null;
+            status: components["schemas"]["ContentStatus"];
+            /**
+             * Format: int32
+             * @description The version of the draft, to send back when you change or publish it.
+             */
+            version: number;
+        };
+        NewMemberPrices: {
+            no_draft: components["schemas"]["NoPriceYet"][];
+            /** @description Plans for sale that have neither members nor a price, so there was no number to take. */
+            no_members: string[];
+            prices: components["schemas"]["NewMemberPrice"][];
+            step: components["schemas"]["NewMemberPricesStep"];
+        };
+        /** @description How far the prices for new members are, for a page that lists the steps of a move. */
+        NewMemberPricesStep: {
+            /** @description Whether each of them has a price, or had its draft thrown away on purpose. */
+            done: boolean;
+            /** @description The page to do it on. */
+            page: string;
+            /** Format: int64 */
+            published: number;
+            /** @description Such as "Prices for new members: 14 of 16 published." */
+            text: string;
+            /**
+             * Format: int64
+             * @description Plans with members, counted once for each club.
+             */
+            total: number;
+            /** @description What to say before a switch. Missing when every plan has its price. It is no reason to stop. */
+            warning?: string | null;
+            without: components["schemas"]["PlanWithoutPrice"][];
+        };
         NewMembership: (components["schemas"]["SetPrice"] | null) & {
             /** Format: uuid */
             agreement_id?: string | null;
             /** Format: uuid */
             club_id: string;
+            /** @description The code of an offer. */
+            code?: string | null;
             /** @description Everyone else it covers. */
             covers?: string[];
             /**
@@ -8215,6 +8372,7 @@ export interface components {
             plan_id: string;
             /** @description Why they join, or how they found the club. Needed to save. */
             reason?: string;
+            shown?: components["schemas"]["PlanPrice"] | null;
             /**
              * Format: date
              * @description Leave out for today.
@@ -8506,6 +8664,18 @@ export interface components {
             /** Format: int64 */
             total_minor: number;
         };
+        /** @description A plan with members at a club, and no price and no draft for it. */
+        NoPriceYet: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: int64 */
+            members: number;
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+            why: string;
+        };
         Note: {
             author?: string | null;
             body: string;
@@ -8742,6 +8912,13 @@ export interface components {
             /** Format: uuid */
             invoice_id: string;
             number: string;
+        };
+        PaidByOthers: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            /** Format: int64 */
+            members: number;
         };
         /** @description Somebody a membership covers. */
         PaidFor: {
@@ -9211,6 +9388,49 @@ export interface components {
             plan_id: string;
             tax_category: string;
         };
+        /** @description A plan somebody can join on, or why they cannot. */
+        PlanForSale: {
+            billing_cadence: string;
+            /** Format: int32 */
+            commitment_months?: number | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: int32 */
+            people_covered: number;
+            price?: components["schemas"]["PlanPrice"] | null;
+            /** @description Why it cannot be sold, when it has no price. */
+            why?: string | null;
+        };
+        /**
+         * @description What a plan costs somebody at a club from a day on, as it was published. The preview shows it, and
+         *     saving sends it back, so that nobody is charged a price that was not on the screen.
+         */
+        PlanPrice: {
+            /** @description One after another, from `on`. */
+            at_first: components["schemas"]["AtFirst"][];
+            currency: string;
+            /** @description Whether one of them stays. */
+            lasting: boolean;
+            /** @description The offers it is lower for. */
+            offers: string[];
+            /** Format: date */
+            on: string;
+            /**
+             * Format: int64
+             * @description The price of a period, once it is no longer lower for a while.
+             */
+            price_minor: number;
+            /** @description The published versions it was taken from, the plan's own price first. */
+            versions: string[];
+        };
+        PlanWithoutPrice: {
+            /** @description The names of the clubs where it has members and no published price. */
+            clubs: string[];
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+        };
         Planned: {
             /** Format: date */
             from: string;
@@ -9237,6 +9457,20 @@ export interface components {
             /** @description A membership at no cost, which someone has to approve. */
             is_free: boolean;
             name: string;
+        };
+        /** @description Where the number of a draft comes from. */
+        PriceSource: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description `newest` is what most of the last members to join pay, and `most` what most members pay. */
+            from: string;
+            /**
+             * Format: int64
+             * @description How many of them pay it.
+             */
+            members: number;
+            /** Format: int64 */
+            of: number;
         };
         PriceStep: {
             /** Format: int64 */
@@ -9369,6 +9603,9 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        PublishNewMemberPrices: {
+            prices: components["schemas"]["DraftLookedAt"][];
+        };
         PublishReview: {
             items: components["schemas"]["Item"][];
             published: boolean;
@@ -9472,15 +9709,12 @@ export interface components {
             first_minor: number;
             /** Format: date */
             first_until?: string | null;
-            /**
-             * Format: int64
-             * @description The plan's own price, to see a price set by hand against.
-             */
-            list_minor?: number | null;
             /** Format: int32 */
             notice_days: number;
             outlook: components["schemas"]["Outlook"];
             plan: string;
+            /** @description The plan's published price, also to see a price set by hand against. Send it back as `shown` to save. */
+            plan_price: components["schemas"]["PlanPrice"];
             /**
              * Format: int64
              * @description The whole price of a period.
@@ -11055,10 +11289,13 @@ export interface components {
             /** @enum {string} */
             kind: "cool_off";
         } | ((components["schemas"]["SetPrice"] | null) & {
+            /** @description The code of an offer. */
+            code?: string | null;
             /** @description Who stays covered, when the new plan covers fewer people. */
             keep?: string[] | null;
             /** Format: uuid */
             plan_id: string;
+            shown?: components["schemas"]["PlanPrice"] | null;
         } & {
             /** @enum {string} */
             kind: "change_plan";
@@ -11072,6 +11309,9 @@ export interface components {
              * @description Leave out to keep the price, or for the new club's own when its currency is another one.
              */
             price_minor?: number | null;
+            shown?: components["schemas"]["PlanPrice"] | null;
+            /** @description Take the price the plan has at the new club. */
+            take_price?: boolean;
         } | {
             /** @enum {string} */
             kind: "transfer_person";
@@ -18702,6 +18942,37 @@ export interface operations {
             };
         };
     };
+    listPlansForSale: {
+        parameters: {
+            query: {
+                club_id: string;
+                /** @description The day it begins. Leave out for today. */
+                on?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanForSale"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPriceIncreases: {
         parameters: {
             query?: never;
@@ -18930,6 +19201,113 @@ export interface operations {
                 };
             };
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPricesForNewMembers: {
+        parameters: {
+            query?: {
+                /** @description Leave out for every club you look after. */
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewMemberPrices"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publishPricesForNewMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishNewMemberPrices"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewMemberPrices"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readPricesForNewMembersStep: {
+        parameters: {
+            query?: {
+                /** @description Leave out for every club you look after. */
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewMemberPricesStep"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
