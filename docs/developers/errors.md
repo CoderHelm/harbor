@@ -61,6 +61,10 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 `version_needed`: the route needs `If-Match`. Read the record first and send its `version`. [How](keys-and-rules.md#change-only-what-you-have-read).
 
+## 429
+
+`too_many`: more requests came than the limit allows. `Retry-After` says how many seconds to wait. `RateLimit` says with every answer how many are left.
+
 ## 500
 
 `broken`: a fault in Harbor. Nothing was changed. Try again after a few seconds, with the same `Idempotency-Key`. If it stays, [open an issue](https://github.com/CoderHelm/harbor/issues) with the time and the route, and without any member's data.
