@@ -776,6 +776,10 @@ CREATE TABLE messages.club_rule (
   most_a_day    int NOT NULL DEFAULT 4 CHECK (most_a_day BETWEEN 1 AND 50),
   -- days ahead that a new price is written about
   price_days    int NOT NULL DEFAULT 30 CHECK (price_days BETWEEN 1 AND 365),
+  -- whether to write about prices that were planned before the club sent this message. Empty until a person says
+  old_prices    boolean,
+  -- up to when the answer counts. What came later is asked about again
+  old_prices_at timestamptz,
   language      text,
   -- as it stands under every message
   postal        text,
@@ -793,6 +797,8 @@ CREATE TABLE messages.kind_rule (
   any_hour    boolean NOT NULL,
   -- how far ahead a reminder goes
   ahead       int CHECK (ahead > 0),
+  -- when it was last switched on by hand. What was planned before then sets nothing off by itself
+  on_since    timestamptz,
   version     int NOT NULL DEFAULT 1,
   updated_at  timestamptz NOT NULL DEFAULT now()
 );

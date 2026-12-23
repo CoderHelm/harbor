@@ -21,6 +21,8 @@ A new club sends nothing. At the end of this page your members hear about bookin
 > [!WARNING]
 > If another system still writes to these members, switch it off first. Otherwise they hear everything twice.
 
+Prices you planned before you pressed **Start** wait for you, so that nobody hears of an old decision by surprise. **Messages** shows how many there are. Press **Look at them**, then **Send them** or **Do not send**. A price you plan later is written about by itself.
+
 Each club begins on its own day. **Stop** ends it, and messages that are waiting are not sent either.
 
 ## Who gets what

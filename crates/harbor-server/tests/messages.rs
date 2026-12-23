@@ -80,16 +80,15 @@ async fn a_club_sends_nothing_until_it_begins_and_then_nothing_old(pool: PgPool)
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn every_kind_has_a_text_and_says_what_it_lacks(pool: PgPool) {
+async fn every_kind_that_is_shown_has_a_text_and_is_sent(pool: PgPool) {
     let p = place(pool).await;
     p.sends().await;
     let kinds = p.staff.get("/v1/message-kinds").await.body;
     let kinds = kinds.as_array().unwrap();
-    assert!(kinds.len() >= 55);
+    assert!(kinds.len() >= 50);
     for k in kinds {
         let key = k["kind"].as_str().unwrap();
-        assert!(!(k["switched_on"] == true && !k["missing"].is_null()), "{key} is on and can never go");
-        if k["missing"].is_null() && !k["event"].is_null() {
+        if !k["event"].is_null() {
             assert!(harbor::events::MADE.contains(&k["event"].as_str().unwrap()), "{key}");
         }
         for dark in [false, true] {
@@ -104,10 +103,22 @@ async fn every_kind_has_a_text_and_says_what_it_lacks(pool: PgPool) {
         }
     }
     let on = |k: &str| kinds.iter().find(|x| x["kind"] == k).unwrap()["switched_on"].clone();
-    assert_eq!((on("receipt"), on("pay_link"), on("booking_made"), on("staff_day")), (json!(true), json!(false), json!(true), json!(false)));
-    // One that nothing sets off cannot be switched on.
+    assert_eq!((on("receipt"), on("booking_made"), on("staff_day")), (json!(true), json!(true), json!(false)));
+    // One that nothing sends is not there to be switched on, read or tried. What was written for it before stays.
+    let hidden: Vec<&str> = harbor::messages::kinds::KINDS.iter().filter(|k| !k.sent).map(|k| k.key).collect();
+    assert!(hidden.iter().all(|h| kinds.iter().all(|k| k["kind"] != *h)));
+    let Some(one) = hidden.first() else { return };
+    sqlx::query("INSERT INTO messages.text_version (id, kind, language, number, text) VALUES (gen_random_uuid(), $1, 'en', 1, '{}')")
+        .bind(one)
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
     let choice = json!({ "switched_on": true, "email": true, "sms": false, "any_hour": false, "version": 0 });
-    assert_eq!(p.staff.send("PUT", "/v1/message-kinds/pay_link", Some(choice)).await.status, 409);
+    assert_eq!(p.staff.send("PUT", &format!("/v1/message-kinds/{one}"), Some(choice)).await.status, 404);
+    assert_eq!(p.staff.get(&format!("/v1/message-kinds/{one}/text?language=en")).await.status, 404);
+    let tried = json!({ "club_id": p.club, "language": "en" });
+    assert_eq!(p.post(&format!("/v1/message-kinds/{one}/test"), tried).await.status, 404);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.text_version").await, 1);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -378,6 +389,132 @@ async fn the_next_price_is_told_ahead_and_once(pool: PgPool) {
     go(&p).await;
     let text = newest(&p).await["text"].as_str().unwrap().to_string();
     assert!(text.contains(&format!("$79.00 ($89.00 from {})", long(20))), "{text}");
+}
+
+/// Prices that were planned while nobody was written to go out only after a person says so.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_old_price_waits_for_a_person(pool: PgPool) {
+    const WAITING: &str = "/v1/message-rules/waiting-prices";
+    let c = club::open(pool).await;
+    let of = |id: &str| id.parse::<Uuid>().unwrap();
+    let staff = with_key(&c.app, ALLOWED).await;
+    let p = Place { app: c.app.clone(), staff, club: of(NORTH), other_club: of(SOUTH), desk: Uuid::nil(), plan: of(SOLO), ada: of(ADA), leo: of(DOT) };
+    for (who, at) in [(ADA, "ada@example.com"), (BEN, "ben@example.com"), (CAM, "cam@example.com")] {
+        email(&c.pool, of(who), at).await;
+    }
+    let price = |minor: i64, on: i64| json!({ "kind": "price", "price_minor": minor, "price_reason": "promotion", "on": day(on) });
+    let (ada, ben, cam) = (c.old(SOLO, ADA, 7900, -40, None).await, c.old(SOLO, BEN, 7900, -40, None).await, c.old(SOLO, CAM, 7900, -40, None).await);
+    c.made(&ada, price(8900, 20)).await;
+    c.made(&ben, price(9900, 45)).await;
+    assert_eq!(p.staff.get(WAITING).await.body, json!([]), "a club that sends nothing has nothing to say");
+    p.sends().await;
+    c.made(&cam, price(6900, 20)).await;
+    let told = async || -> Vec<String> {
+        p.app.run(Job::Remind, None).await.unwrap();
+        go(&p).await;
+        sqlx::query_scalar("SELECT address FROM messages.message WHERE kind = 'price_will_change' ORDER BY address").fetch_all(&c.pool).await.unwrap()
+    };
+    assert_eq!(told().await, ["cam@example.com"], "only the one planned since goes by itself");
+
+    let list = p.staff.get(WAITING).await.body;
+    let one = &list[0];
+    assert_eq!((list.as_array().unwrap().len(), &one["count"], &one["at_once"]), (1, &json!(2), &json!(1)), "{list}");
+    assert_eq!(one["prices"][0]["membership_id"], ada.as_str());
+    assert_eq!((&one["prices"][0]["now_minor"], &one["prices"][0]["next_minor"]), (&json!(7900), &json!(8900)));
+    assert_eq!((&one["prices"][0]["goes_on"], &one["prices"][1]["goes_on"]), (&json!(day(0)), &json!(day(15))));
+    let answer = |send: bool, one: &Value| json!({ "club_id": NORTH, "send": send, "seen_at": one["seen_at"], "version": one["version"] });
+    // A key is nobody, and another club is not theirs.
+    assert_eq!(p.post(WAITING, answer(true, one)).await.status, 403);
+    let south = Browser::staff(&p.app, "south@example.com", &[("Club manager", Some(SOUTH))]).await;
+    assert_eq!(south.get(WAITING).await.body, json!([]));
+    assert_eq!(south.get(&format!("{WAITING}?club_id={NORTH}")).await.status, 403);
+    assert_eq!(south.send("POST", WAITING, Some(answer(true, one))).await.status, 403);
+
+    // Two people answer the same list, and one of them counts.
+    let kai = Browser::staff(&p.app, "kai@example.com", &[("Administrator", None)]).await;
+    let (a, b) = tokio::join!(kai.send("POST", WAITING, Some(answer(true, one))), kai.send("POST", WAITING, Some(answer(true, one))));
+    let mut said = [a.status.as_u16(), b.status.as_u16()];
+    said.sort_unstable();
+    assert_eq!(said, [200, 412], "{} {}", a.body, b.body);
+    assert_eq!(p.staff.get(WAITING).await.body, json!([]), "asked once");
+    assert_eq!(told().await, ["ada@example.com", "cam@example.com"], "and the later one goes on its own day");
+    assert_eq!(told().await.len(), 2);
+    sql(&p, "UPDATE messages.club_rule SET price_days = 60").await;
+    assert_eq!(told().await, ["ada@example.com", "ben@example.com", "cam@example.com"]);
+}
+
+/// A no holds, a price from another system waits whenever it comes, and beginning again asks again.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_about_old_prices_counts_for_what_was_known(pool: PgPool) {
+    const WAITING: &str = "/v1/message-rules/waiting-prices";
+    let c = club::open(pool).await;
+    let of = |id: &str| id.parse::<Uuid>().unwrap();
+    let staff = with_key(&c.app, ALLOWED).await;
+    let p = Place { app: c.app.clone(), staff, club: of(NORTH), other_club: of(SOUTH), desk: Uuid::nil(), plan: of(SOLO), ada: of(ADA), leo: of(DOT) };
+    email(&c.pool, of(ADA), "ada@example.com").await;
+    email(&c.pool, of(BEN), "ben@example.com").await;
+    let (ada, ben) = (c.old(SOLO, ADA, 7900, -40, None).await, c.old(SOLO, BEN, 7900, -40, None).await);
+    c.made(&ada, json!({ "kind": "price", "price_minor": 8900, "price_reason": "promotion", "on": day(20) })).await;
+    p.sends().await;
+    let kai = Browser::staff(&p.app, "kai@example.com", &[("Administrator", None)]).await;
+    let waits = async || -> Value {
+        let all = kai.get(WAITING).await.body;
+        all.get(0).cloned().unwrap_or_else(|| json!({ "count": 0 }))
+    };
+    let says = async |send: bool, one: &Value| {
+        let r = kai.send("POST", WAITING, Some(json!({ "club_id": NORTH, "send": send, "seen_at": one["seen_at"], "version": one["version"] }))).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    };
+    let told = async || -> i64 {
+        p.app.run(Job::Remind, None).await.unwrap();
+        go(&p).await;
+        p.one("SELECT count(*) FROM messages.message WHERE kind = 'price_will_change'").await
+    };
+    let first = waits().await;
+    assert_eq!(first["count"], 1);
+    says(false, &first).await;
+    assert_eq!((told().await, waits().await["count"].clone()), (0, json!(0)));
+
+    // It came with the records of another system after the answer.
+    sqlx::query("INSERT INTO memberships.brought_price (id, membership_id, starts_on, amount_minor) VALUES (gen_random_uuid(), $1, $2::date, 9500)")
+        .bind(of(&ben))
+        .bind(day(10))
+        .execute(&c.pool)
+        .await
+        .unwrap();
+    assert_eq!(told().await, 0);
+    let brought = waits().await;
+    assert_eq!((&brought["count"], &brought["prices"][0]["membership_id"]), (&json!(1), &json!(ben)));
+    // While records are moved in nobody is asked, and nobody can answer for what they did not see.
+    sql(&p, "INSERT INTO platform.import_batch (id, name, state, started_by) VALUES (gen_random_uuid(), 'Move', 'loading', '{}')").await;
+    assert_eq!(waits().await["count"], 0);
+    let early = json!({ "club_id": NORTH, "send": true, "seen_at": brought["seen_at"], "version": brought["version"] });
+    assert_eq!(kai.send("POST", WAITING, Some(early)).await.status, 409);
+    sql(&p, "UPDATE platform.import_batch SET state = 'failed'").await;
+    says(true, &waits().await).await;
+    assert_eq!(told().await, 1, "the no before it still holds");
+    assert_eq!(p.one::<String>("SELECT address FROM messages.message WHERE kind = 'price_will_change'").await, "ben@example.com");
+
+    // A message that was off and is switched on again asks about what was planned meanwhile.
+    let turn = async |on: bool| {
+        let kinds = p.staff.get("/v1/message-kinds").await.body;
+        let k = kinds.as_array().unwrap().iter().find(|k| k["kind"] == "price_will_change").unwrap().clone();
+        let r = p
+            .staff
+            .send(
+                "PUT",
+                "/v1/message-kinds/price_will_change",
+                Some(json!({ "switched_on": on, "email": true, "sms": false, "any_hour": false, "version": k["version"] })),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    };
+    turn(false).await;
+    let cam = c.old(SOLO, CAM, 7900, -40, None).await;
+    c.made(&cam, json!({ "kind": "price", "price_minor": 8900, "price_reason": "promotion", "on": day(12) })).await;
+    assert_eq!(waits().await["count"], 0, "one that is off asks nothing");
+    turn(true).await;
+    assert_eq!((told().await, waits().await["count"].clone()), (1, json!(1)));
 }
 
 /// Everybody reads who writes to them and why, and nobody is called a member who is none.

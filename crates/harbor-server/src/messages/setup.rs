@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::facts::tame;
 use super::records::{SenderRecord, look};
 use super::text::put;
-use super::{CLUB_RULE, ClubRule, club_rule, prepare};
+use super::{CLUB_RULE, ClubRule, club_rule, prepare, prices};
 use crate::access::{AtClub, Club};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
@@ -147,8 +147,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     };
     if before.sends_from.is_some() != sends_from.is_some() {
         caller.need_at("settings.manage", body.club_id)?;
-        let (loading,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM platform.import_batch WHERE state = 'loading')").fetch_one(&mut **tx).await?;
-        if loading && sends_from.is_some() {
+        if sends_from.is_some() && prices::loading(tx).await? {
             return Err(Error::conflict("Records are being moved in right now. Start once that has finished."));
         }
     }

@@ -22,6 +22,7 @@ pub mod editor;
 pub mod facts;
 pub mod kinds;
 pub mod prepare;
+pub mod prices;
 pub mod records;
 pub mod remind;
 pub mod setup;

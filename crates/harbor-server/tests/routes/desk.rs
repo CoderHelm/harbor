@@ -157,6 +157,12 @@ fn messages() -> Vec<Route> {
             May("messages.send", Named),
             json!({ "club_id": NOBODY, "quiet_from": "21:00:00", "quiet_until": "08:00:00", "most_a_day": 3, "price_days": 30, "version": 1 }),
         ),
+        ("listWaitingPrices", May("messages.send", Its), none()),
+        (
+            "answerWaitingPrices",
+            person(May("messages.send", Named)),
+            json!({ "club_id": NOBODY, "send": true, "seen_at": "2030-01-01T00:00:00Z", "version": 1 }),
+        ),
         ("readLanguage", May("people.read", Its), none()),
         ("changeLanguage", May("people.write", Its), json!({ "language": "en" })),
         ("listAddressStops", May("messages.send", Its), none()),

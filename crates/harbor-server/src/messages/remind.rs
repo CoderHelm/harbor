@@ -1,6 +1,6 @@
 //! What is coming up: once for each thing and each time, as an event like any other.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use chrono::{Days, Months, NaiveDate, Timelike, Utc};
 use serde_json::{Value, json};
@@ -8,12 +8,12 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::prepare::live;
+use super::prices;
 use crate::access::Club;
 use crate::app::App;
 use crate::change::event;
 use crate::documents;
 use crate::error::Result;
-use crate::memberships;
 
 struct Coming {
     kind: &'static str,
@@ -132,7 +132,7 @@ pub async fn told(db: &mut PgConnection, run: Uuid, today: NaiveDate) -> Result<
     .await?)
 }
 
-const SENDING: &str = "WITH sending AS (SELECT r.club_id, r.sends_from, r.price_days, (now() AT TIME ZONE c.time_zone)::date AS today, (r.sends_from AT TIME ZONE c.time_zone)::date AS since
+pub(super) const SENDING: &str = "WITH sending AS (SELECT r.club_id, r.sends_from, r.price_days, r.old_prices, r.old_prices_at, (now() AT TIME ZONE c.time_zone)::date AS today, (r.sends_from AT TIME ZONE c.time_zone)::date AS since
    FROM messages.club_rule r JOIN platform.club c ON c.id = r.club_id WHERE r.sends_from <= now())";
 
 /// Looks at everything that comes up. Safe to run at any time and twice at once.
@@ -159,7 +159,7 @@ pub async fn run(app: &App) -> Result<()> {
         tx.commit().await?;
     }
     if kinds.iter().any(|k| k.key == "price_will_change" && k.on) {
-        prices_change(app, &actor).await?;
+        prices::run(app, &actor).await?;
     }
     if let Some(k) = kinds.iter().find(|k| k.key == "paper_runs_out" && k.on) {
         papers_run_out(app, &actor, k.ahead.unwrap_or(0)).await?;
@@ -168,48 +168,6 @@ pub async fn run(app: &App) -> Result<()> {
         staff_day(app, &actor).await?;
     }
     Ok(())
-}
-
-/// The next price of each membership that will have another one, also when a price for a while ends. A price
-/// decided late is written about at once. A new plan brings its price along and has a message of its own.
-async fn prices_change(app: &App, actor: &Value) -> Result<()> {
-    let mut after = Uuid::nil();
-    loop {
-        let some: Vec<(Uuid, Uuid, i32, NaiveDate, NaiveDate)> = sqlx::query_as(crate::db::fixed(format!(
-            "{SENDING} SELECT m.id, m.club_id, s.price_days, s.today, s.since FROM memberships.membership m JOIN sending s ON s.club_id = m.club_id
-             WHERE m.id > $1 AND m.state <> 'ended' AND (
-               EXISTS (SELECT 1 FROM memberships.membership_change c WHERE c.membership_id = m.id AND c.state = 'scheduled' AND c.effective_on BETWEEN s.today + 1 AND s.today + s.price_days)
-               OR EXISTS (SELECT 1 FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on BETWEEN s.today AND s.today + s.price_days - 1)
-               OR EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.membership_id = m.id
-                 AND (b.starts_on BETWEEN s.today + 1 AND s.today + s.price_days OR b.ends_on BETWEEN s.today AND s.today + s.price_days - 1)))
-             ORDER BY m.id LIMIT 500"
-        )))
-        .bind(after)
-        .fetch_all(&app.pool)
-        .await?;
-        let Some(last) = some.last() else { return Ok(()) };
-        after = last.0;
-        let mut tx = app.pool.begin().await?;
-        let ids: Vec<Uuid> = some.iter().map(|m| m.0).collect();
-        let mut prices: HashMap<Uuid, _> = memberships::prices(&mut tx, &ids).await?.into_iter().collect();
-        for (id, club, ahead, today, since) in some {
-            let prices = match prices.remove(&id) {
-                Some(Ok(prices)) => prices,
-                Some(Err(e)) => {
-                    tracing::error!(error = %e, membership = %id, "nobody was told of its next price");
-                    continue;
-                }
-                None => continue,
-            };
-            let [now, next, ..] = prices.as_slice() else { continue };
-            let due = next.on - Days::new(ahead.unsigned_abs().into());
-            let told_from = next.known_on.map_or(due, |k| k.max(due));
-            if now.plan_id == next.plan_id && today >= due && told_from >= since && first_time(&mut tx, "price_will_change", id, &next.on.to_string()).await? {
-                event(&mut tx, actor, "membership.price_changes_soon", ("membership", id), 1, json!({ "club_id": club })).await?;
-            }
-        }
-        tx.commit().await?;
-    }
 }
 
 /// Once a day at each club: which signed papers have to be signed again soon. Papers of one person that run out on one
@@ -260,7 +218,7 @@ async fn papers_run_out(app: &App, actor: &Value, ahead: i32) -> Result<()> {
     Ok(())
 }
 
-async fn first_time(tx: &mut PgConnection, kind: &str, subject: Uuid, due: &str) -> Result<bool> {
+pub(super) async fn first_time(tx: &mut PgConnection, kind: &str, subject: Uuid, due: &str) -> Result<bool> {
     let fresh = sqlx::query("INSERT INTO messages.reminded (kind, subject_id, due) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
         .bind(kind)
         .bind(subject)

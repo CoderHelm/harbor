@@ -50,8 +50,6 @@ pub struct MessageKind {
     pub to_staff: bool,
     /// Made here for an event of your own choice.
     pub own: bool,
-    /// Why it cannot go yet, when that is so.
-    pub missing: Option<String>,
     /// Somebody changed its words.
     pub changed: bool,
     pub draft: bool,
@@ -76,7 +74,6 @@ fn shown(k: Live, counts: &HashMap<String, (i64, i64)>, changed: &HashSet<String
         news: k.news,
         to_staff: k.staff,
         own: ours.is_none(),
-        missing: ours.and_then(kinds::Kind::missing).map(Into::into),
         changed: changed.contains(&k.key),
         draft: drafts.contains(&k.key),
         sent_30_days: sent,
@@ -108,7 +105,7 @@ async fn all(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<Mess
     Ok(prepare::live(db).await?.into_iter().map(|k| shown(k, &counts, &changed, &drafts)).collect())
 }
 
-/// Every kind of message, on or off, and what is missing for it.
+/// Every kind of message, on or off.
 #[utoipa::path(get, path = "/v1/message-kinds", operation_id = "listMessageKinds", tag = "Messages", responses((status = 200, body = Vec<MessageKind>)))]
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<MessageKind>>> {
     let clubs = caller.clubs("messages.send")?;
@@ -138,11 +135,6 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(key): Path<String
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/message-kinds/{key}"));
     let tx = &mut change.tx;
     let before = row(tx, &key).await?;
-    if body.switched_on
-        && let Some(why) = &before.missing
-    {
-        return Err(Error::conflict(why.clone()));
-    }
     if body.switched_on && !body.email && !body.sms {
         return Err(Error::invalid("email", "Choose email, text or both. To send neither, switch it off."));
     }
@@ -156,9 +148,9 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(key): Path<String
         }
     }
     let saved = sqlx::query(
-        "INSERT INTO messages.kind_rule (kind, switched_on, email, sms, any_hour, ahead) SELECT $1, $2, $3, $4, $5, $6 WHERE $7 = 0 OR EXISTS (SELECT 1 FROM messages.kind_rule WHERE kind = $1)
+        "INSERT INTO messages.kind_rule (kind, switched_on, email, sms, any_hour, ahead, on_since) SELECT $1, $2, $3, $4, $5, $6, CASE WHEN $8 THEN now() END WHERE $7 = 0 OR EXISTS (SELECT 1 FROM messages.kind_rule WHERE kind = $1)
          ON CONFLICT (kind) DO UPDATE SET switched_on = excluded.switched_on, email = excluded.email, sms = excluded.sms, any_hour = excluded.any_hour, ahead = excluded.ahead,
-           version = messages.kind_rule.version + 1, updated_at = now() WHERE messages.kind_rule.version = $7",
+           on_since = coalesce(excluded.on_since, messages.kind_rule.on_since), version = messages.kind_rule.version + 1, updated_at = now() WHERE messages.kind_rule.version = $7",
     )
     .bind(&key)
     .bind(body.switched_on)
@@ -167,6 +159,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(key): Path<String
     .bind(body.any_hour)
     .bind(body.ahead)
     .bind(body.version)
+    .bind(body.switched_on && !before.switched_on)
     .execute(&mut **tx)
     .await?;
     if saved.rows_affected() == 0 {

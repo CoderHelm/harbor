@@ -16,7 +16,7 @@ const places: Record<string, string | ((get: Get) => Promise<string>)> = {
   "waiting for review": "/changes", "a review with a code in its name": "/changes", releases: "/changes/releases", calendar: "/changes/calendar",
   "a release": async (get) => `/changes/releases/${((await get("/v1/content/releases")) as Row[])[0]!.id}`,
   "a plan": record("plan", "/plans"), "a price rule": record("offer", "/prices"), "a freeze rule": record("freeze_policy", "/rules"),
-  "a page": record("page", "/website"), "a club": record("club_details", "/website"), "the versions of a plan": record("plan", "/plans", "/history"), "a change to look at": record("freeze_policy", "/rules", "/changes"),
+  "a page": record("page", "/website"), "a club": record("club_details", "/website"), "the versions of a plan": record("plan", "/plans", "/history"), "a change to look at": async (get) => `/rules/freeze_policy/${((await get("/v1/content?kind=freeze_policy")) as { items: (Row & { live: boolean; draft?: string })[] }).items.find((r) => r.live && r.draft)!.id}/changes`, "a rule without a change": async (get) => `/rules/freeze_policy/${((await get("/v1/content?kind=freeze_policy")) as { items: (Row & { live: boolean; draft?: string })[] }).items.find((r) => !r.draft)!.id}/changes`,
   "signing in": "/sign-in", "signing in with a company account": "/sign-in",
   clubs: "/settings/clubs", "adding a club": "/settings/clubs/new", users: "/settings/staff", "inviting someone": "/settings/staff/invite", roles: "/settings/roles", "adding a role": "/settings/roles/new", "sign-in": "/settings/sign-in",
   "connecting microsoft": "/settings/sign-in/new/microsoft", "api keys": "/settings/keys", "adding a key": "/settings/keys/new", "your account": "/account",

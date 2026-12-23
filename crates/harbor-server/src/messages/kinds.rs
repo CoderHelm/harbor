@@ -8,7 +8,6 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::text::{Block, MessageText, Row};
-use crate::events;
 
 /// What a message is about. It decides which words there are to fill in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -50,10 +49,12 @@ pub struct Kind {
     pub from_start: bool,
     /// Only to those who said yes to news.
     pub news: bool,
+    /// Whether Harbor sends it at all. One that nothing sends has a text and is shown nowhere.
+    pub sent: bool,
 }
 
 const fn kind(key: &'static str, group: &'static str, name: &'static str, when: &'static str, event: &'static str, about: About) -> Kind {
-    Kind { key, group, name, when, event, only: |_| true, about, needs: &[], urgent: false, ahead: None, from_start: true, news: false }
+    Kind { key, group, name, when, event, only: |_| true, about, needs: &[], urgent: false, ahead: None, from_start: true, news: false, sent: true }
 }
 impl Kind {
     const fn needs(mut self, words: &'static [&'static str]) -> Self {
@@ -80,15 +81,12 @@ impl Kind {
         self.from_start = false;
         self
     }
+    const fn none_yet(mut self) -> Self {
+        self.sent = false;
+        self
+    }
     pub fn for_staff(&self) -> bool {
         self.group == STAFF
-    }
-    /// Whether this Harbor makes the event, and knows the facts that go with it.
-    pub fn missing(&self) -> Option<&'static str> {
-        if !self.event.is_empty() && !events::MADE.contains(&self.event) {
-            return Some("Harbor does not send this one yet.");
-        }
-        None
     }
 }
 
@@ -137,9 +135,9 @@ const AROUND: &str = "Around every message";
 pub static KINDS: &[Kind] = &[
     kind("welcome", ACCOUNT, "Welcome", "When a person is added", "person.created", About::Person),
     kind("birthday", ACCOUNT, "Birthday", "In the morning, to adult members who agreed to get news", "person.birthday", About::Person).news().off(),
-    kind("sign_in_code", ACCOUNT, "Code to sign in", "When someone asks for a code", "sign_in.code_asked", About::Code).needs(&["code"]).urgent(),
-    kind("password_changed", ACCOUNT, "Password changed", "After the change", "sign_in.password_changed", About::Person).urgent(),
-    kind("new_device", ACCOUNT, "New device", "When someone signs in on a device for the first time", "sign_in.new_device", About::Person).urgent(),
+    kind("sign_in_code", ACCOUNT, "Code to sign in", "When someone asks for a code", "sign_in.code_asked", About::Code).needs(&["code"]).urgent().none_yet(),
+    kind("password_changed", ACCOUNT, "Password changed", "After the change", "sign_in.password_changed", About::Person).urgent().none_yet(),
+    kind("new_device", ACCOUNT, "New device", "When someone signs in on a device for the first time", "sign_in.new_device", About::Person).urgent().none_yet(),
     kind("membership_started", MEMBERSHIP, "Membership started", "When someone joins", "membership.joined", About::Membership).needs(&["plan"]),
     kind("membership_changed", MEMBERSHIP, "Membership changed", "When a change of plan or club takes effect", "membership.change_applied", About::Membership)
         .needs(&["plan"])
@@ -163,7 +161,8 @@ pub static KINDS: &[Kind] = &[
         .only(|d| is(d, "to", "ended")),
     kind("trial_ends_soon", MEMBERSHIP, "Trial ends soon", "A few days before", "membership.trial_ends_soon", About::Price)
         .needs(&["new_price", "changes_on"])
-        .ahead(3),
+        .ahead(3)
+        .none_yet(),
     kind("receipt", PAYMENTS, "Receipt", "When a payment arrives", "payment.paid", About::Payment).needs(&["amount"]),
     kind("desk_receipt", PAYMENTS, "Receipt from the desk", "After a sale at the front desk", "sale.made", About::Sale)
         .needs(&["amount"])
@@ -205,10 +204,13 @@ pub static KINDS: &[Kind] = &[
         .needs(&["owes"])
         .only(not_told_yet),
     kind("installments", PAYMENTS, "Payment plan", "When it is agreed", "invoice.installments_agreed", About::Payment).needs(&["parts", "amount"]),
-    kind("refund_started", PAYMENTS, "Refund on its way", "When it is sent", "payment.refund_sent", About::Payment).needs(&["amount"]),
+    kind("refund_started", PAYMENTS, "Refund on its way", "When it is sent", "payment.refund_sent", About::Payment).needs(&["amount"]).none_yet(),
     kind("refund_done", PAYMENTS, "Refund complete", "When the bank confirms it", "payment.refunded", About::Payment).needs(&["amount"]),
-    kind("pay_link", PAYMENTS, "Link to pay", "When staff send one", "pay_link.sent", About::Payment).needs(&["amount", "link:pay"]).urgent(),
-    kind("card_link", PAYMENTS, "Link to add a way to pay", "When staff send one", "method_link.sent", About::Payment).needs(&["link:card"]).urgent(),
+    kind("pay_link", PAYMENTS, "Link to pay", "When staff send one", "pay_link.sent", About::Payment).needs(&["amount", "link:pay"]).urgent().none_yet(),
+    kind("card_link", PAYMENTS, "Link to add a way to pay", "When staff send one", "method_link.sent", About::Payment)
+        .needs(&["link:card"])
+        .urgent()
+        .none_yet(),
     kind("booking_made", BOOKINGS, "Booking confirmed", "When a class is booked", "booking.made", About::Booking).needs(&["class", "starts"]),
     kind("booking_waiting", BOOKINGS, "On the waitlist", "When a class is full", "booking.waiting", About::Booking).needs(&["class", "starts"]),
     kind("booking_place", BOOKINGS, "Off the waitlist", "When a spot opens up", "booking.promoted", About::Booking)
@@ -236,7 +238,10 @@ pub static KINDS: &[Kind] = &[
         .needs(&["course", "starts_on"])
         .ahead(4),
     kind("course_cancelled", COURSES, "Enrollment cancelled", "When it is cancelled", "enrolment.cancelled", About::Course).needs(&["course"]),
-    kind("course_balance", COURSES, "Remaining balance", "Before it is due", "enrolment.balance_due", About::Payment).needs(&["amount", "pays_on"]).ahead(7),
+    kind("course_balance", COURSES, "Remaining balance", "Before it is due", "enrolment.balance_due", About::Payment)
+        .needs(&["amount", "pays_on"])
+        .ahead(7)
+        .none_yet(),
     kind("paper_to_sign", PAPERS, "Paper to sign", "When staff send a link", "", About::Paper).needs(&["link:sign"]).urgent(),
     kind("guardian_asked", PAPERS, "Paper for a guardian to sign", "When the paper is for a child", "", About::Paper)
         .needs(&["link:sign", "for_whom"])
@@ -250,7 +255,7 @@ pub static KINDS: &[Kind] = &[
     kind("paper_signed", PAPERS, "Signed copy", "When everything is signed", "sign_link.finished", About::Paper).needs(&["link:sign"]).urgent(),
     kind("sign_code", PAPERS, "Code to sign", "When the club asks for a code before signing", "", About::Code).needs(&["code"]).urgent(),
     kind("guest_pass", GUESTS, "Guest pass", "When a guest with an email is expected", "guest.added", About::Guest).needs(&["comes_on"]),
-    kind("member_referred", GUESTS, "Referral joined", "When someone they referred joins", "referral.joined", About::Person),
+    kind("member_referred", GUESTS, "Referral joined", "When someone they referred joins", "referral.joined", About::Person).none_yet(),
     kind("staff_invited", STAFF, "Invitation", "When someone is given access", "staff.invited", About::Staff).needs(&["link:office"]).urgent(),
     kind("staff_role_changed", STAFF, "Access changed", "When a role is given or taken", "staff.changed", About::Staff).urgent(),
     kind("staff_day", STAFF, "Daily to do list", "Every morning when something needs attention", "staff.day_began", About::Day).needs(&["to_do"]).off(),
@@ -429,6 +434,7 @@ pub fn shipped(key: &str, language: &str) -> Option<&'static MessageText> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::path::Path;
 
     use super::super::text;
     use super::*;
@@ -446,6 +452,35 @@ mod tests {
             let all = serde_json::to_string(t).unwrap();
             assert!(!all.contains(['\u{2013}', '\u{2014}']), "{}", k.key);
         }
+    }
+
+    /// Every file that could send something. The list of kinds and of events, what only reads an event and the demo cannot.
+    fn sources(folder: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") && !["kinds.rs", "events.rs", "facts.rs", "demo_desk.rs"].iter().any(|f| path.ends_with(f)) {
+                let text = std::fs::read_to_string(&path).unwrap();
+                out.push(text.split("#[cfg(test)]").next().unwrap_or_default().to_string());
+            }
+        }
+    }
+
+    #[test]
+    fn a_kind_is_shown_when_something_sends_it_and_only_then() {
+        let mut files = Vec::new();
+        sources(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut files);
+        let sends = |k: &Kind| {
+            let name = if k.event.is_empty() { k.key } else { k.event };
+            // Some names are put together from two parts, such as the state a dispute is in.
+            let parts = name.split_once('.').map(|(thing, what)| (format!("\"{thing}.{{"), format!("\"{what}\"")));
+            files.iter().any(|f| f.contains(&format!("\"{name}\"")) || parts.as_ref().is_some_and(|(thing, what)| f.contains(thing) && f.contains(what)))
+        };
+        let never: Vec<_> = KINDS.iter().filter(|k| k.sent && !sends(k)).map(|k| k.key).collect();
+        assert_eq!(never, Vec::<&str>::new(), "shown, and no line sends it: mark it none_yet()");
+        let hidden: Vec<_> = KINDS.iter().filter(|k| !k.sent && sends(k)).map(|k| k.key).collect();
+        assert_eq!(hidden, Vec::<&str>::new(), "sent, and still marked none_yet()");
     }
 
     #[test]

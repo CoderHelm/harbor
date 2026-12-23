@@ -123,7 +123,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
       {draft?.retires && <Now label="Taken away" title="This draft takes it away" action={item.may.write && <Button onClick={() => void d.save({ retires: false })}>Keep offering it</Button>}><p>Once published, nobody can buy or see it. People who have it keep it.</p></Now>}
       <Views label={item.title} items={tabs} />
       {view === "history" ? <History item={item} kind={kind} onBack={(next) => { fresh(next); void go(base); }} onChange={fresh} />
-        : view === "changes" ? draft && <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
+        : view === "changes" ? !draft ? <Empty title="Nothing waits to be published" action={<LinkButton to={base}>Open {item.title || "it"}</LinkButton>}>There is no draft, so everything is as members see it.</Empty> : <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
         : view === "preview" ? preview
         : view ? <Empty title="There is nothing at this address" /> : (
           <div className={kind.ended ? "editor alone" : "editor"}>

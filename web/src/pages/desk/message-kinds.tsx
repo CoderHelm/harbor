@@ -21,12 +21,12 @@ export function Kinds() {
   if (all.error) return <Failed error={all.error} again={() => all.refetch()} />;
   if (!all.data) return <Loading />;
   const asked = text.trim().toLowerCase();
-  const rows = all.data.filter((k) => `${k.name} ${k.when} ${k.group}`.toLowerCase().includes(asked) && (!show || (show === "on" ? k.switched_on : show === "off" ? !k.switched_on && !k.missing : Boolean(k.missing))));
+  const rows = all.data.filter((k) => `${k.name} ${k.when} ${k.group}`.toLowerCase().includes(asked) && (!show || (show === "on" ? k.switched_on : !k.switched_on)));
   const groups = [...new Set(rows.map((k) => k.group))];
   return (
     <>
       <Search label="Find a message" hint="Search by name" value={text} onChange={setText}>
-        <select aria-label="Which" value={show} onChange={(e) => setShow(e.target.value)}><option value="">All</option><option value="on">On</option><option value="off">Off</option><option value="missing">Cannot be sent yet</option></select>
+        <select aria-label="Which" value={show} onChange={(e) => setShow(e.target.value)}><option value="">All</option><option value="on">On</option><option value="off">Off</option></select>
       </Search>
       {!rows.length && <Empty title="No messages match" action={<Button onClick={() => { setText(""); setShow(""); }}>Show all</Button>} />}
       {groups.map((g) => (
@@ -34,7 +34,7 @@ export function Kinds() {
           <List label={g} first="Message" rows={rows.filter((k) => k.group === g)} id={(k) => k.kind} name={(k) => k.name} to={(k) => `/messages/texts/${k.kind}`}
             sub={(k) => (k.own && k.event ? eventWords(k.event) : k.when)}
             columns={[
-              { name: "Sent by", phone: true, cell: (k) => (k.missing ? "Not yet" : howOf(k)) },
+              { name: "Sent by", phone: true, cell: howOf },
               { name: "Text", cell: (k) => (k.draft ? "Changes not published" : k.changed ? "Edited" : "Standard") },
               { name: "Last 30 days", right: true, cell: (k) => <>{k.sent_30_days > 0 && count(k.sent_30_days)}{k.failed_30_days > 0 && <small><Problem>{count(k.failed_30_days)} not delivered</Problem></small>}</> },
             ]} />

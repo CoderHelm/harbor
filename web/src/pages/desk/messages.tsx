@@ -9,6 +9,7 @@ import { Sure, useChange, when } from "./common";
 import { Kinds, NewKind, useKinds } from "./message-kinds";
 import { ClubSending, LeftAlone, Pages, SenderDialog } from "./message-setup";
 import { MessageEditor } from "./message-text";
+import { OldPrices } from "./old-prices";
 
 type Message = Schemas["MessageRow"];
 const states: Record<string, string> = { waiting: "Waiting", sending: "On its way", sent: "Sent", failed: "Not delivered", not_sent: "Not sent", unsure: "May not have been delivered", came_back: "Bounced", kept: "Held until morning", gathered: "Sent in a summary", would_send: "Would be sent" };
@@ -65,6 +66,7 @@ function Log({ state }: { state?: string }) {
   return (
     <>
       {state && <div className="search"><select aria-label="What happened" value={state} onChange={(e) => go(`/messages?show=${e.target.value}`, { replace: true })}><option value="came_back">Bounced</option><option value="failed">Could not be sent</option><option value="unsure">May not have been delivered</option></select></div>}
+      {!state && <OldPrices />}
       <MessageList query={query} />
     </>
   );

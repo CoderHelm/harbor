@@ -47,13 +47,14 @@ struct Rule {
     version: i32,
 }
 
-/// Every kind, as shipped and as this club group changed it.
+/// Every kind that is sent, as shipped and as this club group changed it. What was written for one that nothing sends
+/// yet stays where it is.
 pub async fn live(db: &mut PgConnection) -> Result<Vec<Live>> {
     let rules: Vec<Rule> = sqlx::query_as("SELECT kind, switched_on, email, sms, any_hour, ahead, version FROM messages.kind_rule").fetch_all(&mut *db).await?;
     let mut rules: HashMap<String, Rule> = rules.into_iter().map(|r| (r.kind.clone(), r)).collect();
     let own: Vec<(String, String, String, bool)> =
         sqlx::query_as("SELECT kind, name, event_type, news FROM messages.own_kind WHERE ended_at IS NULL ORDER BY created_at").fetch_all(db).await?;
-    let shipped = KINDS.iter().map(|k| Live {
+    let shipped = KINDS.iter().filter(|k| k.sent).map(|k| Live {
         key: k.key.into(),
         name: k.name.into(),
         event: k.event.into(),
@@ -62,7 +63,7 @@ pub async fn live(db: &mut PgConnection) -> Result<Vec<Live>> {
         urgent: k.urgent,
         staff: k.for_staff(),
         news: k.news,
-        on: k.from_start && k.missing().is_none(),
+        on: k.from_start,
         email: true,
         sms: false,
         any_hour: k.urgent,

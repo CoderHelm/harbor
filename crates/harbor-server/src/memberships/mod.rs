@@ -1,7 +1,7 @@
 //! Memberships over time. Every change is a dated record with a reason and who made it, and
 //! what holds on any day is worked out from those. See `harbor_core::membership`.
 
-use chrono::{NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::membership::{Charge, Life, Owed, owed};
 use serde::Serialize;
 use sqlx::PgConnection;
@@ -55,8 +55,9 @@ pub struct Priced {
     pub amount_minor: i64,
     pub currency: String,
     pub plan_id: Uuid,
-    /// The day the last thing that led to it was written down, where Harbor knows it.
-    pub known_on: Option<NaiveDate>,
+    /// When the last thing that led to it was written down. Empty for a price that came with the membership from
+    /// another system.
+    pub known_at: Option<DateTime<Utc>>,
 }
 
 /// What each of these costs now, first, and then every other price it will have. This is what billing
@@ -66,11 +67,12 @@ pub async fn prices(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<(Uuid, Re
         let life = r.built()?.life;
         let told = |on: NaiveDate| {
             let changes = r.changes.iter().filter(|c| c.state != "undone" && c.effective_on <= on).map(|c| c.made_at);
-            changes.chain(r.row.began_at).max().map(|at| today_in(&r.row.time_zone, at))
+            // One that was brought in began for Harbor with its first change, which says nothing about its prices.
+            changes.chain(r.row.began_at.filter(|_| r.row.how.as_deref() != Some("brought_in"))).max()
         };
         let steps = life.prices_from(r.today).into_iter().map(|(on, amount_minor)| {
             let term = life.term_on(on);
-            Priced { on, amount_minor, currency: term.currency.clone(), plan_id: term.plan_id, known_on: told(on) }
+            Priced { on, amount_minor, currency: term.currency.clone(), plan_id: term.plan_id, known_at: told(on) }
         });
         Ok(steps.collect())
     };
