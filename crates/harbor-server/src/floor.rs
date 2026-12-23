@@ -26,7 +26,7 @@ const TAKEN_MINUTES: i64 = 5;
 
 /// Somebody who was not let in and has not come in since.
 #[derive(Serialize, Deserialize, FromRow, Clone, ToSchema)]
-pub struct Waiting {
+pub struct InLine {
     pub person_id: Uuid,
     pub name: String,
     pub photo: Option<i32>,
@@ -67,7 +67,7 @@ pub struct CameIn {
 #[derive(Serialize, ToSchema)]
 pub struct Floor {
     /// The one who waits longest first.
-    pub waiting: Vec<Waiting>,
+    pub waiting: Vec<InLine>,
     /// The last forty, newest first.
     pub came_in: Vec<CameIn>,
     /// Different people let in today.
@@ -83,7 +83,7 @@ fn holder(caller: &Caller) -> (Uuid, &str) {
 }
 
 /// Those at the desk of one club, in the order they are served.
-async fn waiting(db: &mut PgConnection, club: Uuid, holder: Uuid) -> Result<Vec<Waiting>> {
+async fn waiting(db: &mut PgConnection, club: Uuid, holder: Uuid) -> Result<Vec<InLine>> {
     Ok(sqlx::query_as(
         "WITH seen AS (
            SELECT e.id, e.person_id, e.happened_at, e.reason, e.words, e.let_in OR e.reason = 'turned_away' AS over FROM access.entry e
@@ -158,7 +158,7 @@ pub struct TakeWaiting {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct TakenWaiting {
     /// Empty when nobody waits that no other desk has.
-    pub person: Option<Waiting>,
+    pub person: Option<InLine>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -196,7 +196,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let (me, name) = holder(&caller);
     one_desk(tx, club.id).await?;
     let line = waiting(tx, club.id, me).await?;
-    let free = |w: &&Waiting| w.mine || w.taken_by.is_none();
+    let free = |w: &&InLine| w.mine || w.taken_by.is_none();
     let chosen = match body.person_id {
         Some(person) => {
             let person = people::now(&mut *tx, person).await?;
@@ -227,7 +227,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             .bind(Utc::now() + Duration::minutes(TAKEN_MINUTES))
             .execute(&mut **tx)
             .await?;
-            Some(Waiting { taken_by: Some(name.to_string()), mine: true, ..w.clone() })
+            Some(InLine { taken_by: Some(name.to_string()), mine: true, ..w.clone() })
         }
     };
     change.finish(&app, Answer::unversioned(StatusCode::OK, &TakenWaiting { person })?).await
