@@ -50,6 +50,20 @@ test("a first deploy hands over the program once the bucket is there", async () 
   assert.equal(it.did("create-bucket").length, it.did("delete-bucket").length);
 });
 
+test("only a new demo leaves the account's number out of its names", async () => {
+  const release = { version: "v0.2.0", template: '{"Parameters":{"AccountInNames":{}}}', program: "/dist/harbor.zip" };
+  const made = account({ release });
+  await deploy(o, made.io);
+  assert.equal(given(made.did("create-stack")[0]).AccountInNames, "off");
+  const there = account({ release, stack: demo("v0.1.9") });
+  await deploy(o, there.io);
+  assert.equal(given(there.did("update-stack")[0]).AccountInNames, undefined);
+  // A release from before there was a choice would refuse the answer.
+  const older = account();
+  await deploy(o, older.io);
+  assert.equal(given(older.did("create-stack")[0]).AccountInNames, undefined);
+});
+
 test("an update has the program in place first, and keeps the other answers", async () => {
   const it = account({ stack: demo("v0.1.9"), bucketAfter: 1 });
   assert.equal(await deploy({ ...o, email: undefined }, it.io), 0);

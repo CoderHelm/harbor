@@ -21,8 +21,14 @@ use crate::app::{App, Job, Work, router};
 use crate::db;
 use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
-use crate::files::Files;
+use crate::events;
+use crate::files::{Files, TEAM_KINDS};
 use crate::hosted::front::{self, Address, Demo};
+use crate::hosted::teams::address::Base;
+use crate::hosted::teams::front::Hostname;
+use crate::hosted::teams::operator::Ask;
+use crate::hosted::teams::pools::Pools;
+use crate::hosted::teams::{self, FilesOf, Login, OtherServer, Parts, Teams};
 use crate::hosted::{Limits, keeper};
 
 /// A pass for the database works for 15 minutes. It is renewed well before.
@@ -43,6 +49,7 @@ pub async fn run() -> anyhow::Result<()> {
         "payments" => payments().await,
         "keeper" => keeper().await,
         "directory" => directory().await,
+        "operator" => operator().await,
         other => bail!("HARBOR_ROLE {other} is not known"),
     };
     ended.map_err(|e| anyhow::anyhow!("{e}"))
@@ -51,6 +58,68 @@ pub async fn run() -> anyhow::Result<()> {
 /// Whether this install is the public demo.
 fn is_demo() -> bool {
     std::env::var("HARBOR_DEMO").is_ok_and(|v| v == "on")
+}
+
+/// The address all teams share, when this install holds many.
+fn base() -> anyhow::Result<Option<Base>> {
+    if std::env::var("HARBOR_HOSTING").is_ok_and(|v| v == "many") { Base::new(&var("HARBOR_HOSTNAME")?).map(Some) } else { Ok(None) }
+}
+
+/// Every team, for a function that opens so many at once with so many connections each.
+fn teams(database: &Database, main: App, base: Base, connections: u32, most: usize, jobs: bool) -> anyhow::Result<Arc<Teams>> {
+    let config = database.config.clone();
+    let login = Login::Pass(Arc::new(move |user| {
+        let config = config.clone();
+        Box::pin(async move { Database::options_of(&config, &user).await })
+    }));
+    let (config, bucket, role) = (database.config.clone(), var("HARBOR_BUCKET")?, var("HARBOR_TEAM_FILES")?);
+    let files_of: FilesOf = Arc::new(move |team| {
+        let (config, bucket, role) = (config.clone(), bucket.clone(), role.clone());
+        Box::pin(async move { Ok(files_of(&config, &bucket, &role, team).await) })
+    });
+    let config = database.config.clone();
+    let other_server: OtherServer = Arc::new(move |host, database| {
+        let config = config.clone();
+        Box::pin(async move {
+            // The rest of the address is the same for every server of this account in this region, and for no other.
+            let own = var("HARBOR_DB_HOST")?;
+            let split = |h: &str| h.split_once('.').map(|(name, rest)| (name.to_string(), rest.to_string()));
+            let good = split(&host).zip(split(&own)).is_some_and(|(there, here)| there.1 == here.1 && there.0.starts_with(&format!("{}-", here.0)));
+            anyhow::ensure!(good, "{host} is not a server that was brought back beside this one, with a name that begins like its own");
+            Ok(Database::options_at(&config, &host, &var("HARBOR_DB_USER")?).await?.database(&database))
+        })
+    });
+    let terms = std::env::var("HARBOR_TERMS").ok().filter(|t| !t.is_empty());
+    // Nobody can agree to terms that are not there, so without them sign up stays closed.
+    let sign_up = terms.is_some() && std::env::var("HARBOR_SIGN_UP").is_ok_and(|v| v == "on");
+    Ok(Teams::new(Parts { main, base, login, files_of, directory: None, connections, most, other_server: Some(other_server), jobs, sign_up, terms }))
+}
+
+/// The files of one team, with credentials that reach no others.
+async fn files_of(config: &aws_config::SdkConfig, bucket: &str, role: &str, team: uuid::Uuid) -> Files {
+    let provider = aws_config::sts::AssumeRoleProvider::builder(role)
+        .session_name(format!("team-{team}"))
+        .policy(only_its_own(bucket, team).to_string())
+        .configure(config)
+        .build()
+        .await;
+    let config = aws_sdk_s3::config::Builder::from(config).credentials_provider(provider).build();
+    Files::Bucket { client: aws_sdk_s3::Client::from_conf(config), bucket: bucket.into(), lists: false }
+}
+
+fn only_its_own(bucket: &str, team: uuid::Uuid) -> Value {
+    let place = |kind: &str| match kind {
+        "directory/public" => format!("arn:aws:s3:::{bucket}/{kind}/{team}.json"),
+        _ => format!("arn:aws:s3:::{bucket}/{kind}/{team}/*"),
+    };
+    // The directory function writes the answers, and nobody else may answer for it. Each place stands here
+    // once, because AWS takes no policy of more than 2,048 characters.
+    let (answers, its): (Vec<&str>, Vec<&str>) = TEAM_KINDS.iter().copied().partition(|k| matches!(*k, "directory/answers" | "directory/public"));
+    let places = |kinds: Vec<&str>| kinds.into_iter().map(place).collect::<Vec<_>>();
+    json!({ "Version": "2012-10-17", "Statement": [
+        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": places(answers) },
+        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": places(its) },
+    ] })
 }
 
 /// Signs in to the database with the function's own role, so there is no password anywhere.
@@ -62,8 +131,15 @@ struct Database {
 
 impl Database {
     async fn options(config: &aws_config::SdkConfig) -> anyhow::Result<PgConnectOptions> {
-        let (host, user) = (var("HARBOR_DB_HOST")?, var("HARBOR_DB_USER")?);
-        let request = aws_sdk_rds::auth_token::Config::builder().hostname(&host).port(5432).username(&user).build().map_err(|e| anyhow::anyhow!("{e}"))?;
+        Self::options_of(config, &var("HARBOR_DB_USER")?).await
+    }
+
+    async fn options_of(config: &aws_config::SdkConfig, user: &str) -> anyhow::Result<PgConnectOptions> {
+        Self::options_at(config, &var("HARBOR_DB_HOST")?, user).await
+    }
+
+    async fn options_at(config: &aws_config::SdkConfig, host: &str, user: &str) -> anyhow::Result<PgConnectOptions> {
+        let request = aws_sdk_rds::auth_token::Config::builder().hostname(host).port(5432).username(user).build().map_err(|e| anyhow::anyhow!("{e}"))?;
         let pass = aws_sdk_rds::auth_token::AuthTokenGenerator::new(request).auth_token(config).await.map_err(|e| anyhow::anyhow!("{e}"))?;
         // A function put to sleep between requests cannot close its connections, and one left open
         // keeps the database awake. The demo's database closes them itself. A worker may be quiet
@@ -75,8 +151,8 @@ impl Database {
         };
         Ok(PgConnectOptions::new()
             .options([("idle_session_timeout", quiet)])
-            .host(&host)
-            .username(&user)
+            .host(host)
+            .username(user)
             .password(pass.as_str())
             .database("harbor")
             .ssl_mode(PgSslMode::VerifyFull)
@@ -102,7 +178,7 @@ impl Database {
 
 async fn open(connections: u32) -> anyhow::Result<(Arc<Database>, App)> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, lists: true };
     let database = Arc::new(Database::open(config, connections).await?);
     let app = app_of(&database, files)?;
     Ok((database, app))
@@ -119,13 +195,18 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
         directory: None,
         may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
         place: None,
+        team: None,
     })
 }
 
 async fn api() -> Result<(), lambda_http::Error> {
     let (database, app) = open(2).await?;
     let edge = var("HARBOR_EDGE_KEY")?;
-    let routes = if is_demo() { front::router(Demo::new(app, Limits::default(), 2, 2)) } else { router(app) };
+    let routes = match base()? {
+        Some(base) => teams::front::router(teams(&database, app, base, 2, 8, false)?),
+        None if is_demo() => front::router(Demo::new(app, Limits::default(), 2, 2)),
+        None => router(app),
+    };
     let service = routes.layer(axum::middleware::from_fn(move |mut request: Request, next: Next| {
         let database = database.clone();
         let through_the_edge = request.headers().get("x-harbor-edge").is_some_and(|key| key.as_bytes() == edge.as_bytes());
@@ -139,6 +220,8 @@ async fn api() -> Result<(), lambda_http::Error> {
             // Written by the edge over whatever the caller sent, and only the edge gets this far.
             let from = request.headers().get("x-harbor-address").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
             request.extensions_mut().insert(Address(from));
+            let host = request.headers().get("x-harbor-host").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+            request.extensions_mut().insert(Hostname(host));
             next.run(request).await
         }
     }));
@@ -149,11 +232,21 @@ async fn api() -> Result<(), lambda_http::Error> {
 async fn worker() -> Result<(), lambda_runtime::Error> {
     let (database, app) = open(4).await?;
     let demo = is_demo().then(|| Demo::new(app.clone(), Limits::default(), 4, 1));
-    let (database, app, demo) = (&database, &app, &demo);
+    let many = base()?.map(|base| teams(&database, app.clone(), base, 4, 2, true)).transpose()?;
+    let (database, app, demo, many) = (&database, &app, &demo, &many);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
         database.renew().await?;
         let time = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default().saturating_sub(RESERVE);
         let keys = keys(&event.payload)?;
+        if let Some(teams) = many {
+            if event.payload.get("Records").is_none() {
+                teams.tidy_all().await?;
+            }
+            for key in keys {
+                teams.work(&key, Some(time)).await.map_err(anyhow::Error::from)?;
+            }
+            return Ok(json!({}));
+        }
         if event.payload.get("Records").is_none() {
             let job = event.payload.get("job").cloned().map(serde_json::from_value).transpose()?.unwrap_or(Job::Tidy);
             app.run(job, Some(time)).await.map_err(anyhow::Error::from)?;
@@ -192,19 +285,30 @@ fn keys(event: &Value) -> anyhow::Result<Vec<String>> {
 
 /// Applies database changes. Called once for each install and each update.
 async fn migrate() -> Result<(), lambda_runtime::Error> {
-    lambda_runtime::run(service_fn(|_: LambdaEvent<Value>| async {
+    lambda_runtime::run(service_fn(|event: LambdaEvent<Value>| async move {
+        let time = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default().saturating_sub(RESERVE);
         let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
         let database = Database::open(config, 1).await?;
         db::migrate(&database.pool).await?;
         db::grant(&database.pool).await?;
         if is_demo() {
             // Refuses when there is a real club here, and with it the change that turned the demo on.
-            let app = app_of(&database, Files::Bucket { client: aws_sdk_s3::Client::new(&database.config), bucket: var("HARBOR_BUCKET")? })?;
+            let app = app_of(&database, Files::Bucket { client: aws_sdk_s3::Client::new(&database.config), bucket: var("HARBOR_BUCKET")?, lists: true })?;
             let next = keeper::keep(&app, &Limits::default(), true).await.map_err(anyhow::Error::from)?;
             app.files.put(NEXT, serde_json::to_vec(&next)?).await?;
         }
+        let mut more = false;
+        if let Some(base) = base()? {
+            let app = app_of(&database, Files::Bucket { client: aws_sdk_s3::Client::new(&database.config), bucket: var("HARBOR_BUCKET")?, lists: true })?;
+            let teams = teams(&database, app, base, 1, 1, true)?;
+            // Every team before the new program takes over. The first that cannot be updated stops the release.
+            more = !teams.update_all(&db::MIGRATIONS, Some(Instant::now() + time), true).await?;
+            if !more {
+                teams.keep().await?;
+            }
+        }
         database.pool.close().await;
-        Ok::<_, lambda_runtime::Error>(json!({ "version": env!("CARGO_PKG_VERSION") }))
+        Ok::<_, lambda_runtime::Error>(json!({ "version": env!("CARGO_PKG_VERSION"), "more": more }))
     }))
     .await
 }
@@ -216,8 +320,8 @@ const NEXT: &str = "demo/next.json";
 async fn keeper() -> Result<(), lambda_runtime::Error> {
     lambda_runtime::run(service_fn(|event: LambdaEvent<Value>| async move {
         let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-        let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
-        if event.payload.get("Records").is_none() {
+        let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, lists: true };
+        if base()?.is_none() && event.payload.get("Records").is_none() {
             let next = files.get(NEXT).await?.and_then(|n| serde_json::from_slice::<keeper::Next>(&n).ok());
             if next.is_some_and(|n| !n.is_due(chrono::Utc::now())) {
                 return Ok(json!({}));
@@ -225,6 +329,15 @@ async fn keeper() -> Result<(), lambda_runtime::Error> {
         }
         let database = Database::open(config, 4).await?;
         let app = app_of(&database, files)?;
+        if let Some(base) = base()? {
+            let time = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default().saturating_sub(RESERVE);
+            let end = Instant::now() + time;
+            let teams = teams(&database, app, base, 1, 4, true)?;
+            teams.keep().await?;
+            teams.copy_all(Some(end)).await?;
+            database.pool.close().await;
+            return Ok(json!({}));
+        }
         let next = keeper::keep(&app, &Limits::default(), false).await.map_err(anyhow::Error::from)?;
         app.files.put(NEXT, serde_json::to_vec(&next)?).await?;
         database.pool.close().await;
@@ -236,11 +349,17 @@ async fn keeper() -> Result<(), lambda_runtime::Error> {
 /// Speaks to the directories staff sign in with. Runs outside the database's network and cannot reach the database.
 async fn directory() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, lists: true };
     let keep = Keep::Parameters { client: aws_sdk_ssm::Client::new(&config), prefix: var("HARBOR_SECRETS")? };
-    let accounts = Accounts::Cognito { client: aws_sdk_cognitoidentityprovider::Client::new(&config), pool: var("HARBOR_POOL")? };
-    let password: Kept = serde_json::from_str(&var("HARBOR_PASSWORD_PAGE")?).context("HARBOR_PASSWORD_PAGE could not be read")?;
-    let directory = Directory::new(keep, accounts, Some(password), false)?;
+    let client = aws_sdk_cognitoidentityprovider::Client::new(&config);
+    let directory = if base()?.is_some() {
+        let pools =
+            Pools { client, install: var("HARBOR_INSTALL")?, region: var("AWS_REGION")?, from: var("HARBOR_MAIL_FROM")?, from_arn: var("HARBOR_MAIL_ARN")? };
+        Directory::new(keep, Accounts::Each(Arc::new(pools)), None, false)?
+    } else {
+        let password: Kept = serde_json::from_str(&var("HARBOR_PASSWORD_PAGE")?).context("HARBOR_PASSWORD_PAGE could not be read")?;
+        Directory::new(keep, Accounts::Cognito { client, pool: var("HARBOR_POOL")? }, Some(password), false)?
+    };
     let (files, directory) = (&files, &directory);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
         for key in keys(&event.payload)? {
@@ -251,10 +370,30 @@ async fn directory() -> Result<(), lambda_runtime::Error> {
     .await
 }
 
+/// What whoever runs a server with many teams asks of it. Reached with an AWS sign in and in no other way.
+async fn operator() -> Result<(), lambda_runtime::Error> {
+    let (database, app) = open(1).await?;
+    let teams = teams(&database, app, base()?.context("this install does not hold many teams")?, 1, 1, false)?;
+    let (database, teams) = (&database, &teams);
+    lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        database.renew().await?;
+        let ask: Ask = match serde_json::from_value(event.payload) {
+            Ok(ask) => ask,
+            Err(e) => return Ok(json!({ "problem": format!("That could not be read: {e}") })),
+        };
+        match teams.operate(ask).await {
+            Ok(told) => Ok(serde_json::to_value(told)?),
+            Err(Error::Told(problem)) => Ok(json!({ "problem": problem.detail })),
+            Err(Error::Broken(e)) => Err(lambda_runtime::Error::from(e)),
+        }
+    }))
+    .await
+}
+
 /// Puts saved events on the event bus. Runs outside the database's network and cannot reach the database.
 async fn relay() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, lists: true };
     let (bus, name) = (aws_sdk_eventbridge::Client::new(&config), var("HARBOR_BUS")?);
     let (files, bus, name) = (&files, &bus, &name);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
@@ -266,6 +405,7 @@ async fn relay() -> Result<(), lambda_runtime::Error> {
                 let mut entries = Vec::with_capacity(ten.len());
                 for line in ten {
                     let event: Value = serde_json::from_str(line)?;
+                    events::of_team(&key, &event)?;
                     let kind = event["type"].as_str().context("an event has no type")?;
                     entries.push(PutEventsRequestEntry::builder().source("harbor").detail_type(kind).detail(*line).event_bus_name(name).build());
                 }
@@ -285,7 +425,7 @@ async fn relay() -> Result<(), lambda_runtime::Error> {
 /// the database's network, and is the only function that reads the providers' keys.
 async fn payments() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, lists: true };
     let (secrets, name) = (aws_sdk_secretsmanager::Client::new(&config), var("HARBOR_PAYMENT_SECRET")?);
     let (files, secrets, name) = (&files, &secrets, &name);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
@@ -314,5 +454,23 @@ mod tests {
         ] });
         assert_eq!(keys(&event).unwrap(), ["jobs/1.json"]);
         assert!(keys(&json!({ "source": "aws.scheduler" })).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_credentials_of_a_team_name_only_its_own_files() {
+        let team = uuid::Uuid::now_v7();
+        // As long as the name of a bucket can be.
+        let bucket = "h".repeat(63);
+        let policy = only_its_own(&bucket, team);
+        let places = |n: usize| policy["Statement"][n]["Resource"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!((places(0).len(), places(1).len()), (2, TEAM_KINDS.len() - 2));
+        assert!(!places(1).iter().any(|p| p.contains("answers") || p.contains("public")));
+        assert!(places(0).iter().all(|p| p.contains("answers") || p.contains("public")) && !policy["Statement"][0]["Action"].to_string().contains("Put"));
+        for place in places(0).into_iter().chain(places(1)) {
+            assert!(place.contains(&format!("/{team}")) && place.starts_with(&format!("arn:aws:s3:::{bucket}/")), "{place}");
+            assert_eq!(place.matches('*').count(), usize::from(place.ends_with("/*")), "{place}");
+        }
+        // What AWS accepts for a session policy.
+        assert!(policy.to_string().len() < 2048);
     }
 }

@@ -954,7 +954,8 @@ export interface paths {
         };
         get: operations["listClubs"];
         put?: never;
-        post?: never;
+        /** Add a club. The first one is how a new Harbor begins when nothing is brought from another system. */
+        post: operations["addClub"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1710,6 +1711,25 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/help": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether support is let in. */
+        get: operations["readHelp"];
+        put?: never;
+        /** Let support in for some hours. It can read and change nothing. */
+        post: operations["allowHelp"];
+        /** Stop letting support in. Whoever is in is out at once. */
+        delete: operations["endHelp"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7011,6 +7031,22 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        HostedHelp: {
+            /** @description Who let it in. */
+            by?: string | null;
+            /**
+             * Format: date-time
+             * @description Until when support is let in. Null when it is not.
+             */
+            until?: string | null;
+        };
+        HostedHelpFor: {
+            /**
+             * Format: int32
+             * @description From 1 to 72.
+             */
+            hours: number;
+        };
         Hours: {
             /** Format: uuid */
             club_id: string;
@@ -7970,6 +8006,15 @@ export interface components {
             reason?: string;
             /** @description Set the terms aside where they say no. */
             waive?: boolean;
+        };
+        NewClub: {
+            /** @description Two letters, such as NL. */
+            country: string;
+            /** @description Three letters, such as EUR. */
+            currency: string;
+            name: string;
+            /** @description Such as Europe/Amsterdam. Days begin and end by it. */
+            time_zone: string;
         };
         NewCompany: {
             contact_email?: string | null;
@@ -10062,6 +10107,8 @@ export interface components {
              * @description Until when the most serious actions need no new sign in.
              */
             proved_until?: string | null;
+            /** @description The name of the team, on a server that holds many. */
+            team?: string | null;
             way?: components["schemas"]["Way"] | null;
         };
         /** @description Only the fields you send are changed. Send an empty text to clear one. */
@@ -10391,6 +10438,8 @@ export interface components {
         SignInOptions: {
             /** @description Whether one time links are used here. */
             links: boolean;
+            /** @description The name of the team, on a server that holds many. */
+            team?: string | null;
             /** @description The ways that are on, in the order to show them. */
             ways: components["schemas"]["Way"][];
         };
@@ -13248,6 +13297,45 @@ export interface operations {
             };
         };
     };
+    addClub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewClub"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Club"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readBillingSettings: {
         parameters: {
             query?: never;
@@ -14900,6 +14988,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    readHelp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedHelp"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    allowHelp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostedHelpFor"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedHelp"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endHelp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedHelp"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };

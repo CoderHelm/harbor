@@ -48,6 +48,9 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 | `Standby` | `on` keeps a second copy of the database in another zone. It costs as much again |
 | `Hostname`, `HostedZone` | Your own address, when its domain is in Route 53 in the same account. Give the id of the zone, and Harbor makes the certificate and the records itself. In `us-east-1` only |
 | `Hostname`, `DomainCertificateArn` | Your own address, when its domain is anywhere else. Make a certificate for it in AWS Certificate Manager in `us-east-1` first, and afterwards point a CNAME record at the output **HostnameTarget** |
+| `AccountInNames` | `off` leaves your AWS account number out of the addresses people see. The installer in the terminal does this by itself. In the console, choose it before you create the stack and never change it later, because that replaces the bucket of files |
+| `Hosting` | Leave it at `one`. `many` is for [running Harbor for other organizations](spec/09-hosted-clubs.md). Read [the walls between teams](hosted-doors.md) before you let anybody in. Run `aws iam create-service-linked-role --aws-service-name email.cognito-idp.amazonaws.com` once in the account first |
+| `MailFrom` | Only with `Hosting` set to `many`: the address its emails come from. Empty is `no-reply@` and the host name |
 | `Demo` | Leave it off. It is for [a public demo](demo.md) and never for a club |
 | `AutoUpdate` | `on` lets Harbor update itself in the hour you choose |
 

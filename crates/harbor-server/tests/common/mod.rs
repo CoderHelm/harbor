@@ -2,6 +2,7 @@
 
 pub mod club;
 pub mod provider;
+pub mod shape;
 
 use std::sync::Arc;
 
@@ -30,6 +31,7 @@ pub fn app(pool: PgPool) -> App {
         directory: Some(Arc::new(directory)),
         may_call: Arc::default(),
         place: None,
+        team: None,
     }
 }
 

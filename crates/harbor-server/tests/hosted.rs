@@ -132,7 +132,8 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     let person = id(&made);
     assert_eq!(a.get(&format!("/v1/people/{person}")).await.status, 200);
     assert_eq!(b.get(&format!("/v1/people/{person}")).await.status, 404);
-    assert!(!String::from_utf8(b.get("/v1/people?q=Quillon").await.bytes).unwrap().contains("Zebedee"));
+    assert_eq!(a.get("/v1/people?search=Quillon").await.body["people"][0]["last_name"], "Zebedee");
+    assert_eq!(b.get("/v1/people?search=Quillon").await.body["people"], json!([]));
     assert!(!String::from_utf8(b.get("/v1/audit-log").await.bytes).unwrap().contains(&person.to_string()));
 
     // Sessions. One works only together with the copy it was made in.
@@ -662,10 +663,11 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     for (name, asks, body) in &table {
         let asks = if let PersonOnly(inside) = asks { &**inside } else { asks };
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
-        // What a club decides about its billing and its move asks for the same, and can be tried in a copy.
+        // What a club decides about its billing and its move asks for the same, and can be tried in a copy. So can a new club.
         if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _))
             || path.starts_with("/v1/clubs/")
             || path.starts_with("/v1/moves/")
+            || *name == "addClub"
         {
             continue;
         }
@@ -682,7 +684,8 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {
             read += 1;
-            assert_eq!(reply.status, 200, "{name}: {}", reply.body);
+            // A demo is run by nobody else, so there is nobody to let in.
+            assert_eq!(reply.status, if *name == "readHelp" { 404 } else { 200 }, "{name}: {}", reply.body);
         } else {
             refused += 1;
             assert_eq!(reply.status, 403, "{name}: {}", reply.body);

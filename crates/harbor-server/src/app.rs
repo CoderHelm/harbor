@@ -19,6 +19,7 @@ use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
+use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
 use crate::{
@@ -40,6 +41,8 @@ pub struct App {
     pub may_call: Arc<Vec<String>>,
     /// Set when this is one visitor's copy of the demo. Nothing leaves it.
     pub place: Option<Arc<Place>>,
+    /// Set when this is one team of many. Its database, its files and its secrets are its own.
+    pub team: Option<Arc<Team>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,6 +79,10 @@ pub enum Job {
 }
 
 impl App {
+    pub(crate) fn team_id(&self) -> Option<Uuid> {
+        self.team.as_ref().map(|t| t.id)
+    }
+
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
         if let Err(e) = content::arrive(self).await {
@@ -84,7 +91,7 @@ impl App {
         if self.place.is_some() {
             return;
         }
-        if let Err(e) = events::publish(&self.pool, &self.files).await {
+        if let Err(e) = events::publish(&self.pool, &self.files, self.team_id()).await {
             tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
         }
     }
@@ -154,6 +161,10 @@ impl App {
             }
             Job::Tidy => {
                 tidy(self).await?;
+                if self.team.is_some() {
+                    // A server with many teams has no shorter clock for this.
+                    feeds::look(self).await?;
+                }
                 if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
                     self.queue(Job::Memberships).await?;
                 }
@@ -250,7 +261,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(keys::list, keys::make))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
-        .routes(routes!(plans::clubs))
+        .routes(routes!(plans::clubs, plans::add_club))
+        .routes(routes!(help::read, help::let_in, help::end))
         .routes(routes!(plans::plans))
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))

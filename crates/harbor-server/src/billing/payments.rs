@@ -107,7 +107,7 @@ pub async fn send(app: &App, ask: Ask) -> Result<()> {
     }
     match app.work {
         // Nothing leaves a copy of the demo, so its pretend provider answers right here.
-        Work::Queue if app.place.is_none() => app.files.put(&format!("payments/asks/{}.json", ask.id), serde_json::to_vec(&ask)?).await?,
+        Work::Queue if leaves(app) => app.files.put(&format!("payments/asks/{}.json", ask.id), serde_json::to_vec(&ask)?).await?,
         Work::Caller => {
             Box::pin(ask_now(app.clone(), ask)).await?;
         }
@@ -119,10 +119,15 @@ pub async fn send(app: &App, ask: Ask) -> Result<()> {
     Ok(())
 }
 
+/// Whether a question may go to the function that calls providers.
+fn leaves(app: &App) -> bool {
+    app.place.is_none() && app.team.is_none()
+}
+
 async fn ask_now(app: App, ask: Ask) -> Result<Taken> {
     stops::here().await;
-    let said = if app.place.is_some() && ask.provider != provider::PRETEND {
-        Said::Refused { why: provider::ONLY_PRETEND.into() }
+    let said = if let Some(why) = provider::refused(&app, &ask.provider) {
+        Said::Refused { why: why.into() }
     } else {
         provider::answer(&app.files, &provider::local_keys(), &ask).await
     };
@@ -961,7 +966,7 @@ pub async fn notice(State(app): State<App>, Path(id): Path<Uuid>, headers: Heade
     let what = What::Notice { headers, body: base64::prelude::BASE64_STANDARD.encode(&body) };
     let ask = Ask { id: Uuid::now_v7(), provider_account: id, provider: account.provider, key_name: account.key_name, settings: account.settings, what };
     // The pretend one needs no network, and answered here its key is never in a file.
-    if app.work == Work::Queue && app.place.is_none() && ask.provider != provider::PRETEND {
+    if app.work == Work::Queue && leaves(&app) && ask.provider != provider::PRETEND {
         send(&app, ask).await?;
         return Ok(StatusCode::OK);
     }
