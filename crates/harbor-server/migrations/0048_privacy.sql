@@ -290,22 +290,27 @@ BEGIN
   RETURN t::jsonb;
 END $$;
 
+-- A pattern that finds any of these words in the text of a value. None for no words, which finds nothing.
+CREATE FUNCTION privacy.any_of(words text[]) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT string_agg(regexp_replace(btrim(to_json(w)::text, '"'), '([^[:alnum:][:space:]_])', '\\\1', 'g'), '|') FROM unnest(words) w WHERE btrim(w) <> ''
+$$;
+
 -- What the audit log says about a person. The lines stay: when, who, what was done, and the id.
 CREATE FUNCTION privacy.cut_log(ids uuid[], words text[], names text[]) RETURNS bigint LANGUAGE plpgsql SET timezone = 'UTC' AS $$
-DECLARE lines uuid[]; theirs uuid[]; total bigint; s record; now_is record;
+DECLARE lines uuid[]; theirs uuid[]; s record; now_is record;
+  any_word text := privacy.any_of(words); any_name text := privacy.any_of(names);
 BEGIN
   SELECT coalesce(array_agg(id), '{}') INTO theirs FROM platform.audit_log WHERE (person_id = ANY (ids) OR subject_id = ANY (ids)) AND (before IS NOT NULL OR after IS NOT NULL);
+  -- One pattern for all of it, because the whole log is read for this.
   SELECT coalesce(array_agg(l.id), '{}') INTO lines FROM platform.audit_log l
-    WHERE l.id <> ALL (theirs) AND (
-      EXISTS (SELECT 1 FROM unnest(words) w WHERE strpos(lower(concat(l.actor, l.before, l.after)), lower(btrim(to_json(w)::text, '"'))) > 0)
-      OR EXISTS (SELECT 1 FROM unnest(ids) i WHERE strpos(concat(l.actor, l.before, l.after), i::text) > 0)
-         AND EXISTS (SELECT 1 FROM unnest(names) n WHERE strpos(lower(concat(l.actor, l.before, l.after)), lower(btrim(to_json(n)::text, '"'))) > 0));
+    WHERE l.id <> ALL (theirs) AND (concat(l.actor, l.before, l.after) ~* any_word
+      OR EXISTS (SELECT 1 FROM unnest(ids) i WHERE strpos(concat(l.actor, l.before, l.after), i::text) > 0) AND concat(l.actor, l.before, l.after) ~* any_name);
   -- A seal that fits now is made again. One that does not is left as it is, and goes on saying so.
   CREATE TEMP TABLE cut_seals ON COMMIT DROP AS
-    SELECT a.number, a.since, a.until, coalesce(b.seal, '') AS before FROM platform.audit_seal a LEFT JOIN platform.audit_seal b ON b.number = a.number - 1
+    WITH hit AS MATERIALIZED (SELECT DISTINCT a.number FROM platform.audit_log l JOIN platform.audit_seal a ON l.occurred_at >= a.since AND l.occurred_at < a.until WHERE l.id = ANY (theirs || lines))
+    SELECT a.number, a.since, a.until, coalesce(b.seal, '') AS before FROM hit JOIN platform.audit_seal a USING (number) LEFT JOIN platform.audit_seal b ON b.number = a.number - 1
     CROSS JOIN LATERAL platform.audit_print(a.since, a.until, coalesce(b.seal, '')) p
-    WHERE p.seal = coalesce(a.cut_seal, a.seal) AND p.rows_total = coalesce(a.cut_rows, a.rows_total)
-      AND EXISTS (SELECT 1 FROM platform.audit_log l WHERE l.id = ANY (theirs || lines) AND l.occurred_at >= a.since AND l.occurred_at < a.until);
+    WHERE p.seal = coalesce(a.cut_seal, a.seal) AND p.rows_total = coalesce(a.cut_rows, a.rows_total);
   UPDATE platform.audit_log SET before = NULL, after = NULL, actor = CASE WHEN actor ->> 'id' = ANY (ids::text[]) THEN actor || '{"name": "Erased"}' ELSE privacy.without(actor, words) END WHERE id = ANY (theirs);
   UPDATE platform.audit_log l SET before = privacy.without(before, words || names), after = privacy.without(after, words || names), actor = privacy.without(actor, words || names) WHERE l.id = ANY (lines);
   FOR s IN SELECT * FROM cut_seals LOOP
