@@ -9,19 +9,12 @@ also: jwt token exchange rfc 8693 federation identity provider sso bring your ow
 
 Keep your sign-in. Your server signs a token that says who it is, and swaps it for a Harbor sign-in.
 
-```mermaid
-sequenceDiagram
-  participant m as Member
-  participant y as Your server
-  participant h as Harbor
-  Note over m,h: Once for each member
-  m->>h: Signs in with Harbor as usual
-  y->>h: POST /v1/me/identity, with the member's Harbor token and yours
-  Note over m,h: From then on
-  m->>y: Signs in at your place
-  y->>h: Your signed token and your secret
-  h-->>y: Harbor tokens for that member
-```
+| When | What happens |
+| --- | --- |
+| Once for each member | The member signs in with Harbor as usual. With the Harbor token they got, your server sends a token it signed to `/v1/me/identity`, and Harbor links the two |
+| Every time after that | The member signs in at your place. Your server sends Harbor a new signed token and your app's secret, and gets Harbor tokens for that member |
+
+To set it up:
 
 1. Make a secret for your app, and a key pair to sign with. [own-sign-in.mjs](../../examples/sign-in/own-sign-in.mjs) makes the pair. Save the public half on the page of the app, under **A sign-in you have already**:
 

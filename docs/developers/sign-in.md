@@ -36,20 +36,18 @@ Harbor does not send the email with the code itself. It is a file in the `mail` 
 
 ## How it works
 
-```mermaid
-sequenceDiagram
-  participant b as Browser
-  participant s as Your server
-  participant h as Harbor
-  b->>s: Sign in
-  s-->>b: To Harbor, with state and a challenge
-  b->>h: The member proves who they are
-  h-->>b: Back to your address, with a code
-  b->>s: code and state
-  s->>h: code, verifier and your secret
-  h-->>s: Tokens
-  s-->>b: Your own cookie
-```
+<picture>
+  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="../images/drawings/sign-in-phone-dark.svg">
+  <source media="(max-width: 640px)" srcset="../images/drawings/sign-in-phone-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="../images/drawings/sign-in-wide-dark.svg">
+  <img alt="The browser holds your cookie and no tokens. Your server holds the tokens, which it gets from Harbor for a code and your secret. The member signs in on Harbor's own page." src="../images/drawings/sign-in-wide-light.svg">
+</picture>
+
+1. The member presses **Sign in**. Your server sends the browser to Harbor, with a `state` and a challenge.
+2. The member proves who they are on Harbor's page.
+3. Harbor sends the browser back to your address, with a code and the `state`.
+4. Your server sends Harbor the code, the verifier and your secret, and gets tokens.
+5. Your server keeps the tokens and gives the browser your own cookie.
 
 The whole of it is in [server.mjs](../../examples/sign-in/server.mjs), about 100 lines. Any OAuth library can do it too. Give it Harbor's address, and it finds the rest at `/.well-known/oauth-authorization-server`.
 

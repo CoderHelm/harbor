@@ -1,9 +1,10 @@
-/** Turns the repository's Markdown into the site's pages: links, headings, notes, steps, tabs, pictures, diagrams and code. */
+/** Turns the repository's Markdown into the site's pages: links, headings, notes, steps, tabs, pictures, drawings and code. */
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 import MarkdownIt from "markdown-it";
-import { renderMermaidSVG } from "beautiful-mermaid";
 import { REPO, SITE } from "../config.mjs";
+import { DRAWINGS } from "../drawings.mjs";
+import { inline } from "./draw.mjs";
 import { esc, noComments, plain, slug } from "./html.mjs";
 import { instead, PAGES, ROOT } from "./pages.mjs";
 
@@ -37,37 +38,12 @@ export const codeBlock = (code, info = "") => {
   return `<div class="code" data-copy>${title ? `<p class="named">${esc(title)}</p>` : ""}<pre tabindex="0"><code>${paint(code.trimEnd(), lang)}</code></pre></div>`;
 };
 
-/** A plan over weeks: a name and a bar on each row, so that it can be read at any width. */
-function weeks(code, count) {
-  const DAY = 864e5, rows = [], ends = new Map();
-  for (const line of code.split("\n").map((l) => l.trim()).filter(Boolean).slice(1)) {
-    if (/^(dateFormat|axisFormat|title|tickInterval)\b/.test(line)) continue;
-    if (line.startsWith("section ")) { rows.push({ section: line.slice(8) }); continue; }
-    const at = line.lastIndexOf(":"), rest = line.slice(at + 1).split(",").map((x) => x.trim());
-    const kind = /^(active|crit|done)$/.test(rest[0]) ? rest.shift() : "", length = rest.pop().match(/^(\d+)([dw])$/), start = rest.pop();
-    const from = start.startsWith("after ") ? ends.get(start.slice(6)) : Date.parse(`${start}T00:00:00Z`);
-    if (at < 0 || !length || !Number.isFinite(from)) throw new Error(`This line of a plan cannot be drawn: ${line}`);
-    const to = from + length[1] * (length[2] === "w" ? 7 : 1) * DAY;
-    if (rest[0]) ends.set(rest[0], to);
-    rows.push({ name: line.slice(0, at).trim(), kind, from, to });
-  }
-  const bars = rows.filter((r) => r.name), first = Math.min(...bars.map((r) => r.from)), total = Math.ceil((Math.max(...bars.map((r) => r.to)) - first) / DAY / 7);
-  const place = (t) => Math.round(((t - first) / DAY / 7 / total) * 1e4) / 10;
-  const when = (r) => { const a = Math.floor((r.from - first) / DAY / 7) + 1, b = Math.ceil((r.to - first) / DAY / 7); return a === b ? `week ${a}` : `weeks ${a} to ${b}`; };
-  const row = (r) => r.section ? `<p class="weeks-part">${esc(r.section)}</p>`
-    : `<p class="weeks-row"><span>${esc(r.name)}</span><svg viewBox="0 0 1000 10" preserveAspectRatio="none" role="img" aria-label="${when(r)}"><rect width="1000" height="10"/><rect class="${r.kind || "plain"}" x="${place(r.from)}" width="${Math.max(12, place(r.to) - place(r.from))}" height="10"/></svg></p>`;
-  return `<div class="weeks" role="group" aria-label="Plan ${count}, in weeks"><p class="weeks-row weeks-top" aria-hidden="true"><span>Week</span><span>${Array.from({ length: total }, (_, i) => `<i>${i + 1}</i>`).join("")}</span></p>${rows.map(row).join("")}</div>`;
-}
-
-/** Drawn while building, top to bottom so that it fits a phone, with the page's own colors and no script. */
-function diagram(code, count) {
-  if (/^\s*gantt\b/.test(code)) return weeks(code.trim(), count);
-  let svg = renderMermaidSVG(code.replace(/^flowchart \w+/, "flowchart TD"));
-  const [, w, h] = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
-  svg = svg.replace(/<style>[\s\S]*?<\/style>/, "").replace(/^<svg[^>]*>/, `<svg viewBox="0 0 ${w} ${h}" width="${Math.ceil(w)}" height="${Math.ceil(h)}" role="img" aria-label="Diagram. The text around it says the same.">`)
-    .replace(/ style="[^"]*"/g, "").replace(/arrowhead/g, `tip-${count}`).replace(/seq-arrow/g, `seq-${count}`);
-  return `<div class="diagram" tabindex="0" role="region" aria-label="Diagram ${count}">${svg}</div>`;
-}
+/** A drawing. The Markdown names its files for GitHub, and the site draws it in the page. The words for it are in the Markdown only. */
+const DRAWING = /<picture>(?:(?!<\/picture>)[\s\S])*?<img alt="([^"]+)" src="([^"]*\/drawings\/([\w-]+)-wide-light\.svg)">\s*<\/picture>/g;
+const drawings = (html, file) => html.replace(DRAWING, (_, says, src, name) => {
+  if (!DRAWINGS[name]) throw new Error(`${file} shows the drawing ${name}, and site/drawings.mjs has none of that name`);
+  return inline(DRAWINGS[name], plain(says));
+});
 
 /** Where a link in a file leads: a page of the site if there is one, or else the file on GitHub. */
 function address(file, href, page = (p) => p.path) {
@@ -86,11 +62,11 @@ const NOTES = { NOTE: "Note", TIP: "Tip", IMPORTANT: "Important", WARNING: "Warn
 export function page(source, file, { picture }) {
   const md = new MarkdownIt({ html: true, linkify: false });
   const headings = [];
-  let title = "", diagrams = 0, tables = 0, sets = 0;
+  let title = "", tables = 0, sets = 0;
 
   md.renderer.rules.fence = (tokens, n) => {
     const { info, content } = tokens[n];
-    if (info.trim() === "mermaid") return diagram(content, ++diagrams);
+    if (info.trim() === "mermaid") throw new Error(`${file} has a diagram in mermaid. Drawings are made in site/drawings.mjs`);
     const tab = said(info, "tab"), block = codeBlock(content, info);
     if (!tab) return block;
     const beside = (t) => t?.type === "fence" && said(t.info, "tab");
@@ -99,7 +75,7 @@ export function page(source, file, { picture }) {
   };
   md.renderer.rules.code_block = (tokens, n) => codeBlock(tokens[n].content, "");
   // A short name or option stays in one piece at the end of a line.
-  md.renderer.rules.code_inline = (tokens, n) => { const text = tokens[n].content; return `<code${/^\S{1,22}$/.test(text) ? ' class="whole"' : ""}>${esc(text)}</code>`; };
+  md.renderer.rules.code_inline = (tokens, n) => { const text = tokens[n].content; return `<code${/^\S{1,32}$/.test(text) ? ' class="whole"' : ""}>${esc(text)}</code>`; };
   md.renderer.rules.image = (tokens, n) => picture(join(ROOT, posix.dirname(file), tokens[n].attrGet("src")), tokens[n].content);
 
   const tokens = md.parse(source, {});
@@ -144,7 +120,7 @@ export function page(source, file, { picture }) {
   }
   md.renderer.rules.table_open = () => `<div class="table"><table aria-label="Table ${++tables}">`;
   md.renderer.rules.table_close = () => "</table></div>";
-  let html = md.renderer.render(tokens, md.options, {});
+  let html = drawings(md.renderer.render(tokens, md.options, {}), file);
   html = html.replace(/<p data-note="(\w+)">/g, '<p><strong class="kind">$1.</strong> ');
   // A link at each heading, for sending somebody to it.
   html = html.replace(/<(h[2-4]) id="([^"]+)">([\s\S]*?)<\/\1>/g, (_, h, id, text) => `<${h} id="${id}">${text}<a class="here" href="#${id}" aria-label="Link to ${esc(plain(text))}">#</a></${h}>`);
@@ -156,7 +132,7 @@ export function page(source, file, { picture }) {
 /** The same page as Markdown, with addresses that work from anywhere. */
 export function twin({ file, body }, { file: keep }) {
   const at = (p) => `${SITE}${p.path.slice(0, -1)}.md`;
-  const text = body.replace(/(`+)[\s\S]*?[^`]\1(?!`)|(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (all, code, bang, text, href) => {
+  const text = body.replace(DRAWING, (_, says, src) => `![${says}](${src})`).replace(/(`+)[\s\S]*?[^`]\1(?!`)|(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (all, code, bang, text, href) => {
     if (code) return all;
     if (bang) return `![${text}](${SITE}${keep(join(ROOT, posix.dirname(file), href)).url})`;
     return `[${text}](${address(file, href, at)})`;

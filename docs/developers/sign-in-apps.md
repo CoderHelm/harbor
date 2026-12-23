@@ -14,16 +14,9 @@ The client of Harbor does all of it: it makes a key on the device, sends the mem
 
 ## A website without a server
 
-```mermaid
-sequenceDiagram
-  participant p as Your page
-  participant h as Harbor
-  Note over p: Makes a key that no script can read
-  p->>h: The whole browser goes to Harbor
-  h-->>p: Back to your page, with a code
-  p->>h: code, verifier and a proof made with the key
-  h-->>p: Tokens that work with that key only
-```
+1. `start` makes a key that no script can read, and sends the whole browser to Harbor.
+2. The member signs in there. Harbor sends the browser back to your page with a code.
+3. `finish` sends Harbor the code, the verifier and a proof made with the key. The tokens it gets work with that key only.
 
 ```ts
 import { createHarbor } from "@harborforclubs/client";
@@ -50,19 +43,10 @@ Somebody who copies the tokens can do nothing with them elsewhere. **A bad scrip
 
 ## A phone app
 
-```mermaid
-sequenceDiagram
-  participant a as Your app
-  participant b as The system's browser
-  participant h as Harbor
-  Note over a: Keeps a key in the phone's key store
-  a->>b: Opens Harbor's page
-  b->>h: The member uses a passkey or a code
-  h-->>b: To a link your app owns, with a code
-  b-->>a: The link
-  a->>h: code, verifier and a proof made with the key
-  h-->>a: Tokens that work on this phone only
-```
+1. `start` opens Harbor's page in the system's browser. Your app keeps a key in the phone's key store.
+2. The member signs in there, with a passkey or a code for example.
+3. Harbor sends the browser to a link your app owns, with a code, and the phone hands the link to your app.
+4. The client sends Harbor the code, the verifier and a proof made with the key. The tokens it gets work on this phone only.
 
 Give the client a way to open the browser, and it does the rest:
 

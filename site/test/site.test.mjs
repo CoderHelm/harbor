@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import vm from "node:vm";
 import { build } from "../build.mjs";
 import { MOVED, SITE } from "../config.mjs";
+import { DRAWINGS, filesFor, FOLDER } from "../drawings.mjs";
 import { TEMPLATE } from "../infra/headers.mjs";
 import { different, pages as files } from "../infra/live.mjs";
 import { store } from "../lib/files.mjs";
@@ -135,10 +136,28 @@ test("a picture has a dark twin, a size and words, or it stops the build", () =>
   rmSync(at, { recursive: true });
 });
 
-test("a plan over weeks becomes rows with bars, and a line it cannot read stops the build", () => {
-  const plan = (last) => render("# T\n\n```mermaid\ngantt\n  dateFormat YYYY-MM-DD\n  section Desk\n  Old system :a, 2030-01-07, 28d\n  Harbor :active, b, after a, " + last + "\n```\n", "docs/costs.md", {}).html;
-  assert.match(plan("3w"), /Harbor<\/span><svg[^>]*aria-label="weeks 5 to 7">.*class="active" x="571.4" width="428.6"/);
-  assert.throws(() => plan("soon"), /cannot be drawn/);
+test("a drawing in the docs is the one in drawings.mjs, for GitHub and for the site", () => {
+  const root = join(import.meta.dirname, "../.."), folder = join(root, FOLDER), all = new Map(filesFor());
+  assert.deepEqual(readdirSync(folder).sort(), [...all.keys()].sort(), "Run npm run draw in site");
+  for (const [name, svg] of all) assert.equal(readFileSync(join(folder, name), "utf8"), svg, `${name} is old. Run npm run draw in site`);
+  const shown = new Set();
+  for (const f of readdirSync(join(root, "docs"), { recursive: true }).filter((f) => f.endsWith(".md"))) {
+    const text = readFileSync(join(root, "docs", f), "utf8");
+    assert.doesNotMatch(text, /^```mermaid/m, f);
+    for (const [block] of text.matchAll(/<picture>[\s\S]*?<\/picture>/g)) {
+      const names = [...block.matchAll(/(?:src|srcset)="([^"]+)"/g)].map((m) => m[1]), name = names.at(-1).match(/([\w-]+)-wide-light\.svg$/)[1];
+      shown.add(name);
+      assert.deepEqual(names.map((n) => n.split("/").at(-1)), ["phone-dark", "phone-light", "wide-dark", "wide-light"].map((end) => `${name}-${end}.svg`), f);
+      for (const n of names) assert.ok(existsSync(join(root, "docs", f, "..", n)), `${f} shows ${n}`);
+      const { html: out } = render(`# T\n\n${block}\n`, `docs/${f}`, {});
+      assert.equal(out.match(/<svg class="(wide|phone)"[^>]* role="img" aria-label="[^"]{60,}"/g)?.length, 2, `${f}: ${name}`);
+      assert.doesNotMatch(out, /<img|<picture|<style| style=/);
+    }
+  }
+  assert.deepEqual([...shown].sort(), Object.keys(DRAWINGS).sort(), "each drawing is on a page");
+  assert.match(readFileSync(join(dir, "docs/architecture.md"), "utf8"), /!\[A request from staff[^\]]+\]\(https:\/\/harborforclubs\.com\/assets\/request-wide-light\.\w+\.svg\)/);
+  assert.throws(() => render('<picture>\n  <img alt="A" src="images/drawings/gone-wide-light.svg">\n</picture>\n', "docs/x.md", {}), /none of that name/);
+  assert.throws(() => render("```mermaid\nflowchart TD\n```\n", "docs/x.md", {}), /drawings\.mjs/);
 });
 
 test("a folder that waits names each link and picture that is missing, and nothing in code", () => {
