@@ -133,7 +133,7 @@ If the computer is off, nothing is lost and nothing is wrong. The data in Harbor
 | **A table or a column … is not there any more** | They changed their tables. Correct the recipe. Until then nothing is loaded, and nothing in Harbor changes |
 | **The data there is from …** | Their copy is not being refreshed. Harbor would rather have none than old data. Ask them |
 | **The check in the recipe says …** | Part of the data was missing at that moment. Try again. If it stays, ask them |
-| **Harbor did not load this and changed nothing** | A delivery looks odd. [Look at it](06-current.md#when-a-delivery-waits-for-you) and decide |
+| **Harbor did not load this and changed nothing** | A delivery looks odd. [Look at it](06-current.md#deliveries-that-wait-for-review) and decide |
 
 When you have switched, remove the connection or the key, and ask your provider to remove the reader.
 

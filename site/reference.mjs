@@ -38,6 +38,7 @@ export const REFERENCE = [
   { name: "Plans and memberships", resources: [
     { slug: "plans", name: "Plans", object: "Plan", about: "What a club sells, with its prices.", routes: [
       ["listPlans", "List plans", "Lists every plan with its prices at each club."],
+      ["listPlansForSale", "List plans for sale", "Lists the plans of a club on a day, each with its published price."],
     ] },
     { slug: "memberships", name: "Memberships", object: "HeldMembership", about: "A plan that one person holds and one person pays for, who can be the same.", routes: [
       ["readPersonMemberships", "List a person's memberships", "Lists every membership of a person, with what is planned for each."],
@@ -338,6 +339,11 @@ export const REFERENCE = [
       ["changeRelease", "Update a release", "Changes a release that has not been published."],
       ["publishRelease", "Publish a release", "Publishes everything in a release, all of it or nothing."],
     ] },
+    { slug: "new-member-prices", name: "Prices for new members", object: "NewMemberPrice", about: "Draft prices that an import writes for people who join from now on.", routes: [
+      ["listPricesForNewMembers", "List prices for new members", "Lists the draft prices, with where each number comes from."],
+      ["readPricesForNewMembersStep", "Get how many plans have a price", "Returns how many plans have a price for new members, and which have none."],
+      ["publishPricesForNewMembers", "Publish prices for new members", "Publishes these draft prices together, all of them or none. They count at once, and for new members only."],
+    ] },
     { slug: "published", name: "Published content", object: "Published", about: "What is in effect today, for a website or an app to show.", routes: [
       ["listPublished", "List published records", "Lists published records in effect today. Send `If-None-Match` to get an answer only when something changed."],
       ["readPublished", "Get a published record", "Returns one published record in effect today."],
@@ -357,6 +363,9 @@ export const REFERENCE = [
       ["checkImport", "Check an import", "Checks the files that were sent and writes no data. Read the import again until it is `ready`."],
       ["loadImport", "Load an import", "Loads what was checked. Read the import again until it is `done`."],
       ["sayNobodyShares", "Confirm that no bill is shared", "Records in writing that everyone in this system pays the whole price of their memberships. It counts for every club that comes from it."],
+      ["sayNeverBilled", "Confirm that memberships were never billed", "Records with your name that nobody was ever billed for these memberships, although they began long ago. Only a person can. Files that wait are checked again."],
+      ["listBalancesOut", "List balances that did not come in", "Lists the balances an import could not bring, and what was decided about each."],
+      ["decideBalanceOut", "Decide about a balance", "Records what becomes of a balance that did not come in, with your name and the reason. Only a person can."],
       ["importProblems", "List import problems", "Lists what was refused or is worth knowing, 100 at a time."],
       ["importProblemsFile", "Download import problems as CSV", "Returns the same list as a spreadsheet file."],
     ] },
@@ -424,7 +433,8 @@ export const REFERENCE = [
       ["switchToHarbor", "Switch to Harbor", "Switches a club, or rehearses it. Read the move again until this is `switched`."],
       ["goOnWithSwitch", "Continue a switch", "Goes on with a switch or a way back that stands still. It does what was asked for before, and nothing twice."],
       ["stopSwitch", "Stop a switch", "Stops a switch that has not happened yet. Nothing has changed then."],
-      ["confirmOffBilling", "Confirm that billing has stopped", "Confirms that the previous system no longer bills any of these payers. Only then may Harbor charge them."],
+      ["sayBillingIsOff", "Confirm that billing has stopped", "Records that the previous system no longer bills any of these payers. Harbor charges nobody yet: it first compares an export made after this. Only a person can."],
+      ["confirmOffBilling", "Start charging in Harbor", "Lets Harbor charge these payers, once a later export agrees with it. Only a person can."],
       ["switchBack", "Switch back", "Gives the club back to the current system. Harbor stops changing it at once, and lists all that changed since the switch."],
       ["listPayersToTakeOff", "List payers to stop billing", "Lists everyone the previous system must stop billing."],
       ["payersToTakeOffFile", "Download payers to stop billing as CSV", "Returns the same list as a spreadsheet, for whoever does it there."],
@@ -596,6 +606,10 @@ export const SAMPLES = {
   "SettingsPart.code": "merchant", "SettingsPart.name": "Merchant account", "ProviderKind.code": "pretend", "ProviderKind.name": "Demo, with no real money", "ProviderAccount.key_name": "harbour", "ProviderAccount.state": "on", "DebtStep.action": "message",
   "SharedBill.pays": "50 percent", "SharedBills.mark": "9f2c41d07ab35e8816c4f0aa",
   "OpenPart.because": "The bill of 1 January from the previous system.",
+
+  "PlanForSale.name": "One Club", "Quote.warnings": "June Harrow has another membership at this club.", "PlanPrice.offers": "Autumn offer", "Joined.state": "active",
+  "NewMemberPrices.no_members": "Junior Tennis", "NewMemberPricesStep.page": "/prices/new-members", "NewMemberPricesStep.text": "Prices for new members: 14 of 16 published.", "NewMemberPricesStep.published": 14, "NewMemberPricesStep.total": 16, "NewMemberPricesStep.done": false,
+  "SayNeverBilled.name": "Lena Marsh", "SayNeverBilled.memberships": "MS-4471", "BalanceOut.amount_text": "20.00 CR", "BalanceOut.old_id": "2001", "BalanceOut.amount_minor": -2000, "BalanceOut.file": "balances.csv", "BalanceOut.line": 14,
 
   // Content
   "ContentKind.code": "plan", "ContentKind.name": "Plan", "ContentKind.plural": "Plans", "ContentKind.about": "What a member can join.", "ContentKind.section": "Memberships", "ContentKind.title_from": "name", "ContentKind.summary_from": "cadence",

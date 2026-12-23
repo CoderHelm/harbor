@@ -113,7 +113,7 @@ export const OLD_ANCHORS = {
   "structure-of-a-how-to-page": ["how-to-the-pattern"],
   "test-a-restore": ["rehearse-it"],
   "test-the-walls-yourself": ["trying-to-break-it"],
-  "the-ten-steps": ["migration-steps", "the-steps"],
+  "the-eleven-steps": ["the-ten-steps", "migration-steps", "the-steps"],
   "troubleshooting": ["if-something-goes-wrong", "if-you-cannot-get-in", "what-can-go-wrong", "if-it-does-not-work"],
   "try-an-import-with-mistakes": ["try-a-move-with-mistakes-in-it"],
   "try-your-own-files": ["try-it-with-your-own-export"],

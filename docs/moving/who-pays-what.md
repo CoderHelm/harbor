@@ -1,5 +1,5 @@
 ---
-menu: Billing differences
+menu: Payer and price differences
 description: Settle each membership for which Harbor would charge others, or another amount, than your current system.
 order: 60
 who: Finance, with whoever runs the move
@@ -7,7 +7,7 @@ needs: A complete export in Harbor
 also: compare payers price freeze shared bill split nobody billed refused difference
 ---
 
-# Billing differences
+# Payer and price differences
 
 Settle each membership that Harbor and your last complete export do not bill the same way. Harbor compares the payers, the price, the freezes and the last day before the switch, and once more before it charges anyone. It charges nobody while a difference is open.
 
