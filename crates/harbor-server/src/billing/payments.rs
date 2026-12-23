@@ -236,7 +236,7 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
     }
     match app.work {
         // Nothing leaves a copy of the demo, so its pretend provider answers right here.
-        Work::Queue if leaves(app) => app.files.put(&format!("payments/asks/{}.json", ask.id), serde_json::to_vec(&ask)?).await?,
+        Work::Queue if leaves(app) => app.files.put(&provider::question_file(ask.id), serde_json::to_vec(&ask)?).await?,
         Work::Caller => {
             Box::pin(ask_now(app.clone(), ask)).await?;
         }
@@ -324,7 +324,7 @@ pub(super) const ASKING_NOW: &str = "This is recorded. Harbor was asking for a p
 async fn ask_now(app: App, ask: Ask) -> Result<Taken> {
     stops::here().await;
     let files = app.files.clone();
-    let gate = if leaves(&app) { Gate::new(&files, tokio::time::Instant::now() + provider::ASKS_FOR) } else { Gate::open() };
+    let gate = if leaves(&app) { Gate::new(&files, ask.id, tokio::time::Instant::now() + provider::ASKS_FOR) } else { Gate::open() };
     let said = if let Some(why) = provider::refused(&app, &ask.provider) {
         Said::Refused { why: why.into() }
     } else {
@@ -3003,7 +3003,7 @@ pub async fn tell_until(
     let first = !ask.what.moves_money() || files.put_new(&begun, Vec::new()).await?;
     // The second mark is written by whoever asks once more, or by the first when it was turned down. After that nobody asks
     // again, so only then is it certain that nothing was taken.
-    let gate = Gate::new(files, until);
+    let gate = Gate::new(files, ask.id, until);
     let closed = if first || files.put_new(&ended, serde_json::to_vec(&None::<Said>)?).await? { None } else { closed(files, &ended).await? };
     let said = match closed {
         Some(said) => said,
@@ -3027,7 +3027,7 @@ pub async fn tell_until(
     // Each answer has a file of its own, so none is written over before it is recorded.
     let answer = Uuid::now_v7();
     let heard = Heard { ask, said };
-    files.put(&format!("payments/answers/{answer}.json"), serde_json::to_vec(&heard)?).await?;
+    files.put(&provider::answer_file(answer), serde_json::to_vec(&heard)?).await?;
     files.put(&format!("jobs/{answer}.json"), serde_json::to_vec(&Job::Heard(answer))?).await?;
     gate.waits(&heard.ask.what, &heard.said, answer).await?;
     files.remove(key).await

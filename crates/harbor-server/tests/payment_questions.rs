@@ -1265,6 +1265,21 @@ async fn nobody_lets_go_of_a_payment_whose_answer_waits(pool: PgPool) {
     b.w.sound().await;
 }
 
+/// The function stopped between the provider's yes and storing it. Until the question comes back nobody lets go.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_lets_go_of_a_payment_whose_question_comes_back(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.stops_before_it_says(&key).await;
+    b.after(21).await;
+    assert_eq!(b.let_go(payment).await.status, StatusCode::CONFLICT);
+    b.payer_is_held().await;
+    b.tell(&key).await;
+    b.record().await;
+    assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len(), b.w.owes(0).await), ("paid", 1, 0));
+    b.w.sound().await;
+}
+
 /// The same when a notice says it first.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nobody_lets_go_of_a_payment_while_a_notice_about_it_waits(pool: PgPool) {

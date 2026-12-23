@@ -648,9 +648,11 @@ const SURELY_OVER: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 /// Whoever asks writes "asking" and then reads "stopped". Whoever stops writes "stopped" and then reads "asking". The
 /// store gives everybody the latest write, so at least one of the two always sees the other.
 ///
-/// "asking" stays until the answer is recorded, since a payment that was taken looks open until then.
+/// "asking" stays until the answer is recorded, since a payment that was taken looks open until then. It names the file
+/// that is there for as long: first the question, which comes back when whoever asked it stopped halfway, then the answer.
 pub struct Gate<'a> {
     marks: Option<(&'a Files, Uuid)>,
+    question: String,
     until: tokio::time::Instant,
     /// Something was sent that has no clear answer so far.
     out: AtomicBool,
@@ -660,7 +662,11 @@ fn stopped(of: Uuid) -> String {
     format!("payments/stopped/{of}")
 }
 
-fn answer_file(answer: Uuid) -> String {
+pub(super) fn question_file(ask: Uuid) -> String {
+    format!("payments/asks/{ask}.json")
+}
+
+pub(super) fn answer_file(answer: Uuid) -> String {
     format!("payments/answers/{answer}.json")
 }
 
@@ -681,19 +687,19 @@ fn settled(what: &What, said: &Answer) -> Vec<Uuid> {
 
 impl<'a> Gate<'a> {
     /// For one question, which has to be over by `until`.
-    pub fn new(files: &'a Files, until: tokio::time::Instant) -> Self {
-        Gate { marks: Some((files, Uuid::now_v7())), until, out: AtomicBool::new(false) }
+    pub fn new(files: &'a Files, ask: Uuid, until: tokio::time::Instant) -> Self {
+        Gate { marks: Some((files, Uuid::now_v7())), question: question_file(ask), until, out: AtomicBool::new(false) }
     }
 
     /// For what stays in this program, where nothing waits that somebody could stop.
     pub fn open() -> Self {
-        Gate { marks: None, until: tokio::time::Instant::now() + ASKS_FOR, out: AtomicBool::new(false) }
+        Gate { marks: None, question: String::new(), until: tokio::time::Instant::now() + ASKS_FOR, out: AtomicBool::new(false) }
     }
 
     /// Whether this must not be sent any more. An error means that nobody knows, so then it is not sent either.
     async fn is_stopped(&self, what: &What, of: Uuid) -> anyhow::Result<bool> {
         let Some((files, run)) = self.marks else { return Ok(false) };
-        files.put(&format!("payments/asking/{of}/{run}"), Vec::new()).await?;
+        files.put(&format!("payments/asking/{of}/{run}"), self.question.clone().into_bytes()).await?;
         let stopped = files.get(&stopped(of)).await?.is_some();
         let longest = Duration::from_secs(if matches!(what, What::DeskCharge(_)) { 180 } else { 100 });
         if !stopped && self.until.saturating_duration_since(tokio::time::Instant::now()) < longest {
@@ -715,11 +721,11 @@ impl<'a> Gate<'a> {
         }
     }
 
-    /// The answer is stored and waits to be recorded. Until then the mark names it, however long that takes.
+    /// The answer is stored and waits to be recorded.
     pub async fn waits(&self, what: &What, said: &Answer, answer: Uuid) -> anyhow::Result<()> {
         let Some((files, run)) = self.marks else { return Ok(()) };
         for of in settled(what, said) {
-            files.put(&format!("payments/asking/{of}/{run}"), answer.to_string().into_bytes()).await?;
+            files.put(&format!("payments/asking/{of}/{run}"), answer_file(answer).into_bytes()).await?;
         }
         Ok(())
     }
@@ -746,11 +752,13 @@ pub(super) async fn stop(files: &Files, of: Uuid) -> anyhow::Result<bool> {
     files.put(&mark, Vec::new()).await?;
     let now = files.stored_at(&mark).await?.ok_or_else(|| anyhow::anyhow!("a mark that was just written is not there"))?;
     for asking in files.list(&format!("payments/asking/{of}")).await? {
-        let Some(answer) = files.get(&asking).await? else { continue };
-        if let Ok(answer) = Uuid::try_parse_ascii(&answer) {
-            if files.stored_at(&answer_file(answer)).await?.is_some() {
-                return Ok(true);
-            }
+        let Some(names) = files.get(&asking).await? else { continue };
+        let names = String::from_utf8(names)?;
+        if !names.is_empty() && files.stored_at(&names).await?.is_some() {
+            return Ok(true);
+        }
+        // Its answer was recorded.
+        if names.starts_with("payments/answers/") {
             continue;
         }
         if files.stored_at(&asking).await?.is_some_and(|at| now - at < SURELY_OVER) {

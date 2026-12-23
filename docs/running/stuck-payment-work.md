@@ -43,6 +43,8 @@ AWS describes the same steps in [its own guide](https://docs.aws.amazon.com/AWSS
 
 **A payment that was let go stays let go.** The same goes for one that was paid in cash meanwhile. Harbor marks such a payment, and a question about it that comes back only looks for it and takes nothing. If the provider took the money before that, its notice still counts: the payment is listed for a person, and what is too much is kept as credit.
 
+**Harbor may refuse to let go of a payment.** It says that it is still working on the answer. The provider was asked for that money, and the question or the answer is among the work that was put aside. So nobody can say yet that it was not taken. Send the work back first. Then look at the provider again before you let go, also when you looked there before.
+
 ## See that it was taken in
 
 1. In SQS, the holding queue and the queue without `-holding` both show 0 **Messages available**. Give it a few minutes. If the holding queue fills up again, the cause is still there.

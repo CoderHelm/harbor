@@ -591,7 +591,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         }
         if payments::stop(&app, id).await? {
             return Err(Error::conflict(
-                "Harbor is asking the provider about this at this moment, or has the answer and is still recording it, so it can have been taken. Try again in five minutes.",
+                "Harbor is asking the provider about this at this moment, or is still working on the answer, so it can have been taken. Try again in five minutes, and look at the provider again before that.",
             ));
         }
         let club = settings::club(&mut tx, pay.club_id).await?;
