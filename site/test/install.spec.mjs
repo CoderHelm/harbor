@@ -24,7 +24,7 @@ test("answers become a link that opens AWS with everything filled in, and nothin
   await page.getByText("Keep a standby").click();
   await page.getByText("By itself", { exact: true }).click();
   await page.getByLabel("Day").selectOption("mon");
-  await expect(page.locator("#total")).toHaveText("$96.40");
+  await expect(page.locator("#total")).toHaveText("$99.60");
   const link = await launch.getAttribute("href");
   for (const part of ["v1.2.3%2Fharbor.json", "stackName=harbor-prod", "param_Hostname=harbor.example.com", "param_HostedZone=Z0EXAMPLE", "param_Standby=on", "param_AutoUpdate=on", "param_UpdateDay=mon"]) expect(link).toContain(part);
   expect(asked.filter((url) => /example|Z0/i.test(url))).toEqual([]);

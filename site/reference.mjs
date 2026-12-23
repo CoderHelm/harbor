@@ -558,6 +558,7 @@ const BANK_WORDS = { version: "2026-12-22", text: "I authorize Tidewater Harbour
 export const SAMPLES = {
   // People
   first_name: "June", last_name: "Harrow", preferred_name: "June", email: "june.harrow@example.com", "NewStaff.email": "lena.marsh@tidewater.example.com", "OwnWay.email": "lena.marsh@tidewater.example.com", "StaffWay.email": "lena.marsh@tidewater.example.com", phone: "+12125550134", birth_date: "1991-04-12",
+  "SetupStep.code": "administrator", "SetupStep.state": "waiting", "SetupStep.found": "Lena Marsh has not signed in yet.", "SetupStep.mend": "Send the invitation again, or invite somebody else.", "SetupStep.who": "An administrator", "SetupStep.part": null, "SetupStep.later": null, "Setup.next": "administrator",
   person: "June Harrow", payer: "June Harrow", member: "June Harrow", instructor: "Rafael Moss",
   by: "Lena Marsh", approved_by: "Lena Marsh", started_by: "Lena Marsh", lead: "Lena Marsh", owner: "Lena Marsh",
   "PayerReady.name": "June Harrow", "SampleMember.name": "June Harrow", "Player.name": "June Harrow", "Coming.name": "June Harrow", "OffPayer.name": "June Harrow", "PaidFor.name": "June Harrow",

@@ -22,7 +22,7 @@ export const parameters = {
   },
   DatabaseMin: {
     Type: "String", Default: "0.5", AllowedValues: ["0", "0.5", "1", "2", "4", "8"],
-    Description: "The least the database runs at. From 0.5 it is always awake. 0 is only for trying Harbor out: the database sleeps after 30 minutes without use, and then the first person, also one at the door, waits 15 seconds or more.",
+    Description: "The least the database runs at. From 0.5 it is always awake. 0 is for a public demo, whose database sleeps after 10 minutes without use. In an install for a club the regular work keeps the database awake, so 0 saves nothing.",
   },
   DatabaseMax: {
     Type: "Number", Default: 8, MinValue: 1, MaxValue: 128,

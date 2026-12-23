@@ -16169,6 +16169,96 @@
         }
       }
     },
+    "/v1/setup": {
+      "get": {
+        "tags": [
+          "Setup"
+        ],
+        "summary": "Every step of setting Harbor up, and how each one stands now.",
+        "operationId": "readSetupSteps",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Setup"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/setup/look": {
+      "post": {
+        "tags": [
+          "Setup"
+        ],
+        "summary": "Look at the address, the alarms and the backups again. The answer is there within a minute, under a later `checked_at`.",
+        "operationId": "checkSetupSteps",
+        "responses": {
+          "202": {},
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/setup/steps/{step}": {
+      "put": {
+        "tags": [
+          "Setup"
+        ],
+        "summary": "Leave a step for later, or take it up again.",
+        "operationId": "leaveSetupStep",
+        "parameters": [
+          {
+            "name": "step",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaveStep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Setup"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/sign-in/providers": {
       "get": {
         "tags": [
@@ -26313,6 +26403,18 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "LeaveStep": {
+        "type": "object",
+        "required": [
+          "later"
+        ],
+        "properties": {
+          "later": {
+            "type": "boolean",
+            "description": "True to leave it for later, false to take it up again."
           }
         }
       },
@@ -36841,6 +36943,120 @@
               "null"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "Setup": {
+        "type": "object",
+        "required": [
+          "steps",
+          "can_look"
+        ],
+        "properties": {
+          "can_look": {
+            "type": "boolean",
+            "description": "Whether you can ask for another look at them."
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the address, the alarms and the backups were last looked at. Only an install on AWS does."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first step that is neither done nor left for later."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupStep"
+            }
+          }
+        }
+      },
+      "SetupLater": {
+        "type": "object",
+        "required": [
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SetupStep": {
+        "type": "object",
+        "required": [
+          "code",
+          "state",
+          "found",
+          "who",
+          "may",
+          "on_today"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Such as `address` or `club`."
+          },
+          "found": {
+            "type": "string",
+            "description": "What was found."
+          },
+          "later": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SetupLater",
+                "description": "Somebody left it for later."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "may": {
+            "type": "boolean",
+            "description": "Whether you may do it yourself."
+          },
+          "mend": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How to go on, or how to mend it."
+          },
+          "on_today": {
+            "type": "boolean",
+            "description": "Whether the first page still speaks of it."
+          },
+          "part": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The part of the step to go on with, where it has more than one."
+          },
+          "state": {
+            "type": "string",
+            "description": "`done`, `todo`, `waiting` for somebody or something, `wrong`, `unknown`, or `not_yet` when this Harbor cannot do it yet."
+          },
+          "who": {
+            "type": "string",
+            "description": "Who can do it."
           }
         }
       },

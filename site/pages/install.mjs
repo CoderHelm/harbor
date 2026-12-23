@@ -33,10 +33,9 @@ ${answer("address", "certificate", "A domain somewhere else", "You make the cert
 <div class="more" data-when="address zone" hidden>${field("zone", "Hosted zone ID", 'In the <a href="https://console.aws.amazon.com/route53/v2/hostedzones">Route 53 console</a>, open <b>Hosted zones</b>. The zone has to be public and in the account you install in.', { placeholder: "Z0123456789ABCDEFGHIJ", max: 32 })}</div>
 <div class="more" data-when="address certificate" hidden>${field("certificate", "Certificate ARN", 'In <a href="https://us-east-1.console.aws.amazon.com/acm/home?region=us-east-1#/certificates/request">AWS Certificate Manager in us-east-1</a>, request a public certificate for your address and add the record it shows where your domain is managed. When the status is <b>Issued</b>, copy the ARN.', { placeholder: "arn:aws:acm:us-east-1:..." })}</div>
 <div class="more host" id="host-box">${field("host", "Your address", "Without https://, such as harbor.example.com.", { placeholder: "harbor.example.com", max: 253 })}</div>`)}
-${question("Size", "The least the database runs at. It grows by itself when it is busy, and you can change this later.", `<div class="answers">
+${question("Size", "The least the database runs at. It grows by itself when it is busy, and you can change this later.", `<div class="answers two">
 ${answer("size", "0.5", "One club, or a few", "The database is always awake.", true)}
 ${answer("size", "1", "Many clubs", "Twice the room before it has to grow.")}
-${answer("size", "0", "Only trying it out", "The database sleeps after 30 minutes without use. The first person after that waits 15 seconds or more, so never use this at a club.")}
 </div>`)}
 ${question("Standby copy", "A second copy of the database in another data center, ready to take over. Backups are there either way.", `<div class="answers two">
 ${answer("standby", "off", "No standby", "If the database fails, AWS makes a new one from the same data. Harbor is away until it is there.", true)}
@@ -54,8 +53,8 @@ ${question("Name", "", field("stage", "Install name", "Everything Harbor makes i
 </form>
 <aside aria-label="Your install">
 <h2>Cost per month</h2>
-<dl id="parts"><div><dt>Database</dt><dd>$43.80</dd></div><div><dt>Firewall</dt><dd>$8.00</dd></div><div><dt>Secrets</dt><dd>$0.80</dd></div></dl>
-<p class="total"><span>Fixed parts</span><span id="total">$52.60</span></p>
+<dl id="parts"><div><dt>Database</dt><dd>$43.80</dd></div><div><dt>Firewall</dt><dd>$8.00</dd></div><div><dt>Secrets</dt><dd>$0.80</dd></div><div><dt>Alarms</dt><dd>$3.20</dd></div></dl>
+<p class="total"><span>Fixed parts</span><span id="total">$55.80</span></p>
 <p class="small">You pay AWS. Storage and use come on top. These are the prices of us-east-1, read in December 2026, before tax. <a href="/docs/costs/">How this is worked out</a></p>
 <div class="launch"><a class="button main" id="launch" target="_blank" rel="noopener noreferrer" hidden>Launch stack</a><button class="button main" id="launch-off" type="button">Launch stack</button>
 <p class="small" id="state" role="status">This button needs JavaScript. You can install from a terminal instead.</p></div>

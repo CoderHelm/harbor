@@ -58,11 +58,11 @@ test("an answer that would stop the install is refused before AWS sees it", () =
 
 test("the cost is the one the docs work out", () => {
   const docs = readFileSync(new URL("../../docs/costs.md", import.meta.url), "utf8");
-  for (const said of [`$${PRICE.unit} an hour`, `${PRICE.hours} hours = **$43.80**`, "**$87.60**", "so $8,", "so $0.80"]) assert.ok(docs.includes(said), said);
-  assert.equal(costs(usual).total.toFixed(2), "52.60");
-  assert.ok(page.includes('<span id="total">$52.60</span>'), "what is shown without a script");
-  assert.equal(costs({ ...usual, size: "1", standby: "on" }).total.toFixed(2), "184.00");
-  assert.equal(costs({ ...usual, region: "eu-west-1", size: "0" }).total.toFixed(2), "0.80");
+  for (const said of [`$${PRICE.unit} an hour`, `${PRICE.hours} hours = **$43.80**`, "**$87.60**", "so $8,", "so $0.80", "so $3.20", "about **$56 a month**"]) assert.ok(docs.includes(said), said);
+  assert.equal(costs(usual).total.toFixed(2), "55.80");
+  assert.ok(page.includes('<span id="total">$55.80</span>'), "what is shown without a script");
+  assert.equal(costs({ ...usual, size: "1", standby: "on" }).total.toFixed(2), "187.20");
+  assert.equal(costs({ ...usual, region: "eu-west-1" }).total.toFixed(2), "47.80");
 });
 
 test("only a version is taken from the list of releases, and nothing when it does not look like one", async () => {
@@ -81,7 +81,7 @@ test("the site may ask the list of releases, and no other bucket", () => {
 
 test("the page offers what the template knows, and holds no email field", () => {
   const offered = (name) => [...page.matchAll(new RegExp(`name="${name}" value="([^"]+)"`, "g"))].map((m) => m[1]);
-  assert.ok(offered("size").every((v) => template.DatabaseMin.AllowedValues.includes(v)));
+  assert.ok(offered("size").every((v) => v !== "0" && template.DatabaseMin.AllowedValues.includes(v)));
   for (const [name, parameter] of [["standby", "Standby"], ["updates", "AutoUpdate"]]) assert.deepEqual(offered(name).sort(), template[parameter].AllowedValues.toSorted());
   for (const day of template.UpdateDay.AllowedValues) assert.ok(page.includes(`<option value="${day}"`), day);
   assert.ok(REGIONS.some(([id]) => id === REGION));

@@ -2,7 +2,7 @@
 // address of the AWS console, which only the visitor's own browser opens. test/install.test.mjs reads this file too.
 
 /** What AWS charges in us-east-1, as docs/costs.md works it out. */
-export const PRICE = { unit: 0.12, hours: 730, firewall: 8, secrets: 0.8 };
+export const PRICE = { unit: 0.12, hours: 730, firewall: 8, secrets: 0.8, alarms: 3.2 };
 const VERSION = /^v\d+\.\d+\.\d+$/;
 const HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const ZONE = /^Z[A-Z0-9]{1,31}$/;
@@ -50,7 +50,7 @@ export function launchLink(a, releases, version) {
 /** The fixed parts of a month, in dollars. */
 export function costs(a) {
   const one = Number(a.size) * PRICE.unit * PRICE.hours;
-  const parts = [["Database", one], ...(a.standby === "on" ? [["Standby copy", one]] : []), ...(a.region === FIRST ? [["Firewall", PRICE.firewall]] : []), ["Secrets", PRICE.secrets]];
+  const parts = [["Database", one], ...(a.standby === "on" ? [["Standby copy", one]] : []), ...(a.region === FIRST ? [["Firewall", PRICE.firewall]] : []), ["Secrets", PRICE.secrets], ["Alarms", PRICE.alarms]];
   return { parts, total: parts.reduce((sum, [, n]) => sum + n, 0) };
 }
 

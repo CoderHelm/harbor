@@ -78,7 +78,7 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 
 | Parameter | When to change it |
 | --- | --- |
-| `DatabaseMin` | The database is always awake, at `0.5` or more. `0` is only for trying Harbor out: the database then sleeps after 30 minutes without use, and the first person after that waits 15 seconds or more, also at the door |
+| `DatabaseMin` | The database is always awake, at `0.5` or more. `0` is for a public demo. In an install for a club the regular work [keeps the database awake](costs.md#database), so it saves nothing |
 | `Standby` | `on` keeps a second copy of the database in another zone. It costs as much again |
 | `Hostname`, `HostedZone` | Your own address, when its domain is in Route 53 in the same account. Give the id of the zone, and Harbor makes the certificate and the records itself. In `us-east-1` only |
 | `Hostname`, `DomainCertificateArn` | Your own address, when its domain is anywhere else. Make a certificate for it in AWS Certificate Manager in `us-east-1` first, and afterwards point a CNAME record at the output **HostnameTarget** |
