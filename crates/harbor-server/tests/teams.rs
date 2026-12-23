@@ -1283,7 +1283,7 @@ async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
     sqlx::query("UPDATE people.person SET last_name = 'Wrong'").execute(&then.pool).await.unwrap();
     sqlx::query("UPDATE platform.staff_user SET disabled_at = now() WHERE email = 'gone@example.com'").execute(&then.pool).await.unwrap();
     then.files.remove("photos/a.webp").await.unwrap();
-    for key in then.files.list("images").await.unwrap() {
+    for key in then.files.list(&format!("images/{image}")).await.unwrap() {
         then.files.remove(&key).await.unwrap();
     }
     assert_eq!(s.visitor().at("tidewater").get(&shown).await.status, 404);
