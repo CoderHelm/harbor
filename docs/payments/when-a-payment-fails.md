@@ -76,6 +76,16 @@ When payment after payment meets the same trouble, Harbor stops the run and says
 - **The payment could not be saved.** Then nothing was sent to the provider and nothing was taken. The bill says so, and Harbor tries it again every day.
 - **It was sent, and the answer could not be saved.** Whoever pressed the button sees the payment as sent, without an end. The money may have been taken, so nothing else is charged until Harbor has asked the provider again, which it does by itself.
 
+## When nobody knows whether it was taken
+
+If the provider never says what became of a payment, Harbor does not guess. The payer stands under **Needs attention**: after 20 hours for a card or account stored at Adyen, and after two days otherwise. Nothing else is charged to them until this is settled.
+
+1. Sign in at the provider and open its list of payments. The note on the payment says which reference to look for.
+2. **It is there.** Press **What became of it** and enter the provider's number for it. Harbor waits for the provider's notice.
+3. **It is not there.** Press **What became of it** and let go of it. Look twice before you do: if it was paid after all, the member can be charged again.
+
+**A refund without an answer** is listed once in the same way. Harbor never sends it a second time and does not let staff give the same money back again. If it is not at the provider, give the money back there.
+
 ## After an update
 
 Payments that failed or were disputed before Harbor kept why are read once by the same rules, as part of the update. A card that was refused as stolen stays unused, and what worked again since then is left alone. Until an earlier payment has been read, nobody can charge the card or account it was made with. A bill that waits for this is charged by itself afterwards, and if a payment cannot be read, the payer stands under **Needs attention** with that reason. Where the reason was not kept, as for a bank debit that came back, nothing is charged by itself and the payer stands under **Needs attention**.
