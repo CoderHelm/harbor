@@ -49,7 +49,7 @@ The folder holds Harbor's own files, or another system's files with the `mapping
 
 `preview` and `run` take `--overwrite`, which replaces records that staff changed in Harbor since they were loaded. Without it they are left alone and counted.
 
-`run` lets rights over somebody, emails of whoever holds them, and changes to who is an adult [wait for a person](moving-in.md#4-load), and says how many wait. `--allow-rights` loads them. It is for somebody who looked at the files, and not for a script.
+`run` lets rights over somebody, emails of whoever holds them, and changes to who is an adult [wait for a person](moving-in.md#4-load), and says how many wait. `--allow-rights` loads them. It is for somebody who looked at the files, and not for a script. Rights still wait for whoever has an email in Harbor that no person decided about and that is not in the files.
 
 ### harbor demo
 

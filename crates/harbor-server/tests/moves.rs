@@ -291,6 +291,30 @@ async fn the_database_itself_refuses_a_write_in_the_wrong_place(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_import_takes_no_row_away_from_somebody_harbor_runs(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    start(&boss, "Tidewater North").await;
+    load(&app, &clubs(&[])).await;
+    sqlx::query("UPDATE platform.run_by SET runner = 'here'").execute(&pool).await.unwrap();
+    // Ben's place says that he is a child. Di is at the other club, which Harbor does not hold back.
+    let done = load(&app, &clubs(&[("household_members", "hm2,h1,ben,child", "hm2,h1,di,other")])).await;
+    assert_eq!((sums(&done).1, sums(&done).3), (0, 1));
+    let place = "SELECT p.first_name || ' ' || m.role FROM people.household_member m JOIN people.person p ON p.id = m.person_id WHERE m.id = $1";
+    let place: String = sqlx::query_scalar(place).bind(id(&pool, "household_members", "hm2").await).fetch_one(&pool).await.unwrap();
+    assert_eq!(place, "Ben child");
+    // Nor does the database let it through.
+    let (ada, di) = (id(&pool, "people", "ada").await, id(&pool, "people", "di").await);
+    for table in ["household_member", "person_contact"] {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
+        let sql = format!("UPDATE people.{table} SET person_id = $2 WHERE person_id = $1");
+        let e = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(ada).bind(di).execute(&mut *tx).await.unwrap_err();
+        assert_eq!(e.into_database_error().unwrap().code().unwrap(), "HB013", "{table}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
     let app = app(pool.clone());
     let boss = someone(&app, ALL).await;

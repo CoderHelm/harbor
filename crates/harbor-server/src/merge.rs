@@ -18,8 +18,8 @@ use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
-use crate::memberships;
 use crate::schedule::{By, joining};
+use crate::{emails, memberships};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Side {
@@ -63,6 +63,9 @@ pub struct Pair {
     pub settles: Vec<String>,
     /// Worth a second look, such as two different birth dates.
     pub doubts: Vec<String>,
+    /// Emails of either that no person has decided about, when one of them holds rights over somebody else. Whoever reads
+    /// one can use these rights afterwards, so `mergePeople` takes them in `emails` from whoever looked at them.
+    pub undecided: Vec<String>,
 }
 
 const SIDE: &str = "SELECT p.id, p.version, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.category, c.name AS home_club, p.joined_on, p.created_at,
@@ -126,7 +129,15 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
         doubts.push(format!("Their last names differ: {} and {}.", keep.last_name, other.last_name));
     }
     doubts.extend(twice.doubts);
-    Ok(Pair { keep, other, stops, settles: twice.settles, doubts })
+    // One that was decided for either of them is decided for both, since they are one person.
+    let undecided: Vec<String> = sqlx::query_scalar(
+        "SELECT e.email FROM unnest($1::uuid[]) who CROSS JOIN LATERAL people.emails_of(who) e
+         WHERE EXISTS (SELECT 1 FROM unnest($1::uuid[]) h WHERE people.acts_for(h) <> '{}') GROUP BY e.email HAVING NOT bool_or(e.decided) ORDER BY e.email",
+    )
+    .bind(vec![keep.id, other.id])
+    .fetch_all(db)
+    .await?;
+    Ok(Pair { keep, other, stops, settles: twice.settles, doubts, undecided })
 }
 
 /// Two records side by side, before they are made one.
@@ -147,6 +158,9 @@ pub struct Merge {
     /// `birth_date`, `category`, `home_club`, `email`, `phone` and `address`.
     #[serde(default)]
     pub take: Vec<String>,
+    /// What `comparePeople` has in `undecided`, once you looked at them and know that they are this person's.
+    #[serde(default)]
+    pub emails: Vec<String>,
     pub reason: String,
 }
 
@@ -166,6 +180,7 @@ const BY_HAND: &[&str] = &[
     "people.person",
     "people.person_merge",
     "people.person_contact",
+    "people.email_decision",
     "people.household_member",
     "people.relationship",
     "people.company_employee",
@@ -265,6 +280,9 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     contacts(tx, &mut moved, id, gone, &body.take).await?;
     homes(tx, &mut moved, id, gone).await?;
     ties(tx, &mut moved, id, gone).await?;
+    if !both.undecided.is_empty() {
+        emails::seen(tx, &caller, id, &None, &body.emails).await?;
+    }
     sqlx::query(
         "UPDATE people.company_employee e SET left_on = greatest(platform.today(NULL), added_on), version = version + 1, updated_at = now() WHERE person_id = $2 AND left_on IS NULL
          AND EXISTS (SELECT 1 FROM people.company_employee WHERE company_id = e.company_id AND person_id = $1 AND left_on IS NULL)",
@@ -380,6 +398,15 @@ async fn contacts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, id: 
         "WITH mine AS (SELECT DISTINCT lower(value) AS email FROM people.person_contact WHERE person_id = $1 AND kind = 'email' AND ended_at IS NULL),
            theirs AS (SELECT unnest(members.emails_before($2, '{}', NULL)) AS email)
          SELECT members.note_email($1, m.email, ARRAY(SELECT email FROM theirs EXCEPT SELECT email FROM mine)) FROM mine m WHERE m.email NOT IN (SELECT email FROM theirs)",
+    )
+    .bind(id)
+    .bind(gone)
+    .execute(&mut *db)
+    .await?;
+    // What was decided goes along with the email, and a decision for one of them is one for the person they are.
+    sqlx::query(
+        "INSERT INTO people.email_decision AS k (person_id, email, decided_by, decided_at) SELECT $1, email, decided_by, decided_at FROM people.email_decision WHERE person_id = $2
+         ON CONFLICT (person_id, email) DO UPDATE SET decided_by = excluded.decided_by, decided_at = excluded.decided_at WHERE k.decided_by IS NULL",
     )
     .bind(id)
     .bind(gone)

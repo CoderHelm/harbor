@@ -717,6 +717,13 @@ async fn load_chunk(
     let mut ready = Vec::new();
     let mut incoming = Vec::new();
     let mut arrived = Vec::new();
+    // Whoever decides about the files decides about an email in them that is there already too.
+    let mut same: Vec<(Uuid, String)> = Vec::new();
+    let mut stays = |row: &Row, found: Option<&Here>| {
+        if let (Some(h), "contacts", Some(_), Some(email)) = (found, w.spec.name, w.decided_by, row.text("value")) {
+            same.push((h.target, email.to_lowercase()));
+        }
+    };
     let merged: Vec<Option<(Row, bool)>> = chunk
         .iter()
         .map(|row| match around.open.merge(w.spec.name, row)? {
@@ -759,12 +766,14 @@ async fn load_chunk(
                 row
             }
             Some((_, false)) => {
+                stays(row, found);
                 counts.same += 1;
                 continue;
             }
             _ => row,
         };
         if matches!(what, Fate::Same | Fate::Kept) {
+            stays(row, found);
             counts.add(what);
             continue;
         }
@@ -815,7 +824,7 @@ async fn load_chunk(
         return Ok((refused, told));
     }
     let rows = ready.iter_mut().map(|r| (r.target, &mut r.values)).collect();
-    let held = asks::hold_back(db, w.batch, w.spec.name, rows, w.decided_by).await?;
+    let held = asks::hold_back(db, w.batch, w.spec.name, rows, same, w.decided_by).await?;
     let mut together = db.begin().await?;
     let written: Vec<bool> = match w.write(&mut together, &ready).await {
         Ok(()) => {
@@ -1424,7 +1433,7 @@ fn same(a: &Value, b: &Value) -> bool {
 pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadChoice, decided_by: Option<&Value>) -> Result<()> {
     use sqlx::Connection;
     let mut tx = db.begin().await?;
-    let row = sqlx::query("SELECT source, state, started_by, mapped_by FROM platform.import_batch WHERE id = $1 FOR UPDATE")
+    let row = sqlx::query("SELECT source, state, started_by, mapped_by, recipe IS NOT NULL AS matched FROM platform.import_batch WHERE id = $1 FOR UPDATE")
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
@@ -1436,8 +1445,8 @@ pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadCho
     if !matches!(state.as_str(), "ready" | "failed") {
         return Err(Error::conflict("This import is not waiting to be loaded."));
     }
-    let hands = [Some(row.get("started_by")), row.get::<Option<Value>, _>("mapped_by")];
-    let decided_by = decided_by.filter(|who| hands.iter().flatten().all(|h: &Value| same(h, who)));
+    let (sender, matcher): (Value, Option<Value>) = (row.get("started_by"), row.get("mapped_by"));
+    let decided_by = decided_by.filter(|who| same(&sender, who) && matcher.map_or(!row.get::<bool, _>("matched"), |m| same(&m, who)));
     moves::before_load(&mut tx, id, &source, choice.last_for).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("start {source}"))).execute(&mut *tx).await?;
     let busy: Option<(String,)> =

@@ -49,7 +49,7 @@ function Matching({ id, mapping, onSaved }: { id: string; mapping: Mapping; onSa
   const change = (table: Table) => setRecipe({ ...recipe, tables: recipe.tables.map((t) => (t.name === table.name ? table : t)) });
   return (
     <>
-      <p className="matched">{mapping.remembered ? <>These look like files you have sent before, so <strong>your earlier answers are filled in</strong>.</> : <>Harbor worked out <strong>{count(matched)} of {many(columns, "column")}</strong>. Look them over and put right what is wrong.</>}</p>
+      <p className="matched">{mapping.remembered ? <>These look like files you have sent before, so <strong>earlier answers are filled in</strong>{mapping.remembered_by && `, given by ${mapping.remembered_by}`}. Look them over, since you answer for them when you save.</> : <>Harbor worked out <strong>{count(matched)} of {many(columns, "column")}</strong>. Look them over and put right what is wrong.</>}</p>
       <div className="columns match">
         <div>
           {ordered.map((name) => recipe.tables.find((t) => t.name === name)!).map((t) => <File key={t.name} table={t} mapping={mapping} needs={review.needs.filter((n) => n.table === t.name)} onChange={change} />)}

@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -58,8 +58,60 @@ pub(crate) async fn all_agree(db: &mut PgConnection, caller: &Caller, person: Uu
     ))
 }
 
+/// Writes down who decided that these emails are theirs.
+pub(crate) async fn keep(db: &mut PgConnection, person: Uuid, emails: &[String], by: &Value) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO people.email_decision AS d (person_id, email, decided_by) SELECT DISTINCT $1::uuid, lower(e), $3::jsonb FROM unnest($2::text[]) e
+         ON CONFLICT (person_id, email) DO UPDATE SET decided_by = excluded.decided_by, decided_at = now() WHERE d.decided_by IS NULL",
+    )
+    .bind(person)
+    .bind(emails)
+    .bind(by)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The emails nobody at the club has decided about. Holds their record, so that no other one arrives before this is over.
+pub(crate) async fn undecided(db: &mut PgConnection, person: Uuid) -> Result<Vec<String>> {
+    sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *db).await?;
+    Ok(sqlx::query_scalar("SELECT people.undecided_emails($1)").bind(person).fetch_one(db).await?)
+}
+
+/// Decides that these emails are theirs, for whoever looks after them everywhere.
+pub(crate) async fn decide(db: &mut PgConnection, caller: &Caller, person: Uuid, mine: &Option<Vec<Uuid>>, emails: &[String], how: &str) -> Result<()> {
+    if emails.is_empty() {
+        return Ok(());
+    }
+    all_agree(db, caller, person, mine).await?;
+    let actor = caller.actor();
+    keep(db, person, emails, &actor).await?;
+    let says = format!("{} {} theirs.", emails.join(" and "), if emails.len() == 1 { "is" } else { "are" });
+    let after = json!({ "title": "Email confirmed", "says": says, "reason": how, "email": emails.join(", ") });
+    audit(db, &actor, "person.email_decided", ("person", person), Some(person), None, Some(after)).await
+}
+
+/// Whoever reads an email of somebody acts for everybody they hold rights over. So before they get a right, a person has
+/// seen every email that nobody decided about, and sends them along.
+pub(crate) async fn seen(db: &mut PgConnection, caller: &Caller, person: Uuid, mine: &Option<Vec<Uuid>>, emails: &[String]) -> Result<()> {
+    let open = undecided(db, person).await?;
+    let sent: Vec<String> = emails.iter().map(|e| e.trim().to_lowercase()).collect();
+    if open.iter().any(|e| !sent.contains(e)) {
+        let name: String =
+            sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(person).fetch_one(&mut *db).await?;
+        let (belong, it) = if open.len() == 1 { ("belongs", "it") } else { ("belong", "them") };
+        let detail = format!(
+            "Nobody has decided yet that {} {belong} to {name}. Whoever reads {it} can use these rights, so look at {it} first and confirm {it}.",
+            open.join(" and ")
+        );
+        return Err(Error::because(409, "email_undecided", detail));
+    }
+    decide(db, caller, person, mine, &open, "Confirmed when rights were given").await
+}
+
 /// Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on
-/// it end, and money online waits until somebody signs in with the new one. A person who
+/// it end, and money online waits until somebody signs in with the new one. Sending the one that is there changes nothing but
+/// says that it is theirs, which it needs before they act for somebody with it. A person who
 /// signed in within the last ten minutes does this, and only one who looks after members at every club that knows this one or anybody they hold rights over.
 #[utoipa::path(put, path = "/v1/people/{id}/email", operation_id = "changeEmail", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = EmailFields,
     responses((status = 200, body = Profile), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
@@ -100,7 +152,11 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
     match (&email, old) {
         (None, None) => return Err(Error::invalid("email", "They have no email. Write one.")),
-        (Some(new), Some(old)) if same(new, &old.1) => return change.finish(&app, Answer::new(StatusCode::OK, person.version, &person)?).await,
+        (Some(new), Some(old)) if same(new, &old.1) => {
+            let open: Vec<String> = undecided(tx, id).await?.into_iter().filter(|e| same(e, new)).collect();
+            decide(tx, &caller, id, &mine, &open, how).await?;
+            return change.finish(&app, Answer::new(StatusCode::OK, person.version, &person)?).await;
+        }
         (Some(new), _) if all.iter().any(|c| same(new, &c.1)) => return Err(Error::conflict("They have this email already.")),
         _ => {}
     }
@@ -118,6 +174,7 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             .bind(old.is_none_or(|o| o.2))
             .execute(&mut **tx)
             .await?;
+        keep(tx, id, std::slice::from_ref(new), &caller.actor()).await?;
     }
     sqlx::query("UPDATE people.person SET version = version + 1, updated_at = now() WHERE id = $1").bind(id).execute(&mut **tx).await?;
     let (after, actor) = (people::profile(tx, id, false).await?, caller.actor());

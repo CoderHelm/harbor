@@ -6,6 +6,7 @@ import { age, date } from "../../format";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Empty, Failed, Field, Loading, Menu, PersonField, Section, type Someone, stateWord, TextButton, Tick, toast } from "../../ui";
 import { list, seen, useFamily, useFresh } from "./data";
+import { useDoubts } from "./doubts";
 import { EndRights, Leave, rightsLeft, type Tie } from "./leave";
 import { Ask, useSave, wrongIn } from "./saving";
 
@@ -28,7 +29,7 @@ export function Household({ person, name }: { person: string; name: string }) {
       {f.homes.map((h) => <HomeOf key={h.id} home={h} person={person} />)}
       {!f.homes.length && <Section title="Household"><Empty title={`${name} is in no household`} action={writes && <Button onClick={() => setDoing("start")}>Start a household</Button>} /></Section>}
       <Section title="Who may do what" aside={writes && <TextButton onClick={() => setDoing("tie")}>Add</TextButton>}>
-        {f.ties.length ? <table className="log headed"><thead><tr><th scope="col">Person</th><th scope="col">May</th><th scope="col"><span className="hidden">Change</span></th></tr></thead><tbody>{f.ties.map((t) => <TieRow key={t.id} tie={t} name={name} />)}</tbody></table>
+        {f.ties.length ? <table className="log headed"><thead><tr><th scope="col">Person</th><th scope="col">May</th><th scope="col"><span className="hidden">Change</span></th></tr></thead><tbody>{f.ties.map((t) => <TieRow key={t.id} tie={t} person={person} name={name} />)}</tbody></table>
           : <p className="quiet">Nobody may book, pay or sign for {name}, and {name} may not for anyone.</p>}
       </Section>
       {f.companies.length > 0 && <Section title="Works at"><ul className="plain-rows">{f.companies.map((c) => <li key={c.company_id}><Link className="link" to={`/companies/${c.company_id}`}>{c.company}</Link>{c.number && <small>Number {c.number}</small>}</li>)}</ul></Section>}
@@ -131,7 +132,7 @@ function Join({ home, onClose }: { home: Home; onClose: () => void }) {
   );
 }
 
-function TieRow({ tie: t, name }: { tie: Tie; name: string }) {
+function TieRow({ tie: t, person, name }: { tie: Tie; person: string; name: string }) {
   const [changing, setChanging] = useState(false);
   const writes = useMay("people.write");
   const [who, whom] = t.holds ? [name, t.name] : [t.name, name];
@@ -139,7 +140,7 @@ function TieRow({ tie: t, name }: { tie: Tie; name: string }) {
     <tr>
       <th scope="row"><Link className="link" to={`/members/${t.person_id}`}>{t.name}</Link><small>{name} is {t.reads.toLowerCase()} {t.name}</small></th>
       <td>{t.rights.length ? <>{who} may {can(t.rights)} for {whom}.</> : <span className="quiet">Nothing</span>}{t.ends_on && <small>Until {date(t.ends_on)}</small>}</td>
-      <td className="right">{writes && <TextButton aria-label={`Change what ${who} may do for ${whom}`} onClick={() => setChanging(true)}>Change</TextButton>}{changing && <ChangeTie tie={t} who={who} whom={whom} onClose={() => setChanging(false)} />}</td>
+      <td className="right">{writes && <TextButton aria-label={`Change what ${who} may do for ${whom}`} onClick={() => setChanging(true)}>Change</TextButton>}{changing && <ChangeTie tie={t} holder={t.holds ? person : t.person_id} who={who} whom={whom} onClose={() => setChanging(false)} />}</td>
     </tr>
   );
 }
@@ -147,16 +148,18 @@ function TieRow({ tie: t, name }: { tie: Tie; name: string }) {
 const Rights = ({ value, onChange, legend }: { value: string[]; onChange: (all: string[]) => void; legend: string }) =>
   <fieldset><legend>{legend}</legend>{Object.entries(rights).map(([code, word]) => <Tick key={code} label={word} checked={value.includes(code)} onChange={(e) => onChange(e.target.checked ? [...value, code] : value.filter((x) => x !== code))} />)}</fieldset>;
 
-function ChangeTie({ tie: t, who, whom, onClose }: { tie: Tie; who: string; whom: string; onClose: () => void }) {
+function ChangeTie({ tie: t, holder, who, whom, onClose }: { tie: Tie; holder: string; who: string; whom: string; onClose: () => void }) {
   const [all, setAll] = useState(t.rights);
   const [until, setUntil] = useState(t.ends_on ?? null);
-  const save = useSave((key) => sure(() => api.PATCH("/v1/relationships/{id}", { params: seen(t.id, t.version), headers: key, body: { rights: all, ends_on: until } })), onClose, () => "Rights changed.");
+  const save = useSave((key) => sure(() => api.PATCH("/v1/relationships/{id}", { params: seen(t.id, t.version), headers: key, body: { rights: all, ends_on: until, emails: doubts.emails } })), onClose, () => "Rights changed.");
+  const doubts = useDoubts(holder, save.error);
   const end = useSave((key) => ask(api.POST("/v1/relationships/{id}/end", { params: seen(t.id, t.version), headers: key })), onClose, () => `${who} may do nothing for ${whom} now.`);
   const wrong = wrongIn(save);
   return (
     <Ask title={`${who} for ${whom}`} button="Save" save={save.error ? save : { ...save, error: end.error }} onClose={onClose} fields={["ends_on"]}>
       <Rights legend={`${who} may`} value={all} onChange={setAll} />
       <DateField label="Last day" optional value={until} onChange={setUntil} hint="Leave it empty for no end." error={wrong("ends_on")} />
+      {doubts.ask}
       <p><TextButton onClick={() => { if (!end.isPending) end.mutate(); }}>End it now</TextButton></p>
     </Ask>
   );
@@ -171,7 +174,8 @@ function NewTie({ person, name, family, onClose }: { person: string; name: strin
   const [all, setAll] = useState(kind?.default_rights ?? []);
   const [until, setUntil] = useState<string | null>(null);
   const [from, to] = gets ? [who?.name ?? "They", name] : [name, who?.name ?? "them"];
-  const save = useSave((key) => sure(() => api.POST("/v1/relationships", { headers: key, body: { from_person_id: gets ? who!.id : person, to_person_id: gets ? person : who!.id, kind: code, rights: all, ends_on: until } })), onClose, () => "Rights added.");
+  const save = useSave((key) => sure(() => api.POST("/v1/relationships", { headers: key, body: { from_person_id: gets ? who!.id : person, to_person_id: gets ? person : who!.id, kind: code, rights: all, ends_on: until, emails: doubts.emails } })), onClose, () => "Rights added.");
+  const doubts = useDoubts(gets ? who?.id : person, save.error);
   const wrong = wrongIn(save);
   return (
     <Ask title="Who may do what" button="Add" ready={who !== null && kind !== undefined} save={save} onClose={onClose} fields={["ends_on", "from_person_id", "to_person_id", "kind"]}>
@@ -182,6 +186,7 @@ function NewTie({ person, name, family, onClose }: { person: string; name: strin
       </div>
       <Rights legend={`${from} may, for ${to}`} value={all} onChange={setAll} />
       <DateField label="Last day" optional value={until} onChange={setUntil} hint="Leave it empty for no end." error={wrong("ends_on")} />
+      {doubts.ask}
     </Ask>
   );
 }

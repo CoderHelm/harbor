@@ -304,8 +304,31 @@ BEGIN
   END IF;
   UPDATE members.session SET ended_at = now(), ended_why = 'email_ended' WHERE person_id = OLD.person_id AND ended_at IS NULL AND email = lower(OLD.value);
   PERFORM members.forget_ways(OLD.person_id, lower(OLD.value));
+  -- When it comes back, it may be somebody else's by then.
+  DELETE FROM people.email_decision WHERE person_id = OLD.person_id AND email = lower(OLD.value);
   RETURN NULL;
 END $$;
+
+-- Whose an email is, as a person at the club decided. One that a key, a feed or the member brought has no row here, and
+-- until it has one, nobody acts for somebody else with it.
+CREATE TABLE people.email_decision (
+  person_id   uuid NOT NULL REFERENCES people.person (id),
+  email       text NOT NULL CHECK (email = lower(email)),
+  -- nobody for an email that was there before this was written down. What it opened then stays open, and it opens nothing new
+  decided_by  jsonb,
+  decided_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (person_id, email)
+);
+INSERT INTO people.email_decision (person_id, email) SELECT DISTINCT person_id, lower(value) FROM people.person_contact WHERE kind = 'email' AND ended_at IS NULL;
+
+-- The emails somebody can sign in with, the main one first, and whether a person decided that they are theirs.
+CREATE FUNCTION people.emails_of(who uuid) RETURNS TABLE (email text, decided boolean) LANGUAGE sql STABLE AS $$
+  SELECT lower(c.value), bool_or(d.decided_by IS NOT NULL) FROM people.person_contact c
+    LEFT JOIN people.email_decision d ON d.person_id = c.person_id AND d.email = lower(c.value)
+    WHERE c.person_id = who AND c.kind = 'email' AND c.ended_at IS NULL GROUP BY 1 ORDER BY bool_or(c.is_primary) DESC, 1
+$$;
+CREATE FUNCTION people.undecided_emails(who uuid) RETURNS text[] LANGUAGE sql STABLE
+  RETURN ARRAY(SELECT e.email FROM people.emails_of(who) e WHERE NOT e.decided);
 
 -- A right over a child is looked at in every request, so losing one ends nothing else. The adult may have another child.
 DROP TRIGGER right_ends ON people.relationship;
@@ -362,6 +385,22 @@ CREATE FUNCTION people.could_sign_in(who people.person) RETURNS boolean LANGUAGE
 CREATE FUNCTION people.acts_for(who uuid) RETURNS uuid[] LANGUAGE sql STABLE
   RETURN ARRAY(SELECT DISTINCT to_person_id FROM people.relationship
     WHERE from_person_id = who AND rights <> '{}' AND (ends_on IS NULL OR ends_on >= members.day(NULL)));
+
+-- An import takes nothing away from somebody whose club Harbor runs, also not by giving the row to somebody else.
+CREATE FUNCTION platform.guard_whose_it_was() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF coalesce(current_setting('harbor.follows', true), '') = 'on' THEN
+    PERFORM platform.steady();
+    PERFORM platform.guard(platform.person_runner((to_jsonb(OLD) ->> TG_ARGV[0])::uuid, 'people'), 'people');
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER person_contact_was_run_by BEFORE UPDATE ON people.person_contact
+  FOR EACH ROW WHEN (OLD.person_id <> NEW.person_id) EXECUTE FUNCTION platform.guard_whose_it_was('person_id');
+CREATE TRIGGER household_member_was_run_by BEFORE UPDATE ON people.household_member
+  FOR EACH ROW WHEN (OLD.person_id <> NEW.person_id) EXECUTE FUNCTION platform.guard_whose_it_was('person_id');
+CREATE TRIGGER relationship_was_run_by BEFORE UPDATE ON people.relationship
+  FOR EACH ROW WHEN (OLD.to_person_id <> NEW.to_person_id) EXECUTE FUNCTION platform.guard_whose_it_was('to_person_id');
 
 -- Whoever brings files in decides about the rights, emails and birth dates in them only right after signing in, and only
 -- when they look after people at every club. Otherwise, as with a key, the rest is loaded and these wait for such a person.

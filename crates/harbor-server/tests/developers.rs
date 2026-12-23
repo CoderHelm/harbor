@@ -1219,6 +1219,8 @@ async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
         assert!(stands(&token).await, "{sql}");
     }
 
+    // Their email ended above, so somebody has to say again whose it is.
+    run(&format!("INSERT INTO people.email_decision (person_id, email, decided_by) VALUES ('{ada}', 'ada@example.com', '{{}}')")).await;
     // Losing a right over a child ends that at once, and leaves the adult signed in for the others.
     run("INSERT INTO people.person (id, first_name, last_name, birth_date) VALUES ('00000000-0000-7000-8000-0000000000b2', 'Bo', 'Moss', current_date - 3000)")
         .await;

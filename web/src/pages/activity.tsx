@@ -36,7 +36,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "member.app_ended": return own ? "Stopped another company's app" : "Stopped another company's app:";
     case "person.email_objected": return own ? "Said the new email is not theirs" : "Said the new email is not theirs:";
     case "person.email_changed": return `${after.email ? "Changed the email" : "Took the email away"}. ${after.reason}${own ? "" : ":"}`;
-    case "person.email_settled": return `Settled which email is right. ${after.reason}${own ? "" : ":"}`;
+    case "person.email_settled": return `${after.theirs ? `Settled that ${after.email} is theirs` : "Settled which email is right"}. ${after.reason}${own ? "" : ":"}`;
+    case "person.email_decided": return `Confirmed the email. ${after.says} ${after.reason}${own ? "" : ":"}`;
     case "import.started": return "Sent files to move in";
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "export.started": return "Took a copy of everything";

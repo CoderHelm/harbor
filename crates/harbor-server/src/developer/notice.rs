@@ -106,14 +106,17 @@ pub async fn object(State(app): State<App>, from: Address, form: Result<Form<Tok
     }
     let Ok(Form(form)) = form else { return Ok(gone()) };
     let mut tx = app.pool.begin().await?;
+    // Their record first. A sign-in that is being finished ends too then, and staff who settle it at this moment go before or after.
+    sqlx::query("SELECT 1 FROM people.person WHERE id = (SELECT person_id FROM members.email_change WHERE object_hash = $1) FOR UPDATE")
+        .bind(hash(&form.token))
+        .execute(&mut *tx)
+        .await?;
     let row: Option<(Uuid, Uuid)> =
         sqlx::query_as(crate::db::fixed(format!("UPDATE members.email_change SET objected_at = now() WHERE {WORKS} RETURNING id, person_id")))
             .bind(hash(&form.token))
             .fetch_optional(&mut *tx)
             .await?;
     let Some((change, person)) = row else { return Ok(gone()) };
-    // Waits for a sign-in that is being finished, so that one ends too.
-    sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;
     let ended: i64 = sqlx::query_scalar("SELECT members.end_sessions($1, 'email_objected')").bind(person).fetch_one(&mut *tx).await?;
     let actor = json!({ "kind": "harbor", "name": "Whoever has the old email" });
     audit(&mut tx, &actor, "person.email_objected", ("person", person), Some(person), None, Some(json!({ "count": ended, "with_id": change }))).await?;

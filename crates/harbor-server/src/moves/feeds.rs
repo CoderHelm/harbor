@@ -48,14 +48,14 @@ pub async fn deliver(db: &mut PgConnection, batch: Uuid, d: &Delivery) -> Result
 
 /// The columns a person matched last time, when they fit these files without any doubt.
 pub async fn recipe(app: &App, batch: Uuid, folder: &Folder) -> Result<Option<bring::Recipe>> {
-    let settled: Option<Value> = sqlx::query_scalar(
-        "SELECT o.recipe FROM platform.import_batch b JOIN platform.import_batch o ON o.source = b.source AND o.state = 'done' AND o.recipe IS NOT NULL
+    let settled: Option<(Value, Value)> = sqlx::query_as(
+        "SELECT o.recipe, coalesce(o.mapped_by, '{}') FROM platform.import_batch b JOIN platform.import_batch o ON o.source = b.source AND o.state = 'done' AND o.recipe IS NOT NULL
          WHERE b.id = $1 AND b.feed_id IS NOT NULL ORDER BY o.finished_at DESC LIMIT 1",
     )
     .bind(batch)
     .fetch_optional(&app.pool)
     .await?;
-    let Some(settled) = settled else { return Ok(None) };
+    let Some((settled, mapped_by)) = settled else { return Ok(None) };
     let settled: bring::Recipe = serde_json::from_value(settled)?;
     let tables = bring::read(folder).map_err(|e| Error::invalid("files", e.0))?;
     let sketches: Vec<bring::Sketch> = tables.iter().map(bring::sketch).collect();
@@ -65,7 +65,13 @@ pub async fn recipe(app: &App, batch: Uuid, folder: &Folder) -> Result<Option<br
     if review.needs.iter().any(|n| n.must) || !review.unknown.is_empty() {
         return Ok(None);
     }
-    sqlx::query("UPDATE platform.import_batch SET recipe = $2 WHERE id = $1").bind(batch).bind(json!(recipe)).execute(&app.pool).await?;
+    // They stay the answers of whoever gave them, so nobody else decides with them about what is in the files.
+    sqlx::query("UPDATE platform.import_batch SET recipe = $2, mapped_by = $3 WHERE id = $1")
+        .bind(batch)
+        .bind(json!(recipe))
+        .bind(mapped_by)
+        .execute(&app.pool)
+        .await?;
     Ok(Some(recipe))
 }
 

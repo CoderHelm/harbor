@@ -15,7 +15,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
-use crate::people;
+use crate::{emails, people};
 
 pub const RIGHTS: &[(&str, &str)] =
     &[("book_for", "book for"), ("pay_for", "pay for"), ("view", "see the details of"), ("sign_for", "sign for"), ("pick_up", "pick up")];
@@ -522,6 +522,10 @@ pub struct NewTie {
     /// Leave out for what is usual for the kind.
     pub rights: Option<Vec<String>>,
     pub ends_on: Option<NaiveDate>,
+    /// The emails of whoever gets the rights that you looked at and that are theirs. Needed for each one with `decided`
+    /// false on their record, since whoever reads it can use these rights.
+    #[serde(default)]
+    pub emails: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -529,6 +533,9 @@ pub struct TieChange {
     pub rights: Vec<String>,
     /// The last day they hold. Null for no end.
     pub ends_on: Option<NaiveDate>,
+    /// As in `addRelationship`. Only more rights or a later end need it.
+    #[serde(default)]
+    pub emails: Vec<String>,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -658,6 +665,7 @@ pub(crate) async fn old_enough(db: &mut PgConnection, person: Uuid, name: &str, 
 }
 
 /// Give one person rights for another. A person who signed in within the last ten minutes does this, at a club that knows both.
+/// It is refused with `email_undecided` as long as nobody has decided whose an email of the one who gets them is.
 #[utoipa::path(post, path = "/v1/relationships", operation_id = "addRelationship", tag = "People", request_body = NewTie,
     responses((status = 201, body = TieMade), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewTie>) -> Result<Answer> {
@@ -684,6 +692,7 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
     let (kind, usual) = kind.ok_or_else(|| Error::invalid("kind", "Choose one of the kinds of tie."))?;
     let given = rights(body.rights.as_deref().unwrap_or(&usual))?;
     old_enough(tx, body.from_person_id, &from, &given).await?;
+    emails::seen(tx, &caller, body.from_person_id, &clubs, &body.emails).await?;
     // Two at once for the same pair wait for each other here.
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(crate::db::lock_key(&format!("tie {} {}", body.from_person_id, body.to_person_id)))
@@ -741,6 +750,7 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
     if over || longer || given.iter().any(|g| !before.rights.contains(g)) {
         both_ours(tx, &before, &clubs).await?;
         caller.proved_person()?;
+        emails::seen(tx, &caller, before.from_person_id, &clubs, &body.emails).await?;
     }
     let (from, to) = (full_name(tx, before.from_person_id).await?, full_name(tx, before.to_person_id).await?);
     old_enough(tx, before.from_person_id, &from, &given).await?;

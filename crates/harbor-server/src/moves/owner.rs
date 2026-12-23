@@ -101,6 +101,13 @@ pub async fn ids(db: &mut PgConnection, source: &str, file: &str) -> Result<Hash
         .collect())
 }
 
+/// The files whose rows are somebody's, and where that is kept.
+const WHOSE: &[(&str, &str, &str)] = &[
+    ("contacts", "people.person_contact", "person_id"),
+    ("household_members", "people.household_member", "person_id"),
+    ("relationships", "people.relationship", "to_person_id"),
+];
+
 struct Known {
     clubs: HashMap<String, Uuid>,
     people: HashMap<String, Uuid>,
@@ -112,6 +119,8 @@ struct Known {
     here: HashSet<(Uuid, Uuid)>,
     /// Home club and other clubs of people already in Harbor.
     homes: HashMap<Uuid, (Option<Uuid>, Vec<Uuid>)>,
+    /// Whose a row is in Harbor now, by file and the current system's id.
+    theirs: HashMap<(&'static str, String), Uuid>,
     /// Club and payer of memberships already in Harbor.
     held: HashMap<Uuid, (Uuid, Option<Uuid>)>,
 }
@@ -164,8 +173,12 @@ impl Known {
 
     /// The same answer as platform.person_runner in the database.
     fn person(&self, key: &str, area: &str, file: &HashMap<&str, (Option<&str>, Vec<&str>)>) -> Stand {
-        let id = self.people.get(key).copied();
         let next = file.get(key).and_then(|f| f.0).and_then(|c| self.club(c));
+        let more = file.get(key).into_iter().flat_map(|f| &f.1).filter_map(|c| self.club(c)).collect();
+        self.whose(self.people.get(key).copied(), next, more, area)
+    }
+
+    fn whose(&self, id: Option<Uuid>, next: Option<Uuid>, more: Vec<Uuid>, area: &str) -> Stand {
         let stored = id.and_then(|p| self.homes.get(&p));
         // Somebody who changes to a club Harbor runs waits for a person here, so that both clubs know.
         for home in [stored.and_then(|s| s.0), next].into_iter().flatten() {
@@ -178,7 +191,7 @@ impl Known {
             return Stand::Take;
         }
         let mut clubs = stored.map(|s| s.1.clone()).unwrap_or_default();
-        clubs.extend(file.get(key).into_iter().flat_map(|f| &f.1).filter_map(|c| self.club(c)));
+        clubs.extend(more);
         let all: Vec<Stand> = clubs.into_iter().map(|c| self.of(Some(c), id, area)).collect();
         if all.is_empty() || all.contains(&Stand::Take) {
             Stand::Take
@@ -229,11 +242,22 @@ pub async fn reach(db: &mut PgConnection, checked: &Checked, last_for: Option<Uu
         } else {
             (ids(db, source, "clubs").await?, ids(db, source, "people").await?, ids(db, source, "memberships").await?)
         };
+        let mut theirs = HashMap::new();
+        for (file, table, column) in WHOSE {
+            let ids = if source == HARBOR_SOURCE { own(file) } else { ids(db, source, file).await? };
+            let whose: HashMap<Uuid, Uuid> = sqlx::query_as(crate::db::fixed(format!("SELECT id, {column} FROM {table} WHERE id = ANY($1)")))
+                .bind(ids.values().copied().collect::<Vec<_>>())
+                .fetch_all(&mut *db)
+                .await?
+                .into_iter()
+                .collect();
+            theirs.extend(ids.into_iter().filter_map(|(key, id)| Some(((*file, key), *whose.get(&id)?))));
+        }
         let homes: Vec<(Uuid, Option<Uuid>, Vec<Uuid>)> = sqlx::query_as(
             "SELECT p.id, p.home_club_id, coalesce(array_agg(a.club_id) FILTER (WHERE a.club_id IS NOT NULL), '{}') FROM people.person p
              LEFT JOIN billing.account a ON a.person_id = p.id WHERE p.id = ANY($1) GROUP BY p.id",
         )
-        .bind(people.values().copied().collect::<Vec<_>>())
+        .bind(people.values().chain(theirs.values()).copied().collect::<Vec<_>>())
         .fetch_all(&mut *db)
         .await?;
         let held: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
@@ -249,6 +273,7 @@ pub async fn reach(db: &mut PgConnection, checked: &Checked, last_for: Option<Uu
             runs,
             classes,
             here: here.into_iter().collect(),
+            theirs,
             homes: homes.into_iter().map(|(p, h, c)| (p, (h, c))).collect(),
             held: held.into_iter().map(|(m, c, p)| (m, (c, p))).collect(),
         };
@@ -299,6 +324,11 @@ fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
     };
     let stored = |key: &str| known.memberships.get(key).and_then(|m| known.held.get(m)).map(|(c, p)| known.of(Some(*c), *p, "memberships"));
     let person = |r: &Row, column: &str| r.text(column).map_or(Stand::Take, |p| known.person(p, "people", &in_file));
+    // A row that is somebody else's now takes something away from them as well.
+    let both = |file: &'static str, r: &Row, column: &str| match known.theirs.get(&(file, r.id.clone())) {
+        Some(p) if known.whose(Some(*p), None, vec![], "people") != Stand::Take => known.whose(Some(*p), None, vec![], "people"),
+        _ => person(r, column),
+    };
     for f in &checked.files {
         let name = f.spec.name;
         let stands = f.rows.iter().filter_map(|r| {
@@ -310,7 +340,7 @@ fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
                     stand => stand,
                 },
                 "households" => person(r, "primary_person_id"),
-                "relationships" => person(r, "to_person_id"),
+                "relationships" => both(name, r, "to_person_id"),
                 "memberships" => membership.get(r.id.as_str()).copied().unwrap_or(Stand::Take),
                 "membership_people" | "freezes" => {
                     r.text("membership_id").and_then(|m| membership.get(m).copied().or_else(|| stored(m))).unwrap_or(Stand::Take)
@@ -324,7 +354,7 @@ fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
                 "class_series" => class_of(r),
                 "class_sessions" => of_session(&r.id),
                 "class_bookings" => r.text("session_id").map_or(Stand::Take, of_session),
-                _ => person(r, "person_id"),
+                _ => both(name, r, "person_id"),
             };
             (stand != Stand::Take).then(|| (r.id.clone(), stand))
         });

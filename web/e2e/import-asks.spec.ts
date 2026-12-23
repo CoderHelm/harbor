@@ -28,6 +28,7 @@ test("what a key may not decide waits on the page of the import", async ({ page,
   const files = {
     "harbor.json": JSON.stringify({ format: "harbor-import", version: 1, source }),
     "people.csv": `id,first_name,last_name,birth_date\nP1,Ines,${last},1984-03-02\nP2,Milo,${last},2019-08-11\nP3,Tessa,${last},2021-05-04\n`,
+    "contacts.csv": `id,person_id,kind,value,is_primary\nC1,P1,email,ines.${now}@example.com,true\n`,
     "relationships.csv": "id,from_person_id,to_person_id,kind,rights\nR1,P1,P2,guardian,book_for view\nR2,P1,P3,guardian,book_for view\n",
   };
   const started = await key.post("/v1/imports", { data: { files: Object.entries(files).map(([name, text]) => ({ name, size: text.length })) } });
@@ -49,6 +50,7 @@ test("what a key may not decide waits on the page of the import", async ({ page,
   const row = page.getByRole("row").filter({ has: milo });
   await expect(row.getByRole("link", { name: `Ines ${last}` })).toHaveAttribute("href", /^\/members\//);
   await expect(row.getByText("born 11 August 2019, new with this import")).toBeVisible();
+  await expect(row.getByText(`ines.${now}@example.com, which nobody has confirmed`)).toBeVisible();
   await expect(page.getByRole("button", { name: "Allow" })).toBeDisabled();
   await look(page, "import-to-allow");
   const tessa = page.getByLabel(`Ines ${last} can book for and see the details of Tessa ${last}.`);
@@ -59,4 +61,37 @@ test("what a key may not decide waits on the page of the import", async ({ page,
   await page.getByRole("button", { name: "Leave out 1" }).click();
   await expect(page.getByRole("heading", { name: /for a person to allow/ })).toHaveCount(0);
   await key.dispose();
+});
+
+test("an email nobody decided about is confirmed before it gives rights", async ({ page, playwright }) => {
+  const now = Date.now(), last = `Hale ${now}`, email = `noor.${now}@example.com`;
+  const staff = () => ({ headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() } });
+  const made = await page.request.post("/v1/keys", { ...staff(), data: { name: `Adds people ${now}`, permissions: ["people.read", "people.write"] } });
+  expect(made.ok(), await made.text()).toBe(true);
+  const { key: secret } = (await made.json()) as { key: string };
+  const key = await playwright.request.newContext({ baseURL: base, extraHTTPHeaders: { "x-api-key": secret } });
+  const add = async (person: object) => {
+    const r = await key.post("/v1/people", { headers: { "idempotency-key": crypto.randomUUID() }, data: { last_name: last, ...person } });
+    expect(r.ok(), await r.text()).toBe(true);
+    return ((await r.json()) as { id: string }).id;
+  };
+  const noor = await add({ first_name: "Noor", birth_date: "1985-04-01", email }), pia = await add({ first_name: "Pia", birth_date: "2018-02-03" });
+  await key.dispose();
+
+  await page.goto(`/members/${pia}/household`);
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Other person").fill(`Noor ${last}`);
+  await page.getByRole("option", { name: new RegExp(`Noor ${last}`) }).click();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  const tick = dialog.getByLabel(`${email} is the email of Noor ${last}`);
+  await expect(tick).not.toBeChecked();
+  await look(page, "rights-need-the-email");
+  await tick.check();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("row", { name: new RegExp(`Noor ${last}`) })).toBeVisible();
+  await page.goto(`/members/${noor}`);
+  await expect(page.getByText(email)).toBeVisible();
+  await expect(page.getByText("Nobody has confirmed that it is theirs")).toHaveCount(0);
 });

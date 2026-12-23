@@ -25,21 +25,25 @@ use crate::memberships::today_in;
 struct Seen {
     tables: Vec<Sketch>,
     remembered: bool,
+    /// Whose answers those are.
+    #[serde(default)]
+    remembered_by: Option<String>,
 }
 
 /// Keeps the first look at the files with a first guess, and waits for a person.
 pub(crate) async fn ask(app: &App, batch: Uuid, tables: Vec<Sketch>) -> Result<()> {
     let mut recipe = bring::guess(&tables);
-    let settled: Vec<Value> = sqlx::query_scalar(
-        "SELECT recipe FROM platform.import_batch WHERE recipe IS NOT NULL AND source IS NOT NULL AND id <> $1 ORDER BY created_at DESC LIMIT 20",
+    let settled: Vec<(Value, Option<String>)> = sqlx::query_as(
+        "SELECT recipe, mapped_by ->> 'name' FROM platform.import_batch WHERE recipe IS NOT NULL AND source IS NOT NULL AND id <> $1 ORDER BY created_at DESC LIMIT 20",
     )
     .bind(batch)
     .fetch_all(&app.pool)
     .await?;
-    let before = settled.into_iter().filter_map(|r| serde_json::from_value::<Recipe>(r).ok()).find_map(|old| bring::reuse(&old, recipe.clone(), &tables));
+    let before = settled.into_iter().find_map(|(old, by)| Some((bring::reuse(&serde_json::from_value(old).ok()?, recipe.clone(), &tables)?, by)));
     let remembered = before.is_some();
-    if let Some(before) = before {
-        recipe = before;
+    let mut remembered_by = None;
+    if let Some((before, by)) = before {
+        (recipe, remembered_by) = (before, by);
     } else if let Some((zone, currency, country)) =
         sqlx::query_as::<_, (String, String, String)>("SELECT time_zone, currency::text, country::text FROM platform.club ORDER BY id LIMIT 1")
             .fetch_optional(&app.pool)
@@ -55,7 +59,7 @@ pub(crate) async fn ask(app: &App, batch: Uuid, tables: Vec<Sketch>) -> Result<(
         "UPDATE platform.import_batch SET state = 'mapping', sketch = $2, recipe = $3, failure = NULL, updated_at = now() WHERE id = $1 AND state = 'checking'",
     )
     .bind(batch)
-    .bind(json!(Seen { tables, remembered }))
+    .bind(json!(Seen { tables, remembered, remembered_by }))
     .bind(json!(recipe))
     .execute(&app.pool)
     .await?;
@@ -89,6 +93,8 @@ pub struct Mapping {
     pub recipe: Recipe,
     /// The answers of an earlier import from the same files are filled in.
     pub remembered: bool,
+    /// Whose answers those are, when Harbor knows. Look them over, since you answer for them once you save.
+    pub remembered_by: Option<String>,
     pub review: Review,
     /// What a table can be, and what its columns can be.
     pub kinds: Vec<TableKind>,
@@ -127,7 +133,15 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let words = ["status", "state", "cadence", "family_role"]
         .map(|f| (f.to_string(), bring::choices(f).iter().map(|c| WordChoice { value: c.0.into(), label: c.1.into() }).collect()));
     let review = look(&seen.tables, &recipe, made_at);
-    Ok(Json(Mapping { recipe, remembered: seen.remembered, review, kinds: kinds.collect(), words: words.into(), tables: seen.tables }))
+    Ok(Json(Mapping {
+        recipe,
+        remembered: seen.remembered,
+        remembered_by: seen.remembered_by,
+        review,
+        kinds: kinds.collect(),
+        words: words.into(),
+        tables: seen.tables,
+    }))
 }
 
 fn sound(recipe: &Recipe, tables: &[Sketch]) -> Result<()> {

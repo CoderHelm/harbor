@@ -15,6 +15,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
+use crate::emails;
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -189,6 +190,9 @@ pub struct Contact {
     pub postal_code: Option<String>,
     pub country: Option<String>,
     pub is_primary: bool,
+    /// Whether a person at the club decided that this email is theirs. Until then they act for nobody new with it, and for
+    /// nobody at all when a key, a feed or the member brought it. Null for what is no email.
+    pub decided: Option<bool>,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -371,7 +375,8 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let id = known_at(&mut db, id, &mine).await?;
     let profile = profile(&mut db, id, false).await?;
     let contacts: Vec<Contact> = sqlx::query_as(
-        "SELECT id, kind, value, label, line1, line2, city, region, postal_code, country::text AS country, is_primary
+        "SELECT id, kind, value, label, line1, line2, city, region, postal_code, country::text AS country, is_primary,
+           CASE WHEN kind = 'email' THEN lower(value) <> ALL(people.undecided_emails($1)) END AS decided
          FROM people.person_contact WHERE person_id = $1 AND ended_at IS NULL
          ORDER BY array_position(ARRAY['email', 'phone', 'address'], kind), is_primary DESC, id",
     )
@@ -599,6 +604,9 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     }
     let made = profile(tx, id, false).await?;
     let actor = caller.actor();
+    if caller.person().is_ok() {
+        emails::keep(tx, id, email.as_slice(), &actor).await?;
+    }
     audit(tx, &actor, "person.created", ("person", id), Some(id), None, Some(serde_json::to_value(&made)?)).await?;
     event(tx, &actor, "person.created", ("person", id), made.version, json!({})).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;

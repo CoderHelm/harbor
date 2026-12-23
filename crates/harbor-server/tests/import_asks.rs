@@ -447,8 +447,8 @@ async fn a_waiting_row_says_which_record_it_is_about(pool: PgPool) {
     let ask = list[0].as_object_mut().unwrap();
     ask.remove("id");
     let wanted = json!({
-        "person": { "id": ben, "name": "Ben Moss", "birth_date": "2016-05-06", "is_new": false },
-        "holder": { "id": new, "name": "Ada Moss", "birth_date": null, "is_new": true },
+        "person": { "id": ben, "name": "Ben Moss", "birth_date": "2016-05-06", "is_new": false, "emails": [{ "email": "ada@example.com", "decided": true }] },
+        "holder": { "id": new, "name": "Ada Moss", "birth_date": null, "is_new": true, "emails": [] },
         "says": "Ada Moss can see the details of Ben Moss.",
     });
     assert_eq!(Value::Object(ask.clone()), wanted, "another Ada Moss than the one the club knows");
@@ -539,4 +539,314 @@ async fn two_changes_at_once_make_no_adult_together(pool: PgPool) {
     assert_eq!(w.count(GROWN).await, 0);
     let asks = waiting(&key, &id).await;
     assert_eq!(asks.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(), vec!["Cal Moss is an adult in the files, so they would be an adult."]);
+}
+
+// ------------------------------------------------------------ whose an email is
+
+const CALS: &str = "E3,P3,email,cal@example.com,true\n";
+const UNSURE: &str = "Cal Moss can see the details of Ben Moss. Nobody has decided yet that cal@example.com is theirs, and allowing this does.";
+
+/// The first names of the children that whoever signs in with this email may see.
+async fn sees(w: &World, email: &str) -> Vec<String> {
+    let me = w.sign_in(email, None).await;
+    let member = Client::new(&w.app).with("authorization", &format!("Bearer {}", text(&me, "access_token")));
+    let all = member.get("/v1/me/household").await.body;
+    all.as_array().unwrap().iter().map(|c| c["first_name"].as_str().unwrap().to_string()).collect()
+}
+
+/// Rights of Cal over Ben, given at the desk.
+async fn give(w: &World, staff: &Browser, more: Value) -> Reply {
+    let (cal, ben) = (person(w, "Cal").await, person(w, "Ben").await);
+    let mut tie = json!({ "from_person_id": cal, "to_person_id": ben, "kind": "guardian", "rights": ["view"] });
+    tie.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    staff.post("/v1/relationships", tie).await
+}
+
+/// Cal, with an email that a key brought and that nobody has decided about.
+async fn brought(w: &World) -> Client {
+    let key = key(w).await;
+    bring(w, &key, &[("people", THREE), ("contacts", &(MAIL.to_string() + CALS))]).await;
+    assert_eq!(emails(w, "Cal").await, vec!["cal@example.com"]);
+    key
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn rights_that_come_with_an_email_ask_about_both(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (key, staff) = (key(&w).await, w.staff().await);
+    let tie = format!("{TIE}R1,P3,P2,guardian,view,,\n");
+    let (id, _) = bring(&w, &key, &[("people", THREE), ("contacts", &(MAIL.to_string() + CALS)), ("relationships", &tie)]).await;
+    let asks = waiting(&key, &id).await;
+    assert_eq!((asks.len(), asks[0].1.as_str(), rights(&w).await.len()), (1, UNSURE, 0));
+    let list = key.get(&format!("/v1/imports/{id}/waiting")).await.body;
+    assert_eq!(list[0]["holder"]["emails"], json!([{ "email": "cal@example.com", "decided": false }]));
+    assert_eq!(list[0]["person"]["emails"], json!([{ "email": "ada@example.com", "decided": true }]));
+    assert_eq!(sees(&w, "cal@example.com").await, Vec::<String>::new());
+
+    let r = settle(&staff, &id, &asks, true).await;
+    assert_eq!(r.body["settled"], 1, "{}", r.body);
+    assert_eq!(sees(&w, "cal@example.com").await, vec!["Ben"]);
+    let after = json!({ "title": "Email confirmed", "says": "cal@example.com is theirs.", "reason": "Confirmed with rights from an import", "email": "cal@example.com" });
+    assert_eq!(log(&w, "person.email_decided").await, vec![("Cal staff".to_string(), Value::Null, after)]);
+    // A key that sends it once more takes nothing back.
+    bring(&w, &key, &[("contacts", &(MAIL.to_string() + "E3,P3,email,CAL@example.com,false\nE4,P3,email,cal@example.com,false\n"))]).await;
+    assert_eq!(sees(&w, "cal@example.com").await, vec!["Ben"]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn ending_the_rights_first_hides_no_email(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (key, staff) = (key(&w).await, w.staff().await);
+    let tie = |ends: &str| format!("{TIE}R1,P3,P2,guardian,view,,{ends}\n");
+    for by_file in [true, false] {
+        let (id, _) = bring(&w, &key, &[("people", THREE), ("relationships", &tie(""))]).await;
+        assert_eq!(settle(&staff, &id, &waiting(&key, &id).await, true).await.body["settled"], 1);
+        if by_file {
+            let id = check(&w, &key, &[("relationships", &tie("2000-01-01"))]).await;
+            load(&w, &key, &id, true).await;
+        } else {
+            let (id, version): (Uuid, i32) = sqlx::query_as("SELECT id, version FROM people.relationship").fetch_one(&w.app.pool).await.unwrap();
+            let one = Client { app: w.app.clone(), headers: key.headers.clone() }.with("if-match", &format!("\"{version}\""));
+            assert_eq!(one.send("POST", &format!("/v1/relationships/{id}/end"), Some(json!({}))).await.status, 200);
+        }
+        let over = w.count("SELECT count(*) FROM people.relationship WHERE rights <> '{}' AND (ends_on IS NULL OR ends_on >= current_date)").await;
+        assert_eq!(over, 0, "a key may end them: {by_file}");
+        let files = MAIL.to_string() + CALS;
+        let id = check(&w, &key, &[("people", THREE), ("contacts", &files), ("relationships", &tie("2099-01-01"))]).await;
+        load(&w, &key, &id, true).await;
+        let says = UNSURE.replacen("Ben Moss.", "Ben Moss, until 2099-01-01.", 1);
+        assert_eq!(waiting(&key, &id).await.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(), vec![says.as_str()], "{by_file}");
+        assert_eq!(sees(&w, "cal@example.com").await, Vec::<String>::new());
+        w.run("UPDATE people.person_contact SET ended_at = now(), is_primary = false WHERE value = 'cal@example.com'").await;
+        w.run("TRUNCATE people.relationship, platform.import_ask").await;
+        w.run("DELETE FROM platform.import_record WHERE source_key IN ('R1', 'E3')").await;
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_email_that_waits_never_goes_live_because_rights_end(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (key, staff) = (key(&w).await, w.staff().await);
+    bring(&w, &key, &[("people", THREE)]).await;
+    let tie = give(&w, &staff, json!({})).await.body;
+    let (id, _) = bring(&w, &key, &[("contacts", &(MAIL.to_string() + CALS))]).await;
+    assert_eq!(waiting(&key, &id).await.len(), 1);
+    let end = format!("/v1/relationships/{}/end", tie["id"].as_str().unwrap());
+    assert_eq!(staff.send("POST", &end, tie["version"].as_i64(), Some(json!({}))).await.status, 200);
+    let labelled = "id,person_id,kind,value,is_primary,label\nE3,P3,email,cal@example.com,true,home\n";
+    let other_row = "id,person_id,kind,value,is_primary\nE7,P3,email,Cal@example.com,true\n";
+    for files in [labelled, other_row] {
+        bring(&w, &key, &[("contacts", files)]).await;
+        assert_eq!(emails(&w, "Cal").await, Vec::<String>::new(), "{files}");
+    }
+    // Nor once it was left out.
+    let open: Vec<(Uuid, Uuid)> = sqlx::query_as("SELECT id, batch_id FROM platform.import_ask WHERE settled_at IS NULL").fetch_all(&w.app.pool).await.unwrap();
+    for (ask, batch) in open {
+        assert_eq!(settle(&staff, &batch.to_string(), &[(ask, String::new())], false).await.body["settled"], 1);
+    }
+    bring(&w, &key, &[("contacts", &other_row.replace("true", "false"))]).await;
+    assert_eq!(emails(&w, "Cal").await, Vec::<String>::new());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_person_who_brings_rights_is_asked_about_an_email_they_did_not_bring(pool: PgPool) {
+    let w = World::new(pool).await;
+    // A key makes a record under the number that the other system gives somebody later.
+    brought(&w).await;
+    let ivy = browser(&w, &w.staff().await);
+    let tie = format!("{TIE}R1,P3,P2,guardian,view,,\nR2,P1,P2,guardian,view,,\n");
+    let (id, done) = bring(&w, &ivy, &[("people", THREE), ("relationships", &tie)]).await;
+    assert_eq!((done["decided_by"].is_string(), done["waiting"].as_i64()), (true, Some(1)), "{done}");
+    assert_eq!(waiting(&ivy, &id).await[0].1, UNSURE);
+    assert_eq!((sees(&w, "cal@example.com").await, sees(&w, "ada@example.com").await), (vec![], vec!["Ben".to_string()]));
+    // Their next files have the email as well, so they have decided about it, though nothing about it is new.
+    let more = tie.replace("R1,P3,P2,guardian,view", "R3,P3,P2,caregiver,view");
+    let (_, done) = bring(&w, &ivy, &[("contacts", &(MAIL.to_string() + CALS)), ("relationships", &more)]).await;
+    assert_eq!((done["waiting"].as_i64(), sees(&w, "cal@example.com").await), (Some(0), vec!["Ben".to_string()]), "{done}");
+    assert_eq!(log(&w, "person.email_decided").await.len(), 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn rights_given_at_the_desk_need_the_email_too(pool: PgPool) {
+    let w = World::new(pool).await;
+    brought(&w).await;
+    let staff = w.staff().await;
+    let cal = person(&w, "Cal").await;
+    let r = give(&w, &staff, json!({})).await;
+    assert_eq!((r.status.as_u16(), r.body["type"].as_str()), (409, Some("email_undecided")), "{}", r.body);
+    assert!(r.body["detail"].as_str().unwrap().contains("cal@example.com"), "{}", r.body);
+    assert_eq!(give(&w, &staff, json!({ "emails": ["other@example.com"] })).await.status, 409);
+    let r = give(&w, &staff, json!({ "emails": ["Cal@example.com"] })).await;
+    assert_eq!((r.status.as_u16(), sees(&w, "cal@example.com").await), (201, vec!["Ben".to_string()]), "{}", r.body);
+
+    // A tie that is over is brought back like a new one.
+    let end = format!("/v1/relationships/{}/end", r.body["id"].as_str().unwrap());
+    let over = staff.send("POST", &end, r.body["version"].as_i64(), Some(json!({}))).await.body;
+    w.run("INSERT INTO people.person_contact (id, person_id, kind, value) SELECT gen_random_uuid(), id, 'email', 'cal.too@example.com' FROM people.person WHERE first_name = 'Cal'").await;
+    let path = format!("/v1/relationships/{}", over["id"].as_str().unwrap());
+    let back = async |emails: &[&str]| {
+        let body = json!({ "rights": ["view"], "ends_on": null, "emails": emails });
+        staff.send("PATCH", &path, over["version"].as_i64(), Some(body)).await
+    };
+    assert_eq!(back(&[]).await.body["type"], "email_undecided");
+    assert_eq!(back(&["cal.too@example.com"]).await.status, 200);
+    let shown = staff.get(&format!("/v1/people/{cal}")).await.body;
+    assert!(shown["contacts"].as_array().unwrap().iter().all(|c| c["decided"] == true), "{shown}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_email_nobody_decided_about_opens_no_rights_that_were_there_before(pool: PgPool) {
+    let w = World::new(pool).await;
+    let key = key(&w).await;
+    let staff = w.staff().await;
+    bring(&w, &key, &[("people", THREE)]).await;
+    assert_eq!(give(&w, &staff, json!({})).await.status, 201);
+    w.run("INSERT INTO people.person_contact (id, person_id, kind, value) SELECT gen_random_uuid(), id, 'email', 'cal@example.com' FROM people.person WHERE first_name = 'Cal'").await;
+    assert_eq!(sees(&w, "cal@example.com").await, Vec::<String>::new());
+    // Staff who look at the record say whose it is, with the email that is there already. A key does not.
+    let cal = person(&w, "Cal").await;
+    let path = format!("/v1/people/{cal}/email");
+    let body = json!({ "email": "cal@example.com", "how": "Came to the desk with a passport" });
+    let at = staff.get(&format!("/v1/people/{cal}")).await.body["version"].as_i64();
+    let by_key = Client { app: w.app.clone(), headers: key.headers.clone() }.with("if-match", &format!("\"{}\"", at.unwrap()));
+    assert_eq!(by_key.send("PUT", &path, Some(body.clone())).await.status, 403);
+    assert_eq!(staff.send("PUT", &path, at, Some(body)).await.status, 200);
+    assert_eq!(sees(&w, "cal@example.com").await, vec!["Ben"]);
+    // Once it is gone, somebody else may have it. It comes back without the decision.
+    w.run("UPDATE people.person_contact SET ended_at = now() WHERE value = 'cal@example.com'").await;
+    w.run("UPDATE people.person_contact SET ended_at = NULL WHERE value = 'cal@example.com'").await;
+    assert_eq!(sees(&w, "cal@example.com").await, Vec::<String>::new());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_record_that_a_key_makes_has_an_email_nobody_decided_about(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (key, staff) = (key(&w).await, w.staff().await);
+    let new = |first: &str| json!({ "first_name": first, "last_name": "Reed", "birth_date": "1985-01-01", "email": format!("{first}@example.com") });
+    let (dee, eli) = (key.send("POST", "/v1/people", Some(new("Dee"))).await.body, staff.post("/v1/people", new("Eli")).await.body);
+    let decided = async |who: &Value| {
+        let shown = staff.get(&format!("/v1/people/{}", who["id"].as_str().unwrap())).await.body;
+        shown["contacts"][0]["decided"].as_bool()
+    };
+    assert_eq!((decided(&dee).await, decided(&eli).await), (Some(false), Some(true)));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_records_made_one_bring_no_email_to_rights_unseen(pool: PgPool) {
+    let w = World::new(pool).await;
+    brought(&w).await;
+    let staff = w.staff().await;
+    let (ada, ben, cal) = (person(&w, "Ada").await, person(&w, "Ben").await, person(&w, "Cal").await);
+    let tie = json!({ "from_person_id": ada, "to_person_id": ben, "kind": "guardian", "rights": ["view"] });
+    assert_eq!(staff.post("/v1/relationships", tie).await.status, 201);
+    for (keep, gone) in [(ada, cal), (cal, ada)] {
+        let both = staff.get(&format!("/v1/people/{keep}/merge/{gone}")).await.body;
+        assert_eq!(both["undecided"], json!(["cal@example.com"]), "{both}");
+    }
+    let both = staff.get(&format!("/v1/people/{ada}/merge/{cal}")).await.body;
+    let join = async |emails: &[&str]| {
+        let body = json!({ "other_id": cal, "other_version": both["other"]["version"], "reason": "Same card", "emails": emails });
+        staff.send("POST", &format!("/v1/people/{ada}/merge"), both["keep"]["version"].as_i64(), Some(body)).await
+    };
+    let r = join(&[]).await;
+    assert_eq!((r.status.as_u16(), r.body["type"].as_str()), (409, Some("email_undecided")), "{}", r.body);
+    assert_eq!(join(&["cal@example.com"]).await.status, 200);
+    assert_eq!((sees(&w, "cal@example.com").await, sees(&w, "ada@example.com").await), (vec!["Ben".to_string()], vec!["Ben".to_string()]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_merge_without_rights_keeps_the_doubt_about_an_email(pool: PgPool) {
+    let w = World::new(pool).await;
+    brought(&w).await;
+    let staff = w.staff().await;
+    let (ada, ben, cal) = (person(&w, "Ada").await, person(&w, "Ben").await, person(&w, "Cal").await);
+    let both = staff.get(&format!("/v1/people/{cal}/merge/{ada}")).await.body;
+    let body = json!({ "other_id": ada, "other_version": both["other"]["version"], "reason": "Same card" });
+    assert_eq!(staff.send("POST", &format!("/v1/people/{cal}/merge"), both["keep"]["version"].as_i64(), Some(body)).await.status, 200);
+    let tie = json!({ "from_person_id": cal, "to_person_id": ben, "kind": "guardian", "rights": ["view"] });
+    let r = staff.post("/v1/relationships", tie).await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    let detail = r.body["detail"].as_str().unwrap();
+    assert!(detail.contains("cal@example.com") && !detail.contains("ada@example.com"), "{detail}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn emails_from_before_keep_what_they_open_and_open_nothing_new(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (key, staff) = (key(&w).await, w.staff().await);
+    let tie = format!("{TIE}R1,P1,P2,guardian,view,,\n");
+    let (id, _) = bring(&w, &key, &[("people", THREE), ("relationships", &tie)]).await;
+    assert_eq!(settle(&staff, &id, &waiting(&key, &id).await, true).await.body["settled"], 1);
+    // As an update leaves them: there, and nobody knows who decided.
+    w.run("UPDATE people.email_decision SET decided_by = NULL").await;
+    assert_eq!(sees(&w, "ada@example.com").await, vec!["Ben"]);
+    let (_, done) = bring(&w, &key, &[("people", THREE), ("contacts", MAIL), ("relationships", &tie)]).await;
+    assert_eq!((done["waiting"].as_i64(), sees(&w, "ada@example.com").await), (Some(0), vec!["Ben".to_string()]), "nobody is asked about every parent: {done}");
+    let (ada, cal) = (person(&w, "Ada").await, person(&w, "Cal").await);
+    let more = json!({ "from_person_id": ada, "to_person_id": cal, "kind": "guardian", "rights": ["view"] });
+    assert_eq!(staff.post("/v1/relationships", more).await.body["type"], "email_undecided");
+    // Files that a person brings settle all that are in them.
+    bring(&w, &browser(&w, &staff), &[("contacts", MAIL)]).await;
+    assert_eq!(w.count("SELECT count(*) FROM people.email_decision WHERE decided_by IS NULL").await, 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_household_and_a_company_give_no_rights(pool: PgPool) {
+    let w = World::new(pool).await;
+    let key = brought(&w).await;
+    let staff = w.staff().await;
+    let homes = "id,name,primary_person_id\nH1,Moss,P3\n";
+    let places = "id,household_id,person_id,role\nM1,H1,P3,primary\nM2,H1,P2,child\n";
+    let (_, done) = bring(&w, &key, &[("people", THREE), ("households", homes), ("household_members", places)]).await;
+    assert_eq!(done["waiting"], 0, "{done}");
+    let company = staff.post("/v1/companies", json!({ "name": "Gull Boatyard", "contact_email": "cal@example.com" })).await.body;
+    let listed = json!({ "people": [{ "email": "cal@example.com" }, { "email": "ben@example.com", "name": "Ben Moss" }] });
+    let r = staff.post(&format!("/v1/companies/{}/people", company["id"].as_str().unwrap()), listed).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    assert_eq!(sees(&w, "cal@example.com").await, Vec::<String>::new());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn answers_keep_the_name_of_whoever_gave_them(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (key, ivy) = (key(&w).await, browser(&w, &w.staff().await));
+    let text = "Member ID,First Name,Last Name,Date of Birth\n1,Dee,Reed,1990-01-01\n";
+    let send = async |name: &str| {
+        let made = ivy.send("POST", "/v1/imports", Some(json!({ "files": [{ "name": name, "size": text.len() }] }))).await;
+        let id = made.body["id"].as_str().unwrap().to_string();
+        w.app.files.put(&format!("imports/{id}/0"), text.into()).await.unwrap();
+        ivy.send("POST", &format!("/v1/imports/{id}/check"), None).await;
+        w.app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+        id
+    };
+    let first = send("members 1.csv").await;
+    let path = format!("/v1/imports/{first}/mapping");
+    let mut recipe = ivy.get(&path).await.body["recipe"].clone();
+    recipe["defaults"] = json!({ "club": "Tidewater", "time_zone": "America/New_York", "currency": "USD", "country": "US", "cadence": "monthly" });
+    recipe["source"] = json!("tidewater-old");
+    assert_eq!(key.send("PUT", &path, Some(recipe)).await.status, 202);
+    w.app.run(Job::Check(first.parse().unwrap()), None).await.unwrap();
+    load(&w, &key, &first, false).await;
+    let second = send("members 2.csv").await;
+    let name: String =
+        sqlx::query_scalar("SELECT mapped_by ->> 'name' FROM platform.import_batch WHERE id = $1::uuid").bind(&first).fetch_one(&w.app.pool).await.unwrap();
+    let seen = ivy.get(&format!("/v1/imports/{second}/mapping")).await.body;
+    assert_eq!((&seen["remembered"], seen["remembered_by"].as_str()), (&json!(true), Some(name.as_str())), "{seen}");
+
+    // A delivery that Harbor matched by itself has them from the same key, also when a person presses Load.
+    let batch = Uuid::now_v7();
+    sqlx::query(
+        "WITH f AS (INSERT INTO platform.feed (id, source) VALUES (gen_random_uuid(), 'tidewater-old') RETURNING id)
+         INSERT INTO platform.import_batch (id, name, state, started_by, source, feed_id) SELECT $1, 'x', 'checking', b.started_by, b.source, f.id FROM f, platform.import_batch b WHERE b.id = $2::uuid",
+    )
+    .bind(batch)
+    .bind(&first)
+    .execute(&w.app.pool)
+    .await
+    .unwrap();
+    let files = harbor_core::check::Folder::from([("members 1.csv".to_string(), text.as_bytes().to_vec())]);
+    assert!(harbor::moves::feeds::recipe(&w.app, batch, &files).await.unwrap().is_some());
+    let by: Option<String> =
+        sqlx::query_scalar("SELECT mapped_by ->> 'name' FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&w.app.pool).await.unwrap();
+    assert_eq!(by, Some(name));
 }

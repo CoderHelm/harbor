@@ -223,8 +223,22 @@ async fn two_records_become_one_and_nothing_is_lost(pool: PgPool) {
         till.send("POST", "/v1/invoices", Some(json!({ "account_id": theirs_pays, "lines": [{ "description": "Towel", "amount_minor": 1_000 }] }))).await;
     assert_eq!(made.status, 201, "{}", made.body);
     let kind = c.desk.get(&format!("/v1/people/{ADA}/family")).await.body["kinds"][0]["code"].clone();
-    ok(&c, "POST", "/v1/relationships", None, json!({ "from_person_id": CAM, "to_person_id": DOT, "kind": kind, "rights": ["sign_for"] })).await;
-    ok(&c, "POST", "/v1/relationships", None, json!({ "from_person_id": ADA, "to_person_id": DOT, "kind": kind, "rights": ["view"] })).await;
+    ok(
+        &c,
+        "POST",
+        "/v1/relationships",
+        None,
+        json!({ "from_person_id": CAM, "to_person_id": DOT, "kind": kind, "rights": ["sign_for"], "emails": ["ada@example.com"] }),
+    )
+    .await;
+    ok(
+        &c,
+        "POST",
+        "/v1/relationships",
+        None,
+        json!({ "from_person_id": ADA, "to_person_id": DOT, "kind": kind, "rights": ["view"], "emails": ["ada@example.com"] }),
+    )
+    .await;
     ok(&c, "POST", "/v1/relationships", None, json!({ "from_person_id": ADA, "to_person_id": CAM, "kind": kind, "rights": ["view"] })).await;
 
     let both = c.desk.get(&format!("/v1/people/{ADA}/merge/{CAM}")).await.body;

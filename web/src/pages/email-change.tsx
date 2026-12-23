@@ -15,9 +15,11 @@ export function EmailChange({ person: p, old, onClose }: { person: Person; old?:
     onClose, () => "Email saved.",
   );
   const wrong = wrongIn(save);
+  const same = email.trim() === (old?.value ?? "");
   return (
-    <Ask title={`Email of ${p.first_name} ${p.last_name}`} button="Save" ready={email.trim() !== (old?.value ?? "")} save={save} onClose={onClose} fields={["email", "how"]}>
-      {old && <p>We tell {old.value} that it changed, and whoever reads it can say that it was not them. Websites and apps signed in with it are signed out, and nothing can be paid online until {p.first_name} signs in with the new one.</p>}
+    <Ask title={`Email of ${p.first_name} ${p.last_name}`} button="Save" ready={!same || old?.decided === false} save={save} onClose={onClose} fields={["email", "how"]}>
+      {old?.decided === false && same && <p>No person has decided yet that this is the email of {p.first_name}. Save it as it is to say so. Nothing else changes, and nobody is told.</p>}
+      {old && !same && <p>We tell {old.value} that it changed, and whoever reads it can say that it was not them. Websites and apps signed in with it are signed out, and nothing can be paid online until {p.first_name} signs in with the new one.</p>}
       <Field label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} hint={old && "Empty takes it away."} error={wrong("email")} autoComplete="off" />
       <Field label="How do you know it is theirs?" value={how} onChange={(e) => setHow(e.target.value)} hint="Such as: came to the desk with a passport." maxLength={200} error={wrong("how")} autoComplete="off" />
     </Ask>

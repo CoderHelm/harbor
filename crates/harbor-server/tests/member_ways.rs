@@ -444,6 +444,11 @@ async fn a_password_works_only_where_the_club_wants_it(pool: PgPool) {
     let (known, _) = said(ADA, 1).await;
     let (unknown, _) = said("nobody@example.com", 1).await;
     assert_eq!(known, unknown);
+    // Tries are counted by the quarter of an hour, so all of these have to be in the same one.
+    let left = 900 - chrono::Utc::now().timestamp() % 900;
+    if left < 60 {
+        tokio::time::sleep(std::time::Duration::from_secs(left as u64 + 1)).await;
+    }
     let (many, page) = said(ADA, 6).await;
     assert!(many.contains("Too many tries"));
     assert!(page.post("/v1/oauth/password", &[("password", GOOD)]).await.text.contains("Too many tries"));

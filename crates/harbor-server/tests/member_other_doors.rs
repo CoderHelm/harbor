@@ -514,6 +514,10 @@ async fn settling_one_changed_email_settles_all_of_them(pool: PgPool) {
     let settle = format!("/v1/email-changes/{one}/settle");
     assert_eq!(staff.post(&settle, json!({ "how": "Came with a passport" })).await.body["type"], "still_there");
     assert_eq!(staff.post(&settle, json!({ "how": "Came with a passport", "theirs": true })).await.status, 204);
+    let sql = "SELECT after - 'with_id' FROM platform.audit_log WHERE action = 'person.email_settled'";
+    let written: Value = sqlx::query_scalar(sql).fetch_one(&w.app.pool).await.unwrap();
+    let email: String = sqlx::query_scalar("SELECT email FROM members.email_change WHERE id = $1").bind(one).fetch_one(&w.app.pool).await.unwrap();
+    assert_eq!(written, json!({ "reason": "Came with a passport", "email": email, "theirs": true }));
     assert_eq!(staff.get("/v1/email-changes").await.body, json!([]));
     w.sign_in(ADA, None).await;
 }
@@ -746,6 +750,41 @@ async fn staff_see_which_sign_ins_are_not_tied_to_the_device(pool: PgPool) {
     assert_eq!(list.as_array().unwrap().iter().filter(|s| s["tied"] == false).count(), 1, "{list}");
     let app = staff.get("/v1/apps").await.body[0].clone();
     assert_eq!((app["signed_in"].as_i64(), app["not_tied"].as_i64()), (Some(2), Some(1)), "{app}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_app_without_a_secret_keeps_its_sign_ins_tied(pool: PgPool) {
+    let w = World::new(pool).await;
+    let staff = w.staff().await;
+    let made = staff.post("/v1/apps", json!({ "name": "Phone", "origins": [], "redirects": [BACK], "scopes": ["profile"] })).await.body;
+    let path = format!("/v1/apps/{}", made["id"].as_str().unwrap());
+    let loosen = async || {
+        let now = staff.get(&format!("{path}/proof")).await.body;
+        staff.send("PUT", &format!("{path}/proof"), now["version"].as_i64(), Some(json!({ "needs_key": false }))).await
+    };
+    let r = loosen().await;
+    assert_eq!((r.status.as_u16(), r.body["field"].as_str()), (422, Some("needs_key")), "{}", r.body);
+    let at = staff.get(&format!("{path}/proof")).await.body["version"].as_i64();
+    let secret = staff.send("POST", &format!("{path}/secret"), at, Some(json!({}))).await;
+    assert!(secret.status.is_success(), "{}", secret.body);
+    assert_eq!(loosen().await.body["needs_key"], false);
+}
+
+/// Staff settle a changed email while somebody objects to it. One of them waits for the other, and nothing is settled unseen.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_objection_that_arrives_while_staff_settle_is_not_lost(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (id, staff) = (changed(&w).await, w.staff().await);
+    let mut other = w.app.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM people.person WHERE first_name = 'Ada' FOR UPDATE").execute(&mut *other).await.unwrap();
+    let objects = async {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        sqlx::query("UPDATE members.email_change SET objected_at = now()").execute(&mut *other).await.unwrap();
+        other.commit().await.unwrap();
+    };
+    let path = format!("/v1/email-changes/{id}/settle");
+    let (settled, ()) = tokio::join!(staff.post(&path, json!({ "how": "Came with a passport" })), objects);
+    assert_eq!(settled.body["type"], "still_there", "{}", settled.body);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

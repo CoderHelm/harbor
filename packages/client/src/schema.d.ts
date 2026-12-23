@@ -1766,8 +1766,8 @@ export interface paths {
         get: operations["importWaiting"];
         put?: never;
         /**
-         * Allow what waits of an import, or leave it out. A person who signed in within the last ten minutes does this, at a club that knows
-         *     everybody it is about.
+         * Allow what waits of an import, or leave it out. Allowing rights also decides that the emails of whoever gets them are
+         *     theirs. A person who signed in within the last ten minutes does this, at a club that knows everybody it is about.
          */
         post: operations["settleImportWaiting"];
         delete?: never;
@@ -3683,7 +3683,8 @@ export interface paths {
         get?: never;
         /**
          * Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on
-         *     it end, and money online waits until somebody signs in with the new one. A person who
+         *     it end, and money online waits until somebody signs in with the new one. Sending the one that is there changes nothing but
+         *     says that it is theirs, which it needs before they act for somebody with it. A person who
          *     signed in within the last ten minutes does this, and only one who looks after members at every club that knows this one or anybody they hold rights over.
          */
         put: operations["changeEmail"];
@@ -4127,7 +4128,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Give one person rights for another. A person who signed in within the last ten minutes does this, at a club that knows both. */
+        /**
+         * Give one person rights for another. A person who signed in within the last ten minutes does this, at a club that knows both.
+         *     It is refused with `email_undecided` as long as nobody has decided whose an email of the one who gets them is.
+         */
         post: operations["addRelationship"];
         delete?: never;
         options?: never;
@@ -5278,6 +5282,15 @@ export interface components {
             instructor_id: string;
             note?: string | null;
         };
+        AskEmail: {
+            /**
+             * @description Whether a person at the club decided that it is theirs. Nobody did when a key or a feed brought it, or when it was
+             *     there before Harbor kept that. Allowing rights for them decides it.
+             */
+            decided: boolean;
+            /** @example ada@example.com */
+            email: string;
+        };
         AskNow: {
             /** @description What the report is usually called. */
             called: string;
@@ -5300,6 +5313,8 @@ export interface components {
         AskPerson: {
             /** Format: date */
             birth_date?: string | null;
+            /** @description Every email they can sign in with now, the main one first. */
+            emails: components["schemas"]["AskEmail"][];
             /** Format: uuid */
             id: string;
             /** @description Their record came with this import. */
@@ -6087,6 +6102,11 @@ export interface components {
         Contact: {
             city?: string | null;
             country?: string | null;
+            /**
+             * @description Whether a person at the club decided that this email is theirs. Until then they act for nobody new with it, and for
+             *     nobody at all when a key, a feed or the member brought it. Null for what is no email.
+             */
+            decided?: boolean | null;
             /** Format: uuid */
             id: string;
             is_primary: boolean;
@@ -7670,6 +7690,8 @@ export interface components {
             recipe: components["schemas"]["Recipe"];
             /** @description The answers of an earlier import from the same files are filled in. */
             remembered: boolean;
+            /** @description Whose answers those are, when Harbor knows. Look them over, since you answer for them once you save. */
+            remembered_by?: string | null;
             review: components["schemas"]["Review"];
             tables: components["schemas"]["Sketch"][];
             /** @description Harbor's words for each field that has only a few. */
@@ -7967,6 +7989,8 @@ export interface components {
             state: string;
         };
         Merge: {
+            /** @description What `comparePeople` has in `undecided`, once you looked at them and know that they are this person's. */
+            emails?: string[];
             /** Format: uuid */
             other_id: string;
             /**
@@ -8823,6 +8847,11 @@ export interface components {
             name: string;
         };
         NewTie: {
+            /**
+             * @description The emails of whoever gets the rights that you looked at and that are theirs. Needed for each one with `decided`
+             *     false on their record, since whoever reads it can use these rights.
+             */
+            emails?: string[];
             /** Format: date */
             ends_on?: string | null;
             /**
@@ -9141,6 +9170,11 @@ export interface components {
             settles: string[];
             /** @description What has to be put right first. Empty when they can be made one. */
             stops: components["schemas"]["MergeStop"][];
+            /**
+             * @description Emails of either that no person has decided about, when one of them holds rights over somebody else. Whoever reads
+             *     one can use these rights afterwards, so `mergePeople` takes them in `emails` from whoever looked at them.
+             */
+            undecided: string[];
         };
         /** @description A document that still has to be signed. */
         Paper: {
@@ -11289,6 +11323,8 @@ export interface components {
             won: number;
         };
         TieChange: {
+            /** @description As in `addRelationship`. Only more rights or a later end need it. */
+            emails?: string[];
             /**
              * Format: date
              * @description The last day they hold. Null for no end.

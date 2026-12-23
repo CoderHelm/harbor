@@ -8,7 +8,7 @@ import { Button, Failed, Loading, More, Section, Tick, toast } from "../ui";
 
 /** Tells one person from another of the same name. */
 function Who({ of }: { of: Schemas["AskPerson"] }) {
-  return <small><Link className="link" to={`/members/${of.id}`}>{of.name}</Link>, {of.birth_date ? `born ${date(of.birth_date)}` : "no birth date"}{of.is_new && ", new with this import"}</small>;
+  return <small><Link className="link" to={`/members/${of.id}`}>{of.name}</Link>, {of.birth_date ? `born ${date(of.birth_date)}` : "no birth date"}{of.is_new && ", new with this import"}{of.emails.length > 0 && `. ${of.emails.map((e) => e.email + (e.decided ? "" : ", which nobody has confirmed")).join("; ")}`}</small>;
 }
 
 /** Rights, emails and birth dates that came without a person who may decide them. Whoever allows them has seen them, so nothing is chosen at first. */
@@ -42,7 +42,7 @@ export function Waiting({ import: i }: { import: Schemas["Import"] }) {
   const act = (allow: boolean) => { if (!settle.isPending) settle.mutate(allow); };
   return (
     <Section title={`${many(i.waiting, "row")} for a person to allow`}>
-      <p>These give somebody rights over another person, give an email to somebody who has such rights, or change whether somebody is an adult. Everything else is loaded. Open the people and look before you choose.</p>
+      <p>These give somebody rights over another person, give an email to somebody who has such rights, or change whether somebody is an adult. Everything else is loaded. Open the people and look before you choose. Allowing a right also says that every email of whoever gets it is theirs.</p>
       {settle.error && <Failed error={settle.error} />}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !rows.length ? <p className="quiet">Staff at the clubs of these people can see them.</p> : (
         <>

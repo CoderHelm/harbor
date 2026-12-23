@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{self, Answer, Begin, audit, event, expected_version};
+use crate::emails;
 use crate::error::{Error, Problem, Result};
 
 /// How members sign in here.
@@ -188,6 +189,11 @@ pub async fn save_app_proof(
     if body.needs_key && setting(tx).await?.address.is_none() {
         return Err(Error::invalid("needs_key", "Save Harbor's own address first."));
     }
+    if before.needs_key && !body.needs_key && !before.has_secret {
+        let detail =
+            "Without a secret this is all that keeps a copied sign-in from working elsewhere. Make a secret first, if the app has a server that can keep one.";
+        return Err(Error::invalid("needs_key", detail));
+    }
     sqlx::query("UPDATE members.app SET run_by = $2, needs_key = $3, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(run_by)
@@ -326,11 +332,16 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     };
     let tx = &mut change.tx;
     let actor = caller.actor();
-    let person: Option<Uuid> = sqlx::query_scalar("SELECT person_id FROM members.email_change WHERE id = $1 AND settled_at IS NULL FOR UPDATE")
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await?;
-    let person = person.ok_or_else(|| Error::not_found("changed email"))?;
+    let about: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT person_id, email FROM members.email_change WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
+    let (person, email) = about.ok_or_else(|| Error::not_found("changed email"))?;
+    // Their record first, so that an objection that arrives now is seen below or waits until this is over.
+    sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut **tx).await?;
+    let open: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM members.email_change WHERE id = $1 AND settled_at IS NULL)").bind(id).fetch_one(&mut **tx).await?;
+    if !open {
+        return Err(Error::not_found("changed email"));
+    }
     if !body.theirs {
         let still: Option<String> = sqlx::query_scalar(crate::db::fixed(format!(
             "SELECT email FROM ({CHANGES}) o WHERE person_id = $2 AND objected_at IS NOT NULL AND still_there ORDER BY made_at DESC LIMIT 1"
@@ -349,6 +360,10 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    audit(tx, &actor, "person.email_settled", ("person", person), Some(person), None, Some(json!({ "reason": how, "with_id": id }))).await?;
+    // Only the email they were asked about. Another one that nobody decided about stays that.
+    let theirs: Vec<String> = emails::undecided(tx, person).await?.into_iter().filter(|e| *e == email).collect();
+    emails::keep(tx, person, &theirs, &actor).await?;
+    let after = json!({ "reason": how, "with_id": id, "email": email, "theirs": body.theirs });
+    audit(tx, &actor, "person.email_settled", ("person", person), Some(person), None, Some(after)).await?;
     change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &())?).await
 }

@@ -67,6 +67,8 @@ Some rows decide who can sign in and act for whom:
 
 If somebody else or a script sent the files, or matched them, everything but these rows is loaded. They wait on this page under **For a person to allow**. Open the people, tick what is right, and press **Allow** or **Leave out**.
 
+A right can wait in your own load too. That is when whoever gets it has an email in Harbor that a script brought and that is not in your files. The row names the email. Allowing the right says that the email is theirs.
+
 A file that is not the one that was checked is refused. Send it again.
 
 ## 5. Prove
