@@ -120,6 +120,7 @@ People can be chosen by member, plan or club, in two ways. **Trying** loads only
 ### Switching, and going back
 
 - A switch is one transaction in a job. It has happened or it has not. It can be asked for twice and stopped before.
+- A switch or a way back whose job was lost is begun again by the regular work when nobody holds its lock: after five minutes, or within the hour on a server that many teams share. After three tries it is left as it is, the start page and an event say so, and a person presses **Go on**. Going on never lets Harbor charge anybody.
 - Five gates come first: the data agrees, billing matches, every payer can be charged, desk staff are trained and signed in, going back was rehearsed. Somebody with the right to manage settings can pass one over with a reason, which is audited.
 - A copy of what Harbor held is written at the switch. Going back compares with it, and gives out every change as a list to type in and as files in the import format. While a change is not in the old system yet, no import writes over it.
 - Going back is refused while a payment is on its way, because the old system could take the same money again.

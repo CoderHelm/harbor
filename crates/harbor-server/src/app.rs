@@ -20,7 +20,7 @@ use crate::error::{Error, Result};
 use crate::files::Files;
 use crate::hosted::Place;
 use crate::hosted::teams::{Team, help};
-use crate::moves::{self, after, connections, feeds, look, owner, payers, proof, shares, sheet, steps, turn};
+use crate::moves::{self, after, again, connections, feeds, look, owner, payers, proof, shares, sheet, steps, turn};
 use crate::reader::outside::{self, Outside};
 use crate::signin::{self, Install};
 use crate::{
@@ -219,13 +219,16 @@ impl App {
         Ok(())
     }
 
-    /// Billing runs nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, and card readers.
+    /// Billing runs and switches nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, and card readers.
     async fn follow(&self) -> Result<()> {
         if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
             tracing::error!(error = %e, "billing runs could not be carried on");
         }
         if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
             tracing::error!(error = %e, "could not follow the pages payers have open");
+        }
+        if let Err(e) = Box::pin(again::take_up(self, false)).await {
+            tracing::error!(error = %e, "switches that stood still could not be begun again");
         }
         let fed = Box::pin(feeds::look(self)).await;
         if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
@@ -398,6 +401,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(turn::start))
         .routes(routes!(turn::stop))
         .routes(routes!(turn::back))
+        .routes(routes!(again::go_on))
         .routes(routes!(turn::payers))
         .routes(routes!(turn::payers_file))
         .routes(routes!(turn::confirm))

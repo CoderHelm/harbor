@@ -997,8 +997,27 @@ async fn a_lost_import_is_taken_up_in_its_own_team(pool: PgPool) {
         let told: i32 = sqlx::query_scalar("SELECT cardinality(brought) FROM platform.connection").fetch_one(&app.pool).await.unwrap();
         (told, app.files.list("incoming/").await.unwrap().len())
     };
+    // A switch that was lost at both as well, and somebody is at the first one.
+    let turn = Uuid::now_v7();
+    for app in &apps {
+        sqlx::raw_sql("INSERT INTO platform.move (id, name, size, switch_on, billing_day) VALUES (gen_random_uuid(), 'Tidewater', 'small', current_date, 1);")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO platform.move_turn (id, move_id, what, name, started_by, begun_at) SELECT $1, id, 'club', name, '{}', now() - interval '6 minutes' FROM platform.move")
+            .bind(turn)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    let mut switching = apps[0].pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)").bind(db::lock_key(&format!("turn {turn}"))).execute(&mut *switching).await.unwrap();
     // Nobody does the jobs that are started here, so both checks are lost.
     s.teams.tidy_all().await.unwrap();
+    for (app, tries) in apps.iter().zip([0i16, 1]) {
+        assert_eq!(sqlx::query_scalar::<_, i16>("SELECT taken_up FROM platform.move_turn").fetch_one(&app.pool).await.unwrap(), tries);
+    }
+    drop(switching);
     let stand_still = async || {
         for app in &apps {
             sqlx::query("UPDATE platform.import_batch SET updated_at = now() - interval '21 minutes'").execute(&app.pool).await.unwrap();

@@ -17,6 +17,8 @@ Decide on the first evening. After a week the list of changes is long, and after
 3. Harbor compares everything with how it was at the switch. That is the list of changes.
 4. Your old system is in charge again, and Harbor follows it as before.
 
+If Harbor is cut off in the middle, nothing is half done, and it begins again by itself within ten minutes, or within an hour on a server that many teams share. After three tries it stops, and the start page and the switch say why. Press **Go on**. Harbor charges nobody meanwhile.
+
 If a payment is still on its way to the bank, Harbor names the payer and asks you to wait for it. If it did not, the old system could take the same money again. This also counts when only a few members go back and the payment is from their company, or from a parent who does not go back with them.
 
 ## Bills that several people pay
