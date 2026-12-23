@@ -6,4 +6,4 @@ Say what you found, how to reproduce it and what it lets someone do. Use invente
 
 You will get an answer within five working days. A fix is released before the details are published, and you are credited if you want to be.
 
-Harbor has no stable release yet. Fixes land on `main`.
+Fixes land on `main`.

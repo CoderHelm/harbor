@@ -49,24 +49,17 @@ export const freeze = screen("Members", "Everyone", "Every change is shown like 
   + `<div><p class="ui-head">What changes</p>${facts([["Jan 1, 2027", "Frozen, $15.00 a month"], ["Feb 1, 2027", "$79.00 a month"], ["Next payment", "$15.00 on Jan 1, 2027", "It was $79.00 on Jan 1, 2027."]])}</div></div>`
   + `<p class="ui-go ui-end">${pill("Cancel")}${pill("Freeze until Jan 31, 2027", "black")}</p>`);
 
-/** What the desk shows when a card is scanned. `under` is what stands below the answer. */
-const person = (under) => `<div class="ui-who"><span class="face big" aria-hidden="true">TO</span><div><p class="ui-name">Theo Okafor</p><p class="ui-sub">One Club</p><p class="ui-answer good">Come in</p>${under}</div></div>`;
-export const desk = `<figure class="screen"><div class="glass"><div class="ui-top-bar" aria-hidden="true"><b>${mark}Harbor</b><span>Tidewater Harbour</span><time>6:25 PM</time></div>
-<div class="ui ui-desk"><p class="ui-find">theo</p>${person("<p>Booked for Row 45 at 6:30 PM, Rowing Loft.</p>")}<p class="ui-go">${pill("Check in", "black")}${pill("Sell")}</p></div></div>
-<figcaption>Three answers, always as words: Come in, Ask first, Please wait.</figcaption></figure>`;
-
-/** The same scan before and after a club switches. Only who was asked is different. */
-const scan = (when, head, asked) => `<figure class="scan"><figcaption><strong>${when}</strong><span>${head}</span></figcaption><div class="glass"><div class="ui">${person("")}${facts([["Card scanned", "6:25 PM"], ["Decided by", `<b>${asked}</b>`]])}</div></div></figure>`;
-export const twice = `<div class="twice">${scan("Today", "Harbor asks your current system.", "Your current system")}${scan("After the switch", "Harbor decides.", "Harbor")}</div>`;
-
 const panel = (says, body) => `<figure class="screen"><div class="glass"><div class="ui">${body}</div></div><figcaption>${says}</figcaption></figure>`;
+
+export const find = panel("Search opens from every page.", top("oka", "Search, by name, email, phone or card number") + list("People found", ["Name", "Home club", "Status"], [
+  [["Theo Okafor", "theo.okafor@example.com"], "Tidewater Central", "Active"],
+  [["Fay Okafor", "fay.okafor@example.com"], "Tidewater Central", "Active"],
+  [["Mina Okada", "mina.okada@example.com"], "Tidewater North", `Active<small>${owes("$49.00")}</small>`],
+]));
+
 export const proof = panel("Balances are compared the same way.", top("Every row is accounted for and all money agrees", "Four clubs, 1,205 people.") + list("Money, in your files and in Harbor", ["Membership prices", "Your files", "Harbor"], [
   [["Tidewater Foundry", ""], "$24,310.00", "$24,310.00"], [["Tidewater Harbour", ""], "$43,995.00", "$43,995.00"], [["Tidewater Lakeside", ""], "$19,768.00", "$19,768.00"], [["Tidewater North Shore", ""], "$30,439.00", "$30,439.00"],
 ], "money"));
-
-export const charges = panel("Whoever waits is on the list with the days and the amount.", top("Who charges whom", "Tidewater Lakeside, January 2027") + list("Members and who charges them", ["Member", "Charged by", "January"], [
-  [["Amara Okafor", ""], "Your current system", "$145.00"], [["Mira Solberg", ""], "Harbor", "$189.00"], [["Jon Bell", ""], `${bad("Nobody yet")}<small>The last payment has no certain end</small>`, "$129.00"],
-], "short"));
 
 const sum = (title, lines) => `<div><p class="ui-head">${title}</p><dl class="ui-sum">${lines.map(([k, v], n) => `<div${n === lines.length - 1 ? ' class="sum"' : ""}><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>`;
 export const billing = screen("Billing", "Runs", "Nothing is charged until somebody starts it.", top("$47,889.74", "January 2027 at Tidewater Harbour. Nobody has been billed yet.", pill("More") + pill("Start billing", "blue"))
@@ -77,20 +70,3 @@ export const who = panel("Every change has its line, with who made it.", top("Jo
   ["Nov 3, 5:12 PM", ["Froze the One Club membership of Jon Bell", "From Nov 10, 2026. Reason: Knee surgery"], "Lena Marsh"],
   ["Mar 9, 8:30 AM", ["Sold a One Club membership to Jon Bell", "Starts Mar 9, 2026. $129.00 a month"], "Rafael Moss"],
 ], "log"));
-
-/** A club's own website and app, in its own colors, with Harbor's elements in them. They look the same by day and by night, as the club made them. */
-const button = (text, main = false) => `<span class="own-button${main ? " main" : ""}">${text}</span>`;
-const plan = (name, says, price, last) => `<li><div><b>${name}</b><small>${says}</small></div><div><b>${price}</b><small>a month</small></div>${last}</li>`;
-export const website = `<div class="own"><div class="own-bar" aria-hidden="true"><b>Tidewater</b><span>Classes</span><span class="on">Memberships</span><span>Your account</span></div>
-<div class="own-page"><p class="own-title">Memberships</p><ul class="own-plans">
-${plan("All Clubs", "Every club, every day, with pool and courts.", "$189.00", button("Join"))}
-<li class="open"><div><b>One Club</b><small>Your home club, every day.</small></div><div><b>$129.00</b><small>a month</small></div>
-<dl><div><dt>First day</dt><dd>Jan 4, 2027</dd></div><div><dt>Due now</dt><dd>$129.00</dd></div><div><dt>To leave</dt><dd>30 days notice</dd></div></dl>${button("Join and pay $129.00", true)}</li>
-${plan("Off Peak", "Weekdays between ten and four.", "$79.00", button("Join"))}</ul></div></div>`;
-const lesson = (time, name, room, last) => `<li><b>${time}</b><div><b>${name}</b><small>${room}</small></div>${last}</li>`;
-export const phone = `<div class="own phone"><div class="own-bar" aria-hidden="true"><b>Tidewater</b></div>
-<div class="own-page"><p class="own-title">Tuesday, Dec 29</p><p class="own-days" aria-hidden="true">${["Tue 29", "Wed 30", "Thu 31", "Fri 1"].map((d, n) => { const [a, b] = d.split(" "); return `<span${n ? "" : ' class="on"'}>${a}<b>${b}</b></span>`; }).join("")}</p><ul class="own-classes">
-${lesson("7:15 AM", "Morning Flow", "Studio 1, 7 of 22 left", button("Book"))}
-${lesson("5:15 PM", "Swimmers", "Small Pool, 1 of 8 left", button("Book"))}
-${lesson("6:30 PM", "Row 45", "Booked: Noor", button("Cancel"))}
-${lesson("7:30 PM", "Slow Yoga", "Studio 1, 14 of 22 left", button("Book"))}</ul></div></div>`;

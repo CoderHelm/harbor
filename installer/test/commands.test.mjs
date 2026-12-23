@@ -41,7 +41,7 @@ const running = (StackStatus = "CREATE_COMPLETE") => ({
 const cleaned = (it) => assert.equal(it.did("create-bucket").length, it.did("delete-bucket").length);
 
 test("an install asks, waits for a yes, and leaves no bucket behind", async () => {
-  const it = account({ answers: ["", "", "not an email", "ada@example.com", "yes", "no", "yes"] });
+  const it = account({ answers: ["", "", "not an email", "ada@example.com", "", "no", "yes"] });
   assert.equal(await main([], it.io), 0);
   const made = it.did("create-stack")[0];
   const given = JSON.parse(made[made.indexOf("--parameters") + 1]);
@@ -49,6 +49,13 @@ test("an install asks, waits for a yes, and leaves no bucket behind", async () =
   assert.deepEqual(given.find((p) => p.ParameterKey === "DatabaseMin").ParameterValue, "0.5");
   assert.match(it.io.said.at(-1), /https:\/\/x\.example\.com/);
   cleaned(it);
+});
+
+test("the database sleeps only for somebody who says they are trying Harbor out", async () => {
+  const it = account({ answers: ["", "", "ada@example.com", "yes", "no", "yes"] });
+  await main([], it.io);
+  const made = it.did("create-stack")[0];
+  assert.equal(JSON.parse(made[made.indexOf("--parameters") + 1]).find((p) => p.ParameterKey === "DatabaseMin").ParameterValue, "0");
 });
 
 test("an install can start from the database of an earlier one", async () => {
