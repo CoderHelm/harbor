@@ -6,7 +6,7 @@ use chrono::NaiveDate;
 use sqlx::migrate::Migrator;
 use sqlx::pool::PoolConnectionMetadata;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{Connection, PgConnection, PgPool};
 use uuid::Uuid;
 
 pub static MIGRATIONS: Migrator = sqlx::migrate!();
@@ -87,6 +87,13 @@ pub fn lock_key(name: &str) -> i64 {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(name.as_bytes());
     i64::from_be_bytes([hash[0], hash[1], hash[2], hash[3], hash[4], hash[5], hash[6], hash[7]])
+}
+
+/// Frees a lock that belongs to a connection, and closes the connection. Closing alone frees it only a moment later,
+/// and whoever tries for it in between is told that somebody is still at it. If the connection is gone, so is its lock.
+pub(crate) async fn let_go(mut held_by: PgConnection, key: i64) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut held_by).await?;
+    held_by.close().await
 }
 
 /// SQL put together from text written in this program, such as a table name from its own list.

@@ -6,18 +6,20 @@
 .home-page h2 { font-size: clamp(30px, 2.8vw, 44px); line-height: 1.12; letter-spacing: -.028em; }
 .home-page .button { min-height: 46px; padding-inline: 20px; font-size: 16px; }
 
-.home-page .opening .wrap { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 24px 80px; align-items: end; padding-block: 104px 72px; }
-.home-page .lead { font-size: 20px; line-height: 30px; color: var(--quiet); }
+/* A real gym behind the headline, dark enough on the left to read on. The product stands on its lower edge. */
+.home-page .opening { --over: 260px; position: relative; overflow: hidden; background: #15171a; color: #fff; }
+.home-page .opening h1 { color: inherit; }
+.home-page .opening .photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 60% 40%; }
+.home-page .opening::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgb(8 10 12 / .8), rgb(8 10 12 / .5) 45%, rgb(8 10 12 / .06) 80%); }
+.home-page .opening .wrap { position: relative; z-index: 1; padding-block: clamp(96px, 7.4vw, 176px) calc(var(--over) + clamp(80px, 5.4vw, 120px)); }
+.home-page .lead { max-width: 29em; margin-top: 28px; font-size: 20px; line-height: 30px; }
 .home-page .go { margin-top: 28px; }
 
-/* A real pool, and the product standing in it. The photograph goes on below the product. */
-.home-page .stage { position: relative; overflow: hidden; background: #0e4f80; padding-block: 88px; }
-.home-page .water { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 30% 100%; }
-.home-page .stage .wrap { position: relative; }
+.home-page .stage { position: relative; z-index: 1; margin-top: -260px; }
 
 .home-page .screen { display: block; border-radius: 10px; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px rgb(12 13 16 / .12), 0 1px 3px rgb(12 13 16 / .08); }
 .home-page .screen img { width: 100%; }
-.home-page .stage .screen { box-shadow: 0 0 0 1px rgb(4 26 46 / .35); }
+.home-page .stage .screen { box-shadow: 0 0 0 1px rgb(12 13 16 / .14), 0 24px 56px -24px rgb(12 13 16 / .4); }
 
 .home-page .part { padding-block: var(--gap); } .home-page .part.tint { background: var(--tint); } .home-page .part.line .wrap { position: relative; } .home-page .part.line { padding-top: 0; }
 .home-page .part.line .wrap::before { content: ""; position: absolute; inset: calc(var(--gap) * -.5) 32px auto; border-top: 1px solid var(--line); }
@@ -49,15 +51,15 @@
 }
 @media (max-width: 1040px) {
   .home-page { --gap: 104px; }
-  .home-page .opening .wrap { grid-template-columns: minmax(0, 1fr); padding-block: 72px 56px; } .home-page .lead { max-width: 560px; }
-  .home-page .stage { padding-block: 56px; }
+  .home-page .opening { --over: 180px; } .home-page .stage { margin-top: -180px; }
   .home-page .members, .home-page .billing, .home-page .moving, .home-page .own { grid-template-columns: minmax(0, 1fr); } .home-page .members .words { padding: 0; } .home-page .billing .words { order: -1; } .home-page .words > p, .home-page .words > h2 { max-width: 640px; }
 }
 @media (max-width: 700px) {
   .home-page { --gap: 72px; font-size: 17px; line-height: 26px; }
-  .home-page .opening .wrap { padding-block: 40px 32px; gap: 16px; } .home-page .lead { font-size: 18px; line-height: 27px; } .home-page .go { margin-top: 22px; }
+  .home-page .opening { --over: 120px; } .home-page .opening .wrap { padding-block: 64px calc(var(--over) + 56px); } .home-page .lead { margin-top: 18px; font-size: 18px; line-height: 27px; } .home-page .go { margin-top: 22px; }
+  .home-page .opening::after { background: rgb(8 10 12 / .58); }
   .home-page .opening .button { flex: 1; }
-  .home-page .stage { padding-block: 28px; }
+  .home-page .stage { margin-top: -120px; }
   .home-page .members, .home-page .billing, .home-page .moving, .home-page .own { gap: 32px; } .home-page .across { grid-template-columns: minmax(0, 1fr); } .home-page .across + .screen { margin-top: 32px; }
   .home-page .over { padding: 0; } .home-page .over .screen + .screen { position: static; width: auto; margin-top: 16px; padding: 4px 0 0; }
   .home-page .moving .screen { padding: 0; } .home-page .part.line .wrap::before { inset-inline: 20px; }

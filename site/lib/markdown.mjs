@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 import MarkdownIt from "markdown-it";
+import { OLD_ANCHORS } from "../anchors.mjs";
 import { REPO, SITE } from "../config.mjs";
 import { DRAWINGS } from "../drawings.mjs";
 import { inline } from "./draw.mjs";
@@ -98,8 +99,10 @@ export function page(source, file, { picture }) {
   md.renderer.rules.table_close = () => "</table></div>";
   let html = drawings(md.renderer.render(tokens, md.options, {}), file);
   html = html.replace(/<p data-note="(\w+)">/g, '<p><strong class="kind">$1.</strong> ');
-  // A link at each heading, for sending somebody to it.
-  html = html.replace(/<(h[2-4]) id="([^"]+)">([\s\S]*?)<\/\1>/g, (_, h, id, text) => `<${h} id="${id}">${text}<a class="here" href="#${id}" aria-label="Link to ${esc(plain(text))}">#</a></${h}>`);
+  // A link at each heading, for sending somebody to it. A heading that was renamed keeps its old address too.
+  const taken = new Set(headings.map((h) => h.id));
+  const before = (id) => (Object.hasOwn(OLD_ANCHORS, id) ? OLD_ANCHORS[id] : []).filter((old) => !taken.has(old)).map((old) => { taken.add(old); return `<span id="${old}"></span>`; }).join("");
+  html = html.replace(/<(h[2-4]) id="([^"]+)">([\s\S]*?)<\/\1>/g, (_, h, id, text) => `<${h} id="${id}">${before(id)}${text}<a class="here" href="#${id}" aria-label="Link to ${esc(plain(text))}">#</a></${h}>`);
   html = html.replace(/<th><\/th>/g, "<td></td>"); // a heading with nothing in it is no heading
   html = html.replace(/<p>(<figure>[\s\S]*?<\/figure>)<\/p>/g, "$1");
   return { html, title, headings };

@@ -7,7 +7,7 @@ also: ban refuse stop suspend door access behavior
 
 # Block a person
 
-The person cannot buy a membership until the block ends or somebody lifts it, and everybody who opens the page sees why.
+A blocked person cannot buy a membership until the block ends or is lifted, and everyone who opens their page sees why.
 
 1. Open the person and choose **More**, **Block**.
 2. Tick what to stop. Harbor refuses a sale by itself. For coming in and booking it shows the block, and the desk says no.
