@@ -23,7 +23,7 @@ fn no(payment: Uuid, code: &str) -> About {
 
 fn returned(payment: Uuid, code: &str) -> About {
     let About::Dispute { payment_ref, provider_ref, amount_minor, reason, .. } = dispute(payment, PRICE, "lost") else { unreachable!() };
-    About::Dispute { payment_ref, provider_ref, amount_minor, state: "lost".into(), reason, code: Some(code.into()) }
+    About::Dispute { payment_ref, reference: None, provider_ref, amount_minor, state: "lost".into(), reason, code: Some(code.into()) }
 }
 
 /// Lets days go by for every open debt, and does the daily work twice.
@@ -366,7 +366,13 @@ async fn nothing_is_charged_by_itself_from_the_moment_a_payment_is_questioned(po
         let w = billing_help::club(app(pool.clone()), &format!("club{n}"), &["good"]).await;
         w.billed().await;
         let payment = w.last(0).await.0;
-        let warned = About::Warned { payment_ref: format!("demo_{}", payment.simple()), kind: "inquiry".into(), code: Some("28".into()), answer_by: None };
+        let warned = About::Warned {
+            payment_ref: format!("demo_{}", payment.simple()),
+            reference: None,
+            kind: "inquiry".into(),
+            code: Some("28".into()),
+            answer_by: None,
+        };
         assert_eq!(w.notice(warned, "asked").await, StatusCode::OK);
         let steps: Vec<&str> = match state {
             "warned" => vec![],

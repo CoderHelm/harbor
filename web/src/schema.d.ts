@@ -10421,6 +10421,11 @@ export interface components {
             label?: string | null;
             /** @description Why a person should look at it. */
             look?: string | null;
+            /**
+             * @description Whether Harbor gives nothing back for it yet, because only a person has said so far that the provider has it. It can be
+             *     given back at the provider directly.
+             */
+            not_confirmed: boolean;
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;

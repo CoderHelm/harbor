@@ -83,3 +83,6 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+
+-- Harbor's own reference for the payment, when a line of a payout names it.
+ALTER TABLE billing.payout_line ADD COLUMN reference uuid;

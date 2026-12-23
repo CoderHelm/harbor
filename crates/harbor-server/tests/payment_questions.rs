@@ -615,9 +615,21 @@ async fn list(State(books): State<Books>, Path(of): Path<String>, headers: Heade
     Json(json!({ "data": all, "has_more": false }))
 }
 
+async fn single(State(books): State<Books>, Path((_, id)): Path<(String, String)>, headers: HeaderMap) -> (StatusCode, Json<Value>) {
+    let (account, _) = whose(&headers);
+    let b = books.lock().unwrap();
+    if b.silent {
+        return (StatusCode::BAD_GATEWAY, Json(Value::Null));
+    }
+    b.paid
+        .iter()
+        .find(|(k, v)| k.0 == account && v["id"] == id.as_str())
+        .map_or((StatusCode::NOT_FOUND, Json(json!({}))), |(_, v)| (StatusCode::OK, Json(v.clone())))
+}
+
 async fn stripe() -> (Books, String) {
     let books = Books::default();
-    let routes = Router::new().route("/account", get(account)).route("/{of}", post(take).get(list)).with_state(books.clone());
+    let routes = Router::new().route("/account", get(account)).route("/{of}", post(take).get(list)).route("/{of}/{id}", get(single)).with_state(books.clone());
     let at = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = format!("http://{}", at.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(at, routes).await.unwrap() });
@@ -827,7 +839,15 @@ async fn a_refund_of_what_was_taken_back_is_only_looked_for(pool: PgPool) {
         b.files().remove(&key).await.unwrap();
         let payment_ref: String =
             sqlx::query_scalar("SELECT provider_ref FROM billing.payment WHERE id = $1").bind(payment).fetch_one(&b.w.pool).await.unwrap();
-        let about = About::Dispute { payment_ref, provider_ref: format!("dp_{n}"), amount_minor: OWED, state: "lost".into(), reason: None, code: None };
+        let about = About::Dispute {
+            payment_ref,
+            reference: None,
+            provider_ref: format!("dp_{n}"),
+            amount_minor: OWED,
+            state: "lost".into(),
+            reason: None,
+            code: None,
+        };
         let notice = Notice { id: format!("evt_{n}"), kind: "charge.dispute.closed".into(), about, seen: Default::default() };
         let ask = Ask { what: What::Notice { headers: HashMap::new(), body: String::new() }, ..question(&b, "charge").await };
         heard(&b.w.app, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
@@ -844,4 +864,58 @@ async fn a_refund_of_what_was_taken_back_is_only_looked_for(pool: PgPool) {
     assert!(b.look(refunds[0]).await.unwrap().contains("may still go out"));
     assert!(b.look(refunds[1]).await.unwrap().contains("refunded and also taken back"));
     b.w.sound().await;
+}
+
+/// Where a payment can be looked up by its number, Harbor looks before it believes the number that a person typed.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_number_counts_when_stripe_has_this_payment_under_it(pool: PgPool) {
+    let (b, books) = at_stripe(pool, 2).await;
+    let mut asked = Vec::new();
+    for account in &b.w.accounts {
+        let made = b.w.done("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": OWED, "how": "stored" })).await;
+        let key = b.waiting().await;
+        b.stops_before_it_says(&key).await;
+        b.files().remove(&key).await.unwrap();
+        asked.push(made["id"].as_str().unwrap().parse::<Uuid>().unwrap());
+    }
+    run(&b, "UPDATE billing.payment SET state = 'unknown'").await;
+    run(&b, "INSERT INTO billing.put_back (id, why, went_on_at, went_on_by) VALUES (gen_random_uuid(), 'older', now(), '{}')").await;
+    run(&b, "INSERT INTO billing.put_back_ask (id, put_back_id, asked, asked_at, was_open, state) SELECT p.id, b.id, '{}', now(), true, 'listed' FROM billing.payment p, billing.put_back b").await;
+    let app = App { work: Work::Caller, ..b.w.app.clone() };
+    let desk = with_person(&app, EVERYTHING).await;
+    let found = async |payment: Uuid, number: &str| {
+        let body = json!({ "provider_ref": number, "reason": "It is in the list there" });
+        desk.send("POST", &format!("/v1/payments/{payment}/found"), Some(body)).await
+    };
+    let takes = |amount: i64| {
+        for v in books.lock().unwrap().paid.values_mut() {
+            v["amount_received"] = json!(amount);
+        }
+    };
+    // Another member's payment, another amount, and one that is no number at Stripe.
+    takes(OWED);
+    for (number, amount) in [("payment_intents_1", OWED), ("payment_intents_0", OWED - 100), ("payment_intents_0?x=1", OWED)] {
+        takes(amount);
+        let r = found(asked[0], number).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{number}: {}", r.body);
+        assert_eq!(b.state(asked[0]).await, "unknown");
+    }
+    takes(OWED);
+    // No answer: it counts by the person's word, and nothing is given back for it.
+    books.lock().unwrap().silent = true;
+    let r = found(asked[0], "payment_intents_0").await;
+    assert_eq!((r.status, &r.body["state"], &r.body["not_confirmed"]), (StatusCode::OK, &json!("paid"), &json!(true)), "{}", r.body);
+    assert!(r.body["look"].as_str().unwrap().contains("not confirmed"), "{}", r.body);
+    books.lock().unwrap().silent = false;
+    assert_eq!(b.refund(asked[0]).await, StatusCode::CONFLICT);
+    // This one is there, so it counts by Stripe's own word.
+    let r = found(asked[1], "payment_intents_1").await;
+    assert_eq!(
+        (r.status, &r.body["state"], &r.body["not_confirmed"], &r.body["by_word"]),
+        (StatusCode::OK, &json!("paid"), &json!(false), &json!(false)),
+        "{}",
+        r.body
+    );
+    assert_eq!(b.refund(asked[1]).await, StatusCode::CREATED);
+    assert_eq!((b.w.owes(0).await, books.lock().unwrap().paid.len()), (0, 2));
 }

@@ -227,6 +227,11 @@ fn payment_of(item: &Value, provider_ref: &str) -> String {
     text(item, "/originalReference").or_else(|| text(item, "/merchantReference").filter(|r| r.parse::<Uuid>().is_ok())).unwrap_or_else(|| provider_ref.into())
 }
 
+/// Harbor's own reference for a payment. A cancel is named after the payment it stops.
+fn ours(item: &Value) -> Option<Uuid> {
+    text(item, "/merchantReference").and_then(|t| t.strip_prefix("cancel-").unwrap_or(&t).parse().ok())
+}
+
 fn dispute(item: &Value, second: bool, state: &str) -> About {
     let Some(provider_ref) = text(item, "/pspReference") else { return About::Other };
     let payment_ref = payment_of(item, &provider_ref);
@@ -234,15 +239,22 @@ fn dispute(item: &Value, second: bool, state: &str) -> About {
     let amount_minor = item.pointer("/amount/value").and_then(Value::as_i64).unwrap_or(0);
     // The money can leave a second time after a dispute was won, so that is a dispute of its own.
     let provider_ref = if second { format!("{provider_ref}-second") } else { provider_ref };
-    About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason: text(item, "/reason"), code: extra(item, "chargebackReasonCode") }
+    About::Dispute {
+        payment_ref,
+        reference: ours(item),
+        provider_ref,
+        amount_minor,
+        state: state.into(),
+        reason: text(item, "/reason"),
+        code: extra(item, "chargebackReasonCode"),
+    }
 }
 
 /// What a notice is about, when the notice itself says it all.
 fn about(item: &Value) -> About {
     let kind = text(item, "/eventCode").unwrap_or_default();
     let yes = item.get("success").is_some_and(|v| v == "true" || v == &json!(true));
-    // A cancel is named after the payment it stops.
-    let reference = text(item, "/merchantReference").and_then(|t| t.strip_prefix("cancel-").unwrap_or(&t).parse::<Uuid>().ok());
+    let reference = ours(item);
     let Some(provider_ref) = text(item, "/pspReference") else { return About::Other };
     let original = text(item, "/originalReference").unwrap_or_else(|| provider_ref.clone());
     let amount = item.pointer("/amount/value").and_then(Value::as_i64).zip(text(item, "/amount/currency"));
@@ -295,6 +307,7 @@ fn about(item: &Value) -> About {
             Some((amount_minor, _)) if !debit => About::Dispute {
                 provider_ref: format!("capture:{}", payment_of(item, &provider_ref)),
                 payment_ref: payment_of(item, &provider_ref),
+                reference,
                 amount_minor,
                 state: if kind == "CAPTURE" { "won" } else { "open" }.into(),
                 reason: Some(reason()),
@@ -328,6 +341,7 @@ fn about(item: &Value) -> About {
             };
             About::Warned {
                 payment_ref: payment_of(item, &provider_ref),
+                reference,
                 kind: kind.into(),
                 code: extra(item, code),
                 answer_by: extra(item, "defensePeriodEndsAt").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
@@ -401,6 +415,7 @@ pub fn settlement(bytes: &[u8], account: &str) -> Result<Vec<Payout>, String> {
             kind: kind.into(),
             provider_ref: Some(provider_ref).filter(|r| !r.is_empty()),
             payment_ref: Some(get("Psp Reference")).filter(|r| !r.is_empty()),
+            reference: get("Merchant Reference").parse().ok(),
             gross_minor,
             fee_minor: if kind == "fee" { 0 } else { gross_minor - net },
         });

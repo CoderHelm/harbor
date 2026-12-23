@@ -32266,6 +32266,7 @@
           "cause",
           "asked_before",
           "by_word",
+          "not_confirmed",
           "created_at",
           "version"
         ],
@@ -32342,6 +32343,10 @@
               "null"
             ],
             "description": "Why a person should look at it."
+          },
+          "not_confirmed": {
+            "type": "boolean",
+            "description": "Whether Harbor gives nothing back for it yet, because only a person has said so far that the provider has it. It can be\ngiven back at the provider directly."
           },
           "payer": {
             "type": [

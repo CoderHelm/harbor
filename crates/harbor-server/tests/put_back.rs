@@ -5,13 +5,15 @@ mod adyen_help;
 mod billing_help;
 mod common;
 
-use adyen_help::{Mover, files, item, moved};
+use adyen_help::{Mover, Taken, files, item, moved};
 use axum::http::StatusCode;
-use common::{Client, app};
+use billing_help::{World, change, on};
+use common::{Client, app, with_person};
 use harbor::app::{App, Work};
-use harbor::billing::provider::{Answer, Outcome, Payout, PayoutLine};
+use harbor::billing::provider::{Answer, Ask, Outcome, Payout, PayoutLine, Refund, What};
 use harbor::billing::{self, payments, put_back, runs, stops};
 use harbor::files::Files;
+use harbor_core::membership::What as Change;
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, PgPool};
@@ -75,6 +77,14 @@ async fn club_before_the_switch(pool: PgPool) -> (Mover, Copies) {
 
 async fn press(m: &Mover, n: usize, amount: i64) -> common::Reply {
     m.ask("POST", "/v1/payments", json!({ "account_id": m.account(n).await, "amount_minor": amount, "how": "stored", "more_than_owed": true })).await
+}
+
+async fn give_back(m: &Mover, payment: &str) -> common::Reply {
+    m.ask("POST", &format!("/v1/payments/{payment}/refunds"), json!({ "reason": "They asked" })).await
+}
+
+async fn found(m: &Mover, payment: &str, number: &str) -> common::Reply {
+    m.ask("POST", &format!("/v1/payments/{payment}/found"), json!({ "provider_ref": number, "reason": "It is in the list there" })).await
 }
 
 async fn stopped(m: &Mover) -> Value {
@@ -514,6 +524,8 @@ async fn a_member_who_paid_on_a_page_after_the_copy_is_not_charged_and_is_found_
     // The same page under another number is for a person to look at, and no second payment in the books.
     let other = item("AUTHORISATION", "PSPOTHER", "", &page, 5_000, true, json!({}));
     assert_eq!(back.notice(&[other]).await, StatusCode::OK);
+    let refunds = async || (give_back(&back, &page).await.status, m.fake.books.lock().unwrap().refunds.clone());
+    assert_eq!(refunds().await, (StatusCode::CONFLICT, vec![]), "paid twice there, and neither is known to be the one that was typed");
     assert_eq!(back.number("SELECT count(*) FROM billing.payment WHERE cause = 'link' AND state = 'paid' AND strpos(look, 'PSPOTHER') > 0").await, 1);
     for _ in 0..2 {
         assert_eq!(back.notice(std::slice::from_ref(&notice)).await, StatusCode::OK);
@@ -522,6 +534,8 @@ async fn a_member_who_paid_on_a_page_after_the_copy_is_not_charged_and_is_found_
     assert_eq!(back.number(paid).await, 1);
     let locker = "SELECT s.open_minor FROM billing.invoice_standing s JOIN billing.invoice_line l ON l.invoice_id = s.id WHERE l.description = 'Locker'";
     assert_eq!(back.number(locker).await, 0, "the bill is paid once");
+    assert_eq!(refunds().await, (StatusCode::CREATED, vec![("PSPONPAGE".into(), 5_000)]));
+    assert_eq!(refunds().await.0, StatusCode::CONFLICT);
     copies.end(old).await;
 }
 
@@ -780,15 +794,16 @@ async fn when_the_provider_contradicts_a_person_the_payment_counts_once_and_is_l
     assert_eq!(decide["look"], 4, "{decide}");
 
     // The payout says it its own way: what differs is a line of its own, and nothing counts twice.
-    let line = |n: &str, psp: &str, gross: i64| PayoutLine {
+    let line = |n: &str, psp: &str, reference: Option<&str>, gross: i64| PayoutLine {
         line_ref: n.into(),
         kind: "payment".into(),
         provider_ref: Some(psp.into()),
         payment_ref: None,
+        reference: reference.map(|r| r.parse().unwrap()),
         gross_minor: gross,
         fee_minor: 0,
     };
-    let lines = vec![line("1", &taken[1].psp, 1_150), line("2", "PSPOTHER", 1_200), line("3", &taken[3].psp, 1_300)];
+    let lines = vec![line("1", &taken[1].psp, None, 1_150), line("2", "PSPOTHER", None, 1_200), line("3", &taken[3].psp, Some(&taken[3].reference), 1_300)];
     let payout = Payout { provider_ref: "BATCH1".into(), arrived_on: chrono::Utc::now().date_naive(), net_minor: 3_650, currency: "USD".into(), lines };
     let mut tx = back.pool.begin().await.unwrap();
     billing::matching::arrived(&mut tx, back.provider, &[payout], None).await.unwrap();
@@ -914,5 +929,208 @@ async fn a_payment_found_under_a_wrong_number_can_be_taken_back_and_is_charged_o
     let late = back.get(&path).await;
     assert!(late["look"].as_str().unwrap().contains("another payment"), "{late}");
     assert_eq!(late["provider_ref"], json!(one.psp));
+    copies.end(old).await;
+}
+
+const CLEARING: &str = "SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE ledger_code = 'clearing'";
+
+/// Two members pay after the copy, the first of them the bill of the month, and the copy goes on without knowing how that ended.
+async fn two_paid(pool: PgPool) -> (Mover, Mover, Copies, Vec<PgPool>, Vec<Taken>) {
+    let (m, mut copies) = club(pool).await;
+    let (m, old) = copies.take(m, 1).await;
+    for (n, amount) in [(1, 12_900), (2, 1_100)] {
+        assert_eq!(press(&m, n, amount).await.body["state"], "paid");
+    }
+    let taken = m.fake.taken();
+    let back = over(&m, old[0].clone(), m.app.files.clone());
+    billing::daily(&back.app).await;
+    assert_eq!(go_on(&back, &stopped(&back).await).await, StatusCode::OK);
+    (m, back, copies, old, taken)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_goes_back_for_a_number_that_only_a_person_typed(pool: PgPool) {
+    let (m, back, copies, old, taken) = two_paid(pool).await;
+    let (one, two) = (&taken[0], &taken[1]);
+    let refunds = || m.fake.books.lock().unwrap().refunds.clone();
+    // The number of the other member's payment.
+    let r = found(&back, &one.reference, &two.psp).await;
+    assert_eq!((&r.body["state"], &r.body["not_confirmed"]), (&json!("paid"), &json!(true)), "{}", r.body);
+
+    // At the desk.
+    let no = give_back(&back, &one.reference).await;
+    assert_eq!(no.status, StatusCode::CONFLICT);
+    assert!(no.body["detail"].as_str().unwrap().contains("has not confirmed"), "{}", no.body);
+    // By a run that corrects days that were billed, and by a membership that ends with money back.
+    let accounts = vec![back.account(1).await, back.account(2).await];
+    let w = World {
+        app: back.app.clone(),
+        pool: back.pool.clone(),
+        desk: Client { app: back.app.clone(), headers: back.desk.headers.clone() },
+        club: back.club,
+        accounts,
+    };
+    back.first_run().await;
+    let credit = async || back.number("SELECT -coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE ledger_code = 'credit'").await;
+    let mut had = credit().await;
+    for what in [Change::Freeze { until: Some(on(12)), code: "ordinary".into(), fee_minor: 0, extends: false, note: None }, Change::Cancel { asked_on: on(20) }]
+    {
+        change(&w, 0, if matches!(what, Change::Freeze { .. }) { on(11) } else { on(20) }, what).await;
+        w.billed().await;
+        billing::daily(&back.app).await;
+        assert!(credit().await > had, "what they get back is credit");
+        had = credit().await;
+    }
+    // A question that was made all the same stops at the place where every question leaves.
+    let refund = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO billing.refund (id, payment_id, account_id, amount_minor, currency, reason, owes_less, state, actor)
+         SELECT $1, id, account_id, 100, currency, 'They asked', false, 'sent', actor FROM billing.payment WHERE id = $2::uuid",
+    )
+    .bind(refund)
+    .bind(&one.reference)
+    .execute(&back.pool)
+    .await
+    .unwrap();
+    let body: Value = sqlx::query_scalar("SELECT body FROM billing.provider_ask WHERE subject_id = $1::uuid LIMIT 1")
+        .bind(&one.reference)
+        .fetch_one(&back.pool)
+        .await
+        .unwrap();
+    let what = Refund { reference: refund, payment_ref: two.psp.clone(), amount_minor: 100, currency: "USD".into(), asked_at: chrono::Utc::now() };
+    let ask = Ask { id: Uuid::now_v7(), what: What::Refund(what), ..serde_json::from_value(body).unwrap() };
+    sqlx::query("INSERT INTO billing.provider_ask (id, provider_account_id, what, subject_id, body) VALUES ($1, $2, 'refund', $3, $4)")
+        .bind(ask.id)
+        .bind(ask.provider_account)
+        .bind(refund)
+        .bind(serde_json::to_value(&ask).unwrap())
+        .execute(&back.pool)
+        .await
+        .unwrap();
+    payments::send(&back.app, ask).await.unwrap();
+    billing::daily(&back.app).await;
+    let state: (String, String) = sqlx::query_as("SELECT state, failure FROM billing.refund WHERE id = $1").bind(refund).fetch_one(&back.pool).await.unwrap();
+    assert!(state.0 == "failed" && state.1.contains("has not confirmed"), "{state:?}");
+    assert_eq!(refunds(), [], "nobody else's money went back");
+    copies.end(old).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn once_the_provider_has_said_it_the_money_goes_back_once(pool: PgPool) {
+    let (m, back, copies, old, taken) = two_paid(pool).await;
+    let refunds = || m.fake.books.lock().unwrap().refunds.clone();
+    for t in &taken {
+        assert_eq!(found(&back, &t.reference, &t.psp).await.body["state"], "paid");
+    }
+    // Nothing counts without this payment's own reference, neither a notice nor a report.
+    let other = Uuid::now_v7().to_string();
+    let said = |n: usize, reference: &str| item("AUTHORISATION", &taken[n].psp, "", reference, taken[n].amount, true, json!({}));
+    let collected = |psp: &str, reference: &str| item("CAPTURE", psp, &taken[0].psp, reference, 12_900, true, json!({}));
+    let reported = async |n: &str, reference: Option<&str>| {
+        let line = PayoutLine {
+            line_ref: "1".into(),
+            kind: "payment".into(),
+            provider_ref: Some(taken[1].psp.clone()),
+            payment_ref: None,
+            reference: reference.map(|r| r.parse().unwrap()),
+            gross_minor: 1_100,
+            fee_minor: 0,
+        };
+        let payout =
+            Payout { provider_ref: n.into(), arrived_on: chrono::Utc::now().date_naive(), net_minor: 1_100, currency: "USD".into(), lines: vec![line] };
+        let mut tx = back.pool.begin().await.unwrap();
+        billing::matching::arrived(&mut tx, back.provider, &[payout], None).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    assert_eq!(back.notice(&[said(0, ""), said(1, &other), collected("CAP1", &other)]).await, StatusCode::OK);
+    reported("BATCH1", None).await;
+    reported("BATCH2", Some(&taken[0].reference)).await;
+    for t in &taken {
+        assert_eq!(give_back(&back, &t.reference).await.status, StatusCode::CONFLICT);
+        assert_eq!(back.get(&format!("/v1/payments/{}", t.reference)).await["not_confirmed"], true);
+    }
+    assert_eq!(back.get("/v1/billing/notices").await.as_array().unwrap().len(), 3, "all are listed for a person");
+    assert_eq!(back.number(CLEARING).await, 14_000);
+
+    assert_eq!(back.notice(&[collected("CAP2", &taken[0].reference)]).await, StatusCode::OK);
+    reported("BATCH3", Some(&taken[1].reference)).await;
+    assert_eq!(back.number(CLEARING).await, 12_900, "the payout that waited has its payment, and no other has");
+    assert_eq!(back.get("/v1/billing/notices").await, json!([]));
+    for t in &taken {
+        let r = give_back(&back, &t.reference).await;
+        assert_eq!((r.status, &r.body["not_confirmed"]), (StatusCode::CREATED, &json!(false)), "{}", r.body);
+        assert_eq!(give_back(&back, &t.reference).await.status, StatusCode::CONFLICT);
+    }
+    for _ in 0..2 {
+        billing::daily(&back.app).await;
+    }
+    assert_eq!(refunds(), taken.iter().map(|t| (t.psp.clone(), t.amount)).collect::<Vec<_>>());
+    copies.end(old).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_dispute_of_a_number_that_a_person_typed_waits_for_whose_it_is(pool: PgPool) {
+    let (m, back, copies, old, taken) = two_paid(pool).await;
+    let (one, two) = (&taken[0], &taken[1]);
+    assert_eq!(found(&back, &one.reference, &two.psp).await.body["state"], "paid");
+    let lost = json!({ "additionalData": { "disputeStatus": "Lost" } });
+    let debt = "SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE ledger_code IN ('receivable', 'credit')";
+    let before = (back.number(CLEARING).await, back.number(debt).await);
+    let notices = [
+        item("CHARGEBACK", "DIS1", &two.psp, &two.reference, 1_100, true, lost.clone()),
+        item("CHARGEBACK", "DIS2", &two.psp, "", 1_100, true, lost),
+        item("NOTIFICATION_OF_FRAUD", "FRAUD1", &two.psp, "", 1_100, true, json!({})),
+        item("REFUND", "REF1", &two.psp, "", 1_100, true, json!({})),
+    ];
+    for notice in &notices {
+        assert_eq!(back.notice(std::slice::from_ref(notice)).await, StatusCode::OK);
+    }
+    billing::daily(&back.app).await;
+    assert_eq!((back.number(CLEARING).await, back.number(debt).await), before, "no money and no debt moved");
+    assert_eq!(back.number("SELECT count(*) FROM billing.dispute").await, 0);
+    let mine = back.get(&format!("/v1/payments/{}", one.reference)).await;
+    assert!(mine["look"].as_str().unwrap().contains("Nothing was changed here"), "{mine}");
+    assert_eq!(back.get("/v1/billing/notices").await.as_array().unwrap().len(), 3, "the two disputes and the refund are listed");
+
+    // The provider says whose the number is, and what waited goes there.
+    assert_eq!(back.notice(&[item("AUTHORISATION", &two.psp, "", &two.reference, 1_100, true, json!({}))]).await, StatusCode::OK);
+    let disputed = "SELECT DISTINCT payment_id::text FROM billing.dispute";
+    assert_eq!(back.texts(disputed).await, std::slice::from_ref(&two.reference));
+    assert_eq!(back.number(CLEARING).await, before.0, "taken once and lost once");
+
+    // One that names this payment by Harbor's own reference is about this payment.
+    let r = back.ask("POST", &format!("/v1/billing/failures/{}", one.reference), json!({ "action": "not_collected", "reason": "It was another one" })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(m.fake.books.lock().unwrap().refunds, []);
+    copies.end(old).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_dispute_with_the_right_reference_confirms_the_number_and_counts(pool: PgPool) {
+    let (_, back, copies, old, taken) = two_paid(pool).await;
+    let one = &taken[0];
+    assert_eq!(found(&back, &one.reference, &one.psp).await.body["state"], "paid");
+    let lost = json!({ "additionalData": { "disputeStatus": "Lost" } });
+    assert_eq!(back.notice(&[item("CHARGEBACK", "DIS1", &one.psp, &one.reference, 12_900, true, lost)]).await, StatusCode::OK);
+    assert_eq!(back.number(CLEARING).await, 0);
+    assert_eq!(back.texts("SELECT payment_id::text FROM billing.dispute WHERE state = 'lost'").await, std::slice::from_ref(&one.reference));
+    copies.end(old).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_number_that_another_payment_has_is_not_taken(pool: PgPool) {
+    let (_, back, copies, old, taken) = two_paid(pool).await;
+    let (one, two) = (&taken[0], &taken[1]);
+    assert_eq!(found(&back, &two.reference, &two.psp).await.body["state"], "paid");
+    for number in [two.psp.clone(), two.psp.to_lowercase(), "OLD2".into()] {
+        let r = found(&back, &one.reference, &number).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+        assert_eq!(r.body.to_string().contains("Moss"), number != "OLD2", "they may see that payment: {}", r.body);
+    }
+    // Somebody who may not see the payments does not hear whose it is.
+    let blind = with_person(&back.app, &["billing.refund"]).await;
+    let r = blind.send("POST", &format!("/v1/payments/{}/found", one.reference), Some(json!({ "provider_ref": two.psp, "reason": "x" }))).await;
+    assert!(r.status == StatusCode::UNPROCESSABLE_ENTITY && !r.body.to_string().contains("Moss"), "{}", r.body);
+    assert_eq!(back.texts("SELECT state FROM billing.payment WHERE amount_minor = 12900 AND cause <> 'history'").await, ["unknown"]);
     copies.end(old).await;
 }
