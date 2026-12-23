@@ -160,7 +160,7 @@ async fn another_place_needs_the_key_again_and_one_source_has_one_way_in(pool: P
 async fn files_with_bank_accounts_are_thrown_away(pool: PgPool) {
     let (app, _) = place(pool).await;
     let csv = "id,first name,last name,Account Number,ACH Type\n1,Ada,Moss,000123456789,checking\n";
-    let folder = common::folder(&[("members.csv", csv)]).into_iter().filter(|(n, _)| n == "members.csv").collect();
+    let folder = common::folder(&[("members", csv)]).into_iter().filter(|(n, _)| n == "members.csv").collect();
     harbor::imports::run_folder(&app, &folder, "members", false, &common::actor()).await.ok();
     let failure: String = sqlx::query_scalar("SELECT failure FROM platform.import_batch WHERE state = 'failed'").fetch_one(&app.pool).await.unwrap();
     assert!(failure.contains("\"Account Number\" in members.csv"), "{failure}");
