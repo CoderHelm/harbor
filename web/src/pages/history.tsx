@@ -20,6 +20,7 @@ const pages: Record<string, [to: (id: string) => string, needs: string]> = {
   company: [(id) => `/companies/${id}`, "people.read"],
   instructor: [(id) => `/coaches/${id}`, "schedule.read"],
   offering: [(id) => `/programs/${id}`, "schedule.read"],
+  move: [(id) => `/move/club/${id}`, "imports.run"],
 };
 /** These have a page and no name of their own. */
 const views: typeof pages = {

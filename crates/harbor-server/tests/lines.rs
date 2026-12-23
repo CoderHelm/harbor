@@ -13,6 +13,8 @@ mod walk_billing;
 mod walk_data;
 #[path = "lines/memberships.rs"]
 mod walk_memberships;
+#[path = "lines/moves.rs"]
+mod walk_moves;
 #[path = "lines/people.rs"]
 mod walk_people;
 #[path = "lines/schedule.rs"]
@@ -37,6 +39,7 @@ const NO_LINE: &[(&str, &str)] = &[
     ("previewMembershipChange", "it saves nothing"),
     ("previewSplit", "it saves nothing"),
     ("tryMapping", "it saves nothing"),
+    ("whoComesAlong", "it only shows who would come along"),
     ("checkImport", "it reads files that are not moved in yet"),
 ];
 
@@ -57,7 +60,7 @@ impl Walk {
         let mut routes = BTreeMap::new();
         for (path, methods) in spec["paths"].as_object().unwrap() {
             for (method, r) in methods.as_object().unwrap().iter().filter(|(m, _)| *m != "get") {
-                let versioned = r["parameters"].as_array().is_some_and(|p| p.iter().any(|p| p["name"] == "If-Match"));
+                let versioned = r["parameters"].as_array().is_some_and(|p| p.iter().any(|p| p["name"] == "If-Match")) || r["responses"]["412"].is_object();
                 routes.insert(r["operationId"].as_str().unwrap().to_string(), (method.to_uppercase(), path.clone(), versioned));
             }
         }
@@ -182,6 +185,7 @@ async fn every_change_leaves_a_line(pool: PgPool) {
     walk_schedule::walk(&mut w).await;
     walk_billing::walk(&mut w).await;
     walk_data::walk(&mut w).await;
+    walk_moves::walk(&mut w).await;
     walk_access::walk(&mut w).await;
 
     for (operation, why) in NO_LINE {

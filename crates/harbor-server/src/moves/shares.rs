@@ -396,7 +396,9 @@ pub async fn bill(
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    let what = json!({ "part": part, "invoice_id": made.id, "membership_id": open.membership_id });
+    let company = open.person_id.is_none().then_some(&open.payer);
+    let what = json!({ "part": part, "invoice_id": made.id, "membership_id": open.membership_id, "company": company, "amount_minor": open.amount_minor,
+        "currency": open.currency, "from": open.from, "to": open.to });
     audit(tx, &actor, "move.part_billed", ("move", id), open.person_id, None, Some(what)).await?;
     let invoice = invoices::one(tx, made.id).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &invoice)?;
@@ -422,7 +424,9 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path((id, part)): Pat
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    let what = json!({ "part": part, "reason": why, "amount_minor": open.amount_minor, "membership_id": open.membership_id });
+    let company = open.person_id.is_none().then_some(&open.payer);
+    let what = json!({ "part": part, "reason": why, "membership_id": open.membership_id, "company": company, "amount_minor": open.amount_minor,
+        "currency": open.currency, "from": open.from, "to": open.to });
     audit(tx, &actor, "move.part_waived", ("move", id), open.person_id, None, Some(what)).await?;
     let now: OpenPart = sqlx::query_as(crate::db::fixed(format!("{PARTS} AND x.id = $2"))).bind(id).bind(part).fetch_one(&mut **tx).await?;
     let answer = Answer::new(StatusCode::OK, 1, &now)?;

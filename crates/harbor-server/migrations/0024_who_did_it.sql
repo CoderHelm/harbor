@@ -4,6 +4,7 @@
 CREATE FUNCTION platform.club_of(subject_type text, subject_id uuid, person_id uuid) RETURNS uuid LANGUAGE sql STABLE AS $$
   SELECT coalesce(CASE $1
     WHEN 'club' THEN $2
+    WHEN 'move' THEN (SELECT club_id FROM platform.move WHERE id = $2)
     WHEN 'membership' THEN (SELECT club_id FROM memberships.membership WHERE id = $2)
     WHEN 'price_increase' THEN (SELECT club_id FROM memberships.price_increase WHERE id = $2)
     WHEN 'session' THEN (SELECT club_id FROM bookings.session WHERE id = $2)

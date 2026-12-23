@@ -89,6 +89,7 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("refused", "Refused"),
     ("setting", "Settings"),
     ("import", "Data moved in"),
+    ("switch", "Switching to Harbor"),
     ("cancel", "Anything cancelled"),
 ];
 
@@ -115,7 +116,7 @@ pub struct Said {
 }
 
 pub fn say(action: &str, told: &Told) -> Said {
-    let state = ["state", "change", "action"].iter().find_map(|k| told.after[k].as_str());
+    let state = ["state", "change", "action", "what", "about"].iter().find_map(|k| told.after[k].as_str());
     let Some(row) = row(action, state) else {
         return Said { title: action.replace(['.', '_'], " "), details: vec![] };
     };
@@ -296,6 +297,18 @@ mod tests {
         assert_eq!(say_it("price_increase.committed", json!({}), many).0, "Raised the price of 312 memberships");
         let (_, details) = say_it("person.updated", json!({ "birth_date": "1990-02-03" }), json!({ "birth_date": "1990-03-02" }));
         assert_eq!(details, ["Birth date: 1990-02-03, now 1990-03-02"]);
+    }
+
+    #[test]
+    fn a_switch_says_what_was_switched() {
+        let say = |after: Value| say_it("move.switched", Value::Null, after);
+        assert_eq!(say(json!({ "what": "club" })).0, "Switched Priya Shah to Harbor");
+        assert_eq!(say(json!({ "what": "people", "count": 3 })).0, "Switched 3 members of Priya Shah to Harbor");
+        let classes = say(json!({ "what": "classes", "classes": "Morning swim" }));
+        assert_eq!((classes.0.as_str(), classes.1), ("Switched classes at Priya Shah to Harbor", vec!["Morning swim".to_string()]));
+        let chosen = say_it("person.switch_started", Value::Null, json!({ "along": "yes" }));
+        assert_eq!(chosen.0, "Chose Wren Holt to switch to Harbor before the rest of the club");
+        assert_eq!(chosen.1, ["Comes along with someone else: yes"]);
     }
 
     #[test]
