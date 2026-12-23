@@ -277,7 +277,7 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 | Permission | Allows |
 | --- | --- |
 | `billing.read` | Seeing invoices, payments, runs, debts and the journal |
-| `billing.write` | Billing, charging, taking payments, small refunds, matching. A key only sends bills, records cash, checks and wires, and matches |
+| `billing.write` | Billing, charging, taking payments, small refunds, matching. A key only bills accounts that Harbor does not charge by itself, records cash, checks and wires, and matches |
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. No key has it. Taking on a risk before a switch, settling it, deciding about a failed payment and letting go of a payment page |
 | `settings.manage` | Changing accounts, tax, debt steps and providers. Only by a person |
 

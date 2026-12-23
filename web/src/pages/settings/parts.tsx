@@ -128,7 +128,7 @@ export function RightsPicker({ every, chosen, onChange, session, forKey }: { eve
         <fieldset key={g.group} className="ticks">
           <legend>{g.group}</legend>
           {g.items.map(([p, words]) => (
-            <Tick key={p} label={<span>{words}{!has(p) && <small>You cannot give this, because you do not have it</small>}{marked(p) && <small>Sensitive. {kept(p) ? "Only someone who may do everything can give this to a key" : "Give it only to a program that has to have it"}</small>}</span>} disabled={!free(p) && !chosen.includes(p)} checked={chosen.includes(p)}
+            <Tick key={p} label={<span>{words}{!has(p) && <small>You cannot give this, because you do not have it</small>}{marked(p) && <small>Sensitive. {kept(p) ? "Only someone who may do everything can give this to a key." : "Only for programs that need it."}</small>}</span>} disabled={!free(p) && !chosen.includes(p)} checked={chosen.includes(p)}
               onChange={(e) => onChange(e.target.checked ? [...chosen, p] : chosen.filter((x) => x !== p))} />
           ))}
         </fieldset>

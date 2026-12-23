@@ -5,24 +5,25 @@ import { esc } from "../lib/html.mjs";
 
 const PHOTOS = join(import.meta.dirname, "../photos");
 
-/** A change to a membership and its response, as site/record/examples.json has them. */
-const CALL = `curl -X POST $HARBOR/v1/bookings \\
+/** A day of classes and its response, shortened from site/record/examples.json. */
+const CALL = `curl -G "$HARBOR/v1/schedule" \\
   -H "X-Api-Key: $HARBOR_KEY" \\
-  -H "Idempotency-Key: book-june-harrow" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "session_id": "01a2a01b-9c6e-74a2-ae2e-23e0f14b1c99",
-    "person_id": "01a2a01f-e05d-7055-8d8f-b4d3fe0fd41f"
-  }'`;
+  -d club_id=$CLUB \\
+  -d from=2026-12-23 \\
+  -d to=2026-12-23`;
 const ANSWER = `{
-  "id": "01a2a01f-e50a-7567-997b-d74e65ecf240",
-  "first_name": "June",
-  "last_name": "Harrow",
-  "state": "booked",
-  "covered_by": "membership",
-  "late": false,
-  "fee_minor": null,
-  "version": 1
+  "time_zone": "America/New_York",
+  "sessions": [
+    {
+      "name": "Ride 45",
+      "space": "Ride Room",
+      "starts_local": "2026-12-23T06:00",
+      "minutes": 45,
+      "capacity": 20,
+      "taken": 17,
+      "state": "published"
+    }
+  ]
 }`;
 
 /** The front page. It has one look, for every reader. Its pictures of the product are made by shots/home.mjs. */
@@ -108,10 +109,10 @@ export function home({ file, code }) {
 <section class="part line"><div class="wrap">
   <div class="across">
     <h2>Connect your website and your other systems</h2>
-    <div><p>Look up members, book classes and send bills from your own software. Each key can do only what you allow, and its changes are in the audit log under its name.</p>
+    <div><p>Show the schedule on your own website, look up members and book classes from your own software. Each key can do only what you allow, at the clubs you choose, and its changes are in the audit log under its name.</p>
     <p class="more"><a href="/docs/api/">API reference</a><a href="${REPO}">Source code on GitHub</a></p></div>
   </div>
-  <div class="calls">${code(CALL, 'sh title="Book a class"')}${code(ANSWER, 'json title="Response"')}</div>
+  <div class="calls">${code(CALL, 'sh title="List the classes of a day"')}${code(ANSWER, 'json title="Response"')}</div>
 </div></section>
 
 <section class="part tint last"><div class="wrap across">

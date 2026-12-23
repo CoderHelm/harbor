@@ -8604,7 +8604,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Bill somebody for something that is not a membership.",
+        "summary": "Bill somebody for something that is not a membership. A key can bill only an account that Harbor does not charge by itself.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "createInvoice",
         "requestBody": {
@@ -8623,6 +8623,15 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -12524,7 +12533,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Clears the mark on a payment that somebody has looked at.",
+        "summary": "Clears the mark on a payment that somebody has looked at. Only a person can.",
         "operationId": "markPaymentLookedAt",
         "parameters": [
           {

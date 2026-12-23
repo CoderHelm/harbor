@@ -213,7 +213,7 @@ async fn two_records_become_one_and_nothing_is_lost(pool: PgPool) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(owes)).execute(&c.pool).await.unwrap();
     // An invoice names the account it was made for, and moves with it.
     let theirs_pays: uuid::Uuid = sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1::uuid").bind(CAM).fetch_one(&c.pool).await.unwrap();
-    let till = common::with_key(&c.app, &["billing.read", "billing.write"]).await.with("idempotency-key", "invoice");
+    let till = common::with_person(&c.app, &["billing.read", "billing.write"]).await.with("idempotency-key", "invoice");
     let made =
         till.send("POST", "/v1/invoices", Some(json!({ "account_id": theirs_pays, "lines": [{ "description": "Towel", "amount_minor": 1_000 }] }))).await;
     assert_eq!(made.status, 201, "{}", made.body);

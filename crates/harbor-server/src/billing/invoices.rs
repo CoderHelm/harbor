@@ -910,8 +910,16 @@ pub struct NewLine {
     pub tax_category: Option<String>,
 }
 
-/// Bill somebody for something that is not a membership.
-#[utoipa::path(post, path = "/v1/invoices", operation_id = "createInvoice", tag = "Billing", request_body = NewInvoice, responses((status = 201, body = Invoice), (status = 422, body = Problem)))]
+/// Harbor charges such an account by itself, so a bill made by a key would take money that no person asked for.
+pub fn may_bill(caller: &Caller, payer: &Payer) -> Result<()> {
+    if caller.is_key() && payer.collect != "invoice" {
+        return Err(Error::forbidden("This account is charged automatically. A person has to make this bill."));
+    }
+    Ok(())
+}
+
+/// Bill somebody for something that is not a membership. A key can bill only an account that Harbor does not charge by itself.
+#[utoipa::path(post, path = "/v1/invoices", operation_id = "createInvoice", tag = "Billing", request_body = NewInvoice, responses((status = 201, body = Invoice), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewInvoice>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     if body.lines.is_empty() || body.lines.len() > 100 {
@@ -921,6 +929,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
     caller.need_of("billing.write", payer.club_id, "account")?;
+    may_bill(&caller, &payer)?;
     let club = settings::club(tx, payer.club_id).await?;
     if body.due_on.is_some_and(|d| d < club.today) {
         return Err(Error::invalid("due_on", "This day has passed."));

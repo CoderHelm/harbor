@@ -75,20 +75,22 @@ test("a key is shown once", async ({ page }) => {
   await page.goto("/settings/keys");
   await works(page, "keys");
   await page.getByRole("link", { name: "Add a key" }).click();
-  await page.getByLabel("What it is for").fill(`Lobby screen ${unique}`);
-  // It starts with looking, at one club. More, and every club, is chosen by somebody.
+  await page.getByLabel("Name").fill(`Lobby screen ${unique}`);
+  // It starts with the schedule, at one club. More, and every club, is chosen by somebody.
   await expect(page.getByLabel("See the schedule")).toBeChecked();
+  const may = page.locator(".rights").getByRole("checkbox", { checked: true });
+  await expect(may).toHaveCount(1);
   await expect(page.getByRole("checkbox", { name: "All clubs" })).not.toBeChecked();
   await expect(page.getByRole("group", { name: "Clubs", exact: true }).getByRole("checkbox", { checked: true })).toHaveCount(1);
   await expect(page.getByRole("checkbox", { name: /See answers about health.*Sensitive/ })).not.toBeChecked();
   for (const words of ["Start, freeze, change and end memberships", /Give back more/, /their own classes/]) await expect(page.getByRole("checkbox", { name: words })).toHaveCount(0);
   await expect(page.getByText("A key cannot sell or change a membership, charge a card or give money back.")).toBeVisible();
   // Only one that looks and changes nothing can go without a last day.
-  const lasts = page.getByLabel("Works for");
+  const lasts = page.getByLabel("Expires");
   await lasts.selectOption("");
   await page.getByRole("checkbox", { name: /Send bills, and record cash.*Sensitive/ }).check();
   await expect(lasts).toHaveValue("365");
-  await expect(lasts.getByRole("option", { name: "Until you turn it off" })).toHaveCount(0);
+  await expect(lasts.getByRole("option", { name: "Never" })).toHaveCount(0);
   await works(page, "new key");
   await page.getByRole("button", { name: "Add key" }).click();
   const key = await page.getByLabel("Secret key", { exact: true }).inputValue();

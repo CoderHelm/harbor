@@ -31,11 +31,11 @@ async function send(method, path, { body, version, key, person } = {}) {
 }
 const get = async (path) => { const { status, said } = await send("GET", path); if (status !== 200) throw new Error(`${path} answers ${status}: ${JSON.stringify(said)}`); return said; };
 /** Asks, writes it down under the name of the route, and answers with what came back. */
-async function rec(name, { path, body, version } = {}) {
+async function rec(name, { path, body, version, person } = {}) {
   const { method, path: usual } = routes[name] ?? {};
   try {
     if (!method) throw new Error("there is no such route");
-    const at = path ?? usual, key = method !== "GET", { status, said } = await send(method, at, { body, version, key, person: forPeople(name) });
+    const at = path ?? usual, key = method !== "GET", { status, said } = await send(method, at, { body, version, key, person: person || forPeople(name) });
     if (status >= 400) throw new Error(`${status} ${JSON.stringify(said)}`);
     const answer = typeof said === "string" ? said.split("\n").slice(0, 4).join("\n") : short(said);
     out[name] = { method, path: at, ...(body !== undefined && { body }), ...(version && { version }), ...(key && { key }), status, ...(answer !== undefined && { answer }) };
@@ -149,7 +149,7 @@ await new Promise((r) => setTimeout(r, 2500));
 const payer = await rec("readAccount", { path: "/v1/billing/accounts/{account}" }); id.method = payer.methods?.[0]?.id;
 await rec("changePaymentMethod", { path: "/v1/billing/methods/{method}", body: { action: "use" } });
 await rec("changeAccount", { path: "/v1/billing/accounts/{account}", version: (await get("/v1/billing/accounts/{account}")).version, body: { collect: "charge" } });
-const bill = await rec("createInvoice", { body: { account_id: "{account}", lines: [{ description: "Locker for a year", amount_minor: 12000 }] } }); id.invoice = bill.id;
+const bill = await rec("createInvoice", { person: true, body: { account_id: "{account}", lines: [{ description: "Locker for a year", amount_minor: 12000 }] } }); id.invoice = bill.id;
 const invoice = await rec("readInvoice", { path: "/v1/invoices/{invoice}" }), owed = invoice.open_minor ?? invoice.owed_minor ?? invoice.total_minor ?? 12000;
 await rec("takePayment", { body: { account_id: "{account}", invoice_id: "{invoice}", amount_minor: 2000, how: "cash" } });
 const paid = (await send("POST", "/v1/payments", { key: true, person: true, body: { account_id: "{account}", invoice_id: "{invoice}", amount_minor: owed - 2000, how: "stored" } })).said; id.payment = paid.id;

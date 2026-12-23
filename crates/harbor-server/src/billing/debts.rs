@@ -483,6 +483,13 @@ pub async fn promise(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     if body.on.is_some_and(|on| on < club.today || on > club.today + Days::new(90)) {
         return Err(Error::invalid("on", "Choose a day from today and no more than 90 days away."));
     }
+    // Harbor tries the card again once the day has passed, so a sooner day takes the money sooner.
+    if caller.is_key() && payer.collect == "charge" {
+        let promised: Option<NaiveDate> = sqlx::query_scalar("SELECT promised_on FROM billing.debt_case WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
+        if promised.is_some_and(|p| body.on.is_none_or(|on| on < p)) {
+            return Err(Error::forbidden("This account is charged automatically. A person has to make this promise sooner or take it back."));
+        }
+    }
     let due = overdue(tx, payer.id, club.today + Days::new(1)).await?;
     let amount = within(body.amount_minor, due, &payer.currency)?;
     sqlx::query(

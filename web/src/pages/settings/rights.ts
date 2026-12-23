@@ -23,8 +23,8 @@ const forKeys: Record<string, string> = {
 };
 /** Only what a person has to answer for, so it is worth nothing to a key and the server gives it to none. */
 export const forPeople = ["memberships.write", "billing.refund", "schedule.own"];
-/** What a new key starts with: looking, and nothing about health, papers, activity or a copy of everything. */
-export const toStart = ["people.read", "memberships.read", "billing.read", "schedule.read", "content.read"];
+/** What a new key starts with: the least there is. Whoever makes it adds what the program needs. */
+export const toStart = ["schedule.read"];
 export const changesSomething = (permissions: string[]) => permissions.some((p) => !p.endsWith(".read"));
 const words = new Map(rights.flatMap((g) => g.items));
 export const right = (permission: string) => words.get(permission) ?? permission;

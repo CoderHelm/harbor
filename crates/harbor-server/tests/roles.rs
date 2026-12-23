@@ -159,7 +159,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
 
 /// What a key can still do with money, and why it may: a person decides after it, the payer acts on the provider's own page,
 /// or it writes down what already happened. Everything else that takes money or changes what somebody owes is for a person.
-const MONEY_FOR_A_KEY: [&str; 25] = [
+const MONEY_FOR_A_KEY: [&str; 24] = [
     // It works something out. A person starts it.
     "previewBillingRun",
     "compareBillingRun",
@@ -167,7 +167,7 @@ const MONEY_FOR_A_KEY: [&str; 25] = [
     "readStoredFile",
     "changeProving",
     "addBillingProof",
-    // An account to send bills to, and a bill.
+    // An account, and a bill for one that Harbor does not charge by itself, as tests/key_money.rs shows.
     "openAccount",
     "changeCompanyBilling",
     "createInvoice",
@@ -184,10 +184,9 @@ const MONEY_FOR_A_KEY: [&str; 25] = [
     "recordDeposit",
     "matchDeposit",
     "settlePayoutLine",
-    // It takes nothing: a question, a promise, a mark, or a payment that is stopped.
+    // It takes nothing: a question, a promise that gives more time, or a payment that is stopped.
     "askAboutPayment",
     "cancelPayment",
-    "markPaymentLookedAt",
     "promiseToPay",
     "askToWriteOff",
 ];

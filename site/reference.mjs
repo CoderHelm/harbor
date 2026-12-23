@@ -204,7 +204,7 @@ export const REFERENCE = [
     { slug: "invoices", name: "Invoices", object: "Invoice", about: "What was billed, and the credit notes that take it back.", routes: [
       ["findInvoices", "List invoices", "Lists invoices and credit notes, newest first."],
       ["readInvoice", "Get an invoice", "Returns one invoice or credit note, with every line and everything put against it."],
-      ["createInvoice", "Create an invoice", "Bills an account for something that is not a membership."],
+      ["createInvoice", "Create an invoice", "Bills an account for something that is not a membership. A key can bill only an account that Harbor does not charge by itself."],
       ["creditInvoice", "Credit an invoice", "Takes an amount off an invoice with a credit note. What was already paid for it becomes account credit."],
       ["payInInstallments", "Split an invoice into installments", "Lets what is left on an invoice be paid in parts. Each part is charged on its day."],
     ] },
@@ -267,13 +267,13 @@ export const REFERENCE = [
       ["pretendToStore", "Finish a setup in the demo", "Finishes the page of the demo provider. It sends the same signed notice a real provider would."],
     ] },
     { slug: "gift-cards", name: "Gift cards", object: "GiftCard", about: "Cards with an amount on them that pay for things at a club.", routes: [
-      ["sellGiftCard", "Create a gift card", "Sells or gives a gift card. Its code is shown once. Only a person can give one as a present."],
+      ["sellGiftCard", "Create a gift card", "Sells or gives a gift card. Its code is shown once. Only a person can give one as a present, bill one to an account that Harbor charges by itself, or sell one to an account with credit."],
       ["useGiftCard", "Pay with a gift card", "Pays with a gift card."],
     ] },
     { slug: "debts", name: "Debts", object: "DebtNow", about: "What is due and not paid, and the steps taken to collect it.", routes: [
       ["findDebts", "List debts", "Lists every account that owes something that is due."],
       ["chargeDebt", "Charge a debt", "Charges what is due now to the usual payment method."],
-      ["promiseToPay", "Record a promise to pay", "Records that the payer promised to pay. No step is taken until that day has passed."],
+      ["promiseToPay", "Record a promise to pay", "Records that the payer promised to pay. No step is taken until that day has passed. On an account that is charged automatically, a key can only give more time."],
       ["askToWriteOff", "Request a write off", "Asks to give up on a debt. Another person has to approve it."],
       ["decideWriteOff", "Answer a write off request", "Approves or refuses a write off that another person asked for. Only a person can do this."],
     ] },

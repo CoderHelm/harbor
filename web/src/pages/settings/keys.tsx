@@ -29,10 +29,10 @@ export function Keys() {
     <List
       label={label} rows={rows} id={(k) => k.id} name={(k) => k.name} sub={(k) => <><span className="code">{k.key_prefix}…</span> made by {String((k.made_by as { name?: string } | null)?.name ?? "the command line")}</>}
       columns={[
-        { name: "Can do", cell: (k) => k.permissions.filter((p) => !forPeople.includes(p)).map((p) => <span key={p} className="own-line">{rightOfKey(p)}{sensitive.includes(p) && <small>Sensitive</small>}</span>) },
+        { name: "Permissions", cell: (k) => k.permissions.filter((p) => !forPeople.includes(p)).map((p) => <span key={p} className="own-line">{rightOfKey(p)}{sensitive.includes(p) && <small>Sensitive</small>}</span>) },
         { name: "Clubs", cell: (k) => clubNames(k.clubs, clubs.data ?? []) },
         { name: "Last used", cell: (k) => <span title={k.last_used_at ? moment(k.last_used_at) : undefined}>{when(k.last_used_at)}</span> },
-        { name: "Ends", phone: off, cell: (k) => (k.revoked_at ? `Turned off ${when(k.revoked_at)}` : when(k.expires_at)) },
+        { name: off ? "Ended" : "Expires", phone: off, cell: (k) => (k.revoked_at ? `Turned off ${when(k.revoked_at)}` : when(k.expires_at)) },
         ...(off ? [] : [{ name: "Turn off", quiet: true, right: true, phone: true, cell: (k: Key) => <TextButton aria-label={`Turn off ${k.name}`} onClick={() => { revoke.reset(); setEnding(k); }}>Turn off</TextButton> }]),
       ]}
     />
@@ -92,10 +92,10 @@ export function NewKey() {
   return (
     <Page title="Add a key">
       <form className="narrow" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (!make.isPending) make.mutate(); }}>
-        <Field label="What it is for" hint="Such as the name of the program." value={form.name} error={wrong("name")} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <Choose label="Works for" value={days} hint={changes ? "A key that can change something works for a year at most." : undefined} error={wrong("expires_at")} onChange={(e) => setForm({ ...form, days: e.target.value })}><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option>{!changes && <option value="">Until you turn it off</option>}</Choose>
+        <Field label="Name" hint="The program that uses this key" value={form.name} error={wrong("name")} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        <Choose label="Expires" value={days} hint={changes ? "A key that can change something expires within a year." : undefined} error={wrong("expires_at")} onChange={(e) => setForm({ ...form, days: e.target.value })}><option value="30">In 30 days</option><option value="90">In 90 days</option><option value="365">In 1 year</option>{!changes && <option value="">Never</option>}</Choose>
         <ClubPicker clubs={clubs.data} at={at} error={wrong("clubs")} onChange={(chosen) => setForm({ ...form, clubs: chosen })} />
-        <Section title="Can do">
+        <Section title="Permissions">
           <p>A key cannot sell or change a membership, charge a card or give money back. Only a person who signed in can.</p>
           <RightsPicker forKey every={every} chosen={permissions} session={session.data} onChange={(chosen) => setForm({ ...form, permissions: chosen })} />
         </Section>
