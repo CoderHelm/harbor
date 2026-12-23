@@ -459,9 +459,9 @@ pub struct UnplacedNotice {
     /// The provider's own word for what happened.
     pub kind: String,
     /// `not_ours` when nobody here is known to have made the payment, `several` when more than
-    /// one payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when Harbor does not know
-    /// what it means, or `waiting`
-    /// for a payment that was never heard of. Money that left is listed at once, anything else after a day.
+    /// one payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when
+    /// Harbor does not know what it means, or `waiting` for a payment that was never heard of.
+    /// Money that left is listed at once, anything else after a day.
     pub why: String,
     pub provider_ref: Option<String>,
     /// How the provider knows the payer.
