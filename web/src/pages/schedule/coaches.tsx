@@ -2,8 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import api, { type Schemas } from "../../api";
-import { useClub } from "../../club";
-import { count, date, many, money, today as todayHere } from "../../format";
+import { useClub, useToday } from "../../club";
+import { count, date, many, money } from "../../format";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, LinkButton, List, Loading, Page, Problem, Section, Views } from "../../ui";
 import { Profile } from "./coach";
@@ -34,7 +34,7 @@ const expiry = (i: Instructor, today: string) => {
 export function Coaches() {
   const { club, id } = useClub();
   const q = useInstructors();
-  const today = useMemo(todayHere, []);
+  const today = useToday();
   const [adding, setAdding] = useState(false);
   const [left, setLeft] = useState(false);
   const writes = useMay("schedule.write");
@@ -115,9 +115,9 @@ type Line = { id: string; name: string; classes: number; minutes: number; came: 
 /** What was taught in a period, as payroll needs it. */
 export function Payroll() {
   const { club, id } = useOneClub();
-  const today = useMemo(todayHere, []);
-  const [from, setFrom] = useState<string | null>(`${today.slice(0, 8)}01`);
-  const [to, setTo] = useState<string | null>(today);
+  const today = useToday(id);
+  const [first, setFrom] = useState<string | null>(), [last, setTo] = useState<string | null>();
+  const from = first === undefined ? `${today.slice(0, 8)}01` : first, to = last === undefined ? today : last;
   const q = useQuery({ queryKey: ["schedule", "payroll", id, from, to], enabled: Boolean(id && from && to), queryFn: () => ask(api.GET("/v1/payroll", { params: { query: { club_id: id, from: from!, to: to! } } })) });
   const rows = useMemo(() => {
     const out = new Map<string, Line>();
@@ -147,11 +147,11 @@ export function Payroll() {
 
 /** What someone who teaches needs on a phone between two classes. */
 export function MyDay() {
-  const today = useMemo(todayHere, []);
   const [day, setDay] = useState<string>();
   const [open, setOpen] = useState<string>();
   const looks = useMay("schedule.read");
   const q = useQuery({ queryKey: ["schedule", "my-day", day], queryFn: () => ask(api.GET("/v1/my-day", { params: { query: { date: day } } })), placeholderData: (before) => before });
+  const today = useToday(q.data?.instructor?.club_ids[0]);
   const take = useChange((c: Cover, key) => ask(api.POST("/v1/cover/{id}/take", { params: { path: { id: c.id } }, headers: key, body: { instructor_id: q.data!.instructor!.id } })), (c) => `You teach ${c.name}.`);
   if (q.error) return <Page title="My day"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="My day"><Loading rows={5} /></Page>;

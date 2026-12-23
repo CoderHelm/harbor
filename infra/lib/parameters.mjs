@@ -48,6 +48,10 @@ export const parameters = {
     Type: "String", Default: "off", AllowedValues: ["off", "on"],
     Description: "off: an admin presses Update in Harbor. on: Harbor also updates itself in the hour below.",
   },
+  ReaderAddress: {
+    Type: "String", Default: "off", AllowedValues: ["off", "on"],
+    Description: "on gives Harbor one address that never changes when it reads your current system's database, for a firewall that lets in known addresses only. About 37 dollars a month. Leave this alone: Harbor turns it on and off itself.",
+  },
   Demo: {
     Type: "String", Default: "off", AllowedValues: ["off", "on"],
     Description: "on makes this a public demo that anyone can enter without a login, with invented members and nothing kept. Never for a club: Harbor refuses it when the database holds a real one.",
@@ -66,6 +70,7 @@ const groups = [
   ["Address", ["Hostname", "HostedZone", "DomainCertificateArn", "Firewall"]],
   ["Database", ["DatabaseMin", "DatabaseMax", "Standby", "RestoreFromSnapshot"]],
   ["Updates", ["AutoUpdate", "UpdateDay", "UpdateHour", "UpdateTimezone", "RolesBoundary"]],
+  ["Reading your current system", ["ReaderAddress"]],
   ["Deleting", ["KeepFilesOnDelete"]],
   ["Public demo", ["Demo"]],
 ];
@@ -82,6 +87,7 @@ export const conditions = {
   MakesCertificate: { "Fn::And": [{ Condition: "HasZone" }, is("DomainCertificateArn", "")] },
   PointsItself: { "Fn::And": [{ Condition: "HasHostname" }, is("HostedZone", "")] },
   IsDemo: is("Demo", "on"),
+  HasReaderAddress: is("ReaderAddress", "on"),
   UpdatesItself: is("RolesBoundary", ""),
   IsForAClub: is("Demo", "off"),
   Sleeps: is("DatabaseMin", "0"),

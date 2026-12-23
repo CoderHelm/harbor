@@ -58,8 +58,11 @@ test("the deploy role cannot loosen itself or the boundary", () => {
 });
 
 test("functions that reach the database have no way out, and the others cannot reach it", () => {
-  assert.equal(of("AWS::EC2::NatGateway").length + of("AWS::EC2::InternetGateway").length + of("AWS::EC2::Route").length, 0);
-  const inside = of("AWS::Lambda::Function").filter(([, f]) => f.Properties.VpcConfig).map(([id]) => id).toSorted();
+  const out = ["NatGateway", "InternetGateway", "Route", "VPCGatewayAttachment", "VPCPeeringConnection"].flatMap((kind) => of(`AWS::EC2::${kind}`));
+  // The only ways out belong to the reader's own network, and are there only while it has a fixed address.
+  assert.deepEqual(out.map(([id, r]) => [id, r.Condition]).toSorted(), ["ReaderEdgeOut", "ReaderGateway", "ReaderGatewayAttached", "ReaderInnerOut", "ReaderNat"].map((id) => [id, "HasReaderAddress"]));
+  assert.ok(out.every(([, r]) => !/"(Network|Routes|Subnet1|Subnet2)"/.test(JSON.stringify(r.Properties))));
+  const inside = of("AWS::Lambda::Function").filter(([, f]) => f.Properties.VpcConfig?.SubnetIds).map(([id]) => id).toSorted();
   assert.deepEqual(inside, ["Api", "Keeper", "Migrate", "Worker"]);
   assert.equal(t.Resources.DatabaseWriter.Properties.PubliclyAccessible, false);
 });
@@ -99,11 +102,40 @@ test("only the directory function can read a client secret, and only it can answ
   const can = (action, on) => of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole")
     .filter(([, r]) => statements(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
   assert.deepEqual(can("ssm:GetParameter", "/directory"), ["DirectoryRole"]);
-  assert.deepEqual(can("kms:Decrypt", "key"), ["DirectoryRole"]);
+  assert.deepEqual(can("kms:Decrypt", "key").toSorted(), ["DirectoryRole", "ReaderRole"]);
   assert.deepEqual(can("s3:PutObject", "/directory/answers"), ["DirectoryRole"]);
   assert.deepEqual(can("cognito-idp:AdminCreateUser", "People"), ["DirectoryRole"]);
   assert.deepEqual(can("rds-db:connect", "harbor_app").includes("DirectoryRole"), false);
   assert.equal(t.Resources.Directory.Properties.VpcConfig, undefined);
+});
+
+test("only the reader holds the password of a club's current system, and it cannot reach Harbor's database", () => {
+  const can = (action, on) => of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole")
+    .filter(([, r]) => statements(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
+  assert.deepEqual(can("ssm:GetParameter", "/connections"), ["ReaderRole"]);
+  assert.deepEqual(can("s3:PutObject", "/reading/answers"), ["ReaderRole"]);
+  const own = statements(t.Resources.ReaderRole);
+  assert.ok(!text(own).includes("rds-db") && !text(own).includes("/directory"));
+  // What it handed over it cannot read again.
+  assert.ok(own.filter((s) => [s.Action].flat().includes("s3:GetObject")).every((s) => !text(s.Resource).includes("/incoming")));
+  assert.ok(!text(own.filter((s) => text(s.Action).includes("PutObject"))).includes("/jobs"));
+});
+
+test("an address that never changes is off unless asked for, and is whole when it is", () => {
+  assert.equal(t.Parameters.ReaderAddress.Default, "off");
+  const only = Object.entries(t.Resources).filter(([, r]) => r.Condition === "HasReaderAddress").map(([id]) => id);
+  assert.ok(only.includes("ReaderNat") && only.includes("ReaderIp"));
+  const loose = (value) => {
+    if (Array.isArray(value)) return value.flatMap(loose);
+    if (!value || typeof value !== "object") return [];
+    if (value["Fn::If"]?.[0] === "HasReaderAddress") return loose(value["Fn::If"][2]);
+    return [...(only.includes(value.Ref ?? value["Fn::GetAtt"]?.[0]) ? [value] : []), ...Object.values(value).flatMap(loose)];
+  };
+  for (const [id, r] of Object.entries(t.Resources)) if (r.Condition !== "HasReaderAddress") assert.deepEqual(loose(r.Properties), [], id);
+  const [cond, on, off] = t.Resources.Reader.Properties.VpcConfig["Fn::If"];
+  assert.deepEqual([cond, on.SubnetIds, off], ["HasReaderAddress", [{ Ref: "ReaderInnerSubnet" }], { Ref: "AWS::NoValue" }]);
+  // The program learns the address from the stack, so it can only name one that is there.
+  for (const id of ["Api", "Worker"]) assert.deepEqual(t.Resources[id].Properties.Environment.Variables.HARBOR_READER_ADDRESS, { "Fn::If": ["HasReaderAddress", { Ref: "ReaderIp" }, ""] });
 });
 
 test("whatever a role is given, the boundary allows", () => {

@@ -122,6 +122,39 @@ test("the next delivery loads by itself", async () => {
   await fine("files");
 });
 
+test("a database is connected once, and a mistake in it is said", async () => {
+  await page.getByRole("link", { name: "Connect the database" }).click();
+  await expect(page.getByLabel("Server", { exact: true })).toBeVisible();
+  await fine("connect");
+  await page.getByLabel("Server", { exact: true }).fill("reports.old-system.invalid");
+  await page.getByLabel("Name of the database", { exact: true }).fill("reports");
+  await page.getByLabel("User", { exact: true }).fill("harbor_reader");
+  await page.getByLabel("Password", { exact: true }).fill("only-for-this-test");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByText("There is no server called reports.old-system.invalid")).toBeVisible({ timeout: 30_000 });
+  await fine("connect-problem");
+  // The password is asked for again before it would go to another server.
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
+  await page.getByLabel("Server", { exact: true }).fill("other.old-system.invalid");
+  await page.getByRole("button", { name: "Save and try it" }).click();
+  await expect(page.getByText("Type the password again")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  // What a trial finds, as a server would answer it.
+  const own = (await (await page.request.get("/v1/connections")).json())[0];
+  const files = [["people", 1204], ["memberships", 861], ["balances", 97]].map(([file, rows]) => ({ file, rows }));
+  const shown = { ...own, problem: null, recipe: "version = 1", found: { at: new Date().toISOString(), refreshed: true, whole: true, files } };
+  await page.route("**/v1/connections", (route) => route.fulfill({ json: [shown] }));
+  await page.route("**/v1/connections/address", (route) => route.fulfill({ json: { can: true, address: "192.0.2.10", changing: false, problem: null } }));
+  await page.reload();
+  await expect(page.getByRole("row", { name: /People/ })).toContainText("1,204");
+  await expect(page.getByRole("button", { name: "Start reading" })).toBeEnabled();
+  await fine("connect-found");
+  await page.unroute("**/v1/connections");
+  await page.unroute("**/v1/connections/address");
+});
+
 test("staff compare members and say what is wrong", async () => {
   await view("Look");
   await page.getByRole("button", { name: "Pick members" }).click();
@@ -254,6 +287,15 @@ test("the club switches once every question is answered, and nobody is charged b
     await without.first().click();
     await say("An invented club, so nothing can go wrong.", "Go without it");
     await expect(without).toHaveCount(left - 1);
+  }
+  const unpaid = page.getByRole("button", { name: /^Say why nobody pays/ });
+  await expect(unpaid.first()).toBeVisible();
+  await fine("nobody-bills");
+  while (await unpaid.count()) {
+    const left = await unpaid.count();
+    await unpaid.first().click();
+    await say("It was given up long ago in the old system.", "Nobody pays");
+    await expect(unpaid).toHaveCount(left - 1);
   }
   // Nobody can pass this one over.
   await expect(page.getByText("No file says who shares a bill.")).toBeVisible();

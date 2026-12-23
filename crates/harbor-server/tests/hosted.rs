@@ -418,27 +418,43 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_made_up_address_gets_nobody_more_copies(pool: PgPool) {
-    let main = app(pool);
-    let small = Limits { ready: 3, from_one_address: 1, ..limits() };
+async fn a_copy_connects_to_no_database_and_calls_no_address(pool: PgPool) {
+    let main = App { reads_from: Some("192.0.2.10".into()), ..app(pool) };
+    let small = Limits { ready: 1, ..limits() };
     keep(&main, &small, true).await.unwrap();
     let demo = Demo::new(main.clone(), small, 2, 4);
-    let mut states = Vec::new();
-    // The last two are what the edge and the gateway add.
-    for sent in
-        ["192.0.2.1, 198.51.100.7", "10.0.0.1, 192.0.2.1, 198.51.100.7", "192.0.2.2, 10.0.0.2, 192.0.2.1, 198.51.100.7", "192.0.2.1, 192.0.2.2, 198.51.100.7"]
-    {
-        let mut r = Request::post("/v1/demo")
-            .header("x-harbor-request", "1")
-            .header("x-forwarded-for", sent)
-            .header("x-harbor-address", "10.0.0.9")
-            .body(Body::empty())
-            .unwrap();
-        let from = Address::behind_the_edge(r.headers(), Some("198.51.100.7"));
-        r.extensions_mut().insert(from);
-        states.push(front::router(demo.clone()).oneshot(r).await.unwrap().status().as_u16());
+    let mut a = Visitor::new(&demo, "192.0.2.1");
+    a.enter().await;
+    let there = "/v1/feeds/old-system/connection";
+    let typed = json!({ "engine": "postgres", "host": "localhost", "port": 5432, "database": "desk", "user": "reader", "password": "seven-green-boats" });
+    let acts = ["try", "keep", "read", "stop"].map(|act| ("POST", there, json!({ "do": act })));
+    let rest = [("PUT", there, typed), ("DELETE", there, json!({})), ("PUT", "/v1/connections/address", json!({ "on": true }))];
+    for (method, path, body) in acts.into_iter().chain(rest) {
+        let said = a.send(method, path, body.clone()).await;
+        assert_eq!(said.status, 409, "{method} {path} {body}: {}", said.body);
+        assert!(said.body.to_string().contains("The demo reads no other system."), "{}", said.body);
     }
-    assert_eq!(states, [200, 429, 429, 200]);
+    assert_eq!(a.get("/v1/connections/address").await.body, json!({ "can": false, "address": null, "changing": false, "problem": null }));
+
+    // Not from its own clock either, whatever is written in its database.
+    let place = a.place(&main).await;
+    sqlx::raw_sql(
+        "DELETE FROM platform.connection;
+         INSERT INTO platform.feed (id, source, every_minutes, full_every_days, shrink_percent) VALUES (gen_random_uuid(), 'other-desk', 15, 1, 10);
+         INSERT INTO platform.connection (id, feed_id, engine, host, port, database_name, user_name, recipe, keeps)
+         SELECT gen_random_uuid(), id, 'postgres', 'localhost', 5432, 'desk', 'reader', 'version = 1', true FROM platform.feed WHERE source = 'other-desk'",
+    )
+    .execute(&place.pool)
+    .await
+    .unwrap();
+    job(&demo, &place, Job::Follow).await;
+    let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.connection WHERE asked IS NOT NULL").fetch_one(&place.pool).await.unwrap();
+    assert_eq!(asked, 0);
+    for files in [&main.files, &place.files] {
+        for folder in ["reading/", "updates/requests/"] {
+            assert_eq!(files.list(folder).await.unwrap(), Vec::<String>::new(), "{folder}");
+        }
+    }
     end(&main).await;
 }
 

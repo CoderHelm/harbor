@@ -19,6 +19,8 @@ pub(crate) mod store;
 mod terms;
 mod words;
 
+pub(crate) use store::today_in;
+
 /// What one membership owes for the dates asked about.
 #[derive(Clone, Debug, Serialize)]
 pub struct Due {

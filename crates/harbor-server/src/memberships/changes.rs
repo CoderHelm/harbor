@@ -157,7 +157,8 @@ pub(super) async fn account(db: &mut PgConnection, person: Uuid, club: Uuid, cur
     let known: Option<(Option<Uuid>, Option<NaiveDate>)> =
         sqlx::query_as("SELECT merged_into, birth_date FROM people.person WHERE id = $1").bind(person).fetch_optional(&mut *db).await?;
     let (merged, born) = known.ok_or_else(|| Error::invalid("payer_id", "There is no such person."))?;
-    if born.is_some_and(|b| chrono::Utc::now().date_naive().years_since(b).is_none_or(|y| y < 18)) {
+    let today = crate::db::today(&mut *db, Some(club)).await?;
+    if born.is_some_and(|b| today.years_since(b).is_none_or(|y| y < 18)) {
         return Err(Error::invalid("payer_id", "Someone under 18 cannot be the payer. Choose an adult."));
     }
     let person = merged.unwrap_or(person);
@@ -256,7 +257,7 @@ pub(crate) async fn agreement(db: &mut PgConnection, id: Uuid, holder: Uuid, pla
         let (used,): (i64,) = sqlx::query_as(
             "SELECT count(DISTINCT m.id) FROM people.household_member them JOIN people.household_member me ON me.household_id = them.household_id AND me.left_on IS NULL
              JOIN memberships.membership_person mp ON mp.person_id = me.person_id AND mp.role = 'holder' JOIN memberships.membership m ON m.id = mp.membership_id AND m.state <> 'ended'
-             JOIN memberships.membership_share s ON s.membership_id = m.id AND s.company_id = $1 AND (s.ends_on IS NULL OR s.ends_on >= current_date)
+             JOIN memberships.membership_share s ON s.membership_id = m.id AND s.company_id = $1 AND (s.ends_on IS NULL OR s.ends_on >= platform.today(m.club_id))
              WHERE them.person_id = ANY($2) AND them.left_on IS NULL AND me.person_id <> ALL($2) AND me.person_id <> $3",
         )
         .bind(company_id)

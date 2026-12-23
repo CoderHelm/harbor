@@ -59,14 +59,7 @@
             }
           }
         },
-        "security": [
-          {
-            "staff": []
-          },
-          {
-            "secret_key": []
-          }
-        ]
+        "security": []
       }
     },
     "/v1/access/machines": {
@@ -11774,6 +11767,11 @@
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
               }
             }
           },
@@ -11781,6 +11779,11 @@
             "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -11850,6 +11853,11 @@
             "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -13136,7 +13144,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Say in writing that no bill of this system is shared, so everybody pays the whole price of their memberships.\nIt counts for every club that comes from the same system.",
+        "summary": "Say in writing that no bill of this system is shared, so everybody pays the whole price of their memberships.",
         "operationId": "sayNobodyShares",
         "parameters": [
           {
@@ -13197,6 +13205,11 @@
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
               }
             }
           },
@@ -13204,6 +13217,11 @@
             "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -13218,7 +13236,8 @@
           {
             "secret_key": []
           }
-        ]
+        ],
+        "description": "It counts for every club that comes from the same system."
       }
     },
     "/v1/imports/{id}/problems": {
@@ -16306,7 +16325,6 @@
           "Me"
         ],
         "summary": "Join. When there is something to pay, send the member to `pay_url`.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "joinPlan",
         "requestBody": {
           "content": {
@@ -16396,7 +16414,8 @@
               "membership"
             ]
           }
-        ]
+        ],
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
       }
     },
     "/v1/me/memberships/quote": {
@@ -16493,7 +16512,6 @@
           "Me"
         ],
         "summary": "Freeze or cancel, where the plan allows it.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeMyMembership",
         "parameters": [
           {
@@ -16594,7 +16612,8 @@
               "membership"
             ]
           }
-        ]
+        ],
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
       }
     },
     "/v1/me/memberships/{id}/changes/preview": {
@@ -16791,7 +16810,6 @@
           "Me"
         ],
         "summary": "A page of the payment provider's own, to pay or to store a card. Send the member there. Card details never reach the app or Harbor.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "makeMyPaymentPage",
         "requestBody": {
           "content": {
@@ -16881,7 +16899,8 @@
               "billing"
             ]
           }
-        ]
+        ],
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
       }
     },
     "/v1/me/receipts": {
@@ -24187,7 +24206,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Memberships on which Harbor and the last complete import do not agree who pays, to set right in Harbor or to explain.",
+        "summary": "Memberships on which Harbor and the last complete import do not agree who pays or how much, to set right in Harbor or to explain.",
         "operationId": "listPayersApart",
         "parameters": [
           {
@@ -24219,7 +24238,8 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/PayersApart"
-                  }
+                  },
+                  "$ref": "#/components/schemas/Apart"
                 }
               }
             }
@@ -24253,6 +24273,63 @@
             "secret_key": []
           }
         ]
+      },
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say for these memberships that Harbor is right and the import is not. Each is kept by itself, with your name and the reason. A key cannot say it.",
+        "operationId": "sayHarborIsRight",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HarborIsRight"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Apart"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/my-day": {
@@ -36017,6 +36094,256 @@
             "secret_key": []
           }
         ]
+      }
+    },
+    "/v1/connections": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "How Harbor reaches the systems it reads by itself.",
+        "operationId": "listConnections",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SourceConnection"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/connections/address": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The address to let through a firewall, when there is one that never changes.",
+        "operationId": "readReaderAddress",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderAddress"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Give the reader an address that never changes, or take it away. It costs money for as long as it is there.",
+        "operationId": "fixReaderAddress",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FixAddress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderAddress"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/feeds/{source}/connection": {
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Connect a system's database, or change how. Harbor tries it at once and keeps nothing of what it reads.",
+        "operationId": "saveConnection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectTo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnection"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Try a connection, start reading, or stop.",
+        "operationId": "useConnection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DoConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceConnection"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Take a connection and its password away. What was brought stays.",
+        "operationId": "forgetConnection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {},
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -52610,49 +52937,57 @@
       },
       "PayersApart": {
         "type": "object",
-        "description": "A membership that Harbor would bill to others than the last complete import says.",
+        "description": "A membership for which Harbor would ask others, or for another amount, than the last complete import says, or nobody.",
         "required": [
           "key",
-          "membership_id",
           "old_id",
           "plan",
           "payer",
           "says",
-          "from",
-          "whole_minor",
+          "harbor_minor",
           "currency",
           "import",
-          "harbor"
+          "harbor",
+          "rows",
+          "prices"
         ],
         "properties": {
           "currency": {
             "type": "string"
           },
           "from": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date",
-            "description": "The first day that is not billed yet on which the two differ. Both sides are worked out for that day."
+            "description": "The first day that is not billed yet on which the two differ. Both sides are worked out for that day. Nothing when\nit was refused and does not say."
           },
           "harbor": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WhoPays"
-            }
+            },
+            "description": "By Harbor, from its own price."
           },
           "import": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WhoPays"
             },
-            "description": "By the import. Empty when it does not say."
+            "description": "By the import, from its own price. Empty when it does not say."
           },
           "key": {
             "type": "string",
-            "description": "Send this as the key of a reason about `who_pays` to say that Harbor is right. It is another one as soon as\neither side changes."
+            "description": "Names it when somebody says that Harbor is right. It is another one as soon as either side changes."
           },
           "membership_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing when it is not in Harbor."
           },
           "old_id": {
             "type": "string",
@@ -52660,7 +52995,7 @@
           },
           "payer": {
             "type": "string",
-            "description": "The membership's own payer in Harbor."
+            "description": "The membership's own payer in Harbor. Everybody the import names when it is not in Harbor."
           },
           "person_id": {
             "type": [
@@ -52688,12 +53023,61 @@
           },
           "says": {
             "type": "string",
-            "description": "`other` when the import names other payers or parts, `unclear` when it does not say clearly who pays,\n`unread` when it has the membership and Harbor could not read it, and `missing` when it does not have it."
+            "description": "What is not the same: `payer`, `price`, `payer_and_price` or `currency`. `ended` when it costs nothing any more by\nthe import, `unclear` when that does not say clearly who pays, `unread` when it has the membership and Harbor\ncould not read it, and `missing` when it does not have it. `nobody` when its rows were refused and Harbor does not\nhave it, so that nobody would be billed."
           },
           "whole_minor": {
             "type": "integer",
             "format": "int64",
             "description": "What Harbor charges for a whole period, whoever pays it."
+          },
+          "cause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What several refused ones have in common. Nothing when it was not refused."
+          },
+          "harbor_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What a whole period costs in Harbor."
+          },
+          "import_currency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "In what the import counts. Nothing when it does not say."
+          },
+          "import_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What a whole period costs by the import, whoever pays it. Nothing when it does not say."
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Every price those rows name. Empty when none can be read."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SentRow"
+            },
+            "description": "Its rows that were refused."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why this one was refused."
           }
         }
       },
@@ -62216,6 +62600,483 @@
             "type": "string"
           }
         }
+      },
+      "Apart": {
+        "type": "object",
+        "description": "Where Harbor and the last complete import do not agree.",
+        "required": [
+          "newer",
+          "memberships",
+          "skipped"
+        ],
+        "properties": {
+          "compared_with": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ComparedImport",
+                "description": "Nothing as long as no complete import was loaded."
+              }
+            ]
+          },
+          "memberships": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PayersApart"
+            }
+          },
+          "newer": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewerImport"
+            },
+            "description": "The newest of each kind."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkippedRows"
+            }
+          }
+        }
+      },
+      "ComparedImport": {
+        "type": "object",
+        "description": "The import that Harbor was held against.",
+        "required": [
+          "id",
+          "name",
+          "taken_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "loaded_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "taken_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the export was made, or when it came where that is not known."
+          }
+        }
+      },
+      "ConnectTo": {
+        "type": "object",
+        "required": [
+          "engine",
+          "host",
+          "port",
+          "database",
+          "user"
+        ],
+        "properties": {
+          "certificates": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Certificates to trust besides the public ones, as PEM. Leave it out to keep them, and send nothing in it to remove them."
+          },
+          "database": {
+            "type": "string"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/SourceEngine"
+          },
+          "host": {
+            "type": "string",
+            "description": "Only the name of the server, such as reports.example.com."
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kept encrypted where only the reader can open it, and never shown again. Leave it out to keep the one there is.",
+            "writeOnly": true
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "recipe": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to read there. Without one Harbor looks at the tables and writes a first one."
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the club is. A day begins at midnight there. For the first recipe."
+          },
+          "user": {
+            "type": "string"
+          }
+        }
+      },
+      "ConnectionAct": {
+        "type": "string",
+        "enum": [
+          "try",
+          "keep",
+          "read",
+          "stop"
+        ]
+      },
+      "DoConnection": {
+        "type": "object",
+        "required": [
+          "do"
+        ],
+        "properties": {
+          "do": {
+            "$ref": "#/components/schemas/ConnectionAct"
+          }
+        }
+      },
+      "FixAddress": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FoundFile": {
+        "type": "object",
+        "required": [
+          "file",
+          "rows"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "FoundThere": {
+        "type": "object",
+        "description": "What a read found there.",
+        "required": [
+          "at",
+          "refreshed",
+          "whole",
+          "files"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The moment the data is from."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FoundFile"
+            }
+          },
+          "refreshed": {
+            "type": "boolean",
+            "description": "The other system said so itself. Otherwise `at` is only when it was read."
+          },
+          "whole": {
+            "type": "boolean"
+          }
+        }
+      },
+      "HarborIsRight": {
+        "type": "object",
+        "required": [
+          "keys",
+          "reason"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `key` of each membership. Several have to differ for the same cause."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "turn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The switch whose list they are on, as in the question. Without it, the whole club."
+          }
+        }
+      },
+      "NewerImport": {
+        "type": "object",
+        "description": "An import that came later and was not compared.",
+        "required": [
+          "id",
+          "name",
+          "taken_at",
+          "why"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "taken_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "why": {
+            "type": "string",
+            "description": "`not_loaded` when it is complete and was only checked, `changes` when it holds only what changed."
+          }
+        }
+      },
+      "ReaderAddress": {
+        "type": "object",
+        "description": "Where the reader calls from.",
+        "required": [
+          "can",
+          "changing"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address to let in. Nothing while it is another one each time."
+          },
+          "can": {
+            "type": "boolean",
+            "description": "Only an install on AWS can have an address that never changes."
+          },
+          "changing": {
+            "type": "boolean",
+            "description": "AWS is still making it or taking it away."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SentRow": {
+        "type": "object",
+        "description": "A row of a file as it was sent.",
+        "required": [
+          "file",
+          "line"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "SkippedRows": {
+        "type": "object",
+        "description": "Rows of the last complete import that were left out because of a word somebody said to leave out, at all clubs.",
+        "required": [
+          "what",
+          "value",
+          "rows",
+          "priced",
+          "sums"
+        ],
+        "properties": {
+          "priced": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them have a price."
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sums": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkippedSum"
+            },
+            "description": "Those prices together."
+          },
+          "value": {
+            "type": "string",
+            "description": "Their word in it."
+          },
+          "what": {
+            "type": "string",
+            "description": "What the column is, such as `membership status`."
+          }
+        }
+      },
+      "SkippedSum": {
+        "type": "object",
+        "description": "A sum in one currency.",
+        "required": [
+          "amount_minor",
+          "currency"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          }
+        }
+      },
+      "SourceConnection": {
+        "type": "object",
+        "required": [
+          "source",
+          "engine",
+          "host",
+          "port",
+          "database",
+          "user",
+          "certificates",
+          "doing",
+          "keeps",
+          "version"
+        ],
+        "properties": {
+          "certificates": {
+            "type": "boolean",
+            "description": "It has certificates of its own to trust."
+          },
+          "database": {
+            "type": "string"
+          },
+          "doing": {
+            "type": "string",
+            "description": "`trying`, `reading` or `quiet`."
+          },
+          "engine": {
+            "type": "string",
+            "description": "`postgres` or `mysql`."
+          },
+          "found": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FoundThere",
+                "description": "What the last trial found. Nothing of it was kept."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "host": {
+            "type": "string"
+          },
+          "keeps": {
+            "type": "boolean",
+            "description": "Harbor reads there again and again by itself."
+          },
+          "may_write": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The user could change data there, though Harbor only reads. Null when Harbor could not tell."
+          },
+          "next_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proposed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A first recipe Harbor wrote from the tables there, for a person to correct and save."
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "recipe": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "description": "The short name of the system."
+          },
+          "user": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "SourceEngine": {
+        "type": "string",
+        "enum": [
+          "postgres",
+          "mysql"
+        ]
       }
     },
     "securitySchemes": {

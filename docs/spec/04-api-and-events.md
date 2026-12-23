@@ -53,7 +53,7 @@ Writing down an agreement with a company takes such a person, and so does making
 
 With `billing.write` a key sends bills, works out runs and takes payments, and gives nothing back. With `billing.refund` it gives back up to the club's limit, and no key goes above it. What a key does is in the audit log with its name and `made_by`, the person who made it.
 
-In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, saying that nobody shares a bill, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
+In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, saying that nobody shares a bill or that Harbor is right about a payer or a price, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
 
 A machine beside a desk or a door has its own key. It can open only `/v1/machine`, for its own club, until it is switched off.
 

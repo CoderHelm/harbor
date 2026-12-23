@@ -3,6 +3,7 @@
 pub mod after;
 pub mod choose;
 pub mod classes;
+pub mod connections;
 pub mod demo;
 pub mod feeds;
 pub mod handback;
@@ -31,7 +32,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
-use crate::db::{fixed, lock_key};
+use crate::db::{fixed, lock_key, today};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::zip_up;
 
@@ -227,7 +228,8 @@ fn size(text: &str) -> Size {
 
 pub(crate) async fn whole(db: &mut PgConnection, about: MoveRow) -> Result<Move> {
     let (steps, gates) = steps::now(db, &about).await?;
-    let (dates, notes) = moving::plan(size(&about.size), about.switch_on, about.billing_day.unsigned_abs(), Utc::now().date_naive());
+    let day = today(db, about.club_id).await?;
+    let (dates, notes) = moving::plan(size(&about.size), about.switch_on, about.billing_day.unsigned_abs(), day);
     let next = steps.iter().find(|s| s.state != "done").map(|s| s.key.clone());
     let turns = turn::of(db, about.id).await?;
     Ok(Move { steps, next, gates, dates, notes, turns, about })
@@ -520,8 +522,7 @@ pub async fn save_ask(
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewReason {
     /// `refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who
-    /// needs no payment method, `gone` for a record that is missing from a complete export, `who_pays` for a
-    /// membership where Harbor is right about who pays and the last import is not.
+    /// needs no payment method, `gone` for a record that is missing from a complete export.
     pub about: String,
     pub key: String,
     pub reason: String,
@@ -535,8 +536,8 @@ pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<U
     let Json(body) = body?;
     let permission = match body.about.as_str() {
         "refused" | "gone" => "imports.run",
-        "billing" | "payer" | "who_pays" => "billing.write",
-        _ => return Err(Error::invalid("about", "Say refused, billing, payer, gone or who_pays.")),
+        "billing" | "payer" => "billing.write",
+        _ => return Err(Error::invalid("about", "Say refused, billing, payer or gone.")),
     };
     caller.need(permission)?;
     if body.reason.trim().len() < 3 {
@@ -545,24 +546,30 @@ pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<U
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/reasons"));
     let tx = &mut change.tx;
     hold(tx, &caller, permission, id).await?;
+    explain(tx, id, (&body.about, &body.key, body.reason.trim()), None, &caller.actor(), json!(body)).await?;
+    let answer = Answer::new(StatusCode::CREATED, 1, &body)?;
+    change.finish(&app, answer).await
+}
+
+/// Keeps what somebody said about one thing in place of an earlier answer. `why` is what it is about, its key and the reason.
+async fn explain(db: &mut PgConnection, id: Uuid, why: (&str, &str, &str), person: Option<Uuid>, actor: &Value, what: Value) -> Result<()> {
+    let (about, key, reason) = why;
     sqlx::query("UPDATE platform.move_reason SET ended_at = now() WHERE move_id = $1 AND about = $2 AND key = $3 AND ended_at IS NULL")
         .bind(id)
-        .bind(&body.about)
-        .bind(&body.key)
-        .execute(&mut **tx)
+        .bind(about)
+        .bind(key)
+        .execute(&mut *db)
         .await?;
     sqlx::query("INSERT INTO platform.move_reason (id, move_id, about, key, reason, actor) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(Uuid::now_v7())
         .bind(id)
-        .bind(&body.about)
-        .bind(&body.key)
-        .bind(body.reason.trim())
-        .bind(caller.actor())
-        .execute(&mut **tx)
+        .bind(about)
+        .bind(key)
+        .bind(reason)
+        .bind(actor)
+        .execute(&mut *db)
         .await?;
-    audit(tx, &caller.actor(), "move.explained", ("move", id), None, None, Some(json!(body))).await?;
-    let answer = Answer::new(StatusCode::CREATED, 1, &body)?;
-    change.finish(&app, answer).await
+    audit(db, actor, "move.explained", ("move", id), person, None, Some(what)).await
 }
 
 /// Reasons of all moves from the same system, by what they are about.
@@ -611,8 +618,9 @@ pub async fn plan_file(State(app): State<App>, caller: Caller, Path(id): Path<Uu
 
 /// Invented exports of an old system, dated today, to try a whole move with.
 #[utoipa::path(get, path = "/v1/moves/example.zip", operation_id = "moveExample", tag = "Moving data", responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
-pub async fn example_file(caller: Caller) -> Result<Response> {
+pub async fn example_file(State(app): State<App>, caller: Caller) -> Result<Response> {
     caller.need("imports.run")?;
-    let files = zip_up(&moving::example(Utc::now().date_naive()))?;
+    let day = today(&mut *app.pool.acquire().await?, None).await?;
+    let files = zip_up(&moving::example(day))?;
     Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"exports-to-try.zip\"")], files).into_response())
 }

@@ -10,6 +10,7 @@ use harbor::files::Files;
 use harbor::hosted::front::{self, Demo};
 use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
+use harbor::reader::outside::Outside;
 use harbor::signin::Install;
 use harbor::{auth, db, demo, export, seal};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
@@ -175,6 +176,7 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
     let pool = db::connect(store.database_url.parse().context("DATABASE_URL is not a PostgreSQL address")?, 10).await?;
     // Secrets stay beside the files, and never among what can be downloaded.
     let directory = Directory::new(Keep::Folder(store.files.join("secrets")), Accounts::None, None, true)?;
+    let reader = Outside::new(Keep::Folder(store.files.join("secrets/connections")), store.files.join("reading/work"), true);
     let sign_in = Install { links: true, ..Install::default() };
     Ok(App {
         pool,
@@ -183,6 +185,8 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
         secure_cookie: false,
         sign_in: Arc::new(sign_in),
         directory: Some(Arc::new(directory)),
+        reader: Some(Arc::new(reader)),
+        reads_from: None,
         may_call: Arc::default(),
         place: None,
     })
@@ -223,6 +227,9 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 sqlx::query_scalar("SELECT id FROM platform.move_turn WHERE state IN ('switching', 'returning')").fetch_all(&app.pool).await?;
             for id in turns {
                 app.start(Job::Turn(id)).await?;
+            }
+            if let Some(reader) = &app.reader {
+                reader.clean()?;
             }
             let follow = app.clone();
             tokio::spawn(async move {

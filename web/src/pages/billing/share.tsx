@@ -126,7 +126,7 @@ function Pays({ shares: s, part, onClose }: { shares: Shares; part?: Part; onClo
   const [share, setShare] = useState(part?.share_ppm && part.share_ppm !== REST ? String(part.share_ppm / 10_000) : "");
   const [from, setFrom] = useState<string | null>(part && part.starts_on > s.opens_on ? part.starts_on : s.opens_on), [to, setTo] = useState<string | null>(part?.ends_on ?? null);
   const [note, setNote] = useState(part?.note ?? "");
-  const way = kind === "company" ? "amount" : by, typed = Number(share.replace("%", "").replace(",", ".").trim());
+  const way = kind === "company" ? "amount" : by, typed = Number(share.trim().replace(/%$/, "").replace(",", "."));
   const ppm = share.trim() && typed > 0 && typed < 100 ? Math.round(typed * 10_000) : null;
   const much = way === "rest" ? { share_ppm: REST } : way === "percent" ? ppm && { share_ppm: ppm } : amount !== null && { amount_minor: amount };
   const who = kind === "person" ? person && { person_id: person.id } : company && { company_id: company };

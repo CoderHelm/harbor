@@ -51,6 +51,18 @@ clocks = { starts_on = "UTC", ends_on = "UTC" }
 days = { starts_on = "America/New_York", ends_on = "America/New_York" }
 minor = ["amount"]
 
+[files.companies]
+select = "SELECT firm_no AS id, title AS name, 'invoice' AS collect, days_to_pay AS terms_days FROM frontdesk.firms"
+
+[files.membership_payers]
+select = """
+SELECT no AS id, agreement AS membership_id, folk_no AS person_id, firm_no AS company_id,
+  CASE part WHEN 'SUM' THEN 'amount' WHEN 'PCT' THEN 'percent' WHEN 'REST' THEN 'rest' END AS pays,
+  cents AS amount, CASE part WHEN 'SUM' THEN 'USD' END AS currency, hundredths AS percent
+FROM frontdesk.sharing
+"""
+minor = ["amount"]
+
 [files.membership_people]
 select = "SELECT 'holder-' || no AS id, no AS membership_id, holder AS person_id, 'holder' AS role, touched AS _changed FROM frontdesk.agreements"
 
@@ -69,6 +81,10 @@ minor = ["amount"]
 [[checks]]
 file = "people"
 select = "SELECT count(*) FROM frontdesk.folk"
+
+[[checks]]
+file = "membership_payers"
+select = "SELECT count(*) FROM frontdesk.sharing"
 
 [[checks]]
 file = "memberships"

@@ -68,8 +68,13 @@ const FREE: &[&str] = &[
     "POST /v1/moves/{id}/turns/{turn}/stop",
     "PUT /v1/moves/{id}/turns/{turn}/last-charges",
     "PUT /v1/moves/{id}/turns/{turn}/unbilled",
+    "POST /v1/moves/{id}/who-pays",
     "PUT /v1/feeds/{source}",
     "POST /v1/feeds/{source}/key",
+    "PUT /v1/connections/address",
+    "DELETE /v1/feeds/{source}/connection",
+    "POST /v1/feeds/{source}/connection",
+    "PUT /v1/feeds/{source}/connection",
     "POST /v1/imports/{id}/nobody-shares",
     // Nothing is written.
     "POST /v1/me/memberships/quote",

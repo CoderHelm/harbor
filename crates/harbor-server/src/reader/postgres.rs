@@ -38,6 +38,11 @@ impl Source {
         for sql in ["SET timezone TO 'UTC'", "SET DateStyle TO 'ISO'", &format!("SET statement_timeout TO {}", ANSWER.as_millis())] {
             source.tell(sql).await?;
         }
+        // Every read says it for itself too. This is for whatever is asked outside of one, where the server knows how.
+        match source.tell("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY").await {
+            Ok(()) | Err(Failure::Said { .. } | Failure::NoRight { .. } | Failure::Lost { .. }) => {}
+            Err(e) => return Err(e),
+        }
         Ok(source)
     }
 
@@ -52,6 +57,11 @@ impl Source {
     pub async fn end(&mut self) -> Result<()> {
         self.tell("ROLLBACK").await
     }
+
+    /// Whether this user could change data, by what the server says of its rights.
+    pub const MAY_WRITE: &str = "SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('information_schema', 'pg_catalog', 'pg_internal') AND n.nspname NOT LIKE 'pg_temp%' AND n.nspname NOT LIKE 'pg_toast%'
+          AND (has_table_privilege(c.oid, 'INSERT') OR has_table_privilege(c.oid, 'UPDATE') OR has_table_privilege(c.oid, 'DELETE'))";
 
     pub async fn read(&mut self, at: &str, sql: &str, take: &mut dyn Take) -> Result<()> {
         let answer = self.client.simple_query_raw(sql).await.map_err(|e| said(at, &e))?;

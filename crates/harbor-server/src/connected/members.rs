@@ -124,10 +124,11 @@ pub async fn done(tx: &mut PgConnection, command: &Command) -> Result<()> {
     let source = link(tx, command.club_id).await?.ok_or_else(later)?.source;
     let Act::CancelMembership { membership, last_day, .. } = &command.act.0 else { return Err(later()) };
     sqlx::query(
-        "UPDATE memberships.membership SET ends_on = $2, next_on = least(next_on, current_date), version = version + 1, updated_at = now() WHERE id = $1",
+        "UPDATE memberships.membership SET ends_on = $2, next_on = least(next_on, platform.today($3)), version = version + 1, updated_at = now() WHERE id = $1",
     )
     .bind(command.subject_id)
     .bind(last_day)
+    .bind(command.club_id)
     .execute(&mut *tx)
     .await?;
     imports::made_there(tx, &source, "memberships", membership, command.subject_id, command.id).await

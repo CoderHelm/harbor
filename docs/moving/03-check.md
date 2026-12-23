@@ -24,7 +24,9 @@ With the invented files, two people need you. Abe Nolan has a birth date that do
 
 ## How to check
 
-The step is done when no refused row is left without a reason. Refused rows are never loaded halfway, and never dropped in silence.
+A membership that somebody pays for and that was refused is not on this list. It is under **Switch**, as one that nobody would be billed for, and is settled there one by one.
+
+The step is done when no refused row is left without a reason, and no paid membership is left that nobody would bill. Refused rows are never loaded halfway, and never dropped in silence.
 
 ## What goes wrong
 

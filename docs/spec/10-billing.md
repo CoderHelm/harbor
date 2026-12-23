@@ -211,5 +211,5 @@ Approving, starting or resuming a run, a write off, the provider, who pays which
 ## Limits
 
 - The price of leaving early is not a day. When it was billed and is called off afterwards, a person gives it back.
-- The import and export files hold balances and stored ways to pay. They do not hold invoices, payments, shared bills, companies, gift cards or credit given in Harbor.
+- The import and export files hold balances and stored ways to pay. They hold companies and who shares a bill. They do not hold invoices, payments, gift cards or credit given in Harbor.
 - Tax is worked out from the club's own rates. There is no link to a tax service.

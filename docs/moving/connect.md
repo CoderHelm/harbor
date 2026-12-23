@@ -8,24 +8,58 @@
 
 > **Honest first.** This is new and has not been proven with any database yet, not with PostgreSQL and not with MySQL or MariaDB. Databases that only speak the PostgreSQL language, such as older ones made for large reports, may need changes. Try yours with `--write` first, and tell us what it said.
 
-## How it goes
+## Two ways
+
+| | Harbor reads by itself | A computer of yours reads |
+| --- | --- | --- |
+| **For whom** | Most clubs | A provider who only lets in a computer you have, or a database so large that one read takes more than 14 minutes |
+| **You do** | Type in the connection once | Install a program and keep it running |
+| **Costs** | Nothing much, or about $37 a month if your provider only lets in known addresses | Nothing |
+
+Both read the same way, with the same recipe, and both only read. What they bring goes through the same checks as any file.
 
 ```mermaid
 flowchart LR
-  db[(Your current system)] -- reads only --> bring[harbor bring, on a computer that is let in]
-  bring -- files, with a key --> harbor[Harbor]
-  harbor --> check[The same checks as for any file] --> data[(Members, memberships, balances, classes)]
+  db[(Your current system)] -- reads only --> reader[Harbor's reader, or harbor bring on your computer]
+  reader -- files --> check[The same checks as for any file] --> data[(Members, memberships, balances, classes)]
 ```
 
-One command runs on a computer that your current system lets in: a computer in the office, or a small server. It reads, writes the files on that computer, sends them to Harbor and removes them. It never changes anything in your current system.
+## Harbor reads by itself
 
-## 1. Get a recipe
+1. Open the move, then **Files**, and press **Connect the database**.
+2. If your provider only lets in known addresses, press **Get an address** first and send them the one that appears. More on [what it costs](#an-address-of-your-own) below.
+3. Type in the server, the port, the name, the user and the password. Paste [a recipe](../recipe.md) if somebody gave you one. Harbor asks you to sign in again, because a password is being saved.
+4. **What we found.** Harbor tries it at once and loads nothing. Without a recipe it looks at the tables and writes a first one, which you read, correct and save. With one it counts every file. Compare the numbers with what your current system says.
+5. Press **Start reading**. Harbor brings everything, and then only what changed. **Change the updates** under Files says how often.
+
+### The password
+
+- It is sealed before it leaves the page's server, and only the reader can open it. It is not in Harbor's database, and no page, log or message shows it.
+- It goes only to the server it was typed for. Change the server, the user, the database or the certificates, and Harbor asks for it again.
+- Saving, changing or removing it takes somebody who may run imports and has just signed in. The activity page says who did it and when.
+- If your provider says it is wrong, Harbor stops trying until you correct it, so that the account there is not locked.
+- Harbor opens every connection for reading only, and says whether the user you were given could also change data, or that it could not tell. Ask your provider for one who cannot.
+- Harbor forgets it when you press **Remove the connection**, and by itself 30 days after the updates were stopped.
+
+### An address of your own
+
+Without one, Harbor calls from a different address each time. Many providers let in only addresses on a list. **Get an address** makes one that stays, in your AWS account, for [about $37 a month](../costs.md#only-while-you-read-another-system). It takes up to half an hour to appear.
+
+Give it back when you have switched. If you forget, Harbor gives it back two weeks after nothing uses it. Another one later has another number, so tell your provider again.
+
+This part has not been tried in a real AWS account yet.
+
+## A computer of yours reads
+
+One command runs on a computer that your current system lets in: a computer in the office, or a small server. It reads, writes the files on that computer, sends them to Harbor and removes them.
+
+### 1. Get a recipe
 
 A recipe says which table holds what. It is one text file. If somebody else with the same system wrote one, use theirs. If not, Harbor can look at the tables and write a first one for you to correct: `harbor recipe`. [How to write a recipe](../recipe.md) explains every line.
 
 A recipe holds no password and no member, so you can share yours.
 
-## 2. Look before you send anything
+### 2. Look before you send anything
 
 Install [the harbor program](../install.md) on that computer, then:
 
@@ -39,11 +73,11 @@ Compare the numbers with what your current system says. Look for ten members you
 
 The folder holds your members' data. Delete it when you are done.
 
-## 3. Tell Harbor to follow
+### 3. Tell Harbor to follow
 
-In Harbor, open the move, then **Files**, and press **Set up regular updates**. Use the name that is in the recipe after `source`. Then press **Set up the reader** and make a key. It is shown once, with the commands to use it. It can hand over files for this system and do nothing else.
+In Harbor, open the move, then **Files**, and press **Set up regular updates**. Use the name that is in the recipe after `source`. Then press **set up the reader** and make a key. It is shown once, with the commands to use it. It can hand over files for this system and do nothing else.
 
-## 4. Bring it
+### 4. Bring it
 
 ```
 export HARBOR_URL=https://harbor.tidewater.example
@@ -53,7 +87,7 @@ harbor bring --recipe harbour-desk.toml
 
 The last line says how it went: **Done** with the number of rows and how old they are, or **Failed** with the reason. The first time brings everything. After that it brings only what changed, and everything again as often as you chose.
 
-## 5. Keep it current
+### 5. Keep it current
 
 Either leave the command running:
 
@@ -79,7 +113,7 @@ If the computer is off, nothing is lost and nothing is wrong. The data in Harbor
 
 - The numbers agree with your current system.
 - Three runs in a row ended with **Done**.
-- You turned the computer off for a while, and Harbor warned you.
+- If a computer of yours reads: you turned it off for a while, and Harbor warned you.
 
 ## What goes wrong
 
@@ -90,10 +124,11 @@ If the computer is off, nothing is lost and nothing is wrong. The data in Harbor
 | **… refused the connection** | The port is wrong, or the database is not open to the outside |
 | **The name or the password is wrong** | Copy both again. Some databases say this too when they do not know your address |
 | **The certificate … could not be trusted** | It says why. Often you need the file with your provider's certificates, or the address has to be written exactly as they gave it. Harbor has no way to skip this check, because the password would go to whoever answers |
+| **… is inside a private network** | Harbor in AWS only reaches servers on the internet. Use a computer of yours inside that network |
 | **The reader has no right to read this** | Ask them to let the user read that table. It is named |
 | **A table or a column … is not there any more** | They changed their tables. Correct the recipe. Until then nothing is loaded, and nothing in Harbor changes |
 | **The data there is from …** | Their copy is not being refreshed. Harbor would rather have none than old data. Ask them |
 | **The check in the recipe says …** | Part of the data was missing at that moment. Try again. If it stays, ask them |
 | **Harbor did not load this and changed nothing** | A delivery looks odd. [Look at it](06-current.md#a-delivery-that-looks-odd-waits-for-you) and decide |
 
-When you have switched, delete the key and ask your provider to remove the reader.
+When you have switched, remove the connection or the key, and ask your provider to remove the reader.

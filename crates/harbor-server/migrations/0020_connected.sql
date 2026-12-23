@@ -203,10 +203,13 @@ CREATE VIEW access.live_pass AS
   FROM access.pass p
   JOIN members.live_sign_in s ON s.session_id = p.session_id AND s.person_id = p.holder_id AND s.key_point IS NOT NULL
   JOIN people.person c ON c.id = p.person_id
+  -- A right begins and ends with the day at the club of the child. Without one it is the club where the day begins last.
+  CROSS JOIN LATERAL (SELECT coalesce((SELECT b.time_zone FROM platform.club b WHERE c.home_club_id IS NULL OR b.id = c.home_club_id
+    ORDER BY now() AT TIME ZONE b.time_zone LIMIT 1), 'UTC') AS zone) z
   LEFT JOIN LATERAL (
-    SELECT max(coalesce(r.ends_on + 1, 'infinity'::date))::timestamptz AS until FROM people.relationship r
+    SELECT max(coalesce((r.ends_on + 1)::timestamp AT TIME ZONE z.zone, 'infinity')) AS until FROM people.relationship r
     WHERE r.from_person_id = p.holder_id AND r.to_person_id = p.person_id AND 'book_for' = ANY (r.rights)
-      AND (r.starts_on IS NULL OR r.starts_on <= current_date) AND (r.ends_on IS NULL OR r.ends_on >= current_date)) t ON true
+      AND (r.starts_on IS NULL OR r.starts_on <= (now() AT TIME ZONE z.zone)::date) AND (r.ends_on IS NULL OR r.ends_on >= (now() AT TIME ZONE z.zone)::date)) t ON true
   WHERE p.ended_at IS NULL AND p.good_until > now()
     AND (p.person_id = p.holder_id OR (c.status = 'active' AND NOT people.is_adult(c) AND t.until IS NOT NULL));
 

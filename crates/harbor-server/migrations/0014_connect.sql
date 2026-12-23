@@ -9,7 +9,9 @@ ALTER TABLE platform.import_batch ADD COLUMN refreshed boolean NOT NULL DEFAULT 
 -- It counts as the whole, so that nothing which looks only at the part takes it for less.
 ALTER TABLE billing.split
   ADD COLUMN rest boolean NOT NULL DEFAULT false,
-  ADD CONSTRAINT split_rest_is_whole CHECK (NOT rest OR share_ppm IS NOT DISTINCT FROM 1000000),
+  ADD CONSTRAINT split_rest_is_whole CHECK (NOT rest OR share_ppm IS NOT DISTINCT FROM 1000000);
+UPDATE billing.split SET rest = true WHERE share_ppm = 1000000;
+ALTER TABLE billing.split
   ADD CONSTRAINT split_one_rest EXCLUDE USING gist (membership_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&) WHERE (rest);
 
 -- Everyone who pays for a membership, now that its own payer can have a part and somebody else the rest.
@@ -124,3 +126,35 @@ CREATE FUNCTION platform.shares_open(source text) RETURNS text LANGUAGE sql STAB
     WHEN NOT EXISTS (SELECT 1 FROM platform.nobody_shares n WHERE n.source = $1) THEN 'not_said'
   END
 $$;
+
+-- Where another system's database is, for Harbor to read by itself. The password is not here: only the
+-- reader outside the network holds it.
+CREATE TABLE platform.connection (
+  id             uuid PRIMARY KEY,
+  feed_id        uuid NOT NULL UNIQUE REFERENCES platform.feed (id),
+  engine         text NOT NULL CHECK (engine IN ('postgres', 'mysql')),
+  host           text NOT NULL,
+  port           int NOT NULL CHECK (port BETWEEN 1 AND 65535),
+  database_name  text NOT NULL,
+  user_name      text NOT NULL,
+  certificates   text,
+  recipe         text,
+  -- a first recipe Harbor wrote, for a person to correct
+  proposed       text,
+  -- what the last trial found
+  found          jsonb,
+  -- the user could change data there. Null when Harbor could not tell
+  may_write      boolean,
+  -- read again and again, and not only when somebody asks
+  keeps          boolean NOT NULL DEFAULT false CHECK (NOT keeps OR recipe IS NOT NULL),
+  -- the question that has no answer yet, and whether it is a trial
+  asked          uuid,
+  asked_at       timestamptz,
+  trial          boolean NOT NULL DEFAULT true,
+  problem        text,
+  read_at        timestamptz,
+  version        int NOT NULL DEFAULT 1,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz NOT NULL DEFAULT now(),
+  CHECK ((asked IS NULL) = (asked_at IS NULL))
+);

@@ -679,7 +679,7 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
            SELECT w.payer, w.person_id, w.name, w.sorted_by, string_agg(DISTINCT CASE WHEN w.own THEN c.name ELSE 'a part of ' || c.name END, ', ') AS plans,
              coalesce(array_agg(DISTINCT w.account_id) FILTER (WHERE w.account_id IS NOT NULL), '{}') AS accounts, bool_or(w.collect = 'charge') AS charged
            FROM platform.who_pays($2) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id JOIN billing.account own ON own.id = m.account_id
-           WHERE ((m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date)) OR platform.last_charge_open(w.account_id))
+           WHERE ((m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= (SELECT platform.today($2)))) OR platform.last_charge_open(w.account_id))
              AND CASE WHEN $4 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $1 AND h.person_id = w.person_id)
                -- Somebody who came earlier may pay a part for a member who comes only now.
                ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = w.person_id AND h.club_id = $2 AND h.ended_at IS NULL)
@@ -688,7 +688,7 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
          elsewhere AS (
            SELECT w.payer, string_agg(DISTINCT CASE WHEN w.own THEN '' ELSE 'a part of ' END || c.name || ' at ' || b.name, ', ') AS stays
            FROM platform.club b CROSS JOIN LATERAL platform.who_pays(b.id) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
-           WHERE b.id <> $2 AND m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND w.payer IN (SELECT payer FROM ours)
+           WHERE b.id <> $2 AND m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= platform.today(b.id)) AND w.payer IN (SELECT payer FROM ours)
              AND platform.runner(b.id, 'payments', w.person_id) = 'there'
            GROUP BY 1)
          SELECT x.*, x.last_charge IN ('open', 'not_said') AS held, 0::bigint AS held_minor, (SELECT currency::text FROM platform.club WHERE id = $2) AS currency FROM (

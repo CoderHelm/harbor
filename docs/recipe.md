@@ -45,6 +45,18 @@ clocks = { starts_on = "UTC", ends_on = "UTC" }
 days = { starts_on = "America/New_York", ends_on = "America/New_York" }
 minor = ["amount"]
 
+[files.companies]
+select = "SELECT firm_no AS id, title AS name, 'invoice' AS collect, days_to_pay AS terms_days FROM desk.firms"
+
+[files.membership_payers]
+select = """
+SELECT no AS id, agreement AS membership_id, folk_no AS person_id, firm_no AS company_id,
+  CASE part WHEN 'SUM' THEN 'amount' WHEN 'PCT' THEN 'percent' WHEN 'REST' THEN 'rest' END AS pays,
+  cents AS amount, CASE part WHEN 'SUM' THEN 'USD' END AS currency, hundredths AS percent
+FROM desk.sharing
+"""
+minor = ["amount"]
+
 [[checks]]
 file = "people"
 select = "SELECT count(*) FROM desk.folk"
@@ -96,6 +108,8 @@ Take the time from a table that the refresh itself writes. **Never use the clock
 Both take the name of a zone, such as `Europe/Lisbon`, or `row` for the one in `_zone`. A time that needs one of them and has none stops the read. Harbor does not guess.
 
 **`minor`** lists amounts that are kept as whole cents. Other amounts are written out, such as `129.00`. A number that is not exact, such as `1.29e2`, stops the read, so turn a floating column into a decimal with its own rounding first.
+
+**Who pays.** If several people or companies can share a bill there, write `[files.membership_payers]`, and `[files.companies]` for the companies in it. Everybody who pays for a membership gets a row, and the rows have to come to the whole price. Harbor refuses a membership where they do not, and bills nobody for it.
 
 **Cards.** Give the payment provider's reference, never a number. Harbor refuses what looks like a card number.
 
@@ -151,5 +165,7 @@ Harbor takes each SELECT apart, refuses what is not on this list, and writes it 
 - `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`, `IN`, `EXISTS`, `BETWEEN`, `LIKE`
 - `OVER` with `PARTITION BY` and `ORDER BY`
 - These functions, and no others: `abs`, `avg`, `btrim`, `ceil`, `ceiling`, `char_length`, `coalesce`, `concat`, `concat_ws`, `convert_timezone`, `convert_tz`, `count`, `current_date`, `current_timestamp`, `date`, `date_add`, `date_format`, `date_part`, `date_sub`, `date_trunc`, `dateadd`, `datediff`, `day`, `dense_rank`, `first_value`, `floor`, `from_unixtime`, `getdate`, `greatest`, `group_concat`, `hour`, `if`, `ifnull`, `initcap`, `lag`, `last_day`, `last_value`, `lead`, `least`, `left`, `length`, `listagg`, `lower`, `lpad`, `ltrim`, `make_date`, `max`, `md5`, `min`, `minute`, `mod`, `month`, `now`, `nullif`, `nvl`, `nvl2`, `rank`, `regexp_replace`, `replace`, `right`, `round`, `row_number`, `rpad`, `rtrim`, `second`, `split_part`, `str_to_date`, `string_agg`, `strpos`, `substr`, `substring`, `substring_index`, `sum`, `timestampadd`, `timestampdiff`, `to_char`, `to_date`, `to_number`, `to_timestamp`, `translate`, `trim`, `trunc`, `truncate`, `upper`, `year`
+
+Harbor cannot see or count what a `WHERE` leaves out. Do not leave out members or memberships by their status there. Give every status, and let Harbor show which of them are paid for.
 
 There can be one statement, and it can only read. No tables of the database itself, no functions in place of tables, no locks, no backslash in a text. Give the user no more rights than to read, all the same.

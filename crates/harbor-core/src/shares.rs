@@ -62,30 +62,34 @@ pub fn share<T: Copy>(amount: i64, own: T, parts: &[Part<T>], day: NaiveDate) ->
 /// What each payer pays on one side and on the other.
 pub type Sides<T> = Vec<(T, i64, i64)>;
 
-/// The first day from `from` on that two sides do not divide a price alike. A side is the membership's own payer and
-/// the parts. The prices are the lines that make up the price together, with their first and last day.
-pub fn apart<T: Copy + Ord>(
-    prices: &[(NaiveDate, Option<NaiveDate>, i64)],
-    one: (T, &[Part<T>]),
-    other: (T, &[Part<T>]),
-    from: NaiveDate,
-    until: Option<NaiveDate>,
-) -> Option<(NaiveDate, Sides<T>)> {
-    let after = |d: Option<NaiveDate>| d.and_then(|d| d.checked_add_days(Days::new(1)));
-    let turns = one.1.iter().chain(other.1).flat_map(|p| [p.from, after(p.to)]).chain(prices.iter().flat_map(|p| [Some(p.0), after(p.1)])).flatten();
+/// What one side says about a membership: its own payer, the parts, and what it costs on a day.
+pub struct Side<'a, T> {
+    pub own: T,
+    pub parts: &'a [Part<T>],
+    pub price: &'a dyn Fn(NaiveDate) -> i64,
+    /// The days on which that price may change.
+    pub turns: &'a [NaiveDate],
+}
+
+/// The first day from `from` on that two sides do not ask the same people for the same amounts. Each is worked out
+/// from its own price.
+pub fn apart<T: Copy + Ord>(one: &Side<T>, other: &Side<T>, from: NaiveDate, until: Option<NaiveDate>) -> Option<(NaiveDate, Sides<T>)> {
+    let parts = one.parts.iter().chain(other.parts).flat_map(|p| [p.from, p.to.and_then(|d| d.checked_add_days(Days::new(1)))]).flatten();
+    let turns = parts.chain(one.turns.iter().chain(other.turns).copied());
     let days: BTreeSet<NaiveDate> = turns.filter(|d| *d > from).chain([from]).filter(|d| until.is_none_or(|u| *d <= u)).collect();
-    days.into_iter().find_map(|day| {
-        let price: i64 = prices.iter().filter(|p| p.0 <= day && p.1.is_none_or(|to| day <= to)).map(|p| p.2).sum();
-        let mut sums: BTreeMap<T, (i64, i64)> = BTreeMap::new();
-        for (who, n) in share(price, one.0, one.1, day) {
-            sums.entry(who).or_default().0 += n;
-        }
-        for (who, n) in share(price, other.0, other.1, day) {
-            sums.entry(who).or_default().1 += n;
-        }
-        let differ = sums.values().any(|(a, b)| a != b);
-        differ.then(|| (day, sums.into_iter().filter(|(_, s)| *s != (0, 0)).map(|(who, (a, b))| (who, a, b)).collect()))
-    })
+    days.into_iter().map(|day| (day, both(one, other, day))).find(|(_, sides)| sides.iter().any(|(_, a, b)| a != b))
+}
+
+/// What everybody pays on a day, by one side and by the other.
+pub fn both<T: Copy + Ord>(one: &Side<T>, other: &Side<T>, day: NaiveDate) -> Sides<T> {
+    let mut sums: BTreeMap<T, (i64, i64)> = BTreeMap::new();
+    for (who, n) in share((one.price)(day), one.own, one.parts, day) {
+        sums.entry(who).or_default().0 += n;
+    }
+    for (who, n) in share((other.price)(day), other.own, other.parts, day) {
+        sums.entry(who).or_default().1 += n;
+    }
+    sums.into_iter().filter(|(_, s)| *s != (0, 0)).map(|(who, (a, b))| (who, a, b)).collect()
 }
 
 /// The key in `Known` for memberships whose payers were loaded from this source before.
@@ -102,17 +106,69 @@ pub enum Payer<'a> {
     Company(&'a str),
 }
 
+/// A row of memberships.csv with an id that came before. Empty where it says nothing.
+pub(crate) struct Again {
+    pub id: String,
+    pub line: u64,
+    pub payer: String,
+    /// As it is shown, with its currency.
+    pub price: String,
+    pub time: Time,
+}
+
+/// What decides from when and until when a row is billed.
+#[derive(Clone)]
+pub(crate) struct Time {
+    pub state: String,
+    pub starts: String,
+    pub ends: String,
+    pub billed: String,
+}
+
+impl Time {
+    fn of(r: &Row) -> Time {
+        let [state, starts, ends, billed] = ["state", "starts_on", "ends_on", "billed_through"].map(|c| r.text(c).unwrap_or_default().to_string());
+        Time { state, starts, ends, billed }
+    }
+
+    /// A row for one more person on a membership often has no dates at all.
+    fn says_something(&self) -> bool {
+        !(self.starts.is_empty() && self.ends.is_empty() && self.billed.is_empty())
+    }
+
+    /// Whether a later row says the same. One without the day it was billed through adds nothing. One without a last day does:
+    /// it goes on.
+    fn agrees(&self, later: &Time) -> bool {
+        let billed = later.billed.is_empty() || later.billed == self.billed;
+        billed && (&self.state, &self.starts, &self.ends) == (&later.state, &later.starts, &later.ends)
+    }
+
+    fn in_words(&self) -> String {
+        let all = [("", &self.state), ("from ", &self.starts), ("billed through ", &self.billed), ("last day ", &self.ends)];
+        let mut said: Vec<String> = all.iter().filter(|(_, v)| !v.is_empty()).map(|(what, v)| format!("{what}{}", clip(v))).collect();
+        if self.ends.is_empty() {
+            said.push("no last day".into());
+        }
+        said.join(", ")
+    }
+}
+
 /// What could not be seen from accepted rows alone.
 #[derive(Default)]
 pub(crate) struct Seen {
-    /// Rows of memberships.csv with an id that came before, and the payer each names.
-    pub twice: Vec<(String, u64, String)>,
+    pub twice: Vec<Again>,
     /// Memberships that a refused row of membership_payers.csv is about.
     pub refused: HashSet<String>,
     /// Some rows of membership_payers.csv could not be read at all.
     pub unreadable: bool,
     /// Memberships, ways to pay and balances whose payer is in no list: the file, the row and the payer.
     pub strangers: Vec<(&'static str, String, String)>,
+    /// Refused rows of memberships.csv that somebody pays for, as far as can be told.
+    pub broken: Vec<Unbilled>,
+    /// Refused rows of membership_people.csv: the membership and the person.
+    pub covered: Vec<(String, String)>,
+    /// Memberships that refused rows of price_changes.csv are about.
+    pub priced: HashSet<String>,
 }
 
 pub fn payer_of(row: &Row) -> Option<Payer<'_>> {
@@ -147,6 +203,7 @@ pub fn next_day(membership: &Row) -> Option<NaiveDate> {
 pub type PriceChange = (NaiveDate, Option<NaiveDate>, i64);
 
 /// What a membership costs on a day, with the changes that are known already.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Prices {
     pub usual: i64,
     pub changes: Vec<PriceChange>,
@@ -159,7 +216,7 @@ impl Prices {
         passing.or_else(|| begun().filter(|c| c.1.is_none()).max_by_key(|c| c.0)).map_or(self.usual, |c| c.2)
     }
 
-    fn turns(&self) -> impl Iterator<Item = NaiveDate> + '_ {
+    pub fn turns(&self) -> impl Iterator<Item = NaiveDate> + '_ {
         self.changes.iter().flat_map(|c| [Some(c.0), c.1.and_then(|d| d.checked_add_days(Days::new(1)))]).flatten()
     }
 }
@@ -214,32 +271,50 @@ pub struct Listed {
     pub key: String,
 }
 
-/// Who pays for one membership. The first of `who` is its own payer, and a part names one of them by their place.
+fn listed(p: Payer) -> Listed {
+    match p {
+        Payer::Person(key) => Listed { file: "people".into(), key: key.into() },
+        Payer::Company(key) => Listed { file: "companies".into(), key: key.into() },
+    }
+}
+
+/// Who pays for one membership, and how much.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paying {
-    pub who: Vec<Listed>,
-    pub parts: Vec<Part<usize>>,
+    pub own: Listed,
+    pub parts: Vec<Part<Listed>>,
+    pub currency: String,
+    pub prices: Prices,
+    /// The last day it costs anything.
+    pub last: Option<NaiveDate>,
+}
+
+impl Paying {
+    pub fn price_on(&self, day: NaiveDate) -> i64 {
+        if self.last.is_some_and(|last| last < day) { 0 } else { self.prices.on(day) }
+    }
+
+    pub fn turns(&self) -> Vec<NaiveDate> {
+        self.prices.turns().chain(self.last.and_then(|d| d.checked_add_days(Days::new(1)))).collect()
+    }
 }
 
 /// What the files say about who pays, by the membership's id.
 pub fn paying(files: &[CheckedFile]) -> HashMap<&str, Paying> {
     let about = About::read(files);
-    let listed = |p: Payer| match p {
-        Payer::Person(key) => Listed { file: "people".into(), key: key.into() },
-        Payer::Company(key) => Listed { file: "companies".into(), key: key.into() },
-    };
     let one = |m: &Row| {
-        let mut who = vec![listed(Payer::Person(m.text("payer_person_id").unwrap_or_default()))];
-        let mut place = |p: Payer| {
-            let l = listed(p);
-            who.iter().position(|w| *w == l).unwrap_or_else(|| {
-                who.push(l);
-                who.len() - 1
-            })
-        };
+        let mut prices = about.prices(m);
+        prices.changes.sort_unstable();
         let parts = about.payers(m).iter().filter_map(|r| part_of(r));
-        let parts = parts.map(|p| Part { who: place(p.who), pays: p.pays, from: p.from, to: p.to }).collect();
-        Paying { who, parts }
+        // One that has ended without a last day costs nothing any more.
+        let ended = || day(m, "starts_on").filter(|_| m.text("state") == Some("ended")).and_then(|d| d.pred_opt());
+        Paying {
+            own: listed(Payer::Person(m.text("payer_person_id").unwrap_or_default())),
+            parts: parts.map(|p| Part { who: listed(p.who), pays: p.pays, from: p.from, to: p.to }).collect(),
+            currency: m.text("currency").unwrap_or_default().into(),
+            prices,
+            last: day(m, "ends_on").or_else(ended),
+        }
     };
     rows(files, "memberships").iter().map(|m| (m.id.as_str(), one(m))).collect()
 }
@@ -337,8 +412,78 @@ pub struct Unsettled {
     pub amount_minor: i64,
 }
 
+/// A membership that is paid for in the old system and refused here, for whatever reason, so that nobody would bill it.
+/// What its row does not say in a way that can be read is empty, and it counts as paid until the row says otherwise.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unbilled {
+    pub id: String,
+    /// Its rows in memberships.csv.
+    pub lines: Vec<u64>,
+    /// What it has in common with others, where the refusal itself is about this one only.
+    pub cause: Option<String>,
+    pub club: String,
+    pub plan: String,
+    pub currency: String,
+    /// Every price its rows name. Nothing when none can be read.
+    pub prices: Vec<i64>,
+    /// Everybody the files name as a payer.
+    pub payers: Vec<Listed>,
+    /// Whom it covers, by the key in the old system.
+    pub covers: Vec<String>,
+    /// The first day that is not billed yet.
+    pub from: Option<NaiveDate>,
+}
+
+/// Whether an accepted row costs anything after the last day that was billed.
+fn is_paid(about: &About, r: &Row) -> bool {
+    let over = r.text("state") == Some("ended") || day(r, "ends_on").zip(day(r, "billed_through")).is_some_and(|(last, billed)| last <= billed);
+    !over && (minor(r) != 0 || !about.prices(r).changes.is_empty())
+}
+
+/// What an accepted row says, without whom it covers.
+fn unbilled(about: &About, r: &Row) -> Unbilled {
+    let payers: BTreeSet<Payer> = about.payers(r).iter().filter_map(|x| payer_of(x)).chain(r.text("payer_person_id").map(Payer::Person)).collect();
+    Unbilled {
+        id: r.id.clone(),
+        lines: vec![r.line],
+        cause: None,
+        club: r.text("club_id").unwrap_or_default().into(),
+        plan: r.text("plan_id").unwrap_or_default().into(),
+        currency: r.text("currency").unwrap_or_default().into(),
+        prices: vec![minor(r)],
+        payers: payers.into_iter().map(listed).collect(),
+        covers: Vec::new(),
+        from: next_day(r),
+    }
+}
+
+fn cover<'a>(all: &mut [Unbilled], people: impl Iterator<Item = (&'a str, &'a str)>) {
+    let mut at: HashMap<String, Vec<String>> = all.iter().filter(|u| !u.id.is_empty()).map(|u| (u.id.clone(), Vec::new())).collect();
+    for (membership, person) in people {
+        if let Some(covers) = at.get_mut(membership) {
+            covers.push(person.into());
+        }
+    }
+    for u in all {
+        u.covers = at.remove(&u.id).unwrap_or_default();
+    }
+}
+
+fn covered(files: &[CheckedFile]) -> impl Iterator<Item = (&str, &str)> {
+    rows(files, "membership_people").iter().filter_map(|r| r.text("membership_id").zip(r.text("person_id")))
+}
+
+/// Accepted rows of memberships.csv, by their lines, that could not be saved in the end.
+pub fn not_saved(files: &[CheckedFile], lines: &HashSet<u64>) -> Vec<Unbilled> {
+    let about = About::read(files);
+    let mut all: Vec<Unbilled> =
+        rows(files, "memberships").iter().filter(|r| lines.contains(&r.line) && is_paid(&about, r)).map(|r| unbilled(&about, r)).collect();
+    cover(&mut all, covered(files));
+    all
+}
+
 /// Who pays for one membership, in the words of the files.
-fn told_payers(membership: &Row, rows: &[&Row]) -> String {
+fn told_payers(membership: &Row, rows: &[&Row], own: &str, price: &str) -> String {
     let currency = membership.text("currency").unwrap_or_default();
     let mut all: Vec<String> = Vec::new();
     for r in rows {
@@ -349,15 +494,14 @@ fn told_payers(membership: &Row, rows: &[&Row]) -> String {
             Pays::Rest => format!("{} the rest", clip(who)),
         });
     }
-    let own = membership.text("payer_person_id").unwrap_or_default();
     if all.is_empty() {
-        all.push(clip(own));
+        all.push(own.into());
     }
-    format!(
-        "Nobody is billed for it until this is settled. The price is {} {currency}. Who pays: {}.",
-        money::format(minor(membership), currency),
-        all.join(", ")
-    )
+    format!("Nobody is billed for it until this is settled. The price is {price}. Who pays: {}.", all.join(", "))
+}
+
+pub(crate) fn priced(amount: &str, currency: &str) -> String {
+    format!("{amount} {currency}").trim_end().into()
 }
 
 /// Millionths as a percent, without zeros at the end.
@@ -368,7 +512,16 @@ pub fn written(ppm: i64) -> String {
 
 /// Refuses every membership whose payers cannot be settled, with everything that points at it. Loaded
 /// without them, its own payer would get the whole bill. Runs last, because prices come after payers.
-pub(crate) fn settle(files: &mut [CheckedFile], seen: &Seen, known: &Known, harbors: bool, problems: &mut Vec<Problem>) -> (Vec<Unsettled>, HashSet<String>) {
+/// Says too which paid memberships nobody would bill, these and those that were refused before.
+pub(crate) fn settle(
+    files: &mut [CheckedFile],
+    seen: &mut Seen,
+    known: &Known,
+    harbors: bool,
+    problems: &mut Vec<Problem>,
+) -> (Vec<Unsettled>, Vec<Unbilled>, HashSet<String>) {
+    let broken = std::mem::take(&mut seen.broken);
+    let mut left: Vec<Unbilled> = Vec::new();
     let has_file = filled(files, FILE);
     let changes = known.contains_key(CHANGES);
     let shared = known.get(SHARED);
@@ -379,34 +532,85 @@ pub(crate) fn settle(files: &mut [CheckedFile], seen: &Seen, known: &Known, harb
     let mut own_rows: HashSet<String> = HashSet::new();
     let mut agreed: HashSet<String> = HashSet::new();
     let mut left_as_is: BTreeSet<String> = BTreeSet::new();
+    let mut twice: HashMap<&str, Vec<&Again>> = HashMap::new();
+    for a in &seen.twice {
+        twice.entry(a.id.as_str()).or_default().push(a);
+    }
+    let paid_again: HashSet<&str> = broken.iter().filter(|u| u.prices != [0]).map(|u| u.id.as_str()).collect();
+    // What the later rows of one membership say, so that all of them are looked at and answered as one.
+    let mut alike: HashMap<u64, String> = HashMap::new();
     {
         let about = About::read(files);
         for r in rows(files, "memberships") {
             let id = r.id.as_str();
             let own = Payer::Person(r.text("payer_person_id").unwrap_or_default());
             let mine = about.payers(r);
-            let other = seen.twice.iter().find(|t| t.0 == id && !t.2.is_empty() && Some(t.2.as_str()) != r.text("payer_person_id"));
-            let reason = if let Some((_, line, payer)) = other {
-                Some(format!(
-                    "payer_person_id is \"{}\" here and \"{}\" in line {line}. Harbor does not choose between them. Name one here, and everybody who pays in membership_payers.csv.",
-                    clip(r.text("payer_person_id").unwrap_or_default()),
-                    clip(payer)
-                ))
+            let again = twice.get(id).map(Vec::as_slice).unwrap_or_default();
+            let named: BTreeSet<&str> = again.iter().map(|t| t.payer.as_str()).filter(|p| !p.is_empty()).chain(r.text("payer_person_id")).collect();
+            let currency = r.text("currency").unwrap_or_default();
+            let mut prices = vec![priced(&money::format(minor(r), currency), currency)];
+            for a in again.iter().filter(|a| !a.price.is_empty()) {
+                if !prices.contains(&a.price) {
+                    prices.push(a.price.clone());
+                }
+            }
+            // Rows that differ are one question, also when only one of them is paid.
+            let paid = is_paid(&about, r) || paid_again.contains(id);
+            let mut times = vec![Time::of(r)];
+            for a in again.iter().filter(|a| paid && a.time.says_something()) {
+                if !times.iter().any(|t| t.agrees(&a.time)) {
+                    times.push(a.time.clone());
+                }
+            }
+            let two = named.len() > 1 || prices.len() > 1 || times.len() > 1;
+            let price = prices.join(" or ");
+            let own_payer = named.iter().map(|n| clip(n)).collect::<Vec<_>>().join(" or ");
+            let reason: Option<(String, String)> = if two {
+                let differ: Vec<(&str, String)> = [
+                    (named.len() > 1, "they do not name the same payer", own_payer.clone()),
+                    (prices.len() > 1, "they do not have the same price", price.clone()),
+                    (times.len() > 1, "they do not have the same state and days", times.iter().map(Time::in_words).collect::<Vec<_>>().join("; or ")),
+                ]
+                .into_iter()
+                .filter(|d| d.0)
+                .map(|(_, what, all)| (what, format!("{what}: {all}")))
+                .collect();
+                let cause = format!("There are several rows for one membership, and {}.", differ.iter().map(|d| d.0).collect::<Vec<_>>().join(", and "));
+                let what = format!(
+                    "The file has several rows for this membership, and {}. Harbor does not choose between them. Keep one row, and name everybody who pays in membership_payers.csv.",
+                    differ.iter().map(|d| d.1.as_str()).collect::<Vec<_>>().join(", and ")
+                );
+                Some((cause, what))
             } else if seen.unreadable {
-                Some("membership_payers.csv could not be read in full, so nobody knows whether others pay for it too.".into())
+                let what = "membership_payers.csv could not be read in full, so nobody knows whether others pay for it too.";
+                Some((what.into(), what.into()))
             } else if seen.refused.contains(id) {
-                Some("A row about who pays for it was refused in membership_payers.csv.".into())
+                let what = "A row about who pays for it was refused in membership_payers.csv.";
+                Some((what.into(), what.into()))
             } else {
                 match judge(r, mine, &about.prices(r), harbors) {
-                    Err(e) => Some(format!("{e}, in membership_payers.csv.")),
+                    Err(e) => Some(("The rows in membership_payers.csv do not settle who pays how much.".into(), format!("{e}, in membership_payers.csv."))),
                     Ok(told) => {
                         warned.extend(told.map(|t| problem(Severity::Warning, FILE, mine.first().copied(), None, t)));
                         None
                     }
                 }
             };
-            if let Some(reason) = reason {
-                found.push(problem(Severity::Refused, "memberships", Some(r), Some("payer_person_id"), format!("{reason} {}", told_payers(r, mine))));
+            if let Some((cause, reason)) = reason {
+                let message = format!("{reason} {}", told_payers(r, mine, &own_payer, &price));
+                if two {
+                    alike.extend(again.iter().map(|t| (t.line, message.clone())));
+                }
+                found.push(problem(Severity::Refused, "memberships", Some(r), Some("payer_person_id"), message));
+                if is_paid(&about, r) || two && paid {
+                    let mut u = unbilled(&about, r);
+                    if two {
+                        let payers: BTreeSet<Payer> = named.iter().map(|n| Payer::Person(n)).chain(mine.iter().filter_map(|x| payer_of(x))).collect();
+                        u.payers = payers.into_iter().map(listed).collect();
+                        u.lines.extend(again.iter().map(|a| a.line));
+                    }
+                    left.push(Unbilled { cause: Some(cause), ..u });
+                }
                 unsettled.push(Unsettled {
                     id: id.into(),
                     club: r.text("club_id").unwrap_or_default().into(),
@@ -436,8 +640,48 @@ pub(crate) fn settle(files: &mut [CheckedFile], seen: &Seen, known: &Known, harb
             warned.push(problem(Severity::Warning, "memberships", None, None, message));
         }
     }
+    for p in problems.iter_mut().filter(|p| p.file == "memberships" && p.column.as_deref() == Some("id")) {
+        if let Some(message) = p.line.and_then(|line| alike.remove(&line)) {
+            (p.column, p.message) = (Some("payer_person_id".into()), message);
+        }
+    }
     let gone: HashSet<&str> = unsettled.iter().map(|u| u.id.as_str()).collect();
     let here: HashSet<String> = rows(files, "memberships").iter().filter(|r| !gone.contains(r.id.as_str())).map(|r| r.id.clone()).collect();
+    let billed: HashSet<String> = {
+        let about = About::read(files);
+        rows(files, "memberships").iter().filter(|r| here.contains(&r.id) && is_paid(&about, r)).map(|r| r.id.clone()).collect()
+    };
+    let mut at: HashMap<String, usize> = left.iter().enumerate().map(|(n, u)| (u.id.clone(), n)).collect();
+    for u in broken {
+        // Another row of the same membership is taken and will be billed.
+        if billed.contains(&u.id) || u.prices == [0] && !seen.priced.contains(&u.id) {
+            continue;
+        }
+        match at.get(&u.id).filter(|_| !u.id.is_empty()) {
+            Some(&at_row) => {
+                for line in u.lines {
+                    if !left[at_row].lines.contains(&line) {
+                        left[at_row].lines.push(line);
+                    }
+                }
+                for n in u.prices {
+                    if !left[at_row].prices.contains(&n) {
+                        left[at_row].prices.push(n);
+                    }
+                }
+                for p in u.payers {
+                    if !left[at_row].payers.contains(&p) {
+                        left[at_row].payers.push(p);
+                    }
+                }
+            }
+            None => {
+                at.insert(u.id.clone(), left.len());
+                left.push(u);
+            }
+        }
+    }
+    cover(&mut left, covered(files).chain(seen.covered.iter().map(|(membership, person)| (membership.as_str(), person.as_str()))));
     if !gone.is_empty() {
         drop_with(files, &gone, known, &mut found);
     }
@@ -455,7 +699,7 @@ pub(crate) fn settle(files: &mut [CheckedFile], seen: &Seen, known: &Known, harb
     // On top of the report, before every other row that was refused.
     problems.splice(0..0, found);
     problems.append(&mut warned);
-    (unsettled, left_as_is.into_iter().collect())
+    (unsettled, left, left_as_is.into_iter().collect())
 }
 
 /// Whether Harbor can keep these as an agreement with a company, which bills to the day. That holds one

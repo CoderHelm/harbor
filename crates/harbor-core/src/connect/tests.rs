@@ -152,7 +152,7 @@ fn everything_a_warehouse_needs_passes_and_stays_as_it_was() {
         "SELECT coalesce(nullif(trim(a), ''), 'x') FROM b",
         "SELECT CAST(a AS VARCHAR(20)), CAST(b AS DECIMAL(12,2)), CAST(c AS DATE) FROM d",
         "SELECT a || '-' || b, concat(a, '-', b) FROM c",
-        "SELECT a + INTERVAL '1 day', b - c, current_date FROM d WHERE a >= DATE '2030-01-01'",
+        "SELECT a + INTERVAL '1' DAY, b - c, current_date FROM d WHERE a >= DATE '2030-01-01'",
         "SELECT a FROM (SELECT a, row_number() OVER (PARTITION BY b ORDER BY c DESC, d) AS n FROM e) AS f WHERE n = 1",
         "SELECT sum(a) OVER (PARTITION BY b ORDER BY c ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM d",
         "WITH a AS (SELECT b, max(c) AS c FROM d GROUP BY b HAVING count(*) > 1), e AS (SELECT b FROM a) SELECT a.b FROM a JOIN e ON e.b = a.b",
@@ -168,6 +168,7 @@ fn everything_a_warehouse_needs_passes_and_stays_as_it_was() {
         }
     }
     for sql in [
+        "SELECT a + INTERVAL '1 day' FROM b",
         "SELECT a::text, b::numeric(12, 2), c AT TIME ZONE 'UTC' FROM d",
         "SELECT dateadd(day, 1, a), convert_timezone('UTC', 'Europe/Lisbon', b), nvl(c, 0), date_trunc('month', d) FROM e",
         "SELECT listagg(a, ' ') WITHIN GROUP (ORDER BY b), string_agg(a, ' ' ORDER BY b) FROM c",
@@ -299,7 +300,7 @@ fn the_page_about_recipes_is_current() {
     let list: Vec<_> = FUNCTIONS.iter().map(|f| format!("`{f}`")).collect();
     assert!(page.contains(&format!("and no others: {}\n", list.join(", "))));
     let example = page.split("```toml\n").nth(1).unwrap().split("```").next().unwrap();
-    assert_eq!(Recipe::parse(example).unwrap().files.len(), 3);
+    assert_eq!(Recipe::parse(example).unwrap().files.len(), 5);
 }
 
 fn found(table: &str, columns: &[(&str, &str)], rows: &[&[&str]]) -> Found {

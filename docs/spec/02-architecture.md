@@ -30,6 +30,10 @@ flowchart TD
   files -- questions --> q3[Queue]
   q3 --> signin[Directory function]
   signin --> directory[Your directory or Cognito]
+  files -- what to read --> q4[Queue]
+  q4 --> reader[Reader function]
+  reader --> other[(Your current system)]
+  reader -- deliveries --> files
   files -- events --> q2[Queue]
   q2 --> relay[Relay function]
   relay --> bus[EventBridge]
@@ -45,7 +49,8 @@ flowchart TD
 - **The API and the worker have no route to the internet.** They reach the database and the install's own buckets, and nothing else. The relay can reach the event bus, the payments function can reach the payment provider, and the courier sends email through Amazon SES and calls webhooks. Each writes a file with how it ended, and none of them can reach the database.
 - **Company directories are asked by a function of their own.** The API leaves a question as a file under `directory/requests/`, and the answer comes back as one. That function holds the client secrets and cannot reach the database. What the API must keep, such as the pass for the hourly check, is sealed so that only that function can open it.
 - **Longer work is a file in the bucket.** Checking and loading an import or writing an export starts as a small file under `jobs/`, which puts a message in a queue. A job that needs more than one turn saves its place and puts itself back in line.
-- **Another system's database is read from outside.** `harbor bring` runs on a computer that system already lets in, and hands over files with a key like any other caller. The install itself opens no connection to it.
+- **Another system's database is read by a function of its own.** The API leaves a question under `reading/requests/`, and the reader answers with files under `incoming/`, which are loaded like any other delivery. The reader keeps the password and cannot reach Harbor's database. It has its own network with one fixed address only while the parameter `ReaderAddress` is on.
+- **Or by a computer of yours.** `harbor bring` runs where that system already lets it in, and hands over files with a key like any other caller.
 - **Nothing is shared.** One install is one account's own stack. There is no service of this project in the path of a request.
 
 ## Decisions

@@ -341,7 +341,7 @@ async fn as_it_is(tx: &mut PgConnection, id: Uuid) -> Result<Value> {
 
 async fn insert(tx: &mut PgConnection, membership: Uuid, account: Uuid, s: &SplitChange) -> Result<Uuid> {
     let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO billing.split (id, membership_id, account_id, share_ppm, amount_minor, starts_on, ends_on, note) VALUES ($1, $2, $3, $4, $5, $6, $7, nullif(trim($8), ''))")
+    sqlx::query("INSERT INTO billing.split (id, membership_id, account_id, share_ppm, rest, amount_minor, starts_on, ends_on, note) VALUES ($1, $2, $3, $4, $4 IS NOT DISTINCT FROM 1000000, $5, $6, $7, nullif(trim($8), ''))")
         .bind(id)
         .bind(membership)
         .bind(account)
@@ -429,7 +429,7 @@ async fn replace(tx: &mut PgConnection, caller: &Caller, id: Uuid, version: Opti
     let before = as_it_is(tx, id).await?;
     // Nothing of it is billed or past when it begins on this day or later, so it is the same part with other terms.
     let id = if to.from <= now.starts_on {
-        sqlx::query("UPDATE billing.split SET share_ppm = $2, amount_minor = $3, starts_on = $4, ends_on = $5, note = nullif(trim($6), ''), version = version + 1 WHERE id = $1")
+        sqlx::query("UPDATE billing.split SET share_ppm = $2, rest = $2 IS NOT DISTINCT FROM 1000000, amount_minor = $3, starts_on = $4, ends_on = $5, note = nullif(trim($6), ''), version = version + 1 WHERE id = $1")
             .bind(id)
             .bind(to.share_ppm)
             .bind(to.amount_minor)

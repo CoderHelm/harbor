@@ -143,7 +143,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         "SELECT s.id, s.membership_id, p.name AS plan, (SELECT pe.first_name || ' ' || pe.last_name FROM memberships.membership_person mp JOIN people.person pe ON pe.id = mp.person_id
              WHERE mp.membership_id = m.id ORDER BY mp.role DESC, mp.starts_on, mp.id LIMIT 1) AS member, s.account_id, {PAYER} AS payer, s.share_ppm, s.amount_minor, s.starts_on, s.ends_on, s.note
          FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id JOIN catalog.plan p ON p.id = m.plan_id JOIN billing.account a ON a.id = s.account_id
-         WHERE (s.account_id = $1 OR m.account_id = $1) AND (s.ends_on IS NULL OR s.ends_on >= current_date) ORDER BY s.created_at, s.id LIMIT 200"
+         WHERE (s.account_id = $1 OR m.account_id = $1) AND (s.ends_on IS NULL OR s.ends_on >= platform.today(a.club_id)) ORDER BY s.created_at, s.id LIMIT 200"
     );
     let splits = sqlx::query_as(fixed(splits)).bind(id).fetch_all(&mut *db).await?;
     let entries = sqlx::query_as(
