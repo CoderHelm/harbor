@@ -22,7 +22,8 @@ pub fn read(id: Uuid) -> Option<&'static [u8]> {
     all().find(|p| p.0 == id).map(|p| p.1.bytes)
 }
 
-/// Who took each one, and where it comes from, stands above it.
+/// Who took each one, and where it comes from, stands above it. The three of one gym are cut out of a picture of the
+/// whole room. The names on the flags and on one banner of the empty pool were painted over.
 const PHOTOS: &[Photo] = &[
     // Chrissie Kremer, CC0, https://commons.wikimedia.org/?curid=59694164
     Photo { word: "pool", file: "lane-swimmer.jpg", shows: "A swimmer stretched out just under the water", bytes: include_bytes!("photos/pool.jpg") },
@@ -35,12 +36,23 @@ const PHOTOS: &[Photo] = &[
     },
     // Jeremy Hess, CC0, https://commons.wikimedia.org/?curid=36589267
     Photo { word: "studio", file: "morning-yoga.jpg", shows: "A yoga class on mats in a wood lined room", bytes: include_bytes!("photos/studio.jpg") },
-    // Amy Skyer, CC0, https://commons.wikimedia.org/?curid=61709183
-    Photo { word: "dusk", file: "evening-swim.jpg", shows: "Two people standing in the sea at sunset", bytes: include_bytes!("photos/dusk.jpg") },
-    // Nathan McBride, CC0, https://commons.wikimedia.org/?curid=62190012
-    Photo { word: "morning", file: "open-water.jpg", shows: "A swimmer and a boat on calm open water", bytes: include_bytes!("photos/morning.jpg") },
-    // Chris Chondrogiannis, CC0, https://stocksnap.io/photo/tennis-court-T4LLIX5GEX
+    // Wil Seaman, CC0, https://commons.wikimedia.org/?curid=62083525
+    Photo { word: "courts", file: "blue-courts.jpg", shows: "A row of blue tennis courts with white benches", bytes: include_bytes!("photos/courts.jpg") },
+    // Dimitrios Savva and Jarod Guest, CC0, https://polyhaven.com/a/crossfit_gym
+    Photo { word: "gym", file: "gym-floor.jpg", shows: "A gym with shelves of dumbbells and kettlebells", bytes: include_bytes!("photos/gym.jpg") },
+    // Chris Chondrogiannis, CC0, https://commons.wikimedia.org/?curid=61857681
     Photo { word: "court_photo", file: "court-three.jpg", shows: "The corner of an empty tennis court", bytes: include_bytes!("photos/court.jpg") },
     // Jan Laugesen, CC0, https://commons.wikimedia.org/?curid=61744166
     Photo { word: "lockers", file: "changing-room.jpg", shows: "Numbered metal lockers and a bench", bytes: include_bytes!("photos/lockers.jpg") },
+    // Dimitrios Savva and Jarod Guest, CC0, https://polyhaven.com/a/crossfit_gym
+    Photo { word: "weights", file: "kettlebells.jpg", shows: "Kettlebells on a shelf against a brick wall", bytes: include_bytes!("photos/weights.jpg") },
+    // Dimitrios Savva and Jarod Guest, CC0, https://polyhaven.com/a/crossfit_gym
+    Photo {
+        word: "rowers",
+        file: "rowing-machines.jpg",
+        shows: "Rowing machines and exercise bikes in the corner of a gym",
+        bytes: include_bytes!("photos/rowers.jpg"),
+    },
+    // Artem Verbo, CC0, https://commons.wikimedia.org/?curid=59695286
+    Photo { word: "water", file: "empty-lanes.jpg", shows: "An empty indoor pool, seen from the water", bytes: include_bytes!("photos/water.jpg") },
 ];
