@@ -1,76 +1,124 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { DEMO, REPO } from "../config.mjs";
-import { billing, find, freeze, members, proof, schedule, who } from "./product.mjs";
+import { esc } from "../lib/html.mjs";
 
-const CLONE = "git clone https://github.com/CoderHelm/harbor && cd harbor\n./dev";
+const PHOTOS = join(import.meta.dirname, "../photos");
 
-export function home({ photo, code }) {
-  const demo = (kind, words) => (DEMO.live ? `<a class="pill ${kind}" href="${DEMO.url}">${words}</a>` : `<a class="pill ${kind}" href="/docs/try-it/">Try it on your machine</a>`);
-  const at = (time, title, text) => `<div class="at"><p class="time">${time}</p><div><h3>${title}</h3><p>${text}</p></div></div>`;
+/** A change to a membership and its response, as site/record/examples.json has them. */
+const CALL = `curl -X POST $HARBOR/v1/memberships/$MEMBERSHIP/changes \\
+  -H "X-Api-Key: $HARBOR_KEY" \\
+  -H "Idempotency-Key: freeze-june-harrow" \\
+  -H 'If-Match: "1"' \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "kind": "freeze",
+    "freeze_kind": "ordinary",
+    "on": "2027-01-01",
+    "until": "2027-01-31",
+    "reason": "Away for work"
+  }'`;
+const ANSWER = `{
+  "id": "01a2a01f-e2a0-72af-9b89-567869ae959c",
+  "membership_id": "01a2a01f-e19e-77ee-9712-88fd365e584d",
+  "title": "Freeze",
+  "text": "Ordinary freeze until 2027-01-31, 15.00 USD a month.",
+  "on": "2027-01-01",
+  "state": "scheduled",
+  "version": 2
+}`;
+
+/** The front page. It has one look, for every reader. Its pictures of the product are made by shots/home.mjs. */
+export function home({ file, code }) {
+  const at = (name) => file(join(PHOTOS, name));
+  const size = ({ size: [w, h] }, by = 1) => `width="${Math.round(w / by)}" height="${Math.round(h / by)}"`;
+  /** A screen of the product. `phone` names the picture a small screen gets, and `wide` says how much of the page it fills. */
+  const screen = (name, alt, { phone = `${name}-phone`, wide, first = false } = {}) => {
+    const one = at(`app/${name}-1x.webp`), two = at(`app/${name}-2x.webp`), path = join(PHOTOS, `app/${phone}-2x.webp`), small = existsSync(path) && file(path);
+    return `<picture class="screen">${small ? `<source media="(max-width: 700px)" srcset="${small.url}" ${size(small, 2)}>` : ""}<img src="${one.url}" srcset="${one.url} ${one.size[0]}w, ${two.url} ${two.size[0]}w" sizes="${wide}" ${size(one)} alt="${esc(alt)}" ${first ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"></picture>`;
+  };
+  const lanes = [1200, 2400, 3888].map((w) => [at(`lanes-${w}.webp`), w]);
+  const go = `<p class="go"><a class="button main" href="${DEMO.live ? DEMO.url : "/docs/try-it/"}">Open the demo</a><a class="button" href="/docs/">Read the docs</a></p>`;
+  const facts = (rows) => `<dl class="facts-of">${rows.map(([name, text]) => `<div><dt>${name}</dt><dd>${text}</dd></div>`).join("")}</dl>`;
+
   return `
-<section class="hero">
-  ${photo("pool", "An indoor pool with lanes and a high white roof, seen from the water", { first: true })}
-  <div class="wrap"><h1>Club software that belongs to your club</h1>
-  <p>Members, families, memberships and classes in one place. Open source, hosted by us or run by you.</p>
-  <p class="go">${demo("white", "Look around the demo")}<a class="pill clear" href="/docs/">Read the docs</a></p></div>
-</section>
+<section class="opening"><div class="wrap">
+  <h1>Club management software for members, billing and classes</h1>
+  <div><p class="lead">One system for every club you run. Harbor is open source and runs in your own AWS account.</p>${go}</div>
+</div></section>
+<div class="stage">
+  <img class="water" src="${lanes[1][0].url}" srcset="${lanes.map(([f, w]) => `${f.url} ${w}w`).join(", ")}" sizes="(max-width: 700px) 1200px, max(100vw, 2400px)" ${size(lanes[1][0])} alt="" fetchpriority="high" decoding="async">
+  <div class="wrap">${screen("week", "The schedule of one club for a week, with the time, the coach and the number of people booked for each class", { wide: "(max-width: 1408px) calc(100vw - 64px), 1344px", first: true })}</div>
+</div>
 
-<section class="part ways"><div class="wrap">
-  <h2>Our servers or yours</h2>
-  <div class="halves">
-    <div><h3>We run it</h3><p>You will get an address, a database and a sign-in that belong to your club alone. We will look after updates and backups.</p><p class="go"><a class="pill black" href="/docs/start/your-account-or-ours/">Let us host it</a></p></div>
-    <div><h3>You run it</h3><p>Free and complete, in your own AWS account, from one template. It is the same program, with nothing left out.</p><p class="go"><a class="pill black" href="/docs/install/">Host it yourself</a></p></div>
+<section class="part"><div class="wrap members">
+  <div class="words">
+    <h2>One record for every member and family</h2>
+    <p>Household, membership, payments and history are on one page, for all of your clubs. It shows who is covered and who pays.</p>
+    <p>A freeze, a change of plan or a cancellation shows its effect on the next payment before you save it.</p>
   </div>
-  <p class="more"><a href="/docs/start/what-harbor-does/">What Harbor does</a>, what it costs and what you need to try it.</p>
+  <div class="over">
+    ${screen("member", "The page of a member with a family plan: the price, the four people it covers, the next payment and who pays it", { wide: "(max-width: 1000px) calc(100vw - 64px), 872px" })}
+    ${screen("freeze", "What a freeze changes: the price while frozen, credit for the days already billed, and the next payment with its parts", { wide: "520px" })}
+  </div>
+</div></section>
+
+<section class="part tint"><div class="wrap billing">
+  ${screen("run", "A billing run before it starts: the total for January, that nobody has been billed yet, and each reason the total differs from last month", { wide: "(max-width: 1000px) calc(100vw - 64px), 820px" })}
+  <div class="words">
+    <h2>Review the whole billing run before anyone is charged</h2>
+    <p>Harbor works out the month for every payer and compares the total with the month before. Each reason for the difference has an amount, and opens the list of people behind it.</p>
+    <p>People who already owe money or have no way to pay are listed separately. Nothing is charged until someone with permission starts the run.</p>
+  </div>
 </div></section>
 
 <section class="part"><div class="wrap">
-  <h2>One day at a club</h2>
-  <p class="lead">Tidewater is an invented company with four clubs. This is a Tuesday there with Harbor.</p>
-  ${at("6:10 AM", "The owner checks who owes", "Everyone at every club is on one list. One press shows who owes.")}
-  ${members}
-  ${at("9:30 AM", "A class needs a coach", "It starts at 10:15 AM and eight people are booked. Find cover from the same line.")}
-  ${schedule}
-  ${at("12:15 PM", "A member will be away for a month", "Set the days of the freeze, and read the next payment before you save it.")}
-  ${freeze}
+  <div class="across">
+    <h2>Every class, coach and room in one schedule</h2>
+    <p>See bookings, waitlists and classes without a coach, by day or by week. When a coach is away, Harbor lists who is free and qualified to take the class.</p>
+  </div>
+  ${screen("day", "The classes of a day, and beside them one class with its coach, its room and the people booked, each with a button to check them in", { phone: "day-list-phone", wide: "(max-width: 1408px) calc(100vw - 64px), 1344px" })}
 </div></section>
 
-<section class="part evening"><div class="wrap">
-  ${photo("weights", "Two hands lift a dumbbell from a rack in a dark room", { half: true })}
-  <div>${at("6:25 PM", "The evening rush", "Somebody asks about their membership. Type a few letters of the name, on any page.")}${find}</div>
+<section class="part tint"><div class="wrap moving">
+  <div class="words">
+    <h2>Move from your current system, one club at a time</h2>
+    <p>Harbor loads the files your current system exports. That system stays in charge until the day you switch.</p>
+    ${facts([
+      ["Every row is accounted for", "A row is loaded, or refused with a reason. The totals are compared for each club."],
+      ["Billing is compared first", "Harbor works out months you have already billed and lists every difference. It charges nobody."],
+      ["Only one system charges", "After the switch, Harbor charges nobody until you confirm that billing in the old system has stopped."],
+    ])}
+    <p class="more"><a href="/docs/how-a-move-goes/">How a move works</a></p>
+  </div>
+  ${screen("steps", "The ten steps of a move, from collecting the files to closing it, each with who does it, its dates and its status", { wide: "(max-width: 1000px) calc(100vw - 64px), 808px" })}
 </div></section>
 
-<section class="night">${photo("lockers", "Numbered steel lockers and an empty bench")}
-  <div class="wrap"><p class="time">10:40 PM</p><h2>Tomorrow is ready</h2>
-  <p>The last person has left. Every class tomorrow has its coach, and whoever still owes is on one list for the morning.</p></div>
-</section>
-
-<section class="part" id="moving"><div class="wrap beside">
-  <div><h2>Your data comes along</h2><p>Send the spreadsheets your current system exports, as they are. Every row is loaded, or refused with a reason.</p><p>Then the money is added up twice, from your files and from Harbor, club by club.</p><p><a href="/docs/how-a-move-goes/">How a move goes</a></p></div>
-  ${proof}
+<section class="part"><div class="wrap own">
+  <div class="words">
+    <h2>Run it in your own AWS account</h2>
+    <p>Harbor is free under the Apache 2.0 license. You pay AWS for the servers it uses.</p>
+    <p class="more"><a href="/docs/install/">Install Harbor</a><a href="/docs/costs/">What it costs to run</a></p>
+  </div>
+  ${facts([
+    ["Your data", "Members, bills and files stay in your account. You can take everything out as plain files at any time."],
+    ["Access", "Each role sees only its own work, at the clubs you choose."],
+    ["Audit log", "Every change is recorded with who made it and when. Nobody can edit or delete an entry, not even an administrator."],
+    ["Backups and updates", "Backups are automatic. An update takes one click."],
+  ])}
 </div></section>
 
-<section class="part"><div class="wrap">
-  <h2>The first of the month</h2>
-  <p class="lead">See what the run will charge and why it changed, before it charges anybody.</p>
-  ${billing}
+<section class="part line"><div class="wrap">
+  <div class="across">
+    <h2>Connect your website and your other systems</h2>
+    <div><p>Look up members, change memberships and book classes from your own software. Each key can do only what you allow, and its changes are in the audit log under its name.</p>
+    <p class="more"><a href="/docs/api/">API reference</a><a href="${REPO}">Source code on GitHub</a></p></div>
+  </div>
+  <div class="calls">${code(CALL, 'sh title="Freeze a membership"')}${code(ANSWER, 'json title="Response"')}</div>
 </div></section>
 
-<section class="part"><div class="wrap beside">
-  <div><h2>Who cancelled this membership?</h2><p class="answer">Lena Marsh, on Tuesday at 9:41&nbsp;AM, because Jon is moving away.</p><p>Ask the same about a price or a role.</p><p><a href="/docs/using/who-did-it/">Who did it?</a></p></div>
-  ${who}
-</div></section>
-
-<section class="part"><div class="wrap">
-  <h2>Yours, all of it</h2>
-  <dl class="rows">
-    <div><dt>Your members</dt><dd>One button writes your members, families, memberships and balances out as plain files. <a href="/docs/taking-data-out/">Taking your data out</a></dd></div>
-    <div><dt>Your money</dt><dd>PostgreSQL itself refuses to change or delete a ledger line, or to save one that does not balance. <a href="/docs/data-model/">The data model</a></dd></div>
-    <div><dt>Your code</dt><dd>Apache 2.0. Read it, change it, run it, build on it. <a href="${REPO}">Harbor on GitHub</a></dd></div>
-  </dl>
-</div></section>
-
-<section class="part" id="start"><div class="wrap beside">
-  <div><h2>Try it</h2><p>Look around the demo, or start it on your own machine with Docker, Rust and Node.js.</p><p class="go">${demo("black", "Look around the demo")}<a class="pill" href="/docs/try-it/">On your machine</a></p></div>
-  ${code(CLONE, "sh")}
+<section class="part tint last"><div class="wrap across">
+  <h2>Try Harbor with a sample club</h2>
+  <div><p>The demo is the complete product with the data of an invented company that has four clubs. You need no account, and nobody else sees what you change.</p>${go}</div>
 </div></section>`;
 }
