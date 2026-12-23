@@ -382,6 +382,8 @@ async fn nothing_is_charged_by_itself_from_the_moment_a_payment_is_questioned(po
         }
         let failures = w.get(&format!("/v1/billing/failures?club_id={}&held=true", w.club)).await;
         assert_eq!(failures.as_array().unwrap().len(), usize::from(state != "won"), "{state}");
+        let over = w.lines("payment_failure.over").await;
+        assert_eq!(over, if state == "won" { vec![(PRICE, "The dispute was won.".to_string())] } else { vec![] }, "{state}");
         // Something else is owed that the steps would charge for.
         w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[0], "lines": [{ "description": "Towels", "amount_minor": 500 }] })).await;
         common::age_bills(&w.pool, w.club, 30).await;

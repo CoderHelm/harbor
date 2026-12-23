@@ -79,6 +79,7 @@ pub const ROWS: &[super::Row] = &[
     ("payment.asked", "payment", "Asked for {amount_minor|money} from {payer} at a card reader", ""),
     ("payment.cancel_asked", "payment cancel", "Asked to stop a payment of {payer}", "[{amount_minor|money}]"),
     ("payment.questioned", "payment dispute", "A payment of {payer} was questioned", "[{amount_minor|money}]"),
+    ("payment_failure.over", "payment debt", "Closed the failed payment of {payer}", "[{amount_minor|money}][ | {why}]"),
     ("payment_failure.decided:allow", "payment debt", "Let a failed payment of {payer} be tried again", "[{amount_minor|money}]"),
     ("payment_failure.decided:collected", "payment debt", "Said that a payment of {payer} was collected after all", "[{amount_minor|money}]"),
     ("payment_failure.decided:not_collected", "payment debt", "Said that a payment of {payer} was never collected", "[{amount_minor|money}]"),

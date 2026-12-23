@@ -146,14 +146,19 @@ pub(crate) async fn finish(tx: &mut PgConnection, method: Uuid, cause: Cause) ->
 
 /// The payment was taken after all, or the club won the dispute.
 pub(crate) async fn over(tx: &mut PgConnection, payment: Uuid, why: &str) -> Result<()> {
-    sqlx::query(
-        "UPDATE billing.payment_failure SET lifted_at = now(), lifted_by = $2, lifted_why = $3, updated_at = now() WHERE payment_id = $1 AND lifted_at IS NULL",
+    let lifted: Option<(Option<Uuid>, i64, String)> = sqlx::query_as(
+        "UPDATE billing.payment_failure f SET lifted_at = now(), lifted_by = $2, lifted_why = $3, updated_at = now() FROM billing.payment p JOIN billing.account a ON a.id = p.account_id
+         WHERE f.payment_id = $1 AND f.lifted_at IS NULL AND p.id = f.payment_id RETURNING a.person_id, p.amount_minor, p.currency::text",
     )
     .bind(payment)
     .bind(harbor())
     .bind(why)
-    .execute(tx)
+    .fetch_optional(&mut *tx)
     .await?;
+    if let Some((person, amount, currency)) = lifted {
+        let about = json!({ "amount_minor": amount, "currency": currency, "why": why });
+        audit(tx, &harbor(), "payment_failure.over", ("payment", payment), person, None, Some(about)).await?;
+    }
     Ok(())
 }
 
