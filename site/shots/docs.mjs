@@ -84,7 +84,7 @@ const SHOTS = {
   closures: { at: "/closures", high: 520 },
   programs: { at: "/programs", high: 520 },
   key: { at: "/settings/keys/new", high: 560 },
-  activity: { at: "/activity", high: 520 },
+  activity: { at: "/activity?q=who+gave+Omar+Dahl+access", high: 620 },
   match: { at: "/move", go: async (p) => { await p.locator("input[type=file]").first().setInputFiles({ name: "members.csv", mimeType: "text/csv", buffer: Buffer.from(EXPORT) }); await p.getByRole("button", { name: "Check every row" }).waitFor({ timeout: 30_000 }); }, high: 900 },
   proof: { at: `/move/${(await loaded()).id}`, high: 760 },
 };

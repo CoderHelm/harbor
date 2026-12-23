@@ -73,6 +73,7 @@ The same lines are on the page of what they are about.
 - **A membership** that has ended or is frozen says at the top who did it.
 - **A user** under **Settings** shows who gave each role and when, what changed about their access, and what they did.
 - **A role, an API key and a class** each have their own history.
+- **A plan, a price, a page and whatever else you publish** have them under **History**, below the versions: who wrote, approved and published.
 
 ## Who may see it
 

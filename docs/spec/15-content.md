@@ -35,7 +35,7 @@ Drafts can be put in a release with a name and a day. They are checked as if all
 
 Asking for a review, approving, sending back, publishing, taking away, calling off and bringing back each have a name of their own in the audit log, written together with the change. So have beginning a draft, changing it and throwing it away, and adding an image or changing its words. An entry has the amount of a price, what differs from before, the club when it is for one only, and the reason somebody gave. What goes out with a release of several stands under the one line of the release. When a version waited for its day, Harbor writes a line on that day, after whoever published it.
 
-Whoever can read a record sees its lines on the record, under its versions. A draft saves itself while somebody writes. One line stands for each sitting, and publishing says everything that is different.
+Whoever can read a record sees its lines on the record, under its versions. Whoever may read it at some clubs only sees the lines of those clubs, and when there are none the page does not have this part. A draft saves itself while somebody writes. One line stands for each sitting, and publishing says everything that is different.
 
 ## Reading it from the rest of Harbor
 

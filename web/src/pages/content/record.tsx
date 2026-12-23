@@ -11,7 +11,7 @@ import { IntoRelease, New, Note, Publish, Sure } from "./dialogs";
 import { Form } from "./fields";
 import { Preview } from "./preview";
 import { act, type Clash, useDraft } from "./saving";
-import { History } from "../history";
+import { History, useLines } from "../history";
 import "../content.css";
 
 const small = window.matchMedia("(max-width: 820px)");
@@ -54,7 +54,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
   const [tried, setTried] = useState(false);
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const draft = item.draft, base = `${pageOf(kind)}/${kind.code}/${item.id}`;
-  const fresh = (next?: Item) => { if (next) d.store(next); void client.invalidateQueries({ queryKey: ["content"] }); };
+  const fresh = (next?: Item) => { if (next) d.store(next); for (const key of ["content", "audit"]) void client.invalidateQueries({ queryKey: [key] }); };
   const close = () => setOpen(undefined);
 
   const point = (field: string) => {
@@ -123,7 +123,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
       {draft?.outdated && <Now label="Changed by an import" title="An import changed this after the draft was begun" action={<Button busy={seen.isPending} onClick={() => seen.mutate()}>Keep the draft as it is</Button>}><p>What changed shows how the draft differs from what is live now.</p></Now>}
       {draft?.retires && <Now label="Taken away" title="This draft takes it away" action={item.may.write && <Button onClick={() => void d.save({ retires: false })}>Keep offering it</Button>}><p>Once published, nobody can buy or see it. People who have it keep it.</p></Now>}
       <Views label={item.title} items={tabs} />
-      {view === "history" ? <><Versions item={item} kind={kind} onBack={(next) => { fresh(next); void go(base); }} onChange={fresh} /><div className="last"><Section title="Who did what"><History find={{ subject_type: "content", subject_id: item.id }} here={item.id} /></Section></div></>
+      {view === "history" ? <><Versions item={item} kind={kind} onBack={(next) => { fresh(next); void go(base); }} onChange={fresh} /><Done id={item.id} /></>
         : view === "changes" ? draft && <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
         : view === "preview" ? preview
         : view ? <Empty title="There is nothing at this address" /> : (
@@ -149,6 +149,14 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
       {typeof open === "object" && <Another what={open.add} item={item} clubs={open.clubs} onClose={close} onMade={() => { fresh(); toast(draft ? "Started. Both go out together." : "Started."); }} />}
     </Page>
   );
+}
+
+/** Who did what to it. Left out for whoever may see none of it, who would read that nothing was done. */
+function Done({ id }: { id: string }) {
+  const find = { subject_type: "content", subject_id: id };
+  const q = useLines(find);
+  if (!q.error && !q.data?.pages[0]?.entries.length) return null;
+  return <div className="last"><Section title="Who did what"><History find={find} here={id} /></Section></div>;
 }
 
 function Another({ what, item, clubs, onClose, onMade }: { what: string; item: Item; clubs?: string[]; onClose: () => void; onMade: () => void }) {

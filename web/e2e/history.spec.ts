@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
-import { test } from "./sign-in";
+import { signIn, test } from "./sign-in";
 
 const read = async <T>(page: Page, path: string) => (await page.request.get(path)).json() as Promise<T>;
 type Entry = { id: string; title: string; subject_id: string; count: number | null };
@@ -87,6 +87,59 @@ test("what is frozen says who froze it", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Done" })).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
   await pictures(page, "history of a frozen member");
+});
+
+test("a record says who published and who approved it, to those who may know", async ({ page, browser }) => {
+  const signedIn = async (address: string, name: string) => {
+    const own = await (await browser.newContext({ baseURL: test.info().project.use.baseURL, timezoneId: "America/New_York" })).newPage();
+    await signIn(own, `${address}@tidewater.example.com`, name);
+    return own;
+  };
+  const kofi = await signedIn("kofi.mensah", "Kofi Mensah"), petra = await signedIn("petra.novak", "Petra Novak");
+  const name = `Rowers ${Date.now() % 100000}`;
+  await kofi.goto("/prices/offer");
+  await kofi.getByRole("button", { name: "New price rule or offer" }).click();
+  await kofi.getByLabel("Name").fill(name);
+  await kofi.getByLabel("Percentage off").fill("10");
+  await kofi.getByRole("button", { name: "Start a draft" }).click();
+  await kofi.getByRole("button", { name: "Send for review" }).click();
+  await kofi.getByRole("dialog").getByRole("button", { name: "Send" }).click();
+  await expect(kofi.getByRole("region", { name: "Review" })).toContainText("Kofi Mensah asks for a review");
+  const record = new URL(kofi.url()).pathname;
+
+  await petra.goto(record);
+  await petra.getByRole("button", { name: "Approve" }).click();
+  await expect(petra.getByText("Approved.")).toBeVisible();
+  // Read before it is published, so that the new line has to come by itself.
+  await page.goto(`${record}/history`);
+  const done = page.locator(".section").filter({ has: page.getByRole("heading", { name: "Who did what" }) });
+  const line = (what: string) => done.locator(".log tbody tr").filter({ hasText: what });
+  await expect(line(`Approved ${name}`)).toContainText("Petra Novak");
+  await page.getByRole("button", { name: "Publish" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
+  await expect(line(`Published ${name}`)).toContainText("Grace Lin");
+  await expect(line(`Approved ${name}`)).toContainText("Petra Novak");
+  await expect(line(`Asked for a review of ${name}`)).toContainText("Kofi Mensah");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await pictures(page, "who did what to a record");
+  await page.setViewportSize({ width: 390, height: 900 });
+  await expect(line(`Published ${name}`).getByText("By Grace Lin")).toBeVisible();
+  await expect(line(`Approved ${name}`).getByText("By Petra Novak")).toBeVisible();
+
+  // The desk of two clubs reads the record, and what was done to it at every club is not theirs to know.
+  const jo = await signedIn("jo.ek", "Jo Ek");
+  const answered = jo.waitForResponse((r) => r.url().includes("/v1/audit-log?"));
+  await jo.goto(`${record}/history`);
+  expect((await (await answered).json()).entries).toEqual([]);
+  await expect(jo.getByRole("table").first()).toBeVisible();
+  await expect(jo.locator(".loading")).toHaveCount(0);
+  await expect(jo.getByRole("heading", { name: "Who did what" })).toHaveCount(0);
+
+  // Without the right to read what the club sells, there is no answer at all.
+  const priya = await signedIn("priya.santoro", "Priya Santoro");
+  const id = record.split("/").at(-1);
+  expect((await priya.request.get(`/v1/audit-log?subject_type=content&subject_id=${id}`)).status()).toBe(403);
+  await Promise.all([kofi, petra, jo, priya].map((p) => p.context().close()));
 });
 
 test("the filters stand in one row, and behind one button on a phone", async ({ page }) => {
