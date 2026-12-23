@@ -107,9 +107,8 @@ pub async fn plans(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Pl
     let clubs = caller.clubs("people.read")?;
     let plans = sqlx::query_as(
         "WITH held AS (
-           SELECT m.plan_id, x.usual_minor AS amount_minor, x.currency FROM memberships.membership m
-             JOIN (SELECT id, platform.today(id) AS today FROM platform.club OFFSET 0) c ON c.id = m.club_id CROSS JOIN LATERAL memberships.price_on(m.id, c.today) x
-           WHERE m.state IN ('active', 'frozen') AND ($1::uuid[] IS NULL OR m.club_id = ANY($1))),
+           SELECT m.plan_id, x.usual_minor AS amount_minor, x.currency FROM memberships.membership m JOIN memberships.prices_on($1, NULL) x ON x.membership_id = m.id
+           WHERE m.state IN ('active', 'frozen')),
          n AS (SELECT plan_id, count(*) FILTER (WHERE state IN ('active', 'frozen')) AS live, count(*) FILTER (WHERE state = 'frozen') AS frozen,
                  count(*) FILTER (WHERE state = 'ended') AS ended FROM memberships.membership
                WHERE $1::uuid[] IS NULL OR club_id = ANY($1) GROUP BY plan_id)

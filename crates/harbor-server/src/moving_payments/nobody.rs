@@ -35,11 +35,11 @@ pub struct NobodyCharges {
 pub async fn found(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<Vec<NobodyCharges>> {
     Ok(sqlx::query_as(
         "SELECT c.id AS club_id, c.name AS club, CASE r.runner WHEN 'there' THEN 'nobody_said' ELSE 'not_confirmed' END AS why, r.since, n.memberships, n.monthly_minor, c.currency::text AS currency
-         FROM platform.run_by r JOIN platform.club c ON c.id = r.club_id CROSS JOIN LATERAL (SELECT platform.today(c.id) AS today) d
+         FROM platform.run_by r JOIN platform.club c ON c.id = r.club_id
          CROSS JOIN LATERAL (
            SELECT count(*) AS memberships, coalesce(sum(CASE p.billing_cadence WHEN 'yearly' THEN round(l.amount_minor / 12.0) ELSE l.amount_minor END), 0)::bigint AS monthly_minor
            FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id JOIN billing.account a ON a.id = m.account_id
-           CROSS JOIN LATERAL memberships.price_on(m.id, d.today) l
+           JOIN memberships.prices_on(ARRAY[c.id], NULL) l ON l.membership_id = m.id
            WHERE m.club_id = c.id AND m.state IN ('active', 'frozen') AND p.billing_cadence <> 'once' AND l.currency = c.currency AND l.amount_minor > 0 AND NOT platform.may_charge(c.id, a.person_id)) n
          WHERE r.area = 'payments' AND c.state <> 'closed' AND n.memberships > 0 AND ($1::uuid[] IS NULL OR c.id = ANY($1))
            AND ((r.runner = 'here' AND r.charge_from IS NULL)

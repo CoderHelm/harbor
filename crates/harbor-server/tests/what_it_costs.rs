@@ -33,6 +33,28 @@ async fn written_ahead(pool: &PgPool, id: Uuid, amount: i64, on: NaiveDate) {
     }
 }
 
+/// The answers for one membership and for all in one pass are the same on every one of these days, and with today left out.
+async fn one_by_one_is_as_all_at_once(pool: &PgPool) {
+    for (clubs, of) in
+        [("NULL", "true"), ("(SELECT array_agg(club_id) FROM (SELECT club_id FROM memberships.membership LIMIT 1) x)", "m.club_id = ANY(d.clubs)")]
+    {
+        let sql = format!(
+            "WITH d AS MATERIALIZED (SELECT on_day, {clubs}::uuid[] AS clubs FROM (SELECT NULL::date AS on_day UNION ALL SELECT current_date + 37 * n FROM generate_series(-60, 60) n
+                 UNION ALL SELECT unnest('{{2029-12-31,2030-01-31,2030-02-01,2030-02-15,2030-02-21,2030-03-31,2030-04-01,2030-05-10,2030-05-11}}'::date[])) x),
+             one AS (SELECT d.on_day, m.id, p.amount_minor, p.usual_minor, p.currency, memberships.pays_from(m.id, coalesce(d.on_day, platform.today(m.club_id))) AS pays
+               FROM d JOIN memberships.membership m ON {of} CROSS JOIN LATERAL memberships.price_on(m.id, coalesce(d.on_day, platform.today(m.club_id))) p),
+             every AS (SELECT d.on_day, p.membership_id, p.amount_minor, p.usual_minor, p.currency, w.membership_id IS NOT NULL AS pays
+               FROM d CROSS JOIN LATERAL memberships.prices_on(d.clubs, d.on_day) p
+                 LEFT JOIN LATERAL (SELECT DISTINCT membership_id FROM memberships.paying_from(d.clubs, d.on_day)) w ON w.membership_id = p.membership_id)
+             SELECT (SELECT count(*) FROM one), (SELECT count(*) FROM every),
+               (SELECT string_agg(x::text, '; ') FROM (SELECT * FROM ((TABLE one EXCEPT ALL TABLE every) UNION ALL (TABLE every EXCEPT ALL TABLE one)) y LIMIT 5) x)"
+        );
+        let (one, all, differ): (i64, i64, Option<String>) = sqlx::query_as(sqlx::AssertSqlSafe(sql)).fetch_one(pool).await.unwrap();
+        assert!(one > 0);
+        assert_eq!((one, differ), (all, None));
+    }
+}
+
 async fn exported(w: &World, id: Uuid) -> String {
     let (files, _) = harbor::export::folder(&w.pool).await.unwrap();
     let mut csv = csv::Reader::from_reader(files["memberships.csv"].as_slice());
@@ -111,7 +133,7 @@ async fn a_price_whose_day_has_come_is_said_everywhere(pool: PgPool) {
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_rule_before_the_first_day_after_the_last_and_for_what_was_moved_in(pool: PgPool) {
-    let w = world(app(pool), &["good", "good", "good", "good"]).await;
+    let w = world(app(pool), &["good", "good", "good", "good", "good", "good"]).await;
     let day = |text: &str| text.parse::<NaiveDate>().unwrap();
     let price = async |id: Uuid, on: &str| -> (i64, i64) {
         sqlx::query_as("SELECT amount_minor, usual_minor FROM memberships.price_on($1, $2)").bind(id).bind(day(on)).fetch_one(&w.pool).await.unwrap()
@@ -158,4 +180,37 @@ async fn the_rule_before_the_first_day_after_the_last_and_for_what_was_moved_in(
     let ends = membership(&w, 3).await;
     written_ahead(&w.pool, ends, NEXT, day("2030-04-01")).await;
     assert!(pays(ends, "2030-01-01").await);
+
+    // One changed here, for a while. Another ended before a price that came with it began.
+    let desk = with_person(&w.app, &[EVERYTHING, &["memberships.read", "memberships.write"]].concat()).await;
+    let changed = membership(&w, 4).await;
+    let today = harbor::billing::settings::today("America/New_York");
+    let path = format!("/v1/memberships/{changed}/changes");
+    let ask = json!({ "kind": "price", "price_minor": 9_900, "price_reason": "promotion", "on": today, "until": today + Days::new(30), "reason": "Asked" });
+    let seen = send(&desk, "POST", &format!("{path}/preview"), ask.clone(), None).await;
+    let made = send(&desk, "POST", &path, ask, seen.body["version"].as_i64()).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let on = |days: u64| (today + Days::new(days)).to_string();
+    assert_eq!((price(changed, &on(0)).await, price(changed, &on(31)).await), ((9_900, NOW), (NOW, NOW)));
+    let gone = membership(&w, 5).await;
+    run("UPDATE memberships.membership SET starts_on = '2030-01-01', ends_on = '2030-03-31', state = 'ended' WHERE id = $1", gone).await;
+    run("UPDATE memberships.membership_price_line SET starts_on = '2030-01-01' WHERE membership_id = $1", gone).await;
+    run("INSERT INTO memberships.brought_price (id, membership_id, amount_minor, starts_on) VALUES (gen_random_uuid(), $1, 14900, '2030-04-01')", gone).await;
+    assert_eq!(price(gone, "2030-06-01").await, (NOW, NOW));
+    one_by_one_is_as_all_at_once(&w.pool).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_membership_of_the_demo_costs_the_same_alone_and_among_all(pool: PgPool) {
+    harbor::demo::fill(&app(pool.clone()), 260, false).await.unwrap();
+    for what in [
+        "SELECT count(*) FROM memberships.membership_start",
+        "SELECT count(*) FROM memberships.membership_price_line WHERE for_a_while",
+        "SELECT count(*) FROM memberships.membership m WHERE NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id)",
+        "SELECT count(*) FROM memberships.membership WHERE state = 'ended'",
+        "SELECT count(*) FROM memberships.membership_change WHERE state = 'scheduled'",
+    ] {
+        assert!(sqlx::query_scalar::<_, i64>(what).fetch_one(&pool).await.unwrap() > 0, "{what}");
+    }
+    one_by_one_is_as_all_at_once(&pool).await;
 }
