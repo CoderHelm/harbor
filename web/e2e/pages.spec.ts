@@ -141,10 +141,11 @@ test("the club stays in the row when another one is chosen and the window change
   await expect(club).toHaveText(long);
   await fits("with a long name");
   const few = await seen();
-  expect(few.length).toBeLessThan(all.length);
   for (const width of [1440, 1024, 1440, 821, 1024]) {
     await page.setViewportSize({ width, height: 900 });
     await fits(`at ${width}`);
+    // The narrowest has no room for every page beside a long name, however few the area has.
+    if (width === 821) expect((await seen()).length).toBeLessThan(all.length);
   }
   await expect.poll(seen).toBe(few);
   await club.click();
