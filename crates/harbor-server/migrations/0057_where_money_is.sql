@@ -164,3 +164,56 @@ CREATE FUNCTION billing.mend_money(club uuid, since date, until date) RETURNS bi
       RETURNING 1)
   SELECT (SELECT count(*) FROM off) + (SELECT count(*) FROM months)
 $$;
+
+-- Every state a payment was in, and when. The payment itself keeps only the last one.
+CREATE TABLE billing.payment_said (
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  payment_id    uuid NOT NULL REFERENCES billing.payment (id),
+  state         text NOT NULL,
+  decline_code  text,
+  decline_text  text,
+  -- false for the one state that was known of a payment older than this table
+  seen          boolean NOT NULL DEFAULT true,
+  said_at       timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX payment_said_payment ON billing.payment_said (payment_id, id);
+CREATE INDEX payment_said_declined ON billing.payment_said (said_at) WHERE state = 'declined';
+CREATE FUNCTION billing.payment_was_said() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO billing.payment_said (payment_id, state, decline_code, decline_text) VALUES (NEW.id, NEW.state, NEW.decline_code, NEW.decline_text);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER payment_said_first AFTER INSERT ON billing.payment FOR EACH ROW EXECUTE FUNCTION billing.payment_was_said();
+CREATE TRIGGER payment_said_next AFTER UPDATE ON billing.payment FOR EACH ROW
+  WHEN ((OLD.state, OLD.decline_code) IS DISTINCT FROM (NEW.state, NEW.decline_code)) EXECUTE FUNCTION billing.payment_was_said();
+INSERT INTO billing.payment_said (payment_id, state, decline_code, decline_text, seen, said_at)
+  SELECT id, state, decline_code, decline_text, false, coalesce(settled_at, created_at) FROM billing.payment ORDER BY created_at, id;
+CREATE TRIGGER payment_said_only_added_to BEFORE UPDATE OR DELETE OR TRUNCATE ON billing.payment_said FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to();
+
+-- Who takes care of something that does not add up.
+CREATE TABLE billing.looked_after (
+  kind       text NOT NULL,
+  subject_id uuid NOT NULL,
+  club_id    uuid NOT NULL REFERENCES platform.club (id),
+  -- nobody, when it was given back to all
+  staff_id   uuid,
+  note       text,
+  actor      jsonb NOT NULL,
+  version    int NOT NULL DEFAULT 1,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (kind, subject_id)
+);
+
+-- When a payer was last spoken to or written to about what they owe.
+CREATE TABLE billing.debt_contact (
+  id          uuid PRIMARY KEY,
+  account_id  uuid NOT NULL REFERENCES billing.account (id),
+  way         text NOT NULL CHECK (way IN ('call', 'email', 'text', 'letter', 'in_person')),
+  note        text,
+  -- the message it was, when Harbor sent it
+  message_id  uuid,
+  actor       jsonb NOT NULL,
+  spoke_at    timestamptz NOT NULL DEFAULT now(),
+  CHECK (message_id IS NOT NULL OR note IS NOT NULL)
+);
+CREATE INDEX debt_contact_account ON billing.debt_contact (account_id, spoke_at DESC);
