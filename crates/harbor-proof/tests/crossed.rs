@@ -54,7 +54,9 @@ async fn a_debit_goes_back_twice(refund_first: bool, done: bool) -> Result<()> {
     }
     // Both had left before anybody could know, so the payer has it twice and somebody has to be told.
     let page = w.get("/v1/payments?state=look&limit=200").await?;
-    let listed = page["payments"].as_array().is_some_and(|all| all.iter().any(|p| p["id"] == payment.as_str()));
+    let twice =
+        |p: &serde_json::Value| p["id"] == payment.as_str() && p["look"].as_str().is_some_and(|why| why.contains("refunded and also taken back by the bank"));
+    let listed = page["payments"].as_array().is_some_and(|all| all.iter().any(twice));
     ensure!(listed, "the payer has the money twice, and no list says so");
     Ok(())
 }
@@ -384,8 +386,8 @@ async fn a_change_of_payer_does_not_hide_a_charge_without_an_answer() -> Result<
 }
 
 /// The answer to a charge was lost. Then the provider says that it was taken and that the money is gone again, and both
-/// notices arrive in the same moment. Whichever Harbor takes in first, a person hears of it that same day.
-async fn taken_and_gone_in_one_moment(what: &str, dies: bool, gone: impl FnOnce(String) -> Event) -> Result<()> {
+/// notices arrive in the same moment. Whichever Harbor saves first, a person hears of it that same day.
+async fn taken_and_gone(first: &str, second: &str, dies: bool, disputed: bool) -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
     w.goes_silent(0, true).await?;
     let run = w.preview().await?;
@@ -393,8 +395,10 @@ async fn taken_and_gone_in_one_moment(what: &str, dies: bool, gone: impl FnOnce(
     w.finished_without_word(&run).await?;
     let asked = w.payments(0).await?.into_iter().find(|p| p["state"] == "sent" || p["state"] == "unknown");
     let payment = asked.context("Harbor knows how it ended, so this story shows nothing")?["id"].as_str().unwrap_or_default().to_string();
-    w.bank(gone(w.last_taken(0).await?)).await?;
-    w.notices_cross(what, "AUTHORISATION", &payment, dies).await?;
+    let taken = w.last_taken(0).await?;
+    let gone = if disputed { Event::Chargeback { payment: taken, reason: "10.4 Other fraud".into() } } else { Event::CaptureFailed { payment: taken } };
+    w.bank(gone).await?;
+    w.notices_cross(first, second, dies).await?;
     w.speaks(0).await?;
     regular_work_twice(&mut w).await?;
     let page = w.get("/v1/payments?state=look&limit=200").await?;
@@ -403,23 +407,35 @@ async fn taken_and_gone_in_one_moment(what: &str, dies: bool, gone: impl FnOnce(
     w.proven().await
 }
 
+/// Harbor saves either of the two first. What is wrong with one order does not hide the other.
+async fn in_one_moment(what: &str, dies: bool) -> Result<()> {
+    let mut wrong = Vec::new();
+    for (first, second) in [(what, "AUTHORISATION"), ("AUTHORISATION", what)] {
+        if let Err(e) = taken_and_gone(first, second, dies, what == "CHARGEBACK").await {
+            wrong.push(format!("{first} is saved last. {e:#}"));
+        }
+    }
+    ensure!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_payment_that_is_not_collected_in_the_moment_it_is_taken_is_seen() -> Result<()> {
-    taken_and_gone_in_one_moment("CAPTURE_FAILED", false, |payment| Event::CaptureFailed { payment }).await
+    in_one_moment("CAPTURE_FAILED", false).await
 }
 
 #[tokio::test]
 async fn a_payment_that_is_disputed_in_the_moment_it_is_taken_is_seen() -> Result<()> {
-    taken_and_gone_in_one_moment("CHARGEBACK", false, |payment| Event::Chargeback { payment, reason: "10.4 Other fraud".into() }).await
+    in_one_moment("CHARGEBACK", false).await
 }
 
-/// Harbor stops right after it has put the notice aside, and only the regular work comes by afterwards.
+/// Harbor stops right after it has saved the last of the two, and only the regular work comes by afterwards.
 #[tokio::test]
 async fn a_payment_that_is_not_collected_in_the_moment_it_is_taken_is_seen_after_a_stop() -> Result<()> {
-    taken_and_gone_in_one_moment("CAPTURE_FAILED", true, |payment| Event::CaptureFailed { payment }).await
+    in_one_moment("CAPTURE_FAILED", true).await
 }
 
 #[tokio::test]
 async fn a_payment_that_is_disputed_in_the_moment_it_is_taken_is_seen_after_a_stop() -> Result<()> {
-    taken_and_gone_in_one_moment("CHARGEBACK", true, |payment| Event::Chargeback { payment, reason: "10.4 Other fraud".into() }).await
+    in_one_moment("CHARGEBACK", true).await
 }

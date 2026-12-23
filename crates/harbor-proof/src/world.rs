@@ -1305,13 +1305,13 @@ impl World {
         Ok(said.json().await?)
     }
 
-    /// Two notices about one payment arrive in the same moment. Harbor has read how the payment stands for the first, and
-    /// has not written down yet what became of it, when it takes in the second, which says that the payment was taken.
+    /// Two notices about one payment arrive in the same moment. Harbor has done everything for the first but save it when
+    /// it takes in the second, so neither can see what the other did.
     ///
     /// With `dies` the power goes right after the first is written down, and Harbor starts again. Nobody sends that
     /// notice again.
-    pub async fn notices_cross(&mut self, first: &str, second: &str, payment: &str, dies: bool) -> Result<()> {
-        self.they_cross(first, second, payment, dies).await?;
+    pub async fn notices_cross(&mut self, first: &str, second: &str, dies: bool) -> Result<()> {
+        self.they_cross(first, second, dies).await?;
         if dies {
             self.power_cut().await?;
             let (kept,): (i64,) = sqlx::query_as("SELECT count(*) FROM billing.provider_notice WHERE kind = $1").bind(first).fetch_one(&self.pool).await?;
@@ -1326,7 +1326,7 @@ impl World {
         Ok(())
     }
 
-    async fn they_cross(&self, first: &str, second: &str, payment: &str, dies: bool) -> Result<()> {
+    async fn they_cross(&self, first: &str, second: &str, dies: bool) -> Result<()> {
         let mut holds = self.pool.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(77)").execute(&mut *holds).await?;
         sqlx::raw_sql(
@@ -1349,14 +1349,14 @@ impl World {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             ensure!(here, "the first notice was never taken in, so this story shows nothing");
-            let second = self.sends(false, Some(second));
+            let sent = self.sends(false, Some(second));
             let let_go = async {
                 // The second is through, or Harbor makes it wait for the first.
                 for _ in 0..100 {
-                    let (paid,): (bool,) =
-                        sqlx::query_as("SELECT state = 'paid' FROM billing.payment WHERE id = $1::uuid").bind(payment).fetch_one(&self.pool).await?;
+                    let (through,): (bool,) =
+                        sqlx::query_as("SELECT EXISTS (SELECT 1 FROM billing.provider_notice WHERE kind = $1)").bind(second).fetch_one(&self.pool).await?;
                     let (held,): (bool,) = sqlx::query_as(waits).bind(false).fetch_one(&self.pool).await?;
-                    if paid || held {
+                    if through || held {
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1369,9 +1369,9 @@ impl World {
                 holds.commit().await?;
                 anyhow::Ok(())
             };
-            let (second, let_go) = tokio::join!(second, let_go);
+            let (sent, let_go) = tokio::join!(sent, let_go);
             let_go?;
-            second
+            sent
         };
         let once = |name: &str, sent: Vec<Delivered>| {
             ensure!(matches!(&sent[..], [d] if (200..300).contains(&d.status)), "{name} was not taken in once: {sent:?}");
