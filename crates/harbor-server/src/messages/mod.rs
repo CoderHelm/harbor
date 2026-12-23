@@ -407,7 +407,10 @@ pub async fn agreed(db: &mut PgConnection, person: Uuid, channel: &str, purpose:
 /// The one who reads what is about a person: themselves, or for a child someone who may sign for them.
 pub async fn reader(db: &mut PgConnection, person: Uuid, channel: &str, club: Option<&Club>) -> Result<(Uuid, Option<String>)> {
     let kind = if channel == "sms" { "phone" } else { "email" };
-    let today = club.map_or_else(|| Utc::now().date_naive(), Club::today);
+    let today = match club {
+        Some(club) => club.today(),
+        None => crate::db::today(&mut *db, None).await?,
+    };
     let rows: Vec<(Uuid, bool, Option<String>)> = sqlx::query_as(
         "SELECT p.id, people.is_adult(p), (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = $2 AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1)
          FROM people.person p LEFT JOIN people.relationship r ON r.from_person_id = p.id AND r.to_person_id = $1 AND 'sign_for' = ANY(r.rights)

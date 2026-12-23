@@ -342,7 +342,7 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
         let account = match (p.method.as_str(), p.payer_id) {
             ("on_account", Some(payer)) => {
                 let person = sale.person.ok_or_else(|| Error::invalid("payer_id", "Choose the member first."))?;
-                let may: Vec<Uuid> = sqlx::query_scalar("SELECT desk.payers($1)").bind(person).fetch_one(&mut *tx).await?;
+                let may: Vec<Uuid> = sqlx::query_scalar("SELECT desk.payers($1, $2)").bind(person).bind(sale.club.today()).fetch_one(&mut *tx).await?;
                 if !known && !may.contains(&payer) {
                     return Err(Error::invalid("payer_id", "That account does not pay for this person."));
                 }

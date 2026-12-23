@@ -16,7 +16,7 @@ use crate::access::need_for;
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, and, audit, begin_change, event};
-use crate::db::{fixed, lock_key};
+use crate::db::{fixed, lock_key, today};
 use crate::documents::{self, club_of, of_person, paper_of};
 use crate::error::{Error, Problem, Result};
 use crate::export::Export;
@@ -48,7 +48,7 @@ pub async fn signers(db: &mut PgConnection, person: Uuid) -> Result<Vec<Signer>>
     Ok(sqlx::query_as(
         "SELECT r.id AS relationship_id, p.id AS person_id, p.first_name || ' ' || p.last_name AS name, x.how AS proof, x.noted_by->>'name' AS noted_by, x.noted_at
          FROM people.relationship r JOIN people.person p ON p.id = r.from_person_id LEFT JOIN documents.right_proof x ON x.relationship_id = r.id
-         WHERE r.to_person_id = $1 AND 'sign_for' = ANY(r.rights) AND p.status = 'active' AND (r.starts_on IS NULL OR r.starts_on <= current_date) AND (r.ends_on IS NULL OR r.ends_on >= current_date)
+         WHERE r.to_person_id = $1 AND 'sign_for' = ANY(r.rights) AND p.status = 'active' AND (r.starts_on IS NULL OR r.starts_on <= platform.today(NULL)) AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))
          ORDER BY r.created_at, r.id",
     )
     .bind(person)
@@ -213,7 +213,7 @@ async fn write_before(tx: &mut PgConnection, caller: &Caller, club: Option<Uuid>
     if name.is_empty() || name.chars().count() > 200 {
         return wrong("Say who signed it.");
     }
-    if p.signed_on > Utc::now().date_naive() || p.good_until.is_some_and(|d| d < p.signed_on) {
+    if p.signed_on > today(&mut *tx, club).await? || p.good_until.is_some_and(|d| d < p.signed_on) {
         return wrong("The dates do not fit: it was signed in the past, and it is good until a later day.");
     }
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(lock_key(&format!("paper before {person}"))).execute(&mut *tx).await?;
@@ -507,13 +507,13 @@ pub struct AskToForget {
 }
 
 /// Every paper and file, with the first day it may go.
-const DAYS: &str = "SELECT d.id, d.title, documents.kept_until(d.person_id, d.kind, greatest(d.created_at::date, d.good_until)) AS until FROM documents.document d WHERE d.person_id = $1
-  UNION ALL SELECT a.id, a.name, documents.kept_until(a.person_id, 'attachment', a.created_at::date) FROM documents.attachment a WHERE a.person_id = $1 AND a.cleared_at IS NULL";
+const DAYS: &str = "SELECT d.id, d.title, documents.kept_until(d.person_id, d.kind, greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) AS until FROM documents.document d WHERE d.person_id = $1
+  UNION ALL SELECT a.id, a.name, documents.kept_until(a.person_id, 'attachment', documents.day_of(a.created_at, a.club_id)) FROM documents.attachment a WHERE a.person_id = $1 AND a.cleared_at IS NULL";
 
 async fn forgetting(db: &mut PgConnection, person: Uuid) -> Result<Forgetting> {
     let all: Vec<StillKept> = sqlx::query_as(DAYS).bind(person).fetch_all(&mut *db).await?;
     let request = forget_request(&mut *db, person).await?.ok_or_else(|| Error::not_found("request"))?;
-    let today = Utc::now().date_naive();
+    let today = today(&mut *db, None).await?;
     let (stays, goes): (Vec<_>, Vec<_>) = all.into_iter().partition(|p| p.until.is_none_or(|d| d > today));
     Ok(Forgetting { goes: goes.len() as i64, stays, request })
 }
@@ -624,15 +624,15 @@ async fn because(db: &mut PgConnection, person: Uuid, kind: &str) -> Result<Valu
 }
 
 /// Deletes what is past its time, where a rule or the person asked for it. The database and the storage each refuse
-/// anything before its day, so a mistake here deletes nothing early.
+/// anything before its day, so a mistake here deletes nothing early. The day has to have come at every club.
 pub async fn sweep(app: &App) -> Result<()> {
     let actor = json!({ "kind": "clock", "name": "Harbor" });
     let due: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT d.id, d.person_id FROM documents.document d JOIN documents.keep_rule k ON k.kind = d.kind
          WHERE (k.by_itself OR EXISTS (SELECT 1 FROM documents.forget_request f WHERE f.person_id = d.person_id AND f.approved_at IS NOT NULL))
-           AND documents.kept_until(d.person_id, d.kind, greatest(d.created_at::date, d.good_until)) <= current_date
+           AND documents.kept_until(d.person_id, d.kind, greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) <= platform.today(NULL)
            AND (NOT EXISTS (SELECT 1 FROM documents.answer a WHERE a.document_id = d.id AND a.health)
-             OR documents.kept_until(d.person_id, 'health', greatest(d.created_at::date, d.good_until)) <= current_date)
+             OR documents.kept_until(d.person_id, 'health', greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) <= platform.today(NULL))
          ORDER BY d.created_at LIMIT 500",
     )
     .fetch_all(&app.pool)
@@ -642,8 +642,8 @@ pub async fn sweep(app: &App) -> Result<()> {
         // A hold takes the same lock, so it is either there already or comes after this paper is gone.
         sqlx::query("SELECT id FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;
         let still: Option<(Option<String>, String, Value)> = sqlx::query_as(
-            "SELECT d.object_key, d.kind, jsonb_build_object('kind', d.kind, 'title', d.title, 'dated', d.created_at::date, 'file_sha256', d.file_sha256, 'signed_in', d.signed_in)
-             FROM documents.document d WHERE d.id = $1 AND d.person_id = $2 AND documents.kept_until(d.person_id, d.kind, greatest(d.created_at::date, d.good_until)) <= current_date",
+            "SELECT d.object_key, d.kind, jsonb_build_object('kind', d.kind, 'title', d.title, 'dated', documents.day_of(d.created_at, d.club_id), 'file_sha256', d.file_sha256, 'signed_in', d.signed_in)
+             FROM documents.document d WHERE d.id = $1 AND d.person_id = $2 AND documents.kept_until(d.person_id, d.kind, greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) <= platform.today(NULL)",
         )
         .bind(id)
         .bind(person)
@@ -668,7 +668,7 @@ pub async fn sweep(app: &App) -> Result<()> {
     let answers: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT DISTINCT d.id, d.person_id FROM documents.answer a JOIN documents.document d ON d.id = a.document_id WHERE a.health
            AND ((SELECT by_itself FROM documents.keep_rule WHERE kind = 'health') OR EXISTS (SELECT 1 FROM documents.forget_request f WHERE f.person_id = d.person_id AND f.approved_at IS NOT NULL))
-           AND documents.kept_until(d.person_id, 'health', greatest(d.created_at::date, d.good_until)) <= current_date LIMIT 500",
+           AND documents.kept_until(d.person_id, 'health', greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) <= platform.today(NULL) LIMIT 500",
     )
     .fetch_all(&app.pool)
     .await?;
@@ -677,7 +677,7 @@ pub async fn sweep(app: &App) -> Result<()> {
         sqlx::query("SELECT id FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;
         let gone = sqlx::query(
             "DELETE FROM documents.answer a USING documents.document d WHERE d.id = a.document_id AND a.health AND d.id = $1
-               AND documents.kept_until(d.person_id, 'health', greatest(d.created_at::date, d.good_until)) <= current_date",
+               AND documents.kept_until(d.person_id, 'health', greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) <= platform.today(NULL)",
         )
         .bind(id)
         .execute(&mut *tx)
@@ -692,7 +692,7 @@ pub async fn sweep(app: &App) -> Result<()> {
     // A file staff took off is there for a month, in case it was a mistake.
     let files: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT a.id, a.person_id FROM documents.attachment a WHERE a.cleared_at IS NULL AND NOT documents.held(a.person_id)
-           AND (a.removed_at < now() - interval '30 days' OR (documents.kept_until(a.person_id, 'attachment', a.created_at::date) <= current_date
+           AND (a.removed_at < now() - interval '30 days' OR (documents.kept_until(a.person_id, 'attachment', documents.day_of(a.created_at, a.club_id)) <= platform.today(NULL)
              AND ((SELECT by_itself FROM documents.keep_rule WHERE kind = 'attachment')
                OR EXISTS (SELECT 1 FROM documents.forget_request f WHERE f.person_id = a.person_id AND f.approved_at IS NOT NULL))))
          ORDER BY a.id LIMIT 500",
@@ -703,7 +703,7 @@ pub async fn sweep(app: &App) -> Result<()> {
         let mut tx = app.pool.begin().await?;
         sqlx::query("SELECT id FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;
         let file: Option<(String, Value, Option<Value>)> = sqlx::query_as(
-            "SELECT object_key, jsonb_build_object('kind', content_type, 'dated', created_at::date, 'file_sha256', file_sha256),
+            "SELECT object_key, jsonb_build_object('kind', content_type, 'dated', documents.day_of(created_at, club_id), 'file_sha256', file_sha256),
                CASE WHEN removed_at IS NOT NULL THEN jsonb_build_object('reason', removed_why, 'taken_off_by', removed_by->>'name', 'taken_off_on', removed_at::date) END
              FROM documents.attachment WHERE id = $1 AND NOT documents.held(person_id)",
         )

@@ -521,3 +521,59 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
     assert_eq!((names.iter().filter(|n| n.starts_with("papers/")).count(), names.iter().filter(|n| n.starts_with("files/")).count()), (1, 1));
     assert!(all.contains("An inhaler") && !all.contains("Zoltan") && !all.contains("token_hash"));
 }
+
+const AHEAD: &str = "Pacific/Kiritimati";
+const BEHIND: &str = "Pacific/Pago_Pago";
+
+async fn in_zone(p: &Place, club: Uuid, zone: &str) {
+    sqlx::query("UPDATE platform.club SET time_zone = $2 WHERE id = $1").bind(club).bind(zone).execute(&p.app.pool).await.unwrap();
+}
+
+/// The two zones are more than a day apart, so it is never the same day in both.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_paper_stays_until_its_day_has_come_at_every_club(pool: PgPool) {
+    let p = place(pool).await;
+    waiver(&p, json!([])).await;
+    in_zone(&p, p.club, AHEAD).await;
+    in_zone(&p, p.other_club, BEHIND).await;
+    let phone = opened(&p, p.ada).await;
+    assert_eq!(signs(&phone, p.ada, "Ada Moss", json!({})).await.status, 200);
+    // Signed at noon on the day that makes its seven years end today at the club where it was signed.
+    for sql in [
+        "UPDATE documents.keep_rule SET by_itself = true",
+        "ALTER TABLE documents.document DISABLE TRIGGER USER",
+        "UPDATE documents.document SET good_until = NULL, created_at = ((now() AT TIME ZONE 'Pacific/Kiritimati')::date - interval '7 years' + interval '12 hours') AT TIME ZONE 'Pacific/Kiritimati'",
+        "ALTER TABLE documents.document ENABLE TRIGGER USER",
+    ] {
+        sqlx::query(sql).execute(&p.app.pool).await.unwrap();
+    }
+    let count = async || p.one::<i64>("SELECT count(*) FROM documents.document").await;
+    p.app.run(Job::Keep, None).await.unwrap();
+    assert_eq!(count().await, 1, "it is still the day before at the other club");
+    assert!(sqlx::query("DELETE FROM documents.document").execute(&p.app.pool).await.is_err());
+    in_zone(&p, p.other_club, AHEAD).await;
+    p.app.run(Job::Keep, None).await.unwrap();
+    assert_eq!(count().await, 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_guardian_signs_from_the_first_day_at_the_club_to_the_last(pool: PgPool) {
+    let p = place(pool).await;
+    waiver(&p, json!([])).await;
+    for zone in [BEHIND, AHEAD] {
+        in_zone(&p, p.club, zone).await;
+        in_zone(&p, p.other_club, if zone == AHEAD { BEHIND } else { AHEAD }).await;
+        for (from, to, may) in [(0, 0, true), (-9, -1, false), (1, 9, false)] {
+            sqlx::query("UPDATE people.relationship SET starts_on = (now() AT TIME ZONE $1)::date + $2, ends_on = (now() AT TIME ZONE $1)::date + $3 WHERE to_person_id = $4")
+                .bind(zone)
+                .bind(from)
+                .bind(to)
+                .bind(p.leo)
+                .execute(&p.app.pool)
+                .await
+                .unwrap();
+            let r = ask(&p, p.leo).await;
+            assert_eq!(r.status.as_u16(), if may { 201 } else { 409 }, "{zone} from {from} to {to}: {}", r.body);
+        }
+    }
+}

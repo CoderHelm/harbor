@@ -151,17 +151,26 @@ async fn standing(db: &mut PgConnection, signer: Uuid, person: Uuid, by: &str, t
     Ok(signers(db, person, today).await?.contains(&signer).then_some("guardian"))
 }
 
+/// The day it is where a paper is signed.
+async fn day(db: &mut PgConnection, club: Option<&Club>) -> Result<NaiveDate> {
+    Ok(match club {
+        Some(club) => club.today(),
+        None => crate::db::today(db, None).await?,
+    })
+}
+
 /// Whether a paper for this child waits until staff write down how they know who may sign.
-async fn proof_missing(db: &mut PgConnection, needs_proof: bool, signed_as: &str, signer: Uuid, person: Uuid) -> Result<bool> {
+async fn proof_missing(db: &mut PgConnection, needs_proof: bool, signed_as: &str, signer: Uuid, person: Uuid, today: NaiveDate) -> Result<bool> {
     if !needs_proof || signed_as != "guardian" {
         return Ok(false);
     }
     Ok(sqlx::query_scalar(
         "SELECT NOT EXISTS (SELECT 1 FROM people.relationship r JOIN documents.right_proof p ON p.relationship_id = r.id WHERE r.from_person_id = $1 AND r.to_person_id = $2
-           AND 'sign_for' = ANY(r.rights) AND (r.ends_on IS NULL OR r.ends_on >= current_date))",
+           AND 'sign_for' = ANY(r.rights) AND (r.starts_on IS NULL OR r.starts_on <= $3) AND (r.ends_on IS NULL OR r.ends_on >= $3))",
     )
     .bind(signer)
     .bind(person)
+    .bind(today)
     .fetch_one(db)
     .await?)
 }
@@ -249,7 +258,7 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let mut papers = Vec::new();
     let (mut unproven, mut left_out) = (false, false);
     for p in covers(tx, signer, id, &club).await? {
-        if proof_missing(tx, club_rule.needs_proof, p.signed_as, signer, p.person).await? {
+        if proof_missing(tx, club_rule.needs_proof, p.signed_as, signer, p.person, today).await? {
             // Whoever the link is asked for is never left out of it without a word.
             unproven = true;
             left_out |= p.person == id;
@@ -668,7 +677,7 @@ async fn page(db: &mut PgConnection, link: &LinkRow) -> Result<SignPage> {
             Some(id) => Some(Club::read(&mut *db, id).await?),
             None => None,
         };
-        let today = club.as_ref().map_or_else(|| Utc::now().date_naive(), Club::today);
+        let today = day(&mut *db, club.as_ref()).await?;
         // Whoever may no longer sign for somebody no longer reads their papers either, signed or not.
         if standing(&mut *db, link.signer_person_id, i.person_id, asked_of(&i.signed_as), today).await? != Some(i.signed_as.as_str()) {
             continue;
@@ -908,13 +917,13 @@ pub async fn sign(State(app): State<App>, link: SignLink, address: Address, head
         Some(id) => Some(Club::read(&mut tx, id).await?),
         None => None,
     };
+    let today = day(&mut tx, club.as_ref()).await?;
     if let Some(club) = &club {
         let needs_proof = rule(&mut tx, club.id).await?.needs_proof;
-        if proof_missing(&mut tx, needs_proof, &item.signed_as, link.signer_person_id, body.person_id).await? {
+        if proof_missing(&mut tx, needs_proof, &item.signed_as, link.signer_person_id, body.person_id, today).await? {
             return Err(Error::conflict("The club has to see first that you may sign for them. Ask at the desk."));
         }
     }
-    let today = club.as_ref().map_or_else(|| Utc::now().date_naive(), Club::today);
     // The right to sign may have ended since the link was made.
     if standing(&mut tx, link.signer_person_id, body.person_id, asked_of(&item.signed_as), today).await? != Some(item.signed_as.as_str()) {
         return Err(Error::conflict("You can no longer sign this for them. Ask the club."));
@@ -1069,10 +1078,7 @@ pub async fn copy(State(app): State<App>, link: SignLink, Path(id): Path<Uuid>) 
             .fetch_optional(&mut *db)
             .await?;
     let (person, signed_as, club) = own.ok_or_else(|| Error::not_found("copy"))?;
-    let today = match club {
-        Some(club) => Club::read(&mut db, club).await?.today(),
-        None => Utc::now().date_naive(),
-    };
+    let today = crate::db::today(&mut db, club).await?;
     if standing(&mut db, row.signer_person_id, person, asked_of(&signed_as), today).await? != Some(signed_as.as_str()) {
         return Err(Error::not_found("copy"));
     }

@@ -1054,7 +1054,7 @@ pub async fn values(
     }
     let plan: Option<Plan> = sqlx::query_as(
         "SELECT pl.name AS plan, m.starts_on, m.ends_on, m.commitment_ends_on, a.currency::text AS currency, f.starts_on AS frozen_from, f.ends_on AS frozen_until,
-           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= current_date)), 0)::bigint AS amount
+           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id))), 0)::bigint AS amount
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN billing.account a ON a.id = m.account_id
          LEFT JOIN LATERAL (SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = m.id ORDER BY starts_on DESC LIMIT 1) f ON true
          WHERE m.id = $2 OR ($2 IS NULL AND m.id IN (SELECT membership_id FROM memberships.membership_person WHERE person_id = $1))

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type PointerEvent, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
+import { today } from "../../format";
 import { Area, Button, Choose, DateField, Failed, Field, LinkButton, Loading, Logo, TextButton, Tick } from "../../ui";
 import { save, useChange } from "./common";
 import { Words } from "./words";
@@ -160,7 +161,7 @@ function Agree({ page, text, header, onAgreed }: { page: Schemas["SignPage"]; te
 function Ask({ q, error }: { q: Schemas["Question"]; error?: string }) {
   const its = { label: q.label, name: `q-${q.key}`, error, optional: !q.needed, hint: q.health ? "Only coaches and managers who need it can read this." : undefined };
   if (q.type === "text") return <Area {...its} rows={3} />;
-  if (q.type === "date") return <DateField {...its} known />;
+  if (q.type === "date") return <DateField {...its} known from={today()} />;
   if (q.type === "number") return <Field {...its} inputMode="decimal" autoComplete="off" />;
   const choices = q.type === "yes_no" ? [["yes", "Yes"], ["no", "No"]] : (q.choices ?? []).map((c) => [c, c]);
   if (choices.length > 5) return <Choose {...its} defaultValue=""><option value="" disabled>Choose one</option>{choices.map(([v, w]) => <option key={v} value={v}>{w}</option>)}</Choose>;

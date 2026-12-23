@@ -138,7 +138,7 @@ pub async fn books_for(db: &mut PgConnection, holder: Uuid, person: Uuid) -> Res
     }
     let (may,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM people.relationship WHERE from_person_id = $1 AND to_person_id = $2 AND 'book_for' = ANY(rights)
-           AND (starts_on IS NULL OR starts_on <= current_date) AND (ends_on IS NULL OR ends_on >= current_date))",
+           AND (starts_on IS NULL OR starts_on <= platform.today(NULL)) AND (ends_on IS NULL OR ends_on >= platform.today(NULL)))",
     )
     .bind(holder)
     .bind(person)

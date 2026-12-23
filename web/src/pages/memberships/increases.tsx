@@ -2,8 +2,8 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { useDeferredValue, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { useClub } from "../../club";
-import { count, date, every, many, money, today } from "../../format";
+import { todayAt, useClub, useToday } from "../../club";
+import { count, date, every, many, money } from "../../format";
 import { everywhere, useMay, useSession } from "../../session";
 import { Button, Choose, DateField, Empty, Facts, Failed, Field, Finish, List, Loading, MoneyField, Page, Search, Section, TextButton, Tick } from "../../ui";
 import { addMonths } from "../../ui/dates";
@@ -14,10 +14,13 @@ type Row = Schemas["IncreaseRow"];
 const words: Record<string, string> = { draft: "Not decided", scheduling: "Being planned", done: "Planned", dropped: "Dropped" };
 const how = (r: Row) => (r.how === "percent" ? `${r.amount / 100}% more` : r.currency ? (r.how === "to" ? `To ${money(r.amount, r.currency)}` : `${money(r.amount, r.currency)} more`) : "");
 /** The day it is for has come, so it is no longer only planned. */
-const standing = (r: Row) => (r.state === "done" && r.effective_on <= today() ? "In effect" : words[r.state] ?? r.state);
+function useStanding() {
+  const { clubs } = useClub();
+  return (r: Row) => (r.state === "done" && r.effective_on <= todayAt(clubs, clubs.find((c) => c.name === r.club)) ? "In effect" : words[r.state] ?? r.state);
+}
 
 export function Increases() {
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(false), standing = useStanding();
   const writes = useMay("memberships.write");
   const q = useQuery({ queryKey: ["increases"], queryFn: () => ask(api.GET("/v1/price-increases")) });
   return (
@@ -49,7 +52,8 @@ function New({ onClose }: { onClose: () => void }) {
   const currency = clubs.find((c) => c.id === club)?.currency ?? plan?.currency ?? clubs[0]?.currency ?? "USD";
   const share = Math.round(Number(percent.replace(",", ".")) * 100);
   const amount = kind === "percent" ? (share > 0 ? share : null) : minor;
-  const turn = (n: number) => { const day = `${addMonths(today(), n).slice(0, 8)}01`; return { name: date(day), day }; };
+  const today = useToday(club);
+  const turn = (n: number) => { const day = `${addMonths(today, n).slice(0, 8)}01`; return { name: date(day), day }; };
   const save = useSave((key) => ask(api.POST("/v1/price-increases", { headers: key, body: { plan_id: planId, club_id: club || null, effective_on: from!, how: kind, amount: amount!, own_prices: own, reason } })), (made) => go(`/price-increases/${made.id}`));
   const wrong = wrongIn(save);
   return (
@@ -62,7 +66,7 @@ function New({ onClose }: { onClose: () => void }) {
         <Choose label="How" value={kind} onChange={(e) => setKind(e.target.value)}><option value="to">A new price</option><option value="by">A sum more</option><option value="percent">A percentage more</option></Choose>
         {kind === "percent" ? <Field label="Percent" inputMode="decimal" value={percent} onChange={(e) => setPercent(e.target.value)} error={wrong("amount")} autoComplete="off" /> : <MoneyField label={kind === "to" ? "New price" : "More"} currency={currency} value={minor} onChange={setMinor} error={wrong("amount")} />}
       </div>
-      <DateField label="From" value={from} onChange={setFrom} quick={[1, 2, 3].map(turn)} hint="Each member pays it from their next payment on or after this day." error={wrong("effective_on")} />
+      <DateField label="From" value={from} onChange={setFrom} from={today} quick={[1, 2, 3].map(turn)} hint="Each member pays it from their next payment on or after this day." error={wrong("effective_on")} />
       <Tick label="Also members with a price of their own" checked={own} onChange={(e) => setOwn(e.target.checked)} />
       <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} autoComplete="off" />
     </Ask>
@@ -76,7 +80,7 @@ export function Increase() {
   const writes = useMay("memberships.write");
   const [text, setText] = useState("");
   const search = useDeferredValue(text.trim());
-  const [state, setState] = useState("");
+  const [state, setState] = useState(""), standing = useStanding();
   const q = useQuery({ queryKey: ["increases", id], queryFn: () => ask(api.GET("/v1/price-increases/{id}", { params: { path: { id } } })), refetchInterval: (x) => (x.state.data?.state === "scheduling" ? 1500 : false) });
   const people = useInfiniteQuery({
     queryKey: ["increases", id, "people", search, state, q.data?.state, q.data?.version], initialPageParam: undefined as string | undefined, placeholderData: keepPreviousData, enabled: q.data !== undefined,

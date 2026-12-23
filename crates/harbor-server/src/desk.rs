@@ -169,11 +169,12 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     let payers: Vec<Payer> = sqlx::query_as(
         "SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, coalesce((SELECT sum(l.amount_minor) FROM billing.account a
              JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE a.person_id = p.id AND a.club_id = $2 AND a.currency = $3), 0)::bigint AS owes_minor
-         FROM people.person p WHERE p.id IN (SELECT unnest(ids) FROM (SELECT desk.payers($1) AS ids) x) ORDER BY (p.id = $1) DESC, p.id",
+         FROM people.person p WHERE p.id IN (SELECT unnest(ids) FROM (SELECT desk.payers($1, $4) AS ids) x) ORDER BY (p.id = $1) DESC, p.id",
     )
     .bind(person)
     .bind(club.id)
     .bind(&club.currency)
+    .bind(today)
     .fetch_all(&mut *db)
     .await?;
 

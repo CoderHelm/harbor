@@ -625,6 +625,12 @@ CREATE FUNCTION documents.held(who uuid) RETURNS boolean LANGUAGE sql STABLE AS 
         OR EXISTS (SELECT 1 FROM documents.document s WHERE s.person_id = who AND s.signer_person_id = a.person_id)));
 $$;
 
+-- The day something was made, by the clock of its club. Without a club it is the latest day at any of them, so
+-- that nothing is ever deleted a day early.
+CREATE FUNCTION documents.day_of(made timestamptz, club uuid) RETURNS date LANGUAGE sql STABLE AS $$
+  SELECT coalesce(max((made AT TIME ZONE c.time_zone)::date), made::date) FROM platform.club c WHERE club IS NULL OR c.id = club
+$$;
+
 -- The first day a paper may be deleted. Empty while a membership goes on or something holds it.
 CREATE FUNCTION documents.kept_until(who uuid, what text, day date) RETURNS date LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN documents.held(who)
@@ -640,7 +646,7 @@ CREATE FUNCTION documents.right_ends() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     IF NEW.from_person_id = OLD.from_person_id AND NEW.to_person_id = OLD.to_person_id AND 'sign_for' = ANY (NEW.rights)
-      AND (NEW.starts_on IS NULL OR NEW.starts_on <= current_date) AND (NEW.ends_on IS NULL OR NEW.ends_on >= current_date) THEN
+      AND (NEW.starts_on IS NULL OR NEW.starts_on <= platform.today(NULL)) AND (NEW.ends_on IS NULL OR NEW.ends_on >= platform.today(NULL)) THEN
       RETURN NULL;
     END IF;
   END IF;
@@ -686,12 +692,13 @@ DECLARE d documents.document; free date;
 BEGIN
   IF TG_TABLE_NAME = 'document' THEN
     d := OLD;
-    free := documents.kept_until(d.person_id, d.kind, greatest(d.created_at::date, d.good_until));
+    free := documents.kept_until(d.person_id, d.kind, greatest(documents.day_of(d.created_at, d.club_id), d.good_until));
   ELSE
     SELECT * INTO d FROM documents.document WHERE id = OLD.document_id;
-    free := documents.kept_until(d.person_id, CASE WHEN OLD.health THEN 'health' ELSE d.kind END, greatest(d.created_at::date, d.good_until));
+    free := documents.kept_until(d.person_id, CASE WHEN OLD.health THEN 'health' ELSE d.kind END, greatest(documents.day_of(d.created_at, d.club_id), d.good_until));
   END IF;
-  IF free IS NULL OR free > current_date THEN
+  -- The day has to have come at every club.
+  IF free IS NULL OR free > platform.today(NULL) THEN
     RAISE EXCEPTION 'this paper is kept until %', coalesce(free::text, 'somebody ends what holds it');
   END IF;
   RETURN OLD;
@@ -987,7 +994,8 @@ CREATE FUNCTION access.at_desk(who uuid, known uuid[], desks uuid[]) RETURNS boo
   SELECT people.at_clubs(who, known)
     OR EXISTS (SELECT 1 FROM access.entry WHERE person_id = who AND (desks IS NULL OR club_id = ANY(desks)) AND happened_at > now() - interval '1 day')
     OR (cardinality(desks) IS DISTINCT FROM 0 AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
-         JOIN access.plan_access a ON a.plan_id = m.plan_id AND a.every_club WHERE mp.person_id = who AND m.state = 'active' AND (mp.ends_on IS NULL OR mp.ends_on >= current_date)))
+         JOIN access.plan_access a ON a.plan_id = m.plan_id AND a.every_club WHERE mp.person_id = who AND m.state = 'active' AND (mp.ends_on IS NULL
+           OR mp.ends_on >= (SELECT (now() AT TIME ZONE c.time_zone)::date FROM platform.club c WHERE c.id = m.club_id))))
 $$;
 
 -- Which staff may do something at a club, by a role of their own or through a group. Without a club it is those who may at every one.
@@ -1079,13 +1087,14 @@ END $$;
 CREATE TRIGGER a_no_stays AFTER UPDATE ON messages.consent REFERENCING NEW TABLE AS came FOR EACH STATEMENT EXECUTE FUNCTION messages.a_no_stays();
 
 -- Whose account a person may charge to: their own, someone who holds the right to pay for them, or who pays for a plan that covers them.
-CREATE FUNCTION desk.payers(person uuid) RETURNS uuid[] LANGUAGE sql STABLE AS $$
+-- It holds on the day it is at the club that sells.
+CREATE FUNCTION desk.payers(person uuid, today date) RETURNS uuid[] LANGUAGE sql STABLE AS $$
   SELECT array_agg(DISTINCT id) FROM (
     SELECT person AS id
     UNION SELECT from_person_id FROM people.relationship WHERE to_person_id = person AND 'pay_for' = ANY(rights)
-      AND (starts_on IS NULL OR starts_on <= current_date) AND (ends_on IS NULL OR ends_on >= current_date)
+      AND (starts_on IS NULL OR starts_on <= today) AND (ends_on IS NULL OR ends_on >= today)
     UNION SELECT a.person_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN billing.account a ON a.id = m.account_id
-      WHERE mp.person_id = person AND m.state <> 'ended' AND (mp.ends_on IS NULL OR mp.ends_on >= current_date)) x
+      WHERE mp.person_id = person AND m.state <> 'ended' AND (mp.ends_on IS NULL OR mp.ends_on >= today)) x
 $$;
 
 -- Seals over the audit log. Each one covers an hour or more of it and the seal before, so a row that is changed,

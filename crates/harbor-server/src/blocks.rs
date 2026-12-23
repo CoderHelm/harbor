@@ -39,8 +39,7 @@ const ROWS: &str =
     FROM people.block b LEFT JOIN platform.club c ON c.id = b.club_id";
 
 /// The day it is where the block holds. For every club it is the earliest of theirs, so a block made now holds now at each of them.
-const TODAY: &str =
-    "(SELECT least(current_date, min((now() AT TIME ZONE t.time_zone)::date)) FROM platform.club t WHERE b.club_id IS NULL OR t.id = b.club_id)";
+const TODAY: &str = "platform.today(b.club_id)";
 
 /// The blocks that hold now or are still to come.
 pub async fn of(db: &mut PgConnection, person: Uuid) -> Result<Vec<Block>> {
