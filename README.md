@@ -29,7 +29,8 @@ It starts a database, loads an invented club and prints a link that signs you in
 ## Read more
 
 - [Documentation](https://harborforclubs.com/docs/)
-- [Bring your data in](docs/moving-in.md)
+- [Moving a club to Harbor](docs/moving/README.md), step by step
+- [Moving your data in](docs/moving-in.md), and [how a move goes](docs/spec/05-moving-your-data.md)
 - [Specification](docs/spec/README.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
