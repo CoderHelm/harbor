@@ -1,20 +1,31 @@
 #!/usr/bin/env bash
 # Builds the site and puts it on AWS, in the account this terminal is signed in to.
-#   infra/deploy.sh <hosted zone id> [--yes]
+#   infra/deploy.sh [<hosted zone id>] [--yes] [--built]
+# The zone is needed only the first time. After that the stack knows it. --built takes dist as it is.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ZONE="${1:?Give the Route 53 hosted zone id of the domain}"
+ZONE="" YES="" BUILT=""
+for word in "$@"; do
+  case "$word" in
+    --yes) YES=1 ;;
+    --built) BUILT=1 ;;
+    -*) echo "There is no option $word." >&2; exit 2 ;;
+    *) ZONE="$word" ;;
+  esac
+done
 export AWS_REGION=us-east-1 AWS_PAGER=""
 STACK=harbor-site
 
-echo "Account $(aws sts get-caller-identity --query Account --output text), stack $STACK, us-east-1"
-if [ "${2:-}" != "--yes" ]; then
+# The log of a run on GitHub is public.
+[ -n "${GITHUB_ACTIONS:-}" ] || echo "Account $(aws sts get-caller-identity --query Account --output text), stack $STACK, us-east-1"
+if [ -z "$YES" ]; then
   read -r -p "Put the site there? (y/n) " answer
   [ "$answer" = "y" ] || exit 1
 fi
 
-npm run build
-aws cloudformation deploy --stack-name "$STACK" --template-file infra/template.yaml --parameter-overrides HostedZoneId="$ZONE" --no-fail-on-empty-changeset
+[ -n "$BUILT" ] || npm run build
+[ -f dist/index.html ] || { echo "There is no built site in dist." >&2; exit 1; }
+aws cloudformation deploy --stack-name "$STACK" --template-file infra/template.yaml ${ZONE:+--parameter-overrides "HostedZoneId=$ZONE"} --no-fail-on-empty-changeset
 output() { aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 BUCKET="s3://$(output Bucket)"
 

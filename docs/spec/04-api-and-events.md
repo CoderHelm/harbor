@@ -43,7 +43,11 @@ Inviting staff, roles, providers and keys take a person. So do approving, starti
 
 Changing the payer of a membership takes such a person too, now or for a later day, as a change of its own or because the membership goes to somebody else. So does taking such a change back. A key that sells a membership names the holder as the payer, or somebody who pays for a membership of the holder already.
 
+Writing down an agreement with a company takes such a person, and so does making one last longer or cover more memberships of family. A key can end one sooner, and can put a membership under an agreement that is there.
+
 With `billing.write` a key sends bills, works out runs and takes payments, and gives nothing back. With `billing.refund` it gives back up to the club's limit, and no key goes above it. What a key does is in the audit log with its name and `made_by`, the person who made it.
+
+In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
 
 ## Events
 
@@ -82,6 +86,17 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 | `person.blocked`, `person.unblocked`, `household.changed`, `relationship.changed`, `company.added`, `company.changed` | As they say |
 
 A reader that keeps its own copy of members needs `person.merged`.
+
+### What a move tells
+
+| Event | Written when |
+| --- | --- |
+| `import.held`, `import.late` | A delivery looks odd and waits for a person, or none came in twice the expected time. The second is written once for each silence |
+| `move.started`, `move.closed` | A club's move begins and ends |
+| `move.gate_passed_over` | A club may switch without one of the five gates |
+| `move.billing_compared` | A month was compared |
+| `move.switched`, `move.rehearsed`, `move.returned` | Harbor runs a club, some people or some classes, practised it, or gave them back |
+| `move.off_billing_confirmed` | Somebody confirmed that the old system bills these payers no more. Harbor may charge from here |
 
 ### What the schedule tells
 

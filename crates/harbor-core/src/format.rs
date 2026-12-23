@@ -56,6 +56,9 @@ const ID: Column = must("id", Kind::Text(200), "The row's key in the old system.
 
 pub const RIGHTS: &[&str] = &["book_for", "pay_for", "view", "sign_for", "pick_up"];
 
+/// Monday first.
+pub const WEEKDAYS: &[&str] = &["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
 /// In loading order: a file only points at files before it.
 pub const FILES: &[File] = &[
     File {
@@ -233,6 +236,75 @@ pub const FILES: &[File] = &[
             must("body", Kind::Text(10_000), "The note"),
             may("author", Kind::Text(200), "Who wrote it"),
             must("written_at", Kind::Timestamp, "Such as `2030-01-15T14:02:11Z`"),
+        ],
+    },
+    File {
+        name: "class_types",
+        about: "Each kind of class. Harbor uses this once, to find the class with the same name or to make it. From then on its name and page are written in Harbor.",
+        columns: &[
+            ID,
+            must("name", Kind::Text(200), "What members see"),
+            may("description", Kind::Text(5000), "What it is"),
+            must("minutes", Kind::Count, "How long it usually is, from 5 to 1440"),
+            must("capacity", Kind::Count, "How many places it usually has"),
+        ],
+    },
+    File {
+        name: "rooms",
+        about: "Where classes are. Found by its name at the club, or made, once.",
+        columns: &[
+            ID,
+            must("club_id", Kind::Ref("clubs"), "The club it is in"),
+            must("name", Kind::Text(200), "Such as `Studio 2`"),
+            may("holds", Kind::Count, "How many people fit"),
+        ],
+    },
+    File { name: "coaches", about: "Who teaches. Found by name, or made, once.", columns: &[ID, must("name", Kind::Text(200), "First and last name")] },
+    File {
+        name: "class_series",
+        about: "Classes that repeat every week. Harbor makes nothing from a series until it runs that kind of class.",
+        columns: &[
+            ID,
+            must("class_type_id", Kind::Ref("class_types"), "The kind of class. It stays the same for a series"),
+            must("club_id", Kind::Ref("clubs"), "The club. It stays the same for a series"),
+            must("weekdays", Kind::AnyOf(WEEKDAYS), "Separated by spaces"),
+            must("at_time", Kind::Text(5), "When it starts on the club's own clock, such as `18:30`"),
+            may("minutes", Kind::Count, "How long it is, when it is not as usual"),
+            may("capacity", Kind::Count, "How many places, when it is not as usual"),
+            may("room_id", Kind::Ref("rooms"), "Where"),
+            may("coach_id", Kind::Ref("coaches"), "Who usually teaches it"),
+            must("starts_on", Kind::Date, "First day"),
+            may("ends_on", Kind::Date, "Last day. Empty when it goes on"),
+        ],
+    },
+    File {
+        name: "class_sessions",
+        about: "Each class on its day. Send at least every one ahead that people can book.",
+        columns: &[
+            ID,
+            must("class_type_id", Kind::Ref("class_types"), "The kind of class"),
+            must("club_id", Kind::Ref("clubs"), "The club"),
+            may("series_id", Kind::Ref("class_series"), "The series it belongs to"),
+            may("series_date", Kind::Date, "The day it stands for in its series, when it was moved to another day"),
+            must("starts_at", Kind::Timestamp, "Such as `2030-01-15T18:30:00-05:00`"),
+            may("minutes", Kind::Count, "How long it is, when it is not as usual"),
+            may("capacity", Kind::Count, "How many places, when it is not as usual"),
+            may("room_id", Kind::Ref("rooms"), "Where"),
+            may("coach_id", Kind::Ref("coaches"), "Who teaches it that day"),
+            may("state", Kind::OneOf(&["open", "cancelled"]), "`open` when left empty"),
+            may("cancel_reason", Kind::Text(500), "What members were told"),
+        ],
+    },
+    File {
+        name: "class_bookings",
+        about: "Everyone booked into a class or waiting for it. Nobody is charged and no pack is used for these.",
+        columns: &[
+            ID,
+            must("session_id", Kind::Ref("class_sessions"), "The class on its day"),
+            must("person_id", Kind::Ref("people"), "Who goes"),
+            must("state", Kind::OneOf(&["booked", "waiting", "attended", "no_show", "cancelled"]), "Where it stands"),
+            may("late", Kind::Bool, "Cancelled too late"),
+            must("booked_at", Kind::Timestamp, "When it was made. This is also the place in the waiting list"),
         ],
     },
 ];

@@ -12,7 +12,7 @@
 
 ## Tables
 
-Tables marked **built** exist today. The others are the agreed shape for work on the [roadmap](08-roadmap.md) and may gain detail when they are built.
+Tables marked **built** exist today. The others are the agreed shape for later work and may gain detail when they are built.
 
 ### People
 
@@ -145,6 +145,12 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `outbox_event` | An event, saved with its change | built |
 | `request_key` | A change request already seen, with its answer | built |
 | `import_batch`, `import_file`, `import_record`, `import_problem` | A load, its files, what each row became, and each refused row | built |
+| `run_by`, `person_here` | Who runs one kind of data at a club, and a member who moved before the club. The only record of who may charge | built |
+| `move`, `move_turn` | A club's move, and each time Harbor took something over or gave it back | built |
+| `move_ask`, `move_reason`, `move_look`, `move_proof`, `move_staff`, `move_pass`, `move_line`, `move_day` | What is asked for, reasons with a name, members compared by eye, billing compared, desk staff, gates passed over, the run sheet, and the daily checks | built |
+| `feed` | A system Harbor follows, how often it delivers and what makes a delivery odd | built |
+| `move_change`, `incoming_change` | A change made in Harbor that the old system has to get, and one from the old system that was not applied | built |
+| `move_membership` | How a membership stood with its changes when it was given back. Its files count again from there. `membership.given_back_at` is that moment. What Harbor billed before it keeps its payer, its price and its parts, and is never corrected | built |
 | `legal_entity`, `role`, `role_grant`, `setting`, `webhook_subscription`, `webhook_delivery` | The rest of running an organization | |
 
 ## What the database itself refuses
@@ -161,6 +167,8 @@ These hold even if the program has a bug.
 - Changing what a membership change says, or removing one.
 - One price increase reaching a membership twice.
 - The same row from the same old system loaded as two records.
+- A change in Harbor to something the old system runs, and a change by an import to something Harbor runs.
+- A charge or a bill for a payer before somebody confirmed that the old system stopped billing them.
 - Billing any day of a membership twice, also one another system billed, or a gap in the invoice numbers of a club.
 - An invoice that does not add up, or one settled for more than it comes to.
 - Giving back more than was taken, or spending more credit than there is.
