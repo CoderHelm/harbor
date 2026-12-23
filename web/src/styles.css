@@ -88,7 +88,7 @@ tbody th, .log td { overflow-wrap: anywhere; } .list tbody th { min-width: 168px
 tbody th { color: var(--ink); font-size: 1rem; font-weight: 600; } tr > :last-child { padding-right: 0; }
 /* Figures of one width, only where they stand under each other to be compared */
 td.right, .log time, .sum dd, .money-field input { font-variant-numeric: tabular-nums; } td small { font-variant-numeric: normal; }
-.first-big::first-letter { text-transform: uppercase; } .right { text-align: right; } .right + :is(th, td):not(.right) { padding-left: 32px; } td.right { white-space: nowrap; } td.right small { white-space: normal; }
+.first-big::first-letter { text-transform: uppercase; } .right { text-align: right; } td.right { white-space: nowrap; } td.right small { white-space: normal; }
 .list tbody tr { position: relative; } .opens { color: inherit; font-weight: inherit; text-align: left; } .opens::after { content: ""; position: absolute; inset: 0; } .list tbody tr:hover :is(.opens, span.link), .list tr:has(.opens:focus-visible) span.link, tr[aria-current] .opens { text-decoration: underline; text-underline-offset: 3px; }
 .opens:focus-visible { outline: none; } .opens:focus-visible::after { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 2px; } .list td :is(a, button) { position: relative; z-index: 1; }
 /* A button or a tick stands on the line of the words beside it, and does not make the row higher */
@@ -97,7 +97,8 @@ tbody .button.small { margin-block: -6px; } tbody th .tick { min-height: 24px; }
 .group > * { padding-top: 28px; color: var(--ink); font-size: 1.0625rem; font-weight: 700; }
 .more { padding: 24px 0; text-align: center; }
 .search, .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; } .search { margin-bottom: 28px; } .search .filter { display: none; } .results { margin-left: 8px; color: var(--mute); } .search > input[type] { width: 420px; max-width: 100%; } .search select { width: auto; max-width: 260px; field-sizing: content; }
-.scroll { overflow-x: auto; }
+.scroll { overflow-x: auto; } .scroll tbody th { overflow-wrap: break-word; }
+@media (min-width: 821px) { .right + :is(th, td):not(.right) { padding-left: 32px; } }
 
 /* Buttons and fields */
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 20px; border: 1px solid var(--edge); border-radius: 20px; background: var(--page); color: var(--ink); font-weight: 600; white-space: nowrap; } .button:hover { border-color: var(--ink); } .button:focus-visible { border-radius: 20px; }
