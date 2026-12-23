@@ -170,6 +170,17 @@ pub(super) async fn waits(db: &mut PgConnection, about: &MoveRow, people: Option
     Ok(Some(format!("{head} not come in. {}{more} Load them again corrected, or open the last import and say for each what becomes of it.", shown.join(" "))))
 }
 
+/// The import to open to say what becomes of each. Nothing when all files have to be loaded again first.
+pub(super) async fn where_to_decide(db: &mut PgConnection, source: Option<&str>) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM (SELECT id, balances_kept FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1) b
+         WHERE balances_kept",
+    )
+    .bind(source)
+    .fetch_optional(db)
+    .await?)
+}
+
 /// Refuses as long as a balance waits.
 pub(super) async fn settled(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) -> Result<()> {
     waits(db, about, people).await?.map_or(Ok(()), |why| Err(Error::conflict(why)))

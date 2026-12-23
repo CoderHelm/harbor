@@ -21,7 +21,7 @@ export function Steps({ move: m, onEdit }: { move: Move; onEdit: () => void }) {
   return (
     <>
       {next && (
-        <Now label="What is next" title={`Step ${at + 1} of ${m.steps.length}: ${next.title}`} action={<LinkButton kind="main" to={viewOf(m.id, next.in_the_way[0]?.step ?? next.key)}>Go to it</LinkButton>}>
+        <Now label="What is next" title={`Step ${at + 1} of ${m.steps.length}: ${next.title}`} action={<LinkButton kind="main" to={next.in_the_way[0]?.import_id ? `/move/${next.in_the_way[0].import_id}${next.in_the_way[0].step === "balances" ? "#balances" : ""}` : viewOf(m.id, next.in_the_way[0]?.step ?? next.key)}>Go to it</LinkButton>}>
           <p>{next.todo}</p>
           {next.in_the_way.map((w) => <p key={w.message}>{late ? <Problem>{local(w.message)}</Problem> : local(w.message)}</p>)}
         </Now>

@@ -24,6 +24,8 @@ pub struct InTheWay {
     pub message: String,
     /// Where to deal with it: the key of a step.
     pub step: String,
+    /// The import to open, when it is dealt with there.
+    pub import_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -120,7 +122,7 @@ fn found(done: bool, evidence: impl Into<String>) -> Found {
 }
 
 fn way(found: &mut Found, step: &str, message: impl Into<String>) {
-    found.way.push(InTheWay { message: message.into(), step: step.into() });
+    found.way.push(InTheWay { message: message.into(), step: step.into(), import_id: None });
 }
 
 fn count(n: i64, one: &str, many: &str) -> String {
@@ -170,6 +172,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     let nobody = apart.iter().filter(|a| a.nobody_pays() && a.reason.is_none()).count() as i64;
     let refused = refused_groups(db, about, &apart).await?;
     let lost = balances::waits(db, about, None).await?;
+    let decide = if lost.is_some() { balances::where_to_decide(db, about.source.as_deref()).await? } else { None };
     let open: Vec<&Refused> = refused.iter().filter(|r| r.reason.is_none()).collect();
     let last = sqlx::query(
         "SELECT reconcile, finished_at FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1",
@@ -197,6 +200,9 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     }
     if let Some(why) = lost.as_ref().filter(|_| last.is_some()) {
         way(&mut check, "balances", why.clone());
+        if let Some(w) = check.way.last_mut() {
+            w.import_id = decide;
+        }
     }
     for r in open.iter().take(3) {
         way(&mut check, "check", format!("{}: {} ({}).", r.file, r.message.trim_end_matches('.'), count(r.rows, "row", "rows")));
@@ -351,9 +357,15 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         }
         if let Some(why) = lost {
             way(&mut switch, "balances", why);
+            if let Some(w) = switch.way.last_mut() {
+                w.import_id = decide;
+            }
         }
         if let Some(why) = shares::unsettled(db, about.source.as_deref()).await? {
             way(&mut switch, "check", why);
+            if let Some(w) = switch.way.last_mut() {
+                w.import_id = shares::where_to_say(db, about.source.as_deref()).await?;
+            }
         } else if let Some(why) = payers::changes_since(db, about.source.as_deref(), true).await? {
             way(&mut switch, "check", why);
         } else if let Some(why) = payers::in_words(&apart) {
