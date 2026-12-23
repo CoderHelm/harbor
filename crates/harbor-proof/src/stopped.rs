@@ -16,6 +16,8 @@ pub enum Saving {
     Charge,
     /// That the provider took the money.
     Paid,
+    /// Why a payment failed.
+    Cause,
 }
 
 impl Saving {
@@ -24,6 +26,7 @@ impl Saving {
             Saving::Bill => "billing.invoice",
             Saving::Charge => "billing.payment",
             Saving::Paid => "billing.settlement",
+            Saving::Cause => "billing.payment_failure",
         }
     }
 }
@@ -47,6 +50,7 @@ impl World {
             Saving::Bill => "LOCK TABLE billing.invoice IN SHARE MODE",
             Saving::Charge => "LOCK TABLE billing.payment IN SHARE MODE",
             Saving::Paid => "LOCK TABLE billing.settlement IN SHARE MODE",
+            Saving::Cause => "LOCK TABLE billing.payment_failure IN SHARE MODE",
         };
         sqlx::query(lock).execute(&mut *held).await?;
         Ok(Held(held))
@@ -128,9 +132,18 @@ impl World {
 
     /// From now on the database refuses to save this for one member, and saves it for everybody else.
     pub async fn refuses(&self, what: Saving, n: usize) -> Result<()> {
+        self.instead_of_saving(what, n, "RAISE EXCEPTION 'this story refuses it'").await
+    }
+
+    /// The same without a word: nothing is saved, and nobody is told why.
+    pub async fn vanishes(&self, what: Saving, n: usize) -> Result<()> {
+        self.instead_of_saving(what, n, "RETURN NULL").await
+    }
+
+    async fn instead_of_saving(&self, what: Saving, n: usize, does: &str) -> Result<()> {
         let sql = format!(
             "CREATE FUNCTION public.refuses() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-               IF NEW.account_id = '{}' THEN RAISE EXCEPTION 'this story refuses it'; END IF; RETURN NEW; END $$;
+               IF NEW.account_id = '{}' THEN {does}; END IF; RETURN NEW; END $$;
              CREATE TRIGGER refuses BEFORE INSERT ON {} FOR EACH ROW EXECUTE FUNCTION public.refuses()",
             self.account(n),
             what.table()

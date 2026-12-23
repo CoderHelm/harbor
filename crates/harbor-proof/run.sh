@@ -4,13 +4,14 @@
 # CARGO, PROOF_TARGET and PROOF_HARBOR can point to another cargo, folder or built Harbor.
 # PROOF_PARTS names the files in tests/ to run, all of them without it, and PROOF_LIMIT the seconds
 # each may take.
+# PROOF_BEFORE is a built Harbor from before the update that tests/updated.rs tells of.
 # PROOF_PATH=aws runs them through Harbor's functions, with a stand-in for the services of AWS.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
 story=${1:-}
-parts=${PROOF_PARTS:-functions stories readers months companies waiting worlds beside companies_beside people links letting_go left_out one_bill steps teams}
+parts=${PROOF_PARTS:-functions stories readers months companies waiting worlds beside companies_beside people links letting_go left_out one_bill steps teams updated}
 target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")
@@ -27,6 +28,21 @@ if [ -z "${PROOF_HARBOR:-}" ]; then
     "$cargo" build --locked -p harbor-server --bin harbor
   fi
   PROOF_HARBOR=$target/debug/harbor
+fi
+
+# An update begins with the program from before. It knows Stripe only, under one address and with a
+# certificate that has to be right, and a Mac trusts no other than those in its keychain. So these
+# stories are told on Linux.
+case " $parts " in *" updated "*) updated=yes ;; *) updated= ;; esac
+if [ "${PROOF_PATH:-}" = aws ] || ! grep -q "$story" "$here/tests/updated.rs"; then updated=; fi
+if [ -n "$updated" ] && [ "$(uname)" != Linux ]; then
+  echo "The stories of an update are told on Linux only, and are left out here."
+  updated=
+fi
+if [ -n "$updated" ] && [ -z "${PROOF_BEFORE:-}" ]; then
+  "$here/before.sh" "$work/before"
+  (cd "$work/before" && CARGO_TARGET_DIR="$target/before" "$cargo" build --locked -p harbor-server --bin harbor)
+  PROOF_BEFORE=$target/before/debug/harbor
 fi
 
 if [ "$(uname)" = Darwin ]; then
@@ -46,6 +62,10 @@ chmod 644 "$work/clock/shift"
   openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout server.key -out "$work/server.csr"
   printf 'subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\n' > "$work/names"
   openssl x509 -req -in "$work/server.csr" -CA ca.pem -CAkey "$work/ca.key" -CAcreateserial -CAserial "$work/serial" -days 7300 -extfile "$work/names" -out server.crt
+  # The stand-in provider answers under the name of the real one.
+  openssl req -newkey rsa:2048 -nodes -subj "/CN=api.stripe.com" -keyout "$work/stripe.key" -out "$work/stripe.csr"
+  printf 'subjectAltName=DNS:api.stripe.com\nbasicConstraints=CA:FALSE\n' > "$work/names"
+  openssl x509 -req -in "$work/stripe.csr" -CA ca.pem -CAkey "$work/ca.key" -CAserial "$work/serial" -days 7300 -extfile "$work/names" -out "$work/stripe.crt"
 ) 2> "$work/openssl.log" || { cat "$work/openssl.log"; exit 1; }
 chmod 644 "$work/clock/server.key"
 
@@ -60,6 +80,7 @@ until docker exec "$name" pg_isready -q -h 127.0.0.1 -U harbor; do
 done
 
 export PROOF_HARBOR PROOF_PROVIDER="$target/debug/proof-provider" PROOF_SHIFT="$work/shift" PROOF_CLOCK="$work/clock/shift" PROOF_CA="$work/clock/ca.pem"
+export PROOF_BEFORE="${PROOF_BEFORE:-}" PROOF_STRIPE_CERT="$work/stripe.crt" PROOF_STRIPE_KEY="$work/stripe.key"
 export PROOF_DATABASE="postgres://harbor:harbor@127.0.0.1:$port"
 
 # Each file is built and run by itself, so that one that does not compile hides no other, and one
@@ -70,7 +91,7 @@ prove() {
   shift
   case " $parts " in *" $part "*) ;; *) return 0 ;; esac
   echo "== $part"
-  if ${PROOF_LIMIT:+timeout -k 30 "$PROOF_LIMIT"} "$cargo" test --locked -p harbor-proof --features stories,beside,people,links,teams --test "$part" -- "$story" "$@"; then
+  if ${PROOF_LIMIT:+timeout -k 30 "$PROOF_LIMIT"} "$cargo" test --locked -p harbor-proof --features stories,beside,people,links,teams,updated --test "$part" -- "$story" "$@"; then
     said="$said $part: passed."
   else
     said="$said $part: FAILED."
@@ -79,14 +100,15 @@ prove() {
 if [ "${PROOF_PATH:-}" = aws ]; then
   # The power goes at a statement by way of the relay, and the functions are not behind it. A run
   # does not wait there between two payers, so a card cannot be changed in the middle of it.
-  # A server of several teams has another way in there, for which there is no stand-in. tally.py knows
-  # the same names.
+  # A server of several teams has another way in there, for which there is no stand-in, and the program
+  # from before is only told of as a server. tally.py knows the same names.
   set -- --skip power_was_cut --skip the_preview_did_not_show
   prove functions
 else
   set --
   prove teams
 fi
+if [ -n "$updated" ]; then prove updated; fi
 prove stories "$@"
 prove readers "$@"
 prove months "$@"

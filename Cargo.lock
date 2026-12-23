@@ -1653,6 +1653,7 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "uuid",
 ]
 

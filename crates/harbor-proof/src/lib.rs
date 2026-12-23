@@ -18,7 +18,9 @@ pub mod reader;
 pub mod relay;
 pub mod steps;
 pub mod stopped;
+pub mod stripe;
 pub mod teams;
+pub mod update;
 pub mod world;
 
 use serde::{Deserialize, Serialize};
@@ -32,6 +34,8 @@ pub struct Deliver {
     pub backwards: bool,
     pub url: String,
     pub key: String,
+    /// In the shape of Stripe. The key is taken as it is written then, and not as hex.
+    pub stripe: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -11,7 +11,7 @@ use adyen_help::{ACCOUNT, Fake, bring, files, into_folder, item, moved};
 use axum::http::StatusCode;
 use billing_help::month;
 use chrono::{Days, Months};
-use common::{actor, app};
+use common::{Browser, actor, app};
 use harbor::app::Job;
 use harbor::billing::owed::{Before, Since, billed_before, owed};
 use harbor::billing::{payments, runs};
@@ -1019,6 +1019,22 @@ async fn a_club_nobody_charges_is_said_from_the_first_day(pool: PgPool) {
         assert_eq!(&m.get(&format!("/v1/billing?club_id={}", m.club)).await["nobody_charges"], one);
     };
     said("nobody_said").await;
+
+    // Whoever works at another club learns nothing of this one.
+    let other = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Saltmarsh', 'America/New_York', 'USD', 'US')")
+        .bind(other)
+        .execute(&m.pool)
+        .await
+        .unwrap();
+    Browser::staff(&m.app, "ada@example.com", &[]).await;
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Looks', '{people.read,billing.read}')").execute(&m.pool).await.unwrap();
+    for (email, club, sees) in [("grace@example.com", other, 0), ("tess@example.com", m.club, 1)] {
+        let who = Browser::staff(&m.app, email, &[("Looks", Some(vec![club]))]).await;
+        let (all, today) = (who.get("/v1/billing/nobody-charges").await, who.get("/v1/overview").await);
+        assert_eq!((all.body.as_array().map(Vec::len), &today.body["nobody_charges"]), (Some(sees), &all.body), "{email}");
+    }
+
     for _ in 0..2 {
         harbor::billing::daily(&m.app).await;
     }
@@ -1350,6 +1366,27 @@ async fn after_days_without_harbor_a_person_is_told_what_to_do(pool: PgPool) {
     r.m.done("POST", &format!("/v1/payments/{payment}/let-go"), go).await;
     r.charges_nothing_by_itself().await;
     r.allowed(payment).await;
+}
+
+/// The daily work finds it first, then the reader answers this and that. It is one payment that hangs.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn that_a_payment_hangs_is_told_once_whoever_finds_it(pool: PgPool) {
+    const TOLD: &str = "SELECT count(*) FROM platform.outbox_event WHERE type = 'payment.pending_long'";
+    let r = no_answer_from_the_reader(pool).await;
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '50 hours'").execute(&r.m.pool).await.unwrap();
+    let mut said = vec![];
+    for (away, busy) in [(true, false), (false, false), (false, true), (false, false), (false, true), (false, false)] {
+        {
+            let mut books = r.m.fake.books.lock().unwrap();
+            (books.terminal_away, books.terminal_busy) = (away, busy);
+            books.terminal.clear();
+        }
+        r.nights(1).await;
+        said.push(r.at_reader().await.2.expect("it stays listed"));
+        assert_eq!(r.m.number(TOLD).await, 1, "{said:?}");
+    }
+    assert!(said[0] != said[1] && said[2] == said[0] && said[3] == said[1], "what is said about it changes: {said:?}");
+    assert_eq!(r.charged(), 0);
 }
 
 /// A reader that was reset or exchanged forgets sooner than one that is only old.
@@ -1893,8 +1930,9 @@ async fn the_database_charges_nobody_who_was_charged_there_meanwhile(pool: PgPoo
     m.proved().await;
     assert_eq!(m.take_over().await.status, StatusCode::OK);
     assert_eq!(m.notice(&[there(1, "NEW1", chrono::Utc::now())]).await, StatusCode::OK);
-    let refused = sqlx::query(REFUSED).execute(&m.pool).await.unwrap_err().to_string();
-    assert!(refused.contains("may not be charged: there"), "{refused}");
+    assert_eq!(sqlx::query(REFUSED).execute(&m.pool).await.unwrap().rows_affected(), 0);
+    let why = "SELECT billing.why_not(account_id, id, 'run') FROM billing.payment_method";
+    assert_eq!(sqlx::query_scalar::<_, Option<String>>(why).fetch_one(&m.pool).await.unwrap().as_deref(), Some("there"));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

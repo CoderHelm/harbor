@@ -18,7 +18,7 @@ TEST = re.compile(r"^#\[(?:tokio::)?test(?:\([^\n]*\))?\]\n(?:#\[[^\n]*\]\n|///[
 def meant_for(path, part, story):
     """Whether run.sh tells a story on this path. It says there why some are only for one."""
     if path == "aws":
-        return part != "teams" and "power_was_cut" not in story and "the_preview_did_not_show" not in story
+        return part not in ("teams", "updated") and "power_was_cut" not in story and "the_preview_did_not_show" not in story
     return part != "functions"
 
 

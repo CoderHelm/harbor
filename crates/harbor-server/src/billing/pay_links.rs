@@ -343,19 +343,19 @@ pub async fn follow(app: &App) -> Result<()> {
         }
     }
     let mut tx = app.pool.begin().await?;
-    let late: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
+    let late: Vec<Uuid> = sqlx::query_scalar(
         "WITH late AS (
            UPDATE billing.method_link l SET listed_at = now() FROM billing.payment p WHERE p.id = l.payment_id AND p.cause = 'link' AND p.state IN ('sent', 'pending')
              AND p.created_at < now() - interval '1 day' AND (l.listed_at IS NULL OR l.listed_at < now() - interval '1 day') RETURNING p.id, l.page_state)
          UPDATE billing.payment p SET version = p.version + 1, look = CASE WHEN p.found_ref IS NOT NULL THEN p.look WHEN late.page_state = 'done'
              THEN 'The provider says that this was paid on its page, and its notice has not come. Nothing else is charged. Look why at the provider, and have it send the notice again.'
              ELSE 'The provider has not said for a day how its page ended, so this may still be paid. Nothing else is charged. Look for it at the provider.' END
-         FROM late WHERE p.id = late.id RETURNING p.id, p.account_id, p.version",
+         FROM late WHERE p.id = late.id RETURNING p.id",
     )
     .fetch_all(&mut *tx)
     .await?;
-    for (id, account, version) in late {
-        event(&mut tx, &harbor(), "payment.pending_long", ("payment", id), version, json!({ "account_id": account })).await?;
+    for id in late {
+        failures::hangs(&mut tx, id).await?;
     }
     tx.commit().await?;
     app.publish().await;

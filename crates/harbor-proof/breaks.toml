@@ -441,3 +441,93 @@ says = "the other team's run is taken up"
 file = "crates/harbor-server/src/app.rs"
 line = "                if self.team.is_some() {"
 instead = "                if self.team.is_some() && false {"
+
+# The database saves no charge that may not be made. Whoever asked has to look whether it did.
+[[break]]
+name = "a charge is sent although nothing was saved"
+on = "server"
+stories = ["a_charge_that_was_not_saved_is_never_sent_and_does_not_vanish"]
+says = "nothing was saved, and the card was charged|the run did not finish"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = 'let Some(asked_at) = asked_at else { return Ok(Began::No(ON_ITS_WAY)) };'
+instead = 'let asked_at = asked_at.unwrap_or_else(Utc::now);'
+
+[[break]]
+name = "the program from before sends a charge although nothing was saved"
+on = "server"
+program = "before"
+stories = ["an_update_that_was_taken_back_comes_again"]
+says = "nothing was saved for the stolen card, and it was charged|the run did not finish"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = 'let Some(asked_at) = asked_at else { return Ok(Began::No("Another payment is still on its way.")) };'
+instead = 'let asked_at = asked_at.unwrap_or_else(Utc::now);'
+
+[[break]]
+name = "a charge that may not be made is an error in the database"
+on = "server"
+stories = ["an_update_that_was_taken_back_comes_again"]
+says = "the run did not finish|did not go on for the others|the run failed"
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = """
+  IF billing.why_not(NEW.account_id, NEW.method_id, NEW.cause) IS NOT NULL THEN
+    RETURN NULL;"""
+instead = """
+  IF billing.why_not(NEW.account_id, NEW.method_id, NEW.cause) IS NOT NULL THEN
+    RAISE EXCEPTION 'this way to pay may not be charged now';"""
+
+[[break]]
+name = "an update does not say on which day a card was tried"
+on = "server"
+stories = ["whoever_was_blocked_before_an_update_is_not_charged_after_it"]
+says = "member 4 may not be charged on the day of the update"
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = "p.cause IN ('run', 'retry', 'installment');"
+instead = "p.cause IN ('nothing');"
+
+[[break]]
+name = "a card that was stolen before an update is not finished by it"
+on = "server"
+stories = ["whoever_was_blocked_before_an_update_is_not_charged_after_it", "an_update_goes_on_after_the_power_was_cut_anywhere"]
+says = "who may not be charged|a stolen card was charged"
+[[break.change]]
+file = "crates/harbor-server/src/billing/failures.rs"
+line = 'finish(tx, method, cause).await?;'
+instead = 'let _ = method;'
+
+[[break]]
+name = "a card is charged while nobody has read why it was refused"
+on = "server"
+stories = ["a_bill_waits_until_an_earlier_refusal_is_read_and_is_then_charged_once", "a_refusal_that_cannot_be_read_holds_up_nobody_else"]
+says = "the card was charged"
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = "RETURN 'unread';"
+instead = "NULL;"
+
+[[break]]
+name = "what the program from before was told is only read when a server starts"
+on = "server"
+stories = ["a_bill_waits_until_an_earlier_refusal_is_read_and_is_then_charged_once"]
+says = "it was read, and the bill was not charged by itself"
+[[break.change]]
+file = "crates/harbor-server/src/billing/mod.rs"
+line = 'if let Err(e) = failures::read_earlier(&app.pool).await {'
+instead = 'if let Err(e) = anyhow::Ok(()) {'
+
+[[break]]
+name = "an update takes a club that was brought over for one that Harbor charges"
+on = "server"
+stories = ["a_club_that_was_brought_over_before_an_update_is_billed_by_one_side"]
+says = "whom the old system charges|rule [15]"
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = "platform.import_record WHERE file = 'memberships' AND source <> 'harbor'"
+instead = "platform.import_record WHERE file = 'nothing' AND source <> 'harbor'"
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = "platform.import_record WHERE file = 'payment_methods' AND source <> 'harbor'"
+instead = "platform.import_record WHERE file = 'nothing' AND source <> 'harbor'"

@@ -32,7 +32,7 @@ pub(crate) const MERCHANT: &str = "TidewaterCards";
 /// The other account the club has at the provider. Harbor is not connected to it.
 const ELSEWHERE: &str = "TidewaterSwimming";
 pub const KEY: &str = "harbor-key";
-const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
+pub(crate) const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
 pub const PRICE: i64 = 12_900;
 /// Every story begins on this day, in the middle of the day at the club.
 const BEGINS: &str = "2031-03-03T15:00:00Z";
@@ -140,7 +140,7 @@ impl Member {
 }
 
 pub(crate) struct Program {
-    child: Child,
+    pub(crate) child: Child,
     pub(crate) url: String,
 }
 
@@ -185,6 +185,12 @@ pub struct World {
     pub(crate) files: tempfile::TempDir,
     pub(crate) provider: Program,
     pub(crate) harbor: Vec<Program>,
+    /// The release from before runs, and not the one this story is about in the end.
+    pub(crate) older: bool,
+    /// Where Harbor finds Stripe, when that is what the club pays through.
+    pub(crate) proxy: Option<String>,
+    /// What a command may complain about in this story.
+    pub(crate) grumbles: Option<&'static str>,
     /// Where Harbor is reached, one after the other.
     pub(crate) doors: Vec<String>,
     /// Harbor's functions, when the stories run on the path it takes on AWS.
@@ -335,6 +341,13 @@ impl World {
     }
 
     pub(crate) async fn begin(members: Vec<Member>, old: Option<Before>) -> Result<Self> {
+        let mut w = Self::made(members, old).await?;
+        w.settle_in().await?;
+        Ok(w)
+    }
+
+    /// The same with an empty database, before anything of Harbor ran.
+    pub(crate) async fn made(members: Vec<Member>, old: Option<Before>) -> Result<Self> {
         let lane = LANE.lock().await;
         let clock = Clock::open()?;
         clock.story_begins()?;
@@ -352,7 +365,6 @@ impl World {
         };
         let mut w = Self::at(database, clock, members).await?;
         (w.old, w.rented, w._lane) = (old, rented, Some(lane));
-        w.settle_in().await?;
         Ok(w)
     }
 
@@ -377,6 +389,9 @@ impl World {
             files: tempfile::tempdir()?,
             provider: Program { child, url },
             harbor: Vec::new(),
+            older: false,
+            proxy: None,
+            grumbles: None,
             doors: Vec::new(),
             rented: None,
             house: None,
@@ -408,14 +423,23 @@ impl World {
         self.invite().await.context("letting the two at the desk in")?;
         // A server of several teams lets none of them use a provider yet.
         if self.house.is_none() {
+            self.stores_cards().await.context("storing the cards at the provider")?;
+        }
+        if self.house.is_none() && !self.knows_no_provider() {
             self.connect().await.context("connecting the provider")?;
         }
         Ok(())
     }
 
+    /// The release from before cannot be connected to Adyen.
+    fn knows_no_provider(&self) -> bool {
+        self.older && self.proxy.is_none()
+    }
+
     /// The files of a club that Harbor runs from the start.
     fn own_files(&self) -> Vec<(&'static str, String)> {
         let mut people = String::from("id,first_name,last_name,birth_date\n");
+        let at = if self.proxy.is_some() { "stripe" } else { "adyen" };
         let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n");
         let mut covered = String::from("id,membership_id,person_id\n");
         let mut methods = String::from("id,payer_person_id,club_id,provider,token_ref,payer_ref,kind,label,last_four,is_default,merchant_account\n");
@@ -431,10 +455,10 @@ impl World {
             covered += &format!("MP{n},M{n},P{n}\n");
             if !m.method.is_empty() {
                 let kind = if m.method == "visa" { "card" } else { "bank" };
-                methods += &format!("T{n},P{n},C1,adyen,{},{},{kind},Ending 100{n},100{n},true,{}\n", token(n), shopper(n), m.merchant());
+                methods += &format!("T{n},P{n},C1,{at},{},{},{kind},Ending 100{n},100{n},true,{}\n", token(n), shopper(n), m.merchant());
             }
             if m.spare {
-                methods += &format!("S{n},P{n},C1,adyen,{},{},card,Ending 200{n},200{n},false,{MERCHANT}\n", spare(n), shopper(n));
+                methods += &format!("S{n},P{n},C1,{at},{},{},card,Ending 200{n},200{n},false,{MERCHANT}\n", spare(n), shopper(n));
             }
         }
         let mut files = vec![
@@ -505,10 +529,19 @@ impl World {
         Ok(())
     }
 
-    fn harbor(&self) -> Result<Command> {
-        let mut c = program(Path::new(&setting("PROOF_HARBOR")?), &self.clock.path)?;
+    pub(crate) fn harbor(&self) -> Result<Command> {
+        let which = if self.older { "PROOF_BEFORE" } else { "PROOF_HARBOR" };
+        let mut c = program(Path::new(&setting(which)?), &self.clock.path)?;
+        if let Some(proxy) = &self.proxy {
+            c.env("HTTPS_PROXY", proxy).env("NO_PROXY", "127.0.0.1,localhost").env("SSL_CERT_FILE", setting("PROOF_CA")?);
+            c.env("HARBOR_PAYMENT_KEYS", self.keys_for_stripe());
+        }
         c.env("DATABASE_URL", &self.database).env("HARBOR_FILES", self.files.path().join("files")).env("HARBOR_LISTEN", "127.0.0.1:0").env("NO_COLOR", "1");
         Ok(c)
+    }
+
+    pub(crate) fn keys_for_stripe(&self) -> PathBuf {
+        self.files.path().join("keys.json")
     }
 
     pub fn cloud(&self) -> Option<Arc<Cloud>> {
@@ -552,7 +585,8 @@ impl World {
         let said = String::from_utf8_lossy(&out.stderr);
         ensure!(out.status.success(), "harbor {} ended with {}: {said}", arguments[0], out.status);
         // A job that fails is only logged, and then the story would go on without it.
-        ensure!(!said.contains("ERROR"), "harbor {} said: {said}", arguments[0]);
+        let wrong = said.lines().any(|l| l.contains("ERROR") && self.grumbles.is_none_or(|g| !l.contains(g)));
+        ensure!(!wrong, "harbor {} said: {said}", arguments[0]);
         Ok(String::from_utf8(out.stdout)?)
     }
 
@@ -570,10 +604,15 @@ impl World {
         }
         self.doors.clear();
         for _ in 0..2 {
-            let (child, url) = begun(self.harbor()?.arg("serve").env("DATABASE_URL", &self.relayed), "running at ").await?;
-            self.doors.push(url.clone());
-            self.harbor.push(Program { child, url });
+            self.start_one().await?;
         }
+        Ok(())
+    }
+
+    pub(crate) async fn start_one(&mut self) -> Result<()> {
+        let (child, url) = begun(self.harbor()?.arg("serve").env("DATABASE_URL", &self.relayed), "running at ").await?;
+        self.doors.push(url.clone());
+        self.harbor.push(Program { child, url });
         Ok(())
     }
 
@@ -689,7 +728,7 @@ impl World {
         Ok(())
     }
 
-    async fn connect(&mut self) -> Result<()> {
+    async fn stores_cards(&self) -> Result<()> {
         for (n, m) in self.members.clone().into_iter().enumerate().filter(|(_, m)| !m.method.is_empty()) {
             self.bank(Event::Store(Stored {
                 merchant: m.merchant().into(),
@@ -710,6 +749,10 @@ impl World {
                 .await?;
             }
         }
+        Ok(())
+    }
+
+    pub(crate) async fn connect(&mut self) -> Result<()> {
         let set = self.post_as(FINANCE, &format!("/v1/clubs/{}/billing", self.club), self.provider_part()).await?.done()?;
         self.provider_account = list(&set["providers"]).iter().find(|p| p["state"] == "on").map(|p| string(p, "/id")).context("no provider is on")?;
         Ok(())
@@ -717,6 +760,9 @@ impl World {
 
     /// The provider as it is written into a club's settings.
     pub(crate) fn provider_part(&self) -> Value {
+        if self.proxy.is_some() {
+            return json!({ "provider": { "provider": "stripe", "key_name": "proof", "settings": {}, "on": true } });
+        }
         let mut settings = json!({ "merchant_account": MERCHANT, "environment": "test", "test_host": self.provider.url });
         // On AWS they are in the secret.
         if self.rented.is_none() {
@@ -1120,7 +1166,7 @@ impl World {
         let said = self
             .http
             .post(format!("{}/bank/deliver", self.provider.url))
-            .json(&Deliver { times: self.notice_times, backwards, url, key: NOTICE_KEY.into() })
+            .json(&Deliver { times: self.notice_times, backwards, url, key: NOTICE_KEY.into(), stripe: self.proxy.is_some() })
             .send()
             .await?;
         ensure!(said.status().is_success(), "the notices could not be sent: {}", said.text().await?);

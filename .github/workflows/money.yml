@@ -33,9 +33,9 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt -p harbor-proof --check
-      - run: cargo clippy --locked -p harbor-proof --all-targets --features stories,beside,people,links,teams -- -D warnings
+      - run: cargo clippy --locked -p harbor-proof --all-targets --features stories,beside,people,links,teams,updated -- -D warnings
         if: ${{ !cancelled() }}
-      - run: shellcheck crates/harbor-proof/run.sh crates/harbor-proof/clock/start.sh
+      - run: shellcheck crates/harbor-proof/run.sh crates/harbor-proof/before.sh crates/harbor-proof/clock/start.sh
         if: ${{ !cancelled() }}
       - run: python3 crates/harbor-proof/breaks.py --look
         if: ${{ !cancelled() }}
@@ -46,7 +46,7 @@ jobs:
   stories:
     name: Stories, ${{ matrix.path }}, ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'schedule' && 240 || 20 }}
+    timeout-minutes: ${{ github.event_name == 'schedule' && 240 || matrix.minutes || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -65,6 +65,12 @@ jobs:
             parts: letting_go left_out
           - name: one_bill
             parts: one_bill steps
+          # Builds the program from before the update as well, which no function on AWS is here.
+          - path: server
+            name: updated
+            parts: updated
+            minutes: 40
+            limit: 1500
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,7 +90,7 @@ jobs:
           # How many worlds nobody has seen, and for how many seconds a broken one is made shorter.
           PROOF_WORLDS: ${{ github.event_name == 'schedule' && '400' || '3' }}
           PROOF_PATIENCE: ${{ github.event_name == 'schedule' && '900' || '90' }}
-          PROOF_LIMIT: ${{ github.event_name == 'schedule' && '12000' || '780' }}
+          PROOF_LIMIT: ${{ github.event_name == 'schedule' && '12000' || matrix.limit || '780' }}
         run: |
           PROOF_SEED=$((GITHUB_RUN_NUMBER * 1000000))
           if [ "$PROOF_PATH" = aws ]; then PROOF_SEED=$((PROOF_SEED + 500000)); fi

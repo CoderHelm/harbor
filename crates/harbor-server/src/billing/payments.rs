@@ -856,13 +856,13 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
             if open {
                 // A reader that has it again is waited for, whatever it said before.
                 let look = (*outcome == Outcome::NotKnown).then_some(READER_LOST_IT);
-                let new = sqlx::query("UPDATE billing.payment SET state = 'unknown', look = $2, version = version + 1 WHERE id = $1 AND (state, look) IS DISTINCT FROM ('unknown', $2)")
+                sqlx::query("UPDATE billing.payment SET state = 'unknown', look = $2, version = version + 1 WHERE id = $1 AND (state, look) IS DISTINCT FROM ('unknown', $2)")
                     .bind(id)
                     .bind(look)
                     .execute(&mut *tx)
                     .await?;
-                if look.is_some() && new.rows_affected() > 0 {
-                    event(tx, &harbor(), "payment.pending_long", ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
+                if look.is_some() {
+                    failures::hangs(tx, id).await?;
                 }
             }
             Ok(())

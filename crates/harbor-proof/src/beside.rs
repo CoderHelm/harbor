@@ -21,6 +21,26 @@ pub struct Before {
 }
 
 impl Before {
+    /// Its book before it bills anybody in the story.
+    pub(crate) fn of(members: &[Member]) -> Self {
+        let accounts = members
+            .iter()
+            .enumerate()
+            .map(|(n, m)| Account {
+                token: token(n),
+                shopper: shopper(n),
+                bank: m.method != "visa",
+                last_four: format!("100{n}"),
+                price: PRICE,
+                through: NaiveDate::from_ymd_opt(2031, 2, 28).unwrap_or_default(),
+                on: true,
+                open: 0,
+                charged: Vec::new(),
+            })
+            .collect();
+        Self { accounts, the_move: String::new(), turns: Vec::new() }
+    }
+
     pub(crate) fn files(&self, today: NaiveDate) -> Vec<(&'static str, String)> {
         export(&self.accounts, MERCHANT, today)
     }
@@ -42,32 +62,29 @@ pub enum Stop {
 impl World {
     /// The club as it is while the system from before runs it. That one has billed March.
     pub async fn open_beside(members: Vec<Member>) -> Result<Self> {
-        let accounts = members
-            .iter()
-            .enumerate()
-            .map(|(n, m)| Account {
-                token: token(n),
-                shopper: shopper(n),
-                bank: m.method != "visa",
-                last_four: format!("100{n}"),
-                price: PRICE,
-                through: NaiveDate::from_ymd_opt(2031, 2, 28).unwrap_or_default(),
-                on: true,
-                open: 0,
-                charged: Vec::new(),
-            })
-            .collect();
-        let mut w = Self::begin(members, Some(Before { accounts, the_move: String::new(), turns: Vec::new() })).await?;
-        for n in 0..w.told.len() {
-            w.only_the_old_system_charges(n)?;
-        }
-        w.old_run().await.context("the first run of the old system")?;
+        let old = Before::of(&members);
+        let mut w = Self::begin(members, Some(old)).await?;
+        w.is_charged_there().await?;
         w.deliver().await.context("the notices of that run")?;
         w.follow().await.context("bringing the files of that run")?;
-        let start = json!({ "name": "Tidewater North", "club_id": w.club, "source": "old", "size": "small", "switch_on": w.today()?, "billing_day": 1, "lead": "Rowan" });
-        let started = w.post("/v1/moves", start).await?.done()?;
-        w.old_mut()?.the_move = string(&started, "/id");
+        w.plans_the_move().await?;
         Ok(w)
+    }
+
+    /// Only the system from before charges anybody here, and it bills March.
+    pub(crate) async fn is_charged_there(&mut self) -> Result<()> {
+        for n in 0..self.told.len() {
+            self.only_the_old_system_charges(n)?;
+        }
+        self.old_run().await.context("the first run of the old system")
+    }
+
+    /// Somebody begins to bring the club over by the steps that Harbor has for it.
+    pub(crate) async fn plans_the_move(&mut self) -> Result<()> {
+        let start = json!({ "name": "Tidewater North", "club_id": self.club, "source": "old", "size": "small", "switch_on": self.today()?, "billing_day": 1, "lead": "Rowan" });
+        let started = self.post("/v1/moves", start).await?.done()?;
+        self.old_mut()?.the_move = string(&started, "/id");
+        Ok(())
     }
 
     fn before(&self) -> Result<&Before> {

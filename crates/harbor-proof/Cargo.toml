@@ -26,6 +26,7 @@ sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "uuid", "chrono", "json", "derive"] }
 tempfile = "3.27.0"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "time", "process", "io-util", "net", "sync"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 
 # The stories need a database with a moved clock. `run.sh` starts one and switches this on.
@@ -39,6 +40,8 @@ people = []
 links = []
 # Several clubs that do not know each other on one server.
 teams = []
+# An installation that is updated. It needs the release from before as well.
+updated = []
 
 [[test]]
 name = "stories"
@@ -103,3 +106,7 @@ required-features = ["links"]
 [[test]]
 name = "teams"
 required-features = ["teams"]
+
+[[test]]
+name = "updated"
+required-features = ["updated"]

@@ -148,6 +148,11 @@ pub enum Event {
     Settle {
         payment: String,
     },
+    /// The bank sends a pending debit back, and says why.
+    DebitFails {
+        payment: String,
+        code: String,
+    },
     Chargeback {
         payment: String,
         reason: String,
@@ -245,13 +250,16 @@ struct Page {
 
 pub struct Bank {
     pub book: Book,
-    stored: Vec<Stored>,
+    pub(crate) stored: Vec<Stored>,
     pages: Vec<Page>,
     pub(crate) pay_pages: Pages,
     pub(crate) next: HashMap<String, VecDeque<Next>>,
     lost: HashSet<String>,
     pub(crate) readers: Readers,
     keys: HashMap<String, Answered>,
+    pub(crate) keys_last: TimeDelta,
+    /// Why a charge was refused or disputed, by its reference.
+    pub(crate) codes: HashMap<String, String>,
     keys_refused: bool,
     name_originals: bool,
     refunds_unchecked: bool,
@@ -274,6 +282,8 @@ impl Default for Bank {
             lost: HashSet::new(),
             readers: Readers::default(),
             keys: HashMap::new(),
+            keys_last: KEYS_LAST,
+            codes: HashMap::new(),
             keys_refused: false,
             name_originals: true,
             refunds_unchecked: false,
@@ -326,7 +336,7 @@ pub(crate) fn text(v: &Value, path: &str) -> String {
 }
 
 /// Bank debits, which can be taken back without a dispute.
-fn debit(method: &str) -> bool {
+pub(crate) fn debit(method: &str) -> bool {
     matches!(method, "ach" | "sepadirectdebit" | "directdebit_GB" | "eft_directdebit_CA")
 }
 
@@ -340,9 +350,13 @@ impl Bank {
         self.keys_refused.then(|| no(401, "000", "HTTP Status Response - Unauthorized"))
     }
 
+    pub(crate) fn knows(&self, key: &str) -> bool {
+        self.keys.contains_key(key)
+    }
+
     /// The first answer to a key, for as long as the key is known.
     pub(crate) fn repeat(&mut self, key: &str, request: &Value, now: DateTime<Utc>) -> Option<(u16, Value)> {
-        let known = self.keys.get(key).filter(|k| now - k.at < KEYS_LAST)?;
+        let known = self.keys.get(key).filter(|k| now - k.at < self.keys_last)?;
         // The documentation does not say what becomes of another request under a used key, so nobody may count on it.
         if known.request != *request {
             self.book.misuse.push(format!("the key {key} was used for another request"));
@@ -476,6 +490,7 @@ impl Bank {
         self.book.charges.push(c.clone());
         let body = match (state, refusal) {
             (State::Refused, Some(code)) => {
+                self.codes.insert(psp.clone(), code.clone());
                 self.tell(&c, "AUTHORISATION", &psp, About { original: "", reference: &reference, amount, success: false, reason: "Refused" }, now);
                 json!({ "pspReference": psp, "resultCode": "Refused", "refusalReason": "Refused", "refusalReasonCode": code, "merchantReference": reference })
             }
@@ -698,12 +713,23 @@ impl Bank {
                 self.moved(&c, "", "Settled", c.amount, now);
                 self.tell(&c, "AUTHORISATION", &c.psp, About { original: "", reference: &c.reference, amount: c.amount, success: true, reason: "" }, now);
             }
+            Event::DebitFails { payment, code } => {
+                let n = self.charge_at(&payment)?;
+                if self.book.charges[n].state != State::Pending {
+                    return Err(format!("{payment} is not pending"));
+                }
+                self.book.charges[n].state = State::Refused;
+                let c = self.book.charges[n].clone();
+                self.codes.insert(payment, code.clone());
+                self.tell(&c, "AUTHORISATION", &c.psp, About { original: "", reference: &c.reference, amount: c.amount, success: false, reason: &code }, now);
+            }
             Event::Chargeback { payment, reason } => {
                 let n = self.charge_at(&payment)?;
                 if self.book.charges[n].state != State::Taken {
                     return Err(format!("{payment} was not taken"));
                 }
                 let (psp, amount) = (self.number(), self.book.charges[n].amount);
+                self.codes.insert(psp.clone(), reason.clone());
                 self.book.disputes.push(Dispute { psp, payment: payment.clone(), amount, withdrawn: true, at: now });
                 self.dispute(&payment, "CHARGEBACK", true, &reason, now)?;
             }
