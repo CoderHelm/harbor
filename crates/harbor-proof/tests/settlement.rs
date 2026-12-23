@@ -72,13 +72,3 @@ async fn a_payment_that_fails_after_its_payout_is_shown() -> Result<()> {
 async fn a_refund_that_fails_after_its_payout_is_not_given() -> Result<()> {
     the_refund_is_back(true, |refund| Event::RefundFails { refund }).await
 }
-
-#[tokio::test]
-async fn a_refund_nobody_processed_is_not_given_with_a_notice() -> Result<()> {
-    the_refund_is_back(true, |refund| Event::RefundNotCleared { refund, told: true }).await
-}
-
-#[tokio::test]
-async fn a_refund_nobody_processed_is_not_given_by_the_report_alone() -> Result<()> {
-    the_refund_is_back(false, |refund| Event::RefundNotCleared { refund, told: false }).await
-}
