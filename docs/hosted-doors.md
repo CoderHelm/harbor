@@ -4,7 +4,7 @@ A server with `Hosting` set to `many` holds many teams. This page is for whoever
 
 > **Not reviewed yet.** Nobody from outside has checked this, and it has not run in an AWS account. No real team should be let in before both are done.
 
-## What is a team's own
+## What belongs to a team
 
 | | On AWS | On a person's own machine |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ A server with `Hosting` set to `many` holds many teams. This page is for whoever
 | Secrets | Sealed with the team's id, and refused with any other | Kept in a folder for each team |
 | Passwords | A Cognito user pool for each team | None. Sign in is by link |
 
-## Where it is decided
+## How a request finds its team
 
 - `Teams::at` finds the team by the host name. CloudFront writes that name itself and drops one a visitor sends.
 - `Teams::of_job` finds the team of a job by the name of its file, which only the program writes.
@@ -74,7 +74,7 @@ Signing in at the second gives a session of its own beside the first. Signing ou
 
 There is no key bound to a device yet. A session only notes which browser it is, to show it in the list of sessions, and that note opens nothing. When such a key comes, it has to be bound to one host name, and this test has to try it.
 
-## Doors that are not here yet
+## Doors not built yet
 
 Each needs a line above, and a test that crosses over, before it is switched on for many teams.
 
@@ -89,7 +89,7 @@ Each needs a line above, and a test that crosses over, before it is switched on 
 
 Payments and member sign in stay switched off on such a server until each has had its own review.
 
-## What is known to be open
+## Known gaps
 
 - **Names of databases.** A team's database user can enter the empty databases that every PostgreSQL server has, `postgres` and `template1`, and read the names of the others there. A name is a random id and says nothing about a team. It cannot read a table of another team.
 - **One program serves all.** The same process works for one team after another. It holds connections for several at once, so the check at every checkout matters.
@@ -99,7 +99,7 @@ Payments and member sign in stay switched off on such a server until each has ha
 - **Any function that may ask the directory function a question** can ask it to throw a team's accounts away. It is the same right that lets a team sign in, and the program asks only for a team that is being deleted.
 - **Password accounts** of teams are not removed yet when the whole stack is deleted.
 
-## Trying to break it
+## Test the walls yourself
 
 ```sh
 harbor serve --teams teams.localhost:4627 --listen 127.0.0.1:4627

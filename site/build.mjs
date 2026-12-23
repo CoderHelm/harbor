@@ -2,6 +2,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { OLD_ANCHORS } from "./anchors.mjs";
 import { API, MOVED, SAME, SITE } from "./config.mjs";
 import { moved, plainList, plainResource, plainRoute, resourceList, resourcePage, routePage, SPEC_TEXT } from "./lib/api.mjs";
 import { rules } from "./lib/draw.mjs";
@@ -74,7 +75,7 @@ export function build(dist = join(HERE, "dist")) {
   for (const [old, now] of gone) {
     if (!now) throw new Error(`docs/${old} is said to have moved, and the page it should lead to is not there`);
     // Where the parts of a file that was one page are now.
-    const parts = MOVED[old]?.file === API.file ? ` data-parts="${esc(JSON.stringify(Object.fromEntries(PAGES.flatMap((p) => (p.parts ?? []).map((id) => [id, `${p.path}#${id}`])))))}"` : "";
+    const parts = MOVED[old]?.file === API.file ? ` data-parts="${esc(JSON.stringify(Object.fromEntries(PAGES.flatMap((p) => (p.parts ?? []).flatMap((id) => [id, ...(OLD_ANCHORS[id] ?? [])].map((one) => [one, `${p.path}#${id}`]))))))}"` : "";
     write(`docs/${old}/index.html`, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>This page has moved</title><noscript><meta http-equiv="refresh" content="0; url=${now.path}"></noscript><link rel="canonical" href="${SITE}${now.path}"><script src="${asset("moved.js")}" data-to="${now.path}"${parts}></script></head><body><p>This page has moved to <a href="${now.path}">${SITE}${now.path}</a>.</p></body></html>`);
     if (MOVED[old]?.page || !MOVED[old]) cpSync(join(dist, `${now.path.slice(0, -1)}.md`), join(dist, `docs/${old}.md`));
   }

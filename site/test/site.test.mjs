@@ -6,13 +6,14 @@ import { after, test } from "node:test";
 import vm from "node:vm";
 import { build } from "../build.mjs";
 import { MOVED, SITE } from "../config.mjs";
-import { moved, operations, RESOURCES, routePage } from "../lib/api.mjs";
-import { BEFORE, REFERENCE } from "../reference.mjs";
+import { OLD_ANCHORS } from "../anchors.mjs";
+import { moved, operations, request, RESOURCES, response, routePage } from "../lib/api.mjs";
+import { AFTER, BEFORE, REFERENCE } from "../reference.mjs";
 import { DRAWINGS, filesFor, FOLDER } from "../drawings.mjs";
 import { TEMPLATE } from "../infra/headers.mjs";
 import { different, pages as files } from "../infra/live.mjs";
 import { store } from "../lib/files.mjs";
-import { plain } from "../lib/html.mjs";
+import { plain, slug } from "../lib/html.mjs";
 import { gaps } from "../lib/pages.mjs";
 import { page as render } from "../lib/markdown.mjs";
 import { PAGES } from "../lib/pages.mjs";
@@ -138,6 +139,35 @@ test("an example that is not recorded says so, and shows believable values", () 
   assert.match(text, /200, example values/);
   const empty = ROUTES.filter((r) => /&quot;string&quot;|"string"/.test(routePage(r).html.replace(/<[^>]+>/g, "")));
   assert.deepEqual(empty.map((r) => r.id), []);
+});
+
+test("the answer to a change has the version after the one that was sent", () => {
+  const versions = (v) => (v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => (k === "version" && typeof x === "number" ? [x] : versions(x))) : []);
+  for (const r of ROUTES) {
+    const { version } = request(r), { value, recorded } = response(r);
+    if (!version || !value) continue;
+    if (recorded) assert.equal(value.version, version + 1, r.id);
+    else for (const v of versions(value)) assert.equal(v, version + 1, r.id);
+  }
+});
+
+test("what a route leaves behind is made of fields its answer has", () => {
+  const { components: { schemas }, paths } = JSON.parse(readFileSync(join(import.meta.dirname, "../../web/openapi.json"), "utf8"));
+  const names = (s) => (s.$ref ? names(schemas[s.$ref.split("/").pop()]) : [...Object.keys(s.properties ?? {}), ...(s.allOf ?? []).flatMap(names)]);
+  const all = new Map(Object.values(paths).flatMap((p) => Object.values(p)).map((op) => [op.operationId, op]));
+  for (const [id, after] of Object.entries(AFTER)) {
+    const shape = Object.entries(all.get(id).responses).find(([s]) => s < 300)[1].content["application/json"].schema;
+    assert.deepEqual(Object.keys(after).filter((k) => !names(shape).includes(k)), [], id);
+    assert.ok(!response(ROUTES.find((r) => r.id === id)).recorded, `${id} is recorded, so AFTER does nothing for it`);
+  }
+});
+
+test("a heading that was renamed can still be reached at its old address", () => {
+  const old = html.get("/docs/using/add-or-correct/");
+  assert.match(old, /<h2 id="add-a-member"><span id="add-somebody"><\/span>Add a member/);
+  assert.ok(ids(html.get("/docs/members/two-records/")).has("what-can-go-wrong"));
+  const headings = new Set(readdirSync(join(import.meta.dirname, "../../docs"), { recursive: true }).filter((f) => f.endsWith(".md")).flatMap((f) => [...readFileSync(join(import.meta.dirname, "../../docs", f), "utf8").matchAll(/^#{2,4} (.+)$/gm)].map((m) => slug(m[1].replace(/[`*]/g, "")))));
+  assert.deepEqual(Object.keys(OLD_ANCHORS).filter((now) => !headings.has(now)), [], "site/anchors.mjs names headings that are gone");
 });
 
 test("notes, steps, boxes to tick, tabs and named columns are understood", () => {

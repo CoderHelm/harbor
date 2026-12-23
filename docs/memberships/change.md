@@ -1,5 +1,5 @@
 ---
-description: Move somebody to another plan, price, payer or club, and see what the next payment will be.
+description: Move a member to another plan, price, payer or club, and see what the next payment will be.
 order: 30
 who: Any role that can change memberships, such as Member services or Club manager
 also: upgrade downgrade switch transfer payer price discount extra locker club free days complimentary
@@ -7,7 +7,7 @@ also: upgrade downgrade switch transfer payer price discount extra locker club f
 
 # Change a membership
 
-Every change opens the same kind of box. It asks for a first day and a reason, and says **What changes** before you save.
+Every change works the same way. A box asks for a first day and a reason, and says **What changes** before you save.
 
 ## Change the plan
 
@@ -18,7 +18,7 @@ Every change opens the same kind of box. It asks for a first day and a reason, a
 
 ![Changing from One Club to All Clubs: the new price, the commitment and the next payment](../images/change-plan-light.webp)
 
-## Change something else
+## Other changes
 
 Press **More** above the membership.
 
@@ -35,7 +35,7 @@ Press **More** above the membership.
 
 To split the bill between several people, see [Share a bill](share-a-bill.md).
 
-## What can go wrong
+## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |

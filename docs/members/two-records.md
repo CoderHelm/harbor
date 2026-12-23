@@ -7,7 +7,7 @@ also: duplicate merge double twice same person combine
 
 # Merge two records
 
-Everything both records have comes together: memberships, balances, bookings, notes and family.
+The two records become one, with everything both of them hold: memberships, balances, bookings, notes and family.
 
 > [!WARNING]
 > This cannot be undone. Be sure that it is one person.
@@ -20,7 +20,7 @@ Everything both records have comes together: memberships, balances, bookings, no
 
 Links and numbers of either record keep working.
 
-## What can go wrong
+## Troubleshooting
 
 Harbor warns you in red when the two may be two people, such as when their birth dates differ or both came to the same class. Stop and ask before you go on.
 

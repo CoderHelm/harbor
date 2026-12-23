@@ -9,7 +9,7 @@ order: 1
 
 A club that runs its own Harbor does not need this: Harbor [updates itself](../updating.md). This page is for people who run Harbor for others, or a public demo, from their own copy of the repository. GitHub then does every deploy, and nobody signs in to AWS for it.
 
-## What happens
+## How a deploy works
 
 | What | When | What goes up |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ A deploy to the hosted Harbor goes like this:
 
 If step 4 or 5 takes the release back, the run is red. Going back never undoes a change to the database: such changes always work with the release before, and the older program leaves alone what it does not know.
 
-## What GitHub may do
+## What GitHub can access
 
 There is no AWS key on GitHub. A job proves with a signed note from GitHub which environment of which repository it runs in, and AWS gives it a role for an hour or two.
 
@@ -44,19 +44,19 @@ The job that builds has no role. The job that has the role runs only scripts of 
 
 The repository is public, and so is every log. Account numbers, ARNs, zones, addresses inside AWS and email addresses are left out of what the scripts print, also when AWS puts them in an error. The whole error is in the CloudFormation console.
 
-## Setting it up
+## Set up the roles
 
 An administrator of the AWS account applies one template, makes three environments on GitHub and fills in their secrets. Each step with its command is in [infra/deploys](https://github.com/CoderHelm/harbor/blob/main/infra/deploys/README.md).
 
 A Harbor made this way has `RolesBoundary` filled in. It has no role to update itself with, and **Settings**, **Updates** does not offer to.
 
-## What still needs a person
+## Manual steps
 
 - A change to the roles themselves.
 - A first deploy, and a release that adds or replaces something AWS names by an id, such as the gateway. For that time the service role gets wider rights, and an administrator takes them away again.
 - A change to the website's certificate, headers or records.
 - A red run. Look at it before you start the next one.
 
-## By hand
+## Start a deploy by hand
 
 Each of the three can be started on GitHub under **Actions**. For the demo you choose between `main` and the newest release. If the hosted Harbor did not get a release because the demo moved on to `main` in between, run the demo with the release again.

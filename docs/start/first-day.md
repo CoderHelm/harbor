@@ -1,5 +1,5 @@
 ---
-description: Signing in, finding a member, booking a class and checking people in, for somebody who has never used Harbor.
+description: Signing in, finding a member, booking a class and checking people in, for anyone new to Harbor.
 order: 20
 who: Everybody with the role Front desk
 needs: The invitation your administrator sent
@@ -8,7 +8,7 @@ also: new staff begin training reception front desk
 
 # Front desk basics
 
-After this page you can sign in, find anybody, book a class and check people in. You can practice in [the demo](look-around.md), where nothing is real.
+With these steps you can sign in, find a member, book a class and check people in. You can practice in [the demo](look-around.md), where nothing is real.
 
 ## Sign in
 
@@ -30,21 +30,21 @@ Read the top of the page first. If something needs you, such as money that is ow
 
 If the class is full, the button is **Add to waitlist**. [Book a class for a member](../schedule/book-somebody.md) says what the other answers mean.
 
-## Check people in
+## Check in members
 
 Open the class and press **Check in** beside each name as they come. If you pressed the wrong one, press **Undo** beside it.
 
-## Write something down
+## Add a note
 
 Open the person, press **Add a note** and then **Save note**. Your name and the date go with it. Never write a card number in a note. Harbor refuses it.
 
-## What you cannot do, and who can
+## Limits of the Front desk role
 
 With the role Front desk you can see a membership and not change it. If somebody wants to freeze or leave, ask a colleague with the role Member services or Club manager. Buttons you may not use are not shown.
 
 Your administrator can give a role more. [Roles and permissions](../staff/roles.md) has the list.
 
-## If something goes wrong
+## Troubleshooting
 
 | What you see | What to do |
 | --- | --- |

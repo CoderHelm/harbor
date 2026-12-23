@@ -6,7 +6,7 @@ also: local docker laptop self host developer sandbox dev
 
 # Run Harbor locally
 
-At the end Harbor runs on your own computer with Tidewater, an invented group of clubs, in it. Nothing leaves your machine. To look around without installing anything, use [the demo](start/look-around.md).
+These steps run Harbor on your own computer, with Tidewater, an invented group of clubs, in it. Nothing leaves your machine. To look around without installing anything, use [the demo](start/look-around.md).
 
 ```sh
 git clone https://github.com/CoderHelm/harbor && cd harbor
@@ -31,7 +31,7 @@ Stop Harbor with `Ctrl C`. Run `./dev` again and what you changed is still there
 
 [Try the demo](start/look-around.md) is a tour that works here as well, from its second step.
 
-## Try a move with mistakes in it
+## Try an import with mistakes
 
 Harbor can write the files of an invented club with deliberate mistakes, so you can see how they are reported.
 
@@ -42,7 +42,7 @@ Harbor can write the files of an invented club with deliberate mistakes, so you 
 
 Then drop the files from that folder on **Move data** and go through the same steps on screen.
 
-## Try it with your own export
+## Try your own files
 
 This is the most useful thing you can do for the project. Drop the spreadsheets your system exports on **Move data**. They stay on your machine, in `data/files`. [Moving your data in](moving-in.md) goes through each step.
 

@@ -7,7 +7,7 @@ also: glossary terms meaning definition dictionary
 
 # Glossary
 
-Look a word up here when a page or a screen uses it in a way you do not know.
+The words that Harbor's screens and these pages use, and what each one means.
 
 ## People
 

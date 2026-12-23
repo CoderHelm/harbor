@@ -2,7 +2,7 @@
 
 How Harbor bills members, takes payments and proves that the money adds up.
 
-## What always holds
+## Guarantees
 
 | Promise | What keeps it |
 | --- | --- |
@@ -39,7 +39,7 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 
 **Billing** then **Settings** shows each account with its balance. The journal by account and day can be taken out as CSV, from the screen or `GET /v1/billing/journal.csv`.
 
-## Who pays
+## Payers
 
 An account belongs to one person or one company, at one club. A membership has one payer, and others can pay a part of it in one of two ways:
 
@@ -61,7 +61,7 @@ There is one list of companies. What their bills say and where they go is `PUT /
 
 An account is charged at once, or is sent an invoice with a number of days to pay. What is left on an invoice can be paid in parts, each charged on its day.
 
-## What is owed
+## Amounts owed
 
 What a membership costs is worked out in one place, `harbor_core::membership`, from its prices, freezes, free days, extras and changes. The desk, the preview, the run and the check all ask it. `owed.rs` adds what was billed already.
 
@@ -74,7 +74,7 @@ What a membership costs is worked out in one place, `harbor_core::membership`, f
 - A run looks one month back for days nobody was billed for. Anything older is shown to a person and not billed.
 - Days that were billed stay billed. If a change makes them cost something else afterwards, the next run bills the difference, as the next section says.
 
-### When billed days cost something else
+### Corrections to billed days
 
 A member freezes in a month that was paid, changes the plan, leaves early, or a price was wrong. The next run settles it by itself:
 
@@ -112,11 +112,11 @@ A payer's invoice, its ledger lines and how far the membership is billed are sav
 
 Payers who share a membership are billed in one step, so there is never one half of a shared bill.
 
-### Days that were billed before
+### Days billed by the old system
 
 When a club moves in the middle of a month, the periods its old system billed are recorded with that system's name and its bill number. They take part in the same rule as Harbor's own, so Harbor starts on the first day after them, and recording a day that Harbor has billed is refused. A credit note does not free the days again. Change the membership, and the next run bills the difference.
 
-### Proving a move
+### Comparing with the old system
 
 A run made to compare works out a month as if Harbor had billed all along, and can never be started. Give it the other system's file with a payer and an amount on each row, and it lists every payer who is only here, only there or different, the largest difference first, with what Harbor counted. `POST /v1/billing/runs/{id}/comparisons`.
 
@@ -145,9 +145,9 @@ The functions that reach the database have no way out to the internet. A questio
 
 ### In the demo
 
-A copy of [the public demo](../demo.md#what-billing-does-in-a-demo) has only the pretend provider. Its questions are answered inside the program and none is written to `payments/asks/`. On AWS a demo is made without the function that calls providers and without the secret for their keys.
+A copy of [the public demo](../demo.md#billing-in-a-demo) has only the pretend provider. Its questions are answered inside the program and none is written to `payments/asks/`. On AWS a demo is made without the function that calls providers and without the secret for their keys.
 
-### Switching a provider on
+### Set up a provider
 
 1. Put the keys in the secret whose name begins with `harbor-<name>-payments`, in AWS Secrets Manager. The names on the left are yours to choose:
 
@@ -167,7 +167,7 @@ When the usual way to pay is removed and others are stored, the person removing 
 
 An adapter is one file in `crates/harbor-server/src/billing/provider` that answers the questions in the `Provider` trait: charge, what became of a charge, refund, what became of a refund, a page to store a way to pay, payouts, and reading a notice. An answer that is not a clear yes or no is `Unknown`. The pretend provider next to it can fail in every way, and shows what each answer leads to.
 
-## When somebody owes
+## Unpaid bills
 
 A payment that is turned down opens a debt at once. Any other bill opens one after the club's days of grace. The steps that follow are rows the club can change: after how many days to try again, to say that a message is due, to block, or to hand it to a person. A new club starts with these:
 
