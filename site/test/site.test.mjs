@@ -137,7 +137,7 @@ test("an example of the reference is one that was asked", () => {
 test("an example that is not recorded says so, and shows believable values", () => {
   const { html: text } = routePage(ROUTES.find((r) => r.id === "changeStaff"));
   assert.match(text, /200, example values/);
-  const empty = ROUTES.filter((r) => /&quot;string&quot;|"string"/.test(routePage(r).html.replace(/<[^>]+>/g, "")));
+  const empty = ROUTES.filter((r) => /(&quot;|")string\1/.test(routePage(r).html));
   assert.deepEqual(empty.map((r) => r.id), []);
 });
 
