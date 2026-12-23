@@ -347,6 +347,19 @@ async fn holders(w: &World) -> Vec<i32> {
     sqlx::query_scalar(sql).fetch_all(&w.pool).await.unwrap()
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_run_is_free_as_soon_as_its_worker_is_done(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let run = w.started().await;
+    let mut held = 0;
+    for _ in 0..40 {
+        bill(&w, run).await;
+        held += holders(&w).await.len();
+    }
+    assert_eq!(held, 0);
+    all_once(&w, run).await;
+}
+
 /// Nothing is said on the connection that holds the lock while a payer is waited for. The database closes quiet
 /// connections of a team, here after a second.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
