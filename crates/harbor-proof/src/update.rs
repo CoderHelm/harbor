@@ -50,7 +50,11 @@ impl World {
 
     async fn pays_through_stripe(&mut self) -> Result<()> {
         let proxy: Option<String> = self.http.get(format!("{}/bank/proxy", self.provider.url)).send().await?.json().await?;
-        self.proxy = Some(proxy.context("the stand-in provider has no proxy. PROOF_STRIPE_CERT and PROOF_STRIPE_KEY are not set")?);
+        let proxy = proxy.context("the stand-in provider has no proxy. PROOF_STRIPE_CERT and PROOF_STRIPE_KEY are not set")?;
+        if let Some(cloud) = self.cloud() {
+            cloud.goes_out_by(&proxy);
+        }
+        self.proxy = Some(proxy);
         Ok(())
     }
 

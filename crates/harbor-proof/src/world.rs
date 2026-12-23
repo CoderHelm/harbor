@@ -548,6 +548,50 @@ impl World {
         self.command(&what).await
     }
 
+    /// Somebody who signed in sends the files of the club from the page, with one more card in them, and loads them.
+    pub async fn another_card_is_brought(&self, n: usize) -> Result<()> {
+        let mut files = self.own_files();
+        let cards = files.iter_mut().find(|(name, _)| *name == "payment_methods.csv").context("there is no file of cards")?;
+        let at = if self.proxy.is_some() { "stripe" } else { "adyen" };
+        cards.1 += &format!("N{n},P{n},C1,{at},NEW{n},{},card,Ending 300{n},300{n},false,{}\n", shopper(n), self.members[n].merchant());
+
+        let named: Vec<Value> = files.iter().map(|(name, text)| json!({ "name": name, "size": text.len() })).collect();
+        let import = self.at_the_desk("/v1/imports", json!({ "files": named })).await?.done()?;
+        for (name, text) in files {
+            let to = list(&import["files"]).iter().find(|f| f["name"] == name).map(|f| string(f, "/url")).unwrap_or_default();
+            ensure!(to.starts_with("http"), "{name} is to go to {to:?}, and this only sends files to a bucket");
+            let said = self.http.put(to).body(text).send().await?;
+            ensure!(said.status().is_success(), "the bucket answered {} for {name}", said.status());
+        }
+        let path = format!("/v1/imports/{}", string(&import, "/id"));
+        self.at_the_desk(&format!("{path}/check"), Value::Null).await?.done()?;
+        self.import_is(&path, "ready").await?;
+        self.at_the_desk(&format!("{path}/load"), json!({})).await?.done()?;
+        self.import_is(&path, "done").await?;
+        let (there,): (bool,) =
+            sqlx::query_as("SELECT EXISTS (SELECT 1 FROM billing.payment_method WHERE token_ref = $1)").bind(format!("NEW{n}")).fetch_one(&self.pool).await?;
+        ensure!(there, "the card of the file did not come in, so this story shows nothing: {}", self.get(&format!("{path}/problems")).await?);
+        Ok(())
+    }
+
+    async fn import_is(&self, path: &str, state: &str) -> Result<()> {
+        for _ in 0..600 {
+            let now = self.get(path).await?;
+            if now["state"] == state {
+                return Ok(());
+            }
+            ensure!(now["state"] != "failed", "the import failed: {now}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("the import did not become {state}: {}", self.get(path).await?)
+    }
+
+    /// Whether Harbor says that the system from before charges this club.
+    pub async fn is_said_to_be_charged_there(&self) -> Result<bool> {
+        let all = self.get(&format!("/v1/run-by?club_id={}", self.club)).await?;
+        Ok(list(&all).iter().any(|r| r["area"] == "payments" && r["runner"] == "there"))
+    }
+
     /// Brings the club in, as somebody would at the start.
     async fn move_in(&mut self) -> Result<()> {
         match self.cloud() {

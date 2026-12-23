@@ -201,6 +201,10 @@ pub enum Event {
         payment: String,
         reason: String,
     },
+    /// The card holder told the bank that a payment was fraud. No money moves with that, and no dispute may ever follow.
+    FraudReported {
+        payment: String,
+    },
     /// Nobody defended the dispute in time.
     DisputeLost {
         payment: String,
@@ -1032,6 +1036,14 @@ impl Bank {
                 self.moved(&c, "", "Settled", c.amount, now);
                 self.tell(&c, "AUTHORISATION", &c.psp, About { original: "", reference: &c.reference, amount: c.amount, success: true, reason: "" }, now);
             }
+            Event::FraudReported { payment } => {
+                let (c, psp) = (self.book.charges[self.charge_at(&payment)?].clone(), self.number());
+                if c.state != State::Taken {
+                    return Err(format!("{payment} was not taken"));
+                }
+                let about = About { original: &payment, reference: &c.reference, amount: c.amount, success: true, reason: "Card Not Present Fraud" };
+                self.tell(&c, FRAUD, &psp, about, now);
+            }
             Event::DisputeLost { payment } => self.dispute(&payment, "DISPUTE_DEFENSE_PERIOD_ENDED", true, "", now)?,
             Event::DisputeWon { payment } => self.dispute(&payment, "CHARGEBACK_REVERSED", false, "", now)?,
             Event::SecondChargeback { payment } => self.dispute(&payment, "SECOND_CHARGEBACK", true, "", now)?,
@@ -1108,6 +1120,9 @@ impl Bank {
 /// The notice about a stored method that was deleted.
 const GONE: &str = "recurring.token.disabled";
 
+/// The notice that passes on what a card holder told the bank.
+const FRAUD: &str = "NOTIFICATION_OF_FRAUD";
+
 /// Signs an item over its eight fields, as the documentation describes.
 pub fn sign(n: &Notice, key: &[u8]) -> String {
     let over =
@@ -1144,6 +1159,10 @@ pub fn letter(n: &Notice, key: &[u8]) -> Value {
         more["tokenization.storedPaymentMethodId"] = token.as_str().into();
         more["tokenization.shopperReference"] = n.shopper.as_str().into();
         more["tokenization.store.operationType"] = "created".into();
+    }
+    if n.event == FRAUD {
+        more["nofReasonCode"] = "6".into();
+        more["nofSchemeCode"] = n.method.as_str().into();
     }
     if let Some(page) = &n.page {
         more["shopperInteraction"] = "Ecommerce".into();
@@ -1327,6 +1346,21 @@ mod tests {
         b.happen(back(), now + TimeDelta::days(50)).unwrap();
         assert!(b.book.disputes[0].withdrawn);
         assert_eq!(b.outbox.iter().map(|n| n.event.as_str()).collect::<Vec<_>>(), ["AUTHORISATION", "CHARGEBACK"]);
+    }
+
+    #[test]
+    fn a_report_of_fraud_moves_no_money_and_names_the_payment() {
+        let (mut b, now) = (bank(), Utc::now());
+        b.pay("k", "a", &ask("CARD", "R1"), now);
+        let (psp, moves) = (b.book.charges[0].psp.clone(), b.book.moves.len());
+        b.happen(Event::FraudReported { payment: psp.clone() }, now).unwrap();
+        assert_eq!((b.book.disputes.len(), b.book.moves.len()), (0, moves));
+        let said = letter(b.outbox.last().unwrap(), b"key");
+        let item = |at: &str| text(&said, &format!("/notificationItems/0/NotificationRequestItem{at}"));
+        assert_eq!(item("/eventCode"), "NOTIFICATION_OF_FRAUD");
+        assert_eq!(item("/originalReference"), psp);
+        assert_ne!(item("/pspReference"), psp, "the report has a reference of its own");
+        assert_eq!(item("/additionalData/nofReasonCode"), "6");
     }
 
     #[test]

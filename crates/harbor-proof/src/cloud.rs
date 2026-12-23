@@ -94,6 +94,8 @@ pub struct Cloud {
     /// The bucket answers nothing about files whose names begin like this.
     broken: Mutex<&'static str>,
     secret: Mutex<String>,
+    /// The only way out to Stripe, which leads to the stand-in.
+    proxy: Mutex<Option<String>>,
     functions: HashMap<&'static str, Function>,
     post: Mutex<HashMap<&'static str, VecDeque<Post>>>,
     /// How to stop each function that runs, by the name it signs its requests with.
@@ -341,6 +343,7 @@ impl Cloud {
             clock: Clock::open()?,
             files: Mutex::default(),
             secret: Mutex::new(keys.to_string()),
+            proxy: Mutex::default(),
             functions,
             post: Mutex::default(),
             fallible: Mutex::default(),
@@ -361,6 +364,11 @@ impl Cloud {
             tokio::spawn(async move { axum::serve(listener, app).await });
         }
         Ok(cloud)
+    }
+
+    /// Functions that start from now on reach Stripe through this.
+    pub(crate) fn goes_out_by(&self, proxy: &str) {
+        *hold(&self.proxy) = Some(proxy.into());
     }
 
     fn number(&self) -> String {
@@ -473,6 +481,9 @@ impl Cloud {
             .stdout(Stdio::null());
         for (name, value) in &self.functions[role].env {
             c.env(name, value);
+        }
+        if let Some(proxy) = &*hold(&self.proxy) {
+            c.env("HTTPS_PROXY", proxy).env("NO_PROXY", "127.0.0.1,localhost").env("SSL_CERT_FILE", setting("PROOF_CA")?);
         }
         Ok(Running { child: c.spawn().with_context(|| format!("the function {role} did not start"))?, events, falls })
     }

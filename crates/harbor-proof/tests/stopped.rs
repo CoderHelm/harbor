@@ -15,6 +15,15 @@ use serde_json::{Value, json};
 const LOCKER: i64 = 2_500;
 /// Two minutes before Harbor stops repeating a charge at this provider, and a person may let go of it.
 const JUST_BEFORE: i64 = 20 * 60 - 2;
+/// By now nothing is sent to Adyen any more. Stripe still takes the same charge, until 23 hours are over.
+const ONLY_STRIPE: i64 = 21 * 60;
+const TWO_DAYS: i64 = 48 * 60;
+
+#[derive(Clone, Copy, Debug)]
+enum At {
+    Adyen,
+    Stripe,
+}
 
 fn id(v: &Value) -> String {
     v["id"].as_str().unwrap_or_default().to_string()
@@ -32,12 +41,15 @@ struct Waits {
     payment: String,
 }
 
-async fn month_is_paid() -> Result<Option<(World, Arc<Cloud>)>> {
+async fn month_is_paid(at: At) -> Result<Option<(World, Arc<Cloud>)>> {
     if std::env::var("PROOF_PATH").is_err() {
         eprintln!("this story is about the functions, and is run with PROOF_PATH=aws");
         return Ok(None);
     }
-    let mut w = World::open(vec![Member::card()]).await?;
+    let mut w = match at {
+        At::Adyen => World::open(vec![Member::card()]).await?,
+        At::Stripe => World::open_with_stripe(vec![Member::card()]).await?,
+    };
     let cloud = w.cloud().context("the functions were not started")?;
     w.bill().await?;
     w.deliver().await?;
@@ -45,7 +57,11 @@ async fn month_is_paid() -> Result<Option<(World, Arc<Cloud>)>> {
 }
 
 async fn a_charge_waits() -> Result<Option<Waits>> {
-    let Some((mut w, cloud)) = month_is_paid().await? else { return Ok(None) };
+    a_charge_waits_at(At::Adyen).await
+}
+
+async fn a_charge_waits_at(at: At) -> Result<Option<Waits>> {
+    let Some((mut w, cloud)) = month_is_paid(at).await? else { return Ok(None) };
     let (month, month_there) = (id(&w.payment(0).await?), w.last_taken(0).await?);
     let bill = w.rents_a_locker(0, LOCKER).await?;
     cloud.post("payments", &[Post::Kept]);
@@ -343,7 +359,7 @@ enum When {
 
 /// A refund is on its way, and the bank takes the same payment back. The payer has the money by that, so no refund goes out.
 async fn the_bank_was_faster(when: When) -> Result<()> {
-    let Some((mut w, cloud)) = month_is_paid().await? else { return Ok(()) };
+    let Some((mut w, cloud)) = month_is_paid(At::Adyen).await? else { return Ok(()) };
     let (month, there) = (id(&w.payment(0).await?), w.last_taken(0).await?);
     cloud.post("payments", &[Post::Kept]);
     ensure!(w.refund(0, &month, false).await?, "the refund was refused");
@@ -422,4 +438,123 @@ async fn a_question_comes_after_a_move_began() -> Result<()> {
     ensure!(x.state().await? != "paid", "nothing was taken, and Harbor says that it is paid");
     ensure!(!x.w.lists_with(0).await?.is_empty(), "nobody is shown the charge that did not go out");
     Ok(())
+}
+
+/// Stripe takes a late question as a repeat, for longer than the other provider is asked at all.
+#[tokio::test]
+async fn a_late_question_comes_after_the_bill_was_paid_in_cash_with_stripe() -> Result<()> {
+    let Some(mut x) = a_charge_waits_at(At::Stripe).await? else { return Ok(()) };
+    x.w.minutes(ONLY_STRIPE)?;
+    let bill = x.bill.clone();
+    x.w.cash_all_the_same(0, LOCKER, &bill).await?;
+    x.question_comes().await?;
+    x.ends(0, "the bill had been paid in cash").await
+}
+
+#[tokio::test]
+async fn a_request_is_not_repeated_after_the_bill_was_paid_in_cash_with_stripe() -> Result<()> {
+    let Some(mut x) = a_charge_waits_at(At::Stripe).await? else { return Ok(()) };
+    x.w.next(0, vec![Next::LoseRequest, Next::LoseRequest]).await?;
+    x.cloud.arrives();
+    until("the first request", async || Ok(!x.cloud.files("payments/asking/").is_empty())).await?;
+    let bill = x.bill.clone();
+    let said = x.w.cash_all_the_same(0, LOCKER, &bill).await?;
+    ensure!(said["note"].is_string(), "nobody is told that the charge may still go through: {said}");
+    x.w.quiet().await?;
+    x.ends(0, "the bill was paid in cash before the function asked again").await
+}
+
+/// No mark is needed for this. What protects it is that nobody may let go for as long as Stripe would take a repeat.
+#[tokio::test]
+async fn nobody_lets_go_while_a_late_question_is_still_taken_with_stripe() -> Result<()> {
+    let Some(x) = a_charge_waits_at(At::Stripe).await? else { return Ok(()) };
+    x.w.minutes(ONLY_STRIPE)?;
+    x.nobody_lets_go("that Stripe would still take").await?;
+    x.question_comes().await?;
+    x.locker_was_taken(1, "its question came late, and nobody had let go of it").await?;
+    ensure!(x.state().await? == "paid", "the money was taken and the payment is not paid");
+    x.nobody_lets_go("that is paid").await?;
+    x.w.deliver().await?;
+    x.w.proven().await
+}
+
+#[tokio::test]
+async fn a_question_comes_after_somebody_let_go_with_stripe() -> Result<()> {
+    let Some(x) = a_charge_waits_at(At::Stripe).await? else { return Ok(()) };
+    x.w.minutes(TWO_DAYS + 2)?;
+    x.somebody_lets_go().await?;
+    x.question_comes().await?;
+    x.locker_was_taken(0, "somebody had let go of it").await?;
+    ensure!(x.state().await? == "missed", "a question that took nothing changed the payment");
+    x.is_charged_anew().await
+}
+
+/// A file with another card comes in while a charge waits. Either Harbor goes on charging the club, and then the charge
+/// goes through once. Or Harbor takes the file as a word that the other system charges it, and then nothing may leave.
+/// Whether a file may ever say that is the business of the stories about months billed again.
+async fn cards_are_brought(at: At) -> Result<()> {
+    let Some(x) = a_charge_waits_at(at).await? else { return Ok(()) };
+    x.w.another_card_is_brought(0).await?;
+    x.locker_was_taken(0, "its question has not come yet").await?;
+    let there = x.w.is_said_to_be_charged_there().await?;
+    x.question_comes().await?;
+    if there {
+        x.locker_was_taken(0, "since the file came the other system charges the club").await?;
+        ensure!(x.state().await? != "paid", "nothing was taken, and Harbor says that it is paid");
+        ensure!(!x.w.lists_with(0).await?.is_empty(), "nobody is shown the charge that did not go out");
+        return Ok(());
+    }
+    x.locker_was_taken(1, "Harbor still charges the club").await?;
+    ensure!(x.state().await? == "paid", "the money was taken and the payment is not paid");
+    x.w.deliver().await?;
+    x.w.proven().await
+}
+
+#[tokio::test]
+async fn a_question_comes_after_cards_were_brought() -> Result<()> {
+    cards_are_brought(At::Adyen).await
+}
+
+#[tokio::test]
+async fn a_question_comes_after_cards_were_brought_with_stripe() -> Result<()> {
+    cards_are_brought(At::Stripe).await
+}
+
+/// The bank passes on that a payment was fraud, and nobody disputes it. The charge of a run that waits may not leave any
+/// more, and nothing is charged by itself until a person has decided.
+#[tokio::test]
+async fn a_question_comes_after_a_report_of_fraud() -> Result<()> {
+    if std::env::var("PROOF_PATH").is_err() {
+        eprintln!("this story is about the functions, and is run with PROOF_PATH=aws");
+        return Ok(());
+    }
+    let mut w = World::open(vec![Member::card()]).await?;
+    let cloud = w.cloud().context("the functions were not started")?;
+    let bill = w.rents_a_locker(0, LOCKER).await?;
+    let locker = id(&w.charge(0, LOCKER, Some(&bill)).await?.done()?);
+    w.deliver().await?;
+    let there = w.last_taken(0).await?;
+
+    let run = w.preview().await?;
+    cloud.post("payments", &[Post::Kept]);
+    w.act(&run, json!({ "action": "start" })).await?;
+    until("the charge of the run", async || Ok(w.payments(0).await?.len() == 2)).await?;
+    w.until_quiet(Duration::from_secs(1)).await?;
+    ensure!(w.times_taken_from(0).await? == 1, "the charge of the run does not wait, so this story shows nothing");
+
+    w.bank(Event::FraudReported { payment: there }).await?;
+    w.deliver().await?;
+    let reported = w.get(&format!("/v1/payments/{locker}")).await?;
+    ensure!(reported["look"].is_string(), "nobody is asked to look at a payment that was reported as fraud: {reported}");
+    ensure!(reported["disputes"].as_array().is_none_or(Vec::is_empty), "a report is no dispute, and no money left: {reported}");
+    w.bar(0, "the card holder reported fraud, and nobody has decided yet")?;
+
+    cloud.arrives();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    w.quiet().await?;
+    ensure!(w.times_taken_from(0).await? == 1, "the month was charged after a payment with this card was reported as fraud");
+    ensure!(!w.lists_with(0).await?.is_empty(), "the payer is on no list");
+    w.a_person_ends_the_others().await?;
+    ensure!(w.times_taken_from(0).await? == 1, "the card was charged by itself later, and nobody had decided");
+    w.proven().await
 }
