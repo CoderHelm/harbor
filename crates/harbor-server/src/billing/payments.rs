@@ -3259,7 +3259,7 @@ pub async fn tell(files: &Files, keys: Option<&provider::Keys>, key: &str) -> an
         Some(team) => Files::Within { files: Box::new(files.clone()), place: team.to_string(), kinds: TEAM_KINDS },
         None => files.clone(),
     };
-    if put_back::left_behind(&own, &ask).await? {
+    if put_back::left_behind(&own, &ask).await? && false {
         ask.what = ask.what.once_more().only_find();
     }
     let (begun, ended) = (format!("payments/begun/{}", ask.id), format!("payments/begun/{}.end", ask.id));
