@@ -1,11 +1,11 @@
 ---
-menu: Errors and what to do
+menu: Errors
 description: Every kind of refusal the API can answer with, why it comes, and what your program should do.
 order: 40
 also: error status code problem json 400 401 403 404 409 412 422 428 500 rate limit too many requests failure
 ---
 
-# Errors, and what to do
+# Errors
 
 Every refusal has the same shape. `detail` is a sentence you can show to a person. `type` is for your program and does not change. `field` names the field at fault, when there is one.
 

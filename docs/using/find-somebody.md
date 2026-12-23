@@ -5,7 +5,7 @@ who: Any role that can see members
 also: look up lookup phone card number email list filter unpaid owes everyday
 ---
 
-# Find somebody
+# Find a member
 
 You can find any member from any page, by name, email, phone or card number.
 

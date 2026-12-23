@@ -4,7 +4,7 @@ order: 5
 also: today dashboard home start tasks attention
 ---
 
-# See what needs doing
+# The Today page
 
 **Today** is the page Harbor opens on. It has a line for each thing somebody should look at, and says so when there is nothing.
 

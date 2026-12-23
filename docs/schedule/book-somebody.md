@@ -5,7 +5,7 @@ who: Any role that can book for members, such as Front desk
 also: reserve reservation booking place spot waitlist full cancel booking late
 ---
 
-# Book somebody into a class
+# Book a class for a member
 
 Harbor says at once whether the person may come, before you book.
 

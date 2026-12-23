@@ -5,7 +5,7 @@ who: Any role that can see the schedule. To change it, one such as Schedule mana
 also: timetable calendar class session move cancel drag week
 ---
 
-# See and change a day of classes
+# Manage a day of classes
 
 **Schedule** opens on today. Each line is a class, with its coach, its room and how many places are taken.
 

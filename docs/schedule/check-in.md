@@ -5,7 +5,7 @@ who: Any role that can book for members, and the coach of the class
 also: attendance roll call present here arrived no show missed
 ---
 
-# Check people in
+# Check in members
 
 At the end Harbor knows who came to the class and who did not.
 

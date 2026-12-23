@@ -5,7 +5,7 @@ who: Any role that can edit members, such as Front desk
 also: new member create edit change address birthday name note comment register
 ---
 
-# Add or correct somebody
+# Add or edit a member
 
 A first and a last name are enough to add a person. The rest can wait.
 

@@ -5,7 +5,7 @@ who: Any role that can see members
 also: profile account overview balance owed card on file payment method history
 ---
 
-# Read a member's page
+# The member page
 
 One page has everything about a person: the membership, the family, how they pay, and what was changed.
 

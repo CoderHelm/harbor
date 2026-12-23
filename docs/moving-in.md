@@ -4,11 +4,11 @@ needs: The files your current system exports
 also: import upload migrate spreadsheet excel csv switch
 ---
 
-# Bring your data in
+# Import data
 
 At the end your members, families, memberships and balances are in Harbor, and you have seen that every row and every amount is accounted for. Send the spreadsheets your current system exports, as they are. Harbor works out what the columns mean, you correct it, and nothing is saved until every row has been read and you say so.
 
-This page is the walk through. [How a move goes](how-a-move-goes.md) is the plan around it, from the first test to the day you switch.
+This page is the walk through. [How migration works](how-a-move-goes.md) is the plan around it, from the first test to the day you switch.
 
 ## What to export
 

@@ -1,12 +1,12 @@
 ---
-menu: How we write docs
+menu: Writing docs
 description: The kinds of page, how each is built, the words we use, and how pictures, drawings and examples are made.
 order: 10
 needs: Node.js 22 or newer
 also: style guide documentation markdown screenshots pictures drawings diagrams template
 ---
 
-# How we write docs
+# Writing docs
 
 After this page you can write a page that fits, see it on your machine, and add its pictures and examples.
 
@@ -28,7 +28,7 @@ There are four kinds. Do not mix them on one page.
 
 | Kind | For somebody who | Begins with |
 | --- | --- | --- |
-| **First steps**, such as [Your first day at the desk](../start/first-day.md) | wants to learn and has never done it | What they can do at the end |
+| **First steps**, such as [Front desk basics](../start/first-day.md) | wants to learn and has never done it | What they can do at the end |
 | **How to**, such as [Freeze a membership](../memberships/freeze.md) | has a job to do now | The result, in one or two sentences |
 | **Look up**, such as [the import format](../import-format-v1.md) | knows what they want to know | What is in the list |
 | **How it works**, such as [Moving your data](../spec/05-moving-your-data.md) | wants to understand | The answer in short |
@@ -79,7 +79,7 @@ If you move or split a page, add its old address to `MOVED` in that file. The ol
 ## Words
 
 - Talk to one person: "you". Say "somebody" or "they" about others, and never he or she.
-- Short sentences and plain words. If a word needs explaining, add it to [the words Harbor uses](../start/words.md).
+- Short sentences and plain words. If a word needs explaining, add it to the [Glossary](../start/words.md).
 - Use the words of the screen. If the screen says **Freeze**, the page does not say "suspend". Put "suspend" in `also`.
 - Say what Harbor does today. If a part is missing that people will expect, say so in one sentence where they would look for it.
 - No praise, no "simply" and no "just".
