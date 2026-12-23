@@ -911,7 +911,8 @@ async fn another_bill_in_the_moment_of_the_payment_or_of_the_end_takes_no_credit
         let joined = s.join(&token, "a").await;
         let payment = s.at_provider(person, url(&joined)).await;
         if n % 2 == 0 {
-            let (_, open) = tokio::join!(s.says_paid(payment, &format!("n{n}")), s.billed_at_the_desk(account, 80));
+            let notice = format!("n{n}");
+            let (_, open) = tokio::join!(s.says_paid(payment, &notice), s.billed_at_the_desk(account, 80));
             assert_eq!((open, s.owes(person).await, s.credit(person).await, s.aside(person).await), (80, 80, 0, 0), "{n}");
             assert_eq!((s.has(person).await.0, s.has(person).await.1), (1, 2));
         } else {
