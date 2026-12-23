@@ -45,11 +45,27 @@ async fn the_money_is_gone_again(told: bool, event: impl FnOnce(String) -> Event
 }
 
 /// Harbor had it as given back. It is not, so the payer has it as credit or it can be given once more.
-async fn the_refund_is_back(told: bool, event: impl FnOnce(String) -> Event) -> Result<()> {
+async fn the_refund_is_back(told: bool) -> Result<()> {
     let (mut w, refund) = refund_paid_out().await?;
-    w.bank(event(refund)).await?;
+    w.bank(Event::RefundFails { refund, told }).await?;
     next_payout(&mut w).await?;
     ensure!(w.last_refund_is(0).await? == "failed", "with a notice: {told}. The payer never got the refund, and Harbor says {}", w.last_refund_is(0).await?);
+    w.proven().await
+}
+
+/// The club has the amount again for now, and the payer has the refund. So it is neither credit nor given once more, also
+/// when the refund is processed after all and booked a second time.
+async fn the_payer_has_it(told: bool) -> Result<()> {
+    let (mut w, refund) = refund_paid_out().await?;
+    let owed = w.owes(0).await?;
+    for late in [Event::RefundNotCleared { refund: refund.clone(), told }, Event::RefundClearedLate { refund }] {
+        let what = format!("with a notice: {told}, after {late:?}");
+        w.bank(late).await?;
+        next_payout(&mut w).await?;
+        ensure!(w.last_refund_is(0).await? == "done", "{what}. The payer has the refund, and Harbor says {}", w.last_refund_is(0).await?);
+        ensure!(w.owes(0).await? == owed, "{what}. The payer owed {owed}, and now {}", w.owes(0).await?);
+        ensure!(w.book().await?.refunds.len() == 1, "{what}. It was given again");
+    }
     w.proven().await
 }
 
@@ -70,15 +86,32 @@ async fn a_payment_that_fails_after_its_payout_is_shown() -> Result<()> {
 
 #[tokio::test]
 async fn a_refund_that_fails_after_its_payout_is_not_given() -> Result<()> {
-    the_refund_is_back(true, |refund| Event::RefundFails { refund }).await
+    the_refund_is_back(true).await
 }
 
 #[tokio::test]
-async fn a_refund_nobody_processed_is_not_given_with_a_notice() -> Result<()> {
-    the_refund_is_back(true, |refund| Event::RefundNotCleared { refund, told: true }).await
+async fn a_refund_that_fails_after_its_payout_is_not_given_by_the_report_alone() -> Result<()> {
+    the_refund_is_back(false).await
 }
 
 #[tokio::test]
-async fn a_refund_nobody_processed_is_not_given_by_the_report_alone() -> Result<()> {
-    the_refund_is_back(false, |refund| Event::RefundNotCleared { refund, told: false }).await
+async fn a_refund_nobody_processed_stays_given_with_a_notice() -> Result<()> {
+    the_payer_has_it(true).await
+}
+
+#[tokio::test]
+async fn a_refund_nobody_processed_stays_given_by_the_report_alone() -> Result<()> {
+    the_payer_has_it(false).await
+}
+
+#[tokio::test]
+async fn money_that_comes_late_is_not_taken_twice() -> Result<()> {
+    let mut w = paid_out().await?;
+    let payment = w.last_taken(0).await?;
+    w.bank(Event::NotReceived { payment: payment.clone(), told: false }).await?;
+    next_payout(&mut w).await?;
+    w.bank(Event::ReceivedLate { payment }).await?;
+    next_payout(&mut w).await?;
+    ensure!(w.book().await?.charges.len() == 1, "the money came late, and it was charged again");
+    w.proven().await
 }

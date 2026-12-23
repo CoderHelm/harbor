@@ -376,13 +376,18 @@ impl Books {
             if fee != theirs {
                 say(6, format!("the fee for {} was {}, and Harbor says {}", m.psp, money(fee), money(theirs)));
             }
+            // What was reversed because nothing came within 30 days can be booked once more, and only one of the two has a
+            // place then. The line that reverses it has no fee.
+            let late = self.provider.moves.iter().any(|o| o.psp == m.psp && matches!(o.kind.as_str(), "SettledReversed" | "RefundNotCleared"));
+            let own = || lines.iter().filter(|l| !late || l.fee == m.fee);
+            let nowhere = if late && own().any(|l| l.problem.is_none()) { None } else { own().find_map(|l| l.problem.as_ref()) };
             let plain = m.kind == "Settled" && self.payments.iter().any(|p| p.psp.as_ref() == Some(&m.psp) && p.state == "paid" && p.taken == Some(m.amount));
-            if let (true, Some(why)) = (plain, lines.iter().find_map(|l| l.problem.as_ref())) {
+            if let (true, Some(why)) = (plain, nowhere) {
                 say(6, format!("Harbor cannot place its own payment {} in a payout: {why}", m.psp));
             }
             let given = self.provider.refunds.iter().find(|r| m.kind == "Refunded" && r.psp == m.by && r.state == Back::Given);
             let done = given.is_some_and(|r| self.refunds.iter().any(|h| h.id == r.reference && h.state == "done"));
-            if let (true, Some(why)) = (done, lines.iter().find_map(|l| l.problem.as_ref())) {
+            if let (true, Some(why)) = (done, nowhere) {
                 say(6, format!("Harbor cannot place its own refund {} in a payout: {why}", m.by));
             }
         }
@@ -702,6 +707,17 @@ mod tests {
         b.provider.moves.push(won);
         b.paid_out[1] = PaidOut { provider_ref: "DIS1".into(), fee: 0, ..b.paid_out[0].clone() };
         assert_eq!(b.broken(), []);
+        b.paid_out[1].problem = Some("again".into());
+        assert_eq!(rules(&b), [6], "both of them are its own");
+        // Money that came late is booked twice, and the second line is for a person.
+        b.provider.moves[1] = b.provider.moves[0].clone();
+        b.paid_out[1] = PaidOut { problem: Some("again".into()), ..b.paid_out[0].clone() };
+        let reversed = crate::bank::Move { by: "REV1".into(), kind: "SettledReversed".into(), amount: -12_900, fee: 0, ..b.provider.moves[0].clone() };
+        b.provider.moves.push(reversed);
+        b.paid_out.push(PaidOut { provider_ref: "PSP1".into(), amount: -12_900, fee: 0, problem: Some("unknown".into()) });
+        assert_eq!(b.broken(), []);
+        b.paid_out[0].problem = Some("unknown".into());
+        assert_eq!(rules(&b), [6, 6], "neither of them has a place");
     }
 
     #[test]
