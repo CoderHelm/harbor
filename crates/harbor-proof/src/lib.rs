@@ -16,6 +16,8 @@ pub mod plain;
 pub mod random;
 pub mod reader;
 pub mod relay;
+pub mod steps;
+pub mod stopped;
 pub mod world;
 
 use serde::{Deserialize, Serialize};

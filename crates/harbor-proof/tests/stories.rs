@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::{Event, Next};
 use harbor_proof::relay::{Cut, places};
+use harbor_proof::stopped::Saving;
 use harbor_proof::world::{Member, PRICE, World};
 use serde_json::json;
 
@@ -34,6 +35,27 @@ async fn a_month_is_billed_and_paid_once() -> Result<()> {
     let book = w.book().await?;
     assert_eq!(book.charges.len(), 4, "one each, and a second one after the empty card");
     w.proven().await
+}
+
+/// Harbor stays up, and only the connection of whoever works on the run is gone.
+#[tokio::test]
+async fn a_run_that_loses_its_connection_is_taken_up_again() -> Result<()> {
+    for saving in [Saving::Bill, Saving::Charge, Saving::Paid] {
+        let mut w = World::open(members(3)).await?;
+        let run = w.preview().await?;
+        let held = w.hold(saving).await?;
+        w.act(&run, json!({ "action": "start" })).await?;
+        let waiting = w.who_waits(saving).await?;
+        w.hang_up(&waiting).await?;
+        held.let_go().await?;
+        w.is_taken_up_again(&run).await.with_context(|| format!("the connection was lost while Harbor saved this: {saving:?}"))?;
+        w.finished(&run).await?;
+        assert_eq!(w.times_taken().await?, 3, "each month once");
+        w.days(8).await?;
+        assert_eq!(w.times_taken().await?, 3, "each month once, also later");
+        w.proven().await?;
+    }
+    Ok(())
 }
 
 #[tokio::test]

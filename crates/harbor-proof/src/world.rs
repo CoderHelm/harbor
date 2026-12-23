@@ -437,7 +437,7 @@ impl World {
     }
 
     /// The work of a night, as a clock starts it.
-    async fn nightly(&self) -> Result<()> {
+    pub(crate) async fn nightly(&self) -> Result<()> {
         if self.pages {
             self.pages_are_asked_about().await?;
         }
@@ -1271,6 +1271,7 @@ impl World {
                     currency: string(p, "/currency"),
                     psp: p["provider_ref"].as_str().map(Into::into),
                     look: !p["look"].is_null(),
+                    note: string(p, "/look"),
                     credit_before: credit,
                     by_itself: !matches!(string(p, "/cause").as_str(), "staff" | "desk" | "history" | "link"),
                     for_bill,

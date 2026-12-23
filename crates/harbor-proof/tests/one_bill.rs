@@ -3,6 +3,7 @@
 
 use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::Next;
+use harbor_proof::cloud::Post;
 use harbor_proof::page::{Habits, OnPage};
 use harbor_proof::world::{Member, Reply, World};
 use serde_json::json;
@@ -126,7 +127,11 @@ async fn a_bill_paid_in_cash_before_its_charge_leaves_is_not_charged() -> Result
     let mut w = a_member().await?;
     let locker = w.rents_a_locker(0, LOCKER).await?;
     let lesson = w.rents_a_locker(0, LESSON).await?;
-    w.next(0, vec![Next::LoseRequest]).await?;
+    match w.cloud() {
+        // A queue hands a request that got lost over again at once, so there the function is never told.
+        Some(cloud) => cloud.post("payments", &[Post::Lost]),
+        None => w.next(0, vec![Next::LoseRequest]).await?,
+    }
     let charge = w.charge(0, LOCKER, Some(&locker)).await?.done()?;
     let charge = charge["id"].as_str().context("the charge has no number")?.to_string();
     ensure!(w.times_taken().await? == 1, "the request was not lost, so this story shows nothing");

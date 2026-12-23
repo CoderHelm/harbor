@@ -5,6 +5,7 @@ use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::Next;
 use harbor_proof::beside::Stop;
 use harbor_proof::relay::Cut;
+use harbor_proof::stopped::Saving;
 use harbor_proof::world::{Member, World};
 use serde_json::json;
 
@@ -56,6 +57,37 @@ async fn some_are_given_back_after_harbor_billed_them() -> Result<()> {
     w.follow().await?;
     w.harbor_tries_to_charge(0).await?;
     w.proven().await
+}
+
+/// A run has seen that it may bill or charge a payer, and the club goes back before that is saved.
+/// Nobody is charged from then on, and the run does not stay as it was for ever.
+#[tokio::test]
+async fn the_club_goes_back_between_the_question_and_the_charge() -> Result<()> {
+    for saving in [Saving::Charge, Saving::Bill] {
+        let mut w = World::open_beside(members(3)).await?;
+        w.hand_over(None, Stop::Really).await?;
+        w.until("2031-04-02", true).await?;
+        let run = w.approved_preview().await?;
+        let before = w.times_taken().await?;
+        let held = w.hold(saving).await?;
+        ensure!(w.starts(&run).await?, "the run did not begin");
+        w.who_waits(saving).await?;
+        let back = w.goes_back_meanwhile(held).await?;
+        // While a bill is being saved Harbor may ask them to wait, and then the run is as any other.
+        ensure!(back || matches!(saving, Saving::Bill), "going back was refused although no charge was on its way");
+        w.is_taken_up_again(&run).await.with_context(|| format!("they went back while Harbor saved a {saving:?}"))?;
+        w.finished_without_word(&run).await?;
+        if back {
+            assert_eq!(w.times_taken().await?, before, "Harbor charged somebody after the club went back");
+            w.they_went_back().await?;
+            w.old_run().await?;
+            w.follow().await?;
+        }
+        w.deliver().await?;
+        w.days(2).await?;
+        w.proven().await?;
+    }
+    Ok(())
 }
 
 #[tokio::test]

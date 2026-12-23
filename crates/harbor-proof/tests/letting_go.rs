@@ -395,6 +395,7 @@ async fn a_card_the_provider_charged_twice_is_seen_the_same_day() -> Result<()> 
     let mut w = World::open(vec![Member::card()]).await?;
     w.notices_come(2);
     w.bill().await?;
+    w.holds().await?;
     let paid = id(&w.payment(0).await?);
     taken_twice(w, paid).await
 }

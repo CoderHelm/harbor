@@ -414,6 +414,10 @@ impl World {
         Ok(())
     }
 
+    pub(crate) fn last_turn(&self) -> Result<&str> {
+        Ok(&self.before()?.turns.last().context("nobody was handed over")?.0)
+    }
+
     /// Presses Go back when it is open what Harbor says, and gives whether it did it.
     pub async fn ask_to_give_back(&self) -> Result<bool> {
         let (turn, _) = self.before()?.turns.last().context("nobody was handed over")?;

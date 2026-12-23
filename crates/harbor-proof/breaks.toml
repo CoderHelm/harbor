@@ -293,3 +293,62 @@ says = "nobody was told that the reader gives no answer"
 file = "crates/harbor-server/src/billing/pay_links.rs"
 line = "if at_reader && reader.is_none() && !body.no_answer {"
 instead = "if at_reader && reader.is_none() && !body.no_answer && false {"
+
+[[break]]
+name = "Harbor asks the provider twice for one charge"
+on = "server"
+stories = ["a_card_the_provider_charged_twice_is_seen_the_same_day"]
+says = "rule 5"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/adyen.rs"
+line = '        match self.post(url, &charge_body(&self.place.merchant_account, c), Some(c.reference.to_string()), None).await {'
+instead = '''        let _ = self.post(url.clone(), &charge_body(&self.place.merchant_account, c), Some(Uuid::now_v7().to_string()), None).await;
+        match self.post(url, &charge_body(&self.place.merchant_account, c), Some(Uuid::now_v7().to_string()), None).await {'''
+
+[[break]]
+name = "the note about a second charge does not say which one it is"
+on = "server"
+stories = ["a_card_the_provider_charged_twice_is_seen_the_same_day"]
+says = "rule 5"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = 'for this once more, as {provider_ref}. Harbor'
+instead = 'for this once more. Harbor'
+
+[[break]]
+name = "nobody is told that the provider took a payment twice"
+on = "server"
+stories = ["a_card_the_provider_charged_twice_is_seen_the_same_day", "a_card_charged_twice_at_a_reader_is_seen_the_same_day"]
+says = "nobody is asked to look"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = 'let note = if pay.provider_ref.as_deref() != Some(provider_ref) {'
+instead = 'let note = if pay.provider_ref.is_none() {'
+
+[[break]]
+name = "a charge that is saved after the club went back is sent"
+on = "server"
+stories = ["the_club_goes_back_between_the_question_and_the_charge"]
+says = "Harbor charged somebody after the club went back"
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = '''  IF NOT platform.may_charge(NEW.club_id, payer) THEN
+    RAISE EXCEPTION 'this payer may still be billed by the current system' USING ERRCODE = 'HB014';'''
+instead = '''  IF false AND NOT platform.may_charge(NEW.club_id, payer) THEN
+    RAISE EXCEPTION 'this payer may still be billed by the current system' USING ERRCODE = 'HB014';'''
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = '''    if !may_charge(db, account).await? {
+        return Ok(Some(NOT_OURS));'''
+instead = '''    if false && !may_charge(db, account).await? {
+        return Ok(Some(NOT_OURS));'''
+
+[[break]]
+name = "a charge that is taken up again goes under a new key"
+on = "server"
+stories = ["a_run_that_loses_its_connection_is_taken_up_again"]
+says = "each month once|rule 1"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/adyen.rs"
+line = '&charge_body(&self.place.merchant_account, c), Some(c.reference.to_string())'
+instead = '&charge_body(&self.place.merchant_account, c), Some(Uuid::now_v7().to_string())'

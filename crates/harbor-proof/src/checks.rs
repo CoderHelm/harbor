@@ -60,6 +60,8 @@ pub struct Paid {
     pub psp: Option<String>,
     /// Harbor asks somebody to look at it.
     pub look: bool,
+    /// What Harbor tells them about it.
+    pub note: String,
     /// The credit the payer had when it was asked for.
     pub credit_before: i64,
     /// Harbor asked for it without anybody pressing a button.
@@ -315,7 +317,10 @@ impl Books {
             say(2, format!("{} of the bill {} of {} was due on {}, was never asked for, and no list says why", money(u.open), u.bill, u.payer, u.due_on));
         }
         let mut tries: HashMap<(&str, &str, NaiveDate), usize> = HashMap::new();
-        for c in self.provider.charges.iter().filter(|c| self.payments.iter().any(|p| p.by_itself && p.id == c.reference)) {
+        // What the provider took once more on its own is no try of Harbor's, as long as Harbor shows that very charge to a person.
+        let shown_as_theirs = |c: &Charge, p: &Paid| self.provider.taken_again.contains(&c.psp) && p.look && p.note.contains(&c.psp);
+        let a_try = |c: &&Charge| self.payments.iter().any(|p| p.by_itself && p.id == c.reference && !shown_as_theirs(c, p));
+        for c in self.provider.charges.iter().filter(a_try) {
             *tries.entry((&c.shopper, &c.token, c.at.date_naive())).or_default() += 1;
         }
         for ((shopper, token, day), times) in tries.into_iter().filter(|(_, times)| *times > 1) {
@@ -507,9 +512,14 @@ mod tests {
         b.payers[0].bills.push((DateTime::UNIX_EPOCH, 12_900));
         b.bills = vec![Bill { id: "B1".into(), total: 12_900, put: vec![Put { at, payment: Some("pay1".into()), amount: 12_900 }] }];
         b.payments[0].for_bill = Some("B1".into());
+        assert_eq!(rules(&b), [2], "nobody is shown the other bill");
+        b.payers[0].harbor_owes = 12_900;
+        b.payers[0].listed = vec!["debts".into()];
         assert_eq!(b.broken(), [], "its own payment");
         b.provider.charges.push(Charge { at: at + chrono::TimeDelta::hours(1), ..charge(2, 12_900) });
         b.payments.push(paid(2, 12_900));
+        b.payers[0].harbor_owes = 0;
+        b.payers[0].listed.clear();
         assert_eq!(b.broken(), [], "it was for no bill of its own");
         b.payments[1].for_bill = Some("B1".into());
         assert_eq!(rules(&b), [1]);
@@ -542,6 +552,30 @@ mod tests {
         assert_eq!(rules(&b), [5]);
         b.provider.charges[1].at += chrono::TimeDelta::days(1);
         assert_eq!(b.broken(), []);
+    }
+
+    /// One payment that is in the provider's book twice.
+    #[test]
+    fn a_second_try_is_excused_only_when_the_provider_made_it_and_harbor_shows_it() {
+        let mut b = good();
+        (b.payers[0].taken_wrongly, b.payers[0].paid_late) = (12_900, 12_900);
+        b.payers[0].double_on = vec!["a payment to look at".into()];
+        b.payments[0].by_itself = true;
+        b.payments[0].look = true;
+        b.payments[0].note = "It was taken once more, as PSP2.".into();
+        b.provider.charges.push(Charge { reference: "pay1".into(), ..charge(2, 12_900) });
+        assert_eq!(rules(&b), [5], "Harbor asked twice, and a note does not make that right");
+        b.provider.taken_again = vec!["PSP2".into()];
+        assert_eq!(b.broken(), []);
+        b.payments[0].note = "It was taken once more.".into();
+        assert_eq!(rules(&b), [5], "the note does not say which one");
+        b.payments[0].look = false;
+        b.payments[0].note.clear();
+        assert!(rules(&b).contains(&5), "there is no note");
+        b.payments[0].look = true;
+        b.payments[0].note = "It was taken once more, as PSP2.".into();
+        b.provider.charges.push(Charge { reference: "pay1".into(), ..charge(3, 12_900) });
+        assert!(rules(&b).contains(&5), "Harbor asked again besides");
     }
 
     #[test]

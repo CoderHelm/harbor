@@ -80,6 +80,8 @@ pub struct Book {
     pub refunds: Vec<Refund>,
     pub disputes: Vec<Dispute>,
     pub moves: Vec<Move>,
+    /// The charges the provider made a second time on its own, though it was asked once.
+    pub taken_again: Vec<String>,
     /// The pages to pay on that were made.
     pub pages: Vec<String>,
     /// Requests nobody who uses a key rightly would send.
@@ -692,6 +694,7 @@ impl Bank {
                     return Err(format!("{payment} was not taken"));
                 }
                 (c.psp, c.at) = (self.number(), now);
+                self.book.taken_again.push(c.psp.clone());
                 self.book.charges.push(c.clone());
                 self.moved(&c, "", "Settled", c.amount, now);
                 self.tell(&c, "AUTHORISATION", &c.psp, About { original: "", reference: &c.reference, amount: c.amount, success: true, reason: "" }, now);
