@@ -24,6 +24,7 @@ use crate::error::{Error, Problem, Result};
 use crate::history::reading::newest;
 use crate::history::words::areas;
 use crate::people;
+use crate::schedule::time;
 
 #[derive(Serialize, ToSchema)]
 pub struct HeldBy {
@@ -524,13 +525,18 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     past.retain(|e| e.kind != "start" || !joined.contains(&e.id));
     // Changes to a membership are told above, with whether they can be undone.
     let actions: Vec<&str> = areas().into_iter().filter(|a| a.0 == "people.read").flat_map(|a| a.1).collect();
+    let home: Option<String> = sqlx::query_scalar("SELECT c.time_zone FROM people.person p JOIN platform.club c ON c.id = p.home_club_id WHERE p.id = $1")
+        .bind(id)
+        .fetch_optional(&mut *db)
+        .await?;
     for l in newest(&mut db, id, &actions, 200).await? {
+        let zone = l.time_zone.as_deref().or(home.as_deref()).map_or(Ok(chrono_tz::UTC), time::zone)?;
         past.push(MembershipEntry {
             id: l.id,
             membership_id: None,
             version: None,
             kind: l.subject_type,
-            on: l.occurred_at.date_naive(),
+            on: time::local(zone, l.occurred_at).date(),
             title: l.title,
             text: l.details.join(". "),
             reason: l.reason,

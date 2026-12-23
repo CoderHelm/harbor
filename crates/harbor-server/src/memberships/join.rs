@@ -226,8 +226,8 @@ pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<Ne
 
 async fn pays_for(db: &mut PgConnection, payer: Uuid, holder: Uuid) -> Result<bool> {
     let sql = "SELECT EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN memberships.membership_person mp ON mp.membership_id = m.id
-               WHERE a.person_id = $1 AND mp.person_id = $2 AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= current_date)
-                 AND (mp.ends_on IS NULL OR mp.ends_on >= current_date))";
+               WHERE a.person_id = $1 AND mp.person_id = $2 AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= platform.today(m.club_id))
+                 AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id)))";
     Ok(sqlx::query_scalar(sql).bind(payer).bind(holder).fetch_one(db).await?)
 }
 

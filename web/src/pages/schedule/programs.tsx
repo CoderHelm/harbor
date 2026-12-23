@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { type Schemas } from "../../api";
-import { date, many, today as todayHere } from "../../format";
+import { useClub, useToday } from "../../club";
+import { date, many } from "../../format";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, Page, Problem, Section } from "../../ui";
 import { Gaps } from "./class-form";
-import { ask, clubMoment, loose, match, useChange, useLists, useOneClub, useSetup, weekdays, wrong } from "./data";
+import { ask, clubLocal, clubMoment, loose, match, momentOf, useChange, useLists, useOneClub, useSetup, weekdays, wrong } from "./data";
 import { sayTime, shift } from "./plan";
 import { until } from "./weekly";
 import "../schedule.css";
@@ -22,7 +23,7 @@ export function Programs() {
   const q = useQuery({ queryKey: ["schedule", "seasons", id], enabled: id !== "", queryFn: () => ask(api.GET("/v1/seasons", { params: { query: { club_id: id } } })) });
   const [doing, setDoing] = useState<{ what: "season" | "roll" | "program"; season?: Season }>();
   const writes = useMay("schedule.write");
-  const today = todayHere();
+  const today = useToday(id);
   const over = q.data?.filter((s) => s.ends_on < today) ?? [], now = q.data?.filter((s) => s.ends_on >= today) ?? [];
   const open = useChange((s: Season, key) => ask(api.PUT("/v1/seasons/{id}", { params: { path: { id: s.id }, header: match(s.version) }, headers: key, body: { ...season(s), state: "published" } })), (s) => `${s.name} is open to people.`);
   const people = now.flatMap((s) => s.offerings).reduce((n, o) => n + o.taken, 0);
@@ -62,15 +63,14 @@ function opening(s: Season, zone?: string) {
 }
 
 /** A date and time field pair as one moment. Openings are thought of in days, so nine in the morning is filled in. */
-function Opens({ label, value, onChange }: { label: string; value: string | null; onChange: (at: string | null) => void }) {
-  const day = value ? new Date(value) : null;
-  const iso = day && new Date(day.getTime() - day.getTimezoneOffset() * 60_000).toISOString();
-  const set = (d: string | null, t: string) => onChange(d ? new Date(`${d}T${t}`).toISOString() : null);
-  return <div className="two"><DateField label={label} optional value={iso?.slice(0, 10) ?? null} onChange={(d) => set(d, iso?.slice(11, 16) ?? "09:00")} /><Field label="At" type="time" step={900} disabled={!iso} value={iso?.slice(11, 16) ?? "09:00"} onChange={(e) => e.target.value && set(iso!.slice(0, 10), e.target.value)} /></div>;
+function Opens({ label, zone, value, onChange }: { label: string; zone?: string; value: string | null; onChange: (at: string | null) => void }) {
+  const at = value ? clubLocal(value, zone) : null;
+  const set = (d: string | null, t: string) => onChange(d ? momentOf(`${d}T${t}`, zone) : null);
+  return <div className="two"><DateField label={label} optional value={at?.slice(0, 10) ?? null} onChange={(d) => set(d, at?.slice(11, 16) ?? "09:00")} /><Field label="At" type="time" step={900} disabled={!at} value={at?.slice(11, 16) ?? "09:00"} onChange={(e) => e.target.value && set(at!.slice(0, 10), e.target.value)} /></div>;
 }
 
 function SeasonForm({ club, s, onClose }: { club: string; s?: Season; onClose: () => void }) {
-  const kinds = useSetup().data?.season_kinds ?? [];
+  const kinds = useSetup().data?.season_kinds ?? [], zone = useClub().clubs.find((c) => c.id === club)?.time_zone;
   const [form, setForm] = useState<Schemas["SeasonForm"]>(s ? season(s) : { club_id: club, kind: "term", name: "", starts_on: "", ends_on: "" });
   const set = (change: Partial<typeof form>) => setForm({ ...form, ...change });
   const save = useChange((_: void, key) => (s ? ask(api.PUT("/v1/seasons/{id}", { params: { path: { id: s.id }, header: match(s.version) }, headers: key, body: form })) : ask(api.POST("/v1/seasons", { headers: key, body: form }))), () => { onClose(); return s ? "Season saved." : `${form.name} is added. Only staff can see it.`; });
@@ -84,9 +84,9 @@ function SeasonForm({ club, s, onClose }: { club: string; s?: Season; onClose: (
           <DateField label="First day" value={form.starts_on || null} onChange={(d) => set({ starts_on: d ?? "" })} />
           <DateField label="Last day" value={form.ends_on || null} min={form.starts_on || undefined} error={wrong(save.error, "ends_on")} onChange={(d) => set({ ends_on: d ?? "" })} />
         </div>
-        {form.follows_id && <Opens label="Opens for people from the season before" value={form.returning_opens_at ?? null} onChange={(at) => set({ returning_opens_at: at })} />}
-        <Opens label="Opens for members" value={form.members_open_at ?? null} onChange={(at) => set({ members_open_at: at })} />
-        <Opens label="Opens for everyone" value={form.everyone_opens_at ?? null} onChange={(at) => set({ everyone_opens_at: at })} />
+        {form.follows_id && <Opens zone={zone} label="Opens for people from the season before" value={form.returning_opens_at ?? null} onChange={(at) => set({ returning_opens_at: at })} />}
+        <Opens zone={zone} label="Opens for members" value={form.members_open_at ?? null} onChange={(at) => set({ members_open_at: at })} />
+        <Opens zone={zone} label="Opens for everyone" value={form.everyone_opens_at ?? null} onChange={(at) => set({ everyone_opens_at: at })} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!form.name.trim() || !form.starts_on || !form.ends_on}>{s ? "Save changes" : "Add season"}</Button></footer>
       </form>
     </Dialog>

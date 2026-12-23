@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{Duration, NaiveDate, Utc};
+use chrono::{Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -349,7 +349,8 @@ pub async fn change_agreement(
     if !(0..=20).contains(&body.family_allowed) {
         return Err(Error::invalid("family_allowed", "Choose from 0 to 20."));
     }
-    if body.ends_on.is_some_and(|e| e < Utc::now().date_naive()) {
+    let today = crate::db::today(&mut *app.pool.acquire().await?, None).await?;
+    if body.ends_on.is_some_and(|e| e < today) {
         return Err(Error::invalid("ends_on", "Choose today or a later day."));
     }
     let expected = change::expected_version(&headers)?;
@@ -533,15 +534,17 @@ pub async fn remove_person(State(app): State<App>, caller: Caller, Path(id): Pat
         return Err(Error::stale());
     }
     let actor = caller.actor();
-    sqlx::query("UPDATE people.company_employee SET left_on = greatest(current_date, added_on), version = version + 1, updated_at = now() WHERE id = $1")
-        .bind(id)
-        .execute(&mut **tx)
-        .await?;
+    sqlx::query(
+        "UPDATE people.company_employee SET left_on = greatest(platform.today(NULL), added_on), version = version + 1, updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut **tx)
+    .await?;
     if let Some(person) = person {
-        let shares: Vec<(Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(
-            "SELECT s.membership_id, s.agreement_id, h.person_id, m.plan_id FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id AND m.state <> 'ended'
-             JOIN memberships.membership_person h ON h.membership_id = m.id AND h.role = 'holder' AND (h.ends_on IS NULL OR h.ends_on >= current_date)
-             WHERE s.company_id = $1 AND (s.ends_on IS NULL OR s.ends_on > current_date) AND (h.person_id = $2 OR h.person_id IN (
+        let shares: Vec<(Uuid, Uuid, Uuid, Uuid, NaiveDate)> = sqlx::query_as(
+            "SELECT s.membership_id, s.agreement_id, h.person_id, m.plan_id, platform.today(m.club_id) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id AND m.state <> 'ended'
+             JOIN memberships.membership_person h ON h.membership_id = m.id AND h.role = 'holder' AND (h.ends_on IS NULL OR h.ends_on >= platform.today(m.club_id))
+             WHERE s.company_id = $1 AND (s.ends_on IS NULL OR s.ends_on > platform.today(m.club_id)) AND (h.person_id = $2 OR h.person_id IN (
                SELECT them.person_id FROM people.household_member me JOIN people.household_member them ON them.household_id = me.household_id AND them.left_on IS NULL
                WHERE me.person_id = $2 AND me.left_on IS NULL)) ORDER BY 1",
         )
@@ -549,12 +552,13 @@ pub async fn remove_person(State(app): State<App>, caller: Caller, Path(id): Pat
         .bind(person)
         .fetch_all(&mut **tx)
         .await?;
-        let tomorrow = Utc::now().date_naive() + Duration::days(1);
-        for (membership, agreement, holder, plan) in shares {
+        for (membership, agreement, holder, plan, today) in shares {
             // Someone else on the list may still let them qualify.
-            match changes::agreement(tx, agreement, holder, plan, Utc::now().date_naive()).await {
+            match changes::agreement(tx, agreement, holder, plan, today).await {
                 Ok(_) => {}
-                Err(Error::Told(_)) => changes::end_share(tx, &actor, membership, tomorrow, &format!("No longer on the list of {name}")).await?,
+                Err(Error::Told(_)) => {
+                    changes::end_share(tx, &actor, membership, today + Duration::days(1), &format!("No longer on the list of {name}")).await?
+                }
                 Err(e) => return Err(e),
             }
         }

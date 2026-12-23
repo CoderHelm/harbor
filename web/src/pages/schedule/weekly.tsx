@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { type Schemas } from "../../api";
-import { date, many, today as todayHere } from "../../format";
+import { useToday } from "../../club";
+import { date, many } from "../../format";
 import { Button, DateField, Dialog, Effect, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, SidePanel } from "../../ui";
 import { ClassForm, Gaps } from "./class-form";
 import { ask, loose, useChange, useLists, useOneClub, weekdays, wrong } from "./data";
@@ -18,7 +19,7 @@ export function Weekly() {
   const q = useQuery({ queryKey: ["schedule", "patterns", id], enabled: id !== "", queryFn: () => ask(api.GET("/v1/schedule/patterns", { params: { query: { club_id: id } } })) });
   const [open, setOpen] = useState<string>();
   const [adding, setAdding] = useState(false);
-  const rows = q.data ?? [], today = todayHere();
+  const rows = q.data ?? [], today = useToday(id);
   const shown = rows.find((p) => p.id === open);
   const gaps = rows.reduce((n, p) => n + p.gaps.length, 0);
   return (
@@ -32,15 +33,15 @@ export function Weekly() {
         ]} />
       )}
       {shown && <PatternPanel key={shown.id} p={shown} onClose={() => setOpen(undefined)} />}
-      {adding && club && <ClassForm club={id} weekly start={{ local: `${new Date().toISOString().slice(0, 10)}T18:00` }} onClose={() => setAdding(false)} />}
+      {adding && club && <ClassForm club={id} weekly start={{ local: `${today}T18:00` }} onClose={() => setAdding(false)} />}
     </Page>
   );
 }
 
 function PatternPanel({ p, onClose }: { p: Pattern; onClose: () => void }) {
-  const [ending, setEnding] = useState(false);
+  const [ending, setEnding] = useState(false), today = useToday(p.club_id);
   return (
-    <SidePanel title={p.name} about={`${weekdays(p.weekdays)}, ${sayTime(p.at_time)} to ${until(p.at_time, p.minutes)}`} onClose={onClose} foot={p.makes && <><Button onClick={() => setEnding(true)}>End it</Button><LinkButton kind="main" to={`/schedule?day=${p.starts_on > new Date().toISOString().slice(0, 10) ? p.starts_on : new Date().toISOString().slice(0, 10)}&view=week`}>See the week</LinkButton></>}>
+    <SidePanel title={p.name} about={`${weekdays(p.weekdays)}, ${sayTime(p.at_time)} to ${until(p.at_time, p.minutes)}`} onClose={onClose} foot={p.makes && <><Button onClick={() => setEnding(true)}>End it</Button><LinkButton kind="main" to={`/schedule?day=${p.starts_on > today ? p.starts_on : today}&view=week`}>See the week</LinkButton></>}>
       <Facts rows={[
         ["Coach", p.staff.length ? p.staff.map((s) => s.name).join(", ") : p.needs_coach && <Problem>No coach</Problem>], ["Room", p.space ?? "No room"], ["Places", p.capacity],
         ["Runs", `From ${date(p.starts_on)}${p.ends_on ? ` to ${date(p.ends_on)}` : ", no end"}`],
@@ -55,7 +56,7 @@ function PatternPanel({ p, onClose }: { p: Pattern; onClose: () => void }) {
 }
 
 function EndForm({ p, onClose, onDone }: { p: Pattern; onClose: () => void; onDone: () => void }) {
-  const [last, setLast] = useState<string | null>(shift(new Date().toISOString().slice(0, 10), 7));
+  const [last, setLast] = useState<string | null>(shift(useToday(p.club_id), 7));
   const [reason, setReason] = useState("");
   const send = (dry: boolean, headers?: { "idempotency-key": string }) => ask(api.POST("/v1/schedule/patterns/{id}/end", { params: { path: { id: p.id } }, headers, body: { last_day: last!, reason: reason || "Ended", dry_run: dry } }));
   const look = useQuery({ queryKey: ["schedule", "pattern-end", p.id, p.version, last], enabled: Boolean(last), queryFn: () => send(true), retry: false });

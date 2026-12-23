@@ -760,7 +760,10 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
     // Somebody else's day is a part of the schedule of their clubs.
     let clubs = if who == own { None } else { caller.clubs("schedule.read")? };
     let Some(who) = who else {
-        let date = q.date.unwrap_or_else(|| Utc::now().date_naive());
+        let date = match q.date {
+            Some(date) => date,
+            None => crate::db::today(&mut db, None).await?,
+        };
         return Ok(Json(MyDay { instructor: None, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new() }));
     };
     let instructor = one(&mut db, who).await?;

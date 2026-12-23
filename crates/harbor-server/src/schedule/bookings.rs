@@ -775,7 +775,7 @@ pub async fn of_person(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         .fetch_all(&mut *db)
         .await?;
     let packs = sqlx::query_as(
-        "SELECT id, name, sessions, used, expires_on FROM bookings.pack WHERE person_id = $1 AND used < sessions AND (expires_on IS NULL OR expires_on >= current_date) ORDER BY expires_on NULLS LAST, id",
+        "SELECT id, name, sessions, used, expires_on FROM bookings.pack WHERE person_id = $1 AND used < sessions AND (expires_on IS NULL OR expires_on >= platform.today(NULL)) ORDER BY expires_on NULLS LAST, id",
     )
     .bind(id)
     .fetch_all(&mut *db)
