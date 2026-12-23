@@ -76,13 +76,42 @@ pub async fn put_pattern(tx: &mut PgConnection, site: &Site, r: Ref<'_>, n: &New
 /// copied, and a date that already has one is left alone. The caller holds the club's schedule.
 pub async fn take_over(tx: &mut PgConnection, by: &By, site: &Site, pattern: Uuid) -> Result<(Vec<NaiveDate>, Vec<patterns::Gap>)> {
     sqlx::query("UPDATE bookings.pattern SET makes = true, version = version + 1, updated_at = now() WHERE id = $1").bind(pattern).execute(&mut *tx).await?;
+    // Sessions Harbor made the last time it ran this pattern were hidden when it was given back.
+    sqlx::query(
+        "UPDATE bookings.session s SET state = 'published', published_at = now() FROM bookings.pattern p
+         WHERE p.id = $1 AND p.publishes AND s.pattern_id = p.id AND s.state = 'planned' AND s.starts_at > now()
+           AND NOT EXISTS (SELECT 1 FROM bookings.external_ref WHERE kind = 'session' AND record_id = s.id)",
+    )
+    .bind(pattern)
+    .execute(&mut *tx)
+    .await?;
     patterns::extend(tx, by, site, pattern).await
 }
 
 /// Copies a session, or brings its copy up to date. `cancelled` holds the reason when it was called off.
 /// The caller holds the club's schedule and passes a quiet `By`.
 pub async fn put_session(tx: &mut PgConnection, by: &By, site: &Site, r: Ref<'_>, m: &Make, cancelled: Option<&str>) -> Result<Uuid> {
-    let id = match find(tx, "session", r).await? {
+    let known = match (find(tx, "session", r).await?, m.pattern) {
+        (Some(id), _) => Some(id),
+        // Harbor may have made this date itself while it ran the pattern.
+        (None, Some((pattern, date))) => {
+            let made: Option<(Uuid,)> = sqlx::query_as(
+                "SELECT id FROM bookings.session s WHERE pattern_id = $1 AND pattern_date = $2
+                   AND NOT EXISTS (SELECT 1 FROM bookings.external_ref WHERE kind = 'session' AND system = $3 AND record_id = s.id)",
+            )
+            .bind(pattern)
+            .bind(date)
+            .bind(r.system)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some((id,)) = made {
+                link(tx, "session", r, id).await?;
+            }
+            made.map(|m| m.0)
+        }
+        _ => None,
+    };
+    let id = match known {
         None => {
             let id = sessions::make(tx, by, site, m).await?;
             link(tx, "session", r, id).await?;
@@ -133,6 +162,50 @@ pub struct OutsideBooking {
     pub late: bool,
     /// When it was made, which is also its place on the waitlist.
     pub made_at: DateTime<Utc>,
+}
+
+/// Takes back what is no longer there. A pattern ends, a session is hidden with its bookings kept, and a booking is cancelled.
+/// Copying it again undoes this. The caller holds the club's schedule.
+pub async fn gone(tx: &mut PgConnection, by: &By, kind: &str, record: Uuid) -> Result<()> {
+    match kind {
+        "pattern" => {
+            sqlx::query("UPDATE bookings.pattern SET ends_on = greatest(starts_on, current_date - 1), version = version + 1, updated_at = now() WHERE id = $1 AND NOT makes")
+                .bind(record)
+                .execute(tx)
+                .await?;
+        }
+        "session" => {
+            sessions::held(tx, by, record).await?;
+            sqlx::query("UPDATE bookings.session SET state = 'planned', version = version + 1, updated_at = now() WHERE id = $1 AND state = 'published' AND starts_at > now()")
+                .bind(record)
+                .execute(tx)
+                .await?;
+        }
+        _ => {
+            sqlx::query(
+                "UPDATE bookings.booking b SET state = 'cancelled', cancelled_at = now(), version = b.version + 1, updated_at = now() FROM bookings.session s
+                 WHERE b.id = $1 AND s.id = b.session_id AND s.starts_at > now() AND b.state IN ('booked', 'waiting')",
+            )
+            .bind(record)
+            .execute(tx)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Gives a pattern back to the other system. Sessions Harbor made from it that nobody booked or changed are hidden until that
+/// system sends them. The caller holds the club's schedule.
+pub async fn give_back(tx: &mut PgConnection, pattern: Uuid) -> Result<()> {
+    sqlx::query("UPDATE bookings.pattern SET makes = false, version = version + 1, updated_at = now() WHERE id = $1").bind(pattern).execute(&mut *tx).await?;
+    sqlx::query(
+        "UPDATE bookings.session s SET state = 'planned' WHERE pattern_id = $1 AND state = 'published' AND starts_at > now() AND taken + waiting = 0 AND NOT by_hand
+           AND NOT EXISTS (SELECT 1 FROM bookings.external_ref WHERE kind = 'session' AND record_id = s.id)",
+    )
+    .bind(pattern)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// Copies a booking, or brings its copy up to date. It is taken as it is: no rule is asked and no pack is used.

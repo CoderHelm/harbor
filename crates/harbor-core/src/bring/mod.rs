@@ -8,6 +8,7 @@
 mod convert;
 mod fields;
 mod guess;
+mod own;
 mod read;
 
 use std::collections::BTreeMap;
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 pub use convert::{Converted, Example, Need, Review, Unknown, convert, review};
 pub use fields::{Field, FieldKind, SUBJECTS, Subject, SubjectSpec, choices, field, fields};
 pub use guess::{guess, reuse};
+pub use own::own;
 pub use read::{Sketch, SketchColumn, Table, read, sketch};
 
 /// A recipe kept beside the files, for a move that runs by itself.
