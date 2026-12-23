@@ -13419,6 +13419,203 @@
         ]
       }
     },
+    "/v1/me/memberships/{id}/payment-page": {
+      "post": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "Go on paying for a membership that is `waiting`. Send the member to `url`.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "goOnPaying",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoOn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "membership"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "Give up a membership that is `waiting`, to choose something else. It is refused with `on_its_way` while a payment is on its way.",
+        "operationId": "giveUpPaying",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GivenUp"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "membership"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/me/payment-pages": {
       "post": {
         "tags": [
@@ -33024,6 +33221,18 @@
           }
         }
       },
+      "GivenUp": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "`ended`: something else can be chosen now. `closing`: the page to pay is being closed, which takes about half an hour, so that\nnobody pays twice. It is `ended` after that."
+          }
+        }
+      },
       "GoBack": {
         "type": "object",
         "required": [
@@ -33039,6 +33248,20 @@
               "null"
             ],
             "description": "The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any."
+          }
+        }
+      },
+      "GoOn": {
+        "type": "object",
+        "description": "Where to go on.",
+        "required": [
+          "return_url"
+        ],
+        "properties": {
+          "return_url": {
+            "type": "string",
+            "description": "Where to come back to after paying, on one of the app's origins.",
+            "example": "https://www.example.com/account"
           }
         }
       },
@@ -37297,6 +37520,13 @@
               "null"
             ],
             "format": "int32"
+          },
+          "payment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only for one that is `waiting`: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed."
           },
           "pays": {
             "type": "boolean",
@@ -48974,7 +49204,7 @@
           "starts_on": {
             "type": "string",
             "format": "date",
-            "description": "The first day they chose. It begins later when the payment arrives later."
+            "description": "The first day they chose. It holds also when the payment arrives a little later."
           }
         }
       },
@@ -49549,7 +49779,14 @@
       "WayBack": {
         "type": "object",
         "description": "Where a payer came from.",
+        "required": [
+          "begun"
+        ],
         "properties": {
+          "begun": {
+            "type": "boolean",
+            "description": "Whether that membership has begun. A payment that comes too late begins nothing, and the club looks at it."
+          },
           "buys": {
             "type": [
               "string",

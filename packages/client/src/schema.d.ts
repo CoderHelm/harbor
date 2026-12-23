@@ -2586,6 +2586,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/memberships/{id}/payment-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go on paying for a membership that is `waiting`. Send the member to `url`.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["goOnPaying"];
+        /** Give up a membership that is `waiting`, to choose something else. It is refused with `on_its_way` while a payment is on its way. */
+        delete: operations["giveUpPaying"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/payment-pages": {
         parameters: {
             query?: never;
@@ -7346,10 +7367,25 @@ export interface components {
             words?: string | null;
             words_version?: string | null;
         };
+        GivenUp: {
+            /**
+             * @description `ended`: something else can be chosen now. `closing`: the page to pay is being closed, which takes about half an hour, so that
+             *     nobody pays twice. It is `ended` after that.
+             */
+            state: string;
+        };
         GoBack: {
             reason: string;
             /** @description The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any. */
             shares?: string | null;
+        };
+        /** @description Where to go on. */
+        GoOn: {
+            /**
+             * @description Where to come back to after paying, on one of the app's origins.
+             * @example https://www.example.com/account
+             */
+            return_url: string;
         };
         Grant: {
             /** @description Null for every club. */
@@ -8743,6 +8779,8 @@ export interface components {
             id: string;
             /** Format: int32 */
             notice_days?: number | null;
+            /** @description Only for one that is `waiting`: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed. */
+            payment?: string | null;
             /** @description Whether this member pays for it, and so may change it. */
             pays: boolean;
             /** @example Family */
@@ -12609,7 +12647,7 @@ export interface components {
             since: string;
             /**
              * Format: date
-             * @description The first day they chose. It begins later when the payment arrives later.
+             * @description The first day they chose. It holds also when the payment arrives a little later.
              */
             starts_on: string;
         };
@@ -12802,6 +12840,8 @@ export interface components {
         };
         /** @description Where a payer came from. */
         WayBack: {
+            /** @description Whether that membership has begun. A payment that comes too late begins nothing, and the club looks at it. */
+            begun: boolean;
             /** @description The plan that is bought with the link. Null for a link to pay what is owed. */
             buys?: string | null;
             /**
@@ -21782,6 +21822,153 @@ export interface operations {
             };
             /** @description There is none, or none that you may see */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    goOnPaying: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoOn"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    giveUpPaying: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GivenUp"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
