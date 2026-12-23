@@ -383,6 +383,8 @@ async fn a_charge_that_was_not_saved_is_never_sent_and_does_not_vanish() -> Resu
     w.bill().await?;
     w.until("2031-04-01", true).await?;
     w.vanishes(Saving::Charge, 1).await?;
+    // Harbor says so in its log each time, which is right for as long as this goes on.
+    w.grumbles = Some("the database saved no payment and did not say why");
     let from = w.now()?;
     let run = w.bill().await?;
     assert_eq!(w.ended_since(1, from).await?, [], "nothing was saved, and the card was charged");
@@ -394,6 +396,7 @@ async fn a_charge_that_was_not_saved_is_never_sent_and_does_not_vanish() -> Resu
     let (note, debt) = (w.note_of(&run, 1).await?, w.debt(1).await?);
     let read = [note, json!([debt["cannot_charge"], debt["last_text"]]).to_string()];
     w.refuses_nothing().await?;
+    w.grumbles = None;
     w.days(9).await?;
     assert_eq!(w.ended_since(1, from).await?, [(State::Taken, PRICE)], "nothing is in the way any more, and they were not charged once");
     all_is_paid(w, 2).await?;

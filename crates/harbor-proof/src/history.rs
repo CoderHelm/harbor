@@ -82,6 +82,31 @@ fn line(p: &Asked, book: &Book) -> String {
     said
 }
 
+/// When a record got its number, which begins with the time. A failure from before an update is dated back
+/// to when it happened, so its own date does not say when somebody read it.
+fn numbered_at(id: &str) -> Option<DateTime<Utc>> {
+    let digits: String = id.chars().filter(|c| *c != '-').take(12).collect();
+    DateTime::from_timestamp_millis(i64::from_str_radix(&digits, 16).ok()?)
+}
+
+/// When Harbor wrote down why payments of this payer failed. The release from before keeps none of that.
+async fn why_they_failed(db: &mut PgConnection, account: &str) -> Result<Vec<(DateTime<Utc>, String)>> {
+    let (kept,): (bool,) = sqlx::query_as("SELECT to_regclass('billing.payment_failure') IS NOT NULL").fetch_one(&mut *db).await?;
+    if !kept {
+        return Ok(Vec::new());
+    }
+    let read: Vec<(String, String, String, i64)> = sqlx::query_as(
+        "SELECT f.id::text, f.cause, f.next, p.amount_minor FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE f.account_id = $1::uuid",
+    )
+    .bind(account)
+    .fetch_all(&mut *db)
+    .await?;
+    Ok(read
+        .into_iter()
+        .filter_map(|(id, cause, next, amount)| Some((numbered_at(&id)?, format!("Harbor wrote down why the {} failed: {cause}, {next}", money(amount)))))
+        .collect())
+}
+
 /// Says it for each of these payers. It connects by itself, since the story it is about may be over.
 pub(crate) async fn told(database: &str, provider: &str, whose: &[Whose]) -> Result<String> {
     let book: Book = reqwest::get(format!("{provider}/bank/book")).await?.json().await?;
@@ -105,6 +130,7 @@ pub(crate) async fn told(database: &str, provider: &str, whose: &[Whose]) -> Res
         .fetch_all(&mut db)
         .await?;
         lines.extend(payments.iter().map(|p| (p.created_at, line(p, &book))));
+        lines.extend(why_they_failed(&mut db, &w.account).await?);
         let theirs = |c: &Charge| c.shopper == w.shopper || payments.iter().any(|p| is_of(c, p));
         for c in book.charges.iter().filter(|c| theirs(c)) {
             if !payments.iter().any(|p| is_of(c, p)) {
@@ -126,4 +152,16 @@ pub(crate) async fn told(database: &str, provider: &str, whose: &[Whose]) -> Res
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_says_when_it_was_given() {
+        let at = numbered_at("017f22e2-79b0-7cc3-98c4-dc0c0c07398f").unwrap();
+        assert_eq!(at.to_rfc3339(), "2022-02-22T19:22:22+00:00");
+        assert_eq!(numbered_at("no number"), None);
+    }
 }
