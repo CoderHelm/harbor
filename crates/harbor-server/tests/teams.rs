@@ -1843,7 +1843,7 @@ async fn opens(p: &Place, key: &str) -> u16 {
     Client::new(&p.app).with("x-harbor-machine", key).get("/v1/machine/allow-list").await.status.as_u16()
 }
 
-/// Seals what is in the list of who did what, as if its newest hour had passed.
+/// Makes the list of who did what two hours older, so that its newest hour can be sealed.
 async fn age_the_log(s: &Server, address: &str) {
     let owner = owner_of(s, address).await;
     for sql in [
