@@ -30,6 +30,21 @@ The credential has to have access to every merchant account you name. Leave out 
 
 **What the notices should hold.** In the settings of the standard webhook, under **Additional Settings**, tick **Include Shopper Details**, **Include Shopper Interaction**, **Include card info for recurring contract webhook events**, **Add Raw Acquirer Result** and **Include the originalReference for CHARGEBACK_REVERSED webhook events**. Adyen describes all of them as [optional](https://docs.adyen.com/development-resources/webhooks/webhook-types/additional-settings). Without them Harbor cannot say whose card was stored, and cannot show whom your old system charged. With the bank's own refusal code, Harbor can tell a stolen card from an empty account.
 
+**Which webhooks to switch on**
+
+| Webhook at Adyen | Switch it on | Why |
+| --- | --- | --- |
+| Standard webhook, with the events Adyen chose for it | Yes | Payments, refunds, disputes and new reports |
+| In the standard webhook, the event **SETTLED_REVERSED** | Yes, when Adyen pays you by sales day | The money of a payment did not come within 30 days. Adyen does not send it unless you ask |
+| In the standard webhook, the event **REFUND_NOT_CLEARED** | Yes, when Adyen pays you by sales day | Adyen gives you the money of a refund back although the payer has theirs. Harbor lists it and changes nothing |
+| Recurring tokens life cycle events | Yes | Stored cards that were replaced or are gone |
+| ACH notification of change, or the event for it in the standard webhook | For bank debits in the United States | New details of a bank account |
+| Direct debit pending and the other pending webhooks | No | Adyen [lists them](https://docs.adyen.com/development-resources/webhooks/webhook-types#other-webhooks) without an HMAC key, and Harbor refuses what is not signed. Harbor knows from the answer to the charge that a debit is on its way |
+
+Adyen sends nothing [when a payment has settled](https://docs.adyen.com/development-resources/webhooks/webhook-types). Harbor learns that from the settlement details report, so the report is not optional.
+
+A notice Harbor does not know is kept. It is listed under **Billing**, **To decide**, as news from the provider, and changes nothing by itself. A line of the report that Harbor does not know is listed under **Billing**, **Matching** with its amount.
+
 ## Setting it up
 
 1. Put the keys where only the payments function can read them. On AWS that is the secret whose name begins with `harbor-<name>-payments`:
@@ -109,9 +124,23 @@ Adyen's documentation does not answer these. Harbor assumes the worst in each ca
 | Ask for a link that ends within minutes | The shortest time is not known, so Harbor asks for the usual 24 hours and closes the link itself |
 | Make a link with the key you use for charges | The key may need one more role |
 | Ask for a charge with a wrong key, a wrong merchant account and a removed card, and look under Transactions each time | The answers 400, 401, 403, 404 and 422 mean that no money moved, except with the error code 704 or the header `transient-error: true`. After any other error nobody knows |
+| Send a second charge with the same `idempotency-key` and another amount | Adyen's pages do not say what it answers. The error code 704 means that an earlier request with this key arrived, so nobody knows what became of it |
 | End a payment at a reader with a refused card, a cancel and a pulled plug, and look under Transactions each time | The result `Failure` for the payment means that it was not approved and no money moved |
 
-The last two decide whether Harbor may charge again. Try them before any club takes real payments.
+The last three decide whether Harbor may charge again. Try them before any club takes real payments.
+
+Try one thing on AWS itself, with the pretend provider: call the function that asks providers twice at the same moment, with one question. It should write one mark in the folder `payments/begun` of the bucket, and the pretend provider should be asked for the money once.
+
+### When money that was paid out does not come
+
+With [sales day payout](https://docs.adyen.com/account/sales-day-payout#adjustments-to-your-payout) Adyen can pay you before it has the money, and take it back later. The report says so, with or without a notice. Adyen explains each word in its list of [journal types](https://docs.adyen.com/reporting/settlement-reconciliation/transaction-level/settlement-details-report#journal-types).
+
+| In the report | What Harbor does |
+| --- | --- |
+| CaptureFailed, SettledReversed | The payment is listed, once, with the day since when the money is missing. Harbor charges the payer nothing by itself, because the money can still come. You can say that it did not come, with a reason, and then it is owed again |
+| Settled, a second time | The money came after all and counts once. If the payer paid in another way meanwhile, it becomes account credit, and the payment is listed as come twice with both payments named. You decide which one to give back |
+| RefundFailed, RefundedReversed | The refund did not reach the payer. The club holds the money again, as credit of the payer |
+| RefundNotCleared | The line is listed for you. The payer has the money, so the refund stays done. Adyen can take the amount again later |
 
 ## Going live
 

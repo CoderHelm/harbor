@@ -7460,6 +7460,11 @@ export interface components {
             /** @description `declined`, `returned`, `inquiry`, `fraud_report`, `incoming` or `dispute`. */
             kind: string;
             method?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when the provider waits for money it had paid out already.
+             */
+            missing_since?: string | null;
             /** @description `again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`. */
             next: string;
             payer?: string | null;
@@ -10329,6 +10334,11 @@ export interface components {
             label?: string | null;
             /** @description Why a person should look at it. */
             look?: string | null;
+            /**
+             * Format: date-time
+             * @description Since when the provider waits for money it had paid out already. It can still come, and somebody has to decide.
+             */
+            missing_since?: string | null;
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
@@ -12520,8 +12530,9 @@ export interface components {
             received_at: string;
             /**
              * @description `not_ours` when nobody here is known to have made the payment, `several` when more than
-             *     one payer fits, `other_club` for a payment of a club with keys of its own, or `waiting`
-             *     for a payment that was never heard of. Money that left is listed at once, anything else after a day.
+             *     one payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when
+             *     Harbor does not know what it means, or `waiting` for a payment that was never heard of.
+             *     Money that left is listed at once, anything else after a day.
              */
             why: string;
         };
