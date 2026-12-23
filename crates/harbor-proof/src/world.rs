@@ -6,7 +6,7 @@ use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -19,8 +19,9 @@ use tokio::sync::{Mutex, MutexGuard};
 
 use crate::bank::{Back, Book, Event, Next, State, Stored};
 use crate::beside::Before;
-use crate::checks::{Bar, Books, Broken, GivenBack, Paid, PaidOut, Payer, Shown, Unpaid};
+use crate::checks::{Bar, Bill, Books, Broken, GivenBack, Paid, PaidOut, Payer, Put, Shown, Unpaid};
 use crate::cloud::{Cloud, Rented};
+use crate::history::{self, Whose};
 use crate::page::PAGE;
 use crate::reader::AtReader;
 use crate::relay::{Cut, Relay};
@@ -180,6 +181,8 @@ pub struct World {
     pub(crate) pages: bool,
     /// Some days went by in which nothing happened, so what could be charged was.
     pub(crate) rested: bool,
+    /// Nobody needs to read what every payer paid, because the story ended well or has said it.
+    pub(crate) told_all: AtomicBool,
     _lane: MutexGuard<'static, ()>,
 }
 
@@ -315,6 +318,7 @@ impl World {
             notice_times: 1,
             pages: false,
             rested: false,
+            told_all: AtomicBool::new(false),
             _lane: lane,
         };
         w.move_in().await.context("bringing the club in")?;
@@ -795,6 +799,23 @@ impl World {
         self.post("/v1/payments", json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored", "invoice_id": invoice })).await
     }
 
+    /// The same under this key, with more in the request or something else than usual.
+    pub async fn press(&self, n: usize, amount: i64, key: &str, also: Value) -> Result<Reply> {
+        let mut body = json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored" });
+        body.as_object_mut().context("no request")?.extend(also.as_object().context("nothing to add")?.clone());
+        let said = self.send(0, "POST", "/v1/payments", &[("idempotency-key", key.into())], Some(body)).await?;
+        self.quiet().await?;
+        Ok(said)
+    }
+
+    /// Staff take cash for one bill, and say that they know of a charge without an answer.
+    pub async fn cash_all_the_same(&mut self, n: usize, amount: i64, bill: &str) -> Result<()> {
+        let also = json!({ "how": "cash", "invoice_id": bill, "even_if_open": true });
+        self.press(n, amount, &Self::fresh_key().1, also).await?.done()?;
+        self.told[n].hand_in += amount;
+        Ok(())
+    }
+
     /// Puts a card reader on the desk and gives Harbor's id of it.
     pub async fn add_reader(&self, device: &str) -> Result<String> {
         let body = json!({ "provider_account_id": self.provider_account, "device": device, "name": format!("Desk {device}") });
@@ -1167,11 +1188,13 @@ impl World {
                 p.taken_wrongly += t.taken_wrongly + t.paid_late;
                 p.paid_late += t.paid_late;
             }
+            self.moments(n, &mut p).await?;
             if self.rested {
                 b.unpaid.extend(self.unpaid(n, &p).await?);
             }
             b.payers.push(p);
         }
+        b.bills = self.bills().await?;
         let matching = self.get(&format!("/v1/billing/matching?club_id={}", self.club)).await?;
         for payout in list(&matching["payouts"]) {
             for l in list(&self.get(&format!("/v1/billing/payouts/{}", string(payout, "/id"))).await?) {
@@ -1186,9 +1209,9 @@ impl World {
         for n in 0..self.told.len() {
             for p in self.payments(n).await?.iter().filter(|p| matches!(string(p, "/how").as_str(), "card" | "bank") && p["cause"] != "history") {
                 let id = string(p, "/id");
-                let (credit,): (i64,) = sqlx::query_as(
-                    "SELECT coalesce(-sum(e.amount_minor), 0)::bigint FROM billing.ledger_entry e JOIN billing.payment p ON p.account_id = e.account_id
-                     WHERE p.id = $1::uuid AND e.ledger_code = 'credit' AND e.created_at < p.created_at",
+                let (credit, for_bill, asked): (i64, Option<String>, DateTime<Utc>) = sqlx::query_as(
+                    "SELECT coalesce((SELECT -sum(e.amount_minor) FROM billing.ledger_entry e WHERE e.account_id = p.account_id AND e.ledger_code = 'credit' AND e.created_at < p.created_at), 0)::bigint,
+                       p.invoice_id::text, p.created_at FROM billing.payment p WHERE p.id = $1::uuid",
                 )
                 .bind(&id)
                 .fetch_one(&self.pool)
@@ -1202,6 +1225,8 @@ impl World {
                     look: !p["look"].is_null(),
                     credit_before: credit,
                     by_itself: !matches!(string(p, "/cause").as_str(), "staff" | "desk" | "history" | "link"),
+                    for_bill,
+                    asked,
                 });
                 // The provider does not know who paid on a page.
                 for c in b.provider.charges.iter_mut().filter(|c| c.token == PAGE && c.reference == id) {
@@ -1239,6 +1264,49 @@ impl World {
         Ok(b)
     }
 
+    /// When a payer was billed and when they handed money in, also on a record that went into theirs.
+    async fn moments(&self, n: usize, p: &mut Payer) -> Result<()> {
+        let accounts: Vec<String> = self
+            .told
+            .iter()
+            .enumerate()
+            .filter(|(m, t)| (*m == n || t.gone_into == Some(n)) && !t.account.is_empty())
+            .map(|(_, t)| t.account.clone())
+            .collect();
+        p.bills = sqlx::query_as(
+            "SELECT created_at, amount_minor FROM billing.ledger_line WHERE account_id = ANY($1::uuid[]) AND ledger_code = 'receivable' AND kind IN ('invoice', 'opening')",
+        )
+        .bind(&accounts)
+        .fetch_all(&self.pool)
+        .await?;
+        p.by_hand = sqlx::query_as(
+            "SELECT created_at, taken_minor FROM billing.payment WHERE account_id = ANY($1::uuid[]) AND how NOT IN ('card', 'bank') AND state = 'paid' AND cause <> 'history'
+             UNION ALL SELECT r.created_at, -r.amount_minor FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id
+               WHERE p.account_id = ANY($1::uuid[]) AND p.how NOT IN ('card', 'bank') AND r.state = 'done'",
+        )
+        .bind(&accounts)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Every bill with what was put against it, credit notes included.
+    async fn bills(&self) -> Result<Vec<Bill>> {
+        let bills: Vec<(String, i64)> =
+            sqlx::query_as("SELECT id::text, total_minor FROM billing.invoice WHERE kind = 'invoice' ORDER BY id").fetch_all(&self.pool).await?;
+        let all: Vec<(String, DateTime<Utc>, Option<String>, i64)> = sqlx::query_as(
+            "SELECT invoice_id::text, created_at, CASE WHEN kind = 'payment' THEN source_id::text END, amount_minor FROM billing.settlement
+             UNION ALL SELECT credits_id::text, created_at, NULL, total_minor FROM billing.invoice WHERE credits_id IS NOT NULL",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut put: HashMap<String, Vec<Put>> = HashMap::new();
+        for (bill, at, payment, amount) in all {
+            put.entry(bill).or_default().push(Put { at, payment, amount });
+        }
+        Ok(bills.into_iter().map(|(id, total)| Bill { put: put.remove(&id).unwrap_or_default(), id, total }).collect())
+    }
+
     /// The bills of a payer that are due and open. Days of grace are only for those who have
     /// nothing that Harbor could charge by itself.
     async fn unpaid(&self, n: usize, p: &Payer) -> Result<Vec<Unpaid>> {
@@ -1269,9 +1337,25 @@ impl World {
 
     /// The books are held against each other in the middle of a story.
     pub async fn holds(&self) -> Result<()> {
-        let broken = self.books().await?.broken();
-        ensure!(broken.is_empty(), "{}", broken.iter().map(|b| format!("\nrule {}: {}", b.rule, b.what)).collect::<String>());
-        Ok(())
+        self.none_is_broken(&self.books().await?.broken()).await
+    }
+
+    /// Fails when a rule is broken, with everything the payers it is about were billed and paid.
+    async fn none_is_broken(&self, broken: &[Broken]) -> Result<()> {
+        if broken.is_empty() {
+            return Ok(());
+        }
+        let said: String = broken.iter().map(|b| format!("\nrule {}: {}", b.rule, b.what)).collect();
+        let (named, others): (Vec<_>, Vec<_>) = self.whose().into_iter().partition(|w| said.contains(&w.name) || said.contains(&w.shopper));
+        let about = if named.is_empty() { others } else { named };
+        self.told_all.store(true, Ordering::Relaxed);
+        let history = history::told(&self.database, &self.provider.url, &about).await.unwrap_or_else(|e| format!("What was paid cannot be told: {e:#}"));
+        bail!("{said}\n{history}")
+    }
+
+    fn whose(&self) -> Vec<Whose> {
+        let known = self.told.iter().filter(|t| !t.account.is_empty());
+        known.map(|t| Whose { name: t.name.clone(), shopper: t.shopper.clone(), account: t.account.clone() }).collect()
     }
 
     /// What waits for a decision about a member's payments, as the page Owed shows it.
@@ -1310,7 +1394,26 @@ impl World {
                 eprintln!("a queue gave up on {why}");
             }
         }
-        ensure!(broken.is_empty(), "{}", broken.iter().map(|b| format!("\nrule {}: {}", b.rule, b.what)).collect::<String>());
+        self.none_is_broken(&broken).await?;
+        self.told_all.store(true, Ordering::Relaxed);
         Ok(())
+    }
+}
+
+/// A story that stopped before its books were held against each other says what was paid until then.
+impl Drop for World {
+    fn drop(&mut self) {
+        if self.told_all.load(Ordering::Relaxed) {
+            return;
+        }
+        let (database, provider, whose) = (self.database.clone(), self.provider.url.clone(), self.whose());
+        // This can be the only thread of the story, and it cannot wait for anything while it ends.
+        let told = std::thread::spawn(move || {
+            let here = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+            here.block_on(async { tokio::time::timeout(Duration::from_secs(20), history::told(&database, &provider, &whose)).await.ok()?.ok() })
+        });
+        if let Ok(Some(told)) = told.join() {
+            eprintln!("{told}");
+        }
     }
 }
