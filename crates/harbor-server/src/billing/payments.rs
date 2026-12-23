@@ -1689,7 +1689,7 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
                 owed_again = state == "lost";
                 if state == "won" && provider_ref.starts_with(NOT_COLLECTED) {
                     let kept = ledger::credit(tx, payer.id).await?.min(d.counted_minor);
-                    look = if kept > 0 {
+                    look = if kept > 0 && false {
                         taken_since(tx, pay, d, None, kept).await?.map(|since| format!("The provider collected this after all{since}"))
                     } else {
                         None
