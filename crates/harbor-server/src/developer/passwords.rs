@@ -13,7 +13,10 @@ use crate::error::{Error, Result};
 
 /// Each one takes 19 MiB for a moment.
 static AT_ONCE: Semaphore = Semaphore::const_new(4);
-/// Compared with when nobody has a password, so that this takes just as long.
+/// How many people with one email may have a password. As many are compared every time, however many there are, so
+/// that how long it takes tells nobody anything.
+pub const MOST: usize = 4;
+/// Compared with in the place of a password that nobody has.
 static NOBODY: LazyLock<String> = LazyLock::new(|| make(&crate::auth::secret()).unwrap_or_default());
 
 /// The system the club comes from, which still knows its members' passwords. Asked a few times at most for each
@@ -67,12 +70,15 @@ pub async fn fitting(password: &str, hashes: Vec<(Uuid, String)>) -> Result<Vec<
     let password = password.to_string();
     apart(move || {
         let fits = |hash: &str| PasswordHash::new(hash).is_ok_and(|h| Argon2::default().verify_password(password.as_bytes(), &h).is_ok());
-        if hashes.is_empty() {
-            fits(&NOBODY);
-        }
-        hashes.iter().filter(|h| fits(&h.1)).map(|h| h.0).collect()
+        filled(hashes).into_iter().filter(|(who, hash)| fits(hash) && who.is_some()).filter_map(|h| h.0).collect()
     })
     .await
+}
+
+/// Always the same number of them.
+fn filled(hashes: Vec<(Uuid, String)>) -> Vec<(Option<Uuid>, String)> {
+    let nobody = std::iter::repeat_with(|| (None, NOBODY.clone()));
+    hashes.into_iter().map(|(who, hash)| (Some(who), hash)).chain(nobody).take(MOST).collect()
 }
 
 /// Why a password is not taken. `about` are words somebody else could guess, such as the member's name.
@@ -120,6 +126,15 @@ mod tests {
             assert!(weak(bad, Mode::WithCode, &about).is_some(), "{bad}");
         }
         assert!(weak(&"lantern orbit ".repeat(20), Mode::Alone, &about).is_some());
+    }
+
+    #[test]
+    fn as_many_are_compared_whoever_has_a_password() {
+        for n in 0..=MOST + 1 {
+            let all = filled((0..n).map(|_| (Uuid::now_v7(), String::new())).collect());
+            assert_eq!((all.len(), all.iter().filter(|h| h.0.is_some()).count()), (MOST, n.min(MOST)));
+            assert!(all.iter().skip(n).all(|h| h.1 == *NOBODY));
+        }
     }
 
     #[test]

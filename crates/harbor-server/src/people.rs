@@ -332,7 +332,7 @@ pub async fn now(db: &mut PgConnection, id: Uuid) -> Result<Uuid> {
     row.map(|r| r.0).ok_or_else(|| Error::not_found("person"))
 }
 
-async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile> {
+pub(crate) async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile> {
     let sql = format!(
         "SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.adult_said, people.is_adult(p) AS adult, p.category, p.home_club_id,
            (SELECT name FROM platform.club WHERE id = p.home_club_id) AS home_club, p.status, p.joined_on, p.version

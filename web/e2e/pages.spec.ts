@@ -46,9 +46,9 @@ const accounts = ["on", "problem"].map((state, n) => ({
   id: `00000000-0000-7000-8000-00000000001${n}`, name: n ? "Example Workplace" : "Example Mail", issuer: `https://accounts-${n}.example.com`, client_id: "tidewater-harbor", state,
   problem: n ? "Example Workplace does not know this client ID." : null, return_address: `${ways.address}/v1/oauth/back`, people: n ? 0 : 214,
 }));
-const emails = [true, false].map((objected, n) => ({
-  id: `00000000-0000-7000-8000-00000000002${n}`, person_id: `00000000-0000-7000-8000-00000000003${n}`, name: n ? "Theo Marsh" : "Lena Ortiz", email: `${n ? "theo" : "lena"}.new@example.com`, before: [`${n ? "theo" : "lena"}@example.com`],
-  made_at: "2030-03-02T15:04:00Z", told_at: "2030-03-02T15:05:00Z", proved_at: null, objected_at: objected ? "2030-03-02T16:10:00Z" : null, changes: n + 1,
+const emails = [true, false, false].map((objected, n) => ({
+  id: `00000000-0000-7000-8000-00000000002${n}`, person_id: `00000000-0000-7000-8000-00000000003${n}`, name: ["Lena Ortiz", "Theo Marsh", "Ona Field"][n], email: `${["lena", "theo", "ona"][n]}.new@example.com`, before: [`${["lena", "theo", "ona"][n]}@example.com`],
+  made_at: "2030-03-02T15:04:00Z", told_at: n === 2 ? null : "2030-03-02T15:05:00Z", not_sent: n === 2, proved_at: null, objected_at: objected ? "2030-03-02T16:10:00Z" : null, changes: n === 1 ? 2 : 1,
 }));
 
 /** What the server would say, for pictures of a Harbor that is set up in another way. */

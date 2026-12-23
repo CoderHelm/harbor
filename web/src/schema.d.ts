@@ -1285,7 +1285,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Changed emails that need a look: somebody objected, or it changed twice within seven days. */
+        /** Changed emails that need a look: somebody objected, the email before could not be told, or it changed twice within seven days. */
         get: operations["listEmailChanges"];
         put?: never;
         post?: never;
@@ -1508,7 +1508,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take someone out of a household. Their memberships, ties and rights stay as they are. */
+        /** Take someone out of a household. Their memberships stay as they are, and so do their ties and rights unless you name them. */
         post: operations["leaveHousehold"];
         delete?: never;
         options?: never;
@@ -2067,7 +2067,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the member owes, at each club where they pay. Only their own accounts. */
+        /** What the member owes, at each club where they pay. Only their own accounts, and only at the clubs of the app. */
         get: operations["readMyBalance"];
         put?: never;
         post?: never;
@@ -2299,7 +2299,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Where the member is signed in. */
+        /** Where the member is signed in. An app that another company runs sees only the sign-ins it made itself. */
         get: operations["listMySessions"];
         put?: never;
         post?: never;
@@ -3628,6 +3628,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/people/{id}/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on
+         *     it end, and money online waits until somebody signs in with the new one. A person who signed in within the last ten minutes does this.
+         */
+        put: operations["changeEmail"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/people/{id}/family": {
         parameters: {
             query?: never;
@@ -4061,7 +4081,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Give one person rights for another. */
+        /** Give one person rights for another. A person who signed in within the last ten minutes does this, at a club that knows both. */
         post: operations["addRelationship"];
         delete?: never;
         options?: never;
@@ -4082,7 +4102,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change what one person may do for another, or until when. */
+        /** Change what one person may do for another, or until when. More rights or a later end needs what giving them needs. Less of either does not. */
         patch: operations["changeRelationship"];
         trace?: never;
     };
@@ -6339,6 +6359,8 @@ export interface components {
             /** Format: date-time */
             made_at: string;
             name: string;
+            /** @description Harbor tried to send it for hours and could not. Call the member instead. */
+            not_sent: boolean;
             /**
              * Format: date-time
              * @description When somebody with the old email said they did not ask for it. Nobody can sign in as this person until it is settled.
@@ -6356,6 +6378,23 @@ export interface components {
              * @description Null when the message has not gone out.
              */
             told_at?: string | null;
+        };
+        EmailFields: {
+            /**
+             * @description Null takes the one before away and puts none in its place.
+             * @example ada@example.com
+             */
+            email?: string | null;
+            /**
+             * @description How you know that it is theirs. It stays in the history with your name and the time.
+             * @example Came to the desk with a passport
+             */
+            how: string;
+            /**
+             * Format: uuid
+             * @description The id of the contact it takes the place of. Leave out for their main email.
+             */
+            instead_of?: string | null;
         };
         EmailSettled: {
             /**
@@ -7352,6 +7391,10 @@ export interface components {
             /** Format: uuid */
             membership_id: string;
             why?: string | null;
+        };
+        Leaving: {
+            /** @description Ties of this person that end with it, such as the rights over a child they no longer live with. */
+            end_ties?: string[];
         };
         LedgerAccount: {
             /**
@@ -8995,6 +9038,11 @@ export interface components {
         };
         /** @description A document that still has to be signed. */
         Paper: {
+            /**
+             * Format: uuid
+             * @description The club that wants it.
+             */
+            club_id: string;
             /** Format: uuid */
             id: string;
             /**
@@ -16804,7 +16852,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["Leaving"] | null;
+            };
+        };
         responses: {
             /** @description Done */
             200: {
@@ -16826,6 +16878,15 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24309,6 +24370,88 @@ export interface operations {
             };
         };
     };
+    changeEmail: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailFields"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readFamily: {
         parameters: {
             query?: never;
@@ -25922,6 +26065,15 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -26,6 +26,7 @@ export function BlockDialog({ person, name, onClose }: { person: string; name: s
   return (
     <Ask title={`Block ${name}`} button="Block" save={save} ready={scope.length > 0 && (!ends || until !== null)} onClose={onClose} fields={["reason", "scope", "ends_on", "club_id"]}>
       <fieldset><legend>From</legend>{scopes.map(([code, word]) => <Tick key={code} label={word} checked={scope.includes(code)} onChange={(e) => setScope((s) => (e.target.checked ? [...s, code] : s.filter((x) => x !== code)))} />)}{wrong("scope") && <p className="wrong">{wrong("scope")}</p>}</fieldset>
+      {clubs.length > 1 && scope.includes("sign_in") && <p className="quiet">Nobody signs in for one club only, so signing in stops at every club.</p>}
       <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} autoComplete="off" />
       {clubs.length > 1 && <Choose label="Where" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">Every club</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
       <Tick label="Ends by itself" checked={ends} onChange={(e) => setEnds(e.target.checked)} />

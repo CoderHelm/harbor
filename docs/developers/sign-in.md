@@ -24,7 +24,7 @@ A server that acts for the club and not for a member uses a [secret API key](key
 
 ## Try it in five minutes
 
-1. In Harbor, open **Settings**, then **Developers**, and add an app. Write your site's address as an origin, such as `http://localhost:5180`, and the page members come back to as a redirect address, such as `http://localhost:5180/back`.
+1. In Harbor, save its own address under **Settings**, **Members' sign-in**, such as `http://localhost:4600`. Then open **Developers** and add an app. Write your site's address as an origin, such as `http://localhost:5180`, and the page members come back to as a redirect address, such as `http://localhost:5180/back`.
 2. On the page of the app, beside **Secret**, press **Make one**. You see it once.
 3. Run the [example](../../examples/sign-in/server.mjs). It needs Node 22 and no packages:
 

@@ -1,16 +1,17 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import api, { ask, once, type Schemas } from "../../api";
+import api, { ask, once, type Schemas, sure } from "../../api";
 import { age, date } from "../../format";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Empty, Failed, Field, Loading, Menu, PersonField, Section, type Someone, stateWord, TextButton, Tick, toast } from "../../ui";
 import { list, seen, useFamily, useFresh } from "./data";
+import { Leave, type Tie } from "./leave";
 import { Ask, useSave, wrongIn } from "./saving";
 
 type Family = Schemas["Family"];
 type Home = Schemas["Home"];
 type HomePerson = Schemas["HomePerson"];
-type Tie = Schemas["PersonTie"];
 const roles: Record<string, string> = { primary: "Main contact", partner: "Partner", child: "Child", other: "Other" };
 export const rights: Record<string, string> = { book_for: "Book", pay_for: "Pay", view: "See everything", sign_for: "Sign", pick_up: "Pick up" };
 const can = (all: string[]) => (all.length ? list.format(all.map((r) => (rights[r] ?? r).toLowerCase())) : "nothing");
@@ -40,21 +41,24 @@ export function Household({ person, name }: { person: string; name: string }) {
 
 function HomeOf({ home: h, person }: { home: Home; person: string }) {
   const [doing, setDoing] = useState<"add" | "name">();
+  const [leaving, setLeaving] = useState<{ place: HomePerson; ties: Tie[] }>();
   const writes = useMay("people.write");
   return (
     <Section title={h.name} aside={writes && <><TextButton onClick={() => setDoing("add")}>Add a person</TextButton><TextButton onClick={() => setDoing("name")}>Rename</TextButton></>}>
       <table className="log headed">
         <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Membership</th><th scope="col"><span className="hidden">Change</span></th></tr></thead>
-        <tbody>{h.people.map((p) => <Living key={p.id} home={h} place={p} own={p.person_id === person} />)}</tbody>
+        <tbody>{h.people.map((p) => <Living key={p.id} home={h} place={p} own={p.person_id === person} onAsk={(ties) => setLeaving({ place: p, ties })} />)}</tbody>
       </table>
+      {leaving && <Leave home={h} {...leaving} onClose={() => setLeaving(undefined)} />}
       {doing === "add" && <Join home={h} onClose={() => setDoing(undefined)} />}
       {doing === "name" && <Rename home={h} onClose={() => setDoing(undefined)} />}
     </Section>
   );
 }
 
-function Living({ home, place: p, own }: { home: Home; place: HomePerson; own: boolean }) {
+function Living({ home, place: p, own, onAsk }: { home: Home; place: HomePerson; own: boolean; /** They hold rights that somebody should decide about first. */ onAsk: (ties: Tie[]) => void }) {
   const fresh = useFresh(), writes = useMay("people.write");
+  const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const run = async (what: () => Promise<Home>, says: string, back?: (now: Home) => Promise<unknown>) => {
     if (busy) return;
@@ -70,14 +74,26 @@ function Living({ home, place: p, own }: { home: Home; place: HomePerson; own: b
   };
   const setRole = (at: { id: string; version: number }, role: string) => ask(api.PATCH("/v1/household-people/{id}", { params: seen(at.id, at.version), headers: once(), body: { role } }));
   const change = (role: string) => run(() => setRole(p, role), `${p.name}: ${roles[role]!.toLowerCase()}.`, p.role === "primary" || role === "primary" ? undefined : (now) => setRole(now.people.find((x) => x.id === p.id)!, p.role));
-  const out = () => run(() => ask(api.POST("/v1/household-people/{id}/leave", { params: seen(p.id, p.version), headers: once() })), `${p.name} left ${home.name}.`,
+  const child = (id: string) => home.people.some((x) => x.person_id === id && (x.role === "child" || (x.birth_date != null && age(x.birth_date) < 18)));
+  const leave = () => run(() => ask(api.POST("/v1/household-people/{id}/leave", { params: seen(p.id, p.version), headers: once(), body: { end_ties: [] } })), `${p.name} left ${home.name}.`,
     p.role === "primary" ? undefined : (now) => ask(api.POST("/v1/households/{id}/people", { params: seen(home.id, now.version), headers: once(), body: { person_id: p.person_id, role: p.role } })));
+  const out = async () => {
+    const path = { params: { path: { id: p.person_id } } };
+    try {
+      const { ties } = await client.fetchQuery({ queryKey: ["family", p.person_id], queryFn: () => ask(api.GET("/v1/people/{id}/family", path)) });
+      const left = ties.filter((t) => t.rights.length > 0 && (t.holds ? child(t.person_id) : child(p.person_id) && home.people.some((x) => x.person_id === t.person_id)));
+      if (left.length) onAsk(left);
+      else await leave();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Something went wrong. Try again.");
+    }
+  };
   return (
     <tr aria-busy={busy}>
       <th scope="row">{own ? p.name : <Link className="link" to={`/members/${p.person_id}`}>{p.name}</Link>}{p.birth_date && age(p.birth_date) < 18 && <small>{age(p.birth_date)} years old</small>}</th>
       <td>{roles[p.role] ?? p.role}</td>
       <td>{p.plan ? <>{p.plan}{p.membership_state !== "active" && <small>{stateWord(p.membership_state ?? "")}</small>}</> : <span className="quiet">None</span>}</td>
-      <td className="right">{writes && <Menu words="Change" label={`Change ${p.name}`} look="link" items={[...Object.entries(roles).map(([code, word]) => ({ name: word, on: code === p.role, do: () => { if (code !== p.role) void change(code); } })), { name: "Take out of the household", line: true, do: out }]} />}</td>
+      <td className="right">{writes && <Menu words="Change" label={`Change ${p.name}`} look="link" items={[...Object.entries(roles).map(([code, word]) => ({ name: word, on: code === p.role, do: () => { if (code !== p.role) void change(code); } })), { name: "Take out of the household", line: true, do: () => void out() }]} />}</td>
     </tr>
   );
 }
@@ -128,7 +144,7 @@ const Rights = ({ value, onChange, legend }: { value: string[]; onChange: (all: 
 function ChangeTie({ tie: t, who, whom, onClose }: { tie: Tie; who: string; whom: string; onClose: () => void }) {
   const [all, setAll] = useState(t.rights);
   const [until, setUntil] = useState(t.ends_on ?? null);
-  const save = useSave((key) => ask(api.PATCH("/v1/relationships/{id}", { params: seen(t.id, t.version), headers: key, body: { rights: all, ends_on: until } })), onClose, () => "Rights changed.");
+  const save = useSave((key) => sure(() => api.PATCH("/v1/relationships/{id}", { params: seen(t.id, t.version), headers: key, body: { rights: all, ends_on: until } })), onClose, () => "Rights changed.");
   const end = useSave((key) => ask(api.POST("/v1/relationships/{id}/end", { params: seen(t.id, t.version), headers: key })), onClose, () => `${who} may do nothing for ${whom} now.`);
   const wrong = wrongIn(save);
   return (
@@ -149,7 +165,7 @@ function NewTie({ person, name, family, onClose }: { person: string; name: strin
   const [all, setAll] = useState(kind?.default_rights ?? []);
   const [until, setUntil] = useState<string | null>(null);
   const [from, to] = gets ? [who?.name ?? "They", name] : [name, who?.name ?? "them"];
-  const save = useSave((key) => ask(api.POST("/v1/relationships", { headers: key, body: { from_person_id: gets ? who!.id : person, to_person_id: gets ? person : who!.id, kind: code, rights: all, ends_on: until } })), onClose, () => "Rights added.");
+  const save = useSave((key) => sure(() => api.POST("/v1/relationships", { headers: key, body: { from_person_id: gets ? who!.id : person, to_person_id: gets ? person : who!.id, kind: code, rights: all, ends_on: until } })), onClose, () => "Rights added.");
   const wrong = wrongIn(save);
   return (
     <Ask title="Who may do what" button="Add" ready={who !== null && kind !== undefined} save={save} onClose={onClose} fields={["ends_on", "from_person_id", "to_person_id", "kind"]}>

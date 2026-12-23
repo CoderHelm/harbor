@@ -117,6 +117,11 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
     {
         doubts.push(format!("Their birth dates differ: {a} and {b}."));
     }
+    if let (Some(a), Some(b)) = (&keep.email, &other.email)
+        && a.to_lowercase() != b.to_lowercase()
+    {
+        doubts.push(format!("Their emails differ: {a} and {b}."));
+    }
     if keep.last_name.to_lowercase() != other.last_name.to_lowercase() {
         doubts.push(format!("Their last names differ: {} and {}.", keep.last_name, other.last_name));
     }
@@ -168,6 +173,10 @@ const BY_HAND: &[&str] = &[
     "memberships.membership_person",
     "bookings.person_level",
     "bookings.team_member",
+    "members.handle",
+    "members.consent",
+    "members.old_password",
+    "members.signed_out",
 ];
 
 /// Every column anywhere that points at this table, so an area added later is never forgotten.
@@ -220,6 +229,8 @@ async fn snapshot(db: &mut PgConnection, id: Uuid) -> Result<Value> {
     responses((status = 200, body = Merged), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Merge>) -> Result<Answer> {
     caller.need("people.write")?;
+    // Whoever has either email can sign in as both afterwards, so no program does it and no screen left open.
+    caller.proved_person()?;
     let expected = change::expected_version(&headers)?;
     let reason = body.reason.trim().to_string();
     if reason.is_empty() || reason.chars().count() > 500 {
@@ -250,6 +261,7 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let before = json!({ "kept": snapshot(tx, id).await?, "gone": snapshot(tx, gone).await? });
     let mut moved = BTreeMap::new();
 
+    sign_ins(tx, id, gone).await?;
     contacts(tx, &mut moved, id, gone, &body.take).await?;
     homes(tx, &mut moved, id, gone).await?;
     ties(tx, &mut moved, id, gone).await?;
@@ -337,8 +349,42 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     change.finish(&app, answer).await
 }
 
+/// Nobody stays signed in, since the record they are signed in to becomes more than it was. What they had set up
+/// stood on one of the two alone, so they do that again.
+async fn sign_ins(db: &mut PgConnection, id: Uuid, gone: Uuid) -> Result<()> {
+    sqlx::query("SELECT members.end_sessions(p, 'person_merged') FROM unnest($1::uuid[]) p").bind(vec![id, gone]).execute(&mut *db).await?;
+    // A password that worked once in the system the club comes from never works a second time.
+    sqlx::query(
+        "INSERT INTO members.old_password AS o (person_id, tries, worked_at) SELECT $1, tries, worked_at FROM members.old_password WHERE person_id = $2
+         ON CONFLICT (person_id) DO UPDATE SET tries = greatest(o.tries, excluded.tries), worked_at = coalesce(o.worked_at, excluded.worked_at)",
+    )
+    .bind(id)
+    .bind(gone)
+    .execute(&mut *db)
+    .await?;
+    for sql in [
+        "DELETE FROM members.old_password WHERE person_id = $1",
+        "DELETE FROM members.handle WHERE person_id = $1",
+        "DELETE FROM members.consent WHERE person_id = $1",
+    ] {
+        sqlx::query(sql).bind(gone).execute(&mut *db).await?;
+    }
+    Ok(())
+}
+
 /// All contacts move. The kept record's own stay first, unless the other's was chosen.
 async fn contacts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, id: Uuid, gone: Uuid, take: &[String]) -> Result<()> {
+    // Either record may be the one that somebody made up. The emails that move are told to the kept record's when
+    // they arrive, and here the kept record's are told to the other's.
+    sqlx::query(
+        "WITH mine AS (SELECT DISTINCT lower(value) AS email FROM people.person_contact WHERE person_id = $1 AND kind = 'email' AND ended_at IS NULL),
+           theirs AS (SELECT unnest(members.emails_before($2, '{}', NULL)) AS email)
+         SELECT members.note_email($1, m.email, ARRAY(SELECT email FROM theirs EXCEPT SELECT email FROM mine)) FROM mine m WHERE m.email NOT IN (SELECT email FROM theirs)",
+    )
+    .bind(id)
+    .bind(gone)
+    .execute(&mut *db)
+    .await?;
     // The same email or number twice is one.
     sqlx::query(
         "UPDATE people.person_contact g SET ended_at = now(), is_primary = false, version = version + 1, updated_at = now() WHERE person_id = $2 AND ended_at IS NULL AND kind <> 'address'

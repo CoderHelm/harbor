@@ -165,7 +165,7 @@ async fn mine(db: &mut PgConnection, v: &Visit) -> Result<Mine> {
 
 /// The page, or the way to it.
 pub async fn show(State(app): State<App>, from: Address, headers: HeaderMap) -> Result<Response> {
-    if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
+    if count(&app.pool, None, &limits::SIGN_IN, &from.counted()).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let mut db = app.pool.acquire().await?;
@@ -180,7 +180,7 @@ pub async fn show(State(app): State<App>, from: Address, headers: HeaderMap) -> 
 
 /// What the page's script has to ask the browser for, to make a new passkey.
 pub async fn ask(State(app): State<App>, from: Address, headers: HeaderMap) -> Result<Response> {
-    count(&app.pool, None, &limits::SIGN_IN, &from.0).await?;
+    count(&app.pool, None, &limits::SIGN_IN, &from.counted()).await?;
     let mut tx = app.pool.begin().await?;
     let own = Own::read_with(&mut tx).await?;
     let gone = || refuse(403, "gone", "This page has run out.");
@@ -210,7 +210,7 @@ pub struct Act {
 type Done = (&'static str, Option<(&'static str, Option<Value>)>, Option<&'static str>);
 
 pub async fn act(State(app): State<App>, from: Address, headers: HeaderMap, form: Result<Form<Act>, FormRejection>) -> Result<Response> {
-    if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
+    if count(&app.pool, None, &limits::SIGN_IN, &from.counted()).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let Ok(Form(form)) = form else { return Ok(oauth::over()) };
@@ -254,6 +254,12 @@ pub async fn act(State(app): State<App>, from: Address, headers: HeaderMap, form
     Ok(shown)
 }
 
+/// Whoever knew the password before may be signed in somewhere, so all that is left is the visit this is done from.
+async fn end_others(tx: &mut PgConnection, v: &Visit) -> Result<()> {
+    sqlx::query("SELECT members.end_others($1, 'password_changed', $2)").bind(v.person_id).bind(v.id).execute(tx).await?;
+    Ok(())
+}
+
 /// One change to how this member signs in. An error is for the member to read.
 async fn change(tx: &mut PgConnection, own: &Own, v: &Visit, form: &Act, id: Uuid, headers: &HeaderMap) -> Result<Result<Done, String>> {
     let gone = || Err("That is gone already.".to_string());
@@ -283,6 +289,8 @@ async fn change(tx: &mut PgConnection, own: &Own, v: &Visit, form: &Act, id: Uui
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+            // Without this the app could come back by itself, with a token of its own sign-in.
+            sqlx::query("DELETE FROM members.identity WHERE person_id = $1 AND app_id = $2").bind(v.person_id).bind(id).execute(&mut *tx).await?;
             Some(("That app can no longer see anything.", Some(("member.app_ended", Some(json!({ "app": app, "with_id": id })))), None))
         }
         _ => None,
@@ -329,6 +337,19 @@ async fn change(tx: &mut PgConnection, own: &Own, v: &Visit, form: &Act, id: Uui
             if let Some(why) = passwords::weak(&form.password, ways.password, &[&v.name, &v.email, "harbor", "password"]) {
                 return Ok(Err(why));
             }
+            let others: i64 = sqlx::query_scalar("SELECT count(*) FROM members.password WHERE email = $1 AND person_id <> $2")
+                .bind(&v.email)
+                .bind(v.person_id)
+                .fetch_one(&mut *tx)
+                .await?;
+            if others >= passwords::MOST as i64 {
+                return Ok(Err("Too many people with this email have a password already. Sign in with a code, or use an email of your own.".into()));
+            }
+            let had: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM members.password WHERE person_id = $1)").bind(v.person_id).fetch_one(&mut *tx).await?;
+            if had {
+                end_others(tx, v).await?;
+            }
             sqlx::query(
                 "INSERT INTO members.password (person_id, email, hash) VALUES ($1, $2, $3) ON CONFLICT (person_id) DO UPDATE SET email = excluded.email, hash = excluded.hash, changed_at = now()",
             )
@@ -337,14 +358,20 @@ async fn change(tx: &mut PgConnection, own: &Own, v: &Visit, form: &Act, id: Uui
             .bind(passwords::hash(&form.password).await?)
             .execute(tx)
             .await?;
-            Ok(("Your password is saved.", Some(("member.password_set", None)), Some("The password of your account was changed.")))
+            let said = if had { "Your password is saved. Every other sign-in has ended." } else { "Your password is saved." };
+            Ok((said, Some(("member.password_set", None)), Some("The password of your account was changed.")))
         }
         "password_remove" => {
-            let taken = sqlx::query("DELETE FROM members.password WHERE person_id = $1").bind(v.person_id).execute(tx).await?;
+            let taken = sqlx::query("DELETE FROM members.password WHERE person_id = $1").bind(v.person_id).execute(&mut *tx).await?;
             if taken.rows_affected() == 0 {
                 return Ok(gone());
             }
-            Ok(("You have no password any more.", Some(("member.password_removed", None)), Some("The password of your account was removed.")))
+            end_others(tx, v).await?;
+            Ok((
+                "You have no password any more. Every other sign-in has ended.",
+                Some(("member.password_removed", None)),
+                Some("The password of your account was removed."),
+            ))
         }
         "account_remove" => {
             let was: Option<(Option<Uuid>, Option<String>)> = sqlx::query_as(

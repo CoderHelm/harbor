@@ -169,6 +169,13 @@ impl Site {
         Ok(sqlx::query_as(crate::db::fixed(format!("{SITE} id = $1"))).bind(id).fetch_optional(db).await?)
     }
 
+    /// The app as it is now, and as it stays until this transaction is over.
+    pub async fn held(db: &mut PgConnection, id: Uuid) -> Result<Option<Site>> {
+        // The lock may have waited for a change, so it is read again after it.
+        sqlx::query("SELECT 1 FROM members.app WHERE id = $1 FOR SHARE").bind(id).execute(&mut *db).await?;
+        Self::with(db, id).await
+    }
+
     /// A browser says which site it is on. That site has to be one of this app's own.
     pub fn check_origin(&self, headers: &HeaderMap) -> Result<()> {
         match origin(headers) {
@@ -179,6 +186,11 @@ impl Site {
 
     pub fn shows(&self, club: Uuid) -> Result<()> {
         if self.clubs.as_ref().is_none_or(|c| c.contains(&club)) { Ok(()) } else { Err(Error::not_found("club")) }
+    }
+
+    /// The clubs it is for, as a query or another module takes them. None is every club.
+    pub fn at(&self) -> Option<&[Uuid]> {
+        self.clubs.as_deref()
     }
 
     /// Whether the member may be sent to this address: a page of one of the app's own sites, or one of its ways back.
@@ -198,7 +210,7 @@ impl FromRequestParts<App> for Site {
         site.check_origin(&parts.headers)?;
         let slot = parts.extensions.get::<Slot>();
         limits::count(&app.pool, slot, &limits::KEY, &site.key).await?;
-        limits::count(&app.pool, slot, &limits::SITE, &format!("{} {}", site.key, Address::of(parts).0)).await?;
+        limits::count(&app.pool, slot, &limits::SITE, &format!("{} {}", site.key, Address::of(parts).counted())).await?;
         Ok(site)
     }
 }
@@ -227,11 +239,7 @@ impl Member {
         if self.proved_at < Utc::now() - PROOF_LASTS {
             return Err(Error::because(403, "prove_again", "Sign in once more to do this. It keeps somebody who has your phone from doing it."));
         }
-        let waits: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM members.email_change WHERE person_id = $1 AND proved_at IS NULL AND settled_at IS NULL)")
-                .bind(self.id)
-                .fetch_one(&app.pool)
-                .await?;
+        let waits: bool = sqlx::query_scalar("SELECT members.email_waits($1)").bind(self.id).fetch_one(&app.pool).await?;
         if waits {
             return Err(Error::because(403, "email_unproven", "The club has a new email for you. Sign in with that one first."));
         }
@@ -253,9 +261,10 @@ impl Member {
         json!({ "kind": "member", "id": self.id, "name": self.name, "app_id": self.site.id })
     }
 
-    /// Who keeps an idempotency key. The prefix keeps it apart from staff who are the same person.
+    /// Who keeps an idempotency key. The prefix keeps it apart from staff who are the same person, and the app keeps
+    /// what one app was told from another.
     pub fn key(&self) -> String {
-        format!("member:{}", self.id)
+        format!("member:{}:{}", self.id, self.site.id)
     }
 }
 

@@ -21,6 +21,7 @@ pub mod demo_memberships;
 pub mod demo_staff;
 pub mod developer;
 pub mod directory;
+pub mod emails;
 pub mod error;
 pub mod events;
 pub mod export;

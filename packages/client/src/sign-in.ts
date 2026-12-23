@@ -26,6 +26,11 @@ export type SignInOptions = {
    */
   device?: DeviceKey | false;
   /**
+   * Refuses tokens that are tied to no key, so that nobody gets one who can only read what this browser keeps. Signing in
+   * then fails on a Harbor that has not saved its own address, and in a browser that can keep no key.
+   */
+  tiedOnly?: boolean;
+  /**
    * For a phone app: opens the page in the system's sign-in browser, and answers with the address it
    * came back to, or null when the member closed it. `start` then finishes the sign-in by itself.
    */
@@ -197,7 +202,9 @@ export class SignIn {
     await tab.removeItem(`${this.#name}.attempt`);
     for (const name of ["code", "state", "iss", "error", "error_description"]) here.searchParams.delete(name);
     if (typeof window !== "undefined" && window.location?.href === address) window.history.replaceState(window.history.state, "", here.href);
-    if (from && !same(from, this.#options.url)) throw new HarborError({ type: "wrong_issuer", detail: "This answer came from another Harbor. Try again." });
+    if (from ? !same(from, this.#options.url) : await this.#names()) {
+      throw new HarborError({ type: "wrong_issuer", detail: "This answer did not come from this Harbor. Try again." });
+    }
     if (error) throw new HarborError({ type: error, detail: why ?? "Signing in did not work. Try again." });
     const visit = this.#random();
     await this.#keep(await this.#ask({ grant_type: "authorization_code", code: code ?? "", redirect_uri: attempt.redirect, code_verifier: attempt.verifier }, visit, true));
@@ -264,6 +271,9 @@ export class SignIn {
   }
 
   async #ask(fields: Record<string, string>, visit: string, tie: boolean): Promise<Tokens> {
+    if (this.#options.tiedOnly && !(tie && (await this.#key()))) {
+      throw new HarborError({ type: "no_key", detail: "This browser cannot keep a key, so nobody can sign in here." });
+    }
     let response: Response;
     let body: Record<string, unknown> | null;
     for (let left = 2; ; left--) {
@@ -280,10 +290,11 @@ export class SignIn {
       if (!device || left === 0) break;
       if (body?.error === "use_dpop_nonce") continue;
       // This Harbor cannot tie tokens to a key yet.
-      if (body?.error === "address_needed" && fields.code !== undefined) tie = false;
+      if (body?.error === "address_needed" && fields.code !== undefined && !this.#options.tiedOnly) tie = false;
       else break;
     }
     if (!response.ok || !body) throw problemIn(body, response);
+    if (this.#options.tiedOnly && body.token_type !== "DPoP") throw new HarborError({ type: "not_tied", detail: "Harbor gave tokens that are tied to no key." });
     return {
       access: String(body.access_token),
       refresh: String(body.refresh_token),
@@ -297,6 +308,16 @@ export class SignIn {
   #post(path: string, fields: Record<string, string>, headers: Record<string, string> = {}): Promise<Response> {
     const body = new URLSearchParams({ client_id: this.#options.key, ...fields });
     return (this.#options.fetch ?? fetch)(new URL(path, this.#options.url), { method: "POST", body, headers, credentials: "omit" });
+  }
+
+  /** Whether this Harbor says who it is in every answer. Only one that does not know its own address yet does not. */
+  async #names(): Promise<boolean> {
+    try {
+      const response = await (this.#options.fetch ?? fetch)(new URL("/.well-known/oauth-authorization-server", this.#options.url), { credentials: "omit" });
+      return response.status !== 404 || ((await response.json()) as { type?: unknown }).type !== "address_needed";
+    } catch {
+      return true;
+    }
   }
 
   #hear(response: Response): void {

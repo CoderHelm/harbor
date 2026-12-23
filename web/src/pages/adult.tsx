@@ -37,7 +37,7 @@ function Say({ person: p, onClose }: { person: Who; onClose: () => void }) {
     <Dialog title={`Is ${p.first_name} an adult?`} onClose={onClose}>
       <form onSubmit={submit} noValidate>
         {say.error && !wrong && <Failed error={say.error} />}
-        <p>If you know the birth date, write that instead, under Edit details.</p>
+        <p>If you know the birth date, write that instead, under Edit details. Your answer holds at every club, and says whether they can sign in themselves.</p>
         <Choose label="Answer" name="adult" defaultValue={p.adult_said == null ? (p.adult ? "yes" : "no") : p.adult_said ? "yes" : "no"}>
           <option value="yes">Yes, 18 or older</option>
           <option value="no">No, a child</option>

@@ -84,6 +84,7 @@ const harbor = createHarbor({
 await harbor.signIn.start(); // true when somebody signed in
 ```
 
+- Set `tiedOnly: true` to refuse tokens that are tied to no key. Without it, a Harbor that has not saved its own address, or a browser that can keep no key, gets tokens that work for anybody who copies them. It is there for websites too.
 - Never use a web view. Your app could read what is typed there, and passkeys do not work in it.
 - Use a link that your app owns (universal links on iOS, app links on Android). Another app can claim a scheme such as `com.example.app:/back`. If you have to use one, the code is still of no use to that app, since it has neither the verifier nor the key.
 - Passkeys need nothing in your app, because the page is Harbor's and is open in the system's browser.

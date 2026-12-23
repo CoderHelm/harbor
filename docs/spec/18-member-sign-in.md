@@ -58,22 +58,31 @@ There is no code by text message, no security question and no hint. The second s
 
 **A changed email**
 
-A changed email is how an account is taken over at a desk. So whenever somebody who had an email gets another one, by hand, by an import or as a second one:
+A changed email is how an account is taken over at a desk. So whenever somebody who had an email gets another one, it is a new email, whichever way it came: written in by hand, by an import, as a second one, brought back after it had ended, or with a second record that is made one with theirs. In the last case nobody knows which of the two records is false, so each email is told about the other. Then:
 
 - the emails that worked until then are told at once, without naming the new one, with a link to say "it was not me"
-- until somebody has signed in with the new one, nobody can pay, store a card, join or change a membership online with an older sign-in
+- until somebody has signed in with the new one, nobody can pay, store a card, join or change a membership online with an older sign-in. An email that has been taken away again holds nothing up
 - "it was not me" signs the person out everywhere and lets nobody in as them, until somebody who may read the audit log has settled it and written down how they know
-- objections, and a second change within seven days, are on a list for that person
+- objections, a second change within seven days, and an email that could not be told after hours of trying are on a list for that person
+- an email that somebody objected to is never asked about the next one
+
+Only a person who signed in within the last ten minutes corrects an email or makes two records one. A key never does. The first asks how they know, and the answer is in the log.
 
 **Ending it**
 
 - A member sees every place they are signed in and can end one or all. Staff can end all of a member's.
+- A sign-in that is under way when everything is ended is not finished afterwards. It has to begin again.
+- Another password, or none, ends every other sign-in and keeps the one it was done from.
+- When two records are made one, both are signed out everywhere, and passkeys, passwords and linked accounts have to be set up again.
+- When a member takes back what another company's app may see, its sign-ins, its link to the member and the consent go together. When the app gets a new owner, that happens for all members, and its own sign-in has to be set up again.
+- Taking out a key of a club's own sign-in ends the sign-ins that came from there.
 - A sign-in, a passkey, a password and a linked account last only as long as what they stood on. When the club ends or changes the email they were made with, they end in the same transaction. So a record that got into the wrong hands is taken back with one change at the desk.
 
 **Families and clubs**
 
-- One person has one sign-in for every club of the group. An app can be limited to some clubs.
-- **Many families share one mailbox.** A child has no sign-in, so a child's record with a parent's email opens nothing. When several adults share an email, each signs in as themselves and picks their name, and one is never turned into the other without a new code. Whoever reads that mailbox can still ask for a code and pick another name. So for somebody who shares an email and has a passkey or a password, a code by email is enough to look. Money, and changing how they sign in, need the passkey or password, and the answer to an app is `prove_better`. Whoever loses both goes to the club.
+- One person has one sign-in for every club of the group. **The clubs of an app are a wall:** what belongs to another club is not shown, not found and not changed, and of what spans clubs, such as what somebody owes, only the part of its clubs is there. A block on signing in holds at every club, since there is one sign-in.
+- **Many families share one mailbox.** A child has no sign-in, so a child's record with a parent's email opens nothing. When several adults share an email, each signs in as themselves and picks their name, and one is never turned into the other without a new code. Whoever reads that mailbox can still ask for a code and pick another name. So for somebody who shares an email and has a passkey or a password, a code by email is enough to look. Money, and changing how they sign in, need the passkey or password, and the answer to an app is `prove_better`. A way that the club has switched off counts for nothing here. Whoever loses both goes to the club.
+- **More rights over somebody** are given by a person who signed in within the last ten minutes, at a club that knows both. That goes for a new right, a later end and one that is brought back. Less is easy: either club ends it, and whoever takes an adult out of a household is asked about their rights over the children there.
 - An adult acts for a child with the rights the club gave, asked at every request, and is written down as themselves. When the club takes a right away, it ends at once, and the adult stays signed in for the others. Nobody signs in as somebody else.
 - **Staff cannot become a member.** There is no way in the program to do it, with or without a trace. Staff see a member's record with their own name in the log.
 
@@ -82,7 +91,7 @@ A changed email is how an account is taken over at a desk. So whenever somebody 
 This is the weak point of most systems, so it is written out.
 
 - **Lost phone or passkey:** sign in with a code by email, and remove the old passkey.
-- **Lost email:** go to the club. Staff check who it is and change the email. That ends every old way in. It is in the audit log with the name of who did it.
+- **Lost email:** go to the club. Staff check who it is and change the email. That ends every old way in. It is in the audit log with the name of who did it and how they knew.
 - There is no way by phone call that skips the change of email, so nobody at the desk can be talked into "just letting somebody in".
 
 It follows that **whoever reads a member's email can sign in as them.** That is true of nearly every service. Fresh sign-in for money does not stop such a person, since the code comes to the same email. What helps is that the club can take it back at once, and that cards never pass through Harbor.
@@ -99,10 +108,14 @@ Locked, it gives nothing: the tokens are in the phone's secure storage. Unlocked
 | A refresh token is copied | It works once and with its key. A second use ends the sign-in | Without a key, the thief has it until either side uses the old one |
 | A false page asks for the code | Passkeys do not work there | A code by email can be passed on by a member who is fooled |
 | Guessing codes or passwords, or trying stolen lists | Limits by address, by email and both. Five tries for a code | Many addresses at once reach the limit for one email, which slows that member down but never locks out a passkey |
-| Finding out who is a member | The same answer and the same time for every email | |
+| Many addresses of one home, one after the other | The long kind of address counts by the part a home shares, for every limit | Somebody with many homes |
+| Finding out who is a member | The same answer and the same time for every email. As many passwords are compared whether nobody or four people have one | |
 | A login page sent to a member by a thief who began it | Bound to the browser that began it | |
 | Another company's app asks for too much | Staff register each app and what it may ask for. The member sees the company's name and agrees | A member can agree to something they should not have |
 | One provider's answer used for another | `state`, `nonce`, issuer and audience of each trip are fixed before it begins | |
+| Another company's app comes back by itself after the member took it back | The link goes with the consent, and a token of its own sign-in gets only what the member agreed to | |
+| Somebody at the desk of one club reaches for a member of another | People, rights and records are looked for only at the clubs a role holds. For the rest they are not there | Whoever may work at all clubs |
+| A record is made up and merged with a member's, to bring in an email | Only a person who has just signed in merges. Both emails are told, all ways in end, and money waits | As for an email changed at the desk |
 | A club's signed token is caught or used twice | Minutes long, for one app, once, and only with that app's secret | Whoever steals the club's signing key can be any member it may name |
 | Somebody with a shared mailbox adds a passkey for a member who has none | The member is told by email | Until the first passkey or password, a shared mailbox is all there is to go by |
 | A provider signs somebody in from an old visit, without asking anything | | It counts as a fresh sign-in here. On an unlocked phone that is no worse than its mailbox |

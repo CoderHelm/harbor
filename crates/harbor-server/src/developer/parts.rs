@@ -2,7 +2,8 @@
 //!
 //! The routes in `public`, `me` and `memberships` decide who may ask about whom. By the time a
 //! function here is called that is settled: every person id in it is the member, or a child the
-//! member has the right for. What a class or a bill is, and whether a rule of the club allows a
+//! member has the right for. The one thing left to it is the clubs an app is for: whatever takes
+//! `Clubs` finds nothing outside them, and pages by what is left. What a class or a bill is, and whether a rule of the club allows a
 //! change, is decided behind this trait.
 
 use std::future::Future;
@@ -21,6 +22,8 @@ use crate::error::Result;
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 pub type Shared = Arc<dyn Parts>;
+/// The clubs the asking app is for. None is every club.
+pub type Clubs<'a> = Option<&'a [Uuid]>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Money {
@@ -218,6 +221,8 @@ pub struct Paper {
     pub title: String,
     /// Who it is about.
     pub person_id: Uuid,
+    /// The club that wants it.
+    pub club_id: Uuid,
 }
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
@@ -281,7 +286,15 @@ pub trait Parts: Send + Sync {
         not_ready("a timetable")
     }
     /// The bookings of these people, `limit` of them after the one given.
-    fn bookings<'a>(&'a self, db: &'a mut PgConnection, people: &'a [Uuid], when: When, after: Option<Uuid>, limit: i64) -> Later<'a, Vec<MemberBooking>> {
+    fn bookings<'a>(
+        &'a self,
+        db: &'a mut PgConnection,
+        people: &'a [Uuid],
+        clubs: Clubs<'a>,
+        when: When,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Later<'a, Vec<MemberBooking>> {
         not_ready("bookings")
     }
     /// Which club a class is at. None when there is no such class to be seen.
@@ -291,8 +304,8 @@ pub trait Parts: Send + Sync {
     fn book<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, class: Uuid, or_wait: bool) -> Later<'a, MemberBooking> {
         not_ready("bookings")
     }
-    /// Whose booking it is. None when there is none.
-    fn booking_of<'a>(&'a self, db: &'a mut PgConnection, booking: Uuid) -> Later<'a, Option<Uuid>> {
+    /// Whose booking it is and the club it is at. None when there is none.
+    fn booking_of<'a>(&'a self, db: &'a mut PgConnection, booking: Uuid) -> Later<'a, Option<(Uuid, Uuid)>> {
         not_ready("bookings")
     }
     fn cancel_booking<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, booking: Uuid) -> Later<'a, MemberBooking> {
@@ -311,16 +324,16 @@ pub trait Parts: Send + Sync {
     }
 
     /// What each of these people still has to have signed, that this member may sign.
-    fn papers<'a>(&'a self, db: &'a mut PgConnection, signer: Uuid, people: &'a [Uuid]) -> Later<'a, Vec<Paper>> {
+    fn papers<'a>(&'a self, db: &'a mut PgConnection, signer: Uuid, people: &'a [Uuid], clubs: Clubs<'a>) -> Later<'a, Vec<Paper>> {
         not_ready("documents to sign")
     }
-    /// Harbor's own page where the member signs everything that is due.
-    fn sign_link<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid) -> Later<'a, Page> {
+    /// Harbor's own page where the member signs everything that is due at these clubs.
+    fn sign_link<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, clubs: Clubs<'a>) -> Later<'a, Page> {
         not_ready("documents to sign")
     }
 
     /// The bills of this payer, newest first.
-    fn receipts<'a>(&'a self, db: &'a mut PgConnection, payer: Uuid, after: Option<Uuid>, limit: i64) -> Later<'a, Vec<Receipt>> {
+    fn receipts<'a>(&'a self, db: &'a mut PgConnection, payer: Uuid, clubs: Clubs<'a>, after: Option<Uuid>, limit: i64) -> Later<'a, Vec<Receipt>> {
         not_ready("receipts")
     }
     /// The provider's own page. Card details are typed there and nowhere else.

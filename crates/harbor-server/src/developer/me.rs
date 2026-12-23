@@ -12,7 +12,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::door::Member;
+use super::door::{Member, Site};
 use super::oauth::{self, SignedIn};
 use super::parts::{Asker, MemberBooking, NewBookingAsk, Page, Paper, PaymentPurpose, Receipt, Shared, When};
 use super::public::club_today;
@@ -34,8 +34,10 @@ pub(super) use begun;
 // ------------------------------------------------------------ who may act for whom
 
 /// The children this member may act for today: the member is an adult, the other is not, and a relationship
-/// in force holds the right. `$1` is the member and `$2` the right. The one place the rule is written.
+/// in force holds the right. `$1` is the member and `$2` the right. `$3` are the clubs of the app: a child that only other
+/// clubs know is not there, and one that no club knows yet is. The one place the rule is written.
 const CHILDREN: &str = "SELECT c.id FROM people.person c WHERE c.status = 'active' AND c.id <> $1 AND NOT people.is_adult(c)
+    AND ($3::uuid[] IS NULL OR people.at_clubs(c.id, $3) OR NOT people.at_clubs(c.id, ARRAY(SELECT id FROM platform.club)))
     AND EXISTS (SELECT 1 FROM people.person m WHERE m.id = $1 AND m.status = 'active' AND people.is_adult(m))
     AND EXISTS (SELECT 1 FROM people.relationship r WHERE r.from_person_id = $1 AND r.to_person_id = c.id AND $2 = ANY(r.rights)
       AND (r.starts_on IS NULL OR r.starts_on <= platform.today(NULL)) AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL)))";
@@ -43,7 +45,14 @@ const CHILDREN: &str = "SELECT c.id FROM people.person c WHERE c.status = 'activ
 /// The member, and every child they hold this right for.
 pub async fn acts_for(db: &mut PgConnection, me: &Member, right: &str) -> Result<Vec<Uuid>> {
     let mut all = vec![me.id];
-    all.extend(sqlx::query_scalar::<_, Uuid>(crate::db::fixed(format!("{CHILDREN} ORDER BY c.birth_date, c.id"))).bind(me.id).bind(right).fetch_all(db).await?);
+    all.extend(
+        sqlx::query_scalar::<_, Uuid>(crate::db::fixed(format!("{CHILDREN} ORDER BY c.birth_date, c.id")))
+            .bind(me.id)
+            .bind(right)
+            .bind(me.site.at())
+            .fetch_all(db)
+            .await?,
+    );
     Ok(all)
 }
 
@@ -264,16 +273,22 @@ pub async fn household(State(app): State<App>, me: Member) -> Result<Json<Vec<Ch
 
 // ----------------------------------------------------------------- sign-ins
 
-/// Where the member is signed in.
+/// The one app whose sign-ins it may know of. Another company learns nothing about where else somebody goes.
+fn only(site: &Site) -> Option<Uuid> {
+    site.run_by.as_ref().map(|_| site.id)
+}
+
+/// Where the member is signed in. An app that another company runs sees only the sign-ins it made itself.
 #[utoipa::path(get, path = "/v1/me/sessions", operation_id = "listMySessions", tag = "Me", responses((status = 200, body = [SignedIn]), (status = 401, body = Problem)))]
 pub async fn sessions(State(app): State<App>, me: Member) -> Result<Json<Vec<SignedIn>>> {
     Ok(Json(
         sqlx::query_as(
-            "SELECT s.id, a.name AS app, s.device, s.created_at AS signed_in_at, s.last_used_at, s.id = $2 AS this_one FROM members.session s JOIN members.app a ON a.id = s.app_id
-             WHERE s.person_id = $1 AND s.ended_at IS NULL AND s.expires_at > now() AND s.code_used_at IS NOT NULL ORDER BY s.last_used_at DESC NULLS LAST, s.id",
+            "SELECT s.id, a.name AS app, s.device, s.created_at AS signed_in_at, s.last_used_at, s.id = $2 AS this_one FROM members.live_sign_in l JOIN members.session s ON s.id = l.session_id JOIN members.app a ON a.id = s.app_id
+             WHERE l.person_id = $1 AND ($3::uuid IS NULL OR l.app_id = $3) ORDER BY s.last_used_at DESC NULLS LAST, s.id",
         )
         .bind(me.id)
         .bind(me.session)
+        .bind(only(&me.site))
         .fetch_all(&app.pool)
         .await?,
     ))
@@ -283,11 +298,14 @@ pub async fn sessions(State(app): State<App>, me: Member) -> Result<Json<Vec<Sig
 #[utoipa::path(delete, path = "/v1/me/sessions/{id}", operation_id = "endMySession", tag = "Me", params(("id" = Uuid, Path)), responses((status = 204), (status = 404, body = Problem)))]
 pub async fn end_session(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> Result<StatusCode> {
     let mut tx = app.pool.begin().await?;
-    let mine: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM members.session WHERE id = $1 AND person_id = $2 AND ended_at IS NULL)")
-        .bind(id)
-        .bind(me.id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let mine: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM members.session WHERE id = $1 AND person_id = $2 AND ended_at IS NULL AND ($3::uuid IS NULL OR app_id = $3))",
+    )
+    .bind(id)
+    .bind(me.id)
+    .bind(only(&me.site))
+    .fetch_one(&mut *tx)
+    .await?;
     if !mine {
         return Err(Error::not_found("sign-in"));
     }
@@ -336,7 +354,7 @@ pub async fn bookings(State(app): State<App>, Extension(parts): Extension<Shared
         None => acts_for(&mut db, &me, "view").await?,
     };
     let size = size(q.limit);
-    let mut bookings = parts.bookings(&mut db, &people, q.when.unwrap_or(When::Upcoming), q.after, size as i64 + 1).await?;
+    let mut bookings = parts.bookings(&mut db, &people, me.site.at(), q.when.unwrap_or(When::Upcoming), q.after, size as i64 + 1).await?;
     let next = (bookings.len() > size).then(|| bookings[size - 1].id);
     bookings.truncate(size);
     Ok(Json(BookingPage { bookings, next }))
@@ -369,7 +387,8 @@ pub async fn book(
 /// Whether the member may change this booking. When not, there is no such booking.
 async fn may_change(db: &mut PgConnection, parts: &Shared, me: &Member, booking: Uuid) -> Result<()> {
     let none = || Error::not_found("booking");
-    let person = parts.booking_of(db, booking).await?.ok_or_else(none)?;
+    let (person, club) = parts.booking_of(db, booking).await?.ok_or_else(none)?;
+    me.site.shows(club).map_err(|_| none())?;
     may(db, me, person, "book_for").await.map_err(|e| if matches!(&e, Error::Told(p) if p.status == 404) { none() } else { e })
 }
 
@@ -401,7 +420,7 @@ pub async fn documents(State(app): State<App>, Extension(parts): Extension<Share
     me.asks("documents")?;
     let mut db = app.pool.acquire().await?;
     let people = acts_for(&mut db, &me, "sign_for").await?;
-    Ok(Json(parts.papers(&mut db, me.id, &people).await?))
+    Ok(Json(parts.papers(&mut db, me.id, &people, me.site.at()).await?))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -419,7 +438,7 @@ pub async fn sign_link(State(app): State<App>, Extension(parts): Extension<Share
     let person = body.person_id.unwrap_or(me.id);
     may(&mut tx, &me, person, "sign_for").await?;
     let actor = me.actor();
-    let page = parts.sign_link(&mut tx, Asker { person: me.id, actor: &actor }, person).await?;
+    let page = parts.sign_link(&mut tx, Asker { person: me.id, actor: &actor }, person, me.site.at()).await?;
     tx.commit().await?;
     app.publish().await;
     Ok((StatusCode::CREATED, Json(page)))
@@ -441,7 +460,7 @@ pub struct Balance {
     pub pays_with_expires_on: Option<NaiveDate>,
 }
 
-/// What the member owes, at each club where they pay. Only their own accounts.
+/// What the member owes, at each club where they pay. Only their own accounts, and only at the clubs of the app.
 #[utoipa::path(get, path = "/v1/me/balance", operation_id = "readMyBalance", tag = "Me", responses((status = 200, body = [Balance]), (status = 401, body = Problem)))]
 pub async fn balance(State(app): State<App>, me: Member) -> Result<Json<Vec<Balance>>> {
     me.asks("billing")?;
@@ -452,9 +471,10 @@ pub async fn balance(State(app): State<App>, me: Member) -> Result<Json<Vec<Bala
                pm.label AS pays_with, pm.expires_on AS pays_with_expires_on
              FROM billing.account a JOIN platform.club c ON c.id = a.club_id
              LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default LIMIT 1) pm ON true
-             WHERE a.person_id = $1 ORDER BY c.name, a.id",
+             WHERE a.person_id = $1 AND ($2::uuid[] IS NULL OR a.club_id = ANY($2)) ORDER BY c.name, a.id",
         )
         .bind(me.id)
+        .bind(me.site.at())
         .fetch_all(&app.pool)
         .await?,
     ))
@@ -481,7 +501,7 @@ pub struct ReceiptPage {
 pub async fn receipts(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Query(q): Query<ReceiptFind>) -> Result<Json<ReceiptPage>> {
     me.asks("billing")?;
     let size = size(q.limit);
-    let mut receipts = parts.receipts(&mut *app.pool.acquire().await?, me.id, q.after, size as i64 + 1).await?;
+    let mut receipts = parts.receipts(&mut *app.pool.acquire().await?, me.id, me.site.at(), q.after, size as i64 + 1).await?;
     let next = (receipts.len() > size).then(|| receipts[size - 1].id);
     receipts.truncate(size);
     Ok(Json(ReceiptPage { receipts, next }))

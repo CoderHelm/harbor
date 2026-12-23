@@ -41,7 +41,7 @@ pub struct Go {
 
 /// Sends the browser to a provider's own page.
 pub async fn go(State(app): State<App>, from: Address, headers: HeaderMap, q: Result<Query<Go>, QueryRejection>) -> Result<Response> {
-    if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
+    if count(&app.pool, None, &limits::SIGN_IN, &from.counted()).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let Ok(Query(q)) = q else { return Ok(oauth::over()) };
@@ -108,7 +108,7 @@ struct Trip {
 
 /// Back from the provider. The page asks again by itself while the answer about the code is not there.
 pub async fn back(State(app): State<App>, from: Address, headers: HeaderMap, q: Result<Query<Arrival>, QueryRejection>) -> Result<Response> {
-    if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
+    if count(&app.pool, None, &limits::SIGN_IN, &from.counted()).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let Ok(Query(q)) = q else { return Ok(oauth::over()) };

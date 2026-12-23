@@ -16,35 +16,39 @@ use crate::auth::{hash, secret};
 use crate::change::audit;
 use crate::error::Result;
 
+/// Not sent yet, and nobody is sending it. After one that failed or was never finished it waits five minutes, then
+/// twice as long each time. After the eighth it is on the list for staff.
+const DUE: &str = "told_at IS NULL AND tries < 8 AND (taken_at IS NULL OR taken_at < now() - make_interval(mins => 5 * (1 << greatest(tries - 1, 0))))";
+
 /// Sends what has not been sent. Called after every change, so it goes out at once.
 pub async fn tell(app: &App) -> Result<()> {
     if !mail::can_send(app) {
         return Ok(());
     }
-    let left: Vec<(Uuid,)> =
-        sqlx::query_as("SELECT id FROM members.email_change WHERE told_at IS NULL ORDER BY made_at LIMIT 100").fetch_all(&app.pool).await?;
+    let left: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(format!("SELECT id FROM members.email_change WHERE {DUE} ORDER BY made_at LIMIT 100")))
+        .fetch_all(&app.pool)
+        .await?;
     if left.is_empty() {
         return Ok(());
     }
     let own = Own::read(&app.pool).await?;
-    for (id,) in left {
+    for id in left {
         let token = secret();
         // Taken first, so two copies of this program do not both send it.
-        let row: Option<(Vec<String>, String)> = sqlx::query_as(
-            "UPDATE members.email_change c SET told_at = now(), object_hash = $2 FROM people.person p WHERE c.id = $1 AND c.told_at IS NULL AND p.id = c.person_id
-             RETURNING c.before, p.first_name",
-        )
-        .bind(id)
-        .bind(hash(&token))
-        .fetch_optional(&app.pool)
-        .await?;
+        let take = format!(
+            "UPDATE members.email_change c SET taken_at = now(), tries = tries + 1, object_hash = $2 FROM people.person p WHERE c.id = $1 AND {DUE} AND p.id = c.person_id
+             RETURNING c.before, p.first_name"
+        );
+        let row: Option<(Vec<String>, String)> = sqlx::query_as(crate::db::fixed(take)).bind(id).bind(hash(&token)).fetch_optional(&app.pool).await?;
         let Some((before, name)) = row else { continue };
         let link = own.address.as_ref().map(|a| format!("{a}/v1/oauth/not-me?token={token}"));
-        let told = mail::send_change(app, id, &before, &name, link.as_deref()).await;
-        if told.is_err() {
-            sqlx::query("UPDATE members.email_change SET told_at = NULL, object_hash = NULL WHERE id = $1").bind(id).execute(&app.pool).await?;
+        match mail::send_change(app, id, &before, &name, link.as_deref()).await {
+            Ok(()) => {
+                sqlx::query("UPDATE members.email_change SET told_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
+            }
+            // The next one may still go out.
+            Err(e) => tracing::error!(error = %e, change = %id, "could not tell an email that there is another one now"),
         }
-        told?;
     }
     Ok(())
 }
@@ -60,7 +64,7 @@ fn gone() -> Response {
 
 /// The page behind the link. Opening it changes nothing, since mail programs open links by themselves.
 pub async fn ask(State(app): State<App>, from: Address, q: Result<Query<Token>, QueryRejection>) -> Result<Response> {
-    if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
+    if count(&app.pool, None, &limits::SIGN_IN, &from.counted()).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let Ok(Query(q)) = q else { return Ok(gone()) };
@@ -72,7 +76,7 @@ pub async fn ask(State(app): State<App>, from: Address, q: Result<Query<Token>, 
 }
 
 pub async fn object(State(app): State<App>, from: Address, form: Result<Form<Token>, FormRejection>) -> Result<Response> {
-    if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
+    if count(&app.pool, None, &limits::SIGN_IN, &from.counted()).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let Ok(Form(form)) = form else { return Ok(gone()) };

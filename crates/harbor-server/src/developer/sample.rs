@@ -41,7 +41,8 @@ struct Held {
 #[derive(Default)]
 pub struct Sample {
     held: Mutex<HashMap<Uuid, Held>>,
-    signed: Mutex<Vec<Uuid>>,
+    /// Who signed, and for which club.
+    signed: Mutex<Vec<(Uuid, Uuid)>>,
 }
 
 fn open<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -145,6 +146,19 @@ impl Sample {
             can_cancel: ahead && h.state != "cancelled",
         })
     }
+}
+
+/// The clubs that want something signed for this person: where they are known, or the first for somebody new.
+async fn wanted_by(db: &mut PgConnection, person: Uuid, clubs: Clubs<'_>) -> Result<Vec<Uuid>> {
+    let all: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT id, people.at_clubs($1, ARRAY[id]) FROM platform.club WHERE state = 'open' AND ($2::uuid[] IS NULL OR id = ANY($2)) ORDER BY created_at, id",
+    )
+    .bind(person)
+    .bind(clubs)
+    .fetch_all(db)
+    .await?;
+    let known: Vec<Uuid> = all.iter().filter(|c| c.1).map(|c| c.0).collect();
+    Ok(if known.is_empty() { all.into_iter().take(1).map(|c| c.0).collect() } else { known })
 }
 
 type Terms = (String, String, Option<i32>, Option<i32>, i32, i64, String);
@@ -325,12 +339,20 @@ impl Parts for Sample {
         })
     }
 
-    fn bookings<'a>(&'a self, db: &'a mut PgConnection, people: &'a [Uuid], when: When, after: Option<Uuid>, limit: i64) -> Later<'a, Vec<MemberBooking>> {
+    fn bookings<'a>(
+        &'a self,
+        db: &'a mut PgConnection,
+        people: &'a [Uuid],
+        clubs: Clubs<'a>,
+        when: When,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Later<'a, Vec<MemberBooking>> {
         Box::pin(async move {
             let held: Vec<Held> = open(&self.held).values().filter(|h| people.contains(&h.person)).cloned().collect();
             let mut all = Vec::new();
             for h in held {
-                if let Some(at) = club_of(db, h.class).await? {
+                if let Some(at) = club_of(db, h.class).await?.filter(|at| clubs.is_none_or(|c| c.contains(&at.id))) {
                     all.push(self.shown(&at, &h)?);
                 }
             }
@@ -371,8 +393,12 @@ impl Parts for Sample {
         })
     }
 
-    fn booking_of<'a>(&'a self, _db: &'a mut PgConnection, booking: Uuid) -> Later<'a, Option<Uuid>> {
-        Box::pin(async move { Ok(open(&self.held).get(&booking).map(|h| h.person)) })
+    fn booking_of<'a>(&'a self, db: &'a mut PgConnection, booking: Uuid) -> Later<'a, Option<(Uuid, Uuid)>> {
+        Box::pin(async move {
+            let held = open(&self.held).get(&booking).cloned();
+            let Some(h) = held else { return Ok(None) };
+            Ok(club_of(db, h.class).await?.map(|at| (h.person, at.id)))
+        })
     }
 
     fn cancel_booking<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, booking: Uuid) -> Later<'a, MemberBooking> {
@@ -438,29 +464,39 @@ impl Parts for Sample {
         })
     }
 
-    fn papers<'a>(&'a self, _db: &'a mut PgConnection, _signer: Uuid, people: &'a [Uuid]) -> Later<'a, Vec<Paper>> {
+    fn papers<'a>(&'a self, db: &'a mut PgConnection, _signer: Uuid, people: &'a [Uuid], clubs: Clubs<'a>) -> Later<'a, Vec<Paper>> {
         Box::pin(async move {
-            let signed = open(&self.signed).clone();
-            Ok(people.iter().filter(|p| !signed.contains(p)).map(|p| Paper { id: PAPER, title: "Liability waiver".into(), person_id: *p }).collect())
+            let mut all = Vec::new();
+            for person in people {
+                for club in wanted_by(db, *person, clubs).await? {
+                    if !open(&self.signed).contains(&(*person, club)) {
+                        let id = Uuid::from_u128(PAPER.as_u128() ^ (club.as_u128() >> 64));
+                        all.push(Paper { id, title: "Liability waiver".into(), person_id: *person, club_id: club });
+                    }
+                }
+            }
+            Ok(all)
         })
     }
 
-    fn sign_link<'a>(&'a self, _tx: &'a mut PgConnection, _by: Asker<'a>, person: Uuid) -> Later<'a, Page> {
+    fn sign_link<'a>(&'a self, tx: &'a mut PgConnection, _by: Asker<'a>, person: Uuid, clubs: Clubs<'a>) -> Later<'a, Page> {
         Box::pin(async move {
-            open(&self.signed).push(person);
+            let at = wanted_by(tx, person, clubs).await?;
+            open(&self.signed).extend(at.into_iter().map(|club| (person, club)));
             Ok(Page { url: "https://harbor.example.com/sign#sample".into() })
         })
     }
 
-    fn receipts<'a>(&'a self, db: &'a mut PgConnection, payer: Uuid, after: Option<Uuid>, limit: i64) -> Later<'a, Vec<Receipt>> {
+    fn receipts<'a>(&'a self, db: &'a mut PgConnection, payer: Uuid, clubs: Clubs<'a>, after: Option<Uuid>, limit: i64) -> Later<'a, Vec<Receipt>> {
         Box::pin(async move {
             type Pays = (Uuid, Uuid, String, i64, String, NaiveDate);
             let row: Option<Pays> = sqlx::query_as(
                 "SELECT m.id, m.club_id, p.name, l.amount_minor, l.currency::text, m.starts_on FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
                  JOIN catalog.plan p ON p.id = m.plan_id JOIN memberships.membership_price_line l ON l.membership_id = m.id
-                 WHERE a.person_id = $1 AND p.billing_cadence = 'monthly' ORDER BY m.starts_on, m.id LIMIT 1",
+                 WHERE a.person_id = $1 AND p.billing_cadence = 'monthly' AND ($2::uuid[] IS NULL OR m.club_id = ANY($2)) ORDER BY m.starts_on, m.id LIMIT 1",
             )
             .bind(payer)
+            .bind(clubs)
             .fetch_optional(&mut *db)
             .await?;
             let Some((id, club_id, plan, amount_minor, currency, since)) = row else { return Ok(vec![]) };

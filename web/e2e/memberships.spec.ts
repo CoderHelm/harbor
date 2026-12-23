@@ -37,6 +37,43 @@ async function sell(page: Page, person: Row) {
   await expect(page.getByRole("button", { name: "Freeze", exact: true })).toBeVisible();
 }
 
+test("an email is put right by hand, with how the desk knows", async ({ page }) => {
+  const now = Date.now(), [old, right] = [`wren.${now}@example.com`, `wren.right.${now}@example.com`];
+  const person = await add<Row>(page, "/v1/people", { first_name: "Wren", last_name: `Sound ${now}`, email: old, home_club_id: await clubCalled(page, "Tidewater Harbour") });
+  await page.goto(`/members/${person.id}`);
+  await page.getByRole("button", { name: `Change the email ${old}` }).click();
+  const box = page.getByRole("dialog");
+  await expect(box.getByText(`We tell ${old} that it changed`)).toBeVisible();
+  await box.getByLabel("Email").fill(right);
+  await box.getByRole("button", { name: "Save" }).click();
+  await expect(box.getByLabel("How do you know it is theirs?")).toHaveAttribute("aria-invalid", "true");
+  await accessible(page);
+  await box.getByLabel("How do you know it is theirs?").fill("Came to the desk with a passport");
+  await box.getByRole("button", { name: "Save" }).click();
+  await expect(box).toBeHidden();
+  await expect(page.getByRole("link", { name: right })).toBeVisible();
+  await expect(page.getByRole("link", { name: old })).toHaveCount(0);
+  await page.goto("/activity");
+  await expect(page.getByText("Changed the email. Came to the desk with a passport").first()).toBeVisible();
+});
+
+test("whoever moves out is asked about their rights over a child", async ({ page }) => {
+  const [parent, child] = [await someone(page, "Cove"), await add<Row>(page, "/v1/people", { first_name: "Yara", last_name: `Cove ${Date.now()}`, birth_date: `${new Date().getUTCFullYear() - 8}-01-01`, home_club_id: await clubCalled(page, "Tidewater Harbour") })];
+  const home = await add<{ id: string; version: number }>(page, "/v1/households", { name: "Cove household", person_id: parent.id });
+  const joined = await page.request.post(`/v1/households/${home.id}/people`, { headers: { "x-harbor-request": "1", "if-match": `"${home.version}"` }, data: { person_id: child.id, role: "child" } });
+  expect(joined.ok(), await joined.text()).toBe(true);
+  await add(page, "/v1/relationships", { from_person_id: parent.id, to_person_id: child.id, kind: "guardian", rights: ["book_for", "pick_up"], ends_on: null });
+  await page.goto(`/members/${parent.id}/household`);
+  await page.getByRole("button", { name: `Change Wren ${parent.last_name}` }).click();
+  await page.getByRole("menuitem", { name: "Take out of the household" }).click();
+  const box = page.getByRole("dialog");
+  await expect(box.getByLabel("End these rights too")).toBeChecked();
+  await accessible(page);
+  await box.getByRole("button", { name: "Take out" }).click();
+  await expect(box).toBeHidden();
+  await expect(page.getByText(/^Nobody may book, pay or sign for Wren/)).toBeVisible();
+});
+
 // One of these is on another day than the club at any hour.
 for (const timezoneId of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
   test.describe(() => {

@@ -19,7 +19,7 @@ For another language, for an OAuth library, or when something is refused. To beg
      &state=...&code_challenge=...&code_challenge_method=S256
    ```
 
-2. The member comes back to `redirect_uri` with `code`, `state` and `iss`. Check that `state` is yours, and that `iss` is your Harbor if you know more than one. The code works once, within a minute.
+2. The member comes back to `redirect_uri` with `code`, `state` and `iss`. Check that `state` is yours, and that `iss` is your Harbor's address. An answer without `iss` is not from a Harbor that knows its address. The code works once, within a minute.
 
 3. Turn it into tokens:
 
@@ -45,7 +45,7 @@ They are random text. Do not take them apart, and do not count on their length.
 
 - **An access token** lasts ten minutes. `expires_in` says so.
 - **A refresh token** works once, and the answer has the next one. When the answer got lost on the way, send the same one again: within a minute, or at any time when it is tied to a key. Any other second use **ends the sign-in**, because two parties have it. So refresh once at a time.
-- A sign-in ends after 30 days without use, and after 90 days in all. It also ends when the club changes the email it was opened with, closes the record, or signs the member out, and when the member does.
+- A sign-in ends after 30 days without use, and after 90 days in all. It also ends when the club changes the email it was opened with, closes the record or makes it one with another, or signs the member out, and when the member does or changes their password.
 
 ## What an app may ask for
 
@@ -69,12 +69,13 @@ Every error has `type` and `detail`. Answers of `/v1/oauth/token` also have `err
 | `invalid_grant` | The code, refresh token or signed token has run out, was used before or was taken back. Sign in again |
 | `prove_again` (403) | Money and memberships need a sign-in from the last ten minutes. Send the member to the sign-in page once more, with `prompt=login`, and repeat the request |
 | `prove_better` (403) | The same, and a code by email was not enough, because other adults share that email. Tell them to use their passkey or password |
-| `email_unproven` (403) | The club has a new email for them. They sign in with that one once |
+| `email_unproven` (403) | The club has a new email for them. They sign in with that one once, or the club takes it away |
 | `scope_needed` (403) | Ask for the scope when signing in |
 | `invalid_client` (401) | The key or the secret is wrong, or the app was switched off |
 | `invalid_dpop_proof` | Read `detail`. Most often the method, the address or the clock |
 | `use_dpop_nonce` | Make the proof again with the value in `DPoP-Nonce` |
 | `address_needed` | Save Harbor's own address under **Settings**, **Members' sign-in** |
+| `consent_needed` | Another company runs the app, and the member has not agreed to this. Send them through Harbor's sign-in once. See [Keep your own sign-in](own-sign-in.md) |
 | `link_needed` | The member has to sign in with Harbor once. See [Keep your own sign-in](own-sign-in.md) |
 | `origin_refused` (403) | Add your site's address to the app's origins |
 | `access_denied` | The member said no |
@@ -82,6 +83,9 @@ Every error has `type` and `detail`. Answers of `/v1/oauth/token` also have `err
 
 ## Good to know
 
+- **An app for some clubs sees only those.** Bookings, memberships, documents, receipts, what is owed and children whom only other clubs know are not there, and their ids are not found.
+- An app of another company sees and ends only the sign-ins it made itself.
+- Requests are counted by address. For the long kind (IPv6) a whole home counts as one.
 - Harbor never says whether an email belongs to a member. The next page is the same either way.
 - When more than one adult has the same email, Harbor asks who is signing in.
 - With `may_join`, somebody new gives their name and birth date and can join. They have to be 18.

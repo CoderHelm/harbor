@@ -892,6 +892,166 @@ async fn a_club_brings_its_own_sign_in(pool: PgPool) {
     assert_eq!((w.me("Bearer", &live, None).await.status, swap(&good()).await.error()), (401, "unauthorized_client"));
 }
 
+/// An app of the club with a secret and the club's own sign-in, and Ada's account there linked to her.
+struct Linked {
+    own: Own,
+    secret: String,
+    staff: common::Browser,
+    path: String,
+}
+
+impl Linked {
+    async fn new(w: &World) -> Linked {
+        let (own, staff) = (Own { key: Device::new() }, w.staff().await);
+        let secret = staff.post(&format!("/v1/apps/{}/secret", w.id), json!({})).await.body["secret"].as_str().unwrap().to_string();
+        let it = Linked { own, secret, staff, path: format!("/v1/apps/{}/own-sign-in", w.id) };
+        assert_eq!(it.keys(it.own.keys()).await, 200);
+        it.link(w).await;
+        it
+    }
+    async fn keys(&self, keys: Value) -> u16 {
+        self.staff.send("PUT", &self.path, None, Some(json!({ "issuer": ISSUER, "keys": keys }))).await.status.as_u16()
+    }
+    /// Signed in with a code by email.
+    async fn ada(&self, w: &World) -> Value {
+        let page = w.open(&[]).await;
+        let mut back = page.by_code(ADA).await;
+        for _ in 0..2 {
+            if back.status == 200 {
+                let offered = back.text.contains("data-passkey=\"new\"");
+                back = page.post("/v1/oauth/go-on", if offered { &[] } else { &[("agree", "yes")] }).await;
+            }
+        }
+        let code = back.answer()["code"].clone();
+        let fields = [
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", BACK),
+            ("code_verifier", common::members::VERIFIER),
+            ("client_secret", &self.secret),
+        ];
+        w.token(&[], &fields).await.body
+    }
+    async fn link(&self, w: &World) {
+        let ada = self.ada(w).await;
+        let me = common::Client::new(&w.app).with("authorization", &format!("Bearer {}", text(&ada, "access_token")));
+        let r = me.send("POST", "/v1/me/identity", Some(json!({ "token": self.own.token(json!({}), json!({})) }))).await;
+        assert_eq!(r.status, 204, "{}", r.body);
+    }
+    async fn swap(&self, w: &World, more: &[(&str, &str)]) -> Reply {
+        w.run("DELETE FROM members.rate").await;
+        let token = self.own.token(json!({}), json!({}));
+        let mut all = vec![("client_secret", self.secret.as_str()), ("grant_type", EXCHANGE), ("subject_token_type", JWT), ("subject_token", &token)];
+        all.extend_from_slice(more);
+        w.token(&[], &all).await
+    }
+    /// Says which company runs the app.
+    async fn run_by(&self, w: &World, company: &str) {
+        let path = format!("/v1/apps/{}/proof", w.id);
+        let at = self.staff.get(&path).await.body["version"].as_i64();
+        assert_eq!(self.staff.send("PUT", &path, at, Some(json!({ "run_by": company, "needs_key": false }))).await.status, 200);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_company_gets_with_its_own_sign_in_what_the_member_agreed_to(pool: PgPool) {
+    let w = World::new(pool).await;
+    let it = Linked::new(&w).await;
+    assert_eq!(it.swap(&w, &[]).await.status, 200, "the club's own app needs no consent");
+    // Another company takes the app over. Nobody has agreed to it, and what was set up for the one before is gone.
+    it.run_by(&w, "Example Fitness").await;
+    assert_ne!(it.swap(&w, &[]).await.status, 200);
+    assert_eq!(w.count("SELECT (SELECT count(*) FROM members.identity) + (SELECT count(*) FROM members.own_sign_in)").await, 0);
+
+    assert_eq!(it.keys(it.own.keys()).await, 200);
+    it.link(&w).await;
+    set(&w, "UPDATE members.consent SET scopes = '{profile}'").await;
+    let made = it.swap(&w, &[]).await;
+    assert_eq!((made.status, made.body["scope"].as_str()), (200, Some("profile")), "{}", made.text);
+    let more = it.swap(&w, &[("scope", "profile billing")]).await;
+    assert_eq!((more.status, more.error()), (400, "consent_needed"), "{}", more.text);
+    set(&w, "DELETE FROM members.consent").await;
+    assert_eq!(it.swap(&w, &[]).await.error(), "consent_needed");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_app_that_was_taken_back_stays_out(pool: PgPool) {
+    let w = World::new(pool).await;
+    let it = Linked::new(&w).await;
+    it.run_by(&w, "Example Fitness").await;
+    it.keys(it.own.keys()).await;
+    it.link(&w).await;
+    let live = it.swap(&w, &[]).await.body;
+    assert_eq!(w.me("Bearer", &live, None).await.status, 200);
+    let v = visit(&w, ADA).await;
+    assert!(v.act(&[("act", "app_end"), ("id", &w.id.to_string())]).await.text.contains("can no longer see anything"));
+    // At the very next request, whatever the app tries.
+    assert_eq!(w.me("Bearer", &live, None).await.status, 401);
+    let again = it.swap(&w, &[]).await;
+    assert_eq!((again.status, w.count("SELECT count(*) FROM members.identity").await), (400, 0), "{}", again.text);
+    // Agreeing once more does not bring the link back by itself.
+    it.ada(&w).await;
+    assert_eq!(it.swap(&w, &[]).await.error(), "link_needed");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_signing_key_that_is_taken_out_ends_what_it_signed(pool: PgPool) {
+    let w = World::new(pool).await;
+    let it = Linked::new(&w).await;
+    let (own, by_code) = (it.swap(&w, &[]).await.body, it.ada(&w).await);
+    let mut next = Device::new().jwk();
+    next["kid"] = json!("k2");
+    let mut both = it.own.keys();
+    both["keys"].as_array_mut().unwrap().push(next.clone());
+    assert_eq!(it.keys(both).await, 200);
+    assert_eq!(w.me("Bearer", &own, None).await.status, 200, "a second key ends nothing");
+    // The same name for another key is another key.
+    next["kid"] = json!("k1");
+    assert_eq!(it.keys(json!({ "keys": [next] })).await, 200);
+    assert_eq!((w.me("Bearer", &own, None).await.status, w.me("Bearer", &by_code, None).await.status), (401, 200));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_exchange_does_not_outlive_what_ends_at_the_same_moment(pool: PgPool) {
+    let w = World::new(pool).await;
+    let it = Linked::new(&w).await;
+    set(&w, "UPDATE members.session SET ended_at = now(), ended_why = 'by_member'").await;
+    for sql in [
+        "UPDATE people.person_contact SET ended_at = now(), is_primary = false WHERE value = 'ada@example.com' AND person_id = (SELECT id FROM people.person WHERE first_name = 'Ada')",
+        "WITH a AS (UPDATE members.app SET ended_at = now() RETURNING id) UPDATE members.session SET ended_at = now(), ended_why = 'app_ended' WHERE app_id IN (SELECT id FROM a) AND ended_at IS NULL",
+    ] {
+        let mut tx = w.app.pool.begin().await.unwrap();
+        sqlx::query(sql).execute(&mut *tx).await.unwrap();
+        let end = async {
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            tx.commit().await.unwrap();
+        };
+        let (made, ()) = tokio::join!(it.swap(&w, &[]), end);
+        assert_ne!(made.status, 200, "{sql}: {}", made.text);
+        assert_eq!(w.count("SELECT count(*) FROM members.session WHERE ended_at IS NULL").await, 0, "{sql}");
+        set(&w, "UPDATE people.person_contact SET ended_at = NULL WHERE value = 'ada@example.com'").await;
+        set(&w, "INSERT INTO members.identity (id, person_id, email, app_id, issuer, subject) SELECT gen_random_uuid(), p.id, 'ada@example.com', a.id, 'https://login.example.com', 'm-1' FROM people.person p, members.app a WHERE p.first_name = 'Ada' ON CONFLICT DO NOTHING").await;
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn another_password_ends_the_other_sign_ins(pool: PgPool) {
+    let w = World::new(pool).await;
+    set(&w, "UPDATE members.setting SET password = 'alone'").await;
+    let (first, second) = (visit(&w, ADA).await, visit(&w, ADA).await);
+    let ada = w.sign_in(ADA, None).await;
+    assert!(first.act(&[("act", "password_set"), ("password", GOOD)]).await.text.contains("saved"));
+    assert_eq!(w.me("Bearer", &ada, None).await.status, 200, "a first password takes nothing away");
+    for fields in [&[("act", "password_set"), ("password", "copper violin meadow ferry")][..], &[("act", "password_remove")]] {
+        set(&w, "DELETE FROM members.rate").await;
+        let ada = w.sign_in(ADA, None).await;
+        assert_eq!(first.act(fields).await.status, 200);
+        assert_eq!(w.me("Bearer", &ada, None).await.status, 401, "{fields:?}");
+        assert_eq!((first.show().await.status, second.show().await.text.contains("Ada Moss")), (200, false), "this one is kept");
+        assert!(first.show().await.text.contains("Ada Moss"));
+    }
+}
+
 // ------------------------------------------------- one kind of token for another
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

@@ -20,9 +20,11 @@ Everything both records have comes together: memberships, balances, bookings, no
 
 Links and numbers of either record keep working.
 
+The person is signed out of every website and app, and sets up passkeys and passwords again. If the emails differ, Harbor writes to both, and whoever reads one can say that it was not them. Harbor may ask you to sign in again before it joins the two.
+
 ## What can go wrong
 
-Harbor warns you in red when the two may be two people, such as when their birth dates differ or both came to the same class. Stop and ask before you go on.
+Harbor warns you in red when the two may be two people, such as when their birth dates or emails differ or both came to the same class. Stop and ask before you go on.
 
 | What it says | What to do |
 | --- | --- |

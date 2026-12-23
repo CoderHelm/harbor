@@ -138,7 +138,7 @@ function End({ app, onClose }: { app: App; onClose: () => void }) {
   const go = useNavigate();
   const [key] = useState(once);
   const end = useMutation({
-    mutationFn: () => ask(api.DELETE("/v1/apps/{id}", { params: { path: { id: app.id } }, headers: key })),
+    mutationFn: () => sure(() => api.DELETE("/v1/apps/{id}", { params: { path: { id: app.id } }, headers: key })),
     onSuccess: async () => { await client.invalidateQueries({ queryKey: ["apps"] }); toast(`${app.name} is switched off.`); go("/developers", { replace: true }); },
   });
   return (

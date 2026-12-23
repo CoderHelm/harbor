@@ -54,7 +54,8 @@ ALTER TABLE members.session
   ADD CHECK ((key_print IS NULL) = (key_point IS NULL) OR code_used_at IS NULL);
 UPDATE members.session s SET idle_until = (SELECT max(t.expires_at) FROM members.token t WHERE t.session_id = s.id AND t.kind = 'refresh');
 ALTER TABLE members.session DROP CONSTRAINT session_ended_why_check, ADD CONSTRAINT session_ended_why_check
-  CHECK (ended_why IN ('signed_out', 'reused', 'app_ended', 'by_member', 'by_staff', 'email_ended', 'email_objected', 'person_closed', 'person_merged', 'not_adult', 'right_ended'));
+  CHECK (ended_why IN ('signed_out', 'reused', 'app_ended', 'by_member', 'by_staff', 'email_ended', 'email_objected', 'person_closed', 'person_merged', 'not_adult', 'right_ended',
+    'code_failed', 'password_changed'));
 
 -- The token that took the place of this one. A used token without it was given up.
 ALTER TABLE members.token ADD COLUMN replaced_by text;
@@ -75,6 +76,9 @@ CREATE TABLE members.email_change (
   -- those that are told
   before       text[] NOT NULL CHECK (cardinality(before) > 0),
   made_at      timestamptz NOT NULL DEFAULT now(),
+  -- when somebody began to send it, how often that was tried, and when it had left
+  taken_at     timestamptz,
+  tries        int NOT NULL DEFAULT 0,
   told_at      timestamptz,
   object_hash  text UNIQUE,
   -- when somebody signed in with the new one
@@ -87,34 +91,62 @@ CREATE TABLE members.email_change (
 CREATE INDEX email_change_person ON members.email_change (person_id, made_at);
 CREATE INDEX email_change_untold ON members.email_change (made_at) WHERE told_at IS NULL;
 
-CREATE FUNCTION members.email_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+-- Writes down that somebody has an email that the ones before it did not know of. An email that is itself in
+-- doubt is not asked about the next one.
+CREATE FUNCTION members.note_email(who uuid, new_one text, known text[]) RETURNS void LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+  IF lower(new_one) = ANY(known) THEN RETURN; END IF;
+  known := ARRAY(SELECT DISTINCT k FROM unnest(known) k WHERE NOT EXISTS (
+    SELECT 1 FROM members.email_change c WHERE c.person_id = who AND c.email = k AND c.objected_at IS NOT NULL AND c.settled_at IS NULL) ORDER BY k);
+  IF cardinality(known) > 0 THEN
+    INSERT INTO members.email_change (person_id, email, before) VALUES (who, lower(new_one), known);
+  END IF;
+END $$;
+
+-- The emails somebody had until now, or else the last one that worked. What came in together is not older.
+CREATE FUNCTION members.emails_before(who uuid, leave_out uuid[], more text[]) RETURNS text[] LANGUAGE plpgsql STABLE AS $$
 DECLARE
   known text[];
 BEGIN
-  IF TG_OP = 'UPDATE' THEN
-    -- Making two records one moves an email that was known already.
-    IF NEW.person_id <> OLD.person_id OR lower(NEW.value) = lower(OLD.value) THEN RETURN NULL; END IF;
-  END IF;
-  -- The ones that worked until now, or else the last that did. What came in together with this one is not older.
-  SELECT array_agg(DISTINCT lower(c.value)) INTO known FROM people.person_contact c
-    WHERE c.person_id = NEW.person_id AND c.kind = 'email' AND c.id <> NEW.id AND c.created_at < now() AND (c.ended_at IS NULL OR c.ended_at >= now());
-  IF TG_OP = 'UPDATE' AND OLD.created_at < now() THEN
-    known := known || lower(OLD.value);
-  END IF;
-  IF known IS NULL THEN
-    SELECT ARRAY[lower(c.value)] INTO known FROM people.person_contact c
-      WHERE c.person_id = NEW.person_id AND c.kind = 'email' AND c.id <> NEW.id AND c.created_at < now() ORDER BY c.ended_at DESC LIMIT 1;
-  END IF;
-  known := array_remove(known, lower(NEW.value));
-  IF cardinality(known) > 0 THEN
-    INSERT INTO members.email_change (person_id, email, before) VALUES (NEW.person_id, lower(NEW.value), known);
-  END IF;
+  SELECT coalesce(more, '{}') || coalesce(array_agg(lower(c.value)), '{}') INTO known FROM people.person_contact c
+    WHERE c.person_id = who AND c.kind = 'email' AND c.id <> ALL(leave_out) AND c.created_at < now() AND (c.ended_at IS NULL OR c.ended_at >= now());
+  IF cardinality(known) > 0 THEN RETURN known; END IF;
+  RETURN ARRAY(SELECT lower(c.value) FROM people.person_contact c
+    WHERE c.person_id = who AND c.kind = 'email' AND c.id <> ALL(leave_out) AND c.created_at < now() ORDER BY c.ended_at DESC LIMIT 1);
+END $$;
+
+CREATE FUNCTION members.email_added() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM members.note_email(NEW.person_id, NEW.value, members.emails_before(NEW.person_id, ARRAY[NEW.id], NULL));
   RETURN NULL;
 END $$;
 CREATE TRIGGER email_added AFTER INSERT ON people.person_contact
-  FOR EACH ROW WHEN (NEW.kind = 'email' AND NEW.ended_at IS NULL) EXECUTE FUNCTION members.email_changes();
-CREATE TRIGGER email_changed AFTER UPDATE ON people.person_contact
-  FOR EACH ROW WHEN (NEW.kind = 'email' AND NEW.ended_at IS NULL AND OLD.kind = 'email') EXECUTE FUNCTION members.email_changes();
+  FOR EACH ROW WHEN (NEW.kind = 'email' AND NEW.ended_at IS NULL) EXECUTE FUNCTION members.email_added();
+
+-- Another value, another person, another kind, or one that was over: all of them give somebody an email they did
+-- not have. Rows that change together are looked at together, so none passes as known because of another.
+CREATE FUNCTION members.emails_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  r record;
+  changed uuid[] := ARRAY(SELECT id FROM is_now);
+BEGIN
+  FOR r IN SELECT n.person_id, n.value FROM is_now n JOIN was w USING (id)
+    WHERE n.kind = 'email' AND n.ended_at IS NULL
+      AND NOT (w.kind = 'email' AND w.ended_at IS NULL AND w.person_id = n.person_id AND lower(w.value) = lower(n.value))
+    ORDER BY n.id
+  LOOP
+    PERFORM members.note_email(r.person_id, r.value, members.emails_before(r.person_id, changed, ARRAY(
+      SELECT lower(w.value) FROM was w WHERE w.person_id = r.person_id AND w.kind = 'email' AND w.created_at < now() AND (w.ended_at IS NULL OR w.ended_at >= now()))));
+  END LOOP;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER emails_changed AFTER UPDATE ON people.person_contact
+  REFERENCING OLD TABLE AS was NEW TABLE AS is_now FOR EACH STATEMENT EXECUTE FUNCTION members.emails_changed();
+
+-- Whether somebody still has an email that nobody has signed in with since it came.
+CREATE FUNCTION members.email_waits(who uuid) RETURNS boolean LANGUAGE sql STABLE
+  RETURN EXISTS (SELECT 1 FROM members.email_change c JOIN people.person_contact k ON k.person_id = c.person_id AND lower(k.value) = c.email
+    WHERE c.person_id = who AND c.proved_at IS NULL AND c.settled_at IS NULL AND k.kind = 'email' AND k.ended_at IS NULL);
 
 -- What a member can sign in with besides a code. Each stands on the email it was made with, and goes with it.
 
@@ -236,19 +268,31 @@ CREATE FUNCTION members.forget_ways(who uuid, only_email text) RETURNS void LANG
   DELETE FROM members.visit WHERE person_id = who AND email = coalesce(only_email, email);
 $$;
 
-CREATE OR REPLACE FUNCTION members.end_sessions(who uuid, why text) RETURNS bigint LANGUAGE plpgsql VOLATILE AS $$
+-- When somebody was last signed out everywhere. A sign-in that was under way then is not finished.
+CREATE TABLE members.signed_out (
+  person_id  uuid PRIMARY KEY REFERENCES people.person (id),
+  at         timestamptz NOT NULL
+);
+
+-- All sign-ins of somebody but the visit they are doing this from.
+CREATE FUNCTION members.end_others(who uuid, why text, this_visit uuid) RETURNS bigint LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
   n bigint;
 BEGIN
+  IF who IS NULL THEN RETURN 0; END IF;
   UPDATE members.session SET ended_at = now(), ended_why = why WHERE person_id = who AND ended_at IS NULL;
   GET DIAGNOSTICS n = ROW_COUNT;
-  DELETE FROM members.visit WHERE person_id = who;
+  DELETE FROM members.visit WHERE person_id = who AND id IS DISTINCT FROM this_visit;
+  INSERT INTO members.signed_out (person_id, at) VALUES (who, clock_timestamp()) ON CONFLICT (person_id) DO UPDATE SET at = excluded.at;
   -- What was set up by whoever should not have been in goes too.
   IF why IN ('email_objected', 'person_closed', 'person_merged', 'not_adult') THEN
     PERFORM members.forget_ways(who, NULL);
   END IF;
   RETURN n;
 END $$;
+
+CREATE OR REPLACE FUNCTION members.end_sessions(who uuid, why text) RETURNS bigint LANGUAGE sql VOLATILE
+  RETURN members.end_others(who, why, NULL);
 
 CREATE OR REPLACE FUNCTION members.email_ends() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -265,12 +309,13 @@ DROP TRIGGER right_ends ON people.relationship;
 DROP FUNCTION members.right_ends();
 
 -- Whether these ways of proving who somebody is are enough for money. A code to a mailbox that other adults read
--- is not, once there is something better. Nor is a password from another system.
+-- is not, once there is something better that is switched on. Nor is a password from another system.
 CREATE FUNCTION members.strong(who uuid, with_email text, ways text[]) RETURNS boolean LANGUAGE sql STABLE
   RETURN ways && ARRAY['passkey', 'password', 'provider', 'own'] OR ('email' = ANY(ways) AND NOT (
     EXISTS (SELECT 1 FROM people.person_contact c JOIN people.person p ON p.id = c.person_id
       WHERE c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = with_email AND c.person_id <> who AND people.is_adult(p))
-    AND (EXISTS (SELECT 1 FROM members.passkey k WHERE k.person_id = who) OR EXISTS (SELECT 1 FROM members.password w WHERE w.person_id = who))));
+    AND EXISTS (SELECT 1 FROM members.setting s WHERE (s.passkeys AND EXISTS (SELECT 1 FROM members.passkey k WHERE k.person_id = who))
+      OR (s.password <> 'off' AND EXISTS (SELECT 1 FROM members.password w WHERE w.person_id = who)))));
 
 -- Nobody signs in as somebody whose old email objected, until staff have settled it.
 CREATE OR REPLACE FUNCTION people.kept_out(who uuid) RETURNS boolean LANGUAGE sql STABLE
@@ -282,4 +327,4 @@ CREATE OR REPLACE FUNCTION people.kept_out(who uuid) RETURNS boolean LANGUAGE sq
 CREATE VIEW members.live_sign_in AS
   SELECT s.id AS session_id, s.person_id, s.app_id, s.key_point, least(s.expires_at, s.idle_until) AS live_until
   FROM members.session s JOIN members.app a ON a.id = s.app_id JOIN people.person p ON p.id = s.person_id
-  WHERE s.ended_at IS NULL AND s.code_used_at IS NOT NULL AND least(s.expires_at, s.idle_until) > now() AND a.ended_at IS NULL AND people.may_sign_in(p);
+  WHERE s.ended_at IS NULL AND s.code_used_at IS NOT NULL AND s.idle_until IS NOT NULL AND least(s.expires_at, s.idle_until) > now() AND a.ended_at IS NULL AND people.may_sign_in(p);

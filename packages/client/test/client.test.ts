@@ -80,7 +80,7 @@ test("signing in uses PKCE, answers only its own question, and works once", asyn
   assert.equal(await harbor.signIn.finish(redirect), null);
   assert.equal(await harbor.signIn.finish(`${redirect}?code=c&state=somebody-elses`), null);
   assert.equal(seen.length, 0);
-  assert.equal(await harbor.signIn.finish(`${redirect}?code=c1&state=${ask1.state}`), "https://www.example.com/schedule");
+  assert.equal(await harbor.signIn.finish(`${redirect}?code=c1&iss=${url}&state=${ask1.state}`), "https://www.example.com/schedule");
   const sent = Object.fromEntries(new URLSearchParams(seen[0]?.body));
   assert.equal(createHash("sha256").update(sent.code_verifier ?? "").digest("base64url"), ask1.code_challenge);
   assert.deepEqual([sent.code, sent.redirect_uri], ["c1", redirect]);
@@ -89,7 +89,7 @@ test("signing in uses PKCE, answers only its own question, and works once", asyn
   assert.equal(seen[1]?.headers.get("authorization"), "Bearer a1");
 
   const next = new URL(await harbor.signIn.address());
-  await assert.rejects(harbor.signIn.finish(`${redirect}?error=invalid_scope&error_description=No.&state=${next.searchParams.get("state")}`), { type: "invalid_scope", detail: "No." });
+  await assert.rejects(harbor.signIn.finish(`${redirect}?error=invalid_scope&error_description=No.&iss=${url}&state=${next.searchParams.get("state")}`), { type: "invalid_scope", detail: "No." });
 });
 
 test("many requests at once refresh once, and a refused refresh signs out", async () => {
@@ -186,12 +186,34 @@ test("tokens are tied to the phone, and every try has a proof of its own", async
 });
 
 test("a Harbor without an address gives tokens that are tied to nothing", async () => {
-  const { seen, fetch } = fake(json({ error: "address_needed" }, 400), tokens(1), json({}));
+  const nameless = json({ type: "address_needed" }, 404);
+  const { seen, fetch } = fake(nameless, json({ error: "address_needed" }, 400), tokens(1), json({}));
   const open = async (address: string, to: string) => `${to}?code=c&state=${new URL(address).searchParams.get("state")}`;
-  const harbor = createHarbor({ url, key: "hbp_x", redirect, fetch, store: memory(), device: await phone(), open });
+  const options = { url, key: "hbp_x", redirect, store: memory(), device: await phone(), open };
+  const harbor = createHarbor({ ...options, fetch });
   assert.equal(await harbor.signIn.start(), true);
   await ask(harbor.api.GET("/v1/me"));
-  assert.deepEqual(seen.map((s) => [s.headers.has("dpop"), s.headers.get("authorization")]), [[true, null], [false, null], [false, "Bearer a1"]]);
+  assert.deepEqual(seen.map((s) => [s.headers.has("dpop"), s.headers.get("authorization")]), [[false, null], [true, null], [false, null], [false, "Bearer a1"]]);
+  // Every other Harbor says who it is. An answer that does not is somebody else's, and its code is not used.
+  for (const about of [json({ issuer: url }), json({}, 404), gone]) {
+    const { seen, fetch } = fake(about, tokens(1));
+    await assert.rejects(createHarbor({ ...options, store: memory(), fetch }).signIn.start(), { type: "wrong_issuer" });
+    assert.equal(seen.filter((s) => s.path === "/v1/oauth/token").length, 0);
+  }
+});
+
+test("an app can refuse tokens that anybody can use who reads them", async () => {
+  const open = async (address: string, to: string) => `${to}?code=c&iss=${url}&state=${new URL(address).searchParams.get("state")}`;
+  const options = { url, key: "hbp_x", redirect, open, tiedOnly: true };
+  for (const [device, answers, type] of [
+    [await phone(), [json({ type: "address_needed", error: "address_needed" }, 400), tokens(1)], "address_needed"],
+    [await phone(), [tokens(1)], "not_tied"],
+    [false, [tokens(1)], "no_key"],
+  ] as const) {
+    const [store, { fetch }] = [memory(), fake(...answers)];
+    await assert.rejects(createHarbor({ ...options, device, store, fetch }).signIn.start(), { type });
+    assert.equal(store.getItem("harbor.hbp_x"), null);
+  }
 });
 
 test("signing out ends it here even when the network is gone", async () => {

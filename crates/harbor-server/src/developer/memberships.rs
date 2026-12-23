@@ -79,11 +79,13 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
            coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= greatest(m.starts_on, platform.today(m.club_id))
              AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id))), 0)::bigint AS amount_minor, m.commitment_ends_on, pl.notice_days
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN platform.club c ON c.id = m.club_id JOIN billing.account a ON a.id = m.account_id
-         WHERE a.person_id = $1 OR EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.membership_id = m.id AND mp.person_id = ANY($2) AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id)))
+         WHERE ($3::uuid[] IS NULL OR m.club_id = ANY($3))
+           AND (a.person_id = $1 OR EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.membership_id = m.id AND mp.person_id = ANY($2) AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id))))
          ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], m.state), m.starts_on DESC, m.id",
     )
     .bind(me.id)
     .bind(&people)
+    .bind(me.site.at())
     .fetch_all(&mut *db)
     .await?;
     let mut all = Vec::with_capacity(rows.len());
@@ -124,13 +126,15 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
     Ok(Json(all))
 }
 
-/// Only the member who pays may change a membership. For anybody else there is no such membership.
+/// Only the member who pays may change a membership, and only through an app of its club. For anybody else there is no such membership.
 async fn mine(db: &mut PgConnection, me: &Member, id: Uuid) -> Result<()> {
     let pays: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = $1 AND a.person_id = $2 AND m.state <> 'ended')",
+        "SELECT EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = $1 AND a.person_id = $2 AND m.state <> 'ended'
+           AND ($3::uuid[] IS NULL OR m.club_id = ANY($3)))",
     )
     .bind(id)
     .bind(me.id)
+    .bind(me.site.at())
     .fetch_one(db)
     .await?;
     if pays { Ok(()) } else { Err(Error::not_found("membership")) }

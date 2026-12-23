@@ -21,13 +21,17 @@ Two things are kept apart. A **household** says who belongs together. **Who may 
 
 If they are in another household, tick **Leaves the household they are in now**.
 
+To take somebody out, open the menu beside them and choose **Take out of the household**. What they may do for the others stays. When it is about a child, Harbor asks whether **these rights end too**.
+
 ## Say who may do what
 
 1. Under **Who may do what**, press **Add**.
 2. Choose the other person and what they are to each other.
 3. Tick what is allowed: book, pay, see everything, sign, pick up.
 4. If it should end by itself, choose a last day.
-5. Press **Add**.
+5. Press **Add**. Harbor may ask you to sign in again first.
+
+You can give more rights only when both people are known at your clubs. Taking rights away needs neither.
 
 A child whose parents live apart can be in one household, with both parents allowed to book and to pick up.
 

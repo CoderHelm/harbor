@@ -467,13 +467,21 @@ pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<
     change.finish(&app, answer).await
 }
 
-/// Take someone out of a household. Their memberships, ties and rights stay as they are.
-#[utoipa::path(post, path = "/v1/household-people/{id}/leave", operation_id = "leaveHousehold", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
-    responses((status = 200, body = Home), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn leave(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+#[derive(Serialize, Deserialize, Default, ToSchema)]
+pub struct Leaving {
+    /// Ties of this person that end with it, such as the rights over a child they no longer live with.
+    #[serde(default)]
+    pub end_ties: Vec<Uuid>,
+}
+
+/// Take someone out of a household. Their memberships stay as they are, and so do their ties and rights unless you name them.
+#[utoipa::path(post, path = "/v1/household-people/{id}/leave", operation_id = "leaveHousehold", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = Option<Leaving>,
+    responses((status = 200, body = Home), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
+pub async fn leave(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Option<Json<Leaving>>) -> Result<Answer> {
+    let body = body.unwrap_or_default().0;
     let clubs = caller.clubs("people.write")?;
     let expected = change::expected_version(&headers)?;
-    let mut change = match change::begin(&app, &caller, &headers, &json!({}), &format!("POST /v1/household-people/{id}/leave {expected}")).await? {
+    let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/household-people/{id}/leave {expected}")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
     };
@@ -481,6 +489,14 @@ pub async fn leave(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let (_, person, _) = place(tx, id, expected, &clubs).await?;
     let name = full_name(tx, person).await?;
     let made = depart(tx, &caller, id, &name).await?;
+    for t in body.end_ties {
+        let t = tie(tx, t).await?;
+        our_tie(tx, &t, &clubs).await?;
+        if ![t.from_person_id, t.to_person_id].contains(&person) {
+            return Err(Error::not_found("tie"));
+        }
+        stop(tx, &caller, &t).await?;
+    }
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -554,6 +570,30 @@ async fn our_tie(db: &mut PgConnection, t: &TieMade, clubs: &Option<Vec<Uuid>>) 
     if is { Ok(()) } else { Err(Error::not_found("tie")) }
 }
 
+/// Both are known here. More rights over somebody is something only a club that knows them decides.
+async fn both_ours(db: &mut PgConnection, t: &TieMade, clubs: &Option<Vec<Uuid>>) -> Result<()> {
+    let is: bool = sqlx::query_scalar("SELECT people.at_clubs($1, $3) AND people.at_clubs($2, $3)")
+        .bind(t.from_person_id)
+        .bind(t.to_person_id)
+        .bind(clubs)
+        .fetch_one(db)
+        .await?;
+    if is { Ok(()) } else { Err(Error::not_found("tie")) }
+}
+
+/// No rights from this moment, whatever the day says.
+async fn stop(tx: &mut PgConnection, caller: &Caller, before: &TieMade) -> Result<TieMade> {
+    sqlx::query("UPDATE people.relationship SET rights = '{}', ends_on = greatest(platform.today(NULL) - 1, starts_on), version = version + 1, updated_at = now() WHERE id = $1")
+        .bind(before.id)
+        .execute(&mut *tx)
+        .await?;
+    let made = tie(tx, before.id).await?;
+    let (from, to) = (full_name(tx, made.from_person_id).await?, full_name(tx, made.to_person_id).await?);
+    let was = json!({ "rights": before.rights, "ends_on": before.ends_on });
+    tie_told(tx, caller, "relationship.ended", &made, Some(was), "Rights ended", format!("{from} can no longer {} {to}.", in_words(&before.rights))).await?;
+    Ok(made)
+}
+
 async fn tie_told(db: &mut PgConnection, caller: &Caller, action: &str, t: &TieMade, before: Option<Value>, title: &str, says: String) -> Result<()> {
     let actor = caller.actor();
     for p in [t.from_person_id, t.to_person_id] {
@@ -585,11 +625,12 @@ async fn old_enough(db: &mut PgConnection, person: Uuid, name: &str, rights: &[S
     Ok(())
 }
 
-/// Give one person rights for another.
+/// Give one person rights for another. A person who signed in within the last ten minutes does this, at a club that knows both.
 #[utoipa::path(post, path = "/v1/relationships", operation_id = "addRelationship", tag = "People", request_body = NewTie,
-    responses((status = 201, body = TieMade), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = TieMade), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewTie>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    caller.proved_person()?;
     if body.from_person_id == body.to_person_id {
         return Err(Error::invalid("to_person_id", "Choose someone else. Nobody needs rights for themselves."));
     }
@@ -645,13 +686,14 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
     change.finish(&app, answer).await
 }
 
-/// Change what one person may do for another, or until when.
+/// Change what one person may do for another, or until when. More rights or a later end needs what giving them needs. Less of either does not.
 #[utoipa::path(patch, path = "/v1/relationships/{id}", operation_id = "changeRelationship", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = TieChange,
-    responses((status = 200, body = TieMade), (status = 412, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 200, body = TieMade), (status = 403, body = Problem), (status = 404, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TieChange>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
     let expected = change::expected_version(&headers)?;
     let given = rights(&body.rights)?;
+    let today = crate::db::today(&mut *app.pool.acquire().await?, None).await?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/relationships/{id} {expected}")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -662,9 +704,15 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
     if before.version != expected {
         return Err(Error::stale());
     }
+    let over = before.ends_on.is_some_and(|d| d < today);
+    let longer = before.ends_on.is_some_and(|was| body.ends_on.is_none_or(|now| now > was));
+    if over || longer || given.iter().any(|g| !before.rights.contains(g)) {
+        both_ours(tx, &before, &clubs).await?;
+        caller.proved_person()?;
+    }
     let (from, to) = (full_name(tx, before.from_person_id).await?, full_name(tx, before.to_person_id).await?);
     old_enough(tx, before.from_person_id, &from, &given).await?;
-    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = greatest($3, starts_on), version = version + 1, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = CASE WHEN $3::date IS NOT NULL THEN greatest($3, starts_on) END, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(&given)
         .bind(body.ends_on)
@@ -694,15 +742,7 @@ pub async fn end_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     if before.version != expected {
         return Err(Error::stale());
     }
-    // No rights from this moment, whatever the day says.
-    sqlx::query("UPDATE people.relationship SET rights = '{}', ends_on = greatest(platform.today(NULL) - 1, starts_on), version = version + 1, updated_at = now() WHERE id = $1")
-        .bind(id)
-        .execute(&mut **tx)
-        .await?;
-    let made = tie(tx, id).await?;
-    let (from, to) = (full_name(tx, made.from_person_id).await?, full_name(tx, made.to_person_id).await?);
-    let was = json!({ "rights": before.rights, "ends_on": before.ends_on });
-    tie_told(tx, &caller, "relationship.ended", &made, Some(was), "Rights ended", format!("{from} can no longer {} {to}.", in_words(&before.rights))).await?;
+    let made = stop(tx, &caller, &before).await?;
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
     change.finish(&app, answer).await
 }

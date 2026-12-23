@@ -56,13 +56,17 @@ pub async fn tell_way(app: &App, to: &str, what: &str) {
 /// whoever reads the old one may not be the member any more.
 pub async fn send_change(app: &App, change: Uuid, to: &[String], name: &str, link: Option<&str>) -> Result<()> {
     let object = link.map_or_else(|| "tell the club at once.".to_string(), |l| format!("open this link and the club stops it:\n{l}"));
+    let mut all = Ok(());
     for (n, to) in to.iter().enumerate() {
         let text = format!(
-            "To: {to}\nSubject: Your email at the club was changed\n\nHello {name},\n\nThe club has another email for you now, and you sign in with that one.\n\nIf you asked for this, you do not need to do anything. If you did not, {object}\n"
+            "To: {to}\nSubject: Your email at the club was changed\n\nHello {name},\n\nThe club has another email for you now, and whoever reads it can sign in as you.\n\nIf you asked for this, you do not need to do anything. If you did not, {object}\n"
         );
-        app.files.put(&format!("mail/{change}-{n}.txt"), text.into_bytes()).await?;
+        // One that cannot be reached keeps nobody else from being told.
+        if let Err(e) = app.files.put(&format!("mail/{change}-{n}.txt"), text.into_bytes()).await {
+            all = Err(e.into());
+        }
     }
-    Ok(())
+    all
 }
 
 /// On a developer's machine the message is a file. Anywhere else there is no way out yet, and

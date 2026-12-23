@@ -140,9 +140,14 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         None => Own::read_with(tx).await?.address.ok_or_else(|| Error::invalid("audience", "Save Harbor's own address first, or write an audience."))?,
     };
     let before = saved(tx, id).await?;
-    if before.as_ref().is_some_and(|b| b.issuer != issuer) {
+    let other_issuer = before.as_ref().is_some_and(|b| b.issuer != issuer);
+    if other_issuer {
         // The same id from another issuer may be somebody else.
         sqlx::query("DELETE FROM members.identity WHERE app_id = $1").bind(id).execute(&mut **tx).await?;
+    }
+    if other_issuer || before.as_ref().is_some_and(|b| key_gone(&b.keys, &body.keys)) {
+        // A key is taken out because it is old or because somebody else has it, and nobody can tell which sign-ins were theirs.
+        signed_out(tx, id).await?;
     }
     sqlx::query(
         "INSERT INTO members.own_sign_in (app_id, issuer, audience, keys) VALUES ($1, $2, $3, $4)
@@ -177,13 +182,51 @@ pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::not_found("own sign-in"));
     }
     sqlx::query("DELETE FROM members.identity WHERE app_id = $1").bind(id).execute(&mut **tx).await?;
-    sqlx::query("UPDATE members.session SET ended_at = now(), ended_why = 'by_staff' WHERE app_id = $1 AND 'own' = ANY(ways) AND ended_at IS NULL")
-        .bind(id)
-        .execute(&mut **tx)
-        .await?;
+    signed_out(tx, id).await?;
     audit(tx, &caller.actor(), "app.own_sign_in_removed", ("app", id), None, None, None).await?;
     touched(tx, &caller, id).await?;
     change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &())?).await
+}
+
+/// Ends the sign-ins that came from the club's own.
+async fn signed_out(tx: &mut PgConnection, id: Uuid) -> Result<()> {
+    sqlx::query("UPDATE members.session SET ended_at = now(), ended_why = 'by_staff' WHERE app_id = $1 AND 'own' = ANY(ways) AND ended_at IS NULL")
+        .bind(id)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Whether one of these keys is not there any more. The name of a key says nothing: another one can get it.
+fn key_gone(before: &Value, now: &Value) -> bool {
+    let all = |set: &Value| -> Vec<Vec<Value>> {
+        let itself = |key: &Value| ["kty", "crv", "x", "y", "n", "e"].iter().map(|part| key[part].clone()).collect();
+        set["keys"].as_array().into_iter().flatten().map(itself).collect()
+    };
+    let now = all(now);
+    all(before).iter().any(|key| !now.contains(key))
+}
+
+/// Whose account this is, and the email the link stands on. Everything it stands on stays until this transaction is over.
+pub async fn linked(tx: &mut PgConnection, app: Uuid, who: &Said) -> Result<Option<(Uuid, String)>> {
+    const LINK: &str = "SELECT person_id, email FROM members.identity WHERE app_id = $1 AND issuer = $2 AND subject = $3";
+    let found: Option<(Uuid, String)> = sqlx::query_as(LINK).bind(app).bind(&who.issuer).bind(&who.subject).fetch_optional(&mut *tx).await?;
+    let Some((person, email)) = found else { return Ok(None) };
+    hold(tx, person, &email).await?;
+    // Read again after the lock, which may have waited for whoever ended it.
+    let now: Option<(Uuid, String)> = sqlx::query_as(LINK).bind(app).bind(&who.issuer).bind(&who.subject).fetch_optional(&mut *tx).await?;
+    Ok(now.filter(|n| *n == (person, email)))
+}
+
+/// Locks somebody and their email, so that whatever ends either comes before this or after it.
+async fn hold(tx: &mut PgConnection, person: Uuid, email: &str) -> Result<()> {
+    sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR SHARE").bind(person).execute(&mut *tx).await?;
+    sqlx::query("SELECT 1 FROM people.person_contact WHERE person_id = $1 AND kind = 'email' AND ended_at IS NULL AND lower(value) = $2 FOR SHARE")
+        .bind(person)
+        .bind(email)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 async fn touched(tx: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<()> {
@@ -286,7 +329,16 @@ pub async fn link(State(app): State<App>, me: Member, headers: HeaderMap, Json(b
     // What is compared for a repeat is a fingerprint, so the token is not kept.
     let mut change = begun!(app, me, headers, &hash(&body.token), "POST /v1/me/identity");
     let tx = &mut change.tx;
-    let said = read(tx, &me.site, &body.token).await?;
+    let site = Site::held(tx, me.site.id).await?.ok_or_else(Error::signed_out)?;
+    let email: String = sqlx::query_scalar("SELECT email FROM members.session WHERE id = $1").bind(me.session).fetch_one(&mut **tx).await?;
+    hold(tx, me.id, &email).await?;
+    // Asked again after the locks: the app or the member may have ended this sign-in since it was looked at.
+    let stands: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM members.live_sign_in WHERE session_id = $1)").bind(me.session).fetch_one(&mut **tx).await?;
+    if !stands {
+        return Err(Error::signed_out());
+    }
+    let said = read(tx, &site, &body.token).await?;
     let linked = sqlx::query(
         "INSERT INTO members.identity (id, person_id, email, app_id, issuer, subject) SELECT $1, person_id, email, app_id, $3, $4 FROM members.session WHERE id = $2 ON CONFLICT DO NOTHING",
     )

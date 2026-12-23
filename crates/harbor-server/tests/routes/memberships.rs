@@ -35,14 +35,14 @@ pub fn routes() -> Vec<Route> {
         ("addToHousehold", May("people.write", Its), json!({ "person_id": NOBODY, "role": "child" })),
         ("changeHouseholdRole", May("people.write", Its), json!({ "role": "child" })),
         ("leaveHousehold", May("people.write", Its), none()),
-        ("addRelationship", May("people.write", Its), json!({ "from_person_id": NOBODY, "to_person_id": other, "kind": "x" })),
+        ("addRelationship", person(May("people.write", Its)), json!({ "from_person_id": NOBODY, "to_person_id": other, "kind": "x" })),
         ("changeRelationship", May("people.write", Its), json!({ "rights": ["book_for"] })),
         ("endRelationship", May("people.write", Its), none()),
         ("blockPerson", May("people.write", Named), json!({ "scope": ["enter"], "reason": "x", "club_id": NOBODY })),
         ("liftBlock", May("people.write", Its), none()),
         // A merge moves what someone has at every club.
         ("comparePeople", May("people.write", Every), none()),
-        ("mergePeople", May("people.write", Every), json!({ "other_id": other, "other_version": 1, "reason": "x" })),
+        ("mergePeople", person(May("people.write", Every)), json!({ "other_id": other, "other_version": 1, "reason": "x" })),
         // A company belongs to every club. Someone at one club reads it with their own people on its list.
         ("listCompanies", May("people.read", Its), none()),
         ("readCompany", May("people.read", Its), none()),

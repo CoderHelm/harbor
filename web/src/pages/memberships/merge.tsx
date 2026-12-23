@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, type Schemas, sure } from "../../api";
 import { date, local, many, phone } from "../../format";
 import { Button, Empty, Failed, Field, Finish, Loading, Page, PersonField, Problem, Section, type Someone, TextButton } from "../../ui";
 import { seen } from "./data";
@@ -34,7 +34,7 @@ function Compare({ person, other, onOther }: { person: string; other: string; on
   const [take, setTake] = useState<string[]>([]);
   const [reason, setReason] = useState("");
   const save = useSave(
-    (key) => ask(api.POST("/v1/people/{id}/merge", { params: seen(person, q.data!.keep.version), headers: key, body: { other_id: other, other_version: q.data!.other.version, take, reason } })),
+    (key) => sure(() => api.POST("/v1/people/{id}/merge", { params: seen(person, q.data!.keep.version), headers: key, body: { other_id: other, other_version: q.data!.other.version, take, reason } })),
     () => go(`/members/${person}`), () => "The two records are one now.",
   );
   if (q.error) return <><Failed error={q.error} /><Button onClick={onOther}>Choose another</Button></>;
@@ -65,6 +65,7 @@ function Compare({ person, other, onOther }: { person: string; other: string; on
       <p><TextButton onClick={() => go(`/members/${other}/merge?with=${person}`)}>Keep the other record instead</TextButton></p>
       <Section title="What happens">
         <p>Memberships, balances, ways to pay, bookings, notes, household and old numbers of both come together. Links and numbers of either record keep working.</p>
+        {(keep.email || gone.email) && <p>They are signed out of every website and app, and set up passkeys and passwords again.{keep.email && gone.email && keep.email.toLowerCase() !== gone.email.toLowerCase() && " We write to both emails, and whoever reads one can say that it was not them."}</p>}
         {settles.length > 0 && <ul className="settles">{settles.map((s) => <li key={s}>{local(s)}</li>)}</ul>}
         <div className="pick why"><Field label="How do you know it is one person?" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} autoComplete="off" /></div>
         {save.error && !wrong("reason") && <Failed error={save.error} />}

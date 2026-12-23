@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, once, type Schemas, sure } from "../../api";
 import { many } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
+import { Addresses } from "./email";
 import { Copy, when } from "./parts";
 
 const here = "/settings/member-sign-in";
@@ -169,11 +170,10 @@ export function ChangedEmails() {
   });
   const wrong = settle.error instanceof Failure && settle.error.field === "how" ? settle.error.message : undefined;
   return (
-    <Page title="Changed emails" about="Somebody said a new email was not theirs, or it changed more than once within a week.">
+    <Page title="Changed emails" about="Somebody said a new email was not theirs, it changed more than once within a week, or we could not tell the email before.">
       {changes.error ? <Failed error={changes.error} again={() => changes.refetch()} /> : !changes.data ? <Loading rows={4} /> : changes.data.length === 0 ? <Empty title="Nothing to look at" /> : (
-        <List label="Changed emails" rows={changes.data} id={(c) => c.id} name={(c) => c.name} sub={(c) => <>{c.before.join(", ")}, now {c.email}</>} to={(c) => `/members/${c.person_id}`}
+        <List label="Changed emails" rows={changes.data} id={(c) => c.id} name={(c) => c.name} sub={(c) => <>{c.objected_at ? <Problem>The old email said it was not them. They cannot sign in.</Problem> : c.not_sent ? <Problem>We could not send the message to the old email. Call them.</Problem> : `Changed ${c.changes} times in a week.`}<br /><Addresses text={`${c.before.join(", ")}, now ${c.email}`} /></>} to={(c) => `/members/${c.person_id}`}
           columns={[
-            { name: "What happened", phone: true, cell: (c) => (c.objected_at ? <Problem>The old email said it was not them. They cannot sign in.</Problem> : `Changed ${c.changes} times in a week`) },
             { name: "Changed", cell: (c) => when(c.made_at) },
             { name: "Settle", quiet: true, right: true, phone: true, cell: (c) => <TextButton aria-label={`Settle ${c.name}`} onClick={() => { settle.reset(); setHow(""); setOpen(c); }}>Settle</TextButton> },
           ]} />

@@ -37,6 +37,16 @@ impl Address {
         Address(caller.map_or_else(|| UNKNOWN.into(), |a| a.to_string()))
     }
 
+    /// What it counts as wherever requests are counted. A home or an office has a whole range of the long kind, and
+    /// could use another one every time, so they count as one.
+    pub fn counted(&self) -> String {
+        match self.0.parse::<IpAddr>().map(|a| a.to_canonical()) {
+            Ok(IpAddr::V6(a)) => format!("{:x?}", &a.segments()[..4]),
+            Ok(IpAddr::V4(a)) => a.to_string(),
+            Err(_) => UNKNOWN.into(),
+        }
+    }
+
     /// Says yes or no to a caller who asks whether they are counted as the address they name.
     /// It never says which address it is instead.
     pub fn is_it(&self, asked: &HeaderMap) -> Option<HeaderValue> {
@@ -49,5 +59,20 @@ impl<S: Send + Sync> FromRequestParts<S> for Address {
     type Rejection = Infallible;
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
         Ok(Self::of(parts))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Address;
+
+    #[test]
+    fn an_address_counts_as_one_home() {
+        let counted = |text: &str| Address(text.into()).counted();
+        assert_eq!(counted("2001:db8:1:2::9"), counted("2001:db8:1:2:ffff::1"));
+        assert_ne!(counted("2001:db8:1:2::9"), counted("2001:db8:1:3::9"));
+        assert_eq!(counted("::ffff:192.0.2.7"), counted("192.0.2.7"));
+        assert_ne!(counted("192.0.2.7"), counted("192.0.2.8"));
+        assert_eq!(counted("nowhere"), "unknown");
     }
 }

@@ -39,8 +39,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let id = people::known_at(&mut db, id, &mine).await?;
     Ok(Json(
         sqlx::query_as(
-            "SELECT s.id, a.name AS app, s.device, s.created_at AS signed_in_at, s.last_used_at FROM members.session s JOIN members.app a ON a.id = s.app_id
-             WHERE s.person_id = $1 AND s.ended_at IS NULL AND s.expires_at > now() AND s.code_used_at IS NOT NULL ORDER BY s.last_used_at DESC NULLS LAST, s.id",
+            "SELECT s.id, a.name AS app, s.device, s.created_at AS signed_in_at, s.last_used_at FROM members.live_sign_in l JOIN members.session s ON s.id = l.session_id JOIN members.app a ON a.id = s.app_id
+             WHERE l.person_id = $1 ORDER BY s.last_used_at DESC NULLS LAST, s.id",
         )
         .bind(id)
         .fetch_all(&mut *db)

@@ -7,6 +7,7 @@ import { everywhere, may, useSession } from "../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, Problem, TextButton, toast, Views } from "../ui";
 import { AdultOrNot } from "./adult";
 import { MemberPayments } from "./billing/account";
+import { EmailChange } from "./email-change";
 import { BlockDialog, Blocked } from "./memberships/blocks";
 import { History } from "./memberships/history";
 import { Household } from "./memberships/household";
@@ -84,6 +85,8 @@ function rightsOf(p: Person) {
 
 function Beside({ person: p }: { person: Person }) {
   const [writing, setWriting] = useState(false);
+  // The email that is being put right, or a first one.
+  const [email, setEmail] = useState<Person["contacts"][number] | "new">();
   const writes = may(useSession().data, ["people.write"]);
   // Everyone in the household, and whoever may do something for them.
   const family = new Map(p.household.filter((h) => h.person_id !== p.id).map((h) => [h.person_id, { name: `${h.first_name} ${h.last_name}`, age: h.birth_date ? age(h.birth_date) : undefined }]));
@@ -99,9 +102,11 @@ function Beside({ person: p }: { person: Person }) {
               {c.kind === "email" ? <a href={`mailto:${c.value}`}>{c.value}</a> : c.kind === "phone" ? <a href={`tel:${c.value}`}>{phone(c.value ?? "")}</a>
                 : <address>{[c.line1, c.line2, [c.city, c.region, c.postal_code].filter(Boolean).join(" ")].filter(Boolean).map((l) => <span key={l}>{l}</span>)}</address>}
               {c.label && <small>{c.label}</small>}
+              {writes && c.kind === "email" && <div><TextButton aria-label={`Change the email ${c.value}`} onClick={() => setEmail(c)}>Change</TextButton></div>}
             </li>
           ))}
         </ul>
+        {writes && p.status !== "closed" && !p.contacts.some((c) => c.kind === "email") && <TextButton onClick={() => setEmail("new")}>Add an email</TextButton>}
       </Aside>
       <Aside title="Details">
         <ul>
@@ -130,6 +135,7 @@ function Beside({ person: p }: { person: Person }) {
         <ul className="notes">{p.notes.map((n) => <li key={n.id}><p>{n.body}</p><small>{n.author ?? "Unknown"}, {date(n.written_at.slice(0, 10))}</small></li>)}</ul>
         {writes && <TextButton onClick={() => setWriting(true)}>Add a note</TextButton>}
       </Aside>
+      {email && <EmailChange person={p} old={email === "new" ? undefined : email} onClose={() => setEmail(undefined)} />}
       {writing && <Note person={p} onClose={() => setWriting(false)} />}
     </>
   );

@@ -1,8 +1,8 @@
 ---
-description: Add a new person, put a name or a birth date right, and write a note.
+description: Add a new person, put a name, a birth date or an email right, and write a note.
 order: 30
 who: Any role that can edit members, such as Front desk
-also: new member create edit change address birthday name note comment register
+also: new member create edit change address email birthday name note comment register
 ---
 
 # Add or correct somebody
@@ -26,7 +26,18 @@ This makes a record and sells nothing. To sell, see [Sell a membership](../membe
 
 ![The box for editing details, with name, birth date and home club](../images/edit-light.webp)
 
-An email and a phone number are given when somebody is added.
+## Correct an email
+
+An email is also how a member signs in, so a wrong one lets somebody else in. Check who is asking before you change it.
+
+1. Open the person. Beside the email under **Contact**, press **Change**, or **Add an email** if there is none.
+2. Write the right one. Empty takes it away.
+3. Write how you know that it is theirs, such as: came to the desk with a passport.
+4. Press **Save**. Harbor may ask you to sign in again first.
+
+Harbor writes to the old email, and whoever reads it can say that it was not them. Then nobody can sign in as this person until it is settled under **Settings**, **Members' sign-in**, **Changed emails**. The member cannot pay online until they have signed in with the new one.
+
+A phone number is given when somebody is added.
 
 ## Write a note
 

@@ -368,6 +368,128 @@ async fn an_app_shows_only_its_clubs(pool: PgPool) {
     assert_eq!(w.me(&cal, "POST", "/v1/me/memberships", Some(ask)).await.body["type"], "join_closed");
 }
 
+/// What a member's route does with things of a club the app is not for.
+enum Wall {
+    /// Shows none of them. Everything at that club is in the answer of an app for every club, or this proves nothing.
+    Hides(&'static str),
+    /// Does not find them: the method, the path and the body.
+    Refuses(&'static str, String, Option<Value>),
+    /// Is about the member or their sign-in, and nothing of a club is in it.
+    OfNoClub,
+}
+
+/// Every route for members, so a new one has to be added here and say what it does.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_member_route_reaches_past_the_clubs_of_the_app(pool: PgPool) {
+    use Wall::*;
+    let mut w = World::new(pool).await;
+    let (north, south) = (w.club, Uuid::now_v7());
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Saltmarsh', 'America/New_York', 'USD', 'US')")
+        .bind(south)
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    let ada = w.person("Ada").await;
+    // At the other club Ada pays, owes, has a membership older than the one here, and a child nobody knows here.
+    let (account, membership, hal) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    for sql in [
+        "INSERT INTO people.person (id, first_name, last_name, birth_date, home_club_id) VALUES ($5, 'Hal', 'Moss', '2017-01-01', $1)",
+        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) VALUES (gen_random_uuid(), $2, $5, 'guardian', '{book_for,pay_for,sign_for,view}')",
+        "INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ($3, $2, $1, 'USD')",
+        "INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on) SELECT $4, $3, id, $1, 'active', '2020-01-01' FROM catalog.plan WHERE name = 'One Club'",
+        "INSERT INTO memberships.membership_person (id, membership_id, person_id, role, starts_on) VALUES (gen_random_uuid(), $4, $2, 'holder', '2020-01-01')",
+        "INSERT INTO memberships.membership_price_line (id, membership_id, amount_minor, currency, reason, starts_on) VALUES (gen_random_uuid(), $4, 9900, 'USD', 'list_price', '2020-01-01')",
+    ] {
+        // Every statement gets the same five values.
+        let sql = format!("WITH v AS (SELECT $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid) {sql}");
+        sqlx::query(sqlx::AssertSqlSafe(sql)).bind(south).bind(ada).bind(account).bind(membership).bind(hal).execute(&w.app.pool).await.unwrap();
+    }
+    let everywhere = w.sign_in("ada@example.com", &[]).await;
+    let day: chrono::NaiveDate = sqlx::query_scalar("SELECT platform.today($1) + 2").bind(south).fetch_one(&w.app.pool).await.unwrap();
+    let class = async |w: &World, club: Uuid| {
+        let all = w.public(&format!("/v1/public/schedule?club_id={club}&from={day}")).await.body;
+        all["classes"].as_array().unwrap().iter().find(|c| c["state"] == "open").unwrap()["id"].as_str().unwrap().to_string()
+    };
+    let (near, far) = (class(&w, north).await, class(&w, south).await);
+    let mut booked = Vec::new();
+    for id in [&near, &far] {
+        let r = w.me(&everywhere, "POST", "/v1/me/bookings", Some(json!({ "class_id": id }))).await;
+        assert_eq!(r.status, 201, "{}", r.text);
+        booked.push(r.body["id"].as_str().unwrap().to_string());
+    }
+    let plan = w.public(&format!("/v1/public/plans?club_id={north}")).await.body[0]["id"].clone();
+    w.key = w.site(json!({ "clubs": [north], "may_join": true })).await.1;
+    sqlx::query("DELETE FROM members.rate").execute(&w.app.pool).await.unwrap();
+    let here = w.sign_in("ada@example.com", &[]).await;
+
+    let of = format!("/v1/me/memberships/{membership}");
+    let leave = json!({ "kind": "cancel" });
+    let join = |club: Uuid, children: Value| json!({ "plan_id": plan, "club_id": club, "children": children, "return_url": BACK });
+    let post = |path: &str, body: Value| Refuses("POST", path.into(), Some(body));
+    let walls: Vec<(&str, Vec<Wall>)> = vec![
+        ("readMe", vec![OfNoClub]),
+        ("changeMe", vec![OfNoClub]),
+        ("linkMyAccount", vec![OfNoClub]),
+        ("listMySessions", vec![OfNoClub]),
+        ("endMySession", vec![OfNoClub]),
+        ("readMyHousehold", vec![Hides("/v1/me/household")]),
+        ("listMyBookings", vec![Hides("/v1/me/bookings"), Refuses("GET", format!("/v1/me/bookings?person_id={hal}"), None)]),
+        ("bookClass", vec![post("/v1/me/bookings", json!({ "class_id": far })), post("/v1/me/bookings", json!({ "class_id": near, "person_id": hal }))]),
+        ("cancelMyBooking", vec![Refuses("DELETE", format!("/v1/me/bookings/{}", booked[1]), None)]),
+        ("listMyDocuments", vec![Hides("/v1/me/documents")]),
+        ("makeMySignLink", vec![post("/v1/me/sign-links", json!({ "person_id": hal }))]),
+        ("readMyBalance", vec![Hides("/v1/me/balance")]),
+        ("listMyReceipts", vec![Hides("/v1/me/receipts")]),
+        ("makeMyPaymentPage", vec![post("/v1/me/payment-pages", json!({ "club_id": south, "purpose": "pay", "return_url": BACK }))]),
+        ("listMyMemberships", vec![Hides("/v1/me/memberships")]),
+        ("quoteMembership", vec![post("/v1/me/memberships/quote", join(south, json!([]))), post("/v1/me/memberships/quote", join(north, json!([hal])))]),
+        ("joinPlan", vec![post("/v1/me/memberships", join(south, json!([]))), post("/v1/me/memberships", join(north, json!([hal])))]),
+        ("readMembershipOptions", vec![Refuses("GET", format!("{of}/options"), None)]),
+        ("previewMyChange", vec![post(&format!("{of}/changes/preview"), leave.clone())]),
+        ("changeMyMembership", vec![post(&format!("{of}/changes"), leave)]),
+    ];
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mine = spec["paths"].as_object().unwrap().iter().filter(|(path, _)| path.starts_with("/v1/me/") || *path == "/v1/me");
+    let all: std::collections::BTreeSet<&str> =
+        mine.flat_map(|(_, item)| item.as_object().unwrap().values()).filter_map(|o| o["operationId"].as_str()).collect();
+    assert_eq!(all, walls.iter().map(|x| x.0).collect(), "say here what a new route does with things of another club");
+
+    let marks = [south.to_string(), membership.to_string(), hal.to_string(), booked[1].clone(), "Saltmarsh".into()];
+    let mut wrong = Vec::new();
+    for (name, wall) in walls.into_iter().flat_map(|(name, all)| all.into_iter().map(move |wall| (name, wall))) {
+        match wall {
+            OfNoClub => {}
+            Hides(path) => {
+                let (open, shut) = (w.me(&everywhere, "GET", path, None).await, w.me(&here, "GET", path, None).await);
+                assert_eq!((open.status, shut.status), (200, 200), "{name}: {} {}", open.text, shut.text);
+                let holds = |r: &Reply| marks.iter().any(|m| r.text.contains(m.as_str()));
+                if !holds(&open) {
+                    wrong.push(format!("{name}: an app for every club shows nothing of the other club, so this proves nothing"));
+                }
+                if holds(&shut) {
+                    wrong.push(format!("{name} shows {}", shut.text));
+                }
+                // What is here stays. Paging goes by what is shown.
+                if name != "readMyHousehold" && !shut.text.contains(&north.to_string()) {
+                    wrong.push(format!("{name} shows nothing of its own club: {}", shut.text));
+                }
+            }
+            Refuses(method, path, body) => {
+                let r = w.me(&here, method, &path, body).await;
+                if r.status != 404 {
+                    wrong.push(format!("{name} answers {} {}", r.status, r.text));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // A link for the member's own documents leaves those of the other club unsigned.
+    assert_eq!(w.me(&here, "POST", "/v1/me/sign-links", Some(json!({}))).await.status, 201);
+    let left = w.me(&everywhere, "GET", "/v1/me/documents", None).await.body;
+    let left: Vec<&Value> = left.as_array().unwrap().iter().filter(|p| p["person_id"] == json!(ada)).map(|p| &p["club_id"]).collect();
+    assert_eq!(left, [&json!(south)]);
+}
+
 // --------------------------------------------------------------------- origins
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

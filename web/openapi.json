@@ -6836,7 +6836,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Changed emails that need a look: somebody objected, or it changed twice within seven days.",
+        "summary": "Changed emails that need a look: somebody objected, the email before could not be told, or it changed twice within seven days.",
         "operationId": "listEmailChanges",
         "responses": {
           "200": {
@@ -7748,7 +7748,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Take someone out of a household. Their memberships, ties and rights stay as they are.",
+        "summary": "Take someone out of a household. Their memberships stay as they are, and so do their ties and rights unless you name them.",
         "operationId": "leaveHousehold",
         "parameters": [
           {
@@ -7769,6 +7769,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Leaving"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Done",
@@ -7792,6 +7808,16 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10728,7 +10754,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "What the member owes, at each club where they pay. Only their own accounts.",
+        "summary": "What the member owes, at each club where they pay. Only their own accounts, and only at the clubs of the app.",
         "operationId": "readMyBalance",
         "responses": {
           "200": {
@@ -12022,7 +12048,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "Where the member is signed in.",
+        "summary": "Where the member is signed in. An app that another company runs sees only the sign-ins it made itself.",
         "operationId": "listMySessions",
         "responses": {
           "200": {
@@ -18874,6 +18900,124 @@
         ]
       }
     },
+    "/v1/people/{id}/email": {
+      "put": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on\nit end, and money online waits until somebody signs in with the new one. A person who signed in within the last ten minutes does this.",
+        "operationId": "changeEmail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/people/{id}/family": {
       "get": {
         "tags": [
@@ -21095,7 +21239,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Give one person rights for another.",
+        "summary": "Give one person rights for another. A person who signed in within the last ten minutes does this, at a club that knows both.",
         "operationId": "addRelationship",
         "requestBody": {
           "content": {
@@ -21174,7 +21318,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Change what one person may do for another, or until when.",
+        "summary": "Change what one person may do for another, or until when. More rights or a later end needs what giving them needs. Less of either does not.",
         "operationId": "changeRelationship",
         "parameters": [
           {
@@ -21228,6 +21372,16 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29516,6 +29670,7 @@
           "email",
           "before",
           "made_at",
+          "not_sent",
           "changes"
         ],
         "properties": {
@@ -29545,6 +29700,10 @@
           "name": {
             "type": "string"
           },
+          "not_sent": {
+            "type": "boolean",
+            "description": "Harbor tried to send it for hours and could not. Call the member instead."
+          },
           "objected_at": {
             "type": [
               "string",
@@ -29572,6 +29731,36 @@
             ],
             "format": "date-time",
             "description": "Null when the message has not gone out."
+          }
+        }
+      },
+      "EmailFields": {
+        "type": "object",
+        "required": [
+          "how"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null takes the one before away and puts none in its place.",
+            "example": "ada@example.com"
+          },
+          "how": {
+            "type": "string",
+            "description": "How you know that it is theirs. It stays in the history with your name and the time.",
+            "example": "Came to the desk with a passport",
+            "maxLength": 200
+          },
+          "instead_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The id of the contact it takes the place of. Leave out for their main email."
           }
         }
       },
@@ -32594,6 +32783,19 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "Leaving": {
+        "type": "object",
+        "properties": {
+          "end_ties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Ties of this person that end with it, such as the rights over a child they no longer live with."
           }
         }
       },
@@ -37343,9 +37545,15 @@
         "required": [
           "id",
           "title",
-          "person_id"
+          "person_id",
+          "club_id"
         ],
         "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The club that wants it."
+          },
           "id": {
             "type": "string",
             "format": "uuid"

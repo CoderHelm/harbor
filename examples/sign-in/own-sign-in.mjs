@@ -25,8 +25,9 @@ if (!who || !KEY || !SECRET) throw new Error("Set KEY and SECRET, and say which 
 const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const now = Math.floor(Date.now() / 1000);
 const head = { alg: "ES256", kid: "2026-01", typ: "JWT" };
-// `auth_time` is when they typed their password at your place. Without it they cannot pay before signing in with Harbor.
-const claims = { iss: ISSUER, aud: HARBOR, sub: who, iat: now, exp: now + 120, jti: randomUUID(), auth_time: now };
+// Add `auth_time` only with the moment they last typed a password or used a passkey at your place, from what you keep about
+// their visit. Harbor lets somebody pay for ten minutes after it, so never put the time of this request there.
+const claims = { iss: ISSUER, aud: HARBOR, sub: who, iat: now, exp: now + 120, jti: randomUUID() };
 const text = `${part(head)}.${part(claims)}`;
 const mark = sign("sha256", Buffer.from(text), { key: createPrivateKey(readFileSync(FILE)), dsaEncoding: "ieee-p1363" });
 

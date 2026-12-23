@@ -195,8 +195,14 @@ pub async fn save_app_proof(
         .execute(&mut **tx)
         .await?;
     if before.run_by.as_deref() != run_by {
-        // Members agreed to somebody else having it.
-        sqlx::query("DELETE FROM members.consent WHERE app_id = $1").bind(id).execute(&mut **tx).await?;
+        // Members agreed to somebody else having it, and linked their accounts to somebody else's sign-in.
+        for sql in [
+            "DELETE FROM members.consent WHERE app_id = $1",
+            "DELETE FROM members.identity WHERE app_id = $1",
+            "DELETE FROM members.own_sign_in WHERE app_id = $1",
+        ] {
+            sqlx::query(sql).bind(id).execute(&mut **tx).await?;
+        }
         sqlx::query("UPDATE members.session SET ended_at = now(), ended_why = 'by_staff' WHERE app_id = $1 AND ended_at IS NULL")
             .bind(id)
             .execute(&mut **tx)
@@ -261,6 +267,8 @@ pub struct EmailChange {
     pub made_at: DateTime<Utc>,
     /// Null when the message has not gone out.
     pub told_at: Option<DateTime<Utc>>,
+    /// Harbor tried to send it for hours and could not. Call the member instead.
+    pub not_sent: bool,
     /// When somebody first signed in with the new email.
     pub proved_at: Option<DateTime<Utc>>,
     /// When somebody with the old email said they did not ask for it. Nobody can sign in as this person until it is settled.
@@ -270,17 +278,17 @@ pub struct EmailChange {
 }
 
 const CHANGES: &str =
-    "SELECT * FROM (SELECT c.id, c.person_id, p.first_name || ' ' || p.last_name AS name, c.email, c.before, c.made_at, c.told_at, c.proved_at, c.objected_at,
+    "SELECT * FROM (SELECT c.id, c.person_id, p.first_name || ' ' || p.last_name AS name, c.email, c.before, c.made_at, c.told_at, c.told_at IS NULL AND c.tries >= 8 AS not_sent, c.proved_at, c.objected_at,
     (SELECT count(*) FROM members.email_change o WHERE o.person_id = c.person_id AND o.made_at > now() - interval '7 days') AS changes
   FROM members.email_change c JOIN people.person p ON p.id = c.person_id WHERE c.settled_at IS NULL) x";
 
-/// Changed emails that need a look: somebody objected, or it changed twice within seven days.
+/// Changed emails that need a look: somebody objected, the email before could not be told, or it changed twice within seven days.
 #[utoipa::path(get, path = "/v1/email-changes", operation_id = "listEmailChanges", tag = "People", responses((status = 200, body = [EmailChange])))]
 pub async fn email_changes(State(app): State<App>, caller: Caller) -> Result<Json<Vec<EmailChange>>> {
     caller.need("audit.read")?;
     caller.need("people.write")?;
     let sql = format!(
-        "{CHANGES} WHERE objected_at IS NOT NULL OR (changes > 1 AND made_at > now() - interval '7 days') ORDER BY objected_at IS NULL, made_at DESC, id LIMIT 200"
+        "{CHANGES} WHERE objected_at IS NOT NULL OR not_sent OR (changes > 1 AND made_at > now() - interval '7 days') ORDER BY objected_at IS NULL, made_at DESC, id LIMIT 200"
     );
     Ok(Json(sqlx::query_as(crate::db::fixed(sql)).fetch_all(&app.pool).await?))
 }

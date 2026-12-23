@@ -16,6 +16,8 @@ The person cannot buy a membership until the block ends or somebody lifts it, an
 5. If it should end by itself, tick **Ends by itself** and choose the last day.
 6. Press **Block**.
 
+Somebody signs in once for all your clubs. So a block on signing in online stops it at every club, also when you choose one.
+
 ![The box for a block, with what to stop, a reason and where](../images/block-light.webp)
 
 The block stands in red at the top of the person's page. To end it, press **Lift the block** there.

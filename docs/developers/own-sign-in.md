@@ -38,7 +38,7 @@ sequenceDiagram
      -d subject_token=eyJ... -d client_id=hbp_... -d client_secret=hbc_...
    ```
 
-3. When the answer is `link_needed`, let the member sign in with Harbor once. Then send a new signed token to `POST /v1/me/identity` with the Harbor token they got.
+3. When the answer is `link_needed`, let the member sign in with Harbor once. Then send a new signed token to `POST /v1/me/identity` with the Harbor token they got. **Both have to come from the same visit of the same browser**: the person signed in at your place now, and the Harbor sign-in that this very visit began and finished. Check it with a value you keep in that visit, as `state` does. If not, somebody could link their own account at your place to another member.
 
 | Claim | Has to be |
 | --- | --- |
@@ -47,11 +47,13 @@ sequenceDiagram
 | `sub` | Your id for the member. It never changes and is never given to somebody else |
 | `iat`, `exp` | At most ten minutes apart |
 | `jti` | New every time. A token works once |
-| `auth_time` | When they last typed their password or used a passkey. Leave it out and they cannot pay before signing in with Harbor |
+| `auth_time` | When they last typed their password or used a passkey at your place, and never simply now. Leave it out and they cannot pay before signing in with Harbor |
 
-Sign with ES256, RS256, PS256 or EdDSA, and name the key in `kid`. To change a key, save the old and the new one together, sign with the new one, and remove the old one after ten minutes. **Whoever has this key and your app's secret can be any member you linked.** Keep them in a key store, and apart.
+Sign with ES256, RS256, PS256 or EdDSA, and name the key in `kid`. To change a key, save the old and the new one together, sign with the new one, and remove the old one later. Removing a key **signs out everybody who came in with your sign-in**, since nobody can tell which of them it was used for. Your next token brings them back. **Whoever has this key and your app's secret can be any member you linked.** Keep them in a key store, and apart.
 
 Harbor never looks a member up by an email in your token.
+
+When another company runs the app, a token gets only what the member agreed to on Harbor's page. Before that, or for more than that, the answer is `consent_needed`: send them through [Harbor's sign-in](sign-in.md) once. When a member takes it back, the link goes too.
 
 > [!WARNING]
 > Nobody independent has checked the security of members' sign-in. Use it with invented members, and not with those of a club. [The design](../spec/18-member-sign-in.md) has the reasons, the threats and what was tested.

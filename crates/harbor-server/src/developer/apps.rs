@@ -49,7 +49,7 @@ pub struct RegisteredApp {
     pub signed_in: i64,
 }
 const ROW: &str = "SELECT a.id, a.name, a.key, a.origins, a.redirects, a.scopes, a.clubs, a.may_join, a.version, a.created_at,
-    (SELECT count(*) FROM members.session s WHERE s.app_id = a.id AND s.ended_at IS NULL AND s.expires_at > now() AND s.code_used_at IS NOT NULL) AS signed_in
+    (SELECT count(*) FROM members.live_sign_in l WHERE l.app_id = a.id) AS signed_in
   FROM members.app a WHERE a.ended_at IS NULL";
 
 async fn one(db: &mut PgConnection, id: Uuid) -> Result<RegisteredApp> {
@@ -237,7 +237,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     responses((status = 204), (status = 404, body = Problem)))]
 pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("settings.manage")?;
-    caller.person()?;
+    caller.proved_person()?;
     let mut change = match change::begin(&app, &caller, &headers, &id, "DELETE /v1/apps").await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
