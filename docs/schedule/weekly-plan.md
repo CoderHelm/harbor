@@ -1,12 +1,12 @@
 ---
-menu: Plan classes for every week
+menu: Weekly schedule
 description: Add a class that comes back every week, look over what is new, and publish it.
 order: 50
 who: Any role that can change the schedule
 also: weekly repeat recurring pattern publish timetable plan public
 ---
 
-# Plan classes for every week
+# Weekly schedule
 
 You say once when a class takes place. Harbor puts it on the schedule each week, and you decide when people can see it.
 

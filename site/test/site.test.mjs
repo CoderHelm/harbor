@@ -6,6 +6,8 @@ import { after, test } from "node:test";
 import vm from "node:vm";
 import { build } from "../build.mjs";
 import { MOVED, SITE } from "../config.mjs";
+import { moved, operations } from "../lib/api.mjs";
+import { BEFORE, REFERENCE } from "../reference.mjs";
 import { DRAWINGS, filesFor, FOLDER } from "../drawings.mjs";
 import { TEMPLATE } from "../infra/headers.mjs";
 import { different, pages as files } from "../infra/live.mjs";
@@ -97,17 +99,35 @@ test("every page of the docs has a Markdown twin, and llms.txt lists them all", 
 });
 
 test("an address that is gone sends people to a page that is there", () => {
-  for (const old of Object.keys(MOVED)) {
+  for (const old of [...Object.keys(MOVED), ...Object.keys(BEFORE).map((slug) => `api/${slug}`)]) {
     const to = readFileSync(join(dir, `docs/${old}/index.html`), "utf8").match(/http-equiv="refresh" content="0; url=([^"]+)"/)[1];
     assert.ok(html.has(to), `${old} to ${to}`);
   }
 });
 
-test("every route of the API is in the reference once, and an example is one that was asked", () => {
-  const spec = JSON.parse(readFileSync(join(dir, "openapi.json"), "utf8")), asked = JSON.parse(readFileSync(join(import.meta.dirname, "../record/examples.json"), "utf8"));
-  const names = Object.values(spec.paths).flatMap((m) => Object.values(m)).map((op) => op.operationId), all = [...html].filter(([p]) => p.startsWith("/docs/api/") && p !== "/docs/api/").map(([, t]) => t).join("");
-  for (const n of names) assert.equal(all.split(`<h2 id="${n}">`).length, 2, n);
-  assert.deepEqual(Object.keys(asked).filter((n) => !names.includes(n)), [], "site/record/examples.json has routes that are gone. Run site/record/api.mjs again.");
+test("every route of the API has its title and place in reference.mjs, and a page of its own", () => {
+  const spec = JSON.parse(readFileSync(join(dir, "openapi.json"), "utf8")), all = REFERENCE.flatMap((p) => p.resources.flatMap((r) => r.routes.map(([id]) => id)));
+  assert.deepEqual(operations.filter((id) => !all.includes(id)), [], "These routes are new. Give each a title and a place in site/reference.mjs.");
+  assert.deepEqual(all.filter((id) => !operations.includes(id)), [], "These routes are gone from web/openapi.json. Take them out of site/reference.mjs.");
+  assert.deepEqual(all.filter((id, n) => all.indexOf(id) !== n), [], "These routes stand in site/reference.mjs twice.");
+  for (const p of PAGES.filter((p) => p.route)) {
+    const text = html.get(p.path), op = spec.paths[p.route.path][p.route.method.toLowerCase()];
+    assert.equal(op.operationId, p.route.id);
+    for (const part of ["Response", ...(Object.keys(op.responses).some((s) => s >= 400) ? ["Errors"] : [])]) assert.ok(text.includes(`>${part}</h2>`), `${p.path} has no ${part}`);
+    for (const { name } of op.parameters ?? []) assert.ok(text.includes(`<dt><code>${name}</code>`), `${p.path} does not tell of ${name}`);
+  }
+});
+
+test("a link to the reference as it was leads to the page of that route", () => {
+  const to = moved();
+  for (const id of operations) assert.ok(html.has(to[id]), id);
+  for (const path of Object.values(to)) assert.ok(html.has(path), path);
+  assert.equal(to["shape-person"], "/docs/api/people/");
+});
+
+test("an example of the reference is one that was asked", () => {
+  const asked = JSON.parse(readFileSync(join(import.meta.dirname, "../record/examples.json"), "utf8"));
+  assert.deepEqual(Object.keys(asked).filter((n) => !operations.includes(n)), [], "site/record/examples.json has routes that are gone. Run site/record/api.mjs again.");
   for (const [n, e] of Object.entries(asked)) assert.ok(e.status < 400, n);
 });
 
@@ -117,7 +137,7 @@ test("notes, steps, boxes to tick, tabs and named columns are understood", () =>
   assert.match(out, /<li class="box">One/);
   assert.equal(out.match(/class="tabs"/g).length, 1);
   assert.equal(out.match(/data-tab="/g).length, 2);
-  assert.match(out, /<span class="k">await<\/span> fetch\(<span class="s">&quot;x&quot;<\/span>\) <span class="c">/);
+  assert.match(out, /<span class="k">await<\/span> <span class="f">fetch<\/span>\(<span class="s">&quot;x&quot;<\/span>\) <span class="c">/);
   assert.match(out, /<td data-name="What" class="short">b/);
   assert.match(render("# A\n\nThe sum:\n\n    one = two + three\n", "docs/x.md", {}).html, /<div class="code"[^>]*><pre tabindex="0"><code>one = two/);
   assert.throws(() => render("[a](nowhere.md)", "docs/x.md", {}), /no such file/);

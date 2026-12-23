@@ -2,7 +2,7 @@
 also: restore snapshot recover disaster lost point in time
 ---
 
-# Backups and restoring
+# Back up and restore
 
 You have nothing to switch on. AWS backs the database up all the time, and one copy is kept when you delete Harbor. This page says how to get it back.
 

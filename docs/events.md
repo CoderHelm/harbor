@@ -3,7 +3,7 @@ description: Let your own software hear about each change to members, membership
 also: webhooks eventbridge notify sync integration subscribe push
 ---
 
-# Hear about changes
+# Events
 
 At the end your own software is told when somebody is added, books a class or freezes, a moment after it happens. On AWS, Harbor puts each change on an EventBridge bus in your account.
 

@@ -4,7 +4,7 @@ needs: Docker, [Rust](https://rustup.rs) and Node.js 22 or newer
 also: local docker laptop self host developer sandbox dev
 ---
 
-# Run it on your machine
+# Run Harbor locally
 
 At the end Harbor runs on your own computer with Tidewater, an invented group of clubs, in it. Nothing leaves your machine. To look around without installing anything, use [the demo](start/look-around.md).
 
@@ -29,7 +29,7 @@ export DATABASE_URL=postgres://harbor:harbor@127.0.0.1:54330/harbor
 
 Stop Harbor with `Ctrl C`. Run `./dev` again and what you changed is still there. `./dev reset` throws the local database away and starts fresh.
 
-[Look around the demo](start/look-around.md) is a tour that works here as well, from its second step.
+[Try the demo](start/look-around.md) is a tour that works here as well, from its second step.
 
 ## Try a move with mistakes in it
 

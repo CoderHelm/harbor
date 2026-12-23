@@ -1,12 +1,12 @@
 ---
-menu: Families and rights
+menu: Families and permissions
 description: Put people in one household, and say who may book, pay, sign or pick up for whom.
 order: 10
 who: Any role that can edit members
 also: parent child guardian custody pick up partner spouse kids relationship consent
 ---
 
-# Families, and who may do what
+# Families and permissions
 
 Two things are kept apart. A **household** says who belongs together. **Who may do what** says what one person may do for another.
 

@@ -5,7 +5,7 @@ who: A role that can edit members at every club, and for the last part one that 
 also: corporate employer business discount subsidy agreement sponsor
 ---
 
-# Companies that pay a part
+# Company memberships
 
 The company pays its part of the price, and the member pays the rest.
 
