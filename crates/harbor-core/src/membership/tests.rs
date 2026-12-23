@@ -32,7 +32,7 @@ fn life(from: &str, amount: i64) -> Life {
         void_from: None,
         commitment_ends_on: None,
         terms: vec![term(from, PLAN, 3)],
-        prices: vec![Price { from, to: None, amount_minor: amount, reason: "list_price".into(), note: None, approved_by: None, versions: vec![] }],
+        prices: vec![Price { from, to: None, amount_minor: amount, reason: "list_price".into(), note: None, approved_by: None }],
         extras: vec![],
         freezes: vec![],
         people: vec![Cover { person_id: id(ADA), role: "holder".into(), from, to: None }],
@@ -64,7 +64,6 @@ fn plan(from: u128, to: u128, covers: u32, amount: i64, keep: Option<Vec<Uuid>>)
         approved_by: None,
         commitment_ends_on: None,
         keep,
-        published: None,
     }
 }
 fn total(l: &Life, from: &str, to: &str) -> i64 {
@@ -136,7 +135,7 @@ fn a_new_plan_brings_its_commitment_and_the_longer_one_holds() {
     start.commitment_ends_on = Some(d("2030-12-31"));
     let with = |until: Option<&str>| {
         let What::ChangePlan { from_plan, term, amount_minor, reason, note, approved_by, keep, .. } = plan(PLAN, 2, 3, 9_900, None) else { unreachable!() };
-        let new = What::ChangePlan { from_plan, term, amount_minor, reason, note, approved_by, keep, commitment_ends_on: until.map(d), published: None };
+        let new = What::ChangePlan { from_plan, term, amount_minor, reason, note, approved_by, keep, commitment_ends_on: until.map(d) };
         build(&start, &[change(1, "2030-02-01", freeze(Some("2030-02-10"), 0)), change(2, "2030-06-01", new)]).unwrap().life.commitment()
     };
     assert_eq!([with(None), with(Some("2030-08-31")), with(Some("2031-05-31"))], [Some(d("2031-01-10")), Some(d("2031-01-10")), Some(d("2031-05-31"))]);
@@ -222,36 +221,6 @@ fn a_price_for_a_while_rides_on_the_one_under_it() {
 }
 
 #[test]
-fn a_published_price_brings_what_is_taken_off_at_first() {
-    let off = |from: &str, to: &str, amount_minor| Price {
-        from: d(from),
-        to: Some(d(to)),
-        amount_minor,
-        reason: "promotion".into(),
-        note: None,
-        approved_by: None,
-        versions: vec![id(8)],
-    };
-    let at_first = vec![off("2030-03-01", "2030-03-31", -9_900), off("2030-04-01", "2030-05-31", -5_000)];
-    let mut to = plan(PLAN, 2, 3, 9_900, None);
-    let What::ChangePlan { published, .. } = &mut to else { unreachable!() };
-    *published = Some(Published { versions: vec![id(7), id(8)], at_first });
-    let start = life("2030-01-01", 12_900);
-    let made = |more: &[Change]| {
-        let mut all = vec![change(1, "2030-02-01", price(PLAN, 10_000, Some("2030-06-30"))), change(2, "2030-03-01", to.clone())];
-        all.extend_from_slice(more);
-        build(&start, &all).unwrap().life
-    };
-    let l = made(&[]);
-    assert_eq!(["2030-02-10", "2030-03-01", "2030-04-01", "2030-05-31", "2030-06-01"].map(|x| l.price_on(d(x))), [10_000, 0, 4_900, 4_900, 9_900]);
-    assert_eq!(l.base_on(d("2030-03-01")).unwrap().versions, [id(7), id(8)]);
-    assert!(l.base_on(d("2030-02-10")).unwrap().versions.is_empty(), "what they paid before was not published");
-    // Another plan ends it early.
-    let l = made(&[change(3, "2030-04-10", plan(2, PLAN, 3, 12_000, None))]);
-    assert_eq!(["2030-04-09", "2030-04-10", "2030-06-01"].map(|x| l.price_on(d(x))), [4_900, 12_000, 12_000]);
-}
-
-#[test]
 fn prices_set_before_it_was_moved_in_hold_on_their_days() {
     let set = |from: &str, to: Option<&str>, amount_minor| Price {
         from: d(from),
@@ -260,7 +229,6 @@ fn prices_set_before_it_was_moved_in_hold_on_their_days() {
         reason: "set_before".into(),
         note: None,
         approved_by: None,
-        versions: vec![],
     };
     // Free for two weeks, dearer from May, and a cheaper month and a half that lies over that day.
     let dated = vec![set("2030-05-01", None, 12_000), set("2030-02-15", Some("2030-02-28"), 0), set("2030-04-15", Some("2030-05-31"), 9_000)];
@@ -654,7 +622,7 @@ fn a_year_is_asked_for_when_it_begins_and_never_twice() {
 
 #[test]
 fn each_club_bills_its_own_days() {
-    let to = What::TransferClub { from_club: id(10), club_id: id(11), account_id: id(21), currency: "USD".into(), amount_minor: 6_200, published: None };
+    let to = What::TransferClub { from_club: id(10), club_id: id(11), account_id: id(21), currency: "USD".into(), amount_minor: 6_200 };
     let l = build(&life("2030-01-01", 3_100), &[change(1, "2030-03-11", to)]).unwrap().life;
     assert_eq!(asked(&l, "2030-03-01", "2030-03-31", &[]), [(d("2030-03-01"), d("2030-03-10"), 1_000), (d("2030-03-11"), d("2030-03-31"), 4_200)]);
 }

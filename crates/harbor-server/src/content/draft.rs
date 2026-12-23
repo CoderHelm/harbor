@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{By, ItemAnswer, Kinds, Stored, by_code, covers, hold, ids_in, item, kind_of, known_links, names, reach, stored, title, who};
+use super::{By, ItemAnswer, Kinds, Stored, by_code, covers, hold, ids_in, item, kind_of, known_links, names, reach, said, stored, title, who};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
@@ -35,7 +35,7 @@ fn shaped(kinds: &Kinds, kind: &str, values: &Values) -> Result<Values> {
 
 /// Puts a draft of these values in place. The caller has checked that there is none.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn insert(
+async fn insert(
     tx: &mut PgConnection,
     item: Uuid,
     title: &str,
@@ -304,7 +304,8 @@ pub async fn ask_review(State(app): State<App>, caller: Caller, Path(id): Path<U
         .bind(json!({ "by": who(&actor), "at": Utc::now(), "note": note, "draft_version": draft.version }))
         .execute(&mut **tx)
         .await?;
-    audit(tx, &actor, "content.review_asked", ("content", id), None, None, Some(json!({ "kind": draft.kind, "title": draft.title }))).await?;
+    audit(tx, &actor, "content.review_asked", ("content", id), None, None, Some(said(&draft.kind, &draft.title, &draft.body, json!({ "reason": note }))))
+        .await?;
     event(tx, &actor, "content.review_asked", ("content", id), draft.version, json!({ "kind": draft.kind })).await?;
     let made = item(tx, &caller, id).await?;
     let answer = Answer::new(StatusCode::OK, draft.version, &made)?;
@@ -330,26 +331,6 @@ pub(super) fn cannot_answer(caller: &Caller, draft: &Stored) -> Option<String> {
     covers(caller, "content.publish", &draft.clubs()).err().map(|e| e.to_string())
 }
 
-/// Keeps what somebody said about exactly this version of a draft. The caller has checked that they may.
-pub(super) async fn answer(tx: &mut PgConnection, draft: &Stored, actor: &Value, approved: bool, note: Option<&str>) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO catalog.approval (id, item_id, draft_version, approved, body, retires, note, by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp())",
-    )
-    .bind(Uuid::now_v7())
-    .bind(draft.item_id)
-    .bind(draft.version)
-    .bind(approved)
-    .bind(Value::Object(draft.body.clone()))
-    .bind(draft.retires)
-    .bind(note)
-    .bind(json!(who(actor)))
-    .execute(&mut *tx)
-    .await?;
-    let what = if approved { "content.approved" } else { "content.sent_back" };
-    audit(tx, actor, what, ("content", draft.item_id), None, None, Some(json!({ "kind": draft.kind, "title": draft.title, "note": note }))).await?;
-    event(tx, actor, what, ("content", draft.item_id), draft.version, json!({ "kind": draft.kind })).await
-}
-
 /// Approve a draft or send it back. Needs `If-Match` with the version of the draft you looked at:
 /// your answer is for exactly that. Nobody can approve what they wrote any part of.
 #[utoipa::path(post, path = "/v1/content/{id}/answer", operation_id = "answerContentReview", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = ReviewAnswer,
@@ -372,7 +353,22 @@ pub async fn answer_review(State(app): State<App>, caller: Caller, Path(id): Pat
         return Err(Error::forbidden(why));
     }
     let actor = caller.actor();
-    answer(tx, &draft, &actor, body.approved, note.as_deref()).await?;
+    sqlx::query(
+        "INSERT INTO catalog.approval (id, item_id, draft_version, approved, body, retires, note, by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(id)
+    .bind(draft.version)
+    .bind(body.approved)
+    .bind(Value::Object(draft.body.clone()))
+    .bind(draft.retires)
+    .bind(&note)
+    .bind(json!(who(&actor)))
+    .execute(&mut **tx)
+    .await?;
+    let what = if body.approved { "content.approved" } else { "content.sent_back" };
+    audit(tx, &actor, what, ("content", id), None, None, Some(said(&draft.kind, &draft.title, &draft.body, json!({ "reason": note })))).await?;
+    event(tx, &actor, what, ("content", id), draft.version, json!({ "kind": draft.kind })).await?;
     let made = item(tx, &caller, id).await?;
     let answer = Answer::new(StatusCode::OK, draft.version, &made)?;
     change.finish(&app, answer).await
@@ -420,7 +416,8 @@ pub async fn restore(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
             1
         }
     };
-    audit(tx, &actor, "content.brought_back", ("content", id), None, None, Some(json!({ "kind": old.kind, "title": old.title, "number": old.number }))).await?;
+    audit(tx, &actor, "content.brought_back", ("content", id), None, None, Some(said(&old.kind, &old.title, &old.values, json!({ "number": old.number }))))
+        .await?;
     let made = item(tx, &caller, id).await?;
     let answer = Answer::new(StatusCode::OK, version, &made)?;
     change.finish(&app, answer).await

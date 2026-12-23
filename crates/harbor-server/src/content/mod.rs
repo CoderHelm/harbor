@@ -9,7 +9,6 @@ pub mod demo;
 mod draft;
 mod history;
 mod image;
-mod new_members;
 mod photos;
 mod preview;
 mod publish;
@@ -35,7 +34,6 @@ pub use check::*;
 pub use draft::*;
 pub use history::*;
 pub use image::*;
-pub use new_members::*;
 pub use preview::*;
 pub use publish::*;
 pub use published::*;
@@ -139,6 +137,24 @@ async fn known_links(db: &mut PgConnection, caller: &Caller, kind: &Kind, values
         })?;
     }
     Ok(())
+}
+
+/// What the log says about a change to a record: what it is, its amount, its club when it has
+/// one of its own, and `more`.
+fn said(kind: &str, title: &str, values: &Values, more: Value) -> Value {
+    let mut after = json!({ "kind": kind, "title": title });
+    let amount = values.get("amount").unwrap_or(&Value::Null);
+    if let (Some(minor), Some(currency)) = (amount["amount_minor"].as_i64(), amount["currency"].as_str()) {
+        after["amount_minor"] = json!(minor);
+        after["currency"] = json!(currency);
+    }
+    if let [club] = content::clubs(values)[..] {
+        after["club_id"] = json!(club);
+    }
+    for (name, value) in more.as_object().into_iter().flatten().filter(|(_, v)| !v.is_null()) {
+        after[name.as_str()] = value.clone();
+    }
+    after
 }
 
 /// The few words kept about somebody beside what they did.
