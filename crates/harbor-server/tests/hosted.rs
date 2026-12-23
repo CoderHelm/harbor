@@ -1074,8 +1074,14 @@ async fn a_copy_sends_no_mail_and_calls_no_webhook(pool: PgPool) {
         assert!(of_a.files.put(&format!("{kind}/1.json"), vec![]).await.is_err(), "{kind}");
     }
     // Nor when something asks the sender itself.
-    assert!(harbor::routing::send(&of_a).await.is_err());
-    assert!(!folder.join("outgoing").exists());
+    let another = mail().await;
+    harbor::routing::send(&of_a).await.unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM messages.message WHERE id = $1").bind(another).fetch_one(&of_a.pool).await.unwrap();
+    assert_eq!(state, "would_send");
+    let tries: Vec<(String, i32)> =
+        sqlx::query_as("SELECT state, tries FROM platform.webhook_delivery WHERE endpoint_id = $1").bind(hook).fetch_all(&of_a.pool).await.unwrap();
+    assert!(!tries.is_empty() && tries.iter().all(|t| *t == ("waiting".into(), 0)), "{tries:?}");
+    assert!(!folder.join("outgoing").exists() && !folder.join("outbox").exists());
     assert!(tokio::time::timeout(Duration::from_secs(1), listener.accept()).await.is_err(), "somebody called");
 
     // The same two do leave a Harbor that is no copy, so this would notice.
