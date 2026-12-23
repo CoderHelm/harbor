@@ -21,15 +21,15 @@ While a room is closed, no class can be put in it.
 
 To take it back, open it and press **Open the room again**.
 
-## Answer a request to rent
+## Answer a rental request
 
 1. Open the tab **Requests to rent**.
 2. Press **Approve**, and the room is kept. Or press **Decline** and say why. The person asking can read it.
 
-## See every room
+## View all rooms
 
 **Courts and pools** shows one day in every room, side by side.
 
-## What can go wrong
+## Troubleshooting
 
 **Room is taken**: a class or another closure is there at that time. Move the class first, or choose another time.

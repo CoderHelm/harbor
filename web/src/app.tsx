@@ -148,7 +148,7 @@ function Pages({ area, here }: { area: ReturnType<typeof areasFor>[number]; here
   const [out, setOut] = useState("");
   useLine(nav);
   useLayoutEffect(() => {
-    const el = nav.current!, row = el.parentElement!, club = () => row.querySelector(".club")!, links = [...el.querySelectorAll<HTMLElement>(":scope > a")];
+    const el = nav.current!, row = el.parentElement!, club = () => row.querySelector(":scope > .club")!, links = [...el.querySelectorAll<HTMLElement>(":scope > a")];
     const wide = (e: Element) => e.getBoundingClientRect().width;
     const measure = () => {
       const gap = parseFloat(getComputedStyle(el).columnGap), end = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
@@ -183,10 +183,10 @@ function Club() {
   const { clubs, club, id, one, choose } = useShown();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
-  if (clubs.length < 2) return <span className="club">{clubs[0]?.name}</span>;
+  if (clubs.length < 2) return <span className="club"><span>{clubs[0]?.name}</span></span>;
   return (
     <>
-      <button type="button" className="club" ref={button} aria-haspopup="listbox" aria-expanded={open} aria-label={`Club: ${club?.name ?? "All clubs"}. Change`} onClick={() => setOpen(!open)}>{club?.name ?? "All clubs"}<Icon name="down" size={16} /></button>
+      <button type="button" className="club" ref={button} aria-haspopup="listbox" aria-expanded={open} aria-label={`Club: ${club?.name ?? "All clubs"}. Change`} onClick={() => setOpen(!open)}><span>{club?.name ?? "All clubs"}</span><Icon name="down" size={16} /></button>
       {open && <Options at={button} end label="Club" value={id} options={[...(one ? [] : [{ value: "", name: "All clubs" }]), ...clubs.map((c) => ({ value: c.id, name: c.name }))]} onChoose={choose} onClose={() => { setOpen(false); button.current?.focus(); }} />}
     </>
   );

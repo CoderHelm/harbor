@@ -29,23 +29,12 @@ In Harbor, open **Move data** and press **Start a move**. Every club gets its ow
 
 Your current system stays in charge until the day of the switch. Harbor follows and changes nothing on its own. This is the rule that keeps a member from being charged twice.
 
-```mermaid
-gantt
-    dateFormat YYYY-MM-DD
-    axisFormat Week %W
-    section Members and desk
-    Your current system       :a1, 2030-01-07, 28d
-    Harbor                    :active, a2, after a1, 21d
-    section Charging
-    Your current system       :b1, 2030-01-07, 28d
-    Nobody, until you confirm :crit, b2, after b1, 1d
-    Harbor                    :active, b3, after b2, 20d
-    section Classes
-    Your current system       :c1, 2030-01-07, 14d
-    Harbor                    :active, c2, after c1, 35d
-    section Class pages and photographs
-    Harbor                    :active, d1, 2030-01-07, 49d
-```
+<picture>
+  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="../images/drawings/switch-phone-dark.svg">
+  <source media="(max-width: 640px)" srcset="../images/drawings/switch-phone-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="../images/drawings/switch-wide-dark.svg">
+  <img alt="Seven weeks, with the switch at the end of the fourth. Members and desk: your current system until the switch, then Harbor. Charging: your current system until the switch, then nobody until you confirm, then Harbor. Classes, if taken over first: Harbor from the third week. Class pages and photographs: Harbor from the first day." src="../images/drawings/switch-wide-light.svg">
+</picture>
 
 The same in words:
 

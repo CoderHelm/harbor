@@ -186,7 +186,7 @@ pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind
     if !payments::may_charge(tx, payer.id).await? {
         return Err(Error::conflict("The club does not take payments here yet. Ask your club how to pay."));
     }
-    let stopped: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.club_settings WHERE club_id = $1 AND pages_stopped_until > now())")
+    let stopped: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.pages_stopped WHERE club_id = $1 AND until > now())")
         .bind(payer.club_id)
         .fetch_one(&mut *tx)
         .await?;
@@ -314,7 +314,12 @@ pub async fn close_all(app: &App, club: Uuid) -> Result<()> {
     settings::club(&mut *app.pool.acquire().await?, club).await?;
     let mut tx = app.pool.begin().await?;
     not_long(&mut tx).await?;
-    sqlx::query("UPDATE billing.club_settings SET pages_stopped_until = now() + interval '2 hours' WHERE club_id = $1").bind(club).execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO billing.pages_stopped (club_id, until) VALUES ($1, now() + interval '2 hours') ON CONFLICT (club_id) DO UPDATE SET until = excluded.until",
+    )
+    .bind(club)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     let open: Vec<Uuid> =
         sqlx::query_scalar("SELECT account_id FROM billing.payment WHERE club_id = $1 AND cause = 'link' AND state IN ('sent', 'pending') ORDER BY id")
@@ -346,20 +351,20 @@ pub async fn follow(app: &App) -> Result<()> {
         }
     }
     let mut tx = app.pool.begin().await?;
-    let late: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
+    let late: Vec<Uuid> = sqlx::query_scalar(
         "WITH late AS (
            UPDATE billing.method_link l SET listed_at = now() FROM billing.payment p WHERE p.id = l.payment_id AND p.cause = 'link' AND p.state IN ('sent', 'pending')
              AND p.created_at < now() - interval '1 day' AND (l.listed_at IS NULL OR l.listed_at < now() - interval '1 day') RETURNING p.id, l.page_state)
          UPDATE billing.payment p SET version = p.version + 1, look = CASE WHEN p.found_ref IS NOT NULL THEN p.look WHEN late.page_state = 'done'
              THEN 'The provider says that this was paid on its page, and its notice has not come. Nothing else is charged. Look why at the provider, and have it send the notice again.'
              ELSE 'The provider has not said for a day how its page ended, so this may still be paid. Nothing else is charged. Look for it at the provider.' END
-         FROM late WHERE p.id = late.id RETURNING p.id, p.account_id, p.version",
+         FROM late WHERE p.id = late.id RETURNING p.id",
     )
     .fetch_all(&mut *tx)
     .await?;
-    for (id, account, version) in late {
+    for id in late {
         payments::marked(&mut tx, id).await?;
-        event(&mut tx, &harbor(), "payment.pending_long", ("payment", id), version, json!({ "account_id": account })).await?;
+        failures::hangs(&mut tx, id).await?;
     }
     tx.commit().await?;
     app.publish().await;
@@ -451,9 +456,9 @@ pub(super) async fn paid_again(tx: &mut PgConnection, payer: &Payer, pay: &Pay, 
         sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1")
             .bind(pay.id)
             .bind(format!("The provider took something else on the same page, as {provider_ref}. Look at the provider, and give it back there."))
-            .execute(tx)
+            .execute(&mut *tx)
             .await?;
-        return Ok(());
+        return payments::marked(tx, pay.id).await;
     }
     let id = Uuid::now_v7();
     let new = sqlx::query(
@@ -477,6 +482,7 @@ pub(super) async fn paid_again(tx: &mut PgConnection, payer: &Payer, pay: &Pay, 
     payments::took(tx, &club, payer, &second, amount_minor, &actor).await?;
     let about = json!({ "amount_minor": amount_minor, "currency": currency, "with_id": pay.id });
     audit(tx, &actor, "payment.paid", ("payment", id), payer.person_id, None, Some(about)).await?;
+    payments::marked(tx, id).await?;
     event(tx, &actor, "payment.paid", ("payment", id), 1, json!({ "account_id": payer.id })).await
 }
 
@@ -531,7 +537,7 @@ async fn ask_reader(app: &App, id: Uuid) -> Result<Option<String>> {
     }
 }
 
-/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.
+/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.
 #[utoipa::path(post, path = "/v1/payments/{id}/let-go", operation_id = "letGoOfPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = LetGo,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LetGo>) -> Result<Json<Payment>> {
@@ -557,7 +563,8 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if pay.found_ref.is_some() && waits(&pay) {
         return Err(Error::conflict("Somebody else has found this payment at the provider meanwhile."));
     }
-    let look: Option<String> = sqlx::query_scalar("SELECT look FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+    let (look, provider): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT look, provider FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
     if pay.took_other() && !body.given_back {
         return Err(Error::conflict("The provider took money for this. Give it back there first, and then say so here."));
     }
@@ -568,8 +575,12 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         failures::note(&mut tx, &pay, failures::Heard { kind: "declined", code: failures::LET_GO, answer_by: None }).await?;
     } else {
         let ago = Utc::now() - pay.created_at;
+        let asks_for = payments::asks_for(provider.as_deref(), pay.terminal_id.is_some());
         let still = match pay.state.as_str() {
-            "sent" | "unknown" if pay.took_other() || look.as_deref() == Some(payments::READER_LOST_IT) || ago >= payments::NO_ANSWER => None,
+            "sent" | "unknown" if pay.took_other() || look.as_deref() == Some(payments::READER_LOST_IT) || ago >= asks_for => None,
+            "sent" | "unknown" if asks_for < payments::NO_ANSWER => {
+                Some("Harbor still asks the provider about this. A person can let go of it after 20 hours.")
+            }
             "sent" | "unknown" => Some("Harbor still asks the provider about this. A person can let go of it after two days."),
             "pending" if ago >= payments::ON_ITS_WAY_AT_MOST => None,
             "pending" => Some("The bank is still working on this, and Harbor waits to hear how it ends. A person can let go of it after ten days."),

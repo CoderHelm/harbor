@@ -100,7 +100,7 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 
 A reader that keeps its own copy of members needs `person.merged`.
 
-### What a move tells
+### Events about migration
 
 | Event | Written when |
 | --- | --- |
@@ -111,7 +111,7 @@ A reader that keeps its own copy of members needs `person.merged`.
 | `move.switched`, `move.rehearsed`, `move.returned` | Harbor runs a club, some people or some classes, practised it, or gave them back |
 | `move.off_billing_confirmed` | Somebody confirmed that the old system bills these payers no more. Harbor may charge from here |
 
-### What the schedule tells
+### Events about the schedule
 
 | Event | Written when |
 | --- | --- |

@@ -1,13 +1,13 @@
 ---
-description: Book a member into a class or onto its waitlist, and understand why Harbor says no.
+description: Book a member into a class or onto its waitlist, and understand why a booking is refused.
 order: 20
 who: Any role that can book for members, such as Front desk
 also: reserve reservation booking place spot waitlist full cancel booking late
 ---
 
-# Book somebody into a class
+# Book a class for a member
 
-Harbor says at once whether the person may come, before you book.
+Before you book, Harbor says at once whether the member may come.
 
 1. Open **Schedule** and press **View** beside the class.
 2. Press **Book someone** and find the person by name, phone, email or card.
@@ -18,13 +18,13 @@ Harbor says at once whether the person may come, before you book.
 4. If the room has numbered spots, choose one. Without a choice the person gets the first free one.
 5. Press **Book**.
 
-## If the class is full
+## Full classes and the waitlist
 
 The button is **Add to waitlist**. When a place comes free, the first in line has it, until the time set for the class. After that nobody is moved up by surprise, and you can press **Give a place** beside somebody.
 
 Harbor sends no message about it. Tell the person yourself.
 
-## If Harbor says no
+## When a booking is refused
 
 Where the desk may decide, there is a field **Let them in anyway because**. What you write stays with the booking.
 

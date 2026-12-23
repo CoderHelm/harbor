@@ -24,11 +24,12 @@ use uuid::Uuid;
 
 use super::accounts::account_for;
 use super::corrections::{self, Fix};
+use super::failures::UNREAD;
 use super::fees::{self, Which};
 use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
-use super::payments::{self, Began, NOT_OURS, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
+use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops, tries};
 use crate::app::{App, Job};
@@ -1310,6 +1311,14 @@ impl Run<'_> {
                     held_back = true;
                     ("declined", Some(PAID_THERE))
                 }
+                Began::No(UNREAD) => {
+                    held_back = true;
+                    ("declined", Some(UNREAD))
+                }
+                Began::No(NOT_SAVED) => {
+                    held_back = true;
+                    ("declined", Some("This payment could not be saved, so nothing was taken. Harbor tries it again every day."))
+                }
                 Began::No(TRIED_TODAY) => {
                     held_back = true;
                     ("declined", Some("This card or account had been tried on the same day already, so this one waits until the day after."))
@@ -1320,6 +1329,15 @@ impl Run<'_> {
                 }
             }
         };
+        if held_back {
+            // It is tried again every day, and said again only for another reason.
+            let new: bool =
+                sqlx::query_scalar("SELECT note IS DISTINCT FROM $2 FROM billing.run_item WHERE id = $1").bind(item).bind(note).fetch_one(&mut *tx).await?;
+            if new {
+                let about = json!({ "amount_minor": open, "currency": payer.currency, "why": note, "part_of": self.id });
+                audit(&mut tx, &actor, "bill.not_charged", ("account", account), payer.person_id, None, Some(about)).await?;
+            }
+        }
         sqlx::query("UPDATE billing.run_item SET state = $2, note = $3, held_back = $4, updated_at = now() WHERE id = $1")
             .bind(item)
             .bind(state)

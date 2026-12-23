@@ -1,5 +1,5 @@
 ---
-description: Raise the price of a plan for everybody on it, after reading who pays what now and then.
+description: Raise the price of a plan for everyone on it, after reading who pays what now and then.
 order: 60
 who: Any role that can change memberships, such as Member services or Club manager
 also: price increase raise cost more yearly percent
@@ -7,7 +7,7 @@ also: price increase raise cost more yearly percent
 
 # Raise a plan's price
 
-Each member pays the new price from their next payment on or after the day you choose. Before anything is planned you read the whole list.
+Each member pays the new price from their next payment on or after the day you choose. You see the whole list before anything is planned.
 
 1. Open **Plans**, **Price increases** and press **New price increase**.
 2. Choose the plan, and one club or every club.
@@ -22,13 +22,13 @@ Each member pays the new price from their next payment on or after the day you c
 
 Members with a price of their own are left out unless you tick **Also members with a price of their own**.
 
-## Afterwards
+## After the increase is planned
 
 Each member's increase is a change of its own. Until its day you can [undo it](undo.md) for one person and leave the others.
 
 Harbor does not write to your members about it. Tell them yourself, in the time your terms ask for.
 
-## What can go wrong
+## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |

@@ -1,8 +1,11 @@
+use harbor::billing::provider::{About, Outcome, Payout, PayoutLine};
 use serde_json::{Value, json};
 
 use super::adyen_help::{Fake, files, moved};
-use super::billing_help::{club, month};
+use super::billing_help::{club, month, paid};
 use super::{Walk, id};
+
+const PRICE: i64 = 12_900;
 
 /// The steps here. They have a database of their own, since the club that moves comes with one.
 pub const STEPS: &[&str] = &[
@@ -28,8 +31,45 @@ pub const STEPS: &[&str] = &[
 ];
 
 pub async fn walk(w: &mut Walk) {
+    by_itself(w).await;
     paying_by_link(w).await;
     moving(w).await;
+}
+
+/// What Harbor does with payments without anybody asking. Each line has the club, the amount and the reason.
+async fn by_itself(w: &mut Walk) {
+    let last = w.last().await;
+    let town = club(w.app.clone(), "own", &["pending", "pending"]).await;
+    // One was declined before Harbor kept why, so its next bill waits. Of the other nobody hears.
+    let ask = json!({ "account_id": town.accounts[0], "amount_minor": PRICE, "how": "stored", "more_than_owed": true });
+    town.done("POST", "/v1/payments", ask).await;
+    let first = town.last(0).await.0;
+    let provider_ref = format!("demo_{}", first.simple());
+    let outcome = Outcome::Declined { provider_ref: Some(provider_ref.clone()), code: "12 raw:51".into(), text: "Not enough money.".into() };
+    town.notice(About::Charge { reference: Some(first), provider_ref, outcome }, "no").await;
+    w.sql("DELETE FROM billing.payment_failure RETURNING id::text").await;
+    town.billed().await;
+    harbor::db::migrate(&w.app.pool).await.unwrap();
+    let second = town.last(1).await.0;
+    w.sql("UPDATE billing.payment SET created_at = created_at - interval '11 days' WHERE state = 'pending' RETURNING id::text").await;
+    harbor::billing::daily(&w.app).await;
+    let line = PayoutLine {
+        line_ref: "1".into(),
+        kind: "payment".into(),
+        provider_ref: Some(format!("demo_{}", second.simple())),
+        payment_ref: None,
+        gross_minor: PRICE,
+        fee_minor: 0,
+    };
+    let payout = Payout { provider_ref: "po_1".into(), arrived_on: month().0, net_minor: PRICE, currency: "USD".into(), lines: vec![line] };
+    town.notice(About::Payouts(vec![payout]), "payout").await;
+    town.notice(paid(second, PRICE), "paid").await;
+    w.look("what Harbor does by itself", last).await;
+    for action in ["bill.not_charged", "payment_failure.read", "payment.marked", "payout_line.placed"] {
+        let lines = town.lines(action).await;
+        assert!(lines.iter().any(|l| l.0 == PRICE && !l.1.is_empty()), "{action}: {lines:?}");
+    }
+    assert_eq!(town.lines("payments.left_there").await.len(), 1);
 }
 
 /// What a link is opened with.

@@ -1,12 +1,12 @@
 ---
-description: The first page of Harbor lists who needs somebody, club by club.
+description: The first page of Harbor lists what needs attention, club by club.
 order: 5
 also: today dashboard home start tasks attention
 ---
 
-# See what needs doing
+# The Today page
 
-**Today** is the page Harbor opens on. It has a line for each thing somebody should look at, and says so when there is nothing.
+**Today** is the page Harbor opens on. It has a line for each thing that needs attention, and says so when there is nothing.
 
 ![The Today page with people who owe money, have no way to pay, or have nobody who can sign](../images/today-light.webp)
 

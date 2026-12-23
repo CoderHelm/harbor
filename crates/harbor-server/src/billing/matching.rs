@@ -28,6 +28,10 @@ use crate::error::{Error, Problem, Result};
 
 const OLD_NOTE: &str = "Taken by the system the club used before";
 
+/// A line of which nothing has a place yet, and nobody has said what it was. The payment, refund or dispute it names can still
+/// be heard of, so it is looked at again. What a line has a place for is posted once and stays.
+const WAITS: &str = "l.problem IS NOT NULL AND l.settled_by IS NULL AND l.provider_ref IS NOT NULL AND l.unmatched_minor = l.gross_minor";
+
 /// Asks each provider of a club for the payouts since the last time.
 pub async fn ask_payouts(app: &App, club: Uuid) -> Result<()> {
     let mut asks = Vec::new();
@@ -48,10 +52,10 @@ pub async fn ask_payouts(app: &App, club: Uuid) -> Result<()> {
             let account: ProviderAccount = payments::provider_account(&mut tx, id).await?;
             asks.push(question(&mut tx, &account, "payouts", id, What::Payouts { since, until: c.today }).await?);
         }
-        let old: Vec<Uuid> = sqlx::query_scalar(
+        let old: Vec<Uuid> = sqlx::query_scalar(fixed(format!(
             "SELECT l.id FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account p ON p.id = o.provider_account_id
-             WHERE p.club_id = $1 AND l.problem = 'unknown' AND l.settled_by IS NULL ORDER BY l.id",
-        )
+             WHERE p.club_id = $1 AND {WAITS} ORDER BY l.id"
+        )))
         .bind(club)
         .fetch_all(&mut *tx)
         .await?;
@@ -125,7 +129,7 @@ async fn place(tx: &mut PgConnection, account: Uuid, line: &SentLine, except: Op
     }
     let before: Option<i32> = sqlx::query_scalar(
         "SELECT 1 FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id WHERE o.provider_account_id = $1 AND l.kind = $2 AND l.provider_ref = $3 AND sign(l.gross_minor) = sign($4::bigint)
-           AND l.problem IS DISTINCT FROM 'unknown' AND ($5::uuid IS NULL OR l.id <> $5) LIMIT 1",
+           AND (l.unmatched_minor <> l.gross_minor OR l.settled_by IS NOT NULL) AND ($5::uuid IS NULL OR l.id <> $5) LIMIT 1",
     )
     .bind(account)
     .bind(&line.kind)
@@ -237,10 +241,10 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
 
 /// Matches the lines of earlier payouts that waited for something Harbor has just learned of.
 pub(crate) async fn learned(tx: &mut PgConnection, account: Uuid, provider_ref: &str) -> Result<()> {
-    let lines: Vec<(Uuid, Uuid)> = sqlx::query_as(
+    let lines: Vec<(Uuid, Uuid)> = sqlx::query_as(fixed(format!(
         "SELECT l.id, v.club_id FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
-         WHERE v.id = $1 AND l.provider_ref = $2 AND l.problem = 'unknown' AND l.settled_by IS NULL ORDER BY l.id",
-    )
+         WHERE v.id = $1 AND l.provider_ref = $2 AND {WAITS} ORDER BY l.id"
+    )))
     .bind(account)
     .bind(provider_ref)
     .fetch_all(&mut *tx)
@@ -252,13 +256,13 @@ pub(crate) async fn learned(tx: &mut PgConnection, account: Uuid, provider_ref: 
     Ok(())
 }
 
-/// Looks again at a line nothing was known about, since the payment may have been heard of since.
+/// Looks again at a line that waits.
 async fn place_later(tx: &mut PgConnection, club: &Club, id: Uuid) -> Result<()> {
-    let open: bool = sqlx::query_scalar("SELECT coalesce(problem = 'unknown', false) AND settled_by IS NULL FROM billing.payout_line WHERE id = $1 FOR UPDATE")
+    let problem: Option<String> = sqlx::query_scalar(fixed(format!("SELECT l.problem FROM billing.payout_line l WHERE l.id = $1 AND {WAITS} FOR UPDATE")))
         .bind(id)
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
-    if !open {
+    if problem.is_none() {
         return Ok(());
     }
     let (account, currency, kind, provider_ref, gross_minor, held, payment_ref): (Uuid, String, String, Option<String>, i64, i64, Option<String>) = sqlx::query_as(
@@ -269,7 +273,7 @@ async fn place_later(tx: &mut PgConnection, club: &Club, id: Uuid) -> Result<()>
     .await?;
     let line = SentLine { line_ref: String::new(), kind, provider_ref, payment_ref, gross_minor, fee_minor: 0 };
     let placed = place(tx, account, &line, Some(id)).await?;
-    if matches!(placed.problem, Some("unknown" | "not_paid_here")) {
+    if placed.problem == Some("unknown") || placed.problem == problem.as_deref() {
         return Ok(());
     }
     let (to, found) = if placed.before { ("opening", held) } else { ("clearing", placed.clearing) };
@@ -288,7 +292,22 @@ async fn place_later(tx: &mut PgConnection, club: &Club, id: Uuid) -> Result<()>
     .execute(&mut *tx)
     .await?;
     let p = Post { club: club.id, kind: "payout_line_found", source: id, on: club.today, currency: &currency, memo: "Matched later", actor: &actor };
-    post(tx, p, &[("unmatched", None, found), (to, None, -found)]).await
+    post(tx, p, &[("unmatched", None, found), (to, None, -found)]).await?;
+    let person: Option<Uuid> = sqlx::query_scalar("SELECT a.person_id FROM billing.payment p JOIN billing.account a ON a.id = p.account_id WHERE p.id = $1 OR p.id = (SELECT payment_id FROM billing.refund WHERE id = $2)")
+        .bind(placed.payment)
+        .bind(placed.refund)
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
+    let why = match (placed.before, placed.problem) {
+        (true, _) => OLD_NOTE,
+        (_, None) => "What it was for is known now",
+        (_, Some("amount")) => "What it was for is known now, and the amount is another one",
+        (_, Some("again")) => "It was in a payout before",
+        (_, Some(_)) => "What it was for is known now, and it has not gone through yet",
+    };
+    let about = json!({ "amount_minor": gross_minor, "currency": currency, "why": why });
+    audit(tx, &actor, "payout_line.placed", ("payout_line", id), person, None, Some(about)).await
 }
 
 #[derive(Deserialize, IntoParams)]

@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::harbor;
-use crate::change::event;
+use crate::change::{audit, event};
 use crate::error::{Problem, Result};
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -59,10 +59,27 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Nob
     Ok(Json(found(&mut *app.pool.acquire().await?, clubs.as_deref()).await?))
 }
 
+/// Says once for each club that its former system goes on charging, because members or ways to pay came from there.
+/// The database decides that when they are brought over. Where a move is planned, the move says it.
+pub(crate) async fn left_there(tx: &mut PgConnection) -> Result<()> {
+    let clubs: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT r.club_id FROM platform.run_by r WHERE r.area = 'payments' AND r.runner = 'there' AND NOT EXISTS (SELECT 1 FROM platform.move m WHERE m.club_id = r.club_id)
+           AND NOT EXISTS (SELECT 1 FROM platform.audit_log l WHERE l.action = 'payments.left_there' AND l.subject_id = r.club_id) ORDER BY r.club_id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for club in clubs {
+        let about = json!({ "why": "Its members or their ways to pay came from there, and nobody has switched it" });
+        audit(tx, &harbor(), "payments.left_there", ("club", club), None, None, Some(about)).await?;
+    }
+    Ok(())
+}
+
 /// Says it once a day for as long as it is so.
 pub async fn daily(app: &App) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('billing.nobody_charges', 0))").execute(&mut *tx).await?;
+    left_there(&mut tx).await?;
     for n in found(&mut tx, None).await? {
         let said: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM platform.outbox_event WHERE type = 'billing.nobody_charges' AND subject_id = $1 AND occurred_at > now() - interval '20 hours')",

@@ -1,14 +1,14 @@
 ---
-menu: See who changed something
-description: Ask who cancelled a membership, who gave somebody access, or what somebody did yesterday.
+menu: Activity history
+description: Find who changed something, when, and why.
 order: 40
 who: Any role that can see activity, such as Administrator, Club manager or Finance
 also: audit log activity history undo mistake cancelled changed who did it question access
 ---
 
-# See who changed something
+# Activity history
 
-You ask in your own words, and Harbor answers with the name, the day and the reason. It writes down every change, and nobody can change or delete these lines, not even an administrator.
+Ask in your own words, and Harbor answers with the name, the day and the reason. Harbor records every change with who made it, the day and the time. Nobody can change or delete these entries, not even an administrator.
 
 1. Open **Settings**, **Activity**.
 2. Type a question and press **Ask**.
@@ -61,6 +61,8 @@ Lines are also written when somebody looks at what is sensitive, such as an expo
 
 A payment has a line for each thing that became of it, whoever did it: asked for, paid, declined, given back, disputed, or marked for somebody to look at. The billing of a month says who started it, who paused it and who went on. When Harbor paused it by itself, the line says why.
 
+Harbor also leaves a line when it holds something back: a bill it does not charge yet, or a payment without an answer that it looks for and does not ask for a second time. Each has the amount and the reason.
+
 A member who falls behind has a line for each step: put on the list of who owes, a promise that was not kept, blocked, and the block lifted again.
 
 ## When a club moves to Harbor
@@ -87,7 +89,7 @@ The same lines are on the page of what they are about.
 
 ## Who may see it
 
-If you do not see **Activity**, your role does not include it. [What each role can do](../staff/roles.md) says who can give it to you.
+If you do not see **Activity**, your role does not include it. [Roles and permissions](../staff/roles.md) says who can give it to you.
 
 You still see the history of the members and memberships you can open, without what is about health, documents or the access of other staff. A role for one club shows the lines of that club.
 

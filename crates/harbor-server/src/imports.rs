@@ -1145,8 +1145,7 @@ async fn load_now(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<b
     }
     let ended = load_held(app, batch, &source, deadline).await;
     // Freed before this turn ends, because the next one may start at once.
-    sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut lock).await?;
-    lock.close().await?;
+    crate::db::let_go(lock, key).await?;
     ended
 }
 
@@ -1207,6 +1206,9 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
                 .map(|p| origin.mark(p))
                 .collect();
             save_problems(&mut tx, batch, &refused).await?;
+            if matches!(file.spec.name, "memberships" | "payment_methods") {
+                crate::moving_payments::nobody::left_there(&mut tx).await?;
+            }
             done += chunk.len();
             sqlx::query("UPDATE platform.import_batch SET rows_done = $2, counts = $3, updated_at = now() WHERE id = $1")
                 .bind(batch)

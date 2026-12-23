@@ -3137,51 +3137,6 @@
    "version": 1
   }
  },
- "readAuditLog": {
-  "method": "GET",
-  "path": "/v1/audit-log?limit=2",
-  "status": 200,
-  "answer": {
-   "entries": [
-    {
-     "id": "01a2a01d-dd7b-777f-8c41-5efbdfa6f1f0",
-     "occurred_at": "2026-12-22T23:37:21.509822Z",
-     "actor": {
-      "id": "01a2a01d-d236-739a-a4a4-d65c1533ae0a",
-      "kind": "staff",
-      "name": "Grace Lin"
-     },
-     "action": "session.started",
-     "subject_type": "staff_user",
-     "subject_id": "01a2a01d-d236-739a-a4a4-d65c1533ae0a",
-     "subject_name": "Grace Lin",
-     "person_id": null,
-     "person_name": null,
-     "before": null,
-     "after": {
-      "device": "Chrome on a Mac"
-     }
-    },
-    {
-     "id": "01a2a01d-d24c-769b-be64-4724fb7f5b19",
-     "occurred_at": "2026-12-22T23:37:18.646064Z",
-     "actor": {
-      "kind": "harbor",
-      "name": "Harbor"
-     },
-     "action": "staff.first_administrator",
-     "subject_type": "staff_user",
-     "subject_id": "01a2a01d-d236-739a-a4a4-d65c1533ae0a",
-     "subject_name": "Grace Lin",
-     "person_id": null,
-     "person_name": null,
-     "before": null,
-     "after": null
-    }
-   ],
-   "next": "01a2a01d-d24c-769b-be64-4724fb7f5b19"
-  }
- },
  "readBilling": {
   "method": "GET",
   "path": "/v1/billing?club_id={club}",
