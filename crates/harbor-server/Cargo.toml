@@ -41,6 +41,8 @@ futures-util = { version = "0.3.34", default-features = false, features = ["std"
 harbor-core = { path = "../harbor-core" }
 hex = "0.4.3"
 hmac = "0.13.0"
+# Only what the web shows, all of it in Rust.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
 krilla = { version = "0.8.2", default-features = false, features = ["simple-text"] }
 lambda_http = { version = "1.3.3", optional = true }

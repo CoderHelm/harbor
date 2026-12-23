@@ -26,8 +26,8 @@ use crate::reader::outside::{self, Outside};
 use crate::signin::{self, Install};
 use crate::{access, desk, documents, keeping, machines, messages, routing, sales, seal, signing, stock, webhooks};
 use crate::{
-    adults, billing, blocks, change, companies, connected, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans,
-    providers, schedule, staff, updates, web,
+    adults, billing, blocks, change, companies, connected, content, events, export, family, imports, keys, mapping, memberships, merge, overview, people,
+    plans, providers, schedule, staff, updates, web,
 };
 
 #[derive(Clone)]
@@ -120,6 +120,9 @@ pub enum Job {
 impl App {
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
+        if let Err(e) = content::arrive(self).await {
+            tracing::error!(error = %e, "versions whose day has come were not noted yet");
+        }
         if self.place.is_some() {
             if let Err(e) = Box::pin(routing::stay(self)).await {
                 tracing::error!(error = %e, "a copy of the demo does not show its messages yet");
@@ -380,6 +383,7 @@ fn api() -> OpenApiRouter<App> {
         signing_routes,
         message_routes,
         webhook_routes,
+        content_routes,
         billing_routes,
         account_routes,
         ledger_routes,
@@ -557,6 +561,34 @@ fn export_routes() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+}
+
+fn content_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(content::list_kinds))
+        .routes(routes!(content::list_items, content::add))
+        .routes(routes!(content::read_item))
+        .routes(routes!(content::begin_draft, content::save_draft, content::drop_draft))
+        .routes(routes!(content::ask_review))
+        .routes(routes!(content::answer_review))
+        .routes(routes!(content::check_item))
+        .routes(routes!(content::preview))
+        .routes(routes!(content::publish_item))
+        .routes(routes!(content::call_off))
+        .routes(routes!(content::restore))
+        .routes(routes!(content::history))
+        .routes(routes!(content::reviews))
+        .routes(routes!(content::calendar))
+        .routes(routes!(content::releases, content::add_release))
+        .routes(routes!(content::read_release, content::change_release))
+        .routes(routes!(content::publish_release))
+        .routes(routes!(content::images, content::add_image))
+        .routes(routes!(content::change_image))
+        .routes(routes!(content::finish_image))
+        .routes(routes!(content::read_image))
+        .routes(routes!(content::list_published))
+        .routes(routes!(content::read_published))
+        .routes(routes!(content::published_image))
 }
 
 fn billing_routes() -> OpenApiRouter<App> {
@@ -798,6 +830,7 @@ pub(crate) fn routes() -> Router<App> {
     developer::pages(routes)
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
+        .route("/v1/content/images/{id}/file", axum::routing::put(content::receive_image).layer(DefaultBodyLimit::max(content::MAX_IMAGE)))
         // Called by payment providers, who sign what they send.
         .route("/v1/payments/notices/{id}", axum::routing::post(billing::payments::notice).layer(DefaultBodyLimit::max(256 * 1024)))
         .route("/v1/openapi.json", get(move || async move { ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], axum::Json(spec)) }))

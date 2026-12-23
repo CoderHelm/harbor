@@ -247,6 +247,64 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_visitor_sees_the_invented_pictures_and_adds_their_own(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 2);
+    let (mut a, mut b) = (Visitor::new(&demo, "192.0.2.1"), Visitor::new(&demo, "192.0.2.2"));
+    a.enter().await;
+    b.enter().await;
+    let shown = |reply: &Reply| {
+        assert_eq!((reply.status.as_u16(), reply.headers["content-type"].to_str().unwrap()), (200, "image/jpeg"));
+        let picture = image::load_from_memory(&reply.bytes).unwrap();
+        (picture.width(), picture.height())
+    };
+    let page = a.get("/v1/content/images").await.body;
+    assert_eq!(page["largest"], 5_000_000);
+    let library = page["images"].as_array().unwrap().clone();
+    assert!(!library.is_empty());
+    for i in &library {
+        let size = (i["width"].as_u64().unwrap() as u32, i["height"].as_u64().unwrap() as u32);
+        for width in [320, 1600] {
+            assert_eq!(shown(&a.get(&format!("/v1/content/images/{}/{width}", i["id"].as_str().unwrap())).await), size);
+        }
+    }
+    // As a website shows it, on a page that is published.
+    let pages = a.get("/v1/content?kind=page").await.body["items"].as_array().unwrap().clone();
+    let picture = pages.iter().find_map(|p| p["image"].as_str()).unwrap().to_string();
+    for visitor in [&mut a, &mut b] {
+        shown(&visitor.get(&format!("/v1/published/images/{picture}/800")).await);
+    }
+    // They are read from the program, so none of them is a file.
+    let harbor::files::Files::Folder(folder) = &main.files else { unreachable!() };
+    assert!(!folder.join("images").exists());
+
+    // One of their own is kept, for them alone.
+    let mut own = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(40, 20, image::Rgb([12, 90, 90])).write_to(&mut own, image::ImageFormat::Png).unwrap();
+    let own = own.into_inner();
+    let ask = |size: usize| json!({ "name": "mine.png", "size": size, "alt": "A lane marker" });
+    let made = a.send("POST", "/v1/content/images", ask(own.len())).await;
+    assert_eq!(made.status, 201, "{:?}", made.body);
+    assert_eq!(a.raw("PUT", made.body["url"].as_str().unwrap(), "application/octet-stream", own).await.status, 204);
+    let mine = format!("/v1/content/images/{}", id(&made));
+    let done = a.send("POST", &format!("{mine}/finish"), json!({})).await;
+    assert_eq!(done.status, 200, "{:?}", done.body);
+    assert_eq!(shown(&a.get(&format!("{mine}/320")).await), (40, 20));
+    assert_eq!(b.get(&format!("{mine}/320")).await.status, 404);
+    assert_eq!(b.get("/v1/content/images").await.body["images"].as_array().unwrap().len(), library.len());
+
+    // A copy takes ten small ones and no more.
+    assert_eq!(a.send("POST", "/v1/content/images", ask(5_000_001)).await.status, 422);
+    for _ in 1..10 {
+        assert_eq!(a.send("POST", "/v1/content/images", ask(100)).await.status, 201);
+    }
+    assert_eq!(a.send("POST", "/v1/content/images", ask(100)).await.status, 409);
+    assert_eq!(b.send("POST", "/v1/content/images", ask(100)).await.status, 201);
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_copy_ends_on_time_and_leaves_nothing(pool: PgPool) {
     let main = app(pool);
     let small = Limits { ready: 1, ..limits() };

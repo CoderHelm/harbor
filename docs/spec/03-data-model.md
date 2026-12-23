@@ -48,13 +48,18 @@ Kept in the schema `members`. See [developers](11-developers.md).
 | Table | One row is | |
 | --- | --- | --- |
 | `plan` | A membership plan and its terms | built |
-| `product_kind`, `product`, `product_version` | What is sold, and how it stood in one published version | |
-| `price`, `price_rule`, `promotion` | Dated amounts and what changes them | |
-| `entitlement_kind`, `product_entitlement` | What a purchase lets a person do | |
-| `policy` | A freeze, cancellation, unpaid balance or booking rule | |
-| `accounting_map` | The account and tax category for a product at a club | |
+| `kind` | A kind of record, such as a plan, a price or a page, with its fields. A new kind is a row and needs no new screen | built |
+| `item` | One record of a kind, for life | built |
+| `draft` | What is being written about a record. At most one, with everybody who wrote part of it | built |
+| `approval` | A second person's answer, with a copy of exactly what they looked at | built |
+| `version` | How the record stood from a date on, with who wrote, approved and published it. Never edited | built |
+| `called_off`, `due` | A version stopped before its day, and a version whose day has not come at a club | built |
+| `release` | Drafts that go out together | built |
+| `image` | An image, what it shows, and its web sizes | built |
 
-When versioned products arrive, each existing plan becomes version one of a product and memberships keep pointing at it.
+The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings, documents, forms, document requirements, messages, club details, pages and news. [Content](15-content.md) says how they are changed.
+
+A plan has the same id in `item` and in `plan`. `plan` is the copy that memberships, imports and exports read. Publishing a plan writes it, and an import that writes it adds a version.
 
 ### Memberships
 
@@ -216,6 +221,8 @@ These hold even if the program has a bug.
 - Changing or deleting an entry, a sale, a stock movement, a yes or no to messages, or a published template. Only when two records of one person become one do they follow to the record that is kept, and a no on either record stays a no. While the papers of one of them are being deleted, the two cannot be made one.
 - A return of more than was sold.
 - The same entry from a machine, or the same message for one event and person, twice.
+- Changing or deleting a published version or an approval.
+- Publishing a price, an offer, a policy, a plan or a legal document that nobody approved, that its writer approved, or that is not word for word what was approved.
 - A change in Harbor to something the old system runs, and a change by an import to something Harbor runs.
 - A charge or a bill for a payer before somebody confirmed that the old system stopped billing them.
 - Billing any day of a membership twice, also one another system billed, or a gap in the invoice numbers of a club.
@@ -229,4 +236,4 @@ These hold even if the program has a bug.
 - Taking more sessions from a pack than it holds.
 - A cancelled session without a reason.
 
-Rules about more than one row, such as an even ledger, are held by small triggers. They are used only for money and for records that are never changed, and in the bookings schema for two things: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap. Everything else is a constraint.
+Triggers hold what a constraint cannot: that the ledger, the audit log, the history of changes, versions and approvals are only added to, that a ledger transaction balances and the other rules about more than one row of money hold, that a version was approved, and that a plan an import wrote becomes a version. They are there because a role with fewer grants would do part of the same job, but only for clubs that set one up. In the bookings schema triggers keep two things true: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap. There are no other triggers.
