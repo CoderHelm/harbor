@@ -460,7 +460,7 @@ fn dispute(object: &Value) -> About {
     };
     match (text(object, "/id"), object.get("amount").and_then(Value::as_i64)) {
         (Some(provider_ref), Some(amount_minor)) => {
-            About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason: code.as_ref().map(|r| r.replace('_', " ")), code, answer_by }
+            About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason: code.as_ref().map(|r| r.replace('_', " ")), code, answer_by: answer_by.filter(|_| false) }
         }
         _ => About::Unknown,
     }
