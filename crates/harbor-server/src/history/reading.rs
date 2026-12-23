@@ -308,6 +308,7 @@ struct Row {
 
 /// A name for each kind of thing that has one.
 const SUBJECT: &str = "CASE a.subject_type
+  WHEN 'move' THEN (SELECT name FROM platform.move WHERE id = a.subject_id)
   WHEN 'staff_user' THEN (SELECT name FROM platform.staff_user WHERE id = a.subject_id)
   WHEN 'role' THEN (SELECT name FROM platform.role WHERE id = a.subject_id)
   WHEN 'sign_in_provider' THEN (SELECT name FROM platform.sign_in_provider WHERE id = a.subject_id)

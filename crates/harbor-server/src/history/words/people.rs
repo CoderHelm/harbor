@@ -24,5 +24,12 @@ pub const ROWS: &[super::Row] = &[
     ("company.list_added", "company add", "Put {count|n person} on the list of {company}", "[{already} there already]"),
     ("company.person_removed", "company take", "Took {person} off the list of {company}", ""),
     ("company.someone_removed", "company take", "Took someone off the list of {company}", ""),
+    ("person.switch_started", "person move switch", "Chose {person} to switch to Harbor before the rest of the club", "[A rehearsal: {rehearsal}][ | Comes along with someone else: {along}]"),
+    ("person.switch_stopped", "person move switch cancel", "Stopped the switch of {person} to Harbor", "[A rehearsal: {rehearsal}]"),
+    ("person.switch_failed", "person move switch", "The switch of {person} to Harbor did not happen", "[A rehearsal: {rehearsal}]"),
+    ("person.rehearsed", "person move switch", "Rehearsed the switch of {person} to Harbor", ""),
+    ("person.switched", "person move switch", "Switched {person} to Harbor", ""),
+    ("person.return_started", "person move switch undo", "Began to give {person} back to the former system", "[A rehearsal: {rehearsal}]"),
+    ("person.returned", "person move switch undo", "Gave {person} back to the former system", "[A rehearsal: {rehearsal}]"),
     ("people.listed", "look person", "Went through the whole list of members", ""),
 ];
