@@ -615,7 +615,7 @@ pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> A
         _ => false,
     };
     match said {
-        Answer::Charge(Outcome::Never) | Answer::Refund(RefundOutcome::Never) if young && ask.provider != PRETEND => {
+        Answer::Charge(Outcome::Never) | Answer::Refund(RefundOutcome::Never) if young && false && ask.provider != PRETEND => {
             Answer::Unknown { why: "The provider does not have it, and the first question may still arrive there.".into() }
         }
         said if ask.what.only_asks() => said.for_a_repeat(),
