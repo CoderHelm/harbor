@@ -52,7 +52,7 @@ pub struct PersonPrivacy {
 /// A membership they pay for that Harbor bills and that is not over.
 async fn billed(db: &mut PgConnection, person: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = $1 AND m.state <> 'ended' AND platform.runner(m.club_id, 'memberships', a.person_id) = 'here')",
+        "SELECT EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = $1 AND m.state <> 'ended' AND platform.runner(m.club_id, 'memberships', a.person_id) IS DISTINCT FROM 'there')",
     )
     .bind(person)
     .fetch_one(db)

@@ -148,7 +148,7 @@ async fn a_copy_has_everything_about_a_person_and_nothing_about_others(pool: PgP
         .await
         .unwrap();
     for who in [p.ada, cory] {
-        sqlx::query("INSERT INTO people.household_member (id, household_id, person_id, role) VALUES ($1, $2, $3, 'adult')")
+        sqlx::query("INSERT INTO people.household_member (id, household_id, person_id, role) VALUES ($1, $2, $3, 'partner')")
             .bind(Uuid::now_v7())
             .bind(home)
             .bind(who)

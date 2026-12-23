@@ -228,6 +228,9 @@ BEGIN
 END $$;
 CREATE TRIGGER stays_erased BEFORE UPDATE ON people.person FOR EACH ROW WHEN (OLD.erased_at IS NOT NULL) EXECUTE FUNCTION privacy.stays_erased();
 
+-- Nobody becomes one with somebody who was erased.
+CREATE TRIGGER not_erased BEFORE INSERT OR UPDATE OF merged_into ON people.person FOR EACH ROW EXECUTE FUNCTION privacy.not_erased('merged_into');
+
 -- On every table with a column that points at a person. Safe to call again when there are more of them.
 CREATE FUNCTION privacy.place_guards() RETURNS void LANGUAGE plpgsql AS $$
 DECLARE t record;
@@ -252,7 +255,7 @@ $$;
 CREATE FUNCTION privacy.stops(who uuid[]) RETURNS TABLE (code text, about text) LANGUAGE sql STABLE AS $$
   SELECT 'hold', h.why FROM documents.hold h WHERE h.person_id = ANY (who) AND h.ended_at IS NULL
   UNION ALL SELECT DISTINCT 'membership', p.name FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id JOIN billing.account a ON a.id = m.account_id
-    WHERE m.state <> 'ended' AND NOT (a.person_id = ANY (who) AND platform.runner(m.club_id, 'memberships', a.person_id) = 'there' AND privacy.gone_there(a.person_id)) AND (a.person_id = ANY (who) OR EXISTS (SELECT 1 FROM memberships.membership_person x WHERE x.membership_id = m.id AND x.person_id = ANY (who)
+    WHERE m.state <> 'ended' AND NOT (a.person_id = ANY (who) AND coalesce(platform.runner(m.club_id, 'memberships', a.person_id), 'here') = 'there' AND privacy.gone_there(a.person_id)) AND (a.person_id = ANY (who) OR EXISTS (SELECT 1 FROM memberships.membership_person x WHERE x.membership_id = m.id AND x.person_id = ANY (who)
       AND (x.ends_on IS NULL OR x.ends_on >= platform.today(m.club_id))))
   UNION ALL SELECT CASE WHEN sum(l.amount_minor) > 0 THEN 'owes' ELSE 'credit' END, l.currency || ' ' || abs(sum(l.amount_minor)) FROM billing.ledger_entry l JOIN billing.account a ON a.id = l.account_id
     WHERE a.person_id = ANY (who) AND l.ledger_code IN ('receivable', 'credit') GROUP BY l.currency HAVING sum(l.amount_minor) <> 0
@@ -273,14 +276,15 @@ CREATE FUNCTION privacy.ids_of(who uuid) RETURNS uuid[] LANGUAGE sql STABLE AS $
   SELECT coalesce(array_agg(id ORDER BY step, id), '{}') FROM (SELECT id, min(step) AS step FROM whole GROUP BY id) x
 $$;
 
--- Takes words out of a value, whatever their capitals.
+-- Takes words out of a value, whatever their capitals. Only whole ones, so that Ann Lee stays in Joann Leeds.
 CREATE FUNCTION privacy.without(value jsonb, words text[]) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE AS $$
 DECLARE w text; t text := value::text;
 BEGIN
   FOREACH w IN ARRAY words LOOP
     w := btrim(to_json(w)::text, '"');
     IF strpos(lower(t), lower(w)) > 0 THEN
-      t := regexp_replace(t, regexp_replace(w, '([^[:alnum:][:space:]])', '\\\1', 'g'), 'Erased', 'gi');
+      -- A line break stands in the text as two characters, and the second one is a letter.
+      t := regexp_replace(t, '(?:(?<![[:alnum:]])|(?<=\\[nrtbf]))' || regexp_replace(w, '([^[:alnum:][:space:]])', '\\\1', 'g') || '(?![[:alnum:]])', 'Erased', 'gi');
     END IF;
   END LOOP;
   RETURN t::jsonb;
@@ -338,6 +342,10 @@ BEGIN
       UNION ALL SELECT unnest(ARRAY[email]) FROM people.company_employee WHERE person_id = ANY (ids)) x WHERE length(btrim(w)) >= 5;
   SELECT coalesce(array_agg(DISTINCT w), '{}') INTO names FROM people.person p, unnest(ARRAY[p.first_name || ' ' || p.last_name, p.preferred_name || ' ' || p.last_name]) w
     WHERE p.id = ANY (ids) AND w IS NOT NULL AND p.erased_at IS NULL;
+  -- A name nobody else has goes wherever it stands. One that others share goes only where the line holds the id too.
+  SELECT words || coalesce(array_agg(x), '{}') INTO words FROM unnest(names) x WHERE length(x) >= 5
+    AND NOT EXISTS (SELECT 1 FROM people.person o WHERE o.id <> ALL (ids) AND o.erased_at IS NULL AND lower(x) IN (lower(o.first_name || ' ' || o.last_name), lower(o.preferred_name || ' ' || o.last_name)))
+    AND NOT EXISTS (SELECT 1 FROM platform.staff_user u WHERE lower(u.name) = lower(x));
   UPDATE privacy.erasure SET done_at = now(), done_in = pg_current_xact_id() WHERE id = this;
 
   -- What another system had going for them is over there.
