@@ -43,14 +43,14 @@ pub fn row(action: &str, state: Option<&str>) -> Option<&'static Row> {
 }
 
 /// Something is different after it. Reading leaves things as they are, and so does signing in or out.
-fn changes(row: &Row) -> bool {
+fn alters(row: &Row) -> bool {
     !row.1.split(' ').any(|t| t == "look") && !["session.started", "session.ended", "session.proved_again"].contains(&row.0)
 }
 
 /// The actions that have all of these tags. `change` is every action that changed something or was refused.
 pub fn tagged(tags: &[&str]) -> Vec<&'static str> {
     let mut found: Vec<&str> =
-        all().filter(|r| tags.iter().all(|t| if *t == "change" { changes(r) } else { r.1.split(' ').any(|o| o == *t) })).map(named).collect();
+        all().filter(|r| tags.iter().all(|t| if *t == "change" { alters(r) } else { r.1.split(' ').any(|o| o == *t) })).map(named).collect();
     found.sort_unstable();
     found.dedup();
     found
