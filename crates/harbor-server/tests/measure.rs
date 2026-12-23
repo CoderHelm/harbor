@@ -4387,10 +4387,9 @@ macro_rules! say {
         writeln!(std::io::stderr(), "MEASURED {} {}: {}", $how, $members, line).unwrap();
     }};
 }
-async fn measure(pool: PgPool, members: usize, old: bool) {
+async fn measure(pool: PgPool, members: usize) {
     let _one = ONE.lock().await;
-    harbor::memberships::OLD.store(old, std::sync::atomic::Ordering::SeqCst);
-    let how = if old { "old" } else { "new" };
+    let how = "new";
     use std::fmt::Write as _;
     use std::time::Instant;
     sqlx::query("ALTER SYSTEM SET log_min_duration_statement = '300ms'").execute(&pool).await.unwrap();
@@ -4421,61 +4420,68 @@ async fn measure(pool: PgPool, members: usize, old: bool) {
     for (file, text) in more {
         files.get_mut(&format!("{file}.csv")).unwrap().extend(text.into_bytes());
     }
-    for what in ["The first import", "The same again", "The same again", "The same again"] {
+    for what in ["The first import"] {
         let begun = Instant::now();
         load(&app, &files).await;
         say!(how, members, "{what} of {members} members: {:.1} s", begun.elapsed().as_secs_f64());
     }
     nobody_shares(&boss, &north).await;
+    // Every kind of card: one in 50 was removed, one in 50 was never the usual one, one in 50 has run out.
+    for (n, change) in [(11, "ended_at = now(), is_default = false"), (12, "is_default = false"), (13, "expires_on = current_date - 40")] {
+        let sql = format!(
+            "UPDATE billing.payment_method p SET {change} FROM platform.import_record r WHERE r.file = 'payment_methods' AND r.target_id = p.id AND r.source_key ~ '^w[0-9]+$' AND substr(r.source_key, 2)::int % 50 = {n}"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
+    }
+    let now: String = sqlx::query_scalar("SELECT pg_get_functiondef('billing.pays_with(uuid)'::regprocedure)").fetch_one(&pool).await.unwrap();
+    let first =
+        include_str!("../migrations/0013_moving_payments.sql").split_once("CREATE FUNCTION billing.pays_with(").unwrap().1.split_once("END $$;").unwrap().0;
+    let first = format!("CREATE OR REPLACE FUNCTION billing.pays_with({first}END $$;");
+    let index = "CREATE INDEX payment_method_account ON billing.payment_method (account_id)";
     let of = format!("/v1/moves/{north}");
-    for page in ["", "/who-pays", "/refused"] {
-        let mut took = Vec::new();
-        for _ in 0..3 {
-            let begun = Instant::now();
-            assert_eq!(boss.get(&format!("{of}{page}")).await.status, 200);
-            took.push(begun.elapsed().as_millis());
+    let mut said: Option<Value> = None;
+    let rounds: &[bool] = if members > 50_000 { &[false] } else { &[false, true, false] };
+    for old in rounds {
+        harbor::moves::joins::OLD.store(*old, std::sync::atomic::Ordering::SeqCst);
+        let how = if *old { "old" } else { "new" };
+        let (function, index) = if *old { (first.as_str(), "DROP INDEX billing.payment_method_account") } else { (now.as_str(), index) };
+        sqlx::raw_sql(sqlx::AssertSqlSafe(function.to_string())).execute(&pool).await.unwrap();
+        if *old || said.is_some() {
+            sqlx::query(index).execute(&pool).await.unwrap();
         }
-        say!(how, members, "GET /v1/moves/{{id}}{page}: {took:?} ms");
-    }
-    sqlx::query("UPDATE platform.run_by SET runner = 'here', charge_from = now() - interval '1 day' WHERE area = 'payments'").execute(&pool).await.unwrap();
-    let (club, run): (Uuid, _) =
-        (sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater North'").fetch_one(&pool).await.unwrap(), Uuid::now_v7());
-    sqlx::query("INSERT INTO billing.run (id, club_id, kind, period_start, period_end, created_by, needs_approval) VALUES ($1, $2, 'bill', $3, $4, $5, false)")
-        .bind(run)
-        .bind(club)
-        .bind(month(0))
-        .bind(month(1) - chrono::Days::new(1))
-        .bind(actor())
-        .execute(&pool)
-        .await
-        .unwrap();
-    for _ in 0..3 {
+        let pages: &[&str] = if members > 50_000 { &["", "/payers", "/who-pays", "/refused"] } else { &["", "/payers"] };
+        for page in pages {
+            let mut took = Vec::new();
+            for _ in 0..3 {
+                let begun = Instant::now();
+                let r = boss.get(&format!("{of}{page}")).await;
+                took.push(begun.elapsed().as_millis());
+                assert_eq!(r.status, 200);
+                if *page == "/payers" {
+                    let before = said.get_or_insert_with(|| r.body.clone());
+                    assert_eq!(*before, r.body, "both say the same");
+                }
+            }
+            say!(how, members, "GET /v1/moves/{{id}}{page}: {took:?} ms");
+        }
         let begun = Instant::now();
-        harbor::billing::runs::preview(&app, run).await.unwrap();
-        let took = begun.elapsed();
-        let (items,): (i64,) = sqlx::query_as("SELECT count(*) FROM billing.run_item WHERE run_id = $1").bind(run).fetch_one(&pool).await.unwrap();
-        say!(how, members, "The preview of a billing run with {items} payers: {:.1} s", took.as_secs_f64());
-        sqlx::query("DELETE FROM billing.run_item WHERE run_id = $1").bind(run).execute(&pool).await.unwrap();
-        sqlx::query("UPDATE billing.run SET state = 'previewing', previewed_at = NULL WHERE id = $1").bind(run).execute(&pool).await.unwrap();
+        let (n,): (i64,) =
+            sqlx::query_as("SELECT count(w.rule) FROM memberships.membership m CROSS JOIN LATERAL billing.pays_with(m.id) w").fetch_one(&pool).await.unwrap();
+        say!(how, members, "pays_with, one at a time, for {n}: {} ms", begun.elapsed().as_millis());
     }
+    let mut states: std::collections::BTreeMap<String, usize> = Default::default();
+    for p in said.unwrap().as_array().unwrap() {
+        *states.entry(p["state"].as_str().unwrap().into()).or_default() += 1;
+    }
+    say!(how, members, "payers: {states:?}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_5000_old(pool: PgPool) {
-    Box::pin(measure(pool, 5000, true)).await;
+async fn a_5000(pool: PgPool) {
+    Box::pin(measure(pool, 5_000)).await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_5000_new(pool: PgPool) {
-    Box::pin(measure(pool, 5000, false)).await;
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_20000_old(pool: PgPool) {
-    Box::pin(measure(pool, 20000, true)).await;
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_20000_new(pool: PgPool) {
-    Box::pin(measure(pool, 20000, false)).await;
+async fn a_20000(pool: PgPool) {
+    Box::pin(measure(pool, 20_000)).await;
 }

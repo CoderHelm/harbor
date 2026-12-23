@@ -163,12 +163,11 @@ pub(super) struct Ways {
 
 impl Ways {
     async fn read(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -> Result<Self> {
-        let named: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
-            "SELECT m.id, m.account_id, w.method_id FROM memberships.membership m CROSS JOIN LATERAL billing.pays_with(m.id) w WHERE m.id = ANY($1)",
-        )
-        .bind(memberships)
-        .fetch_all(&mut *db)
-        .await?;
+        let named: Vec<(Uuid, Uuid, Option<Uuid>)> =
+            sqlx::query_as("SELECT m.id, m.account_id, w.method_id FROM billing.pays_with_each($1) w JOIN memberships.membership m ON m.id = w.membership_id")
+                .bind(memberships)
+                .fetch_all(&mut *db)
+                .await?;
         let usual: Vec<(Uuid, Uuid)> = sqlx::query_as(
             "SELECT p.account_id, p.id FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id WHERE a.club_id = $1 AND p.is_default AND p.ended_at IS NULL",
         )
