@@ -90,7 +90,7 @@ async fn a_club_chooses_what_is_passed_on(pool: PgPool) {
 
     let refused = f.save(0, &["documents"]).await;
     assert_eq!(refused.status, 422);
-    assert!(refused.body["detail"].as_str().unwrap().contains("move with the switch"), "{}", refused.body);
+    assert!(refused.body["detail"].as_str().unwrap().contains("transferred with the switch"), "{}", refused.body);
 
     let about = |area| About { club: f.club, area, person: None, activity: None };
     let mut db = f.pool.acquire().await.unwrap();
@@ -470,7 +470,7 @@ async fn two_records_become_one_only_when_nothing_of_theirs_is_open(pool: PgPool
     let staff = common::with_key(&f.app, &["people.write"]).await;
     let stops = async || staff.get(&format!("/v1/people/{other}/merge/{}", f.ada)).await.body["stops"].to_string();
     let one = stops().await;
-    assert!(one.contains("nobody knows yet how it ended") && one.contains(&f.ada.to_string()), "{one}");
+    assert!(one.contains("no confirmed result in your current system yet") && one.contains(&f.ada.to_string()), "{one}");
     let moves = "UPDATE platform.command SET payer_id = $2, person_id = $2 WHERE id = $1";
     let early = sqlx::query(moves).bind(made.id).bind(other).execute(&f.pool).await.unwrap_err();
     assert_eq!(early.as_database_error().unwrap().code().unwrap(), "HB017");

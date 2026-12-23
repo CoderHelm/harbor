@@ -10,20 +10,20 @@ type Front = Schemas["ClubFront"];
 type Differs = Schemas["DecidedDifferently"];
 type Sent = Schemas["SentRequest"];
 
-const states: Record<string, string> = { followed: "Changed there", connected: "Harbor passes it on", harbor: "Harbor decides" };
+const states = (state: string, system: string) => ({ followed: `Edit in ${system}`, connected: `Sent to ${system}`, harbor: "Managed in Harbor" })[state];
 const asked: Record<string, string> = {
-  book: "Book a class", cancel_booking: "Cancel a booking", show_up: "Mark who came", write_visit: "Write down a visit", add_person: "Add a person", change_person: "Change a person",
-  pay: "Take a payment", join: "Sell a membership", freeze: "Freeze a membership", end_freeze: "End a freeze", cancel_membership: "Cancel a membership",
+  book: "Booking", cancel_booking: "Booking cancellation", show_up: "Attendance", write_visit: "Visit", add_person: "New person", change_person: "Change to a person",
+  pay: "Payment", join: "New membership", freeze: "Membership freeze", end_freeze: "End of a freeze", cancel_membership: "Membership cancellation",
 };
-const said: Record<string, string> = { booked: "A place", waiting: "The waitlist", refused: "No", free: "Free", fee: "A fee", lose_session: "The session is lost" };
+const said: Record<string, string> = { booked: "Booked", waiting: "Waitlisted", refused: "Refused", free: "No fee", fee: "Fee", lose_session: "Session forfeited" };
 
-/** Harbor in front of the system a club has today: what it passes on, what nobody knows the end of, and what is in the way of the switch. */
+/** The connection to the system a club has today: what Harbor sends there, which results are not confirmed, and what is open before the switch. */
 export function InFront({ move: m }: { move: Move }) {
   const club = m.club_id ?? "";
   const q = useQuery({ queryKey: ["move", m.id, "front"], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/clubs/{id}/front", { params: { path: { id: club } } })), refetchInterval: 15_000 });
   const [choosing, setChoosing] = useState(false);
   if (!club || (q.error instanceof Failure && q.error.status === 404)) {
-    return <Empty title="Harbor cannot work in front of this system">It can only follow it: changes are made there and arrive here. {q.error instanceof Failure ? q.error.message : "Load the files of this club first."}</Empty>;
+    return <Empty title="Connection not available">Make changes in your current system, and import them into Harbor. {q.error instanceof Failure ? q.error.message : "Load the files of this club first."}</Empty>;
   }
   if (!q.data) return q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={6} />;
   const f = q.data, on = f.areas.filter((a) => a.state === "connected");
@@ -31,21 +31,21 @@ export function InFront({ move: m }: { move: Move }) {
   return (
     <>
       <Now
-        label="Where it stands" title={ran ? "Harbor decides" : on.length ? `You work in Harbor, and ${f.system} decides` : `Changes are made in ${f.system}`}
+        label="Connection status" title={ran ? "Harbor is the system of record" : on.length ? `Connected to ${f.system}` : `Imports from ${f.system}`}
         action={ran ? <LinkButton to={`/move/club/${m.id}/switch/${f.turn_id}`}>Go back</LinkButton> : <LinkButton kind={f.in_the_way.length ? undefined : "main"} to={`/move/club/${m.id}/switch`}>Switch</LinkButton>}
       >
-        {f.holding_until ? <p role="status">A switch is under way. What people ask for now waits a moment and goes on by itself.</p>
-          : ran ? <p>{f.money_since ? "Harbor has billed or taken money since. Going back is still possible, with a list of what to enter there." : "Harbor has not billed or taken any money yet, so going back is one press."}</p>
-            : <p>{f.in_the_way.length ? "Not ready to switch yet." : "Nothing is in the way of a switch."}{f.copy_as_of && ` What Harbor has is from ${moment(f.copy_as_of)}.`}</p>}
-        {!ran && f.copy_old && <p><Problem>The last update is older than you allow.</Problem></p>}
+        {f.holding_until ? <p role="status">Switch in progress. New requests are held for a moment and then processed automatically. Requests about money are refused until the switch is finished.</p>
+          : ran ? <p>{f.money_since ? "Harbor has billed or taken money since the switch. You can still go back, with a list of what to enter there." : "Harbor has not billed or taken any money yet. You can go back in one step."}</p>
+            : <p>{f.system} is the system of record.{f.copy_as_of && ` Last updated ${moment(f.copy_as_of)}.`}{!f.in_the_way.length && " No open items before the switch."}</p>}
+        {!ran && f.copy_old && <p><Problem>The last update is older than the limit you set.</Problem></p>}
       </Now>
-      {!ran && f.in_the_way.length > 0 && <Section title="Still missing for the switch"><List label="Still missing for the switch" first="What" rows={f.in_the_way} id={(w) => `${w.what} ${w.detail}`} name={(w) => w.what} sub={(w) => local(w.detail)} columns={[]} /></Section>}
-      <Section title={ran ? "Who decides" : "What Harbor passes on"} aside={!ran && <TextButton onClick={() => setChoosing(true)}>Change</TextButton>}>
-        <List label={ran ? "Who decides" : "What Harbor passes on"} first="Data" rows={f.areas} id={(a) => a.area} name={(a) => a.name} sub={(a) => a.why_not} columns={[{ name: "Status", phone: true, right: true, cell: (a) => states[a.state] }]} />
+      {!ran && f.in_the_way.length > 0 && <Section title="Before you can switch"><List label="Before you can switch" first="Open item" rows={f.in_the_way} id={(w) => `${w.what} ${w.detail}`} name={(w) => w.what} sub={(w) => local(w.detail)} columns={[]} /></Section>}
+      <Section title={ran ? "System of record" : "Connected data"} aside={!ran && <TextButton onClick={() => setChoosing(true)}>Change</TextButton>}>
+        <List label={ran ? "System of record" : "Connected data"} first="Data" rows={f.areas} id={(a) => a.area} name={(a) => a.name} sub={(a) => a.why_not} columns={[{ name: "Status", phone: true, right: true, cell: (a) => states(a.state, f.system) }]} />
       </Section>
-      {!ran && <Section title={`What nobody knows about ${f.system}`}>{f.unknown.map((u) => <p key={u}>{u}</p>)}</Section>}
+      {!ran && <Section title="Limitations">{f.unknown.map((u) => <p key={u}>{u}</p>)}</Section>}
       <Requests club={club} />
-      <Compared club={club} />
+      <Compared club={club} system={f.system} />
       {choosing && <Choose club={club} front={f} onClose={() => setChoosing(false)} />}
     </>
   );
@@ -63,13 +63,13 @@ function Choose({ club, front: f, onClose }: { club: string; front: Front; onClo
   };
   const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
   return (
-    <Dialog title="What Harbor passes on" onClose={onClose}>
+    <Dialog title="Connected data" onClose={onClose}>
       <form onSubmit={submit}>
-        <p>Staff and members do these in Harbor. {f.system} decides, and Harbor shows its answer.</p>
-        <fieldset className="ticks"><legend>Passed on</legend>{f.areas.filter((a) => a.state !== "harbor" && !a.why_not).map((a) => <Tick key={a.area} name="area" value={a.area} defaultChecked={a.state === "connected"} label={a.name} />)}</fieldset>
-        <Field label="Seconds a door waits for an answer" name="seconds" type="number" min={0.2} max={3} step={0.1} required defaultValue={f.doors.door_ms / 1000} error={wrong("door_ms")} />
-        <Tick name="copy" defaultChecked={f.doors.without_answer === "copy"} label="Without an answer, open the door by what Harbor has" />
-        <Field label="Hours that may be old" name="hours" type="number" min={1} max={336} required defaultValue={f.doors.copy_hours} error={wrong("copy_hours")} hint="Older than this it opens no door." />
+        <p>Staff and members make these changes in Harbor. Harbor sends them to {f.system}, which stays the system of record, and shows its response.</p>
+        <fieldset className="ticks"><legend>Sent to {f.system}</legend>{f.areas.filter((a) => a.state !== "harbor" && !a.why_not).map((a) => <Tick key={a.area} name="area" value={a.area} defaultChecked={a.state === "connected"} label={a.name} />)}</fieldset>
+        <Field label="Door timeout in seconds" name="seconds" type="number" min={0.2} max={3} step={0.1} required defaultValue={f.doors.door_ms / 1000} error={wrong("door_ms")} />
+        <Tick name="copy" defaultChecked={f.doors.without_answer === "copy"} label="If there is no response, use the data in Harbor" />
+        <Field label="Maximum age of the data in hours" name="hours" type="number" min={1} max={336} required defaultValue={f.doors.copy_hours} error={wrong("copy_hours")} hint="Older data does not open a door." />
         {save.error !== null && !wrong("door_ms") && !wrong("copy_hours") && <Failed error={save.error} />}
         <div className="actions"><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>Save</Button></div>
       </form>
@@ -77,7 +77,7 @@ function Choose({ club, front: f, onClose }: { club: string; front: Front; onClo
   );
 }
 
-/** What nobody knows the end of, and what was refused while whoever asked had gone. */
+/** Requests without a confirmed result, and refusals that the person who asked has not seen. */
 function Requests({ club }: { club: string }) {
   const q = useQuery({ queryKey: ["move", "requests", club], queryFn: () => ask(api.GET("/v1/requests", { params: { query: { club_id: club, open: true } } })), refetchInterval: 15_000 });
   const [about, setAbout] = useState<Sent>();
@@ -85,46 +85,46 @@ function Requests({ club }: { club: string }) {
   const [done, setDone] = useState(false);
   const settle = useDo((note: string, key) => ask(api.POST("/v1/requests/{id}/settle", { params: { path: { id: about!.id } }, headers: key, body: { done, note } })), () => setAbout(undefined));
   return (
-    <Section title="Needs somebody">
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : !q.data.length ? <p className="quiet">Every request has ended, and whoever asked knows how.</p> : (
-        <List label="Needs somebody" first="Request" rows={q.data} id={(r) => r.id} name={(r) => <>{asked[r.what] ?? r.what}{r.person && `, ${r.person}`}</>} sub={(r) => r.by_hand ?? r.detail} columns={[
-          { name: "Asked", cell: (r) => <>{ago(r.asked_at)}<small>{r.asked_by}</small></> },
-          { name: "Status", phone: true, right: true, cell: (r) => (r.state === "refused" ? <Problem>Not done</Problem> : r.state === "done" ? "Done there" : "Checking") },
-          ...(q.data.some((r) => r.state === "refused" || r.by_hand) ? [{ name: "What to do", quiet: true, right: true, cell: (r: Sent) => (r.state === "refused" ? <TextButton onClick={() => told.mutate(r.id)}>They know now</TextButton> : r.by_hand && <TextButton onClick={() => { setDone(false); setAbout(r); }}>Say how it ended</TextButton>) }] : []),
+    <Section title="Needs attention">
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : !q.data.length ? <p className="quiet">Nothing needs attention.</p> : (
+        <List label="Needs attention" first="Request" rows={q.data} id={(r) => r.id} name={(r) => <>{asked[r.what] ?? r.what}{r.person && `, ${r.person}`}</>} sub={(r) => r.by_hand ?? r.detail} columns={[
+          { name: "Requested", cell: (r) => <>{ago(r.asked_at)}<small>{r.asked_by}</small></> },
+          { name: "Status", phone: true, right: true, cell: (r) => (r.state === "refused" ? <Problem>Not done</Problem> : r.state === "done" ? "Completed" : "Checking") },
+          ...(q.data.some((r) => r.state === "refused" || r.by_hand) ? [{ name: "Action", quiet: true, right: true, cell: (r: Sent) => (r.state === "refused" ? <TextButton onClick={() => told.mutate(r.id)}>Mark as informed</TextButton> : r.by_hand && <TextButton onClick={() => { setDone(false); setAbout(r); }}>Record result</TextButton>) }] : []),
         ]} />
       )}
       {told.error !== null && <Failed error={told.error} />}
       {about && (
-        <Why title="How did it end?" label="What you saw there" does={done ? "It was done" : "It was not done"} busy={settle.isPending} error={settle.error} onClose={() => setAbout(undefined)} onSay={(note) => settle.mutate(note)}>
+        <Why title="Record result" label="What the other system shows" does={done ? "Record as completed" : "Record as not done"} busy={settle.isPending} error={settle.error} onClose={() => setAbout(undefined)} onSay={(note) => settle.mutate(note)}>
           <p>{asked[about.what] ?? about.what}{about.person && `, ${about.person}`}. {about.by_hand}</p>
-          <Tick checked={done} onChange={(e) => setDone(e.target.checked)} label="It is there" />
+          <Tick checked={done} onChange={(e) => setDone(e.target.checked)} label="It was completed there" />
         </Why>
       )}
     </Section>
   );
 }
 
-/** Where Harbor would have said something else. */
-function Compared({ club }: { club: string }) {
+/** Where Harbor's own rules gave a different result. */
+function Compared({ club, system }: { club: string; system: string }) {
   const q = useQuery({ queryKey: ["move", "compared", club], queryFn: () => ask(api.GET("/v1/clubs/{id}/front/compared", { params: { path: { id: club } } })) });
   const [about, setAbout] = useState<Differs>();
   const look = useDo((note: string, key) => ask(api.POST("/v1/clubs/{id}/front/compared/{request}/look", { params: { path: { id: club, request: about!.id } }, headers: key, body: { note } })), () => setAbout(undefined));
   return (
-    <Section title="What Harbor would have said">
+    <Section title="Rule comparison">
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : (
         <>
-          <p>{q.data.compared ? `The same for ${count(q.data.agreed)} of ${count(q.data.compared)} answers about bookings.` : "Harbor compares every booking that it passes on, and what it costs to cancel late or not to come. There are none yet."} Doors and the prices of memberships are not compared.</p>
-          {q.data.cost_not_said > 0 && <p><Problem>For {many(q.data.cost_not_said, "late cancel or missed class", "late cancels and missed classes")} the other system did not say what it cost.</Problem> Harbor would have charged {money(q.data.cost_not_said_minor, q.data.currency)}. Look some of them up there before you switch.</p>}
+          <p>{q.data.compared ? `Harbor's rules gave the same result for ${count(q.data.agreed)} of ${count(q.data.compared)} bookings and fees.` : "No bookings compared yet."} Doors and membership prices are not compared.</p>
+          {q.data.cost_not_said > 0 && <p><Problem>For {many(q.data.cost_not_said, "late cancel or missed class", "late cancels and missed classes")} {system} did not report the fee.</Problem> Harbor would have charged {money(q.data.cost_not_said_minor, q.data.currency)}. Check some of them there before you switch.</p>}
           {q.data.open.length > 0 && (
-            <List label="What Harbor would have said" first="Booking" rows={q.data.open} id={(d) => d.id} name={(d) => d.person ?? "Somebody"} sub={(d) => ago(d.asked_at)} columns={[
-              { name: "There", cell: (d) => <>{said[d.there]}{d.there_minor != null && `, ${money(d.there_minor, q.data.currency)}`}<small>{d.there_words}</small></> },
+            <List label="Rule comparison" first="Booking" rows={q.data.open} id={(d) => d.id} name={(d) => d.person ?? "Name not known"} sub={(d) => ago(d.asked_at)} columns={[
+              { name: system, cell: (d) => <>{said[d.there]}{d.there_minor != null && `, ${money(d.there_minor, q.data.currency)}`}<small>{d.there_words}</small></> },
               { name: "Harbor", phone: true, cell: (d) => <>{said[d.harbor]}{d.harbor_minor != null && `, ${money(d.harbor_minor, q.data.currency)}`}<small>{d.harbor_words}</small></> },
-              { name: "Looked at", quiet: true, right: true, cell: (d) => <TextButton onClick={() => setAbout(d)}>Say why<span className="hidden">, {d.person}</span></TextButton> },
+              { name: "Review", quiet: true, right: true, cell: (d) => <TextButton onClick={() => setAbout(d)}>Add reason<span className="hidden">, {d.person}</span></TextButton> },
             ]} />
           )}
         </>
       )}
-      {about && <Why title="Why do they differ?" does="Save" busy={look.isPending} error={look.error} onClose={() => setAbout(undefined)} onSay={(note) => look.mutate(note)} />}
+      {about && <Why title="Reason for the difference" label="Reason" does="Save" busy={look.isPending} error={look.error} onClose={() => setAbout(undefined)} onSay={(note) => look.mutate(note)} />}
     </Section>
   );
 }

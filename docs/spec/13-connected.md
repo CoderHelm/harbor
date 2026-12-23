@@ -1,30 +1,30 @@
-# 13. Harbor in front of another system
+# 13. Connected systems
 
-> **Being built.** [What is built](#what-is-built) says how far it is. Nothing here has been tried with a real other system. Harbor ships a pretend one.
+> **Being built.** [Availability](#availability) lists each part. Nothing here has been tried with a real other system. Harbor ships a pretend one.
 
-A club works in Harbor from the first day, while its current system still decides. Staff, members, doors, the website and the app talk to Harbor. Harbor passes each action on and shows the answer. The switch at the end is a setting, and nothing that people touch changes with it.
+A club works in Harbor from the first day, while its current system stays the system of record. Staff, members, doors, the website and the app talk to Harbor. Harbor sends each action to the current system and shows the answer. The switch at the end is a setting, and screens, codes and apps stay the same.
 
-## Who decides
+## System of record
 
 For each club and each kind of data, one system decides at any moment. `platform.run_by` and `platform.person_here` say which, and nothing else does.
 
 | State | Who decides | What Harbor does with an action |
 | --- | --- | --- |
 | **Followed** | The current system | Refuses it and says where to do it. This is how a [move](05-moving-your-data.md) begins |
-| **Connected** | The current system | Passes it on through a connector, gives its answer and keeps a copy |
+| **Connected** | The current system | Sends it through a connector, shows its answer and keeps a copy |
 | **Harbor** | Harbor | Decides |
 
 Connected is not a third side. `run_by` still says that the current system decides. `platform.connected` only says that Harbor may act there, and through what. The database refuses a direct change in both states.
 
 Screens, routes and ids are the same in all three.
 
-## One path for an action
+## Commands
 
 Each action is a command: one row, saved before anything is sent.
 
 | State | Meaning | What follows |
 | --- | --- | --- |
-| `held` | A switch is under way, and nobody was asked. Never for anything about money | It goes on once, in the system that decides after it. After ten minutes it is refused |
+| `held` | A switch is in progress, and the request was not sent. Never for anything about money | It is processed once, in the system that decides after the switch. After ten minutes it is refused |
 | `saved` | Nothing was sent | It is sent once |
 | `sent` | It left, and there is no answer yet | After its time is up it becomes `not_known` |
 | `not_known` | It may or may not have been done | Harbor looks it up there. It never sends it again |
@@ -33,28 +33,28 @@ Each action is a command: one row, saved before anything is sent.
 
 - **An answer that got lost is not a no.** Payment providers advise the same: treat it as unknown and [find out before you repeat it](https://docs.stripe.com/error-low-level). None of the systems looked at so far documents a way to have a repeated request recognised, so Harbor looks and never repeats.
 - **"Not there" counts only later.** A request can still arrive after the one who asked gave up. Each connector says how late, and until then the command stays `not_known`. One that cannot say how late can only find that something is there. When it does not find it, a person looks.
-- **What cannot be looked up waits for a person.** It is on a list, with what to check.
-- **One open command for one thing.** Whoever books a class again while the first is being checked gets the first one's answer. The database holds this.
-- **For anything about money, the one thing is the payer** at that club, whatever the amount, the card, the bill or whoever asks. While one of those has no certain end, no other goes out for that payer.
-- **Nothing about money waits for later.** If it cannot be sent now, it is refused on the spot, also when it gives money back, and nothing about it is carried over a switch.
+- **What cannot be looked up is checked by staff.** It is on a list, with what to check.
+- **One open command for one thing.** A second booking of the same class while the first is being checked gets the answer of the first. The database holds this.
+- **For anything about money, the one thing is the payer** at that club, whatever the amount, the card, the bill or the person asking. While one of those has no confirmed result, no other is sent for that payer.
+- **Nothing about money is queued.** If it cannot be sent now, it is refused on the spot, also when it gives money back, and nothing about it is carried over a switch.
 - **Saved and sent are apart**, as in a [transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html). A queue may deliver twice, so the sender first leaves a mark that only one can leave.
 
-`refused` is said only when it is certain: the other system said no, nothing ever left, it was turned away unread, or it can no longer arrive and is not there. Anything else is `not_known`, however long it was held before. For whatever decides what somebody pays, a person looks and says so, even when Harbor finds nothing there.
+`refused` is said only when it is certain: the other system said no, nothing ever left, it was turned away unread, or it can no longer arrive and is not there. Anything else is `not_known`, however long it was held before. For anything that decides what a person pays, staff check and record the result, even when Harbor finds nothing there.
 
-| What happened | What the person hears |
+| Result | What the person sees |
 | --- | --- |
 | Certainly not done | This was not done. Please try again |
-| Nobody knows yet | We are checking whether this went through. Please do not do it again yet |
+| Not confirmed yet | We are checking whether this went through. Please do not do it again yet |
 
-Whoever asked waits up to five seconds. After that they are told that it is being checked, and can ask how it ended. The same is said when Harbor itself fails after saving the request: 503 `still_checking`. No failure says that nothing was done, because an earlier try may have been sent. When Harbor is too busy to answer, it asks to wait a moment and to see first whether it was done. `request.done` and `request.refused` are [events](04-api-and-events.md).
+The person who asked waits up to five seconds. After that they are told that it is being checked, and can ask for the result. The same is said when Harbor itself fails after saving the request: 503 `still_checking`. No failure says that nothing was done, because an earlier try may have been sent. When Harbor is too busy to answer, it asks to wait a moment and to see first whether it was done. `request.done` and `request.refused` are [events](04-api-and-events.md).
 
-**The activity log names whoever asked,** a member of staff or a member, with a line when it is asked and one for how it ended: `cancel_membership.asked`, then `cancel_membership.done`, `.refused` with the words, or `.not_known`. The same goes for every action but a visit, which has the entry log.
+**The activity log names the person who asked,** a member of staff or a member, with a line for the request and one for the result: `cancel_membership.asked`, then `cancel_membership.done`, `.refused` with the words, or `.not_known`. The same goes for every action but a visit, which has the entry log.
 
-Staff have a list of everything whose end nobody knows, and of every refusal that whoever asked has not heard yet. It stays there until somebody has told them. So nothing waits quietly.
+**Needs attention** lists every request without a confirmed result, and every refusal that the person who asked has not seen yet. A refusal stays there until staff have informed them.
 
-## Area by area
+## Coverage by area
 
-| Area | Connected | What makes the switch quiet |
+| Area | Connected | Prepared before the switch |
 | --- | --- | --- |
 | Entry | Readers ask Harbor. Harbor knows its own codes, the other system's codes and the cards | Codes of both kinds work at the readers before the switch, and for 14 days after it |
 | Classes | The current system gives the place, also the last one | Bookings and the waitlist in its order are here already |
@@ -71,10 +71,10 @@ Staff have a list of everything whose end nobody knows, and of every refusal tha
 | --- | --- |
 | The booking, as always | It is done there, and the copy is up to date |
 | 409 `full` or another refusal | The other system said no, in its words |
-| 202 with a request | Nobody knows yet. `GET /v1/requests/{id}` says how it ends, and so does the same request with the same key |
+| 202 with a request | Not confirmed yet. `GET /v1/requests/{id}` gives the result, and so does the same request with the same key |
 
 - **Harbor's own booking rules do not count there,** so it shows none beforehand.
-- **Who moves up from the waitlist is decided there,** and shows here with the next update.
+- **The waitlist is decided there,** and shows here with the next update.
 - **An update older than a booking leaves it alone.** This goes by the time the files were taken. A system that sends old data under a new time can still undo a booking here until its next update.
 
 ## Memberships and people
@@ -86,22 +86,22 @@ The same routes as before again. A 202 whose request is `done` means done there,
 | Add a person, change a name or birth date | Done there, then written here under one id |
 | Preferred name, category, home club, clearing a birth date | Refused with the reason. Do it there |
 | Freeze until a day, end a freeze, leave on a day | Asked for there. The last day shows here at once, a freeze after the next update |
-| Sell a membership at the usual price to somebody who pays it themselves | Asked for there with the price that was shown. Another price there is a refusal |
+| Sell a membership at the usual price to a person who pays it themselves | Asked for there with the price that was shown. Another price there is a refusal |
 | Another price, plan, payer, club or person, add ons, a fee or terms set aside | Refused with the reason. Do it there |
 
 - **The other system's terms count.** The preview is worked out from the copy and says so. It also refuses what could not be asked for.
-- **Harbor sends all of a change or none of it.** What cannot be said there is never left out quietly.
-- **These requests are about money,** except those about a person. A payer has one at a time, none waits for a switch, and only a person says that one was not done.
+- **Harbor sends all of a change or none of it.** What the other system cannot accept is never left out without a refusal.
+- **These requests are about money,** except those about a person. A payer has one at a time, none is held for a switch, and only a person can record that one was not done.
 - **A request keeps the name and contacts it was asked with.** There is no time yet after which they are removed.
 
-## At the door
+## Entry
 
-Somebody is standing there, so a door never waits for the other system longer than the club allows, 1.2 seconds at first.
+A person is standing at the door, so it never waits for the other system longer than the club allows, 1.2 seconds at first.
 
 1. **An answer asked ahead.** Harbor asks when a member opens their card and before a class they booked. A fresh one, 10 minutes at first, decides, whether yes or no.
 2. **Asking now**, where Harbor can call out by itself.
 3. **The copy.** The same rules Harbor uses for itself, on the copied membership.
-4. **The desk**, for what the copy cannot answer, such as somebody it does not know, or a copy that is older than the club allows.
+4. **The desk**, for what the copy cannot answer, such as a person it does not know, or a copy that is older than the club allows.
 
 A block always counts, however old the copy is. A club can choose that 3 is left out, so that everybody goes to the desk while the other system does not answer.
 
@@ -113,11 +113,11 @@ The visit is written there afterwards, once. If the other system would have refu
 - **A member of a club that Harbor runs already,** at one that is still connected: Harbor decides on that membership. A block at the club counts either way.
 - **On AWS** the function that answers a door cannot call out. There the question goes through a file and a second function, and how long that takes has not been measured. So a door on AWS uses 1, 3 and 4.
 
-### The code on the phone
+### Phone entry codes
 
 | Must hold | How |
 | --- | --- |
-| A picture sent to a friend is soon worth nothing | The phone makes a new code every 15 seconds. It is good for 30 seconds and 20 more for clocks, and each code once |
+| A picture sent to a friend stops working | The phone makes a new code every 15 seconds. It is good for 30 seconds and 20 more for clocks, and each code once |
 | A phone without network opens the door | The phone signs the time with its own key. It needs nothing from Harbor |
 | Nothing about the person is in it | A random number, the time and a signature |
 | A reader without network can check it | Its list, signed by Harbor, has the public half of each phone's key, and until when each phone is good |
@@ -127,11 +127,11 @@ The usual answer is a [time-based code](https://www.rfc-editor.org/rfc/rfc6238) 
 
 **The format.** `HB2`, then base32 without padding of 84 bytes: the pass (16), the time in seconds (4, big endian) and an ECDSA P-256 signature (64, r then s) over `harbor entry code 2`, the pass and the time. That is 138 capital letters and digits.
 
-- **A pass only says who somebody is, never that they may come in.** A reader with network asks each time. So a block counts at once, however long the phone was offline.
+- **A pass only identifies a person. It never grants entry.** A reader with network asks each time. So a block counts at once, however long the phone was offline.
 - **A reader without network goes by its list,** which is good for 24 hours at first. A block made while the reader is cut off is late there, and nowhere else.
 - **The code of an app opens only the clubs of that app,** at a reader with network and without.
 - **A pass ends** with the sign-in it belongs to, with a new phone, with the right to act for a child, on the child's 18th birthday, or after 30 days in which the phone did not reach Harbor. It can move to another phone three times a day.
-- **A door without network cannot hear of a sign-out.** Somebody who signed out or left can still come in until its list ends. That is 24 hours at most, a club can make it shorter, and the page of doors shows how old each list is.
+- **A door without network cannot hear of a sign-out.** A person who signed out or left can still come in until its list ends. That is 24 hours at most, a club can make it shorter, and the page of doors shows how old each list is.
 - **What stays possible:** a live video of the screen. The member's photo at the desk is the answer to that.
 - **While the other system decides,** the same card shows the code it gives. Harbor keeps only a fingerprint of it, so that one shown before the switch is still known after it. How long such a code lives is up to that system.
 
@@ -148,87 +148,87 @@ The other system takes them, by its own payment call and from what the payer has
 | It is written there twice | The same search shows both |
 | A bank takes a payment back | The search says whether a bank is still at it |
 
-`POST /v1/payments` with `how: "stored"` is the same route as in a club that Harbor bills. While payments are passed on, it answers 202 with the request:
+`POST /v1/payments` with `how: "stored"` is the same route as in a club that Harbor bills. While payments are connected, it answers 202 with the request:
 
-- **A payer has one payment on its way at a time,** whatever the amount, the card or whoever asks.
-- **A bank debit stays `checking` until the bank has said how it ended.** Harbor looks again by itself. When it comes back, a person ends the request and tells the payer.
-- **Twice there is never a yes.** It goes on the staff list with the payer's name, for somebody to give one back.
-- **Not found is not a no.** Only a person who signed in within the last 10 minutes says how a request about money ended, with a note, and never a key. Harbor looks there once more before it believes them. While a bank is still at it, nobody can say it.
-- **One that arrives after all is not missed.** When a person said that it was not done, Harbor goes on looking for 70 days. If it turns up, it is back on the staff list and the club cannot switch until somebody has dealt with it.
+- **A payer has one pending payment at a time,** whatever the amount, the card or the person asking.
+- **A bank debit stays `checking` until the bank has confirmed the result.** Harbor checks again automatically. When the debit is returned, staff record the result and inform the payer.
+- **A duplicate is never a yes.** It is listed under **Needs attention** with the payer's name, for staff to refund one.
+- **Not found is not a no.** Only a person who signed in within the last 10 minutes can record the result of a request about money, with a note, and never a key. Harbor checks there once more before it accepts the result. While a bank has not confirmed the payment, no result can be recorded.
+- **A late arrival is found.** When a payment was recorded as not done, Harbor keeps checking for 70 days. If it arrives, it is listed under **Needs attention** again, and the club cannot switch until it is resolved.
 - **A payment that cannot be sent now is refused,** and never kept for later. While one is open, the club cannot switch.
 - **Giving money back** is done there.
 
-**Cash, checks and transfers are refused in Harbor for every payer that the other system bills,** also where nothing is passed on. Written down only here, the other system would charge for them again. This holds at the front desk too. A deposit for such a payer stays on the list. What Harbor billed itself, such as the shop or a gift card, takes money as always.
+**Cash, checks and transfers are refused in Harbor for every payer that the other system bills,** also where nothing is connected. Written down only here, the other system would charge for them again. This holds at the front desk too. A deposit for such a payer stays on the list. What Harbor billed itself, such as the shop or a gift card, takes money as always.
 
-## Rehearsal
+## Rule comparison
 
-While connected, Harbor also works out what it would have said to a booking itself, at the same moment and on the same facts. It never acts on it. When it cannot be worked out, the booking goes on without it. GitHub did the same with [reads only](https://blog.github.com/developer-skills/application-development/scientist/), for the same reason: a trial may not change anything.
+While connected, Harbor also applies its own rules to each booking, at the same moment and on the same facts. It never acts on the result. When there is none, the booking continues without it. GitHub did the same with [reads only](https://blog.github.com/developer-skills/application-development/scientist/), for the same reason: a trial may not change anything.
 
-It does the same with **what giving a place up late costs, and what not coming costs.** When the other system does not say what it charged, nothing is compared. The page then says how often that was, and how much Harbor would have charged, so that somebody looks at a few of them there.
+It does the same with **the fees for a late cancellation and a missed class.** When the other system does not report what it charged, nothing is compared. The page then shows how often that was and how much Harbor would have charged, so that staff can check a few of them there.
 
-`GET /v1/clubs/{id}/front/compared` says how many were compared, how many agreed, and where they did not. A difference stays open until somebody says why, and an open one stops the switch.
+`GET /v1/clubs/{id}/front/compared` says how many were compared, how many agreed, and where they did not. A difference stays open until staff record the reason, and an open one blocks the switch.
 
-**Not compared yet:** doors, and the price of a membership. Amounts are compared by the [billing check](12-side-by-side.md) before every switch.
+**Not compared:** doors, and the price of a membership. Amounts are compared by the [billing check](12-side-by-side.md) before every switch.
 
-A rehearsal of the whole switch is refused while something is passed on, because Harbor would decide for a moment. Do it before.
+A rehearsal of the whole switch is refused while any data is connected, because Harbor would decide for a moment. Rehearse before connecting.
 
-## The switch
+## Switch
 
-One page for each club, one button. Nothing can be switched while
+Each club has one page and one button. **Before you can switch** lists what is open. The switch is refused while
 
 - an action is still being checked,
-- a payment, a bank debit or anything else about money has no certain end, there or here. The page names the payer,
-- a difference is open that nobody has looked at,
+- a payment, a bank debit or anything else about money has no confirmed result, there or here. The page names the payer,
+- a rule difference has not been reviewed,
 - Harbor cannot do that part itself yet, such as a waitlist whose order the other system did not say.
 
 `GET /v1/clubs/{id}/front` lists all of it, and warns of a copy that is older than the club allows.
 
-Pressing it first holds new actions for up to a minute, until the last answers are in. Doors go on with the copy. Then one transaction checks everything again and changes who decides. An action is either before it or after it, never both: each saves who decided while the switch cannot happen.
+Pressing it first holds new actions for up to a minute, until the last answers are in. Doors go on with the copy. Then one transaction checks everything again and changes who decides. An action is either before the switch or after it, never both: each saves who decided while the switch cannot happen.
 
-- **People see "One moment"**, at the desk and in the app, and not an error. What they asked for is saved as `held`. Anything about money is refused, and they are asked to try again.
-- **What was held goes on by itself**, once, in the system that then decides.
-- **If the quiet minute does not come, nothing has changed.** The page says what was still open, and what was held goes on where it would have gone.
+- **People see that the request is waiting to be processed**, at the desk and in the app, and not an error. What they asked for is saved as `held`. Anything about money is refused, and they are asked to try again.
+- **Held requests are processed automatically**, once, in the system that then decides.
+- **If requests are still open after a minute, nothing is switched.** The page shows what was still open, and held requests are processed in the current system.
 
 Going back is one press until Harbor has billed or taken any money. `money_since` says it. A sale at the desk and a booking fee count. After that it is the [careful handover](12-side-by-side.md).
 
-### The last payment there
+### Final payments
 
-A bank can take a debit back for days, so one that is still open in the other system and a bill from Harbor could both be collected. A connector that can find out fills the list by itself after the switch, and asks again every hour what is open. No connector to a real system can yet. So Harbor asks, for every switch and not only a connected one:
+A bank can take a debit back for days, so one that is still open in the other system and a bill from Harbor could both be collected. A connector that can find out fills the list automatically after the switch, and asks again every hour what is open. No connector to a real system can yet. So Harbor asks, for every switch and not only a connected one:
 
 - **`GET /v1/moves/{id}/turns/{turn}/payers` lists every payer.** `last_charge` is `not_said` for everybody who pays there automatically and not surely by card. Harbor does not know when they were charged last, so it leaves nobody out for that.
-- **A person says how it ended,** with how they know: it has ended, or it will have on a day. `PUT .../last-charges` does it for one payer or many, and `settled` in the confirmation for everybody who is left.
-- **Until then Harbor bills that payer nothing.** The others do not wait. After the day that was named, the next bill has what was held back.
-- **Nobody is forgotten.** The same list says who is `held` and what has fallen due for them so far, every day until the last one is settled. They are also under what needs attention, as people who are not billed yet.
-- **Only a person who signed in within the last 10 minutes can say it,** never a key.
+- **A person records the result,** with how they confirmed it: it has ended, or it ends on a day. `PUT .../last-charges` does it for one payer or many, and `settled` in the confirmation for everybody who is left.
+- **Until then Harbor bills that payer nothing.** Other payers are not affected. After the day that was named, the next bill has what was held back.
+- **Payers on hold stay listed.** The same list says who is `held` and what has fallen due for them so far, every day until the last one is settled. They are also under what needs attention, as people who are not billed yet.
+- **Only a person who signed in within the last 10 minutes can record it,** never a key.
 - **It can be taken back,** such as when the bank returns the debit after all.
 
-Somebody who pays by card is only asked about when a person adds them.
+A payer who pays by card is only listed when a person adds them.
 
-## What could go wrong
+## Risks and tests
 
 The last column is the test that proves it. A row without one is not proven yet.
 
-| Question | Answer | Test |
+| Risk | Protection | Test |
 | --- | --- | --- |
-| One bill charged twice? | While connected Harbor charges nothing. Dues change hands payer by payer, and nobody charges in between | |
-| A payer charged again while the first try is unknown? | A payer has one request about money at a time, and only a person says that it was not done | `a_payer_has_one_request_about_money_at_a_time`, `a_payment_whose_answer_is_lost_is_found_and_never_asked_for_again`, `a_payment_that_never_arrived_waits_for_a_person` |
+| One bill charged twice? | While connected Harbor charges nothing. Dues move payer by payer, and neither system charges in between | |
+| A payer charged again while the first try is unknown? | A payer has one request about money at a time, and only a person can record that it was not done | `a_payer_has_one_request_about_money_at_a_time`, `a_payment_whose_answer_is_lost_is_found_and_never_asked_for_again`, `a_payment_that_never_arrived_waits_for_a_person` |
 | Harbor itself fails after sending something? | It says that it is being checked, never that nothing was done. The same key asks again | `a_failure_of_harbor_after_sending_is_never_told_as_nothing_done`, `a_booking_or_a_cancel_that_was_sent_is_never_told_as_nothing_done`, `a_mark_in_the_roster_that_was_sent_is_never_told_as_nothing_done`, `what_was_sent_about_people_and_memberships_is_never_told_as_nothing_done`, `a_membership_whose_sale_was_sent_is_never_told_as_not_sold`, `no_failure_claims_that_nothing_was_done` |
 | A Harbor that was put back to an older day, or a copy of it, asks again for what it does not know any more? | Before a payment or a new membership, the other system says which ones are there with a mark of Harbor. One that Harbor has no record of comes onto the list, and nothing is sent | `a_database_put_back_to_an_older_day_never_asks_for_a_payment_again`, `a_membership_that_only_the_other_system_knows_is_not_sold_again`, `a_payment_is_not_sent_while_nobody_can_say_what_is_there` |
-| A payment of one team reaches another, on a server with many teams? | Each team has a database of its own, and everything that is passed on is saved, sent and looked up from there | `a_payment_of_one_team_is_taken_only_there`, `a_payment_on_its_way_is_looked_up_ended_and_waited_for_only_by_its_team` |
+| A payment of one team reaches another, on a server with many teams? | Each team has a database of its own, and every request is saved, sent and looked up from there | `a_payment_of_one_team_is_taken_only_there`, `a_payment_on_its_way_is_looked_up_ended_and_waited_for_only_by_its_team` |
 | Its own run charges what was just paid? | It took the payment itself, so nothing is owed | `a_debt_is_paid_there_once_and_its_own_run_charges_nobody_again` |
-| One payment there twice? | It is no yes. A person gives one back | `a_payment_that_is_there_twice_is_on_the_list_with_the_payer` |
-| A bank that returns a debit? | It is open until the bank has said how it ended | `a_bank_debit_is_open_until_the_bank_has_said_how_it_ended`, `a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person` |
+| One payment there twice? | It is never a yes. Staff refund one | `a_payment_that_is_there_twice_is_on_the_list_with_the_payer` |
+| A bank that returns a debit? | It is open until the bank has confirmed the result | `a_bank_debit_is_open_until_the_bank_has_said_how_it_ended`, `a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person` |
 | Cash taken here and charged there? | Harbor refuses it while the other system bills, also at the front desk | `the_front_desk_takes_no_cash_for_a_debt_of_the_other_system`, `money_in_the_hand_is_refused_wherever_the_other_system_bills`, `money_that_harbor_cannot_write_there_is_refused` |
-| It arrives after somebody said that it was not done? | Harbor goes on looking, and a person hears of it | `a_payment_that_arrives_after_it_was_called_not_done_is_shown_to_a_person` |
-| Somebody says too early that nothing was taken? | A person says it, never a key, and Harbor looks there first | `harbor_looks_there_before_it_believes_that_nothing_was_taken`, `a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person` |
-| Somebody says how it ended without the right to ask for it? | It takes the permission for the same thing, and for money a person who signed in just now | `a_payer_has_one_request_about_money_at_a_time` |
-| Two records of a person made one while something of theirs is open? | It waits until the end is known | `two_records_become_one_only_when_nothing_of_theirs_is_open` |
-| Money carried over a switch? | It is never held. A switch is refused at once until its end is known, and the page names the payer | `nothing_about_money_waits_for_a_switch`, `a_switch_waits_for_money_and_names_the_payer`, `a_switch_is_refused_at_once_while_a_payment_is_open` |
-| A debit still open there, and a bill from Harbor? | Harbor bills nobody whose last payment there is open, or of whom nobody has said it | `nobody_is_billed_while_their_last_payment_there_is_open`, `the_other_system_fills_the_list_of_last_payments` |
-| A payment missed? | Whoever is charged by neither side is listed with the days and the amount, and whoever is held with what has fallen due | `nobody_is_billed_while_their_last_payment_there_is_open` |
+| It arrives after it was recorded as not done? | Harbor keeps checking, and staff are informed | `a_payment_that_arrives_after_it_was_called_not_done_is_shown_to_a_person` |
+| A payment recorded as not done too early? | Only a person can record it, never a key, and Harbor checks there first | `harbor_looks_there_before_it_believes_that_nothing_was_taken`, `a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person` |
+| A result recorded without the permission to ask for it? | It takes the permission for the same thing, and for money a person who signed in just now | `a_payer_has_one_request_about_money_at_a_time` |
+| Two records of a person made one while something of theirs is open? | It waits until the result is confirmed | `two_records_become_one_only_when_nothing_of_theirs_is_open` |
+| Money carried over a switch? | It is never held. A switch is refused at once until its result is confirmed, and the page names the payer | `nothing_about_money_waits_for_a_switch`, `a_switch_waits_for_money_and_names_the_payer`, `a_switch_is_refused_at_once_while_a_payment_is_open` |
+| A debit still open there, and a bill from Harbor? | Harbor bills no payer whose last payment there is open or not confirmed | `nobody_is_billed_while_their_last_payment_there_is_open`, `the_other_system_fills_the_list_of_last_payments` |
+| A payment missed? | A payer charged by neither side is listed with the days and the amount, and a payer on hold with what has fallen due | `nobody_is_billed_while_their_last_payment_there_is_open` |
 | A booking doubled? | One open command for a person and a class, and one row, known by its id in both systems | `a_booking_whose_answer_is_lost_is_one_booking`, `the_other_system_gives_the_last_place` |
 | A person or a membership made twice? | One request, one id in both systems. What the other system named without telling Harbor comes only with its update | `a_new_person_is_one_person_in_both_systems`, `a_new_person_whose_answer_is_lost_is_found_and_not_made_again`, `a_freeze_and_a_last_day_are_asked_for_there` |
-| A price nobody was shown? | The price goes along with the request, and another one there is a refusal | `a_membership_is_sold_there_at_the_price_that_was_shown` |
+| A price that was not shown? | The price goes along with the request, and another one there is a refusal | `a_membership_is_sold_there_at_the_price_that_was_shown` |
 | Half of a change made? | It is refused as a whole, already in the preview | `what_the_other_system_cannot_be_told_is_refused_before_it_is_saved`, `a_name_is_changed_there_and_then_here` |
 | A booking lost? | An older delivery from the other system never removes what was done after it was taken | `an_older_update_never_undoes_a_booking` |
 | The same sent twice? | Only one sender can leave the mark, and the database refuses a second | `it_is_done_there_once_however_often_it_is_sent`, `the_database_refuses_a_second_sending` |
@@ -236,49 +236,49 @@ The last column is the test that proves it. A row without one is not proven yet.
 | A member locked out? | A timeout is never a no. The copy decides, then the desk | `no_answer_is_never_a_no`, `after_three_silences_nobody_waits_for_a_while`, `doors_go_on_through_a_switch` |
 | A wrong person let in? | An ended card, a second use of a code and two systems that name different people never open a door | `a_wrong_person_never_comes_in`, `a_code_from_a_phone_opens_one_door_once` |
 | A phone that signed out, or a child's code after a right ended? | The sign-in, the right and the age are looked at each time a code is used | `signing_out_ends_the_codes_also_at_a_door_without_its_link`, `a_right_taken_back_ends_the_code_of_that_child_and_no_other`, `a_childs_code_ends_on_the_18th_birthday_in_the_club` |
-| A stop in the middle? | Whatever was `sent` when Harbor stopped becomes `not_known` and is looked up | `what_stopped_halfway_goes_on` |
+| A stop in the middle? | Everything that was `sent` when Harbor stopped becomes `not_known` and is looked up | `what_stopped_halfway_goes_on` |
 | A booking in the middle of a switch? | It is made once: there before it, or in Harbor after it | `a_booking_in_the_middle_of_a_switch_is_made_once_in_harbor` |
 | A payment in the middle of a switch? | It waits until the switch is written, and is never sent to the other system after it | `a_payment_pressed_in_the_middle_of_the_switch_is_never_sent_there` |
-| A difference nobody noticed? | It is listed and stops the switch until somebody says why | `what_harbor_would_have_said_is_compared_and_looked_at_before_a_switch` |
+| A difference that was missed? | It is listed and blocks the switch until staff record the reason | `what_harbor_would_have_said_is_compared_and_looked_at_before_a_switch` |
 | A fee that Harbor would charge and the other system does not? | It is a difference like any other | `what_a_late_cancel_costs_is_compared_with_what_harbor_would_charge` |
 | An answer on its way when the button is pressed? | The switch waits for it, up to a minute | `a_switch_waits_for_the_last_answer_and_then_harbor_decides` |
-| Who asked for it? | The activity log names whoever asked, and says how it ended | `the_log_says_who_asked_and_how_it_ended` |
-| A switch while something is open? | The database refuses it. What is held goes on once, in the system that then decides | `harbor_takes_over_only_when_nothing_is_on_its_way`, `what_a_switch_held_goes_on_once_in_the_system_that_decides` |
-| Something held and forgotten? | It ends as done or refused, and staff see it until whoever asked was told | `what_was_held_ends_where_somebody_sees_it`, `what_was_held_and_sent_is_never_called_refused_while_nobody_knows` |
+| Who asked for it? | The activity log names the person who asked, and the result | `the_log_says_who_asked_and_how_it_ended` |
+| A switch while something is open? | The database refuses it. A held request is processed once, in the system that then decides | `harbor_takes_over_only_when_nothing_is_on_its_way`, `what_a_switch_held_goes_on_once_in_the_system_that_decides` |
+| A held request that is forgotten? | It ends as done or refused, and staff see it until the person who asked was informed | `what_was_held_ends_where_somebody_sees_it`, `what_was_held_and_sent_is_never_called_refused_while_nobody_knows` |
 
 ## Writing a connector
 
 A connector is a Rust type that implements `harbor_core::acting::Connector`. It can live outside Harbor. It says what it can do, turns an action into calls, and reads the answers. It is never given the database.
 
-`harbor_core::acting::trial` holds the tests that every connector has to pass, against its own recorded answers. They are the ones the pretend system passes: lost answers before and after the work was done, late arrivals, refusals, answers nobody expected, and the same command twice.
+`harbor_core::acting::trial` holds the tests that every connector has to pass, against its own recorded answers. They are the ones the pretend system passes: lost answers before and after the work was done, late arrivals, refusals, unexpected answers, and the same command twice.
 
 **One that can take a payment or sell a membership also lists what is there with a mark of Harbor.** Harbor asks for that list right before each of them, and sends nothing when it cannot have it.
 
-## Making it fail on purpose
+## Fault testing
 
 `cargo run -p harbor-server --example old_system` starts a program beside Harbor that puts the pretend system behind a club. It needs `DATABASE_URL`, prints its address, and is in no install.
 
 | Route | What it does |
 | --- | --- |
-| `POST /clubs/{id}/known` | Says that the club moves from the pretend system. The club needs a move. After it, `PUT /v1/clubs/{id}/front` of Harbor chooses what is passed on |
+| `POST /clubs/{id}/known` | Says that the club moves from the pretend system. The club needs a move. After it, `PUT /v1/clubs/{id}/front` of Harbor chooses which data is connected |
 | `PUT /clubs/{id}/system` | What the system knows: `people`, `sessions`, `bookings`, `memberships`, `prices`, `payments`, `late_fee_minor`. All can be left out. A person has `owes_minor`, and `by_bank` when they pay by bank debit |
 | `GET /clubs/{id}/system` | Everything in it now, with visits and payments. A payment has `person`, `amount_minor`, `at`, `by` (`staff`, `run` or `program`), the `note` with Harbor's reference, and `state` (`collected`, `on_its_way`, `returned`) |
 | `PUT /clubs/{id}/next` | A list, one for each of the next calls: `"down"`, `"lost_on_the_way"`, `"answer_lost"`, `"twice"`, `{"late": 8}`, `{"slow": 3}`, `"nonsense"`, `"bad_gateway"`, `"bad_gateway_after"`, `"wrong_key"` |
 | `POST /clubs/{id}/staff/payments/new` | Its own staff take a payment: `person`, `amount_minor`. `bookings/new` and the others work the same way |
-| `POST /clubs/{id}/staff/payments/run` | Its own run charges everybody who owes something |
-| `POST /clubs/{id}/staff/payments/end` | The bank has said how a debit ended: the payment's `id`, and `returned` when it came back |
+| `POST /clubs/{id}/staff/payments/run` | Its own run charges every person who owes something |
+| `POST /clubs/{id}/staff/payments/end` | The bank has confirmed the result of a debit: the payment's `id`, and `returned` when it came back |
 
-## What is built
+## Availability
 
 | Part | State |
 | --- | --- |
 | The interface, the pretend system and the shared tests | Built |
-| Who decides, commands and the one path | Built, with visits as the first action. The other actions come with their area |
+| System of record and commands | Built, with visits as the first action. The other actions come with their area |
 | Entry with cards and with the codes of either system | Built |
 | Codes made by the phone | Doors take them, with and without a network. The route that gives a phone its pass is not built yet |
-| Classes | Booking, cancelling, the waitlist and who came, for staff. Members get it with the member routes. Moving somebody up, choosing a spot, letting somebody in against the rules and waiving a late cancel are done in the other system, and Harbor says so |
+| Classes | Booking, cancelling, the waitlist and who came, for staff. Members get it with the member routes. Moving a person up from the waitlist, choosing a spot, overriding a booking rule and waiving a late cancellation fee are done in the other system, and Harbor says so |
 | Memberships and people | Adding and changing a person, a freeze and its end, a last day and a sale at the usual price, for staff. Contacts, notes and everything else about a person are changed in the other system |
 | Payments | A payment from what is on file, with the pretend system. Off for every real one. Giving back is not built |
-| Rehearsal | Built for bookings and for what a late cancel or not coming costs. Doors are not compared |
-| The switch | Built as part of the switch of a [move](05-moving-your-data.md), with the quiet minute, what is in the way and the way back. How the last payment of each payer ended is asked of a person, and of the pretend system |
-| The page for it | Under Move data, on the page of a club: what is passed on, what is in the way, what nobody knows yet and where Harbor would have said something else |
+| Rule comparison | Built for bookings and for the fees of a late cancellation or a missed class. Doors are not compared |
+| Switch | Built as part of the switch of a [move](05-moving-your-data.md), with held requests, the list of open items and the way back. The final payment of each payer is confirmed by a person, or by the pretend system |
+| Connection page | Under Move data, on the page of a club: connected data, open items before the switch, requests that need attention, limitations and the rule comparison |

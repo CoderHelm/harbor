@@ -40,12 +40,12 @@ pub async fn keep(db: &mut PgConnection, command: Uuid, would: &Would) -> Result
 pub struct Rehearsed {
     /// How often the current system did not say what a late cancel or not coming cost. These are not compared.
     pub cost_not_said: i64,
-    /// What Harbor would have charged for them. Look at some of them there before the switch.
+    /// What Harbor would have charged for them. Check some of them there before the switch.
     pub cost_not_said_minor: i64,
     pub currency: String,
     pub compared: i64,
     pub agreed: i64,
-    /// Where they did not, and nobody has looked at it. The oldest first, at most 200.
+    /// Differences that have not been reviewed, oldest first, at most 200.
     pub open: Vec<DecidedDifferently>,
 }
 
@@ -78,8 +78,10 @@ pub async fn open(db: &mut PgConnection, club: Uuid) -> Result<i64> {
 pub async fn no_open(db: &mut PgConnection, club: Uuid) -> Result<()> {
     match open(db, club).await? {
         0 => Ok(()),
-        1 => Err(Error::conflict("Harbor would have said something else than your current system once, and nobody has looked at it.")),
-        n => Err(Error::conflict(format!("Harbor would have said something else than your current system {n} times, and nobody has looked at them."))),
+        1 => Err(Error::conflict("Harbor's rules gave a different result than your current system once. The difference has not been reviewed.")),
+        n => {
+            Err(Error::conflict(format!("Harbor's rules gave a different result than your current system {n} times. The differences have not been reviewed.")))
+        }
     }
 }
 
@@ -102,8 +104,8 @@ async fn all(db: &mut PgConnection, club: Uuid) -> Result<Rehearsed> {
     Ok(Rehearsed { cost_not_said, cost_not_said_minor, currency, compared, agreed, open })
 }
 
-/// What Harbor would have said itself, compared with what the current system said.
-#[utoipa::path(get, path = "/v1/clubs/{id}/front/compared", operation_id = "listCompared", tag = "Working in front", params(("id" = Uuid, Path)),
+/// The result of Harbor's own rules, compared with the result in the current system.
+#[utoipa::path(get, path = "/v1/clubs/{id}/front/compared", operation_id = "listCompared", tag = "Connected systems", params(("id" = Uuid, Path)),
     responses((status = 200, body = Rehearsed), (status = 404, body = Problem)))]
 pub async fn list(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>) -> Result<Json<Rehearsed>> {
     caller.need_any(&["imports.run"])?;
@@ -117,8 +119,8 @@ pub struct LookedAt {
     pub note: String,
 }
 
-/// Say why the two differed. It is not in the way of a switch any more.
-#[utoipa::path(post, path = "/v1/clubs/{id}/front/compared/{request}/look", operation_id = "lookAtDifference", tag = "Working in front",
+/// Record the reason for a difference. It no longer blocks a switch.
+#[utoipa::path(post, path = "/v1/clubs/{id}/front/compared/{request}/look", operation_id = "lookAtDifference", tag = "Connected systems",
     params(("id" = Uuid, Path), ("request" = Uuid, Path)), request_body = LookedAt,
     responses((status = 200, body = Rehearsed), (status = 404, body = Problem), (status = 422, body = Problem)))]
 pub async fn look(
@@ -132,7 +134,7 @@ pub async fn look(
     caller.need_of("imports.run", club, "club")?;
     let note = body.note.trim();
     if note.is_empty() {
-        return Err(Error::invalid("note", "Say in a sentence why they differ."));
+        return Err(Error::invalid("note", "Enter the reason for the difference."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{club}/front/compared/{request}/look"));
     let tx = &mut change.tx;

@@ -17,7 +17,7 @@ This folder says what Harbor is and how it is built. When code and spec disagree
 | [10. Billing](10-billing.md) | The ledger, the monthly run, payments, debts and matching |
 | [11. Building on Harbor](11-developers.md) | Who may call the API, member sign-in, and the elements for a club's own site |
 | [12. Side by side](12-side-by-side.md) | The design for two systems at once, and no payer charged by both |
-| [13. Harbor in front](13-connected.md) | Working in Harbor while the current system still decides |
+| [13. Connected systems](13-connected.md) | Working in Harbor while the current system stays the system of record |
 | [15. Content](15-content.md) | How everything a club sells and says is written, approved, published and brought back |
 | [18. How members sign in](18-member-sign-in.md) | The ways a member proves who they are, and what their tokens are tied to |
 

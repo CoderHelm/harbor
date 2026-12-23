@@ -25,7 +25,7 @@ pub async fn passed_on(tx: &mut PgConnection, payer: &Payer) -> Result<Option<Bo
 pub async fn ask(tx: &mut PgConnection, link: &Link, payer: &Payer, p: &NewPayment, actor: &Value) -> Result<Command> {
     let person = payer.person_id.ok_or_else(|| not_there("A company pays here. Take its payment in your current system."))?;
     if p.method_id.is_some() || p.invoice_id.is_some() || p.reference.is_some() || p.received_on.is_some() {
-        return Err(not_there("Your current system charges what they usually pay with, for what they owe. Leave the rest out."));
+        return Err(not_there("Your current system charges what they usually pay with, for what they owe. Remove the other details."));
     }
     let theirs = their_id(tx, &link.source, "people", person).await?;
     let theirs = theirs.ok_or_else(|| not_there("Your current system does not know this person yet."))?;

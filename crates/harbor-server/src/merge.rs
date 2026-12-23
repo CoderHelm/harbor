@@ -122,7 +122,7 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
     .fetch_optional(&mut *db)
     .await?;
     stops.extend(asked.map(|(person,)| MergeStop {
-        text: "Harbor asked your current system for something about them, and nobody knows yet how it ended. Wait for that first.".into(),
+        text: "A request about this person has no confirmed result in your current system yet. Wait for the result first.".into(),
         person_id: Some(person),
         program_id: None,
     }));

@@ -43,7 +43,7 @@ async fn keep(tx: &mut PgConnection, link: &Link, (turn, account, person): (Uuid
     if said.is_some_and(|(former, settled)| !former || settled == ended) {
         return Ok(());
     }
-    let reason = if ended { "Nothing is on its way there." } else { "A payment is still on its way there." };
+    let reason = if ended { "No payment is pending there." } else { "A payment is still pending there." };
     sqlx::query("UPDATE platform.last_charge SET ended_at = now() WHERE account_id = $1 AND ended_at IS NULL").bind(account).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO platform.last_charge (id, turn_id, account_id, settled, reason, said_by) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(Uuid::now_v7())

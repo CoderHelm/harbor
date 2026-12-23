@@ -400,11 +400,11 @@ fn paid(reply: &Reply) -> Sight {
         [] => Sight::NotThere,
         [one] => match one["state"].as_str() {
             Some("collected") => Sight::There(Made { id: one["id"].as_str().map(Into::into), ..Made::default() }),
-            Some("on_its_way") => Sight::Open(Still::OnItsWay, "The bank has not collected this yet, and can still return it.".into()),
-            Some("returned") => Sight::Open(Still::TakenBack, "The bank returned this. Say that it was not done, and tell the payer.".into()),
+            Some("on_its_way") => Sight::Open(Still::OnItsWay, "The bank has not collected this payment yet, and can still return it.".into()),
+            Some("returned") => Sight::Open(Still::TakenBack, "The bank returned this payment. Record it as not done, and inform the payer.".into()),
             _ => Sight::Unclear(STRANGE.into()),
         },
-        many => Sight::Open(Still::TooOften, format!("This payment is there {} times. Give back what is too much.", many.len())),
+        many => Sight::Open(Still::TooOften, format!("This payment is there {} times. Refund the excess.", many.len())),
     }
 }
 

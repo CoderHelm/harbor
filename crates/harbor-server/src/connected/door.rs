@@ -29,7 +29,7 @@ const SAME_VISIT: TimeDelta = TimeDelta::seconds(60);
 /// Who said it, and when that was true.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct EntrySaid {
-    /// `harbor`, `current_system`, or `copy` when that system did not answer and Harbor went by what it last heard.
+    /// `harbor`, `current_system`, or `copy` when that system did not answer and Harbor used its last imported data.
     pub by: String,
     pub as_of: DateTime<Utc>,
 }
@@ -102,7 +102,7 @@ pub async fn scan(app: &App, club: &Club, (reader, place): (Uuid, &str), text: &
     let Some(person) = person else {
         let Some(Some(theirs)) = whose.await? else { return Ok(Asked::default()) };
         let Some(person) = our_id(&mut *app.pool.acquire().await?, &link, &theirs).await? else {
-            let words = format!("{} knows this person, and Harbor does not yet. Look them up there.", about.name);
+            let words = format!("{} has this person, and Harbor does not yet. Check them there.", about.name);
             return Ok(Asked { found: Some(Found::No(None, EntryDecision::no("not_here_yet", words))), ..Asked::default() });
         };
         let asked = decide(app, &link, club, place, person, until).await?;
@@ -113,7 +113,7 @@ pub async fn scan(app: &App, club: &Club, (reader, place): (Uuid, &str), text: &
     let theirs = match whose? {
         None => return Ok(Asked { found: here, ..asked? }),
         Some(None) if copied => {
-            let no = EntryDecision::no("card_ended", format!("This card is no longer good in {}.", about.name));
+            let no = EntryDecision::no("card_ended", format!("This card is no longer valid in {}.", about.name));
             return Ok(Asked { found: Some(Found::No(Some(person), no)), ..Asked::default() });
         }
         // A card that Harbor gave out itself.
@@ -124,7 +124,7 @@ pub async fn scan(app: &App, club: &Club, (reader, place): (Uuid, &str), text: &
         return Ok(Asked { found: here, ..asked? });
     }
     tracing::warn!(club = %club.id, "a card belongs to different people here and there");
-    let no = EntryDecision::no("two_people", "Harbor and the current system name different people for this. Ask who they are.");
+    let no = EntryDecision::no("two_people", "Harbor and the current system have different people for this code. Confirm the identity of this person.");
     Ok(Asked { found: Some(Found::No(None, no)), ..Asked::default() })
 }
 
@@ -193,13 +193,17 @@ async fn decide(app: &App, link: &Link, club: &Club, place: &str, person: Uuid, 
         }
     }
     let Some(as_of) = copy_as_of(&mut db, &link.source).await? else {
-        return Ok(Asked::no(EntryDecision::no("ask_desk", format!("{} does not answer. Look them up there.", about.name)), "copy", now));
+        return Ok(Asked::no(EntryDecision::no("ask_desk", format!("{} is not responding. Check this person there.", about.name)), "copy", now));
     };
     if link.without_answer == "desk" {
-        return Ok(Asked::no(EntryDecision::no("ask_desk", format!("{} does not answer. Look them up there.", about.name)), "copy", as_of));
+        return Ok(Asked::no(EntryDecision::no("ask_desk", format!("{} is not responding. Check this person there.", about.name)), "copy", as_of));
     }
     if now - as_of > TimeDelta::hours(link.copy_hours.into()) {
-        return Ok(Asked::no(EntryDecision::no("copy_old", format!("{} does not answer, and what Harbor last heard is too old.", about.name)), "copy", as_of));
+        return Ok(Asked::no(
+            EntryDecision::no("copy_old", format!("{} is not responding, and the data in Harbor is out of date.", about.name)),
+            "copy",
+            as_of,
+        ));
     }
     Ok(Asked { said: Some(EntrySaid { by: "copy".into(), as_of }), ..Asked::default() })
 }

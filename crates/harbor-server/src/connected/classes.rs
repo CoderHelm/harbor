@@ -64,7 +64,7 @@ pub async fn book(tx: &mut PgConnection, link: &Link, s: &Session, b: &NewBookin
         return Err(Error::forbidden("They do not hold the right to book for this person."));
     }
     if b.reason.as_deref().is_some_and(|r| !r.trim().is_empty()) {
-        return Err(not_there("Harbor cannot let somebody in against the rules of your current system. Do it there."));
+        return Err(not_there("Harbor cannot override the booking rules of your current system. Make this booking there."));
     }
     if b.spot_id.is_some() {
         return Err(not_there("Harbor cannot choose the spot in your current system. Choose it there."));
@@ -103,7 +103,7 @@ pub async fn cancel(tx: &mut PgConnection, link: &Link, s: &Session, b: &Place, 
         return Err(Error::conflict("This booking was already cancelled."));
     }
     if body.waive.as_deref().is_some_and(|w| !w.trim().is_empty()) {
-        return Err(not_there("Your current system decides what a late cancel costs. Let it go there."));
+        return Err(not_there("Your current system sets the late cancellation fee. Waive it there."));
     }
     let booking = booking_there(tx, link, b.id).await?;
     let (session, person) = both(tx, link, s, b.person_id).await?;
@@ -125,7 +125,7 @@ pub async fn came(tx: &mut PgConnection, link: &Link, s: &Session, b: &Place, m:
         return Err(Error::conflict(format!("{} {} has no place in this session.", b.first_name, b.last_name)));
     }
     if !came && Utc::now() < s.starts_at {
-        return Err(Error::conflict("The session has not started, so nobody has missed it yet."));
+        return Err(Error::conflict("The session has not started, so nobody can be marked as missing yet."));
     }
     let booking = booking_there(tx, link, b.id).await?;
     let (session, person) = both(tx, link, s, b.person_id).await?;

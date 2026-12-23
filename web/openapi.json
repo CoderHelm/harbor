@@ -6853,9 +6853,9 @@
     "/v1/clubs/{id}/front": {
       "get": {
         "tags": [
-          "Working in front"
+          "Connected systems"
         ],
-        "summary": "What Harbor passes on to a club's current system.",
+        "summary": "The connection between Harbor and the current system of a club.",
         "operationId": "readClubFront",
         "parameters": [
           {
@@ -6921,9 +6921,9 @@
       },
       "put": {
         "tags": [
-          "Working in front"
+          "Connected systems"
         ],
-        "summary": "Choose what Harbor passes on. What is left out is only followed, as before.",
+        "summary": "Choose what Harbor sends to the current system. Everything else is only imported from it, as before.",
         "operationId": "saveClubFront",
         "parameters": [
           {
@@ -7029,9 +7029,9 @@
     "/v1/clubs/{id}/front/compared": {
       "get": {
         "tags": [
-          "Working in front"
+          "Connected systems"
         ],
-        "summary": "What Harbor would have said itself, compared with what the current system said.",
+        "summary": "The result of Harbor's own rules, compared with the result in the current system.",
         "operationId": "listCompared",
         "parameters": [
           {
@@ -7099,9 +7099,9 @@
     "/v1/clubs/{id}/front/compared/{request}/look": {
       "post": {
         "tags": [
-          "Working in front"
+          "Connected systems"
         ],
-        "summary": "Say why the two differed. It is not in the way of a switch any more.",
+        "summary": "Record the reason for a difference. It no longer blocks a switch.",
         "operationId": "lookAtDifference",
         "parameters": [
           {
@@ -32981,7 +32981,7 @@
     "/v1/requests": {
       "get": {
         "tags": [
-          "Working in front"
+          "Connected systems"
         ],
         "summary": "What Harbor asked a club's current system to do, newest first. At most 200.",
         "operationId": "listRequests",
@@ -32998,7 +32998,7 @@
           {
             "name": "open",
             "in": "query",
-            "description": "Only what needs somebody: nobody knows the end of it yet, or it was refused and whoever asked has not heard.",
+            "description": "Only what needs attention: the result is not confirmed yet, or it was refused and the person who asked has not been informed.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -33053,9 +33053,9 @@
     "/v1/requests/{id}": {
       "get": {
         "tags": [
-          "Working in front"
+          "Connected systems"
         ],
-        "summary": "How a request ended.",
+        "summary": "The state of a request.",
         "operationId": "readRequest",
         "parameters": [
           {
@@ -33123,9 +33123,9 @@
     "/v1/requests/{id}/settle": {
       "post": {
         "tags": [
-          "Working in front"
+          "Connected systems"
         ],
-        "summary": "Say how a request ended after looking in the other system. It takes `desk.use` and the permission to ask for the same\nthing. For one about money it takes a person who signed in within the last 10 minutes, and nobody can say it while a\nbank is still at it.",
+        "summary": "Record the result of a request after checking the other system. It takes `desk.use` and the permission to ask for the\nsame thing. For one about money it takes a person who signed in within the last 10 minutes, and it is refused while a\nbank has not confirmed the payment.",
         "operationId": "settleRequest",
         "parameters": [
           {
@@ -33213,9 +33213,9 @@
     "/v1/requests/{id}/told": {
       "post": {
         "tags": [
-          "Working in front"
+          "Connected systems"
         ],
-        "summary": "Say that whoever asked was told how it ended.",
+        "summary": "Record that the person who asked was informed of the result.",
         "operationId": "toldAboutRequest",
         "parameters": [
           {
@@ -42228,7 +42228,7 @@
       },
       "ClubFront": {
         "type": "object",
-        "description": "Harbor in front of the system a club has today.",
+        "description": "The connection between Harbor and the current system of a club.",
         "required": [
           "club_id",
           "club",
@@ -42253,7 +42253,7 @@
           "checking": {
             "type": "integer",
             "format": "int64",
-            "description": "Requests nobody knows the end of yet."
+            "description": "Requests without a confirmed result."
           },
           "club": {
             "type": "string"
@@ -42325,7 +42325,7 @@
             "items": {
               "type": "string"
             },
-            "description": "What nobody knows about that system, in sentences."
+            "description": "What Harbor cannot confirm about that system, in sentences."
           },
           "version": {
             "type": "integer",
@@ -42346,7 +42346,7 @@
             "items": {
               "type": "string"
             },
-            "description": "What Harbor passes on, out of `access`, `classes`, `memberships` and `people`."
+            "description": "What Harbor sends to the current system, out of `access`, `classes`, `memberships` and `people`."
           },
           "doors": {
             "$ref": "#/components/schemas/FrontDoors"
@@ -46938,7 +46938,7 @@
           },
           "by": {
             "type": "string",
-            "description": "`harbor`, `current_system`, or `copy` when that system did not answer and Harbor went by what it last heard."
+            "description": "`harbor`, `current_system`, or `copy` when that system did not answer and Harbor used its last imported data."
           }
         }
       },
@@ -60598,7 +60598,7 @@
           "cost_not_said_minor": {
             "type": "integer",
             "format": "int64",
-            "description": "What Harbor would have charged for them. Look at some of them there before the switch."
+            "description": "What Harbor would have charged for them. Check some of them there before the switch."
           },
           "currency": {
             "type": "string"
@@ -60608,7 +60608,7 @@
             "items": {
               "$ref": "#/components/schemas/DecidedDifferently"
             },
-            "description": "Where they did not, and nobody has looked at it. The oldest first, at most 200."
+            "description": "Differences that have not been reviewed, oldest first, at most 200."
           }
         }
       },
@@ -62677,7 +62677,7 @@
               "string",
               "null"
             ],
-            "description": "What somebody has to look at in the other system, because Harbor cannot find out by itself."
+            "description": "What staff have to check in the other system, because Harbor cannot confirm it."
           },
           "club_id": {
             "type": "string",
@@ -62702,7 +62702,7 @@
               "string",
               "null"
             ],
-            "description": "What to tell whoever asked, in words. While it is being checked, that they should not do it again."
+            "description": "What to tell the person who asked, in words. While it is being checked, that they should not do it again."
           },
           "held": {
             "type": "boolean",
@@ -62714,7 +62714,7 @@
           },
           "not_told": {
             "type": "boolean",
-            "description": "Whoever asked has not heard how it ended. When it was refused, somebody has to tell them."
+            "description": "The person who asked has not been informed of the result. When it was refused, staff have to inform them."
           },
           "person": {
             "type": [
@@ -63479,11 +63479,11 @@
         "properties": {
           "done": {
             "type": "boolean",
-            "description": "Whether it is there."
+            "description": "Whether it was completed there."
           },
           "note": {
             "type": "string",
-            "description": "What was seen there."
+            "description": "What the other system shows."
           }
         }
       },

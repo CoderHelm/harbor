@@ -329,7 +329,7 @@ test("the club switches once every question is answered, and nobody is charged b
   await expect(page.getByRole("table", { name: "Take them off the old billing" }).getByRole("row", { name: /Ada Moss/ })).toContainText("Family");
   await fine("off");
 
-  // The example has nobody with a payment on its way, so the answers say so for three of them.
+  // The example has no pending payment, so the answers say so for three payers.
   const one = /\/v1\/moves\/[0-9a-f-]+$/, payers = /\/turns\/[0-9a-f-]+\/payers$/;
   await page.route(one, async (route) => {
     const answer = await route.fetch(), json = await answer.json();
@@ -345,12 +345,12 @@ test("the club switches once every question is answered, and nobody is charged b
   await expect(page.getByText("3 payers are billed nothing yet")).toContainText("$267.00");
   await fine("held");
   await page.getByRole("button", { name: "Choose all 3" }).click();
-  await page.getByRole("button", { name: "Still on its way" }).click();
-  await expect(page.getByRole("dialog").getByLabel("It will have ended on")).toBeVisible();
+  await page.getByRole("button", { name: "Still pending" }).click();
+  await expect(page.getByRole("dialog").getByLabel("Ends on")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("button", { name: "It has ended" }).click();
+  await page.getByRole("button", { name: "Confirm as ended" }).click();
   await expect(page.getByRole("dialog").getByText("that person pays twice")).toBeVisible();
-  await expect(page.getByRole("dialog").getByRole("button", { name: "It has ended" })).toBeDisabled();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Confirm as ended" })).toBeDisabled();
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   await page.unroute(one);
   await page.unroute(payers);

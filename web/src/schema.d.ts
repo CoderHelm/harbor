@@ -1291,9 +1291,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What Harbor passes on to a club's current system. */
+        /** The connection between Harbor and the current system of a club. */
         get: operations["readClubFront"];
-        /** Choose what Harbor passes on. What is left out is only followed, as before. */
+        /** Choose what Harbor sends to the current system. Everything else is only imported from it, as before. */
         put: operations["saveClubFront"];
         post?: never;
         delete?: never;
@@ -1309,7 +1309,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What Harbor would have said itself, compared with what the current system said. */
+        /** The result of Harbor's own rules, compared with the result in the current system. */
         get: operations["listCompared"];
         put?: never;
         post?: never;
@@ -1328,7 +1328,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say why the two differed. It is not in the way of a switch any more. */
+        /** Record the reason for a difference. It no longer blocks a switch. */
         post: operations["lookAtDifference"];
         delete?: never;
         options?: never;
@@ -6257,7 +6257,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** How a request ended. */
+        /** The state of a request. */
         get: operations["readRequest"];
         put?: never;
         post?: never;
@@ -6277,9 +6277,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Say how a request ended after looking in the other system. It takes `desk.use` and the permission to ask for the same
-         *     thing. For one about money it takes a person who signed in within the last 10 minutes, and nobody can say it while a
-         *     bank is still at it.
+         * Record the result of a request after checking the other system. It takes `desk.use` and the permission to ask for the
+         *     same thing. For one about money it takes a person who signed in within the last 10 minutes, and it is refused while a
+         *     bank has not confirmed the payment.
          */
         post: operations["settleRequest"];
         delete?: never;
@@ -6297,7 +6297,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say that whoever asked was told how it ended. */
+        /** Record that the person who asked was informed of the result. */
         post: operations["toldAboutRequest"];
         delete?: never;
         options?: never;
@@ -8503,12 +8503,12 @@ export interface components {
             /** Format: int32 */
             waitlist_size?: number | null;
         };
-        /** @description Harbor in front of the system a club has today. */
+        /** @description The connection between Harbor and the current system of a club. */
         ClubFront: {
             areas: components["schemas"]["FrontArea"][];
             /**
              * Format: int64
-             * @description Requests nobody knows the end of yet.
+             * @description Requests without a confirmed result.
              */
             checking: number;
             club: string;
@@ -8545,7 +8545,7 @@ export interface components {
              * @description The switch that Harbor runs this club by, once there was one.
              */
             turn_id?: string | null;
-            /** @description What nobody knows about that system, in sentences. */
+            /** @description What Harbor cannot confirm about that system, in sentences. */
             unknown: string[];
             /**
              * Format: int32
@@ -8554,7 +8554,7 @@ export interface components {
             version: number;
         };
         ClubFrontChoice: {
-            /** @description What Harbor passes on, out of `access`, `classes`, `memberships` and `people`. */
+            /** @description What Harbor sends to the current system, out of `access`, `classes`, `memberships` and `people`. */
             areas: string[];
             doors: components["schemas"]["FrontDoors"];
         };
@@ -10084,7 +10084,7 @@ export interface components {
         EntrySaid: {
             /** Format: date-time */
             as_of: string;
-            /** @description `harbor`, `current_system`, or `copy` when that system did not answer and Harbor went by what it last heard. */
+            /** @description `harbor`, `current_system`, or `copy` when that system did not answer and Harbor used its last imported data. */
             by: string;
         };
         /** @description A person as they will be in Harbor. */
@@ -14659,11 +14659,11 @@ export interface components {
             cost_not_said: number;
             /**
              * Format: int64
-             * @description What Harbor would have charged for them. Look at some of them there before the switch.
+             * @description What Harbor would have charged for them. Check some of them there before the switch.
              */
             cost_not_said_minor: number;
             currency: string;
-            /** @description Where they did not, and nobody has looked at it. The oldest first, at most 200. */
+            /** @description Differences that have not been reviewed, oldest first, at most 200. */
             open: components["schemas"]["DecidedDifferently"][];
         };
         Relation: {
@@ -15333,7 +15333,7 @@ export interface components {
             /** Format: date-time */
             asked_at: string;
             asked_by?: string | null;
-            /** @description What somebody has to look at in the other system, because Harbor cannot find out by itself. */
+            /** @description What staff have to check in the other system, because Harbor cannot confirm it. */
             by_hand?: string | null;
             /** Format: uuid */
             club_id: string;
@@ -15341,13 +15341,13 @@ export interface components {
             copy_problem?: string | null;
             /** Format: date-time */
             decided_at?: string | null;
-            /** @description What to tell whoever asked, in words. While it is being checked, that they should not do it again. */
+            /** @description What to tell the person who asked, in words. While it is being checked, that they should not do it again. */
             detail?: string | null;
             /** @description It waits for a switch and was not sent. */
             held: boolean;
             /** Format: uuid */
             id: string;
-            /** @description Whoever asked has not heard how it ended. When it was refused, somebody has to tell them. */
+            /** @description The person who asked has not been informed of the result. When it was refused, staff have to inform them. */
             not_told: boolean;
             person?: string | null;
             /** Format: uuid */
@@ -15562,9 +15562,9 @@ export interface components {
             state: string;
         };
         SettleRequest: {
-            /** @description Whether it is there. */
+            /** @description Whether it was completed there. */
             done: boolean;
-            /** @description What was seen there. */
+            /** @description What the other system shows. */
             note: string;
         };
         /** @description Something put against an invoice. */
@@ -39323,7 +39323,7 @@ export interface operations {
         parameters: {
             query?: {
                 club_id?: string;
-                /** @description Only what needs somebody: nobody knows the end of it yet, or it was refused and whoever asked has not heard. */
+                /** @description Only what needs attention: the result is not confirmed yet, or it was refused and the person who asked has not been informed. */
                 open?: boolean;
             };
             header?: never;

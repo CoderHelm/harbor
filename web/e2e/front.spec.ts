@@ -47,7 +47,7 @@ const signIn = async () => {
 /** Usable at any width, in the dark and by everyone. */
 async function fine(name: string) {
   await expect(page.locator(".loading")).toHaveCount(0);
-  for (const [colorScheme, width] of [["light", 1440], ["light", 1024], ["light", 390], ["dark", 1440], ["dark", 390]] as const) {
+  for (const [colorScheme, width] of [["light", 1728], ["light", 1440], ["light", 1024], ["light", 390], ["dark", 1440], ["dark", 390]] as const) {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme });
     expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} moves sideways at ${width}`).toBeLessThanOrEqual(0);
@@ -81,19 +81,21 @@ test.beforeAll(async ({ browser }) => {
 });
 test.afterAll(async () => { system?.kill(); await context?.close(); });
 
-test("a club chooses what Harbor passes on", async () => {
+test("a club chooses which data is connected", async () => {
   await page.goto(`/move/club/${move}/front`);
-  await expect(page.getByRole("heading", { name: /^Changes are made in/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Imports from/ })).toBeVisible();
   await page.getByRole("button", { name: "Change", exact: true }).click();
   const dialog = page.getByRole("dialog");
   for (const box of await dialog.locator('input[name="area"]').all()) await box.check();
   await fine("choose");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: /^You work in Harbor, and/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Connected to/ })).toBeVisible();
   const own = Object.fromEntries(people.map(([id, first_name, last_name]) => [id, { details: { first_name, last_name }, owes_minor: 8000 }]));
   const plans = Object.fromEntries(people.map(([id]) => [`M${id}`, { person: id, plan: "monthly", starts_on: "2024-01-01", ends_on: null, frozen: null, mark: null }]));
   await tell("system", "PUT", { people: own, memberships: plans, sessions: { S1: { places: 10, line: 0, starts_at: starts } } });
+  const open = page.getByRole("table", { name: "Before you can switch" });
+  for (const item of ["Billing not compared", "4 payers without a confirmed payment method", "Desk staff not listed", "Return not rehearsed"]) await expect(open.getByRole("row", { name: new RegExp(`^${item}`) })).toBeVisible();
   await fine("connected");
 });
 
@@ -110,11 +112,11 @@ test("an answer that got lost is looked up, and nobody books twice", async () =>
   expect(made.status(), await made.text()).toBe(202);
   expect((await made.json()).detail).toContain("Please do not do it again yet");
   await page.goto(`/move/club/${move}/front`);
-  const needs = page.getByRole("table", { name: "Needs somebody" });
+  const needs = page.getByRole("table", { name: "Needs attention" });
   await expect(needs.getByRole("row", { name: /Omar Reed/ })).toContainText("Checking");
   await fine("checking");
   expect((await book("L2")).status()).not.toBe(201);
-  await expect(page.getByText("Every request has ended, and whoever asked knows how.")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("Nothing needs attention.")).toBeVisible({ timeout: 60_000 });
   expect(Object.values((await inside()).bookings).filter((b) => b.person === "L2")).toHaveLength(1);
 });
 
@@ -132,12 +134,12 @@ test("no switch in the middle of a payment, and it is taken once", async () => {
   const paying = await post("/v1/payments", { account_id: account, amount_minor: 8000, how: "stored" });
   expect(paying.status(), await paying.text()).toBe(202);
   await page.goto(`/move/club/${move}/front`);
-  await expect(page.getByRole("table", { name: "Needs somebody" }).getByRole("row", { name: "Take a payment, Ivy Nolan" })).toContainText("Checking");
-  await expect(page.getByRole("table", { name: "Still missing for the switch" }).getByRole("row", { name: /^Ivy Nolan/ })).toContainText("Nobody knows yet how a request about their money ended.");
+  await expect(page.getByRole("table", { name: "Needs attention" }).getByRole("row", { name: "Payment, Ivy Nolan" })).toContainText("Checking");
+  await expect(page.getByRole("table", { name: "Before you can switch" }).getByRole("row", { name: /^Open request for Ivy Nolan/ })).toContainText("A payment or membership request has no confirmed result.");
   await page.goto(`/move/club/${move}/switch`);
   await page.getByRole("button", { name: "Switch", exact: true }).click();
   await page.getByRole("button", { name: "Switch now" }).click();
-  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Ivy Nolan");
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("A payment or membership request for Ivy Nolan has no confirmed result in the current system. Nothing was switched.");
   await fine("payment-open");
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   await expect.poll(async () => (await get<unknown[]>(`/v1/requests?club_id=${club}&open=true`)).length, { timeout: 60_000 }).toBe(0);
@@ -170,8 +172,8 @@ test("the switch comes in the middle of a booking and a scan, and nothing is los
   expect((await book("L3")).status()).toBe(201);
   expect(Object.keys((await inside()).bookings)).toHaveLength(before);
   await page.goto(`/move/club/${move}/front`);
-  await expect(page.getByRole("heading", { name: "Harbor decides" })).toBeVisible();
-  await expect(page.getByRole("table", { name: "Who decides" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Harbor is the system of record" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "System of record" })).toBeVisible();
   await fine("switched");
   await desk.close();
 });

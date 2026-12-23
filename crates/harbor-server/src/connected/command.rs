@@ -36,7 +36,7 @@ const LOOKS: [i64; 6] = [5, 30, 120, 600, 1800, 3600];
 /// How often a visit is written again when the other system surely never got it. That is about a day.
 const MOST_TRIES: i32 = 28;
 const NOT_DONE: &str = "This was not done. Please try again.";
-const LOOK_THERE: &str = "Look for it in the other system.";
+const LOOK_THERE: &str = "Check for it in the other system.";
 
 #[derive(Clone, Debug, FromRow)]
 pub struct Command {
@@ -78,7 +78,7 @@ impl Command {
         !matches!(self.state.as_str(), "done" | "refused")
     }
 
-    /// The refusal for whoever asked, when it was refused.
+    /// The refusal for the person who asked, when it was refused.
     pub fn refusal(&self) -> Option<Error> {
         (self.state == "refused").then(|| {
             let reason = self.reason.as_deref().unwrap_or("refused_there");
@@ -272,9 +272,9 @@ async fn nothing_unknown_there(app: &App, id: Uuid) -> Result<bool> {
     let words = match &first.act {
         Act::Pay { amount_minor, currency, .. } => {
             let sum = money(*amount_minor, currency);
-            format!("A payment of {sum} was taken there through Harbor before, and Harbor had no record of it. It is on the list now. Look at what is still owed before you ask again.")
+            format!("A payment of {sum} was taken there through Harbor before, and Harbor had no record of it. It is on the list now. Check what is still owed before you ask again.")
         }
-        _ => "A membership was sold there through Harbor before, and Harbor had no record of it. It is on the list now. Look at what this person has before you sell another one.".into(),
+        _ => "A membership was sold there through Harbor before, and Harbor had no record of it. It is on the list now. Check the memberships of this person before you sell another one.".into(),
     };
     decide(app, id, End::NeverSent("changed_meanwhile".into(), words)).await?;
     for (mark, there) in new {
@@ -540,7 +540,7 @@ async fn came_after_all(app: &App, id: Uuid) -> Result<()> {
            AND o.state IN ('held', 'saved', 'sent', 'not_known'))",
     )
     .bind(id)
-    .bind("It arrived there after somebody said that it was not done. See whether it is there beside another one, and give back what is too much. Say that it was done when it stays.")
+    .bind("It arrived in the other system after it was recorded as not done. Check there for a duplicate, and refund any excess. If this one stays, record it as completed.")
     .execute(&mut *tx)
     .await?;
     if open.rows_affected() == 1 {
@@ -582,7 +582,7 @@ async fn look(app: &App, id: Uuid) -> Result<()> {
         None => return later(app, id, LOOKS[5], Some(LOOK_THERE)).await,
     };
     let turn = usize::try_from(command.looked).unwrap_or(0).min(LOOKS.len() - 1);
-    let by_hand = (turn == LOOKS.len() - 1).then_some("Harbor could not find out by itself. Look for it in the other system.");
+    let by_hand = (turn == LOOKS.len() - 1).then_some("Harbor could not confirm the result. Check for it in the other system.");
     let begun = Utc::now();
     match wire::find(app, &link, id, &command.act, sent_at).await {
         Ended::Said(Sight::There(made)) => decide(app, id, End::Done(made)).await,
@@ -605,7 +605,7 @@ async fn look(app: &App, id: Uuid) -> Result<()> {
                 .bind(RETURNS_WITHIN)
                 .execute(&app.pool)
                 .await?;
-                return later(app, id, LOOKS[5], Some("Harbor does not find it in the other system. Look there, and say whether it was done.")).await;
+                return later(app, id, LOOKS[5], Some("Harbor did not find it in the other system. Check there, and record the result.")).await;
             }
             decide(app, id, not_done()).await
         }
@@ -705,19 +705,19 @@ pub struct SentRequest {
     pub asked_by: Option<String>,
     /// Why it was refused: a stable name, as in the `type` of a problem.
     pub reason: Option<String>,
-    /// What to tell whoever asked, in words. While it is being checked, that they should not do it again.
+    /// What to tell the person who asked, in words. While it is being checked, that they should not do it again.
     pub detail: Option<String>,
-    /// What somebody has to look at in the other system, because Harbor cannot find out by itself.
+    /// What staff have to check in the other system, because Harbor cannot confirm it.
     pub by_hand: Option<String>,
     /// It was done there and could not be written here yet.
     pub copy_problem: Option<String>,
-    /// Whoever asked has not heard how it ended. When it was refused, somebody has to tell them.
+    /// The person who asked has not been informed of the result. When it was refused, staff have to inform them.
     pub not_told: bool,
 }
 
 const SENT: &str = "SELECT c.id, c.club_id, c.kind AS what, CASE WHEN c.state IN ('done', 'refused') THEN c.state ELSE 'checking' END AS state, c.state = 'held' AS held, c.person_id,
     p.first_name || ' ' || p.last_name AS person, c.subject_id AS about_id, c.asked_at, c.decided_at, c.actor ->> 'name' AS asked_by, c.reason,
-    CASE c.state WHEN 'held' THEN 'One moment. This goes on by itself.' WHEN 'saved' THEN 'One moment. This goes on by itself.'
+    CASE c.state WHEN 'held' THEN 'Waiting to be processed. No action is needed.' WHEN 'saved' THEN 'Waiting to be processed. No action is needed.'
       WHEN 'sent' THEN 'We are checking whether this went through. Please do not do it again yet.'
       WHEN 'done' THEN CASE WHEN c.copy_problem IS NULL THEN 'It is done in the other system.' ELSE 'It is done in the other system, and shows here after the next update.' END
       WHEN 'not_known' THEN 'We are checking whether this went through. Please do not do it again yet.' ELSE c.words END AS detail, c.by_hand,
@@ -733,13 +733,13 @@ pub async fn shown(db: &mut PgConnection, id: Uuid) -> Result<SentRequest> {
 #[into_params(parameter_in = Query)]
 pub struct SentFilter {
     pub club_id: Option<Uuid>,
-    /// Only what needs somebody: nobody knows the end of it yet, or it was refused and whoever asked has not heard.
+    /// Only what needs attention: the result is not confirmed yet, or it was refused and the person who asked has not been informed.
     #[serde(default)]
     pub open: bool,
 }
 
 /// What Harbor asked a club's current system to do, newest first. At most 200.
-#[utoipa::path(get, path = "/v1/requests", operation_id = "listRequests", tag = "Working in front", params(SentFilter), responses((status = 200, body = [SentRequest])))]
+#[utoipa::path(get, path = "/v1/requests", operation_id = "listRequests", tag = "Connected systems", params(SentFilter), responses((status = 200, body = [SentRequest])))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SentFilter>) -> Result<Json<Vec<SentRequest>>> {
     let clubs = caller.clubs("desk.use")?;
     let rows = sqlx::query_as(fixed(format!(
@@ -755,8 +755,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SentFi
     Ok(Json(rows))
 }
 
-/// How a request ended.
-#[utoipa::path(get, path = "/v1/requests/{id}", operation_id = "readRequest", tag = "Working in front", params(("id" = Uuid, Path)),
+/// The state of a request.
+#[utoipa::path(get, path = "/v1/requests/{id}", operation_id = "readRequest", tag = "Connected systems", params(("id" = Uuid, Path)),
     responses((status = 200, body = SentRequest), (status = 404, body = Problem)))]
 pub async fn one(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<SentRequest>> {
     caller.need_any(&["desk.use"])?;
@@ -769,8 +769,8 @@ pub async fn one(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -
     Ok(Json(shown(&mut db, id).await?))
 }
 
-/// Say that whoever asked was told how it ended.
-#[utoipa::path(post, path = "/v1/requests/{id}/told", operation_id = "toldAboutRequest", tag = "Working in front", params(("id" = Uuid, Path)),
+/// Record that the person who asked was informed of the result.
+#[utoipa::path(post, path = "/v1/requests/{id}/told", operation_id = "toldAboutRequest", tag = "Connected systems", params(("id" = Uuid, Path)),
     responses((status = 200, body = SentRequest), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn told(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
@@ -779,7 +779,7 @@ pub async fn told(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/requests/{id}/told"));
     let tx = &mut change.tx;
     if locked(tx, id).await?.is_open() {
-        return Err(Error::conflict("Nobody knows yet how this ended."));
+        return Err(Error::conflict("This request has no confirmed result yet."));
     }
     seen(tx, id).await?;
     audit(tx, &caller.actor(), "request.told", ("request", id), command.person_id, None, Some(json!({ "club_id": command.club_id }))).await?;
@@ -800,16 +800,16 @@ fn takes(kind: Kind) -> &'static str {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SettleRequest {
-    /// Whether it is there.
+    /// Whether it was completed there.
     pub done: bool,
-    /// What was seen there.
+    /// What the other system shows.
     pub note: String,
 }
 
-/// Say how a request ended after looking in the other system. It takes `desk.use` and the permission to ask for the same
-/// thing. For one about money it takes a person who signed in within the last 10 minutes, and nobody can say it while a
-/// bank is still at it.
-#[utoipa::path(post, path = "/v1/requests/{id}/settle", operation_id = "settleRequest", tag = "Working in front", params(("id" = Uuid, Path)), request_body = SettleRequest,
+/// Record the result of a request after checking the other system. It takes `desk.use` and the permission to ask for the
+/// same thing. For one about money it takes a person who signed in within the last 10 minutes, and it is refused while a
+/// bank has not confirmed the payment.
+#[utoipa::path(post, path = "/v1/requests/{id}/settle", operation_id = "settleRequest", tag = "Connected systems", params(("id" = Uuid, Path)), request_body = SettleRequest,
     responses((status = 200, body = SentRequest), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettleRequest>) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
@@ -824,7 +824,7 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     }
     let note = body.note.trim();
     if note.is_empty() {
-        return Err(Error::invalid("note", "Write down what you saw there."));
+        return Err(Error::invalid("note", "Enter what the other system shows."));
     }
     // What the other system shows right now comes first.
     if money && before.state == "not_known" {
@@ -836,20 +836,20 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     sqlx::query("SELECT platform.steady()").execute(&mut **tx).await?;
     let command = locked(tx, id).await?;
     if command.state != "not_known" {
-        return Err(Error::conflict("Harbor knows how this ended, or is still waiting for the answer."));
+        return Err(Error::conflict("This request has a result already, or Harbor is still waiting for the response."));
     }
     match command.still.as_deref() {
         Some("on_its_way") => {
             return Err(Error::because(
                 409,
                 "still_checking",
-                "It is there, and the bank has not said yet how it ended. Harbor looks again every hour and ends this by itself.",
+                "The payment is there, and the bank has not confirmed the result yet. Harbor checks every hour and records the result automatically.",
             ));
         }
         Some("too_often") if !body.done => {
-            return Err(Error::conflict("It is there, more than once. Give back what is too much, and then say that it was done."));
+            return Err(Error::conflict("It is there more than once. Refund the excess, and then record it as completed."));
         }
-        Some("taken_back") if body.done => return Err(Error::conflict("It was taken back there, so it is not done.")),
+        Some("taken_back") if body.done => return Err(Error::conflict("It was reversed there, so it cannot be recorded as completed.")),
         _ => {}
     }
     // Until then it can still arrive, and "it is not there" would be wrong a moment later.
@@ -858,11 +858,14 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         _ => STOPPED_AFTER,
     };
     if !body.done && command.sent_at.is_some_and(|t| (Utc::now() - t).num_seconds() < late) {
-        return Err(Error::conflict("It may still arrive there. Look again in a minute."));
+        return Err(Error::conflict("It may still arrive there. Check again in a minute."));
     }
     let actor = caller.actor();
-    let end =
-        if body.done { End::Done(Made::default()) } else { End::Refused("refused_there".into(), "The club looked, and it was not done. Ask again.".into()) };
+    let end = if body.done {
+        End::Done(Made::default())
+    } else {
+        End::Refused("refused_there".into(), "The club checked, and it was not done. Please try again.".into())
+    };
     decided(tx, id, end, Some((&actor, note))).await?;
     audit(tx, &actor, "request.settled", ("request", id), command.person_id, None, Some(json!({ "club_id": club, "done": body.done, "reason": note }))).await?;
     let answer = Answer::unversioned(StatusCode::OK, &shown(tx, id).await?)?;

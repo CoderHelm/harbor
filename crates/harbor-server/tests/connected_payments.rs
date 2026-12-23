@@ -71,7 +71,7 @@ async fn a_switch_is_refused_at_once_while_a_payment_is_open(pool: PgPool) {
     for what in [json!({ "what": "club" }), json!({ "what": "people", "who": { "people": [c.f.ada] } })] {
         let no = boss.send("POST", &format!("/v1/moves/{id}/turns"), Some(what.clone())).await;
         assert_eq!(no.status, 409, "{what}: {}", no.body);
-        assert!(no.body["detail"].as_str().unwrap().contains("money of Ada Moss"), "{what}: {}", no.body);
+        assert!(no.body["detail"].as_str().unwrap().contains("request for Ada Moss has no confirmed result"), "{what}: {}", no.body);
     }
     let begun: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.move_turn").fetch_one(&c.f.pool).await.unwrap();
     let held: bool = sqlx::query_scalar("SELECT holding_until IS NOT NULL FROM platform.connected").fetch_one(&c.f.pool).await.unwrap();
@@ -135,7 +135,7 @@ async fn a_payment_that_never_arrived_waits_for_a_person(pool: PgPool) {
     c.later(30).await;
     let open = c.request(&first).await;
     assert_eq!(open["state"], "checking", "nobody says that no money was taken");
-    assert!(open["by_hand"].as_str().unwrap().contains("Look there"), "{open}");
+    assert!(open["by_hand"].as_str().unwrap().contains("Check there, and record the result"), "{open}");
     assert_eq!(c.payments().await, []);
     assert_eq!(c.settle(&c.person, &first, false).await.status, 200);
     assert_eq!(c.pay(8000).await.body["state"], "done");
@@ -311,7 +311,7 @@ async fn a_payment_that_arrives_after_it_was_called_not_done_is_shown_to_a_perso
     c.later(3000).await;
     assert_eq!(c.payments().await.len(), 2);
     let open = c.request(&first).await;
-    assert!(open["state"] == "checking" && open["by_hand"].as_str().unwrap().contains("arrived there after"), "{open}");
+    assert!(open["state"] == "checking" && open["by_hand"].as_str().unwrap().contains("after it was recorded as not done"), "{open}");
     assert_eq!(c.staff.get("/v1/requests?open=true").await.body[0]["person"], "Ada Moss");
     assert!(c.switch().await.unwrap_err().contains("Ada Moss"));
     // One was given back there.

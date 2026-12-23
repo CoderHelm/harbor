@@ -210,7 +210,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.connected WHERE club_id = $1 AND areas <> '{}')").bind(club).fetch_one(&mut **tx).await?;
         if passes {
             return Err(Error::conflict(
-                "Harbor passes on what this club does to your current system. A rehearsal would keep it from there. Stop passing it on, rehearse, and then begin again.",
+                "Harbor sends the changes of this club to your current system, and a rehearsal would interrupt that. Turn off the connected data, rehearse, and then turn it on again.",
             ));
         }
     }
@@ -817,7 +817,7 @@ pub async fn last_charge(
         return Err(Error::invalid("reason", "Say how you know."));
     }
     if body.settled && body.until.is_some() {
-        return Err(Error::invalid("until", "It has ended, or it ends on a day. Say one of the two."));
+        return Err(Error::invalid("until", "Choose either that it has ended or the day on which it ends."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/turns/{at}/last-charges"));
     let tx = &mut change.tx;
@@ -908,7 +908,7 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
         // Whoever nobody said anything about is not billed yet. The others do not wait for them.
         let unsaid: Vec<&OffPayer> = all.iter().filter(|p| p.last_charge == "not_said").collect();
         for payer in &unsaid {
-            let said = (settled.is_some(), None, settled.unwrap_or("Nobody has said yet how their last payment there ended."));
+            let said = (settled.is_some(), None, settled.unwrap_or("The result of their last payment there is not confirmed."));
             say_last(tx, at, payer, said, &caller.actor()).await?;
         }
         let after = json!({ "turn": at, "payers": listed, "reason": settled, "said_for": unsaid.len() });

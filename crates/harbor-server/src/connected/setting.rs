@@ -20,15 +20,15 @@ use crate::change::{Answer, audit, begin_change, etag, event, expected_version};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::moves::owner::AREAS;
-use crate::moves::{MOVE, MoveRow, steps};
+use crate::moves::{MOVE, MoveRow, joins, steps};
 
 /// What Harbor can pass on. Payments are not among them until a double charge is ruled out.
 const PASSED_ON: [&str; 4] = ["access", "classes", "memberships", "people"];
 
 /// No connector can say this yet, so a person has to look.
-const UNSEEN: &str = "Harbor cannot see whether a payment or a bank debit is still on its way in your current system. After the switch it asks you about each payer who does not pay by card, and does not bill them before you have answered.";
+const UNSEEN: &str = "Harbor cannot see whether a payment or a bank debit is still pending in your current system. After the switch, Harbor asks you about each payer who does not pay by card, and does not bill them until you have answered.";
 
-/// Harbor in front of the system a club has today.
+/// The connection between Harbor and the current system of a club.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ClubFront {
     pub club_id: Uuid,
@@ -37,9 +37,9 @@ pub struct ClubFront {
     pub system: String,
     pub areas: Vec<FrontArea>,
     pub doors: FrontDoors,
-    /// What nobody knows about that system, in sentences.
+    /// What Harbor cannot confirm about that system, in sentences.
     pub unknown: Vec<String>,
-    /// Requests nobody knows the end of yet.
+    /// Requests without a confirmed result.
     pub checking: i64,
     /// New requests wait until then, because a switch is under way.
     pub holding_until: Option<DateTime<Utc>>,
@@ -105,7 +105,7 @@ impl Default for FrontDoors {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ClubFrontChoice {
-    /// What Harbor passes on, out of `access`, `classes`, `memberships` and `people`.
+    /// What Harbor sends to the current system, out of `access`, `classes`, `memberships` and `people`.
     pub areas: Vec<String>,
     pub doors: FrontDoors,
 }
@@ -135,14 +135,14 @@ async fn row(db: &mut PgConnection, club: Uuid) -> Result<Row> {
     .bind(club)
     .fetch_optional(db)
     .await?;
-    found.ok_or_else(|| Error::because(404, "not_found", "This club is not moving from a system that Harbor reads by itself. Connect that system first."))
+    found.ok_or_else(|| Error::because(404, "not_found", "This club has no current system that Harbor imports from automatically. Connect that system first."))
 }
 
 /// Why no system gets this from Harbor.
 fn always_not(area: &str) -> Option<&'static str> {
     match area {
-        "payments" => Some("Payments stay with your current system until Harbor can rule out that somebody is charged by both."),
-        "documents" => Some("Documents move with the switch."),
+        "payments" => Some("Payments stay in your current system until Harbor can rule out a charge by both systems."),
+        "documents" => Some("Documents are transferred with the switch."),
         _ => None,
     }
 }
@@ -167,7 +167,7 @@ fn why_not(area: &str, about: &About) -> Option<&'static str> {
         "memberships" => any(&[Kind::Join, Kind::Freeze, Kind::EndFreeze, Kind::CancelMembership]),
         _ => any(&[Kind::AddPerson, Kind::ChangePerson]),
     };
-    (!can).then_some("Harbor does not know how to do this in your current system.")
+    (!can).then_some("Harbor cannot make these changes in your current system.")
 }
 
 /// Whether Harbor has billed or taken any money at this club since then. A sale at the desk and a booking fee count.
@@ -182,12 +182,53 @@ async fn money(db: &mut PgConnection, club: Uuid, since: DateTime<Utc>) -> Resul
     .await?)
 }
 
+fn counted(n: i64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// Names a gate by what is still open, because its own title says what is true once it is done.
+async fn open_item(db: &mut PgConnection, about: &MoveRow, steps: &[steps::StepNow], gate: &str) -> Result<String> {
+    let done = |key: &str| steps.iter().any(|s| s.key == key && s.state == "done");
+    let (listed, rehearsed, months): (bool, bool, i64) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM platform.move_staff WHERE move_id = $1 AND ended_at IS NULL),
+           EXISTS (SELECT 1 FROM platform.move_turn WHERE move_id = $1 AND rehearsal AND what = 'club' AND state = 'back'),
+           (SELECT count(DISTINCT month) FROM platform.move_proof WHERE move_id = $1)",
+    )
+    .bind(about.id)
+    .fetch_one(&mut *db)
+    .await?;
+    Ok(match gate {
+        "data" if !done("trial") => "Data does not match yet".into(),
+        "data" if !done("check") => "Refused rows not reviewed".into(),
+        "data" => "Final import not finished".into(),
+        "billing" if months == 0 => "Billing not compared".into(),
+        "billing" => "Billing comparison not finished".into(),
+        "payments" => {
+            let payers = match about.club_id {
+                Some(club) => joins::payers(&mut *db, club, about.id).await?,
+                None => Vec::new(),
+            };
+            match payers.iter().filter(|p| !p.ready()).count() as i64 {
+                0 => "Payers not checked yet".into(),
+                n => counted(n, "payer without a confirmed payment method", "payers without a confirmed payment method"),
+            }
+        }
+        "staff" if !listed => "Desk staff not listed".into(),
+        "staff" => "Desk staff not ready".into(),
+        "back" if !rehearsed => "Return not rehearsed".into(),
+        _ => "Rehearsal changes not entered".into(),
+    })
+}
+
 /// Everything a switch of the whole club is refused for, as far as it is known now. The switch looks again itself.
 async fn in_the_way(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<Vec<BeforeSwitch>> {
     let one = |what: &str, detail: &str| BeforeSwitch { what: what.into(), detail: detail.into() };
     let about: MoveRow = sqlx::query_as(fixed(format!("{MOVE} WHERE id = $1"))).bind(move_id).fetch_one(&mut *db).await?;
-    let (_, gates) = steps::now(&mut *db, &about).await?;
-    let mut all: Vec<BeforeSwitch> = gates.iter().filter(|g| !g.passed && g.passed_over.is_none()).map(|g| one(&g.title, &g.evidence)).collect();
+    let (steps, gates) = steps::now(&mut *db, &about).await?;
+    let mut all = Vec::new();
+    for g in gates.iter().filter(|g| !g.passed && g.passed_over.is_none()) {
+        all.push(one(&open_item(&mut *db, &about, &steps, &g.key).await?, &g.evidence));
+    }
     let payers: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT p.first_name || ' ' || p.last_name FROM platform.command c JOIN people.person p ON p.id = c.payer_id
          WHERE c.club_id = $1 AND c.state IN ('saved', 'sent', 'not_known') ORDER BY 1 LIMIT 20",
@@ -195,24 +236,25 @@ async fn in_the_way(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<
     .bind(club)
     .fetch_all(&mut *db)
     .await?;
-    all.extend(payers.iter().map(|name| one(name, "Nobody knows yet how a request about their money ended.")));
+    all.extend(payers.iter().map(|name| one(&format!("Open request for {name}"), "A payment or membership request has no confirmed result.")));
     let checking: i64 =
         sqlx::query_scalar("SELECT count(*) FROM platform.command WHERE club_id = $1 AND payer_id IS NULL AND state IN ('saved', 'sent', 'not_known')")
             .bind(club)
             .fetch_one(&mut *db)
             .await?;
     if checking > 0 {
-        all.push(one("Open requests", "Harbor is still finding out how they ended."));
+        all.push(one(&counted(checking, "open request", "open requests"), "No confirmed result in your current system yet."));
     }
     if let Err(Error::Told(no)) = rehearsal::no_open(&mut *db, club).await {
-        all.push(one("What Harbor would have said", &no.detail));
+        all.push(one("Rule differences not reviewed", &no.detail));
     }
     Ok(all)
 }
 
 pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
     let row = row(&mut *db, club).await?;
-    let connector = find(&row.connector).ok_or_else(|| Error::because(404, "not_found", "Harbor can read this system, and cannot act in it."))?;
+    let connector =
+        find(&row.connector).ok_or_else(|| Error::because(404, "not_found", "Harbor can import from this system but cannot send changes to it."))?;
     let about = connector.about();
     let runs: Vec<(String, String)> =
         sqlx::query_as("SELECT area, runner FROM platform.run_by WHERE club_id = $1 AND activity_id IS NULL").bind(club).fetch_all(&mut *db).await?;
@@ -276,8 +318,8 @@ pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
     })
 }
 
-/// What Harbor passes on to a club's current system.
-#[utoipa::path(get, path = "/v1/clubs/{id}/front", operation_id = "readClubFront", tag = "Working in front", params(("id" = Uuid, Path)),
+/// The connection between Harbor and the current system of a club.
+#[utoipa::path(get, path = "/v1/clubs/{id}/front", operation_id = "readClubFront", tag = "Connected systems", params(("id" = Uuid, Path)),
     responses((status = 200, body = ClubFront), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>) -> Result<Response> {
     caller.need_any(&["imports.run"])?;
@@ -287,8 +329,8 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
     Ok(([(header::ETAG, tag)], Json(it)).into_response())
 }
 
-/// Choose what Harbor passes on. What is left out is only followed, as before.
-#[utoipa::path(put, path = "/v1/clubs/{id}/front", operation_id = "saveClubFront", tag = "Working in front", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
+/// Choose what Harbor sends to the current system. Everything else is only imported from it, as before.
+#[utoipa::path(put, path = "/v1/clubs/{id}/front", operation_id = "saveClubFront", tag = "Connected systems", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     request_body = ClubFrontChoice, responses((status = 200, body = ClubFront), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>, headers: HeaderMap, Json(body): Json<ClubFrontChoice>) -> Result<Answer> {
     caller.need_any(&["imports.run"])?;
@@ -318,7 +360,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
     let Row { connection_id: connection, connector, .. } = row(tx, club).await?;
     // A visitor's copy of the demo acts in the invented system and in no other.
     if app.place.is_some() && connector != harbor_core::acting::pretend::CODE {
-        return Err(Error::conflict("The demo works with an invented system only."));
+        return Err(Error::conflict("The demo connects only to a sample system."));
     }
     let before = front(tx, club).await?;
     if before.version != expected {
@@ -329,7 +371,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
             return bad("areas", &format!("{}: {why}", a.name));
         }
         if a.state == "harbor" {
-            return bad("areas", &format!("{}: Harbor decides here already.", a.name));
+            return bad("areas", &format!("{}: already managed in Harbor.", a.name));
         }
     }
     let open: Option<String> = sqlx::query_scalar(
@@ -340,7 +382,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
     .fetch_optional(&mut **tx)
     .await?;
     if open.is_some() {
-        return Err(Error::conflict("Harbor is still finding out how some requests ended. Wait until none is open, or look them up in the other system."));
+        return Err(Error::conflict("Some requests have no confirmed result yet. Wait until none is open, or check them in the other system."));
     }
     sqlx::query(
         "INSERT INTO platform.connected (club_id, connection_id, areas, door_ms, fresh_minutes, copy_hours, without_answer) VALUES ($1, $2, $3, $4, $5, $6, $7)

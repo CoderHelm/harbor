@@ -19,16 +19,16 @@ export function HeldNow({ move, turn }: { move: string; turn: string }) {
   const held = heldOf(usePayers(move, turn).data);
   if (!held.length) return null;
   const sum = held.reduce((n, p) => n + p.held_minor, 0);
-  return <p><Problem>{many(held.length, "payer")} {held.length === 1 ? "is" : "are"} billed nothing yet, because a payment in your current system may still be on its way. {money(sum, held[0]!.currency)} has fallen due for them so far.</Problem></p>;
+  return <p><Problem>{many(held.length, "payer")} {held.length === 1 ? "is" : "are"} billed nothing yet, because a payment in your current system may still be pending. {money(sum, held[0]!.currency)} has fallen due for them so far.</Problem></p>;
 }
 
-/** Asked while letting Harbor charge, for payers of whom nobody has said how their last payment ended. */
+/** Asked while letting Harbor charge, for payers whose last payment in the current system is not confirmed. */
 export function LastOnes({ payers, value, onChange, error }: { payers: Payer[]; value: string; onChange: (text: string) => void; error?: string }) {
   const unsaid = payers.filter((p) => p.last_charge === "not_said").length;
   if (!unsaid) return null;
   return (
-    <Area label={`How you know that the last payment there has ended for ${many(unsaid, "payer")}`} optional maxLength={500} value={value} onChange={(e) => onChange(e.target.value)} error={error}
-      hint="A bank can send a payment back weeks later. Leave this empty, and Harbor bills them nothing until somebody has said it. The others do not wait." />
+    <Area label={`How you confirmed the final payment of ${many(unsaid, "payer")} there`} optional maxLength={500} value={value} onChange={(e) => onChange(e.target.value)} error={error}
+      hint="A bank can return a payment weeks later. If you leave this empty, Harbor bills these payers nothing until their final payment is confirmed. Other payers are not affected." />
   );
 }
 
@@ -47,10 +47,10 @@ export function Held({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const start = (how: "ended" | "ends") => { say.reset(); setUntil(null); setAsking(how); };
   const whose = picked.length === 1 ? picked[0]!.name : many(picked.length, "payer");
   return (
-    <Section title="Last payment still open" aside={<TextButton onClick={() => setChosen(all ? [] : held.map((p) => p.id))}>{all ? "Choose none" : `Choose all ${count(held.length)}`}</TextButton>}>
-      <p>Look each of them up in your current system or with its payment provider. Harbor bills them from the day after their last payment there has ended.</p>
+    <Section title="Final payments to confirm" aside={<TextButton onClick={() => setChosen(all ? [] : held.map((p) => p.id))}>{all ? "Choose none" : `Choose all ${count(held.length)}`}</TextButton>}>
+      <p>Check each payer in your current system or with its payment provider. Harbor bills them from the day after their last payment there has ended.</p>
       <List
-        headed label="Last payment still open" first="Payer" rows={held.slice(0, most)} id={(p) => p.id} name={(p) => <Tick label={p.name} checked={chosen.includes(p.id)} onChange={() => flip(p.id)} />}
+        headed label="Final payments to confirm" first="Payer" rows={held.slice(0, most)} id={(p) => p.id} name={(p) => <Tick label={p.name} checked={chosen.includes(p.id)} onChange={() => flip(p.id)} />}
         sub={(p) => p.old_id && `Number ${p.old_id}`} more={held.length > most ? { busy: false, load: () => setMost(most + 100) } : undefined}
         columns={[
           { name: "Paid there by", cell: (p) => (p.pays_by ? ways[p.pays_by] ?? p.pays_by : "Not known") },
@@ -59,16 +59,16 @@ export function Held({ move: m, turn: t }: { move: Move; turn: Turn }) {
           { name: "Member", quiet: true, right: true, cell: (p) => p.person_id && <Link className="link" to={`/members/${p.person_id}`}>Open<span className="hidden"> {p.name}</span></Link> },
         ]}
       />
-      {picked.length > 0 && <Finish actions={<><Button onClick={() => setChosen([])}>Clear</Button><Button onClick={() => start("ends")}>Still on its way</Button><Button kind="blue" onClick={() => start("ended")}>It has ended</Button></>}>{many(picked.length, "payer")} chosen</Finish>}
+      {picked.length > 0 && <Finish actions={<><Button onClick={() => setChosen([])}>Clear</Button><Button onClick={() => start("ends")}>Still pending</Button><Button kind="blue" onClick={() => start("ended")}>Confirm as ended</Button></>}>{many(picked.length, "payer")} chosen</Finish>}
       {asking && (
-        <Why title={asking === "ended" ? "Their last payment there has ended" : "Their last payment there is on its way"} label="How you know" does={asking === "ended" ? "It has ended" : "Keep them waiting"} blue={asking === "ended"} busy={say.isPending} error={failure(say.error, "until") ? undefined : say.error}
+        <Why title={asking === "ended" ? "Confirm the final payment" : "Final payment still pending"} label="How you confirmed it" does={asking === "ended" ? "Confirm as ended" : "Keep on hold"} blue={asking === "ended"} busy={say.isPending} error={failure(say.error, "until") ? undefined : say.error}
           onClose={() => setAsking(undefined)} onSay={(reason) => say.mutate({ payers: picked.map((p) => p.id), settled: asking === "ended", until: asking === "ends" ? until : null, reason }, { onError: () => { q.refetch(); } })}>
           <Effect>
             {asking === "ended"
               ? <><p>Harbor may bill {whose} from now on, also what has fallen due so far.</p><p><Problem>If a payment there is still collected, that person pays twice.</Problem></p></>
-              : <p>Harbor bills {whose} nothing until then. What falls due is kept, and no day is lost.</p>}
+              : <p>Harbor bills {whose} nothing until the payment has ended. Everything that falls due is kept and billed afterwards.</p>}
           </Effect>
-          {asking === "ends" && <DateField label="It will have ended on" optional hint="Leave it empty when nobody knows yet." value={until} onChange={setUntil} min={today()} max={addDays(today(), 90)} error={failure(say.error, "until")} />}
+          {asking === "ends" && <DateField label="Ends on" optional hint="Leave this empty if the day is not known." value={until} onChange={setUntil} min={today()} max={addDays(today(), 90)} error={failure(say.error, "until")} />}
         </Why>
       )}
       {q.error && <Failed error={q.error} again={() => q.refetch()} />}

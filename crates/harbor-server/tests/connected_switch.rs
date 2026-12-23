@@ -99,7 +99,7 @@ async fn what_harbor_would_have_said_is_compared_and_looked_at_before_a_switch(p
     c.pass().await;
     let no = c.press(false).await;
     assert_eq!(no.status, 409);
-    assert!(no.body["detail"].as_str().unwrap().contains("nobody has looked"), "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("not been reviewed"), "{}", no.body);
     assert!(!c.front().await["in_the_way"].as_array().unwrap().is_empty());
     c.looked().await;
     assert_eq!(c.differ().await["open"], json!([]));
@@ -165,7 +165,7 @@ async fn a_rehearsal_never_takes_what_is_passed_on(pool: PgPool) {
     let c = club(pool).await;
     let no = c.press(true).await;
     assert_eq!(no.status, 409);
-    assert!(no.body["detail"].as_str().unwrap().contains("Stop passing it on"), "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("Turn off the connected data"), "{}", no.body);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

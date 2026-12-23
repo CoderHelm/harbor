@@ -50,7 +50,7 @@ pub async fn may_write(db: &mut PgConnection, club: Uuid, area: &str, person: Op
 /// Refuses a switch while something about money of this payer has no certain end.
 pub fn money_open(payer: &str) -> Error {
     Error::conflict(format!(
-        "Nobody knows yet how a request about money of {payer} ended in the current system. Nothing was switched. Look there, and say how it ended."
+        "A payment or membership request for {payer} has no confirmed result in the current system. Nothing was switched. Check it there and record the result."
     ))
 }
 
@@ -65,7 +65,7 @@ pub fn refused(e: &sqlx::Error) -> Option<Error> {
         "HB020" if area == "open" => Some(Error::because(
             409,
             "not_possible_there",
-            "Their last payment in the previous system has not ended yet, so this could be paid twice. Say first, under Move data, how it ended.",
+            "Their last payment in the previous system has no confirmed result, so this could be paid twice. Record the result under Move data first.",
         )),
         "HB020" => Some(Error::because(
             409,
@@ -73,8 +73,8 @@ pub fn refused(e: &sqlx::Error) -> Option<Error> {
             "Take this payment in your current system. It bills this person, and would charge the same amount again.",
         )),
         "HB016" => {
-            let some = if area == "1" { "One request is" } else { "Some requests are" };
-            Some(Error::conflict(format!("{some} still being checked in the current system. Nothing was switched. Wait until none is open.")))
+            let some = if area == "1" { "One request has" } else { "Some requests have" };
+            Some(Error::conflict(format!("{some} no confirmed result in the current system yet. Nothing was switched. Try again when no request is open.")))
         }
         "HB019" => Some(money_open(&area)),
         "HB018" => Some(there(&area)),

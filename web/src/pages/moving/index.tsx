@@ -34,7 +34,7 @@ export function MoveOf() {
     <Page title={m.name} about={m.state === "preparing" ? `Moves to Harbor on ${date(m.switch_on)}. Your current system runs it until then.` : m.state === "switched" ? "Run by Harbor. The move is still open." : `${stateWords[m.state] ?? m.state}.`}>
       <Views label="Move" items={[
         { to, name: "Steps", end: true }, { to: `${to}/ask`, name: "Ask" }, { to: `${to}/files`, name: "Files" }, { to: `${to}/look`, name: "Look" }, { to: `${to}/billing`, name: "Billing" },
-        { to: `${to}/classes`, name: "Classes" }, { to: `${to}/front`, name: "In front" }, { to: `${to}/switch`, name: "Switch" }, { to: `${to}/after`, name: "After" },
+        { to: `${to}/classes`, name: "Classes" }, { to: `${to}/front`, name: "Connection" }, { to: `${to}/switch`, name: "Switch" }, { to: `${to}/after`, name: "After" },
       ]} />
       {page ?? <Empty title="There is nothing at this address" />}
       {editing && <MoveForm move={m} onClose={() => setEditing(false)} />}
