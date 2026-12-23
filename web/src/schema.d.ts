@@ -4617,6 +4617,11 @@ export interface components {
             currency: string;
             /** Format: date */
             from: string;
+            /** @description Whose membership it is, which may be somebody else than the payer: everybody it covered on these days. */
+            members: components["schemas"]["PaidFor"][];
+            /** @description The number of the membership in the current system. Nothing for one that was sold in Harbor. */
+            membership_old_id?: string | null;
+            /** @description The number of the payer in the current system. */
             old_id?: string | null;
             payer: string;
             plan: string;
@@ -7736,6 +7741,12 @@ export interface components {
             /** Format: uuid */
             invoice_id: string;
             number: string;
+        };
+        /** @description Somebody a membership covers. */
+        PaidFor: {
+            name: string;
+            /** @description Their number in the current system. Nothing for somebody who joined in Harbor. */
+            old_id?: string | null;
         };
         Pair: {
             /** @description Worth a second look, such as two different birth dates. */
