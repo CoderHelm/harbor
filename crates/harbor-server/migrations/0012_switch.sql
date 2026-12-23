@@ -105,7 +105,7 @@ CREATE TABLE platform.move_ask (
 CREATE TABLE platform.move_reason (
   id          uuid PRIMARY KEY,
   move_id     uuid NOT NULL REFERENCES platform.move (id),
-  about       text NOT NULL CHECK (about IN ('refused', 'billing', 'payer', 'gone', 'due', 'who_pays')),
+  about       text NOT NULL CHECK (about IN ('refused', 'billing', 'payer', 'gone', 'due')),
   key         text NOT NULL,
   reason      text NOT NULL CHECK (reason <> ''),
   actor       jsonb NOT NULL,
@@ -340,16 +340,6 @@ CREATE INDEX import_batch_source ON platform.import_batch (source, created_at DE
 -- When a complete export no longer had it. The record itself stays.
 ALTER TABLE platform.import_record ADD COLUMN gone_at timestamptz;
 CREATE INDEX import_record_gone ON platform.import_record (source, file) WHERE gone_at IS NOT NULL;
-
--- Who pays for each membership by the last complete import of a system, in that system's own numbers. Files do not
--- change who pays at a club that Harbor runs, so this is held against Harbor before anybody is charged.
-CREATE TABLE platform.payers_told (
-  source          text NOT NULL,
-  membership_key  text NOT NULL,
-  -- null when the file does not say it clearly
-  told            jsonb,
-  PRIMARY KEY (source, membership_key)
-);
 
 -- A change that arrived for something Harbor runs. It is shown and not applied.
 CREATE TABLE platform.incoming_change (

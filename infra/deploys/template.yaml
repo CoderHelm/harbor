@@ -366,8 +366,6 @@ Resources:
             Resource:
               - { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-demo/directory" }
               - { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-demo/directory/*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-demo/connections" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-demo/connections/*" }
           - Effect: Allow
             Action: ["kms:Encrypt", "kms:Decrypt"]
             Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*" }]
@@ -631,8 +629,6 @@ Resources:
             Resource:
               - { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-hosted/directory" }
               - { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-hosted/directory/*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-hosted/connections" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/harbor-hosted/connections/*" }
           - Effect: Allow
             Action: ["kms:Encrypt", "kms:Decrypt"]
             Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*" }]

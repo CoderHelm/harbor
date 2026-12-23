@@ -3,14 +3,12 @@
 pub mod after;
 pub mod choose;
 pub mod classes;
-pub mod connections;
 pub mod demo;
 pub mod feeds;
 pub mod handback;
 pub mod joins;
 pub mod look;
 pub mod owner;
-pub mod payers;
 pub mod proof;
 pub mod shares;
 pub mod sheet;
@@ -545,30 +543,24 @@ pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<U
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/reasons"));
     let tx = &mut change.tx;
     hold(tx, &caller, permission, id).await?;
-    explain(tx, id, (&body.about, &body.key, body.reason.trim()), None, &caller.actor(), json!(body)).await?;
-    let answer = Answer::new(StatusCode::CREATED, 1, &body)?;
-    change.finish(&app, answer).await
-}
-
-/// Keeps what somebody said about one thing in place of an earlier answer. `why` is what it is about, its key and the reason.
-async fn explain(db: &mut PgConnection, id: Uuid, why: (&str, &str, &str), person: Option<Uuid>, actor: &Value, what: Value) -> Result<()> {
-    let (about, key, reason) = why;
     sqlx::query("UPDATE platform.move_reason SET ended_at = now() WHERE move_id = $1 AND about = $2 AND key = $3 AND ended_at IS NULL")
         .bind(id)
-        .bind(about)
-        .bind(key)
-        .execute(&mut *db)
+        .bind(&body.about)
+        .bind(&body.key)
+        .execute(&mut **tx)
         .await?;
     sqlx::query("INSERT INTO platform.move_reason (id, move_id, about, key, reason, actor) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(Uuid::now_v7())
         .bind(id)
-        .bind(about)
-        .bind(key)
-        .bind(reason)
-        .bind(actor)
-        .execute(&mut *db)
+        .bind(&body.about)
+        .bind(&body.key)
+        .bind(body.reason.trim())
+        .bind(caller.actor())
+        .execute(&mut **tx)
         .await?;
-    audit(db, actor, "move.explained", ("move", id), person, None, Some(what)).await
+    audit(tx, &caller.actor(), "move.explained", ("move", id), None, None, Some(json!(body))).await?;
+    let answer = Answer::new(StatusCode::CREATED, 1, &body)?;
+    change.finish(&app, answer).await
 }
 
 /// Reasons of all moves from the same system, by what they are about.
