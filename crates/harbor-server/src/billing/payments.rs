@@ -281,15 +281,32 @@ pub(super) async fn stop_unless_asked(app: &App, of: Uuid) -> Result<bool> {
     if leaves(app) && marks(app, of).await?.open { Ok(true) } else { stop(app, of).await }
 }
 
-/// Records the answers of a provider that wait, so that nobody decides about a payment without them.
-pub(super) async fn record_what_waits(app: &App, of: Uuid) -> Result<()> {
+/// Records the answers of a provider that wait, so that nobody decides about a payment without them. One that cannot be
+/// recorded is said on the payment. Gives back whether none is left.
+pub(super) async fn record_what_waits(app: &App, of: Uuid) -> Result<bool> {
+    let mut all = true;
     if leaves(app) {
         for answer in marks(app, of).await?.answers {
-            Box::pin(heard_file(app, answer)).await?;
+            if let Err(e) = Box::pin(heard_file(app, answer)).await {
+                tracing::error!(%answer, error = %e, "the answer of a provider could not be recorded");
+                all = false;
+            }
         }
     }
-    Ok(())
+    if !all {
+        sqlx::query(
+            "UPDATE billing.payment SET look = concat_ws(' ', look, $2), version = version + 1
+             WHERE (id = $1 OR id = (SELECT payment_id FROM billing.refund WHERE id = $1)) AND strpos(coalesce(look, ''), $2) = 0",
+        )
+        .bind(of)
+        .bind(NOT_WRITTEN_DOWN)
+        .execute(&app.pool)
+        .await?;
+    }
+    Ok(all)
 }
+
+pub(super) const NOT_WRITTEN_DOWN: &str = "The provider has answered, and Harbor could not write the answer down. It tries again every hour. Until then nobody can let go of this, and nothing else is charged. Tell whoever looks after Harbor.";
 
 async fn marks(app: &App, of: Uuid) -> Result<provider::Asked> {
     provider::asked_for(&app.files, of, Utc::now()).await.map_err(|e| {
@@ -387,7 +404,17 @@ pub async fn heard_file(app: &App, answer: Uuid) -> Result<()> {
     let key = format!("payments/answers/{answer}.json");
     // No file means it was recorded already.
     let Some(bytes) = app.files.get(&key).await? else { return Ok(()) };
-    heard(app, &serde_json::from_slice(&bytes)?).await?;
+    let h: Heard = serde_json::from_slice(&bytes)?;
+    heard(app, &h).await?;
+    let about = provider::settled(&h.ask.what, &h.said);
+    sqlx::query(
+        "UPDATE billing.payment SET look = nullif(btrim(replace(look, $2, '')), ''), version = version + 1
+         WHERE id IN (SELECT unnest($1::uuid[]) UNION ALL SELECT payment_id FROM billing.refund WHERE id = ANY($1)) AND strpos(look, $2) > 0",
+    )
+    .bind(&about)
+    .bind(NOT_WRITTEN_DOWN)
+    .execute(&app.pool)
+    .await?;
     app.files.remove(&key).await?;
     Ok(())
 }
@@ -717,6 +744,15 @@ pub async fn loose_ends(app: &App, club: Uuid, run: Option<Uuid>) -> Result<()> 
     .await?;
     let mut went = Ok(());
     for id in open {
+        let recorded = match record_what_waits(app, id).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Error::Broken(anyhow::anyhow!("an answer of the provider could not be recorded"))),
+            Err(e) => Err(e),
+        };
+        if recorded.is_err() {
+            went = recorded;
+            continue;
+        }
         if let Err(e) = Box::pin(again(app, id, false)).await {
             tracing::error!(%id, error = %e, "could not ask what became of a payment");
             went = Err(e);

@@ -548,7 +548,9 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if let Some(number) = pay.found_ref.as_ref().filter(|_| waits(&pay)) {
         return Err(Error::conflict(format!("Somebody found this at the provider as {number}. Say first that it was another payment.")));
     }
-    payments::record_what_waits(&app, id).await?;
+    if !payments::record_what_waits(&app, id).await? {
+        return Err(Error::conflict(payments::NOT_WRITTEN_DOWN));
+    }
     let at_reader = pay.terminal_id.is_some() && matches!(pay.state.as_str(), "sent" | "unknown") && !pay.took_other();
     let reader = if at_reader { ask_reader(&app, id).await? } else { None };
 

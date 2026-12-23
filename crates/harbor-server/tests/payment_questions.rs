@@ -1118,6 +1118,38 @@ async fn nobody_lets_go_of_a_payment_while_the_provider_is_asked(pool: PgPool) {
     b.w.sound().await;
 }
 
+/// The question leaves seconds before Harbor would no longer repeat it. While Adyen works on it the 20 hours end, and from
+/// then on a person may let go.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_question_that_left_just_before_the_limit_holds_the_payment(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    let asked_at = chrono::Utc::now() - chrono::TimeDelta::hours(20) + chrono::TimeDelta::minutes(1);
+    b.rewrite(&key, |v| v["what"]["charge"]["asked_at"] = json!(asked_at)).await;
+    let (wait, asking) = b.while_it_asks(&key).await;
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '20 hours'").execute(&b.w.pool).await.unwrap();
+    assert_eq!(b.let_go(payment).await.status, StatusCode::CONFLICT);
+    wait.1.notify_one();
+    asking.await.unwrap();
+    b.record().await;
+    assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len(), b.w.owes(0).await), ("paid", 1, 0));
+    b.w.sound().await;
+}
+
+/// The same question waits in the queue, and the person is first.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_question_that_comes_just_before_the_limit_takes_nothing_after_the_letting_go(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    let asked_at = chrono::Utc::now() - chrono::TimeDelta::hours(20) + chrono::TimeDelta::minutes(1);
+    b.rewrite(&key, |v| v["what"]["charge"]["asked_at"] = json!(asked_at)).await;
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '20 hours'").execute(&b.w.pool).await.unwrap();
+    assert_eq!(b.let_go(payment).await.status, StatusCode::OK);
+    b.tell(&key).await;
+    b.record().await;
+    assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("missed", 0));
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_function_that_stopped_halfway_holds_a_payment_for_five_minutes(pool: PgPool) {
     let b = bucket(pool).await;
@@ -1270,6 +1302,30 @@ async fn nobody_lets_go_of_a_payment_whose_answer_waits(pool: PgPool) {
     b.record().await;
     assert_eq!((b.fake.taken().len(), b.w.credit(0).await), (1, 0));
     assert_eq!(b.let_go(payment).await.status, StatusCode::CONFLICT);
+    b.w.sound().await;
+}
+
+/// The answer is there and cannot be recorded. The payment itself says so, and nobody lets go of it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_that_cannot_be_recorded_is_said_on_the_payment(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.after(21).await;
+    b.tell(&key).await;
+    run(&b, "CREATE FUNCTION no() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the disk is full'; END $$").await;
+    run(&b, "CREATE TRIGGER no BEFORE UPDATE ON billing.payment FOR EACH ROW WHEN (NEW.state = 'paid') EXECUTE FUNCTION no()").await;
+    let said = async || b.look(payment).await.unwrap_or_default().matches("could not write the answer down").count();
+    // The regular work finds it, without anybody asking for it.
+    let app = App { work: Work::Queue, ..b.w.app.clone() };
+    assert!(harbor::billing::payments::loose_ends(&app, b.w.club, None).await.is_err());
+    assert_eq!(said().await, 1);
+    let no = b.let_go(payment).await;
+    assert_eq!((no.status, said().await), (StatusCode::CONFLICT, 1), "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("could not write the answer down"), "{}", no.body);
+    b.payer_is_held().await;
+    run(&b, "DROP TRIGGER no ON billing.payment").await;
+    harbor::billing::payments::loose_ends(&app, b.w.club, None).await.unwrap();
+    assert_eq!((b.state(payment).await.as_str(), b.w.owes(0).await, said().await, b.fake.taken().len()), ("paid", 0, 0, 1));
     b.w.sound().await;
 }
 

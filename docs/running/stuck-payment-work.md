@@ -45,6 +45,8 @@ AWS describes the same steps in [its own guide](https://docs.aws.amazon.com/AWSS
 
 **Harbor may refuse to let go of a payment.** It says that it waits for a question. The provider was asked for that money, and the question stopped halfway. It says so for two hours at most, or until you send the work back. Then look at the provider again before you let go, also when you looked there before.
 
+**A payment can say that Harbor could not write an answer down.** The provider has answered, and saving it fails each time. Harbor tries again every hour, and nobody can let go of the payment until it works. The reason is in the log of `harbor-prod-worker`.
+
 ## See that it was taken in
 
 1. In SQS, the holding queue and the queue without `-holding` both show 0 **Messages available**. Give it a few minutes. If the holding queue fills up again, the cause is still there.

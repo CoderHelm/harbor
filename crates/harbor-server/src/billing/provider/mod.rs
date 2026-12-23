@@ -674,7 +674,7 @@ pub(super) fn answer_file(answer: Uuid) -> String {
 }
 
 /// The payments and refunds an answer says something certain about.
-fn settled(what: &What, said: &Answer) -> Vec<Uuid> {
+pub(super) fn settled(what: &What, said: &Answer) -> Vec<Uuid> {
     match said {
         Answer::Unknown { .. } | Answer::Charge(Outcome::Begun | Outcome::NotKnown) => Vec::new(),
         Answer::Notices(all) => all
