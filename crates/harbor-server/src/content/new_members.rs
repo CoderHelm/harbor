@@ -56,7 +56,7 @@ impl Pair {
 
 async fn pairs(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<Vec<Pair>> {
     Ok(sqlx::query_as(
-        "WITH club AS (SELECT id, name, currency::text AS currency, (now() AT TIME ZONE time_zone)::date AS today FROM platform.club WHERE state <> 'closed' AND ($1::uuid[] IS NULL OR id = ANY($1))),
+        "WITH club AS (SELECT id, name, currency::text AS currency, platform.today(id) AS today FROM platform.club WHERE state <> 'closed' AND ($1::uuid[] IS NULL OR id = ANY($1))),
            offered AS (SELECT * FROM (
              SELECT v.item_id, v.kind, v.body, v.clubs, v.retires, c.id AS club_id, c.currency, c.today, coalesce(v.starts_on > c.today, false) AS later,
                row_number() OVER (PARTITION BY v.item_id, c.id, coalesce(v.starts_on > c.today, false) ORDER BY v.starts_on DESC NULLS LAST, v.number DESC) AS place
@@ -100,7 +100,7 @@ async fn pays(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<Vec<Pays>
         "WITH paid AS (
            SELECT m.id, m.plan_id, m.club_id, m.starts_on, a.currency::text AS currency, p.amount_minor, c.today
            FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
-           JOIN (SELECT id, (now() AT TIME ZONE time_zone)::date AS today FROM platform.club) c ON c.id = m.club_id
+           JOIN (SELECT id, platform.today(id) AS today FROM platform.club) c ON c.id = m.club_id
            JOIN LATERAL (SELECT amount_minor FROM (
              SELECT starts_on, 0 AS dated, amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while AND starts_on <= greatest(c.today, m.starts_on)
              UNION ALL SELECT starts_on, 1, amount_minor FROM memberships.brought_price WHERE membership_id = m.id AND ends_on IS NULL AND starts_on <= c.today) l

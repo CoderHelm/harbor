@@ -208,7 +208,8 @@ pub async fn prices(app: &App) -> Result<()> {
     let (writer, second) = staff(&mut tx).await?;
     let ids = brought(&mut tx).await?;
     let kinds = by_code(&mut tx).await?;
-    let mut d = Demo { db: &mut tx, kinds, ids, writer, second, today: Utc::now().date_naive() };
+    let today = super::today(&mut tx, &[]).await?;
+    let mut d = Demo { db: &mut tx, kinds, ids, writer, second, today };
     for (word, plan, minor) in PLAN_PRICES {
         d.live(word, "price", 139, json!({ "product": d.id(plan), "amount": usd(minor) })).await?;
     }
