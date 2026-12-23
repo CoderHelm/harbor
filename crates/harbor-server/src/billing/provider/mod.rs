@@ -9,6 +9,7 @@ mod stripe;
 pub use demo::sign as sign_demo_notice;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -575,6 +576,16 @@ impl What {
         }
     }
 
+    /// The payment or refund this is about.
+    pub fn of(&self) -> Option<Uuid> {
+        match self {
+            What::Charge(c) | What::ChargeState(c) | What::FindCharge(c) => Some(c.reference),
+            What::Refund(r) | What::RefundState(r) | What::FindRefund(r) => Some(r.reference),
+            What::DeskCharge(d) | What::DeskState(d) => Some(d.charge.reference),
+            _ => None,
+        }
+    }
+
     /// Whether this asks what became of money that may have moved already.
     pub fn only_asks(&self) -> bool {
         matches!(
@@ -636,24 +647,47 @@ const SURELY_OVER: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 ///
 /// Whoever asks writes "asking" and then reads "stopped". Whoever stops writes "stopped" and then reads "asking". The
 /// store gives everybody the latest write, so at least one of the two always sees the other.
+///
+/// "asking" stays until the answer is recorded, since a payment that was taken looks open until then.
 pub struct Gate<'a> {
     marks: Option<(&'a Files, Uuid)>,
     until: tokio::time::Instant,
+    /// Something was sent that has no clear answer so far.
+    out: AtomicBool,
 }
 
 fn stopped(of: Uuid) -> String {
     format!("payments/stopped/{of}")
 }
 
+fn answer_file(answer: Uuid) -> String {
+    format!("payments/answers/{answer}.json")
+}
+
+/// The payments and refunds an answer says something certain about.
+fn settled(what: &What, said: &Answer) -> Vec<Uuid> {
+    match said {
+        Answer::Unknown { .. } | Answer::Charge(Outcome::Begun | Outcome::NotKnown) => Vec::new(),
+        Answer::Notices(all) => all
+            .iter()
+            .filter_map(|n| match &n.about {
+                About::Charge { reference, outcome: Outcome::Paid { .. } | Outcome::Pending { .. }, .. } => *reference,
+                _ => None,
+            })
+            .collect(),
+        _ => what.of().into_iter().collect(),
+    }
+}
+
 impl<'a> Gate<'a> {
     /// For one question, which has to be over by `until`.
     pub fn new(files: &'a Files, until: tokio::time::Instant) -> Self {
-        Gate { marks: Some((files, Uuid::now_v7())), until }
+        Gate { marks: Some((files, Uuid::now_v7())), until, out: AtomicBool::new(false) }
     }
 
     /// For what stays in this program, where nothing waits that somebody could stop.
     pub fn open() -> Self {
-        Gate { marks: None, until: tokio::time::Instant::now() + ASKS_FOR }
+        Gate { marks: None, until: tokio::time::Instant::now() + ASKS_FOR, out: AtomicBool::new(false) }
     }
 
     /// Whether this must not be sent any more. An error means that nobody knows, so then it is not sent either.
@@ -663,14 +697,41 @@ impl<'a> Gate<'a> {
         let stopped = files.get(&stopped(of)).await?.is_some();
         let longest = Duration::from_secs(if matches!(what, What::DeskCharge(_)) { 180 } else { 100 });
         if !stopped && self.until.saturating_duration_since(tokio::time::Instant::now()) < longest {
-            self.over(of).await;
+            self.nothing_sent(of).await;
             anyhow::bail!("too little time is left to ask, so nothing was sent");
+        }
+        if stopped {
+            self.nothing_sent(of).await;
+        } else {
+            self.out.store(true, Ordering::Relaxed);
         }
         Ok(stopped)
     }
 
-    /// Takes the mark away once it is clear how it ended. Without that it counts for five minutes.
-    async fn over(&self, of: Uuid) {
+    /// Takes the mark away, unless an earlier try may still be on its way. Without that it counts for five minutes.
+    async fn nothing_sent(&self, of: Uuid) {
+        if !self.out.load(Ordering::Relaxed) {
+            self.forget(of).await;
+        }
+    }
+
+    /// The answer is stored and waits to be recorded. Until then the mark names it, however long that takes.
+    pub async fn waits(&self, what: &What, said: &Answer, answer: Uuid) -> anyhow::Result<()> {
+        let Some((files, run)) = self.marks else { return Ok(()) };
+        for of in settled(what, said) {
+            files.put(&format!("payments/asking/{of}/{run}"), answer.to_string().into_bytes()).await?;
+        }
+        Ok(())
+    }
+
+    /// The answer was recorded right here.
+    pub async fn recorded(&self, what: &What, said: &Answer) {
+        for of in settled(what, said) {
+            self.forget(of).await;
+        }
+    }
+
+    async fn forget(&self, of: Uuid) {
         let Some((files, run)) = self.marks else { return };
         if let Err(e) = files.remove(&format!("payments/asking/{of}/{run}")).await {
             tracing::warn!(error = %e, "the mark of a question that is over could not be removed");
@@ -679,12 +740,19 @@ impl<'a> Gate<'a> {
 }
 
 /// Stops every question about a payment or refund for good, also those that wait somewhere. After this only its end is
-/// looked for. Says whether one is being asked at this moment.
+/// looked for. Says whether one is being asked at this moment, or has an answer that is not recorded yet.
 pub(super) async fn stop(files: &Files, of: Uuid) -> anyhow::Result<bool> {
     let mark = stopped(of);
     files.put(&mark, Vec::new()).await?;
     let now = files.stored_at(&mark).await?.ok_or_else(|| anyhow::anyhow!("a mark that was just written is not there"))?;
     for asking in files.list(&format!("payments/asking/{of}")).await? {
+        let Some(answer) = files.get(&asking).await? else { continue };
+        if let Ok(answer) = Uuid::try_parse_ascii(&answer) {
+            if files.stored_at(&answer_file(answer)).await?.is_some() {
+                return Ok(true);
+            }
+            continue;
+        }
         if files.stored_at(&asking).await?.is_some_and(|at| now - at < SURELY_OVER) {
             return Ok(true);
         }
@@ -697,10 +765,6 @@ async fn through(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, gate: &
     let Some(of) = ask.what.can_move() else { return Ok((read(files, keys, ask).await, false)) };
     let stopped = gate.is_stopped(&ask.what, of).await?;
     let said = if stopped { read(files, keys, &Ask { what: ask.what.clone().only_find(), ..ask.clone() }).await } else { read(files, keys, ask).await };
-    // One that gave no clear answer may still be on its way there.
-    if stopped || !matches!(said, Answer::Unknown { .. }) {
-        gate.over(of).await;
-    }
     Ok((said, stopped))
 }
 

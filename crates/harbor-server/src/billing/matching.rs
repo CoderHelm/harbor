@@ -49,6 +49,7 @@ pub async fn ask_payouts(app: &App, club: Uuid) -> Result<()> {
     for line in old {
         let mut tx = app.pool.begin().await?;
         place_later(&mut tx, &c, line).await?;
+        payments::stop_what_is_wrong(app, &mut tx, None).await?;
         tx.commit().await?;
     }
     let mut asks = Vec::new();

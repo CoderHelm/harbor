@@ -266,7 +266,7 @@ impl Change {
     /// being asked for at this moment. Nothing more may be posted after it.
     pub async fn stop_what_is_wrong(&mut self, app: &App) -> Result<bool> {
         self.looked = true;
-        crate::billing::payments::stop_what_is_wrong(app, &mut self.tx).await
+        crate::billing::payments::stop_what_is_wrong(app, &mut self.tx, None).await
     }
 
     /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.

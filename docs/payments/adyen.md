@@ -131,6 +131,15 @@ The last three decide whether Harbor may charge again. Try them before any club 
 
 Try one thing on AWS itself, with the pretend provider: call the function that asks providers twice at the same moment, with one question. It should write one mark in the folder `payments/begun` of the bucket, and the pretend provider should be asked for the money once.
 
+Try the order of two marks on a real bucket too. A payment that somebody has stopped is never taken because whoever asks writes first and reads second, and whoever stops does the same. The tests show this with a stand-in for the bucket. On AWS, sign in to the account and run this with the bucket named files of your stack:
+
+```sh
+eval "$(aws configure export-credentials --format env)"
+node infra/check-marks.mjs --bucket <bucket> --region us-east-1 --pairs 2000 --at-once 100
+```
+
+It lets 2,000 pairs cross and counts what each saw. The line **both missed each other** has to say 0. It writes only under `payments/check/`, which the bucket empties after 15 days.
+
 ### When money that was paid out does not come
 
 With [sales day payout](https://docs.adyen.com/account/sales-day-payout#adjustments-to-your-payout) Adyen can pay you before it has the money, and take it back later. The report says so, with or without a notice. Adyen explains each word in its list of [journal types](https://docs.adyen.com/reporting/settlement-reconciliation/transaction-level/settlement-details-report#journal-types).

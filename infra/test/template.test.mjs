@@ -143,7 +143,7 @@ test("the function that calls providers marks a question before it asks, where n
 test("a payment is stopped by one side and asked for by the other, and each reads what the other wrote", () => {
   const may = (role, action) => statements(t.Resources[role]).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
   for (const role of ["ApiRole", "WorkerRole"]) {
-    for (const [action, folder] of [["s3:PutObject", "stopped"], ["s3:GetObject", "stopped"], ["s3:GetObject", "asking"]]) assert.ok(may(role, action).includes(`/payments/${folder}/*`), `${role} ${action} ${folder}`);
+    for (const [action, folder] of [["s3:PutObject", "stopped"], ["s3:GetObject", "stopped"], ["s3:GetObject", "asking"], ["s3:GetObject", "answers"]]) assert.ok(may(role, action).includes(`/payments/${folder}/*`), `${role} ${action} ${folder}`);
     assert.ok(!may(role, "s3:PutObject").includes("/payments/asking/*") && !may(role, "s3:DeleteObject").includes("/payments/stopped/*"), role);
   }
   for (const [action, folder] of [["s3:PutObject", "asking"], ["s3:DeleteObject", "asking"], ["s3:GetObject", "stopped"]]) assert.ok(may("TellerRole", action).includes(`/payments/${folder}/*`), `${action} ${folder}`);

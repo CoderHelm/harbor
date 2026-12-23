@@ -144,6 +144,12 @@ impl Bucket {
 
     /// What Adyen sends as a notice arrives, through the same function.
     async fn notice(&self, item: Value) {
+        self.arrives(item).await;
+        self.record().await;
+    }
+
+    /// The same, before the server has recorded it.
+    async fn arrives(&self, item: Value) {
         use tower::ServiceExt;
         let provider: Uuid = sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE state = 'on'").fetch_one(&self.w.pool).await.unwrap();
         let body = json!({ "live": "false", "notificationItems": [{ "NotificationRequestItem": item }] }).to_string();
@@ -152,7 +158,6 @@ impl Bucket {
         for key in self.files().list("payments/asks").await.unwrap() {
             self.tell(&key).await;
         }
-        self.record().await;
     }
 }
 
@@ -1239,6 +1244,217 @@ async fn what_was_taken_beside_cash_stays_apart_until_somebody_looks(pool: PgPoo
     b.w.done("POST", "/v1/invoices", towels).await;
     assert_eq!((b.w.owes(0).await, b.w.credit(0).await), (4_000, OWED - 2_000), "from now on it pays what comes next");
     b.w.sound().await;
+}
+
+/// The provider's answer is there, and the server has not recorded it yet. However long that takes, nobody lets go.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_lets_go_of_a_payment_whose_answer_waits(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.after(21).await;
+    b.tell(&key).await;
+    assert_eq!((b.state(payment).await == "paid", b.fake.taken().len()), (false, 1));
+    for _ in 0..2 {
+        assert_eq!(b.let_go(payment).await.status, StatusCode::CONFLICT);
+        b.payer_is_held().await;
+        common::marks_are_old(b.files());
+    }
+    b.record().await;
+    assert_eq!((b.state(payment).await.as_str(), b.w.owes(0).await), ("paid", 0));
+    assert_eq!(b.let_go(payment).await.status, StatusCode::CONFLICT);
+    b.w.sound().await;
+}
+
+/// The same when a notice says it first.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_lets_go_of_a_payment_while_a_notice_about_it_waits(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.stops_before_it_says(&key).await;
+    b.files().remove(&key).await.unwrap();
+    b.after(21).await;
+    for key in b.files().list("payments/asks").await.unwrap() {
+        b.files().remove(&key).await.unwrap();
+    }
+    let psp = b.fake.taken().remove(0).psp;
+    let paid = item("AUTHORISATION", &psp, "", &payment.to_string(), OWED, true, json!({}));
+    b.arrives(paid).await;
+    assert_eq!(b.let_go(payment).await.status, StatusCode::CONFLICT);
+    b.record().await;
+    assert_eq!((b.state(payment).await.as_str(), b.w.owes(0).await), ("paid", 0));
+}
+
+/// What a provider says that makes an open charge or refund wrong.
+#[derive(Clone, Copy, Debug)]
+enum News {
+    TakenBack,
+    Disputed,
+    Questioned,
+    Gone,
+}
+
+/// Something that waits in the bucket, and the news that it should not move any money.
+struct Crossing {
+    b: Bucket,
+    /// The payment that is listed.
+    payment: Uuid,
+    key: String,
+    /// The answer that holds the news.
+    news: Uuid,
+    /// How often money had moved before.
+    moved: usize,
+}
+
+impl Crossing {
+    async fn new(pool: PgPool, news: News) -> Self {
+        let b = bucket(pool).await;
+        let (payment, key, about) = match news {
+            News::TakenBack | News::Disputed => {
+                let (payment, _, key) = b.refunded().await;
+                let state = if matches!(news, News::TakenBack) { "lost" } else { "open" };
+                let payment_ref = b.fake.taken().remove(0).psp;
+                let about = About::Dispute { payment_ref, provider_ref: "DIS1".into(), amount_minor: OWED, state: state.into(), reason: None, code: None };
+                (payment, key, about)
+            }
+            News::Questioned => {
+                let (_, key) = b.charge().await;
+                b.tell(&key).await;
+                b.record().await;
+                let payment_ref = b.fake.taken().remove(0).psp;
+                let towels = json!({ "account_id": b.w.accounts[0], "lines": [{ "description": "Towels", "amount_minor": 2_000 }] });
+                b.w.done("POST", "/v1/invoices", towels).await;
+                let made = b.w.done("POST", "/v1/payments", json!({ "account_id": b.w.accounts[0], "amount_minor": 2_000, "how": "stored" })).await;
+                // As the regular work asks for it, with nobody there who could decide.
+                run(&b, "UPDATE billing.payment SET cause = 'retry' WHERE state = 'sent'").await;
+                let about = About::Warned { payment_ref, kind: "fraud_report".into(), code: None, answer_by: None };
+                (made["id"].as_str().unwrap().parse().unwrap(), b.waiting().await, about)
+            }
+            News::Gone => {
+                let (payment, key) = b.charge().await;
+                (payment, key, About::Gone { token: "TOK1".into(), payer: Some("SHOP1".into()) })
+            }
+        };
+        let notice = Notice { id: "NEWS1".into(), kind: "news".into(), about, seen: Default::default() };
+        let ask = Ask { what: What::Notice { headers: HashMap::new(), body: String::new() }, ..question(&b, "charge").await };
+        let answer = Uuid::now_v7();
+        let heard = Heard { ask, said: Answer::Notices(vec![notice]) };
+        b.files().put(&format!("payments/answers/{answer}.json"), serde_json::to_vec(&heard).unwrap()).await.unwrap();
+        let mut this = Crossing { b, payment, key, news: answer, moved: 0 };
+        this.moved = this.moved_now();
+        this
+    }
+
+    fn moved_now(&self) -> usize {
+        self.b.fake.taken().len() + self.b.fake.books.lock().unwrap().refunds.len()
+    }
+
+    async fn is_heard(&self) -> bool {
+        heard_file(&self.b.w.app, self.news).await.is_ok()
+    }
+
+    /// The payment or refund that is on its way is still open.
+    async fn is_open(&self) -> bool {
+        let sql = "SELECT EXISTS (SELECT 1 FROM billing.payment WHERE state IN ('sent', 'unknown')) OR EXISTS (SELECT 1 FROM billing.refund WHERE state IN ('sent', 'unknown'))";
+        sqlx::query_scalar(sql).fetch_one(&self.b.w.pool).await.unwrap()
+    }
+}
+
+/// Without waiting for the regular work, since the money could leave twice until then.
+async fn news_stops_what_waits(pool: PgPool, news: News) {
+    let c = Crossing::new(pool, news).await;
+    assert!(c.is_heard().await);
+    c.b.tell(&c.key).await;
+    c.b.record().await;
+    assert_eq!((c.moved_now(), c.is_open().await), (c.moved, true), "{news:?}");
+    c.b.w.sound().await;
+}
+
+/// The news comes while the provider is asked. The first request got no answer, so the function would ask again.
+async fn news_stops_the_next_try(pool: PgPool, news: News) {
+    let c = Crossing::new(pool, news).await;
+    let (wait, asking) = c.b.while_it_asks(&c.key).await;
+    assert!(c.is_heard().await);
+    let look = c.b.look(c.payment).await.expect("it is listed at once");
+    assert!(look.contains("may still go"), "{news:?}: {look}");
+    c.b.fake.books.lock().unwrap().mute = true;
+    wait.1.notify_one();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    c.b.fake.books.lock().unwrap().mute = false;
+    asking.await.unwrap();
+    c.b.record().await;
+    c.b.regular_work(&HashMap::new()).await;
+    assert_eq!((c.moved_now(), c.is_open().await), (c.moved, true), "{news:?}");
+    c.b.w.sound().await;
+}
+
+/// The news comes while the provider is asked, and that request goes through. It counts, and nothing moves after it.
+async fn what_went_through_counts_once(pool: PgPool, news: News) {
+    let c = Crossing::new(pool, news).await;
+    let (wait, asking) = c.b.while_it_asks(&c.key).await;
+    assert!(c.is_heard().await);
+    wait.1.notify_one();
+    asking.await.unwrap();
+    c.b.record().await;
+    c.b.regular_work(&HashMap::new()).await;
+    assert_eq!(c.moved_now(), c.moved + 1, "{news:?}");
+    assert!(c.b.look(c.payment).await.is_some(), "{news:?}: it stays listed");
+    c.b.w.sound().await;
+}
+
+/// When nothing can be stopped the news is not recorded, and it is read again.
+async fn news_waits_for_its_mark(pool: PgPool, news: News) {
+    let c = Crossing::new(pool, news).await;
+    c.b.files().put("payments/stopped", Vec::new()).await.unwrap();
+    for _ in 0..2 {
+        assert!(!c.is_heard().await, "{news:?}");
+        assert!(c.b.files().get(&format!("payments/answers/{}.json", c.news)).await.unwrap().is_some(), "it is still there");
+        assert_eq!(c.b.w.number("SELECT count(*) FROM billing.provider_notice n JOIN billing.provider_account a ON a.id = n.provider_account_id WHERE a.club_id = $1 AND n.notice_id = 'NEWS1'").await, 0);
+    }
+    c.b.files().remove("payments/stopped").await.unwrap();
+    assert!(c.is_heard().await);
+    c.b.tell(&c.key).await;
+    assert_eq!(c.moved_now(), c.moved, "{news:?}");
+}
+
+macro_rules! crossing {
+    ($($name:ident: $how:ident, $news:ident;)*) => {
+        $(#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+        async fn $name(pool: PgPool) {
+            $how(pool, News::$news).await;
+        })*
+    };
+}
+
+crossing! {
+    a_refund_that_waits_stops_when_the_payment_is_taken_back: news_stops_what_waits, TakenBack;
+    a_refund_that_waits_stops_when_the_payment_is_disputed: news_stops_what_waits, Disputed;
+    a_charge_that_waits_stops_when_the_bank_questions_the_card: news_stops_what_waits, Questioned;
+    a_charge_that_waits_stops_when_the_card_is_gone: news_stops_what_waits, Gone;
+    a_refund_is_not_repeated_when_the_payment_is_taken_back: news_stops_the_next_try, TakenBack;
+    a_refund_is_not_repeated_when_the_payment_is_disputed: news_stops_the_next_try, Disputed;
+    a_charge_is_not_repeated_when_the_bank_questions_the_card: news_stops_the_next_try, Questioned;
+    a_charge_is_not_repeated_when_the_card_is_gone: news_stops_the_next_try, Gone;
+    a_refund_that_crossed_the_bank_counts_once: what_went_through_counts_once, TakenBack;
+    a_charge_that_crossed_a_question_of_the_bank_counts_once: what_went_through_counts_once, Questioned;
+    a_charge_that_crossed_the_end_of_the_card_counts_once: what_went_through_counts_once, Gone;
+    that_a_payment_was_taken_back_waits_for_its_mark: news_waits_for_its_mark, TakenBack;
+    that_the_bank_questions_a_card_waits_for_its_mark: news_waits_for_its_mark, Questioned;
+    that_a_card_is_gone_waits_for_its_mark: news_waits_for_its_mark, Gone;
+}
+
+/// From the day a move begins the current system charges the club, so what Harbor had asked for before is stopped.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_that_waits_is_not_sent_once_a_move_begins(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    let lead = with_person(&b.w.app, &["imports.run", "people.read", "settings.manage", "billing.read", "billing.write"]).await;
+    let on = common::day() + chrono::Days::new(20);
+    let body = json!({ "name": "Tidewater North", "club_id": b.w.club, "source": "old", "size": "small", "switch_on": on, "billing_day": 1, "lead": "Rosa" });
+    let made = lead.send("POST", "/v1/moves", Some(body)).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    b.tell(&key).await;
+    b.record().await;
+    assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("unknown", 0));
 }
 
 /// Every kind of question that can move money obeys the mark, at the first try and later.

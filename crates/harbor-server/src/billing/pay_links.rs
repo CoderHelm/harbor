@@ -590,7 +590,9 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             ));
         }
         if payments::stop(&app, id).await? {
-            return Err(Error::conflict("Harbor is asking the provider about this at this moment, so it can still be taken. Try again in five minutes."));
+            return Err(Error::conflict(
+                "Harbor is asking the provider about this at this moment, or has the answer and is still recording it, so it can have been taken. Try again in five minutes.",
+            ));
         }
         let club = settings::club(&mut tx, pay.club_id).await?;
         payments::not_taken(&mut tx, &club, &pay, &why, failures::LET_GO).await?;
@@ -599,6 +601,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let what = json!({ "looked_there": true, "reader": reader, "given_back": pay.took_other(), "club_id": pay.club_id, "reason": found, "amount_minor": pay.amount_minor, "currency": pay.currency });
     audit(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), payer.person_id, None, Some(what)).await?;
     event(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
+    payments::stop_what_is_wrong(&app, &mut tx, Some(payer.id)).await?;
     let payment = payments::one(&mut tx, id).await?;
     tx.commit().await?;
     app.publish().await;
