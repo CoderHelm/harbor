@@ -48,6 +48,10 @@ The club now has a page of its own. Harbor looks at its data to say which steps 
 
 What your current system runs is read only in Harbor. The page says **Run by your current system** and when the data is from.
 
+## Hosted, or in your own account
+
+The ten steps are the same. When Harbor runs [on our servers](../hosted.md), files come in through the page or [through the API](by-a-program.md). An install in your own account can also take them from a command or from its storage.
+
 ## Several clubs
 
 Each club is a move of its own, with its own dates. One that is not ready holds up no other. Begin with a small one, and with staff who want it.

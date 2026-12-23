@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, local, many, moment } from "../../format";
+import { HOSTED } from "../../hosting";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton } from "../../ui";
 import { columnOf, plainly } from "../plainly";
 import { send } from "../send";
@@ -54,8 +55,12 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
             ["All of it", `${feed.full_every_days === 1 ? "Every day" : `Every ${many(feed.full_every_days, "day")}`}${feed.last_whole ? `, last ${ago(feed.last_whole)}` : ", none yet"}`],
             ["Held when", `More than ${feed.shrink_percent}% of a file is gone, it is older than what is here, or it has a word nobody has seen`],
             ["Who comes", feed.chosen ? [feed.chosen.people?.length && many(feed.chosen.people.length, "member"), feed.chosen.plans?.length && many(feed.chosen.plans.length, "plan"), feed.chosen.clubs?.length && many(feed.chosen.clubs.length, "club")].filter(Boolean).join(", ") + ", with everyone who has to come along" : "Everyone"],
-            ["By command", <code key="c">harbor import deliver &lt;folder&gt; --source {source}</code>],
-            ["Into storage", <code key="s">incoming/{source}/&lt;new folder&gt;/, ready.json last</code>],
+            // One team of many reaches neither the server nor its storage.
+            ...(HOSTED ? [] : [
+              ["By command", <code key="c">harbor import deliver &lt;folder&gt; --source {source}</code>],
+              ["Into storage", <code key="s">incoming/{source}/&lt;new folder&gt;/, ready.json last</code>],
+            ] as [string, ReactNode][]),
+            ["By a program", <a key="p" href="https://github.com/CoderHelm/harbor/blob/main/docs/moving/by-a-program.md" target="_blank" rel="noreferrer">A key and three requests</a>],
           ]} />
         </Section>
       )}

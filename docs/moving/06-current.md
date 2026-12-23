@@ -19,19 +19,19 @@ At the end a new export comes in by itself, and Harbor loads what changed. It go
 
 ## Ways to send the files
 
-| Way | How |
-| --- | --- |
-| By hand | Press **Send files now** |
-| Nobody sends any | [Connect the database](connect.md) of your current system, and Harbor reads it by itself |
-| By a command, from a computer that runs scheduled tasks | `harbor import deliver <folder> --source old-system` |
-| Into the storage of your own install | Put the files in `incoming/old-system/<a new folder>/`, and `ready.json` last, with `{}` in it |
-| By a program | The [routes for moving data](../api.md) do the same as the page |
+| Way | Hosted | Own install | How |
+| --- | --- | --- | --- |
+| By hand | Yes | Yes | Press **Send files now** |
+| By a program | Yes | Yes | [A key and three requests](by-a-program.md) |
+| Nobody sends any | Yes | Yes | [Connect the database](connect.md) of your current system, and Harbor reads it by itself |
+| By a command, where the `harbor` program reaches your database | No | Yes | `harbor import deliver <folder> --source old-system` |
+| Into the storage of your install | No | Yes | Put the files in `incoming/old-system/<a new folder>/`, and `ready.json` last, with `{}` in it |
 
-If your system can export only what changed, send that often and everything about once a week. Mark such a delivery with `--changes`, or with `{"whole": false}` in `ready.json`. Only a complete one can show that somebody was deleted.
+If your system can export only what changed, send that often and everything about once a week. Mark such a delivery with `"whole": false` in the request or in `ready.json`, or with `--changes` in the command. Only a complete one can show that somebody was deleted.
 
-If your system says when its data was last refreshed, give that time as `taken_at` in `ready.json`, with `"refreshed": true`.
+If your system says when its data was last refreshed, give that time as `taken_at`, with `"refreshed": true`.
 
-A delivery never erases anybody. A member who is missing from a complete export is marked as missing, and stays.
+A delivery never erases anybody. A member who is missing from a complete export is marked as missing, and stays. A free period, a price for a time or a freeze that your current system took back stops counting here too.
 
 ## When a delivery waits for you
 
@@ -48,7 +48,7 @@ Harbor holds a delivery that looks odd, loads nothing of it and says why under *
 
 | What happens | What to do |
 | --- | --- |
-| Nothing arrives. | Look whether `ready.json` is there. Harbor waits for it, so that it never reads a folder that is still being written. |
+| Nothing arrives in storage. | Look whether `ready.json` is there. Harbor waits for it, so that it never reads a folder that is still being written. |
 | Every delivery changes everybody. | A column holds the time of the export. Leave that column out. |
 | Harbor refuses a change that staff make. | While your current system runs the club, make the change there. |
 
