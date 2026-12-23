@@ -75,6 +75,21 @@ test("a plan without a published price is not for sale, and its page is a click 
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
 });
 
+// One of these is on another day than the club at any hour.
+for (const timezoneId of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+  test.describe(() => {
+    test.use({ timezoneId });
+    test(`a membership begins on the club's own day when the desk's clock is in ${timezoneId}`, async ({ page }) => {
+      const person = await someone(page, "Tide");
+      const club = (await read<{ name: string; time_zone: string }[]>(page, "/v1/clubs")).find((c) => c.name === "Tidewater Harbour")!;
+      const sold = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/v1/memberships");
+      await sell(page, person);
+      const day = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: club.time_zone }).format(new Date());
+      expect(((await sold).postDataJSON() as { starts_on: string }).starts_on).toBe(day);
+    });
+  });
+}
+
 test("a membership is sold, frozen, seen ahead and the freeze is undone", async ({ page }) => {
   const person = await someone(page, "Holt");
   await sell(page, person);
