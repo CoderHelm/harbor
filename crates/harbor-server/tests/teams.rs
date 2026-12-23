@@ -489,6 +489,20 @@ async fn links_files_jobs_events_and_exports_stay_in_their_team(pool: PgPool) {
     assert_eq!(a.get(&format!("/v1/imports/{batch}")).await.status, 200);
     assert_eq!(b.at("saltmarsh").get(&format!("/v1/imports/{batch}")).await.status, 404);
     assert_eq!(b.send("PUT", &format!("/v1/imports/{batch}/files/0"), Some(json!({}))).await.status, 404);
+
+    // How a club was before it moved, and a delivery that did not come.
+    of_a.files.put("moves/1/2.json", b"before".to_vec()).await.unwrap();
+    assert_eq!(of_b.files.get("moves/1/2.json").await.unwrap(), None);
+    sqlx::query("INSERT INTO platform.feed (id, source, every_minutes, created_at) VALUES ($1, 'old-system', 60, now() - interval '1 day')")
+        .bind(Uuid::now_v7())
+        .execute(&of_a.pool)
+        .await
+        .unwrap();
+    for (app, late) in [(&of_a, 1), (&of_b, 0)] {
+        app.run(Job::Tidy, None).await.unwrap();
+        let told: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.outbox_event WHERE type = 'import.late'").fetch_one(&app.pool).await.unwrap();
+        assert_eq!(told, late);
+    }
     s.end().await;
 }
 
