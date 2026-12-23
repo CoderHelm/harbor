@@ -1586,12 +1586,20 @@ enum Again<'a> {
     Waits(&'a str),
 }
 
-/// Reads every notice that waits once more. Trouble with one does not hold up the others.
+/// Reads every notice that waits, and may be about a payment that is paid, once more. Trouble with one does not
+/// hold up the others. Those of payments nobody here made only get more, so they are left out by one question.
 pub async fn left_waiting(app: &App) -> Result<()> {
-    let rows: Vec<(Uuid, String)> =
-        sqlx::query_as("SELECT provider_account_id, notice_id FROM billing.provider_notice WHERE outcome = 'waiting' ORDER BY received_at, notice_id")
-            .fetch_all(&app.pool)
-            .await?;
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT n.provider_account_id, n.notice_id FROM billing.provider_notice n JOIN billing.provider_account a ON a.id = n.provider_account_id,
+         LATERAL (SELECT coalesce(n.about #>> '{dispute,payment_ref}', n.about #>> '{warned,payment_ref}') AS payment, regexp_replace(n.about #>> '{dispute,provider_ref}', '(-second)+$', '') AS dispute) r
+         WHERE n.outcome = 'waiting' AND (
+           EXISTS (SELECT 1 FROM billing.payment p WHERE p.provider = a.provider AND p.provider_ref = r.payment AND p.state = 'paid')
+           OR EXISTS (SELECT 1 FROM billing.payment p WHERE p.id = CASE WHEN r.payment ~* '^[0-9a-f]{8}(-?[0-9a-f]{4}){3}-?[0-9a-f]{12}$' THEN r.payment::uuid END AND p.state = 'paid')
+           OR r.dispute IN (SELECT provider_ref FROM billing.dispute))
+         ORDER BY n.received_at, n.notice_id",
+    )
+    .fetch_all(&app.pool)
+    .await?;
     for (account, notice) in rows {
         look_again(app, account, Again::Waits(&notice)).await;
     }

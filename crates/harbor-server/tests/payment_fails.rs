@@ -949,6 +949,11 @@ async fn the_daily_work_hears_what_was_left_waiting_and_counts_it_once(pool: PgP
     // This one is not paid, so it goes on waiting.
     let open = w.last(3).await.0;
     assert_eq!(w.notice(news(open, "disputed", false), "early").await, StatusCode::OK);
+    // This one names only the dispute it goes on with.
+    let dispute_ref = format!("dp_{}", w.last(1).await.0.simple());
+    let won =
+        About::Dispute { payment_ref: dispute_ref.clone(), provider_ref: dispute_ref, amount_minor: PRICE, state: "won".into(), reason: None, code: None };
+    sqlx::query(keep).bind(provider).bind("won").bind(serde_json::to_value(won).unwrap()).execute(&w.pool).await.unwrap();
     // An earlier system took this one, and may have settled it since. A person decides.
     let theirs = w.last(4).await.0;
     assert_eq!(w.notice(paid(theirs, PRICE), "theirs").await, StatusCode::OK);
@@ -960,6 +965,10 @@ async fn the_daily_work_hears_what_was_left_waiting_and_counts_it_once(pool: PgP
     for (n, what) in NEWS.into_iter().enumerate() {
         assert_eq!(not_heard(&w, w.last(n).await.0, what).await, None);
     }
+    assert_eq!(
+        w.text("SELECT d.state FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1 ORDER BY 1").await,
+        ["open", "won"]
+    );
     assert_eq!(w.number("SELECT sum(counted_minor)::bigint FROM billing.dispute WHERE $1::uuid IS NOT NULL").await, 2 * PRICE);
     assert_eq!(
         w.text("SELECT notice_id FROM billing.provider_notice WHERE outcome = 'waiting' AND $1::uuid IS NOT NULL ORDER BY 1").await,
