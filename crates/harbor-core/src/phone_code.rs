@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn a_code_is_good_for_half_a_minute_and_from_one_phone() {
-        let (phone, other, pass, now) = (Phone::new(), Phone::new(), Uuid::new_v4(), Utc::now());
+        let (phone, other, pass, now) = (Phone::new(), Phone::new(), Uuid::now_v7(), Utc::now());
         let text = phone.show(pass, now);
         assert_eq!(text.len(), 138);
         assert!(text.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()), "the small kind of square takes only these");
@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn a_changed_code_is_nobodys() {
         let (phone, now) = (Phone::new(), Utc::now());
-        let text = phone.show(Uuid::new_v4(), now);
+        let text = phone.show(Uuid::now_v7(), now);
         for place in [5, 30, 60, 130] {
             let mut changed = text.clone().into_bytes();
             changed[place] = if changed[place] == b'A' { b'B' } else { b'A' };
@@ -158,11 +158,11 @@ mod tests {
 
     #[test]
     fn a_door_without_its_link_opens_for_a_phone_without_a_network() {
-        let (phone, other, pass, who, now) = (Phone::new(), Phone::new(), Uuid::new_v4(), Uuid::new_v4(), Utc::now());
+        let (phone, other, pass, who, now) = (Phone::new(), Phone::new(), Uuid::now_v7(), Uuid::now_v7(), Utc::now());
         let hours = vec![Hours { days: (1..=7).collect(), opens: 0, closes: 1440 }];
         let hold = Hold { plan: "Gold".into(), from: "2020-01-01".parse().unwrap(), to: None, frozen: false, freezes: vec![], hours };
         let list = AllowList {
-            club: Uuid::new_v4(),
+            club: Uuid::now_v7(),
             time_zone: "America/New_York".into(),
             issued_at: now,
             good_until: now + Duration::hours(24),
@@ -184,7 +184,7 @@ mod tests {
         assert_eq!(ask(&text, 0), (Some(who), "ok".into()));
         assert_eq!(ask(&text, 20), (Some(who), "code_used".into()));
         assert_eq!(ask(&other.show(pass, now), 0), (None, "unknown".into()));
-        assert_eq!(ask(&phone.show(Uuid::new_v4(), now), 0), (None, "not_on_list".into()));
+        assert_eq!(ask(&phone.show(Uuid::now_v7(), now), 0), (None, "not_on_list".into()));
         assert_eq!(ask(&phone.show(pass, now + Duration::seconds(30)), 30), (Some(who), "ok".into()));
         let late = now + Duration::hours(2);
         assert_eq!(ask(&phone.show(pass, late), 7200), (Some(who), "pass_ended".into()), "the list is good for longer than this phone");
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn a_door_alone_takes_a_code_once() {
-        let (phone, pass, now) = (Phone::new(), Uuid::new_v4(), Utc::now());
+        let (phone, pass, now) = (Phone::new(), Uuid::now_v7(), Utc::now());
         let code = PhoneCode::read(&phone.show(pass, now)).unwrap();
         let next = PhoneCode::read(&phone.show(pass, now + Duration::seconds(NEW_EVERY))).unwrap();
         let mut seen = Seen::default();

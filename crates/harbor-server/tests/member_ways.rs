@@ -148,7 +148,7 @@ async fn all_that_is_kept(w: &World) -> String {
     let mut all = String::new();
     for table in tables {
         let sql = format!("SELECT coalesce(string_agg(t::text, ' '), '') FROM {table} t");
-        all += &sqlx::query_scalar::<_, String>(harbor::db::fixed(sql)).fetch_one(&w.app.pool).await.unwrap();
+        all += &sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql)).fetch_one(&w.app.pool).await.unwrap();
     }
     all
 }

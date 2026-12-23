@@ -98,6 +98,33 @@ async fn what_harbor_would_have_said_is_compared_and_looked_at_before_a_switch(p
     assert_eq!(c.front().await["in_the_way"], json!([]));
 }
 
+/// The class is in two days. Both have a price for giving the place up now, or say nothing about it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_a_late_cancel_costs_is_compared_with_what_harbor_would_charge(pool: PgPool) {
+    let c = club(pool).await;
+    sqlx::query("UPDATE bookings.booking_rule SET cancel_minutes = 10000, late_cancel = 'fee', fee_minor = 1500").execute(&c.f.pool).await.unwrap();
+    let give_up = async || {
+        let booked = c.book().await;
+        assert!(booked.status.is_success(), "{}", booked.body);
+        let id: Uuid = sqlx::query_scalar("SELECT id FROM bookings.booking WHERE state = 'booked'").fetch_one(&c.f.pool).await.unwrap();
+        let gone = c.staff.send("POST", &format!("/v1/bookings/{id}/cancel"), Some(json!({}))).await;
+        assert!(gone.status.is_success(), "{}", gone.body);
+    };
+    give_up().await;
+    c.looked().await;
+    let mine = "SELECT there, there_minor, would, would_minor FROM platform.compared WHERE kind = 'cancel_booking' ORDER BY asked_at DESC LIMIT 1";
+    type Row = (String, Option<i64>, String, Option<i64>);
+    let row: Row = sqlx::query_as(mine).fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(row, ("free".into(), None, "fee".into(), Some(1500)), "Harbor would charge what the other system does not");
+
+    // Its answer was lost, and a look only shows that the place was given up.
+    let before = c.differ().await;
+    sqlx::query("UPDATE platform.command SET made = made - 'cost' WHERE kind = 'cancel_booking'").execute(&c.f.pool).await.unwrap();
+    let after = c.differ().await;
+    assert_eq!((&before["cost_not_said"], &after["cost_not_said"], &after["cost_not_said_minor"]), (&json!(0), &json!(1), &json!(1500)));
+    assert_eq!(after["open"], json!([]), "what nobody said is in nobody's way");
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_switch_waits_for_the_last_answer_and_then_harbor_decides(pool: PgPool) {
     let c = club(pool).await;

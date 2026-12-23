@@ -28,6 +28,8 @@ pub struct System {
     pub payments: Vec<Payment>,
     /// What each plan costs, in the smallest unit.
     pub prices: BTreeMap<String, i64>,
+    /// What cancelling within 12 hours, or not coming, costs.
+    pub late_fee_minor: i64,
     changes: u64,
 }
 
@@ -203,7 +205,8 @@ impl System {
                         next.state = "booked".into();
                     }
                 }
-                Ok(json!({ "state": "cancelled" }))
+                let late = found.state == "booked" && self.sessions.get(&found.session).is_some_and(|s| s.starts_at - now < Duration::hours(12));
+                Ok(json!({ "state": "cancelled", "fee": if late { self.late_fee_minor } else { 0 } }))
             }
             "/bookings/came" => {
                 let state = if body["came"] == true { "came" } else { "missed" };
@@ -213,7 +216,7 @@ impl System {
                 }
                 found.state = state.into();
                 self.changes += 1;
-                Ok(json!({ "state": state }))
+                Ok(json!({ "state": state, "fee": if state == "missed" { self.late_fee_minor } else { 0 } }))
             }
             "/bookings/list" => {
                 let (person, session) = (text("person"), text("session"));
@@ -237,6 +240,10 @@ impl System {
                 }
                 let id = self.pay(&text("person"), amount, (if note.is_some() { "program" } else { "staff" }, note), now);
                 Ok(json!({ "id": id }))
+            }
+            "/people/owes" => {
+                self.people.get_mut(&text("person")).ok_or(GONE)?.owes_minor = body["amount_minor"].as_i64().unwrap_or(0);
+                Ok(json!({}))
             }
             // Its own monthly run: everybody who owes something, once.
             "/payments/run" => {
@@ -451,6 +458,7 @@ impl Connector for Pretend {
                 id: said["id"].as_str().map(Into::into),
                 waiting: said["state"] == "waiting",
                 in_line: said["in_line"].as_i64().and_then(|n| i32::try_from(n).ok()),
+                cost: said["fee"].as_i64().map(|fee_minor| Cost { fee_minor, loses_session: false }),
             }),
             Some(Err((why, words))) => Came::Refused(No { reason: reason(&why), words }),
             None => Came::Unclear(STRANGE.into()),
@@ -493,7 +501,7 @@ impl Connector for Pretend {
         });
         Step::Say(
             found.map_or(Sight::NotThere, |row| {
-                Sight::There(Made { id: row["id"].as_str().map(Into::into), waiting: row["state"] == "waiting", in_line: None })
+                Sight::There(Made { id: row["id"].as_str().map(Into::into), waiting: row["state"] == "waiting", ..Made::default() })
             }),
         )
     }

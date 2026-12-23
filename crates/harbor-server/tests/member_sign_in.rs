@@ -238,7 +238,7 @@ async fn an_app_with_a_secret_is_nobody_without_it(pool: PgPool) {
     assert_eq!(w.token(&[], &in_form).await.status, 401);
     // Harbor keeps neither, and says neither anywhere.
     for table in ["members.app", "platform.audit_log", "platform.request_key", "platform.outbox_event"] {
-        let all: String = sqlx::query_scalar(harbor::db::fixed(format!("SELECT coalesce(string_agg(t::text, ' '), '') FROM {table} t")))
+        let all: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT coalesce(string_agg(t::text, ' '), '') FROM {table} t")))
             .fetch_one(&w.app.pool)
             .await
             .unwrap();

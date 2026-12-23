@@ -29,8 +29,11 @@ function stillOpen(data: unknown) {
   throw new Failure(said.detail ?? "We are checking whether this went through. Please do not do it again yet.", 202, null, kind);
 }
 
+/** What Harbor did itself. A request to the club's current system is told as a Failure, so no page takes it for the thing it asked for. */
+type Made<T> = T extends { about_id: string; not_told: boolean } ? never : T;
+
 /** The answer, or a Failure. */
-export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
+export async function ask<T>(request: Promise<Reply<T>>): Promise<Made<T>> {
   let reply: Reply<T>;
   try {
     reply = await request;
@@ -38,7 +41,7 @@ export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
     throw new Failure("Harbor could not be reached. Check your connection and try again.", 0);
   }
   if (reply.response.status === 202) stillOpen(reply.data);
-  if (reply.response.ok) return reply.data as T;
+  if (reply.response.ok) return reply.data as Made<T>;
   const problem = (reply.error ?? {}) as Partial<Schemas["Problem"]>;
   if (problem.type === "locked" || problem.type === "signed_out" || problem.type === "checking") window.dispatchEvent(new CustomEvent("harbor-door", { detail: problem.type }));
   throw new Failure(problem.detail ?? "Something went wrong. Try again.", reply.response.status, problem.field, problem.type);
@@ -49,7 +52,7 @@ let prove: (() => Promise<boolean>) | undefined;
 export const provesWith = (way: typeof prove) => { prove = way; };
 
 /** The same for the most serious actions. Harbor may want a fresh sign in first, and then does it. */
-export async function sure<T>(request: () => Promise<Reply<T>>): Promise<T> {
+export async function sure<T>(request: () => Promise<Reply<T>>): Promise<Made<T>> {
   try {
     return await ask(request());
   } catch (e) {

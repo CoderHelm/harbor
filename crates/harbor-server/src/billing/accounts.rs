@@ -89,6 +89,7 @@ struct Base {
     blocked_since: Option<NaiveDate>,
     version: i32,
     provider: Option<String>,
+    takes_at_most_minor: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -108,6 +109,8 @@ pub struct BillingAccount {
     /// What they owe. Below zero when they have paid ahead.
     pub owes_minor: i64,
     pub credit_minor: i64,
+    /// The most cash, checks or wires that can be written down here, because another system bills the rest. Empty is any amount.
+    pub takes_at_most_minor: Option<i64>,
     pub methods: Vec<Method>,
     /// `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`.
     pub way_to_pay: String,
@@ -124,7 +127,7 @@ pub struct BillingAccount {
 
 pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     let sql = format!(
-        "SELECT a.id, a.club_id, c.name AS club, a.person_id, a.company_id, {PAYER} AS payer, a.currency::text AS currency, a.collect, a.terms_days, a.po_number, a.blocked_since, a.version,
+        "SELECT a.id, a.club_id, c.name AS club, a.person_id, a.company_id, {PAYER} AS payer, a.currency::text AS currency, a.collect, a.terms_days, a.po_number, a.blocked_since, a.version, platform.takes_at_most(a.id) AS takes_at_most_minor,
            (SELECT provider FROM billing.provider_account WHERE club_id = a.club_id AND state = 'on' ORDER BY provider = 'demo', updated_at DESC LIMIT 1) AS provider
          FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1"
     );
@@ -174,6 +177,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         blocked_since: b.blocked_since,
         owes_minor: ledger::owes(db, id).await?,
         credit_minor: ledger::credit(db, id).await?,
+        takes_at_most_minor: b.takes_at_most_minor,
         way_to_pay: way_to_pay.into(),
         methods,
         splits,

@@ -6,6 +6,7 @@ import { ago, count, date, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
 import { WhoPays } from "./apart";
+import { Held, HeldNow, LastOnes, usePayers } from "./held";
 import { failure, match, type Move, other, type Turn, turnWords, useDo } from "./use";
 import { Why } from "./why";
 
@@ -17,6 +18,7 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
   if (!t) return <Empty title="There is no such switch" action={<Button onClick={() => go(`/move/club/${m.id}/switch`)}>Go to the switch</Button>} />;
   const what = t.what === "club" ? "The whole club" : t.name;
   const live = t.state === "switched", bills = live && !t.rehearsal && t.what !== "classes";
+  const waits = ["switched", "closed"].includes(t.state) && !t.rehearsal && t.what !== "classes" && t.confirmed_at !== null;
   const busy = ["switching", "returning"].includes(t.state);
   return (
     <>
@@ -30,7 +32,9 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
         {t.state === "returning" && t.failure && <p><Problem>{t.failure}</Problem></p>}
         {bills && !t.confirmed_at && <p><Problem>Harbor charges none of them until you confirm that your current system has stopped.</Problem></p>}
         {bills && t.confirmed_at && <p>{t.confirmed_by} confirmed {ago(t.confirmed_at)} that your current system bills none of them.</p>}
+        {waits && <HeldNow move={m.id} turn={t.id} />}
       </Now>
+      {waits && <Held move={m} turn={t} />}
       {bills && <Off move={m} turn={t} />}
       {bills && <Unbilled move={m} turn={t} />}
       {bills && !t.confirmed_at && <WhoPays move={m} turn={t.id} />}
@@ -72,10 +76,11 @@ function GoBack({ move: m, turn: t, onClose }: { move: Move; turn: Turn; onClose
 }
 
 function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
-  const q = useQuery({ queryKey: ["move", m.id, "off", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/payers", { params: { path: { id: m.id, turn: t.id } } })) });
+  const q = usePayers(m.id, t.id);
   const [most, setMost] = useState(20);
   const [asking, setAsking] = useState(false);
-  const off = useDo((payers: number, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers } })), () => setAsking(false));
+  const off = useDo((body: Schemas["Confirm"], key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params: { path: { id: m.id, turn: t.id } }, headers: key, body })), () => setAsking(false));
+  const [settled, setSettled] = useState("");
   if (t.confirmed_at) return null;
   return (
     <Section title="Take them off the old billing" aside={<a href={`/v1/moves/${m.id}/turns/${t.id}/payers.csv`} download>Download the list</a>}>
@@ -90,8 +95,9 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
           {asking && (
             <Dialog title="Your current system bills none of them" onClose={() => setAsking(false)}>
               <Effect><p>Harbor may charge these {many(q.data.length, "payer")} from now on.</p><p><Problem>If your current system still bills one of them, that person pays twice.</Problem></p></Effect>
+              <LastOnes payers={q.data} value={settled} onChange={setSettled} error={failure(off.error, "settled")} />
               {off.error && <Failed error={off.error} again={() => { off.reset(); q.refetch(); }} />}
-              <div className="actions"><Button onClick={() => setAsking(false)}>Cancel</Button><Button kind="blue" busy={off.isPending} onClick={() => off.mutate(q.data.length)}>I have checked, they are off</Button></div>
+              <div className="actions"><Button onClick={() => setAsking(false)}>Cancel</Button><Button kind="blue" busy={off.isPending} onClick={() => off.mutate({ payers: q.data.length, settled: settled.trim() || null })}>I have checked, they are off</Button></div>
             </Dialog>
           )}
         </>

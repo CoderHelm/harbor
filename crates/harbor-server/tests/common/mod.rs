@@ -91,8 +91,10 @@ impl Client {
             None => r.body(Body::empty()),
         };
         let mut r = r.unwrap();
-        if r.headers().contains_key("x-forwarded-for") {
-            let from = Address::behind_the_edge(r.headers());
+        // Who the gateway says called it is the same as what it writes last.
+        let gateway_saw = r.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()?.rsplit(", ").next()).map(String::from);
+        if gateway_saw.is_some() {
+            let from = Address::behind_the_edge(r.headers(), gateway_saw.as_deref());
             r.extensions_mut().insert(from);
         }
         let reply = router(self.app.clone()).oneshot(r).await.unwrap();

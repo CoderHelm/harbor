@@ -270,6 +270,7 @@ pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
 #[utoipa::path(get, path = "/v1/clubs/{id}/front", operation_id = "readClubFront", tag = "Working in front", params(("id" = Uuid, Path)),
     responses((status = 200, body = ClubFront), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>) -> Result<Response> {
+    caller.need_any(&["imports.run"])?;
     caller.need_of("imports.run", club, "club")?;
     let it = front(&mut *app.pool.acquire().await?, club).await?;
     let tag: HeaderValue = etag(it.version)?;
@@ -280,6 +281,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
 #[utoipa::path(put, path = "/v1/clubs/{id}/front", operation_id = "saveClubFront", tag = "Working in front", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     request_body = ClubFrontChoice, responses((status = 200, body = ClubFront), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>, headers: HeaderMap, Json(body): Json<ClubFrontChoice>) -> Result<Answer> {
+    caller.need_any(&["imports.run"])?;
     caller.need_of("imports.run", club, "club")?;
     let expected = expected_version(&headers)?;
     let d = &body.doors;

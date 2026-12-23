@@ -60,7 +60,7 @@ CREATE TABLE platform.command (
   -- what a person has to look at there
   by_hand      text,
   -- it is there, and has no end there yet
-  still        text CHECK (still IN ('on_its_way', 'too_often', 'taken_back')),
+  still        text CHECK (still IN ('on_its_way', 'too_often', 'taken_back', 'too_late')),
   settled_by   jsonb,
   note         text,
   made         jsonb,
@@ -71,7 +71,8 @@ CREATE TABLE platform.command (
   -- it is done there, and could not be written here
   copy_problem text,
   -- what Harbor would have said itself, and who looked at it when the other system said something else
-  would        text CHECK (would IN ('booked', 'waiting', 'refused')),
+  would        text CHECK (would IN ('booked', 'waiting', 'refused', 'free', 'fee', 'lose_session')),
+  would_minor  bigint,
   would_words  text,
   would_note   text,
   would_looked_by jsonb,
@@ -98,12 +99,14 @@ BEGIN
       IS DISTINCT FROM (NEW.id, NEW.club_id, NEW.area, NEW.kind, NEW.about, NEW.subject_id, NEW.asked, NEW.actor, NEW.asked_at, NEW.payer_id) THEN
       RAISE EXCEPTION 'what was asked does not change' USING ERRCODE = 'HB017';
     END IF;
-    IF OLD.state <> NEW.state AND NOT CASE OLD.state
+    IF OLD.state <> NEW.state AND NOT (CASE OLD.state
       WHEN 'held' THEN NEW.state IN ('saved', 'done', 'refused')
       WHEN 'saved' THEN NEW.state IN ('held', 'sent', 'refused')
       WHEN 'sent' THEN NEW.state IN ('not_known', 'done', 'refused')
       WHEN 'not_known' THEN NEW.state IN ('done', 'refused')
-      ELSE false END THEN
+      -- a person said that it was not done, and then it arrived there
+      WHEN 'refused' THEN NEW.state = 'not_known' AND NEW.still = 'too_late' AND OLD.settled_by IS NOT NULL AND OLD.sent_at IS NOT NULL AND OLD.still IS DISTINCT FROM 'too_late'
+      ELSE false END) THEN
       RAISE EXCEPTION 'a command does not go from % to %', OLD.state, NEW.state USING ERRCODE = 'HB017';
     END IF;
     IF OLD.sent_at IS NOT NULL AND NEW.sent_at IS DISTINCT FROM OLD.sent_at THEN
@@ -125,9 +128,13 @@ CREATE TRIGGER command_goes_forward BEFORE INSERT OR UPDATE ON platform.command 
 
 -- What Harbor would have said next to what the other system said. Only a real answer counts.
 CREATE VIEW platform.compared AS
-  SELECT c.*, c.would = c.there AS agreed, c.would_looked_by IS NOT NULL AS looked
-  FROM (SELECT id, club_id, kind, person_id, asked_at, words, would, would_words, would_looked_by,
-      CASE WHEN state = 'refused' THEN 'refused' WHEN (made ->> 'waiting')::boolean THEN 'waiting' ELSE 'booked' END AS there
+  SELECT c.*, c.would = c.there AND coalesce(c.would_minor, 0) = coalesce(c.there_minor, 0) AS agreed, c.there = 'not_said' AS not_said, c.would_looked_by IS NOT NULL AS looked
+  FROM (SELECT id, club_id, kind, person_id, asked_at, words, would, would_words, would_minor, would_looked_by, nullif((made #>> '{cost,fee_minor}')::bigint, 0) AS there_minor,
+      CASE WHEN state = 'refused' THEN 'refused'
+        -- what a late cancel or not coming cost
+        WHEN kind IN ('cancel_booking', 'show_up') THEN CASE WHEN made ->> 'cost' IS NULL THEN 'not_said' WHEN (made #>> '{cost,fee_minor}')::bigint > 0 THEN 'fee'
+          WHEN (made #>> '{cost,loses_session}')::boolean THEN 'lose_session' ELSE 'free' END
+        WHEN (made ->> 'waiting')::boolean THEN 'waiting' ELSE 'booked' END AS there
     FROM platform.command
     WHERE would IS NOT NULL AND NOT here AND settled_by IS NULL AND (state = 'done' OR (state = 'refused' AND reason <> 'not_reachable'))) c;
 CREATE TRIGGER command_stays BEFORE DELETE OR TRUNCATE ON platform.command FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to();
@@ -263,16 +270,27 @@ CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS b
   END AND NOT EXISTS (SELECT 1 FROM platform.last_charge_now l JOIN billing.account a ON a.id = l.account_id WHERE l.open AND a.person_id = person AND a.club_id = club)
 $$;
 
--- Whether money in the hand can be written down only here. A debt that the other system bills has to be paid there, or it
--- is charged again. A bill that Harbor made itself, such as for the shop or a gift card, takes money as always.
+-- What a payer owes to Harbor alone, or null when nothing is billed elsewhere. A debt that the other system bills came over
+-- as the opening balance. It has to be paid there, or it is charged again.
+CREATE FUNCTION platform.owes_here(account uuid) RETURNS bigint LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN platform.may_charge(a.club_id, a.person_id) AND NOT platform.last_charge_open(a.id) THEN NULL
+    ELSE greatest(0, (SELECT coalesce(sum(amount_minor), 0) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable')
+      - greatest(0, coalesce((SELECT amount_minor FROM billing.opening_balance WHERE account_id = a.id), 0)))::bigint END
+  FROM billing.account a WHERE a.id = account
+$$;
+
+-- How much money in the hand can be written down without saying for which bill. Null is any amount.
+CREATE FUNCTION platform.takes_at_most(account uuid) RETURNS bigint LANGUAGE sql STABLE AS $$
+  -- Without a bill it pays first what came over from there.
+  SELECT CASE WHEN here IS NULL THEN NULL WHEN EXISTS (SELECT 1 FROM billing.opening_balance WHERE account_id = account AND amount_minor > 0) THEN 0 ELSE here END
+  FROM platform.owes_here(account) here
+$$;
+
+-- A bill that Harbor made itself, such as for the shop or a gift card, takes money as always.
 CREATE FUNCTION platform.may_take(account uuid, amount bigint, bill uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT (platform.may_charge(a.club_id, a.person_id) AND NOT platform.last_charge_open(a.id))
-    OR CASE
-      WHEN bill IS NOT NULL THEN amount <= coalesce((SELECT open_minor FROM billing.invoice_standing WHERE id = bill AND account_id = a.id), 0)
-      -- Without a bill it pays first what came over from there.
-      ELSE amount <= b.open_minor AND b.open_minor >= (SELECT coalesce(sum(amount_minor), 0) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable') END
-  FROM billing.account a CROSS JOIN LATERAL (SELECT coalesce(sum(open_minor), 0)::bigint AS open_minor FROM billing.invoice_standing WHERE account_id = a.id AND open_minor > 0) b
-  WHERE a.id = account
+  SELECT most IS NULL OR amount <= CASE WHEN bill IS NULL THEN most
+    ELSE coalesce((SELECT open_minor FROM billing.invoice_standing WHERE id = bill AND account_id = account), 0) END
+  FROM platform.takes_at_most(account) most
 $$;
 
 -- Whatever bills a period, charges a stored way to pay or writes down money in the hand goes through these two tables.
@@ -300,3 +318,16 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+
+-- The same at the front desk, where a payment is a sale of its own kind.
+CREATE FUNCTION desk.guard_payment() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE payer uuid;
+BEGIN
+  PERFORM platform.steady();
+  SELECT id INTO payer FROM billing.account WHERE person_id = NEW.person_id AND club_id = NEW.club_id AND currency = NEW.currency;
+  IF NEW.total_minor > platform.owes_here(payer) THEN
+    RAISE EXCEPTION 'the other system bills this payer' USING ERRCODE = 'HB020', DETAIL = CASE WHEN platform.last_charge_open(payer) THEN 'open' ELSE 'there' END;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER guard_payment BEFORE INSERT ON desk.sale FOR EACH ROW WHEN (NEW.kind = 'payment') EXECUTE FUNCTION desk.guard_payment();

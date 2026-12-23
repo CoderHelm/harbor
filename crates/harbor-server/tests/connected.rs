@@ -14,17 +14,31 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-/// Asks for a visit to be written there, as the desk does.
-async fn ask(f: &Front, key: &str) -> Command {
+/// Asks for something there, as the desk does.
+async fn ask_in(f: &Front, area: &'static str, key: &str, act: Act) -> Command {
     let mut tx = f.pool.begin().await.unwrap();
-    let about = About { club: f.club, area: "access", person: Some(f.ada), activity: None };
+    let about = About { club: f.club, area, person: Some(f.ada), activity: None };
     let Way::There(link) = way(&mut tx, about).await.unwrap() else { panic!("Harbor decides") };
-    let act = Act::WriteVisit { person: "P1".into(), place: "Front".into(), at: Utc::now() };
     let actor = common::actor();
     let new = New { about, key: key.into(), subject: Uuid::now_v7(), act, asked: json!({}), actor: &actor, payer: None, member: None };
     let made = open(&mut tx, &link, new).await.unwrap();
     tx.commit().await.unwrap();
     made
+}
+
+/// A visit. Harbor writes it again by itself, because nobody waits for it.
+async fn ask(f: &Front, key: &str) -> Command {
+    ask_in(f, "access", key, Act::WriteVisit { person: "P1".into(), place: "Front".into(), at: Utc::now() }).await
+}
+
+/// A place in a class. When it was not done, somebody has to hear of it.
+async fn ask_place(f: &Front) -> Command {
+    ask_in(f, "classes", "place 1", Act::Book { person: "P1".into(), session: "S1".into(), or_wait: false }).await
+}
+
+async fn place(f: &Front) -> Command {
+    let made = ask_place(f).await;
+    settled(&f.app, made.id).await.unwrap()
 }
 
 async fn visit(f: &Front) -> Command {
@@ -150,9 +164,9 @@ async fn not_there_counts_only_when_it_can_no_longer_arrive(pool: PgPool) {
 
 #[sqlx::test]
 async fn what_never_arrived_is_said_to_be_so(pool: PgPool) {
-    let f = connected(pool, &["access"]).await;
+    let f = connected(pool, &["access", "classes"]).await;
     f.next(&[Fault::LostOnTheWay]).await;
-    let made = visit(&f).await;
+    let made = place(&f).await;
     later(&f, 6).await;
     assert_eq!(now(&f, made.id).await.state, "not_known");
     later(&f, 20).await;
@@ -178,7 +192,7 @@ async fn nothing_was_done_when_nothing_answers(pool: PgPool) {
 
 #[sqlx::test]
 async fn what_stopped_halfway_goes_on(pool: PgPool) {
-    let f = connected(pool, &["access"]).await;
+    let f = connected(pool, &["access", "classes"]).await;
     // Harbor stopped before it sent this one, and before it wrote down the answer of the other.
     let (first, second) = (ask(&f, "visit 1").await, ask(&f, "visit 2").await);
     sqlx::query("UPDATE platform.command SET state = 'sent', sent_at = now(), look_at = now() + interval '60 seconds' WHERE id = $1")
@@ -193,7 +207,7 @@ async fn what_stopped_halfway_goes_on(pool: PgPool) {
     assert_ne!(now(&f, second.id).await.state, "sent");
     assert_eq!(visits(&f).await, 1, "the second is looked for, and not sent again");
 
-    let old = ask(&f, "visit 3").await;
+    let old = ask_place(&f).await;
     later(&f, 300).await;
     let old = now(&f, old.id).await;
     assert_eq!((old.state.as_str(), old.sent_at), ("refused", None), "nobody expects this any more");
@@ -235,9 +249,9 @@ async fn what_a_switch_held_goes_on_once_in_the_system_that_decides(pool: PgPool
 
 #[sqlx::test]
 async fn what_was_held_ends_where_somebody_sees_it(pool: PgPool) {
-    let f = connected(pool, &["access"]).await;
+    let f = connected(pool, &["access", "classes"]).await;
     hold(&f).await;
-    let made = visit(&f).await;
+    let made = place(&f).await;
     // The switch failed, and the other system does not answer either.
     f.next(&[Fault::Down]).await;
     later(&f, 61).await;
@@ -255,7 +269,7 @@ async fn what_was_held_ends_where_somebody_sees_it(pool: PgPool) {
 
     // Nobody went on with it for a long time.
     hold(&f).await;
-    let made = visit(&f).await;
+    let made = place(&f).await;
     later(&f, 700).await;
     let ended = now(&f, made.id).await;
     assert_eq!((ended.state.as_str(), ended.sent_at), ("refused", None));

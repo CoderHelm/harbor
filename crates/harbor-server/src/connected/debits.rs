@@ -19,6 +19,21 @@ const AGAIN: TimeDelta = TimeDelta::hours(1);
 
 /// Whether it has ended there. None when nobody can say.
 async fn ended(app: &App, link: &Link, person: Uuid) -> Result<Option<bool>> {
+    let theirs = their_id(&mut *app.pool.acquire().await?, &link.source, "people", person).await?;
+    let Some(person) = theirs else { return Ok(None) };
+    Ok(match wire::ask(app, link, &Ask::LastCharge { person }, WITHIN).await {
+        Ended::Said(Word::LastCharge { ended }) => Some(ended),
+        _ => None,
+    })
+}
+
+fn system(link: &Link) -> Value {
+    json!({ "kind": "former", "name": link.connector.about().name })
+}
+
+/// Keeps what the other system said, unless a person has said something else in between.
+async fn keep(tx: &mut PgConnection, link: &Link, (turn, account, person): (Uuid, Uuid, Uuid), ended: bool) -> Result<()> {
+    let actor = system(link);
     sqlx::query("SELECT id FROM billing.account WHERE id = $1 FOR UPDATE").bind(account).execute(&mut *tx).await?;
     let said: Option<(bool, bool)> = sqlx::query_as("SELECT said_by ->> 'kind' = 'former', settled FROM platform.last_charge_now WHERE account_id = $1")
         .bind(account)

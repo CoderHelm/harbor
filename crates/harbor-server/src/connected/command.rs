@@ -73,6 +73,11 @@ const COLUMNS: &str =
   tries, looked, by_hand, still, reason, words, copy_problem IS NOT NULL AS behind";
 
 impl Command {
+    /// Two of these are two of them there, and each is found by its own mark.
+    fn could_come_twice(&self) -> bool {
+        matches!(self.act.kind(), Kind::Pay | Kind::Join)
+    }
+
     pub fn is_open(&self) -> bool {
         !matches!(self.state.as_str(), "done" | "refused")
     }
@@ -362,6 +367,13 @@ async fn decided(tx: &mut PgConnection, id: Uuid, end: End, by: Option<(&Value, 
     .bind(by.map(|b| b.1))
     .execute(&mut *tx)
     .await?;
+    // Somebody looked and did not find it. Should it arrive later after all, beside the one that was asked for again, a person hears of it.
+    if by.is_some() && state == "refused" && command.could_come_twice() && command.still.as_deref() != Some("too_late") {
+        sqlx::query("UPDATE platform.command SET look_at = now() + interval '1 minute', looked = 0, still = NULL WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
     noted(tx, &command, state, words.as_deref()).await?;
     if reason.as_deref() == Some("not_reachable") && command.kind == "write_visit" && command.tries < MOST_TRIES {
         return again(tx, &command).await;
@@ -396,9 +408,11 @@ pub async fn due(app: &App) -> Result<()> {
     let ids: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT id, state FROM platform.command c WHERE (state IN ('sent', 'not_known') AND look_at <= now())
            OR (state = 'saved' AND coalesce(look_at, asked_at + interval '10 seconds') <= now())
+           OR (state = 'refused' AND look_at <= now() AND sent_at > now() - make_interval(days => $1))
            OR (state = 'held' AND NOT EXISTS (SELECT 1 FROM platform.connected x WHERE x.club_id = c.club_id AND x.holding_until > now()))
          ORDER BY asked_at LIMIT 200",
     )
+    .bind(RETURNS_WITHIN)
     .fetch_all(&app.pool)
     .await?;
     for (id, state) in ids {
@@ -409,8 +423,9 @@ pub async fn due(app: &App) -> Result<()> {
     }
     let next: Option<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT min(CASE WHEN c.state = 'held' THEN x.holding_until ELSE coalesce(c.look_at, c.asked_at + interval '10 seconds') END) FROM platform.command c LEFT JOIN platform.connected x ON x.club_id = c.club_id
-         WHERE c.state IN ('held', 'saved', 'sent', 'not_known')",
+         WHERE c.state IN ('held', 'saved', 'sent', 'not_known') OR (c.state = 'refused' AND c.look_at IS NOT NULL AND c.sent_at > now() - make_interval(days => $1))",
     )
+    .bind(RETURNS_WITHIN)
     .fetch_one(&app.pool)
     .await?;
     match next {
@@ -430,8 +445,44 @@ async fn go_on(app: &App, id: Uuid, state: &str) -> Result<()> {
             }
             send(app, id).await
         }
+        "refused" => came_after_all(app, id).await,
         _ => look(app, id).await,
     }
+}
+
+/// Looks once more for what a person said was not done: soon, then every hour of a day, then every day.
+async fn came_after_all(app: &App, id: Uuid) -> Result<()> {
+    let mine: Option<Command> = sqlx::query_as(fixed(format!(
+        "UPDATE platform.command SET looked = looked + 1, look_at = now() + make_interval(secs => CASE WHEN looked < 6 THEN 300 WHEN looked < 30 THEN 3600 ELSE 86400 END)
+         WHERE id = $1 AND state = 'refused' AND look_at <= now() RETURNING {COLUMNS}"
+    )))
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await?;
+    let Some(command) = mine else { return Ok(()) };
+    let Some(sent_at) = command.sent_at else { return Ok(()) };
+    let Some(link) = link(&mut *app.pool.acquire().await?, command.club_id).await? else { return Ok(()) };
+    if !matches!(wire::find(app, &link, id, &command.act, sent_at).await, Ended::Said(Sight::There(_) | Sight::Open(Still::OnItsWay | Still::TooOften, _))) {
+        return Ok(());
+    }
+    let mut tx = app.pool.begin().await?;
+    // While another one of the same payer is open, that one is settled first.
+    let open = sqlx::query(
+        "UPDATE platform.command c SET state = 'not_known', still = 'too_late', decided_at = NULL, seen_at = NULL, reason = NULL, words = NULL, settled_by = NULL, note = NULL,
+           look_at = now() + interval '1 hour', by_hand = $2
+         WHERE id = $1 AND state = 'refused' AND NOT EXISTS (SELECT 1 FROM platform.command o WHERE o.id <> c.id AND (o.about = c.about OR (o.club_id = c.club_id AND o.payer_id = c.payer_id))
+           AND o.state IN ('held', 'saved', 'sent', 'not_known'))",
+    )
+    .bind(id)
+    .bind("It arrived there after somebody said that it was not done. See whether it is there beside another one, and give back what is too much. Say that it was done when it stays.")
+    .execute(&mut *tx)
+    .await?;
+    if open.rows_affected() == 1 {
+        noted(&mut tx, &command, "came_after_all", None).await?;
+    }
+    tx.commit().await?;
+    app.publish().await;
+    Ok(())
 }
 
 /// Looks for it there. Only one at a time does.
@@ -452,6 +503,10 @@ async fn look(app: &App, id: Uuid) -> Result<()> {
         noted(&mut tx, &command, "not_known", None).await?;
     }
     tx.commit().await?;
+    // Harbor has seen it there. What becomes of it is up to a person.
+    if command.still.as_deref() == Some("too_late") {
+        return Ok(());
+    }
     let Some(sent_at) = command.sent_at else { return Ok(()) };
     let Some(link) = link(&mut *app.pool.acquire().await?, command.club_id).await? else { return Ok(()) };
     let late = match link.connector.about().can(command.act.kind()) {
@@ -638,6 +693,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SentFi
 #[utoipa::path(get, path = "/v1/requests/{id}", operation_id = "readRequest", tag = "Working in front", params(("id" = Uuid, Path)),
     responses((status = 200, body = SentRequest), (status = 404, body = Problem)))]
 pub async fn one(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<SentRequest>> {
+    caller.need_any(&["desk.use"])?;
     let mut db = app.pool.acquire().await?;
     let command = read(&mut db, id).await?;
     caller.need_of("desk.use", command.club_id, "request")?;
@@ -651,6 +707,7 @@ pub async fn one(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -
 #[utoipa::path(post, path = "/v1/requests/{id}/told", operation_id = "toldAboutRequest", tag = "Working in front", params(("id" = Uuid, Path)),
     responses((status = 200, body = SentRequest), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn told(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
     let command = read(&mut *app.pool.acquire().await?, id).await?;
     caller.need_of("desk.use", command.club_id, "request")?;
     let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/requests/{id}/told"));
@@ -677,6 +734,7 @@ pub struct SettleRequest {
 #[utoipa::path(post, path = "/v1/requests/{id}/settle", operation_id = "settleRequest", tag = "Working in front", params(("id" = Uuid, Path)), request_body = SettleRequest,
     responses((status = 200, body = SentRequest), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettleRequest>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
     let before = read(&mut *app.pool.acquire().await?, id).await?;
     let club = before.club_id;
     caller.need_of("desk.use", club, "request")?;

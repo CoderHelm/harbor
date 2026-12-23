@@ -274,7 +274,11 @@ async fn money_in_the_hand_is_refused_wherever_the_other_system_bills(pool: PgPo
     let says = "Take this payment in your current system. It bills this person, and would charge the same amount again.";
     assert_eq!((no.status.as_u16(), &no.body["detail"]), (409, &json!(says)), "{}", no.body);
 
-    let deposit = json!({ "club_id": c.f.club, "kind": "check", "amount_minor": 8000, "received_on": common::day(), "payment_ids": [] });
+    let accounts = c.person.get(&format!("/v1/billing/accounts?person_id={}", c.f.ada)).await.body;
+    assert_eq!(accounts[0]["takes_at_most_minor"], 0, "{accounts}");
+    assert_eq!(c.person.get(&format!("/v1/billing/matching?club_id={}", c.f.club)).await.body["billed_elsewhere"], true);
+    let today = chrono::Utc::now().with_timezone(&chrono_tz::America::New_York).date_naive();
+    let deposit = json!({ "club_id": c.f.club, "kind": "check", "amount_minor": 8000, "received_on": today, "payment_ids": [] });
     let made = c.person.send("POST", "/v1/billing/deposits", Some(deposit)).await;
     assert_eq!(made.status, 201, "{}", made.body);
     let path = format!("/v1/billing/deposits/{}/match", made.body["id"].as_str().unwrap());
@@ -292,4 +296,74 @@ async fn money_in_the_hand_is_refused_wherever_the_other_system_bills(pool: PgPo
     let bill: Uuid = sqlx::query_scalar("SELECT id FROM billing.invoice_standing WHERE open_minor > 0").fetch_one(&c.f.pool).await.unwrap();
     assert_eq!(c.send(Uuid::now_v7(), hand(2600, Some(&json!(bill)))).await.status, 409, "the rest would be for the other debt");
     assert_eq!(c.send(Uuid::now_v7(), hand(2500, Some(&json!(bill)))).await.status, 201);
+}
+
+/// The answer is lost, somebody looks and finds nothing, and it arrives beside the one that was asked for again.
+#[sqlx::test]
+async fn a_payment_that_arrives_after_it_was_called_not_done_is_shown_to_a_person(pool: PgPool) {
+    let c = club(pool, false).await;
+    c.there("/people/owes", json!({ "person": "P1", "amount_minor": 16_000 })).await;
+    c.f.next(&[Fault::Late(3000)]).await;
+    let first = c.pay(8000).await;
+    c.later(30).await;
+    assert_eq!(c.settle(&c.person, &first, false).await.status, 200);
+    assert_eq!(c.pay(8000).await.body["state"], "done");
+    c.later(3000).await;
+    assert_eq!(c.payments().await.len(), 2);
+    let open = c.request(&first).await;
+    assert!(open["state"] == "checking" && open["by_hand"].as_str().unwrap().contains("arrived there after"), "{open}");
+    assert_eq!(c.staff.get("/v1/requests?open=true").await.body[0]["person"], "Ada Moss");
+    assert!(c.switch().await.unwrap_err().contains("Ada Moss"));
+    // One was given back there.
+    assert_eq!(c.settle(&c.person, &first, false).await.status, 200);
+    c.later(4000).await;
+    assert_eq!(c.request(&first).await["state"], "refused", "nobody is asked twice about the same one");
+}
+
+/// Money for what came over from the other system is taken there. What Harbor sold is paid here.
+#[sqlx::test]
+async fn the_front_desk_takes_no_cash_for_a_debt_of_the_other_system(pool: PgPool) {
+    let c = club(pool, false).await;
+    let owe = async |amount: i64, opening: bool| {
+        let mut tx = c.f.pool.begin().await.unwrap();
+        let txn = Uuid::now_v7();
+        for (code, account, n) in [("receivable", Some(c.account), amount), ("other_income", None, -amount)] {
+            sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor) VALUES ($1, $2, current_date, $3, $4, $5, 'USD', '{}')")
+                .bind(Uuid::now_v7())
+                .bind(txn)
+                .bind(code)
+                .bind(account)
+                .bind(n)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        if opening {
+            sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
+            sqlx::query("INSERT INTO billing.opening_balance (id, account_id, amount_minor, as_of) VALUES ($1, $2, $3, current_date)")
+                .bind(Uuid::now_v7())
+                .bind(c.account)
+                .bind(amount)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+    };
+    sqlx::query("INSERT INTO desk.club_pay_method (club_id, method) VALUES ($1, 'cash'), ($1, 'check') ON CONFLICT DO NOTHING")
+        .bind(c.f.club)
+        .execute(&c.f.pool)
+        .await
+        .unwrap();
+    let take = async |how: &str, amount: i64| {
+        let body = json!({ "club_id": c.f.club, "person_id": c.f.ada, "payments": [{ "method": how, "amount_minor": amount, "reference": "1042" }] });
+        c.person.send("POST", "/v1/desk/payments", Some(body)).await
+    };
+    owe(12_900, true).await;
+    let no = take("cash", 12_900).await;
+    assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("not_possible_there")), "{}", no.body);
+    owe(700, false).await;
+    assert_eq!(take("cash", 701).await.status, 409);
+    let paid = take("check", 700).await;
+    assert_eq!(paid.status, 201, "{}", paid.body);
 }

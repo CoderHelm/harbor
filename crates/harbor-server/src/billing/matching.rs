@@ -300,6 +300,8 @@ pub struct DepositRow {
 
 #[derive(Serialize, ToSchema)]
 pub struct Matching {
+    /// Another system still bills at this club. Money for what it bills is taken there and not put on an account here.
+    pub billed_elsewhere: bool,
     pub payouts: Vec<PayoutRow>,
     pub problems: Vec<PayoutLine>,
     /// Card and bank payments that no payout has held after a week.
@@ -359,7 +361,8 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
     .await?;
     let sql = format!("{DEPOSITS} WHERE d.club_id = $1 ORDER BY d.state DESC, d.received_on DESC, d.id DESC LIMIT 60");
     let deposits = sqlx::query_as(fixed(sql)).bind(q.club_id).fetch_all(&app.pool).await?;
-    Ok(Json(Matching { payouts, problems, late, by_hand, deposits }))
+    let billed_elsewhere = sqlx::query_scalar("SELECT coalesce(platform.runner($1, 'payments') = 'there', false)").bind(q.club_id).fetch_one(&app.pool).await?;
+    Ok(Json(Matching { billed_elsewhere, payouts, problems, late, by_hand, deposits }))
 }
 
 const DEPOSITS: &str =

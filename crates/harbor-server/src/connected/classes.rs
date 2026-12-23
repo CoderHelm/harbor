@@ -9,6 +9,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::command::{Command, New, open};
+use super::rehearsal::Would;
 use super::{About, Link, link, not_there, rehearsal, their_id};
 use crate::error::{Error, Result};
 use crate::imports;
@@ -42,6 +43,19 @@ fn about(s: &Session, person: Uuid) -> About {
     About { club: s.club_id, area: "classes", person: Some(person), activity: Some(s.activity_id) }
 }
 
+/// Works out on the facts of now what Harbor would say. Should it fail, the request goes on without it.
+async fn compared(tx: &mut PgConnection, command: Uuid, would: impl AsyncFnOnce(&mut PgConnection) -> Result<Would>) -> Result<()> {
+    sqlx::query("SAVEPOINT would").execute(&mut *tx).await?;
+    match would(&mut *tx).await {
+        Ok(would) => rehearsal::keep(tx, command, &would).await,
+        Err(e) => {
+            tracing::warn!(%command, error = %e, "what Harbor would say could not be worked out");
+            sqlx::query("ROLLBACK TO SAVEPOINT would").execute(tx).await?;
+            Ok(())
+        }
+    }
+}
+
 /// Asks for a place. The other system's rules and prices count, not Harbor's.
 pub async fn book(tx: &mut PgConnection, link: &Link, s: &Session, b: &NewBooking, actor: &Value, member: Option<Uuid>) -> Result<Command> {
     if let Some(holder) = b.booked_by_id
@@ -68,15 +82,7 @@ pub async fn book(tx: &mut PgConnection, link: &Link, s: &Session, b: &NewBookin
         member,
     };
     let made = open(tx, link, new).await?;
-    // Worked out now, on the facts of now. Should it fail, the booking goes on without it.
-    sqlx::query("SAVEPOINT would").execute(&mut *tx).await?;
-    match bookings::would(tx, s, b).await {
-        Ok(would) => rehearsal::keep(tx, made.id, &would).await?,
-        Err(e) => {
-            tracing::warn!(command = %made.id, error = %e, "what Harbor would say could not be worked out");
-            sqlx::query("ROLLBACK TO SAVEPOINT would").execute(&mut *tx).await?;
-        }
-    }
+    compared(tx, made.id, async |tx| bookings::would(tx, s, b).await).await?;
     Ok(made)
 }
 
@@ -104,6 +110,7 @@ pub async fn cancel(tx: &mut PgConnection, link: &Link, s: &Session, b: &Place, 
     let act = Act::CancelBooking { booking, person, session };
     let asked = json!(AskedOf { session_id: s.id, booking_id: b.id, waive: None, state: None });
     let made = open(tx, link, New { about: about(s, b.person_id), key: key(s, b.person_id), subject: b.id, act, asked, actor, payer: None, member }).await?;
+    compared(tx, made.id, async |tx| bookings::would_cost(tx, s, b, false).await).await?;
     Ok(made)
 }
 
@@ -126,6 +133,9 @@ pub async fn came(tx: &mut PgConnection, link: &Link, s: &Session, b: &Place, m:
     let asked = json!(AskedOf { session_id: s.id, booking_id: b.id, waive: None, state: Some(m.state.clone()) });
     let made =
         open(tx, link, New { about: about(s, b.person_id), key: key(s, b.person_id), subject: b.id, act, asked, actor, payer: None, member: None }).await?;
+    if !came {
+        compared(tx, made.id, async |tx| bookings::would_cost(tx, s, b, true).await).await?;
+    }
     Ok(made)
 }
 

@@ -29,7 +29,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
           ]} />
         </Section>
       )}
-      {waiting.length > 0 && <Section title="Whose money is this?"><List label="Whose money is this?" rows={waiting} id={(d) => d.id} name={(d) => d.reference ?? how[d.kind]} sub={(d) => how[d.kind]} open={setWire} columns={[{ name: "Received", cell: (d) => date(d.received_on) }, { name: "Amount", right: true, phone: true, cell: (d) => money(d.amount_minor, d.currency) }]} /></Section>}
+      {waiting.length > 0 && <Section title="Whose money is this?">{m.billed_elsewhere && <p>Your current system still bills at this club. Record money for what it bills there, or it charges the same amount again. Here you can put it on what Harbor billed, such as the shop.</p>}<List label="Whose money is this?" rows={waiting} id={(d) => d.id} name={(d) => d.reference ?? how[d.kind]} sub={(d) => how[d.kind]} open={setWire} columns={[{ name: "Received", cell: (d) => date(d.received_on) }, { name: "Amount", right: true, phone: true, cell: (d) => money(d.amount_minor, d.currency) }]} /></Section>}
       {m.late.length > 0 && <Section title="Paid, and not in the bank yet"><List label="Paid, and not in the bank yet" rows={m.late} id={(p) => p.payment_id} name={(p) => p.payer ?? "Unknown"} sub={(p) => date(p.taken_on)} to={(p) => `/payments?open=${p.payment_id}`} columns={[{ name: "Waiting", cell: (p) => <Problem>{many(p.days, "day")}</Problem> }, { name: "Amount", right: true, phone: true, cell: (p) => money(p.amount_minor, p.currency) }]} /></Section>}
       <Section title="Cash and checks to deposit">{m.by_hand.length ? <List label="Cash and checks to deposit" rows={m.by_hand} id={(p) => p.payment_id} name={(p) => p.payer ?? "Unknown"} sub={(p) => [how[p.how], p.reference].filter(Boolean).join(", ")} to={(p) => `/payments?open=${p.payment_id}`} columns={[{ name: "Taken", cell: (p) => date(p.taken_on) }, { name: "Amount", right: true, phone: true, cell: (p) => money(p.amount_minor, p.currency) }]} /> : <p className="quiet">None.</p>}</Section>
       <Section title="Payouts">{m.payouts.length ? (
@@ -85,6 +85,7 @@ function Whose({ deposit: d, onClose }: { deposit: Deposit; onClose: () => void 
   const query = company ? { company_id: company } : { person_id: who?.id };
   const accounts = useQuery({ queryKey: ["billing", "accounts", query], enabled: Boolean(who || company), queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query } })) });
   const [chosen, setChosen] = useState(""), account = accounts.data?.find((a) => a.id === chosen) ?? accounts.data?.[0];
+  const most = account?.takes_at_most_minor, there = most != null && d.amount_minor > most;
   const save = useDo((_: void, key) => ask(api.POST("/v1/billing/deposits/{id}/match", { params: { path: { id: d.id } }, headers: key, body: { account_id: account!.id, invoice_id: null } })), () => { toast("Put on the account."); onClose(); });
   return (
     <Dialog title={`Whose is ${money(d.amount_minor, d.currency)}?`} onClose={onClose}>
@@ -94,8 +95,9 @@ function Whose({ deposit: d, onClose }: { deposit: Deposit; onClose: () => void 
         {Boolean(companies.data?.length) && <Choose label="Or a company" value={company} onChange={(e) => { setCompany(e.target.value); setWho(null); }}><option value="">None</option>{companies.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
         {(accounts.data?.length ?? 0) > 1 && <Choose label="Account" value={account?.id} onChange={(e) => setChosen(e.target.value)}>{accounts.data?.map((a) => <option key={a.id} value={a.id}>{a.club}</option>)}</Choose>}
         {accounts.data && (account ? <p>{account.owes_minor > 0 ? `Owes ${money(account.owes_minor, account.currency)}.` : "Owes nothing. It is kept as credit."}</p> : <p className="problem">There is no account to put it on.</p>)}
+        {there && <p className="problem">Record this in your current system. It bills this person, and would charge the same amount again.</p>}
         <Wrong error={save.error} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={save.isPending} disabled={!account}>Put it on the account</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={save.isPending} disabled={!account || there}>Put it on the account</Button></footer>
       </form>
     </Dialog>
   );

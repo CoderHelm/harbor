@@ -299,6 +299,15 @@ pub struct Made {
     pub waiting: bool,
     /// The place in line, when it is said.
     pub in_line: Option<i32>,
+    /// What cancelling late or not coming cost there. None when the answer does not say.
+    pub cost: Option<Cost>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cost {
+    pub fee_minor: i64,
+    /// The session counts as used.
+    pub loses_session: bool,
 }
 
 /// Why something was refused. Programs go by it, so a reason is never renamed.

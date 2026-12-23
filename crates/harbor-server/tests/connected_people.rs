@@ -4,10 +4,10 @@
 mod common;
 
 use common::front::{Front, followed_with};
-use common::{Client, Reply, actor, folder, with_key};
+use common::{A_NEW_KEY, Client, Reply, actor, folder, with_key};
 use harbor::connected::command::due;
 use harbor::imports::run_folder;
-use harbor_core::acting::faults::Fault;
+use harbor_core::acting::faults::{Fault, Other};
 use harbor_core::acting::pretend::{Membership, Person, System};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -47,7 +47,8 @@ async fn club(pool: PgPool) -> Club {
     f.faults(system, &[]).await;
     let membership = sqlx::query_scalar("SELECT id FROM memberships.membership").fetch_one(&f.pool).await.unwrap();
     let plan = sqlx::query_scalar("SELECT id FROM catalog.plan").fetch_one(&f.pool).await.unwrap();
-    let staff = with_key(&f.app, &["people.read", "people.write", "memberships.read", "memberships.write", "desk.use"]).await;
+    let staff =
+        with_key(&f.app, &["people.read", "people.write", "memberships.read", "memberships.write", "desk.use"]).await.with("idempotency-key", A_NEW_KEY);
     Club { f, staff, membership, plan }
 }
 
@@ -55,7 +56,7 @@ impl Club {
     async fn with_version(&self, table: &str, id: Uuid) -> Client {
         let sql = format!("SELECT version FROM {table} WHERE id = $1");
         let version: i32 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(id).fetch_one(&self.f.pool).await.unwrap();
-        Client { app: self.f.app.clone(), headers: self.staff.headers.clone() }.with("if-match", &format!("\"{version}\""))
+        Client { app: self.f.app.clone(), headers: self.staff.headers.clone() }.with("if-match", &format!("\"{version}\"")).with("idempotency-key", A_NEW_KEY)
     }
     async fn change(&self, what: Value) -> Reply {
         let mut body = json!({ "reason": "They asked at the desk" });
@@ -161,7 +162,7 @@ async fn what_the_other_system_cannot_be_told_is_refused_before_it_is_saved(pool
     }
     let shown = c.staff.send("POST", &path, Some(json!({ "kind": "cancel", "last_day": common::day() + chrono::Days::new(40) }))).await;
     assert_eq!(shown.status, 200, "{}", shown.body);
-    assert_eq!((c.count("platform.command").await, c.f.system().await.other.changes), (0, 0), "looking asks for nothing");
+    assert_eq!((c.count("platform.command").await, Other::changes(&c.f.system().await.other)), (0, 0), "looking asks for nothing");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

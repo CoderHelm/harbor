@@ -308,19 +308,35 @@ fn about(s: &Session, person: Uuid) -> About {
 
 /// What Harbor would say to this if it decided. It changes nothing.
 pub(crate) async fn would(db: &mut PgConnection, s: &Session, b: &NewBooking) -> Result<Would> {
-    let no = |words: String| Would { says: "refused", words: Some(words) };
+    let no = |words: String| Would { says: "refused", words: Some(words), minor: None };
     let asked = ask(db, s, b.person_id, true).await?;
     if !asked.refusals.is_empty() {
         return Ok(no(asked.refusals.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ")));
     }
     if s.taken < s.capacity {
-        return Ok(Would { says: "booked", words: None });
+        return Ok(Would { says: "booked", words: None, minor: None });
     }
     let open = Utc::now() <= rules::terms(db, s.activity_id, s.club_id).await?.waitlist_until(s.starts_at);
     if b.or_wait && s.waiting < s.waitlist_size && open {
-        return Ok(Would { says: "waiting", words: None });
+        return Ok(Would { says: "waiting", words: None, minor: None });
     }
     Ok(no(format!("{} is full.", s.name)))
+}
+
+/// What Harbor would charge for giving this place up now, or for not having come. It changes nothing.
+pub(crate) async fn would_cost(db: &mut PgConnection, s: &Session, b: &Place, missed: bool) -> Result<Would> {
+    let terms = rules::terms(db, s.activity_id, s.club_id).await?;
+    let late = b.state == "booked" && Utc::now() > terms.free_until(s.starts_at);
+    let cost = match (missed, b.enrolment_id) {
+        (true, None) => terms.no_show.as_str(),
+        (false, _) if late => terms.late_cancel.as_str(),
+        _ => "none",
+    };
+    Ok(match cost {
+        "fee" => Would { says: "fee", words: None, minor: terms.fee_minor },
+        "lose_session" => Would { says: "lose_session", words: None, minor: None },
+        _ => Would { says: "free", words: None, minor: None },
+    })
 }
 
 /// Books a place under this id, or joins the waitlist. The caller holds the session.

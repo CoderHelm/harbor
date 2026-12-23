@@ -15,7 +15,6 @@ use uuid::Uuid;
 
 use crate::access::{self, AtClub, Club};
 use crate::address::Address;
-use crate::address::Address;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begun, event};
@@ -47,7 +46,7 @@ pub struct SignLink {
 
 impl FromRequestParts<App> for SignLink {
     type Rejection = Error;
-    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
+    async fn from_request_parts(parts: &mut Parts, _: &App) -> Result<Self> {
         let Address(from) = Address::of(parts);
         let read = |name: &str| parts.headers.get(name).and_then(|v| v.to_str().ok()).map(auth::hash);
         Ok(Self { token: read("x-harbor-link").ok_or_else(no_link)?, pass: read("x-harbor-pass"), from })
@@ -1080,6 +1079,12 @@ mod tests {
             handed: handed.into(),
             sent_to: to.map(Into::into),
             made_by: json!({ "name": "Marta Quill" }),
+            purpose: "sign".into(),
+            asks_code: false,
+            proven: false,
+            code_sent_to: None,
+            electronic_at: None,
+            electronic: None,
         };
         assert_eq!(link("email", Some("ada@example.com")).how(), "With a link that Harbor sent to ada@example.com, asked for by Marta Quill");
         assert!(link("by_hand", None).how().contains("Marta Quill passed on by hand"));

@@ -46,19 +46,23 @@ export function WayFields({ its, club, due, back, wrong }: { its: ReturnType<typ
 
 /** Money toward what somebody owes. */
 export function DeskPayment({ club, point, payer, onClose, onPaid }: { club: Club; point?: string; payer: Schemas["Payer"]; onClose: () => void; onPaid: () => void }) {
-  const [amount, setAmount] = useState<number | null>(payer.owes_minor);
+  const most = Math.min(payer.owes_minor, payer.takes_at_most_minor ?? payer.owes_minor), there = payer.owes_minor - most;
+  const [amount, setAmount] = useState<number | null>(most);
   const its = useWay(club.id, [], false);
   const pay = useChange((sum: number, key) => ask(api.POST("/v1/desk/payments", { headers: key, body: { club_id: club.id, point_id: point, person_id: payer.person_id, payments: its.payment(sum) ?? [] } })), {
     fresh: ["person", "people", "sales", "drawers"], done: (sale) => { toast(`${money(sale.total_minor, club.currency)} taken. Receipt ${sale.number}.`); onPaid(); },
   });
   return (
     <Dialog title={`Payment from ${payer.name}`} onClose={onClose}>
+      {there > 0 && <p className="problem">Take {money(there, club.currency)} in your current system. It bills this person, and would charge the same amount again.</p>}
+      {most <= 0 ? <footer><Button onClick={onClose}>Close</Button></footer> : (
       <form onSubmit={(e) => { e.preventDefault(); if (amount) pay.go(amount); }} noValidate>
-        <MoneyField label="Amount" currency={club.currency} value={amount} onChange={setAmount} hint={<>Owes {money(payer.owes_minor, club.currency)}. {amount !== payer.owes_minor && <TextButton onClick={() => setAmount(payer.owes_minor)}>All of it</TextButton>}</>} />
+        <MoneyField label="Amount" currency={club.currency} value={amount} onChange={setAmount} hint={<>Owes {money(most, club.currency)}{there > 0 && " here"}. {amount !== most && <TextButton onClick={() => setAmount(most)}>All of it</TextButton>}</>} />
         <WayFields its={its} club={club} due={amount ?? 0} wrong={pay.wrong} />
         {pay.error && !pay.wrong("reference") && <Failed error={pay.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" disabled={!amount || !its.method} busy={pay.busy}>Take {amount ? money(amount, club.currency) : "payment"}</Button></footer>
       </form>
+      )}
     </Dialog>
   );
 }

@@ -63,7 +63,7 @@ pub async fn keep(tx: &mut PgConnection, actor: &Value, by: Holder, people: &[Uu
     // The id is random and says nothing about anybody.
     let all: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
         "INSERT INTO access.pass AS p (id, session_id, holder_id, person_id, moved, good_until)
-         SELECT gen_random_uuid(), $2, $1, who, $4, now() + make_interval(days => $5) FROM unnest($3::uuid[]) who
+         SELECT gen_random_uuid(), $2, $1, who, $4, now() + make_interval(days => $5) FROM (SELECT DISTINCT unnest($3::uuid[]) AS who) w
          ON CONFLICT (holder_id, person_id) WHERE ended_at IS NULL DO UPDATE SET good_until = excluded.good_until
          RETURNING p.person_id, p.id, p.created_at = now()",
     )

@@ -153,18 +153,21 @@ The other system takes them, by its own payment call and from what the payer has
 - **A bank debit stays `checking` until the bank has said how it ended.** Harbor looks again by itself. When it comes back, a person ends the request and tells the payer.
 - **Twice there is never a yes.** It goes on the staff list with the payer's name, for somebody to give one back.
 - **Not found is not a no.** Only a person who signed in within the last 10 minutes says how a request about money ended, with a note, and never a key. Harbor looks there once more before it believes them. While a bank is still at it, nobody can say it.
+- **One that arrives after all is not missed.** When a person said that it was not done, Harbor goes on looking for 70 days. If it turns up, it is back on the staff list and the club cannot switch until somebody has dealt with it.
 - **A payment that cannot be sent now is refused,** and never kept for later. While one is open, the club cannot switch.
 - **Giving money back** is done there.
 
-**Cash, checks and transfers are refused in Harbor for every payer that the other system bills,** also where nothing is passed on. Written down only here, the other system would charge for them again. A deposit for such a payer stays on the list. What Harbor billed itself, such as the shop or a gift card, takes money as always.
+**Cash, checks and transfers are refused in Harbor for every payer that the other system bills,** also where nothing is passed on. Written down only here, the other system would charge for them again. This holds at the front desk too. A deposit for such a payer stays on the list. What Harbor billed itself, such as the shop or a gift card, takes money as always.
 
 ## Rehearsal
 
 While connected, Harbor also works out what it would have said to a booking itself, at the same moment and on the same facts. It never acts on it. When it cannot be worked out, the booking goes on without it. GitHub did the same with [reads only](https://blog.github.com/developer-skills/application-development/scientist/), for the same reason: a trial may not change anything.
 
+It does the same with **what giving a place up late costs, and what not coming costs.** When the other system does not say what it charged, nothing is compared. The page then says how often that was, and how much Harbor would have charged, so that somebody looks at a few of them there.
+
 `GET /v1/clubs/{id}/front/compared` says how many were compared, how many agreed, and where they did not. A difference stays open until somebody says why, and an open one stops the switch.
 
-**Not compared yet:** doors, and what a membership costs. Amounts are compared by the [billing check](12-side-by-side.md) before every switch.
+**Not compared yet:** doors, and the price of a membership. Amounts are compared by the [billing check](12-side-by-side.md) before every switch.
 
 A rehearsal of the whole switch is refused while something is passed on, because Harbor would decide for a moment. Do it before.
 
@@ -211,7 +214,8 @@ The last column is the test that proves it. A row without one is not proven yet.
 | Its own run charges what was just paid? | It took the payment itself, so nothing is owed | `a_debt_is_paid_there_once_and_its_own_run_charges_nobody_again` |
 | One payment there twice? | It is no yes. A person gives one back | `a_payment_that_is_there_twice_is_on_the_list_with_the_payer` |
 | A bank that returns a debit? | It is open until the bank has said how it ended | `a_bank_debit_is_open_until_the_bank_has_said_how_it_ended`, `a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person` |
-| Cash taken here and charged there? | Harbor refuses it while the other system bills | `money_in_the_hand_is_refused_wherever_the_other_system_bills`, `money_that_harbor_cannot_write_there_is_refused` |
+| Cash taken here and charged there? | Harbor refuses it while the other system bills, also at the front desk | `the_front_desk_takes_no_cash_for_a_debt_of_the_other_system`, `money_in_the_hand_is_refused_wherever_the_other_system_bills`, `money_that_harbor_cannot_write_there_is_refused` |
+| It arrives after somebody said that it was not done? | Harbor goes on looking, and a person hears of it | `a_payment_that_arrives_after_it_was_called_not_done_is_shown_to_a_person` |
 | Somebody says too early that nothing was taken? | A person says it, never a key, and Harbor looks there first | `harbor_looks_there_before_it_believes_that_nothing_was_taken`, `a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person` |
 | Money carried over a switch? | It is never held, and a switch waits until its end is known | `nothing_about_money_waits_for_a_switch`, `a_switch_waits_for_money_and_names_the_payer` |
 | A debit still open there, and a bill from Harbor? | Harbor bills nobody whose last payment there is open, or of whom nobody has said it | `nobody_is_billed_while_their_last_payment_there_is_open`, `the_other_system_fills_the_list_of_last_payments` |
@@ -229,6 +233,7 @@ The last column is the test that proves it. A row without one is not proven yet.
 | A stop in the middle? | Whatever was `sent` when Harbor stopped becomes `not_known` and is looked up | `what_stopped_halfway_goes_on` |
 | A booking in the middle of a switch? | It is made once: there before it, or in Harbor after it | `a_booking_in_the_middle_of_a_switch_is_made_once_in_harbor` |
 | A difference nobody noticed? | It is listed and stops the switch until somebody says why | `what_harbor_would_have_said_is_compared_and_looked_at_before_a_switch` |
+| A fee that Harbor would charge and the other system does not? | It is a difference like any other | `what_a_late_cancel_costs_is_compared_with_what_harbor_would_charge` |
 | An answer on its way when the button is pressed? | The switch waits for it, up to a minute | `a_switch_waits_for_the_last_answer_and_then_harbor_decides` |
 | Who asked for it? | The activity log names whoever asked, and says how it ended | `the_log_says_who_asked_and_how_it_ended` |
 | A switch while something is open? | The database refuses it. What is held goes on once, in the system that then decides | `harbor_takes_over_only_when_nothing_is_on_its_way`, `what_a_switch_held_goes_on_once_in_the_system_that_decides` |
@@ -247,7 +252,7 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | Route | What it does |
 | --- | --- |
 | `POST /clubs/{id}/known` | Says that the club moves from the pretend system. The club needs a move. After it, `PUT /v1/clubs/{id}/front` of Harbor chooses what is passed on |
-| `PUT /clubs/{id}/system` | What the system knows: `people`, `sessions`, `bookings`, `memberships`, `prices`, `payments`. All can be left out. A person has `owes_minor`, and `by_bank` when they pay by bank debit |
+| `PUT /clubs/{id}/system` | What the system knows: `people`, `sessions`, `bookings`, `memberships`, `prices`, `payments`, `late_fee_minor`. All can be left out. A person has `owes_minor`, and `by_bank` when they pay by bank debit |
 | `GET /clubs/{id}/system` | Everything in it now, with visits and payments. A payment has `person`, `amount_minor`, `at`, `by` (`staff`, `run` or `program`), the `note` with Harbor's reference, and `state` (`collected`, `on_its_way`, `returned`) |
 | `PUT /clubs/{id}/next` | A list, one for each of the next calls: `"down"`, `"lost_on_the_way"`, `"answer_lost"`, `"twice"`, `{"late": 8}`, `{"slow": 3}`, `"nonsense"`, `"bad_gateway"`, `"bad_gateway_after"`, `"wrong_key"` |
 | `POST /clubs/{id}/staff/payments/new` | Its own staff take a payment: `person`, `amount_minor`. `bookings/new` and the others work the same way |
@@ -265,6 +270,6 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | Classes | Booking, cancelling, the waitlist and who came, for staff. Members get it with the member routes. Moving somebody up, choosing a spot, letting somebody in against the rules and waiving a late cancel are done in the other system, and Harbor says so |
 | Memberships and people | Adding and changing a person, a freeze and its end, a last day and a sale at the usual price, for staff. Contacts, notes and everything else about a person are changed in the other system |
 | Payments | A payment from what is on file, with the pretend system. Off for every real one. Giving back is not built |
-| Rehearsal | Built for bookings. Doors and prices are not compared |
+| Rehearsal | Built for bookings and for what a late cancel or not coming costs. Doors are not compared |
 | The switch | Built as part of the switch of a [move](05-moving-your-data.md), with the quiet minute, what is in the way and the way back. How the last payment of each payer ended is asked of a person, and of the pretend system |
 | The page for it | Not built. The routes are there |

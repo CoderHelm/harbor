@@ -8,6 +8,7 @@ import { Ask } from "./ask";
 import { Billing } from "./billing";
 import { Classes } from "./classes";
 import { Files } from "./files";
+import { InFront } from "./front";
 import { MoveForm } from "./list";
 import { Look } from "./look";
 import { Steps } from "./steps";
@@ -25,14 +26,14 @@ export function MoveOf() {
   if (!q.data) return <Page title="Move">{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={8} />}</Page>;
   const m = q.data, to = `/move/club/${id}`, [view = "", inner] = rest.split("/");
   const page = {
-    "": <Steps move={m} onEdit={() => setEditing(true)} />, ask: <Ask move={m} />, files: <Files move={m} />, look: <Look move={m} />, billing: <Billing move={m} />, classes: <Classes move={m} />,
+    "": <Steps move={m} onEdit={() => setEditing(true)} />, ask: <Ask move={m} />, files: <Files move={m} />, look: <Look move={m} />, billing: <Billing move={m} />, classes: <Classes move={m} />, front: <InFront move={m} />,
     switch: inner ? <TurnView move={m} turn={inner} /> : <Switch move={m} />, after: <After move={m} />,
   }[view];
   return (
     <Page title={m.name} about={m.state === "preparing" ? `Moves to Harbor on ${date(m.switch_on)}. Your current system runs it until then.` : m.state === "switched" ? "Run by Harbor. The move is still open." : `${stateWords[m.state] ?? m.state}.`}>
       <Views label="Move" items={[
         { to, name: "Steps", end: true }, { to: `${to}/ask`, name: "Ask" }, { to: `${to}/files`, name: "Files" }, { to: `${to}/look`, name: "Look" }, { to: `${to}/billing`, name: "Billing" },
-        { to: `${to}/classes`, name: "Classes" }, { to: `${to}/switch`, name: "Switch" }, { to: `${to}/after`, name: "After" },
+        { to: `${to}/classes`, name: "Classes" }, { to: `${to}/front`, name: "In front" }, { to: `${to}/switch`, name: "Switch" }, { to: `${to}/after`, name: "After" },
       ]} />
       {page ?? <Empty title="There is nothing at this address" />}
       {editing && <MoveForm move={m} onClose={() => setEditing(false)} />}

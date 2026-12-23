@@ -173,7 +173,8 @@ async fn a_childs_code_ends_on_the_18th_birthday_in_the_club(pool: PgPool) {
     let p = family(pool).await;
     let db = &p.app.pool;
     let (phone, side) = (Phone::of(&p, p.ada).await, door(&p).await);
-    let (own, childs) = (phone.pass(&p, p.ada).await, phone.pass(&p, p.leo).await);
+    phone.pass(&p, p.ada).await;
+    let childs = phone.pass(&p, p.leo).await;
     assert_eq!(check(&side, &phone.code(childs, Utc::now())).await, "ok");
     // These two clubs never have the same day, so this works at any hour. In the first the birthday has begun.
     for (zone, n, says) in [("Pacific/Kiritimati", 1, "pass_ended"), ("Pacific/Pago_Pago", 2, "ok")] {
