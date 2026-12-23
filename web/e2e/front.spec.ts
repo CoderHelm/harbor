@@ -127,7 +127,8 @@ test("no switch in the middle of a payment, and it is taken once", async () => {
     expect(passed.ok(), `${gate}: ${await passed.text()}`).toBe(true);
   }
   const account = (await get<{ id: string }[]>(`/v1/billing/accounts?person_id=${ids.L3}`))[0]!.id;
-  await tell("next", "PUT", [{ slow: 14 }]);
+  // Harbor first asks for the payments and the memberships that are there already. The payment itself is slow.
+  await tell("next", "PUT", [{ slow: 0 }, { slow: 0 }, { slow: 14 }]);
   const paying = await post("/v1/payments", { account_id: account, amount_minor: 8000, how: "stored" });
   expect(paying.status(), await paying.text()).toBe(202);
   await page.goto(`/move/club/${move}/switch`);
