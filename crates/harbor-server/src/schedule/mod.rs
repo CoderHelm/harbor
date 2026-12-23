@@ -18,6 +18,7 @@ pub mod sessions;
 pub mod setup;
 pub mod teams;
 pub mod time;
+pub mod uncovered;
 
 use std::time::Instant;
 
@@ -80,6 +81,8 @@ pub fn routes() -> OpenApiRouter<App> {
         .routes(routes!(instructors::set_hours))
         .routes(routes!(instructors::add_away))
         .routes(routes!(instructors::end_away))
+        .routes(routes!(uncovered::preview))
+        .routes(routes!(uncovered::list, uncovered::settle))
         .routes(routes!(instructors::add_rate))
         .routes(routes!(instructors::my_day))
         .routes(routes!(instructors::exceptions))
@@ -119,16 +122,23 @@ pub fn routes() -> OpenApiRouter<App> {
 pub struct By {
     actor: Value,
     pub quiet: bool,
+    /// Whether people hear of it. When they do not, every event says `"tell": false`, and no message goes out for it.
+    pub tells: bool,
 }
 
 impl By {
     pub fn quietly(actor: Value) -> Self {
-        Self { actor, quiet: true }
+        Self { actor, quiet: true, tells: false }
+    }
+
+    /// The same person, telling others of what they do or not.
+    pub fn telling(actor: Value, tells: bool) -> Self {
+        Self { actor, quiet: false, tells }
     }
 }
 impl From<Value> for By {
     fn from(actor: Value) -> Self {
-        Self { actor, quiet: false }
+        Self { actor, quiet: false, tells: true }
     }
 }
 impl std::ops::Deref for By {
@@ -138,8 +148,14 @@ impl std::ops::Deref for By {
     }
 }
 
-pub async fn event(tx: &mut PgConnection, by: &By, kind: &str, subject: (&str, Uuid), sequence: i32, data: Value) -> Result<()> {
-    if by.quiet { Ok(()) } else { crate::change::event(tx, by, kind, subject, sequence, data).await }
+pub async fn event(tx: &mut PgConnection, by: &By, kind: &str, subject: (&str, Uuid), sequence: i32, mut data: Value) -> Result<()> {
+    if by.quiet {
+        return Ok(());
+    }
+    if !by.tells {
+        data["tell"] = json!(false);
+    }
+    crate::change::event(tx, by, kind, subject, sequence, data).await
 }
 
 /// A club, as the schedule needs it.

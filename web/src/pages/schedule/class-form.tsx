@@ -58,7 +58,7 @@ export function ClassForm({ club, start, weekly: always, offering, onClose }: { 
   const ready = Boolean(activity && day && /^\d{2}:\d{2}$/.test(time));
 
   const span = useSpan(club, day ?? "", day ?? "");
-  const hit = !weekly && ready && span.data ? clash(span.data, { id: "", turnover_minutes: here?.turnover_minutes ?? what?.turnover_minutes ?? 0, staff: lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead" })) }, { start: minutesOf(`${day}T${time}`), minutes, space_id: space || null, staff: coach ? [coach] : [] }, lists.rooms) : null;
+  const hit = !weekly && ready && span.data ? clash(span.data, { id: "", turnover_minutes: here?.turnover_minutes ?? what?.turnover_minutes ?? 0, staff: lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead", away: false })) }, { start: minutesOf(`${day}T${time}`), minutes, space_id: space || null, staff: coach ? [coach] : [] }, lists.rooms) : null;
   const asked = useDeferredValue(JSON.stringify(pattern));
   const look = useQuery({ queryKey: ["schedule", "pattern-look", asked], enabled: weekly && ready && on.length > 0, queryFn: () => ask(api.POST("/v1/schedule/patterns", { body: JSON.parse(asked) as Schemas["NewPattern"] })), placeholderData: (before) => before, retry: false });
   const save = useChange<void, unknown>((_, key) => (weekly
@@ -122,7 +122,7 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const later = all && pattern;
   const span = useSpan(s.club_id, day ?? "", day ?? "");
   const staff = coach === (lead?.instructor_id ?? "") && !reason ? undefined : staffOf(coach, reason, s.staff);
-  const hit = !later && day && span.data ? clash(span.data, { ...s, staff: [...s.staff, ...lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead" }))] }, { start: minutesOf(`${day}T${time}`), minutes: Number(length) || s.minutes, space_id: space || null, staff: [...(coach ? [coach] : []), ...s.staff.filter((x) => x.role === "assistant").map((x) => x.instructor_id)] }, lists.rooms) : null;
+  const hit = !later && day && span.data ? clash(span.data, { ...s, staff: [...s.staff, ...lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead", away: false }))] }, { start: minutesOf(`${day}T${time}`), minutes: Number(length) || s.minutes, space_id: space || null, staff: [...(coach ? [coach] : []), ...s.staff.filter((x) => x.role === "assistant").map((x) => x.instructor_id)] }, lists.rooms) : null;
   const change = useMemo((): Omit<Schemas["PatternChange"], "dry_run"> => ({
     from: s.on_date,
     ...(time !== timeOf(s.starts_local) ? { at_time: time } : {}), ...(Number(length) !== s.minutes ? { minutes: Number(length) } : {}), ...(!s.offering_id && Number(places) !== s.capacity ? { capacity: Number(places) } : {}),

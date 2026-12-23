@@ -26,6 +26,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `content.write` | Writing drafts and adding images. What every club shows takes it at every club |
 | `content.publish` | Approving, publishing and calling off, at every club the record is for |
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
+| `schedule.away` | For a coach: saying that they are away, and asking others to take their classes |
 | `memberships.read`, `memberships.write` | Reading memberships and what is planned, and selling, changing and undoing |
 | `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. For a key: refunds, credit and credit notes up to the limit |
@@ -117,11 +118,13 @@ A reader that keeps its own copy of members needs `person.merged`.
 | --- | --- |
 | `session.created`, `session.published`, `session.changed`, `session.cancelled` | A session is planned, opened, moved or called off |
 | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled` | Somebody has a place, waits, moves up, or gives it back. A session that is called off writes one `booking.cancelled` for each person |
+| `session.covered` | Somebody else took a session. With `instructor_id`, and `instead_of` for whoever could not teach it |
 | `booking.session_changed` | The time, room or instructor changed for somebody booked. One for each person, with what changed |
 | `booking.attended`, `booking.missed` | Somebody came or did not |
 | `booking.fee_waived` | The fee for a late cancel or a no show was let go. With `credit_note_id` when it was billed already |
 | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` | The same for a program |
 | `cover.asked`, `cover.taken`, `cover.withdrawn` | A session is offered to those who can take it, and who took it |
+| Any of these with `"tell": false` | Whoever did it chose to tell nobody. It happened all the same, but do not send a message about it |
 | `instructor.qualification_expiring` | A qualification runs out soon. Written once |
 | `rental.asked`, `rental.answered` | Somebody asks for a room, and gets an answer |
 

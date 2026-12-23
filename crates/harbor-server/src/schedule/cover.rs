@@ -10,7 +10,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::sessions::{self, Assign, SessionChange};
+use super::sessions::{self, Assign, Session, SessionChange};
 use super::{By, begin, event, instructors, lock_instructors, lock_schedule, optional, site};
 use crate::app::App;
 use crate::auth::Caller;
@@ -37,15 +37,16 @@ pub struct Cover {
     pub on_date: NaiveDate,
     pub minutes: i32,
     pub booked: i32,
-    pub asked_by_id: Uuid,
-    pub asked_by: String,
+    /// Who cannot teach it. Empty when nobody was on the class yet.
+    pub asked_by_id: Option<Uuid>,
+    pub asked_by: Option<String>,
     pub note: Option<String>,
     /// `open`, `taken` or `withdrawn`.
     pub state: String,
     pub taken_by: Option<String>,
     pub taken_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
-    /// Who is qualified and free. Only for open requests.
+    /// Who is qualified and free, among those who were asked when they were asked by name. Only for open requests.
     #[schema(value_type = Vec<Candidate>)]
     pub candidates: sqlx::types::Json<Vec<Candidate>>,
 }
@@ -55,13 +56,13 @@ const COVER: &str = "SELECT r.id, r.session_id, coalesce(s.title, o.name, a.name
      to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, s.on_date, (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes,
      s.taken AS booked, asker.id AS asked_by_id, asker.name AS asked_by, r.note, r.state, taker.name AS taken_by, r.taken_at, r.created_at,
      CASE WHEN r.state = 'open' THEN coalesce((SELECT jsonb_agg(jsonb_build_object('id', i.id, 'name', i.name) ORDER BY i.name) FROM bookings.instructor i
-       WHERE i.state = 'active' AND EXISTS (SELECT 1 FROM bookings.instructor_club WHERE instructor_id = i.id AND club_id = s.club_id AND live)
+       WHERE i.state = 'active' AND bookings.was_asked(r.id, s.club_id, i.id)
          AND NOT EXISTS (SELECT 1 FROM bookings.instructor_use u WHERE u.live AND u.instructor_id = i.id AND u.during && tstzrange(s.starts_at, s.ends_at))
          AND (a.qualification_id IS NULL OR EXISTS (SELECT 1 FROM bookings.instructor_qualification q WHERE q.instructor_id = i.id AND q.qualification_id = a.qualification_id
            AND q.level >= a.qualification_level AND q.ended_at IS NULL AND (q.club_id IS NULL OR q.club_id = s.club_id) AND (q.expires_on IS NULL OR q.expires_on >= s.on_date)))), '[]')
        ELSE '[]' END AS candidates
    FROM bookings.cover_request r JOIN bookings.session s ON s.id = r.session_id JOIN bookings.activity a ON a.id = s.activity_id
-   JOIN platform.club c ON c.id = s.club_id JOIN bookings.session_staff st ON st.id = r.staff_id JOIN bookings.instructor asker ON asker.id = st.instructor_id
+   JOIN platform.club c ON c.id = s.club_id LEFT JOIN bookings.session_staff st ON st.id = r.staff_id LEFT JOIN bookings.instructor asker ON asker.id = st.instructor_id
    LEFT JOIN bookings.instructor taker ON taker.id = r.taken_by_id LEFT JOIN bookings.space sp ON sp.id = s.space_id LEFT JOIN bookings.offering o ON o.id = s.offering_id";
 
 async fn one(db: &mut PgConnection, id: Uuid) -> Result<Cover> {
@@ -70,9 +71,7 @@ async fn one(db: &mut PgConnection, id: Uuid) -> Result<Cover> {
 
 /// Open requests this instructor is qualified and free for.
 pub async fn open_for(db: &mut PgConnection, who: Uuid) -> Result<Vec<Cover>> {
-    let sql = format!(
-        "{COVER} WHERE r.state = 'open' AND s.starts_at > now() AND EXISTS (SELECT 1 FROM bookings.instructor_club WHERE instructor_id = $1 AND club_id = s.club_id AND live) ORDER BY s.starts_at, r.id"
-    );
+    let sql = format!("{COVER} WHERE r.state = 'open' AND s.starts_at > now() AND bookings.was_asked(r.id, s.club_id, $1) ORDER BY s.starts_at, r.id");
     let all: Vec<Cover> = sqlx::query_as(fixed(sql)).bind(who).fetch_all(db).await?;
     Ok(all.into_iter().filter(|c| c.candidates.iter().any(|x| x.id == who)).collect())
 }
@@ -102,6 +101,61 @@ pub struct AskCover {
     pub note: Option<String>,
 }
 
+/// Asks others to take a held session over from `who`, or to take one that nobody was on. Without names it is offered to
+/// everybody at the club who is qualified and free. The session gets a new version, so whoever looked at it before hears of it.
+pub async fn ask_for(
+    tx: &mut PgConnection,
+    actor: &By,
+    s: &Session,
+    who: Option<Uuid>,
+    by_name: &[Uuid],
+    note: Option<String>,
+    part_of: Option<Uuid>,
+) -> Result<Cover> {
+    let staff: Option<Uuid> = sqlx::query_scalar("SELECT id FROM bookings.session_staff WHERE session_id = $1 AND instructor_id = $2 AND removed_at IS NULL")
+        .bind(s.id)
+        .bind(who)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if who.is_some() && staff.is_none() {
+        return Err(Error::conflict("They do not teach this session."));
+    }
+    let open: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM bookings.cover_request WHERE session_id = $1 AND staff_id IS NOT DISTINCT FROM $2 AND state = 'open')",
+    )
+    .bind(s.id)
+    .bind(staff)
+    .fetch_one(&mut *tx)
+    .await?;
+    if open {
+        return Err(Error::conflict("Cover was already asked for."));
+    }
+    let made = Uuid::now_v7();
+    sqlx::query("INSERT INTO bookings.cover_request (id, session_id, staff_id, note) VALUES ($1, $2, $3, $4)")
+        .bind(made)
+        .bind(s.id)
+        .bind(staff)
+        .bind(note)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO bookings.cover_asked (request_id, instructor_id) SELECT DISTINCT $1::uuid, w FROM unnest($2::uuid[]) w")
+        .bind(made)
+        .bind(by_name)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE bookings.session SET version = version + 1, updated_at = now() WHERE id = $1").bind(s.id).execute(&mut *tx).await?;
+    let cover = one(tx, made).await?;
+    let mut about = json!({ "name": s.name, "starts_local": s.starts_local, "instructor": cover.asked_by });
+    if let Some(part) = part_of {
+        about["part_of"] = json!(part);
+    }
+    audit(tx, actor, "cover.asked", ("session", s.id), None, None, Some(about)).await?;
+    // Everyone it is offered to, by id, so a message can go to each of them.
+    let offered: Vec<Uuid> = cover.candidates.iter().map(|c| c.id).collect();
+    event(tx, actor, "cover.asked", ("cover_request", made), 1, json!({ "club_id": s.club_id, "session_id": s.id, "offered_to": offered })).await?;
+    Ok(cover)
+}
+
 /// Ask for someone to take a session over.
 #[utoipa::path(post, path = "/v1/schedule/sessions/{id}/cover", operation_id = "askCover", tag = "Instructors", params(("id" = Uuid, Path)), request_body = AskCover,
     responses((status = 201, body = Cover), (status = 409, body = Problem)))]
@@ -114,39 +168,7 @@ pub async fn ask(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     if s.state == "cancelled" || s.starts_at <= Utc::now() {
         return Err(Error::conflict("This session is over or was cancelled."));
     }
-    let staff: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM bookings.session_staff WHERE session_id = $1 AND instructor_id = $2 AND removed_at IS NULL")
-        .bind(id)
-        .bind(body.instructor_id)
-        .fetch_optional(&mut **tx)
-        .await?;
-    let (staff,) = staff.ok_or_else(|| Error::conflict("They do not teach this session."))?;
-    let open: Option<(Uuid,)> =
-        sqlx::query_as("SELECT id FROM bookings.cover_request WHERE staff_id = $1 AND state = 'open'").bind(staff).fetch_optional(&mut **tx).await?;
-    if open.is_some() {
-        return Err(Error::conflict("Cover was already asked for."));
-    }
-    let made = Uuid::now_v7();
-    sqlx::query("INSERT INTO bookings.cover_request (id, session_id, staff_id, note) VALUES ($1, $2, $3, $4)")
-        .bind(made)
-        .bind(id)
-        .bind(staff)
-        .bind(optional(&body.note))
-        .execute(&mut **tx)
-        .await?;
-    let cover = one(tx, made).await?;
-    audit(
-        tx,
-        &actor,
-        "cover.asked",
-        ("session", id),
-        None,
-        None,
-        Some(json!({ "name": s.name, "starts_local": s.starts_local, "instructor": cover.asked_by })),
-    )
-    .await?;
-    // Everyone it is offered to, by id, so a message can go to each of them.
-    let offered: Vec<Uuid> = cover.candidates.iter().map(|c| c.id).collect();
-    event(tx, &actor, "cover.asked", ("cover_request", made), 1, json!({ "club_id": s.club_id, "session_id": id, "offered_to": offered })).await?;
+    let cover = ask_for(tx, &actor, &s, Some(body.instructor_id), &[], optional(&body.note), None).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &cover)?;
     change.finish(&app, answer).await
 }
@@ -177,12 +199,12 @@ pub async fn take(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     // Someone may take it for themselves. Giving it to somebody else is a change to the schedule.
     let club = one(tx, id).await?.club_id;
     let (own,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM bookings.instructor i JOIN bookings.instructor_club c ON c.instructor_id = i.id AND c.live
-         WHERE i.id = $1 AND i.staff_user_id = $2 AND i.state = 'active' AND c.club_id = $3)",
+        "SELECT EXISTS (SELECT 1 FROM bookings.instructor i WHERE i.id = $1 AND i.staff_user_id = $2 AND i.state = 'active' AND bookings.was_asked($4, $3, i.id))",
     )
     .bind(body.instructor_id)
     .bind(caller.id())
     .bind(club)
+    .bind(id)
     .fetch_one(&mut **tx)
     .await?;
     if !own || caller.need_any(&["schedule.own"]).or_else(|_| caller.need_at("schedule.read", club)).is_err() {
@@ -207,10 +229,10 @@ pub async fn take(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let mut staff: Vec<Assign> = s
         .staff
         .iter()
-        .filter(|t| t.instructor_id != c.asked_by_id)
+        .filter(|t| Some(t.instructor_id) != c.asked_by_id && t.instructor_id != body.instructor_id)
         .map(|t| Assign { instructor_id: t.instructor_id, role: Some(t.role.clone()), reason: t.reason.clone() })
         .collect();
-    staff.insert(0, Assign { instructor_id: body.instructor_id, role: Some("cover".into()), reason: None });
+    staff.insert(0, Assign { instructor_id: body.instructor_id, role: Some(if c.asked_by_id.is_some() { "cover" } else { "lead" }.into()), reason: None });
     let site = site(tx, club).await?;
     sessions::alter(tx, &actor, &site, &s, &SessionChange { staff: Some(staff), ..Default::default() }, true).await?;
     let after = one(tx, id).await?;

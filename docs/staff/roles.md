@@ -15,7 +15,7 @@ A role is a list of things a person can do, at every club or at the ones you nam
 | Member services | Looks after memberships, from joining to leaving |
 | Front desk | Greets members, checks them in, books them. Sees memberships and does not change them |
 | Schedule manager | Builds the timetable and looks after bookings |
-| Coach | Sees the classes they teach and who is booked, checks people in and takes cover |
+| Coach | Sees the classes they teach and who is booked, checks people in, takes cover and says when they are away |
 | Finance | Follows the money: invoices, payments, refunds and unpaid balances |
 | Content editor | Writes plans, prices, policies and pages, for someone else to approve |
 | Content approver | Approves and publishes what editors write |

@@ -6,7 +6,7 @@ export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Members", items: [["people.read", "See members and contact details"], ["people.write", "Edit members"]] },
   { group: "Memberships", items: [["memberships.read", "See memberships"], ["memberships.write", "Start, freeze, change and end memberships"]] },
   { group: "Money", items: [["billing.read", "See bills and balances"], ["billing.write", "Take payments and send bills"], ["billing.refund", "Give back more than the limit, and approve"]] },
-  { group: "Schedule", items: [["schedule.own", "See their own classes and check people in"], ["schedule.read", "See the schedule"], ["schedule.write", "Change the schedule"], ["bookings.write", "Book and cancel for members"]] },
+  { group: "Schedule", items: [["schedule.own", "See their own classes and check people in"], ["schedule.away", "Say when they are away, and ask for cover"], ["schedule.read", "See the schedule"], ["schedule.write", "Change the schedule"], ["bookings.write", "Book and cancel for members"]] },
   { group: "Front desk", items: [["desk.use", "Check members in"], ["access.manage", "Manage doors and entry"]] },
   { group: "Documents and messages", items: [["documents.read", "See signed documents"], ["documents.write", "Collect signatures"], ["health.read", "See answers about health and private files"], ["messages.send", "Send messages to members"]] },
   { group: "Website and plans", items: [["content.read", "See drafts of plans and pages"], ["content.write", "Write plans, prices and pages"], ["content.publish", "Approve and publish"]] },

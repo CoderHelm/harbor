@@ -64,7 +64,7 @@ pub struct Gap {
 const PATTERN: &str = "SELECT p.id, p.activity_id, a.group_id, coalesce(o.name, a.name) AS name, p.club_id, p.space_id, sp.name AS space, p.offering_id, p.part_id, p.weekdays,
      to_char(p.at_time, 'HH24:MI') AS at_time, p.minutes, p.capacity, p.starts_on, p.ends_on, p.weeks_ahead, p.publishes, p.makes, p.made_through, p.version,
      (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS needs_coach,
-     coalesce((SELECT jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', s.role, 'reason', s.reason) ORDER BY s.role = 'assistant', i.name)
+     coalesce((SELECT jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', s.role, 'reason', s.reason, 'away', false) ORDER BY s.role = 'assistant', i.name)
        FROM bookings.pattern_staff s JOIN bookings.instructor i ON i.id = s.instructor_id WHERE s.pattern_id = p.id AND s.live), '[]') AS staff,
      coalesce((SELECT jsonb_agg(jsonb_build_object('on_date', g.on_date, 'why', g.why) ORDER BY g.on_date) FROM bookings.pattern_gap g
        WHERE g.pattern_id = p.id AND g.on_date >= platform.today(p.club_id) AND (p.ends_on IS NULL OR g.on_date <= p.ends_on)
@@ -261,8 +261,9 @@ pub async fn extend(tx: &mut PgConnection, actor: &By, site: &Site, id: Uuid) ->
         let ends = starts + chrono::Duration::minutes(p.minutes.into());
         let mut without = None;
         // The session matters more than who was meant to teach it. It is made, and shows up as needing someone.
+        // Whoever is away stays on it, so that it is theirs again when they come back sooner.
         for a in &staff {
-            let busy = sessions::instructor_busy(tx, site, a.instructor_id, starts, ends, Uuid::nil()).await?;
+            let busy = sessions::instructor_busy(tx, site, a.instructor_id, (starts, ends), Uuid::nil(), true).await?;
             let unfit = match &a.reason {
                 Some(_) => None,
                 None => instructors::not_qualified(tx, a.instructor_id, p.activity_id, site.id, date).await?,

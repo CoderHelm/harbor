@@ -133,6 +133,7 @@ pub async fn put_session(tx: &mut PgConnection, by: &By, site: &Site, r: Ref<'_>
                 title: Some(m.title.clone().unwrap_or_default()),
                 note: Some(m.note.clone().unwrap_or_default()),
                 staff: Some(m.staff.clone()),
+                tell_members: None,
             };
             sessions::alter(tx, by, site, &before, &change, false).await?;
             if m.publish {

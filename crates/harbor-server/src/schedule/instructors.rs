@@ -13,7 +13,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::sessions::{SESSION, Session};
-use super::{By, Said, begin, day, event, filled, lock_instructors, optional, site, time, within};
+use super::{By, begin, day, event, filled, lock_instructors, optional, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
@@ -74,12 +74,12 @@ const INSTRUCTOR: &str = "SELECT i.id, i.name, i.bio, i.photo_key IS NOT NULL AS
       WHERE u.instructor_id = i.id AND u.live AND u.during && tstzrange(now(), now() + interval '7 days')) AS next_week
    FROM bookings.instructor i";
 
-async fn one(db: &mut PgConnection, id: Uuid) -> Result<Instructor> {
+pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Instructor> {
     sqlx::query_as(fixed(format!("{INSTRUCTOR} WHERE i.id = $1"))).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("instructor"))
 }
 
 /// Someone who works at none of these clubs is not known here.
-fn seen(who: &Instructor, clubs: &Option<Vec<Uuid>>) -> Result<()> {
+pub fn seen(who: &Instructor, clubs: &Option<Vec<Uuid>>) -> Result<()> {
     if clubs.as_ref().is_none_or(|c| who.club_ids.iter().any(|x| c.contains(x))) { Ok(()) } else { Err(Error::not_found("instructor")) }
 }
 
@@ -93,6 +93,27 @@ fn may_change(caller: &Caller, who: &Instructor, what: &str) -> Result<()> {
     let mine = caller.clubs("schedule.write")?;
     seen(who, &mine).map_err(|_| Error::not_found(what))?;
     who.club_ids.iter().try_for_each(|c| caller.need_at("schedule.write", *c))
+}
+
+/// Whether this is the caller's own record, and they may say themselves that they are away.
+pub fn is_own(caller: &Caller, who: &Instructor) -> bool {
+    who.staff_user_id == Some(caller.id()) && who.state == "active" && caller.need_any(&["schedule.away"]).is_ok()
+}
+
+/// Being away is said by themselves, or by someone who looks after the schedule of one of their clubs. Nobody has to have every
+/// club for it, because it changes no class.
+pub fn may_be_away(caller: &Caller, who: &Instructor, what: &str) -> Result<()> {
+    if is_own(caller, who) {
+        return Ok(());
+    }
+    if who.club_ids.is_empty() {
+        return caller.need("schedule.write");
+    }
+    // Without the permission anywhere, a stranger's record is as good as not there.
+    let mine = caller
+        .clubs("schedule.write")
+        .or_else(|refused| if caller.need_any(&["schedule.away"]).is_ok() { Err(Error::not_found(what)) } else { Err(refused) })?;
+    seen(who, &mine).map_err(|_| Error::not_found(what))
 }
 
 fn only_at(sessions: Vec<Session>, clubs: &Option<Vec<Uuid>>) -> Vec<Session> {
@@ -164,7 +185,20 @@ pub struct Away {
     pub id: Uuid,
     pub starts_at: DateTime<Utc>,
     pub ends_at: DateTime<Utc>,
+    /// Shown to the instructor and to those who may change the schedule. Empty for everybody else.
     pub reason: Option<String>,
+}
+
+/// Times away that are not over yet. The reason is about somebody's health more often than not, so few read it.
+async fn away_of(db: &mut PgConnection, who: Uuid, reasons: bool) -> Result<Vec<Away>> {
+    Ok(sqlx::query_as(
+        "SELECT id, starts_at, ends_at, CASE WHEN $2 THEN reason END AS reason FROM bookings.instructor_away
+         WHERE instructor_id = $1 AND ended_at IS NULL AND ends_at > now() ORDER BY starts_at, id",
+    )
+    .bind(who)
+    .bind(reasons)
+    .fetch_all(db)
+    .await?)
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -198,10 +232,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let mut db = app.pool.acquire().await?;
     let instructor = one(&mut db, id).await?;
     seen(&instructor, &clubs)?;
-    let away = sqlx::query_as("SELECT id, starts_at, ends_at, reason FROM bookings.instructor_away WHERE instructor_id = $1 AND ended_at IS NULL AND ends_at > now() ORDER BY starts_at")
-        .bind(id)
-        .fetch_all(&mut *db)
-        .await?;
+    let away = away_of(&mut db, id, may_be_away(&caller, &instructor, "instructor").is_ok()).await?;
     let rates = if may_change(&caller, &instructor, "instructor").is_ok() {
         let sql = "SELECT r.id, r.activity_id, a.name AS activity, r.basis, r.amount_minor, r.currency::text AS currency, r.starts_on FROM bookings.pay_rate r
            LEFT JOIN bookings.activity a ON a.id = r.activity_id WHERE r.instructor_id = $1 ORDER BY r.starts_on DESC, a.name NULLS FIRST";
@@ -214,7 +245,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     Ok(([(header::ETAG, change::etag(version)?)], Json(InstructorDetail { instructor, away, rates, sessions })).into_response())
 }
 
-async fn sessions_of(db: &mut PgConnection, who: Uuid, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec<Session>> {
+pub async fn sessions_of(db: &mut PgConnection, who: Uuid, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec<Session>> {
     let sql = format!(
         "{SESSION} WHERE s.state <> 'cancelled' AND s.ends_at > $2 AND s.starts_at < $3
            AND EXISTS (SELECT 1 FROM bookings.session_staff WHERE session_id = s.id AND instructor_id = $1 AND removed_at IS NULL) ORDER BY s.starts_at, s.id"
@@ -501,64 +532,111 @@ pub struct NewAway {
     /// Whole days, on the calendar of the instructor's first club.
     pub first_day: NaiveDate,
     pub last_day: NaiveDate,
+    /// When it begins on the first day, such as `12:00`. The whole day when it is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_time: Option<String>,
+    /// When it ends on the last day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_time: Option<String>,
     pub reason: Option<String>,
 }
 
-/// Mark an instructor as away. Sessions they teach then must be given to someone else first.
-#[utoipa::path(post, path = "/v1/instructors/{id}/away", operation_id = "addInstructorAway", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewAway,
-    responses((status = 200, body = Instructor), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewAway>) -> Result<Answer> {
-    caller.need_any(&["schedule.write"])?;
-    if body.last_day < body.first_day {
+/// From when to when somebody is away, by the clock of their first club.
+pub async fn away_span(
+    db: &mut PgConnection,
+    who: &Instructor,
+    (first, last): (NaiveDate, NaiveDate),
+    (from_time, to_time): (Option<&str>, Option<&str>),
+) -> Result<(super::Site, DateTime<Utc>, DateTime<Utc>)> {
+    if last < first {
         return Err(Error::invalid("last_day", "This is before the first day."));
     }
+    let club = *who.club_ids.first().ok_or_else(|| Error::conflict("They work at no club."))?;
+    let home = site(db, club).await?;
+    let (mut from, mut to) = time::span(home.zone, first, last);
+    if let Some(clock) = from_time.filter(|t| !t.trim().is_empty()) {
+        from = time::moment(home.zone, first.and_time(time::read_clock("from_time", clock)?));
+    }
+    if let Some(clock) = to_time.filter(|t| !t.trim().is_empty()) {
+        to = time::moment(home.zone, last.and_time(time::read_clock("to_time", clock)?));
+    }
+    if to <= from {
+        return Err(Error::invalid("to_time", "The end is not after the start."));
+    }
+    Ok((home, from, to))
+}
+
+/// An instructor, the time away that was saved, and what it leaves to do.
+#[derive(Serialize, ToSchema)]
+pub struct MarkedAway {
+    #[serde(flatten)]
+    pub instructor: Instructor,
+    pub away: Away,
+    /// Sessions from now on within that time that have nobody to teach them.
+    pub uncovered: i64,
+}
+
+/// Mark an instructor as away. Their sessions stay as they are and count as uncovered until someone else takes them.
+#[utoipa::path(post, path = "/v1/instructors/{id}/away", operation_id = "addInstructorAway", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewAway,
+    responses((status = 200, body = MarkedAway), (status = 404, body = Problem), (status = 422, body = Problem)))]
+pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewAway>) -> Result<Answer> {
+    caller.need_any(&["schedule.write", "schedule.away"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/instructors/{id}/away"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     lock_instructors(tx, &[id]).await?;
     let who = one(tx, id).await?;
-    may_change(&caller, &who, "instructor")?;
-    let club = *who.club_ids.first().ok_or_else(|| Error::conflict("They work at no club."))?;
-    let (from, to) = time::span(site(tx, club).await?.zone, body.first_day, body.last_day);
-    let teaching = sessions_of(tx, id, from, to).await?;
-    if let Some(first) = teaching.first() {
-        let more = if teaching.len() > 1 { format!(" and {} more", teaching.len() - 1) } else { String::new() };
-        return Err(Error::conflict(format!(
-            "{} teaches {} on {}{more} then. Ask for cover or give them to someone else first.",
-            who.name,
-            first.name,
-            day(first.on_date)
-        )));
-    }
-    sqlx::query("INSERT INTO bookings.instructor_away (id, instructor_id, starts_at, ends_at, reason) VALUES ($1, $2, $3, $4, $5)")
-        .bind(Uuid::now_v7())
-        .bind(id)
-        .bind(from)
-        .bind(to)
-        .bind(optional(&body.reason))
-        .execute(&mut **tx)
-        .await
-        .said()?;
-    let answer = note(tx, &actor, id, "instructor.away_added", json!({ "name": who.name, "first_day": body.first_day, "last_day": body.last_day })).await?;
+    may_be_away(&caller, &who, "instructor")?;
+    let (_, from, to) = away_span(tx, &who, (body.first_day, body.last_day), (body.from_time.as_deref(), body.to_time.as_deref())).await?;
+    let away: Away = sqlx::query_as(
+        "INSERT INTO bookings.instructor_away (id, instructor_id, starts_at, ends_at, reason) VALUES ($1, $2, $3, $4, $5) RETURNING id, starts_at, ends_at, reason",
+    )
+    .bind(Uuid::now_v7())
+    .bind(id)
+    .bind(from)
+    .bind(to)
+    .bind(optional(&body.reason))
+    .fetch_one(&mut **tx)
+    .await?;
+    let now = Utc::now();
+    let uncovered = sessions_of(tx, id, from.max(now), to).await?.iter().filter(|s| s.uncovered && s.starts_at > now).count() as i64;
+    // Why somebody is away stays out of the activity log, which more people read.
+    let about = json!({
+        "name": who.name, "first_day": body.first_day, "last_day": body.last_day, "from_time": body.from_time, "to_time": body.to_time, "uncovered": uncovered,
+    });
+    note(tx, &actor, id, "instructor.away_added", about).await?;
+    let instructor = one(tx, id).await?;
+    let answer = Answer::new(StatusCode::OK, instructor.version, &MarkedAway { instructor, away, uncovered })?;
     change.finish(&app, answer).await
 }
 
-/// Take back a time away.
+/// Take back a time away. One that has begun ends now, and what they missed until then stays missed.
+/// One that is over is taken back whole, as a mistake, and only by someone who may change the schedule.
 #[utoipa::path(post, path = "/v1/instructor-away/{id}/end", operation_id = "endInstructorAway", tag = "Instructors", params(("id" = Uuid, Path)),
-    responses((status = 200, body = Instructor), (status = 404, body = Problem)))]
+    responses((status = 200, body = Instructor), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn end_away(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need_any(&["schedule.write"])?;
+    caller.need_any(&["schedule.write", "schedule.away"])?;
     let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/instructor-away/{id}/end");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
-    let row: Option<(Uuid,)> =
-        sqlx::query_as("UPDATE bookings.instructor_away SET ended_at = now() WHERE id = $1 AND ended_at IS NULL RETURNING instructor_id")
+    let row: Option<(Uuid, DateTime<Utc>, DateTime<Utc>)> =
+        sqlx::query_as("SELECT instructor_id, starts_at, ends_at FROM bookings.instructor_away WHERE id = $1 AND ended_at IS NULL FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut **tx)
             .await?;
-    let (who,) = row.ok_or_else(|| Error::not_found("time away"))?;
+    let (who, starts, ends) = row.ok_or_else(|| Error::not_found("time away"))?;
     let was = one(tx, who).await?;
-    may_change(&caller, &was, "time away")?;
-    let name = was.name;
-    let answer = note(tx, &actor, who, "instructor.away_ended", json!({ "name": name })).await?;
+    may_be_away(&caller, &was, "time away")?;
+    let now = Utc::now();
+    let over = ends <= now;
+    if over && caller.need_any(&["schedule.write"]).is_err() {
+        return Err(Error::conflict("This time away is over. Ask a manager if it was a mistake."));
+    }
+    let sql = if starts < now && !over {
+        "UPDATE bookings.instructor_away SET ends_at = $2 WHERE id = $1"
+    } else {
+        "UPDATE bookings.instructor_away SET ended_at = $2 WHERE id = $1"
+    };
+    sqlx::query(sql).bind(id).bind(now).execute(&mut **tx).await?;
+    let answer = note(tx, &actor, who, "instructor.away_ended", json!({ "name": was.name, "with_id": id })).await?;
     change.finish(&app, answer).await
 }
 
@@ -655,7 +733,7 @@ async fn taught(db: &mut PgConnection, q: &Period) -> Result<Vec<Taught>> {
          FROM bookings.session_staff st JOIN bookings.session s ON s.id = st.session_id JOIN bookings.instructor i ON i.id = st.instructor_id JOIN bookings.activity a ON a.id = s.activity_id
          JOIN platform.club c ON c.id = s.club_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
          CROSS JOIN LATERAL (SELECT (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes) m
-         WHERE s.club_id = $1 AND s.on_date BETWEEN $2 AND $3 AND s.state = 'published' AND s.ends_at <= now() AND st.removed_at IS NULL
+         WHERE s.club_id = $1 AND s.on_date BETWEEN $2 AND $3 AND s.state = 'published' AND s.ends_at <= now() AND st.removed_at IS NULL AND NOT bookings.is_away(i.id, s.starts_at, s.ends_at)
          ORDER BY lower(i.name), i.id, s.starts_at, s.id",
     )
     .bind(q.club_id)
@@ -743,6 +821,8 @@ pub struct MyDay {
     pub busy_days: Vec<NaiveDate>,
     /// Cover they could take, soonest first.
     pub covers: Vec<super::cover::Cover>,
+    /// When they are away, from now on.
+    pub away: Vec<Away>,
 }
 
 /// An instructor's own day.
@@ -762,7 +842,7 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
             Some(date) => date,
             None => crate::db::today(&mut db, None).await?,
         };
-        return Ok(Json(MyDay { instructor: None, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new() }));
+        return Ok(Json(MyDay { instructor: None, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new(), away: Vec::new() }));
     };
     let instructor = one(&mut db, who).await?;
     seen(&instructor, &clubs)?;
@@ -779,7 +859,8 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
     let sessions = week.into_iter().filter(|s| s.on_date == date).collect();
     let mut covers = super::cover::open_for(&mut db, who).await?;
     covers.retain(|c| clubs.as_ref().is_none_or(|at| at.contains(&c.club_id)));
-    Ok(Json(MyDay { instructor: Some(instructor), date, sessions, busy_days, covers }))
+    let away = away_of(&mut db, who, may_be_away(&caller, &instructor, "instructor").is_ok()).await?;
+    Ok(Json(MyDay { instructor: Some(instructor), date, sessions, busy_days, covers, away }))
 }
 
 /// A session given to someone without a current qualification, and why.
