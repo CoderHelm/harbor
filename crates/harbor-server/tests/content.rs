@@ -602,19 +602,8 @@ async fn an_image_is_looked_at_and_shown_only_once_published(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn what_others_use_is_not_taken_away_under_them(pool: PgPool) {
+async fn a_plan_can_go_and_whoever_has_it_keeps_it(pool: PgPool) {
     let c = Club::open(pool).await;
-    let paper = c
-        .out("document", json!({ "name": "Waiver", "use": "waiver", "body": [{ "type": "text", "text": [{ "text": "I, {signer_name}, agree." }] }] }), None)
-        .await;
-    c.out("requirement", json!({ "document": paper, "signer": "member", "before": "entry" }), None).await;
-    c.change(&paper, json!({})).await;
-    let v = c.version(&paper).await;
-    ok(at(&c.ada, v).send("PATCH", &format!("/v1/content/{paper}/draft"), Some(json!({ "retires": true }))).await);
-    c.approve(&paper).await;
-    refused(&c.publish(&paper, None).await, 409, "Waiver still uses this");
-
-    // A plan can go. Whoever has it keeps it, and it is no longer sold.
     let plan = c.plan.to_string();
     c.change(&plan, json!({})).await;
     let v = c.version(&plan).await;
@@ -636,7 +625,7 @@ async fn the_demo_could_have_been_published_by_hand(pool: PgPool) {
     assert_eq!(sqlx::query_scalar::<_, i64>(count).fetch_one(&pool).await.unwrap(), n);
     let ada = staff(&app, "Ada").await;
     let list = ok(ada.get("/v1/content?limit=500").await);
-    assert_eq!(list["counts"].as_object().unwrap().len(), 20, "{}", list["counts"]);
+    assert_eq!(list["counts"].as_object().unwrap().len(), 16, "{}", list["counts"]);
     // Begin a change to each and check it: only the second person may be missing.
     for i in list["items"].as_array().unwrap().iter().filter(|i| i["draft"].is_null() && i["live"] == json!(true)) {
         let path = format!("/v1/content/{}", i["id"].as_str().unwrap());
@@ -653,7 +642,6 @@ async fn the_demo_could_have_been_published_by_hand(pool: PgPool) {
         let freeze = catalog::policy(&mut db, Policy::Freeze, one, club, day()).await.unwrap().unwrap();
         assert_eq!(freeze.number("max_days"), Some(90));
         assert_eq!(catalog::entitlements(&mut db, one, club, day()).await.unwrap().len(), 1);
-        assert_eq!(catalog::requirements(&mut db, one, club, day()).await.unwrap().len(), 2);
     }
     let waiting = ok(ada.get("/v1/content/reviews").await);
     assert_eq!(waiting.as_array().unwrap().len(), 2);
@@ -870,4 +858,66 @@ async fn a_member_is_found_where_their_plan_works(pool: PgPool) {
     // A membership that is over opens nothing.
     sqlx::query("UPDATE memberships.membership SET state = 'ended', ends_on = '2024-02-01' WHERE id = $1").bind(membership).execute(&c.app.pool).await.unwrap();
     assert_eq!(finds(&at_west).await, (404, 0));
+}
+
+/// Papers and messages were once written as content too. What a club wrote then is still there to read.
+#[sqlx::test(migrations = false)]
+async fn what_was_written_about_papers_and_messages_stays_readable(pool: PgPool) {
+    let one_home = harbor::db::MIGRATIONS.iter().find(|m| m.description == "one home").unwrap().version;
+    for m in harbor::db::MIGRATIONS.iter().filter(|m| m.version < one_home) {
+        sqlx::raw_sql(m.sql.clone()).execute(&pool).await.unwrap();
+    }
+    let (paper, rule, message, news, release) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query("INSERT INTO catalog.release (id, name, created_by) VALUES ($1, 'Spring', '{}')").bind(release).execute(&pool).await.unwrap();
+    let text = json!([{ "type": "text", "text": [{ "text": "I agree." }] }]);
+    let written = [
+        (paper, "document", "Old waiver", json!({ "name": "Old waiver", "use": "waiver", "body": text }), true),
+        (rule, "requirement", "Old waiver", json!({ "document": paper, "signer": "member", "before": "entry" }), true),
+        (message, "message", "Old birthday", json!({ "name": "Old birthday", "when": "birthday", "by": ["email"], "subject": "Hello", "body": text }), false),
+        (news, "news", "New pool", json!({ "title": "New pool", "summary": "It is wet." }), false),
+    ];
+    for (id, kind, title, body, live) in written {
+        sqlx::query("INSERT INTO catalog.item (id, kind) VALUES ($1, $2)").bind(id).bind(kind).execute(&pool).await.unwrap();
+        let sql = if live {
+            "INSERT INTO catalog.version (id, item_id, number, title, body, origin, written_by, published_by) VALUES ($1, $1, 1, $2, $3, 'import', '[]', '{}')"
+        } else {
+            "INSERT INTO catalog.draft (item_id, title, body, writers, release_id) SELECT $1, $2, $3, '[]', id FROM catalog.release"
+        };
+        sqlx::query(sql).bind(id).bind(title).bind(body).execute(&pool).await.unwrap();
+    }
+    for m in harbor::db::MIGRATIONS.iter().filter(|m| m.version >= one_home) {
+        sqlx::raw_sql(m.sql.clone()).execute(&pool).await.unwrap();
+    }
+
+    let c = Club::open(pool).await;
+    assert_eq!(c.number("SELECT count(*) FROM catalog.version WHERE title = 'Old waiver'").await, 2);
+    assert_eq!(c.number("SELECT count(*) FROM catalog.draft WHERE title = 'Old birthday' AND release_id IS NULL").await, 1);
+    assert_eq!(c.number("SELECT count(*) FROM catalog.draft WHERE title = 'New pool' AND release_id IS NOT NULL").await, 1);
+
+    // Each opens as before, and its list is there for whoever asks for it.
+    for (id, kind, title) in [(paper, "document", "Old waiver"), (rule, "requirement", "Old waiver"), (message, "message", "Old birthday")] {
+        assert_eq!(ok(c.ada.get(&format!("/v1/content/{id}")).await)["kind"], kind);
+        assert_eq!(ok(c.ada.get(&format!("/v1/content?kind={kind}")).await)["items"][0]["title"], title);
+    }
+    assert_eq!(ok(c.ada.get(&format!("/v1/content/{paper}")).await)["live"]["values"]["body"], text);
+    assert_eq!(ok(c.ada.get(&format!("/v1/content/{paper}/history")).await).as_array().unwrap().len(), 1);
+    // It is no part of the website any more.
+    let list = ok(c.ada.get("/v1/content?limit=500").await).to_string();
+    let shown = Client::new(&c.app).get(&format!("/v1/published?club_id={}", c.club)).await.body.to_string();
+    assert!(list.contains("New pool") && !list.contains("Old ") && !shown.contains("Old "), "{shown}");
+    // Nobody adds to it, and the answer says where to write now.
+    refused(&c.ada.send("POST", "/v1/content", Some(json!({ "kind": "message", "values": {} }))).await, 409, "Settings, Messages");
+    for (method, id, end, body) in [
+        ("POST", paper, "/draft", None),
+        ("PATCH", message, "/draft", Some(json!({ "values": { "name": "X" } }))),
+        ("DELETE", message, "/draft", None),
+        ("POST", message, "/ask", Some(json!({}))),
+        ("POST", message, "/answer", Some(json!({ "approved": true }))),
+        ("POST", message, "/publish", Some(json!({}))),
+    ] {
+        let words = if id == paper { "Members, Documents" } else { "Settings, Messages" };
+        refused(&at(&c.ben, 1).send(method, &format!("/v1/content/{id}{end}"), body).await, 409, words);
+    }
+    let r = c.ada.send("POST", &format!("/v1/content/{paper}/restore"), Some(json!({ "version_id": paper }))).await;
+    refused(&r, 409, "Members, Documents");
 }

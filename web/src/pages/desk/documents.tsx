@@ -6,7 +6,9 @@ import { useClub } from "../../club";
 import { age, count, date, dayOf, many } from "../../format";
 import { useEverywhere, useMay } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Page, Problem, Section, TextButton, Tick, toast, Views } from "../../ui";
+import { Before } from "./before";
 import { eventWords, Sure, useChange, useEvents, useOneClub } from "./common";
+import { SecondPerson } from "./paper-texts";
 import { KeepRules, SigningRules } from "./papers";
 import { Editor } from "./template";
 
@@ -25,7 +27,7 @@ export function Documents() {
   return (
     <Page title="Documents" actions={button}>
       <Views label="Documents" items={[{ to: "/documents", name: "To sign", end: true }, { to: "/documents/rules", name: "Who signs what" }, { to: "/documents/texts", name: "Texts" }, { to: "/documents/letters", name: "Letters" }]} />
-      {!page ? <Unsigned /> : page === "texts" ? <Texts /> : page === "rules" ? <Rules /> : page === "letters" ? <Letters /> : <Empty title="There is nothing at this address" />}
+      {!page ? <Unsigned /> : page === "texts" ? <><Texts /><SecondPerson /><Before kinds={["document", "form", "requirement"]}>Older papers written under Website</Before></> : page === "rules" ? <Rules /> : page === "letters" ? <Letters /> : <Empty title="There is nothing at this address" />}
       {adding === "text" && <NewText onClose={() => setAdding(undefined)} />}
       {adding === "rule" && <NewRule onClose={() => setAdding(undefined)} />}
       {adding === "letter" && <NewLetter onClose={() => setAdding(undefined)} />}
@@ -62,7 +64,8 @@ function Texts() {
   if (!texts.data) return <Loading />;
   if (!texts.data.length) return <Empty title="No texts yet">Waivers, contracts and letters are written here.</Empty>;
   return <List label="Texts" rows={texts.data} id={(t) => t.id} name={(t) => t.name} sub={(t) => kindWords[t.kind] ?? t.kind} to={(t) => `/documents/texts/${t.id}`} columns={[
-    { name: "Published", phone: true, cell: (t) => (t.live ? <>Version {t.live}{t.live_since && <small>{date(dayOf(t.live_since))}</small>}</> : <span className="quiet">Not yet</span>) },
+    { name: "In use", phone: true, cell: (t) => (t.live ? <>Version {t.live}{t.live_since && <small>Since {date(t.live_on ?? dayOf(t.live_since))}</small>}</> : <span className="quiet">Not yet</span>) },
+    { name: "Next", cell: (t) => t.next && <>Version {t.next}<small>From {date(t.next_on!)}</small></> },
     { name: "Draft", cell: (t) => t.draft && "Changes not published" }, { name: "Signed", right: true, cell: (t) => (t.kind === "letter" ? null : count(t.signed_count)) },
   ]} />;
 }
@@ -116,7 +119,7 @@ function Links() {
 
 function NewRule({ onClose }: { onClose: () => void }) {
   const { clubs } = useClub();
-  const texts = useTemplates().data?.filter((t) => t.live && t.kind !== "letter") ?? [];
+  const texts = useTemplates().data?.filter((t) => (t.live || t.next) && t.kind !== "letter") ?? [];
   const plans = useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")) }).data ?? [];
   const add = useChange((form: FormData, key) => {
     const get = (n: string) => String(form.get(n) ?? "").trim() || undefined, whole = (n: string) => (get(n) ? Number(get(n)) : undefined);
@@ -150,7 +153,7 @@ function Letters() {
 }
 
 function NewLetter({ onClose }: { onClose: () => void }) {
-  const texts = useTemplates().data?.filter((t: Text) => t.live && t.kind === "letter") ?? [], events = useEvents().data ?? [];
+  const texts = useTemplates().data?.filter((t: Text) => (t.live || t.next) && t.kind === "letter") ?? [], events = useEvents().data ?? [];
   const add = useChange((form: FormData, key) => ask(api.POST("/v1/letter-rules", { headers: key, body: { event_type: String(form.get("event_type")), template_id: String(form.get("template_id")) } })), { fresh: ["letter-rules"], done: onClose });
   if (!texts.length) return <Dialog title="Add a letter" onClose={onClose}><p>Write and publish a text of the kind Letter first.</p></Dialog>;
   return (

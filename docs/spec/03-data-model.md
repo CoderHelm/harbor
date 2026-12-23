@@ -57,7 +57,7 @@ Kept in the schema `members`. See [developers](11-developers.md).
 | `release` | Drafts that go out together | built |
 | `image` | An image, what it shows, and its web sizes | built |
 
-The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings, documents, forms, document requirements, messages, club details, pages and news. [Content](15-content.md) says how they are changed.
+The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings, club details, pages and news. Four more, for documents, forms, who signs what and messages, are marked as ended: what was written stays to be read, and nothing is added. [Content](15-content.md) says how they are changed.
 
 A plan has the same id in `item` and in `plan`. `plan` is the copy that memberships, imports and exports read. Publishing a plan writes it, and an import that writes it adds a version.
 
@@ -159,7 +159,8 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 
 | Table | One row is | |
 | --- | --- | --- |
-| `template`, `template_version` | A text people sign or receive, and one version of it, fixed once published | built |
+| `template`, `template_version` | A text people sign or receive, and one version of it, fixed once published, with the day it begins | built |
+| `text_rule`, `text_approval` | Whether a second person approves a text before it is published, and each answer with exactly the words it was given to | built |
 | `requirement`, `letter_rule` | Who must sign what and how often, and which letter an event writes | built |
 | `sign_link`, `link_item` | A link that lets one person sign, once, what it covers and how it was handed over | built |
 | `document`, `answer`, `attachment` | A signed copy or a letter, an answer to one of its questions, and a file staff added | built |
@@ -174,7 +175,8 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `adapter`, `sender_check` | How messages leave, and what the domain of a sender said about SPF, DKIM and DMARC | built |
 | `setup`, `club_rule` | Where buttons lead, and for each club when it began to send, its address, quiet hours and limit for a day | built |
 | `kind_rule`, `own_kind` | What was chosen for a kind of message, and the kinds a club made for events of its choice | built |
-| `text_version` | A draft or a published text of a kind, by club and language. A published one is never edited | built |
+| `text_version` | A draft or a published text of a kind, by club and language, with the day it begins. A published one is never edited | built |
+| `text_called_off` | A published text that was called off before its day. Papers have the same table | built |
 | `reminded` | One thing that came up and was written about, so that it is written about once | built |
 | `address_stop` | An address nothing is sent to any more, and why | built |
 | `stop_link` | The code behind a link that stops news, as a hash | built |

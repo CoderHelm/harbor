@@ -140,9 +140,27 @@ Every message Harbor can send is a **kind**, such as `booking_made`. `GET /v1/me
 - **One event makes one message** for each kind, person and way, also after a restart. Before it leaves, Harbor asks again whether it is still true, still wanted and still allowed. A reminder for a class that moved is not sent.
 - **Texts** are blocks: `text`, `button`, `details` and `address`. Words to fill in stand in double curly brackets. Every value is escaped and no HTML is accepted. A button names a page, such as `pay`, and never an address. A text with a word nobody knows, or without something its kind must say, cannot be published.
 - **News** needs a yes, and carries the two headers of RFC 8058, so that a mailbox can stop it with one press. A text message needs a yes too. Everything else by email is about what somebody has, and goes unless they said no.
-- **Some days ahead**, Harbor writes an event of its own: `membership.freeze_ends_soon`, `membership.commitment_ends_soon`, `membership.price_changes_soon`, `booking.starts_soon`, `enrolment.starts_soon`, `payment_method.ends_soon` and `sign_link.waiting`. Webhooks can listen to these as well.
+- **Some days ahead**, Harbor writes an event of its own: `membership.freeze_ends_soon`, `membership.commitment_ends_soon`, `membership.price_changes_soon`, `booking.starts_soon`, `enrolment.starts_soon`, `payment_method.ends_soon`, `document.runs_out_soon` and `sign_link.waiting`. On the day itself it writes `person.birthday`, for adults with a membership and once a club switched that message on. Webhooks can listen to these as well.
 
 A program of your own that sends messages tells Harbor what came back with `POST /v1/message-adapters/{id}/word`: `came_back`, `complained`, `stop`, `start` or `help`. The body is signed with the secret of that way out, in the same form as a webhook.
+
+### Texts that begin on a day
+
+A paper is published with `POST /v1/document-templates/{id}/publish` and a message with `POST /v1/message-kinds/{kind}/publish`. Both take `starts_on`, and without it the text counts at once.
+
+- **A day begins at midnight by the clock of each club.** So one text can be in use at one club while another club still has the one before.
+- **It has to be a day that has come nowhere yet.** Until it has come at the first club, `call-off` takes it back. After that somebody may have signed or received it.
+- **Nothing is passed over.** While a text waits, one that would begin sooner is refused with `409`.
+- **Whoever is signing keeps the text the page was made with.** `newer_since` on that paper says since when the club has a newer one.
+
+With `second_person` in `/v1/document-approval`, a paper is published only after somebody who wrote none of it has approved exactly those words with `answer`. The database refuses it as well. A key cannot approve, and switching the rule off takes a person who signed in within the last ten minutes.
+
+| Event | Written when |
+| --- | --- |
+| `template.published`, `template.called_off` | A text of a paper was published, or taken back before its day |
+| `template.approval_asked`, `template.approved`, `template.sent_back` | Somebody asked for a second person, and got an answer |
+| `paper_approval.changed` | The rule for a second person was switched on or off |
+| `message_text.published`, `message_text.called_off` | The same for the text of a message |
 
 ### Webhooks
 

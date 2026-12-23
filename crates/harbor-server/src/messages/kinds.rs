@@ -47,10 +47,12 @@ pub struct Kind {
     /// How far ahead a reminder goes: hours for a class, days for the rest.
     pub ahead: Option<i32>,
     pub from_start: bool,
+    /// Only to those who said yes to news.
+    pub news: bool,
 }
 
 const fn kind(key: &'static str, group: &'static str, name: &'static str, when: &'static str, event: &'static str, about: About) -> Kind {
-    Kind { key, group, name, when, event, only: |_| true, about, needs: &[], urgent: false, ahead: None, from_start: true }
+    Kind { key, group, name, when, event, only: |_| true, about, needs: &[], urgent: false, ahead: None, from_start: true, news: false }
 }
 impl Kind {
     const fn needs(mut self, words: &'static [&'static str]) -> Self {
@@ -67,6 +69,10 @@ impl Kind {
     }
     const fn ahead(mut self, n: i32) -> Self {
         self.ahead = Some(n);
+        self
+    }
+    const fn news(mut self) -> Self {
+        self.news = true;
         self
     }
     const fn off(mut self) -> Self {
@@ -116,6 +122,7 @@ const AROUND: &str = "Around every message";
 
 pub static KINDS: &[Kind] = &[
     kind("welcome", ACCOUNT, "Welcome", "When somebody is added", "person.created", About::Person),
+    kind("birthday", ACCOUNT, "Birthday", "In the morning, to adults with a membership who said yes to news", "person.birthday", About::Person).news().off(),
     kind("sign_in_code", ACCOUNT, "Code to sign in", "When somebody asks for a code", "sign_in.code_asked", About::Code).needs(&["code"]).urgent(),
     kind("password_changed", ACCOUNT, "Password changed", "After the change", "sign_in.password_changed", About::Person).urgent(),
     kind("new_device", ACCOUNT, "New device", "When somebody signs in where they never did", "sign_in.new_device", About::Person).urgent(),
@@ -219,6 +226,9 @@ pub static KINDS: &[Kind] = &[
     kind("paper_reminder", PAPERS, "Reminder to sign", "Some days after, when it is not signed", "sign_link.waiting", About::Paper)
         .needs(&["link:sign"])
         .ahead(3),
+    kind("paper_runs_out", PAPERS, "Paper runs out soon", "Some days before it has to be signed again", "document.runs_out_soon", About::Paper)
+        .needs(&["link:sign", "papers", "runs_out"])
+        .ahead(14),
     kind("paper_signed", PAPERS, "Your signed copy", "When everything is signed", "sign_link.finished", About::Paper).needs(&["link:sign"]).urgent(),
     kind("sign_code", PAPERS, "Code to sign", "When the club asks for a code before signing", "", About::Code).needs(&["code"]).urgent(),
     kind("guest_pass", GUESTS, "Guest pass", "When a guest with an email is expected", "guest.added", About::Guest).needs(&["comes_on"]),
@@ -291,6 +301,7 @@ const PAPER: &[Word] = &[
     w("papers", "Papers, one on each line", "Waiver for juniors"),
     w("for_whom", "Who they are for", "Leo"),
     w("works_until", "Day the link stops", "March 10, 2027"),
+    w("runs_out", "Day it has to be signed again", "March 3, 2027"),
 ];
 const GUEST: &[Word] = &[w("guest", "Guest", "Sam Okafor"), w("host", "Who invited them", "Ada"), w("comes_on", "Day", "March 6, 2027")];
 const METHOD: &[Word] = &[w("method", "Card or bank account", "card"), w("runs_out", "Month it runs out", "April 2027")];

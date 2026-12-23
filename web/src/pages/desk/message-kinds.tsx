@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { count } from "../../format";
 import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Problem, Search, Section, Tick } from "../../ui";
+import { Before } from "./before";
 import { eventWords, useChange, useEvents } from "./common";
 
 export type Kind = Schemas["MessageKind"];
@@ -39,6 +40,7 @@ export function Kinds() {
             ]} />
         </Section>
       ))}
+      <Before kinds={["message"]}>Older messages written under Website</Before>
     </>
   );
 }

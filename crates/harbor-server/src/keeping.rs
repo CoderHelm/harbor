@@ -202,7 +202,7 @@ async fn write_before(tx: &mut PgConnection, caller: &Caller, club: Option<Uuid>
     };
     let actor = &caller.actor();
     let template: Option<(String, String)> = sqlx::query_as(
-        "SELECT t.kind, coalesce((SELECT title FROM documents.template_version WHERE template_id = t.id AND published_at IS NOT NULL ORDER BY number DESC LIMIT 1), t.name)
+        "SELECT t.kind, coalesce((SELECT title FROM documents.template_version WHERE id = documents.live_version(t.id, platform.last_today())), t.name)
          FROM documents.template t JOIN documents.template_kind k ON k.code = t.kind WHERE t.id = $1 AND k.signed",
     )
     .bind(p.template_id)
@@ -427,6 +427,10 @@ pub struct Forgetting {
 pub struct ForgetRequest {
     pub why: String,
     pub asked_by: Option<String>,
+    /// The member of staff who asked, or who made the key that did.
+    pub asked_by_id: Option<Uuid>,
+    /// Somebody else could agree, so whoever asked cannot.
+    pub others_may_agree: bool,
     pub asked_at: DateTime<Utc>,
     /// Empty until a second member of staff agreed. Nothing is deleted before.
     pub approved_by: Option<String>,
@@ -493,8 +497,15 @@ pub async fn wait_for_wishes(tx: &mut PgConnection, keep: Uuid, gone: Uuid) -> R
     Ok(())
 }
 
+/// The person behind a request, also when their key asked.
+const ASKED_BY: &str = "(CASE asked_by->>'kind' WHEN 'key' THEN asked_by#>>'{made_by,id}' ELSE asked_by->>'id' END)::uuid";
+
 pub async fn forget_request(db: &mut PgConnection, person: Uuid) -> Result<Option<ForgetRequest>> {
-    Ok(sqlx::query_as("SELECT why, asked_by->>'name' AS asked_by, asked_at, approved_by->>'name' AS approved_by, approved_at FROM documents.forget_request WHERE person_id = $1")
+    Ok(sqlx::query_as(crate::db::fixed(format!(
+        "SELECT why, asked_by->>'name' AS asked_by, {ASKED_BY} AS asked_by_id, asked_at, approved_by->>'name' AS approved_by, approved_at,
+           EXISTS (SELECT 1 FROM platform.staff_who_may('documents.write', NULL) d JOIN platform.staff_who_may('settings.manage', NULL) s ON s = d WHERE d IS DISTINCT FROM {ASKED_BY}) AS others_may_agree
+         FROM documents.forget_request WHERE person_id = $1"
+    )))
         .bind(person)
         .fetch_optional(db)
         .await?)
@@ -560,19 +571,15 @@ pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     };
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/papers/forget/agree"));
     let tx = &mut change.tx;
-    let asked: Option<(Option<String>, bool)> =
-        sqlx::query_as("SELECT asked_by->>'id', approved_at IS NOT NULL FROM documents.forget_request WHERE person_id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut **tx)
-            .await?;
-    let (asked_by, done) = asked.ok_or_else(|| Error::not_found("request"))?;
-    if done {
+    let asked: Option<(bool,)> = sqlx::query_as("SELECT approved_at IS NOT NULL FROM documents.forget_request WHERE person_id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    if asked.ok_or_else(|| Error::not_found("request"))?.0 {
         return Err(Error::conflict("Somebody agreed to this already."));
     }
-    let others: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.staff_who_may('documents.write', NULL) d JOIN platform.staff_who_may('settings.manage', NULL) s ON s = d WHERE d <> $1)")
-            .bind(staff).fetch_one(&mut **tx).await?;
-    if others && asked_by == Some(staff.to_string()) {
+    let request = forget_request(tx, id).await?.ok_or_else(|| Error::not_found("request"))?;
+    if request.others_may_agree && request.asked_by_id == Some(*staff) {
         return Err(Error::conflict("You asked for this yourself. Somebody else has to agree."));
     }
     let actor = caller.actor();

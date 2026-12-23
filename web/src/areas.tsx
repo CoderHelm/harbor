@@ -2,7 +2,7 @@ import type { ComponentType } from "react";
 import { Activity } from "./pages/activity";
 import { Calendar, OneRelease, Releases, Reviews } from "./pages/content/going";
 import { Images } from "./pages/content/images";
-import { Paperwork, Prices, Rules, Sell, Website } from "./pages/content/lists";
+import { Kept, Prices, Rules, Sell, Website } from "./pages/content/lists";
 import { Entry } from "./pages/content/record";
 import { PretendPage, Stored } from "./pages/billing/account";
 import { InvoicePage, Invoices } from "./pages/billing/invoices";
@@ -58,6 +58,8 @@ export type Place = {
   inner?: Record<string, ComponentType>;
   /** Fills the screen, without the bars. */
   alone?: boolean;
+  /** Reached by a link, and in no menu. */
+  linked?: boolean;
   /** Other words people look for it with. */
   also?: string;
 };
@@ -90,7 +92,7 @@ export const places: Place[] = [
   { area: "Plans", name: "What you sell", to: "/plans", page: Sell, needs: ["content.read"], inner: { ":kind": Sell, ":kind/:id/*": Entry }, also: "plans memberships packs services fees shop" },
   { area: "Plans", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], inner: { ":kind": Prices, ":kind/:id/*": Entry }, also: "offers discounts accounting tax" },
   { area: "Plans", name: "Rules", to: "/rules", page: Rules, needs: ["content.read"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel unpaid booking policy" },
-  { area: "Plans", name: "Paperwork", to: "/paperwork", page: Paperwork, needs: ["content.read"], inner: { ":kind": Paperwork, ":kind/:id/*": Entry }, also: "documents waivers contracts forms messages signatures" },
+  { area: "Members", name: "Kept to read", to: "/kept", page: Kept, needs: ["content.read"], inner: { ":kind": Kept, ":kind/:id/*": Entry }, linked: true },
   { area: "Plans", name: "Changes", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar" },
   { area: "Plans", name: "Price increases", to: "/price-increases", page: Increases, needs: ["memberships.read"], inner: { ":id": Increase } },
   { area: "Website", name: "Pages and news", to: "/website", page: Website, needs: ["content.read"], inner: { ":kind": Website, ":kind/:id/*": Entry }, also: "clubs hours content cms" },
@@ -109,6 +111,6 @@ export const places: Place[] = [
 ];
 
 /** The areas and pages somebody may use. */
-export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && may(session, p.needs)) })).filter((a) => a.pages.length > 0);
+export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && may(session, p.needs)) })).filter((a) => a.pages.length > 0);
 /** The page an address belongs to. */
 export const placeOf = (path: string) => places.find((p) => p.to === path || (p.to !== "/" && path.startsWith(`${p.to}/`)));

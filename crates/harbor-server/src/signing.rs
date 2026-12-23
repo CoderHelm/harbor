@@ -357,6 +357,9 @@ fn letter(signer: Uuid, about: Uuid, whom: &[String], papers: &[String], club: &
 
 /// A reminder brings a new link for what is still open, and a finished one brings a link to the signed copies.
 pub async fn facts(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    if e.kind == "document.runs_out_soon" {
+        return runs_out(db, e).await;
+    }
     #[derive(FromRow)]
     struct Before {
         signer_person_id: Uuid,
@@ -385,34 +388,104 @@ pub async fn facts(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>>
     let until = Utc::now() + if copy { Duration::days(30) } else { Duration::days(7) };
     let whom = names_of(&mut *db, b.people.iter().copied()).await?;
     let (_, to) = messages::reader(&mut *db, b.signer_person_id, "email", Some(&club)).await?;
-    let mut url = None;
-    if let (Some(to), Some(address)) = (to, prepare::setup(&mut *db).await?.address) {
-        let (link, token) = (Uuid::now_v7(), auth::secret());
-        sqlx::query("INSERT INTO documents.sign_link (id, token_hash, signer_person_id, made_by, handed, sent_to, purpose, after_link, expires_at, asks_code) VALUES ($1, $2, $3, $4, 'email', $5, $6, $7, $8, $9)")
-            .bind(link)
-            .bind(auth::hash(&token))
-            .bind(b.signer_person_id)
-            .bind(&b.made_by)
-            .bind(to)
-            .bind(if copy { "copy" } else { "sign" })
-            .bind(e.subject_id)
-            .bind(until)
-            .bind(rule(&mut *db, b.club_id).await?.asks_code)
-            .execute(&mut *db)
-            .await?;
-        if !copy {
-            sqlx::query(
-                "INSERT INTO documents.link_item (link_id, person_id, template_version_id, signed_as, club_id, renew_months)
-                 SELECT $1, person_id, template_version_id, signed_as, club_id, renew_months FROM documents.link_item WHERE link_id = $2 AND document_id IS NULL",
-            )
-            .bind(link)
-            .bind(e.subject_id)
-            .execute(&mut *db)
-            .await?;
-        }
-        url = Some(format!("{address}/sign#{token}"));
+    let link = mailed(db, b.signer_person_id, &b.made_by, to, if copy { "copy" } else { "sign" }, Some(e.subject_id), until, b.club_id).await?;
+    if let Some((link, _)) = link.as_ref().filter(|_| !copy) {
+        sqlx::query(
+            "INSERT INTO documents.link_item (link_id, person_id, template_version_id, signed_as, club_id, renew_months)
+             SELECT $1, person_id, template_version_id, signed_as, club_id, renew_months FROM documents.link_item WHERE link_id = $2 AND document_id IS NULL",
+        )
+        .bind(link)
+        .bind(e.subject_id)
+        .execute(&mut *db)
+        .await?;
     }
+    let url = link.map(|l| l.1);
     Ok(Some(letter(b.signer_person_id, b.people[0], &whom, &b.papers, &club, until, url)))
+}
+
+/// A link that goes in a message. Without an address to write to, or one that Harbor is reached at, there is none.
+#[allow(clippy::too_many_arguments)]
+async fn mailed(
+    db: &mut PgConnection,
+    signer: Uuid,
+    made_by: &Value,
+    to: Option<String>,
+    purpose: &str,
+    after: Option<Uuid>,
+    until: DateTime<Utc>,
+    club: Uuid,
+) -> Result<Option<(Uuid, String)>> {
+    let (Some(to), Some(address)) = (to, prepare::setup(&mut *db).await?.address) else { return Ok(None) };
+    let (link, token) = (Uuid::now_v7(), auth::secret());
+    sqlx::query("INSERT INTO documents.sign_link (id, token_hash, signer_person_id, made_by, handed, sent_to, purpose, after_link, expires_at, asks_code) VALUES ($1, $2, $3, $4, 'email', $5, $6, $7, $8, $9)")
+        .bind(link)
+        .bind(auth::hash(&token))
+        .bind(signer)
+        .bind(made_by)
+        .bind(to)
+        .bind(purpose)
+        .bind(after)
+        .bind(until)
+        .bind(rule(&mut *db, club).await?.asks_code)
+        .execute(db)
+        .await?;
+    Ok(Some((link, format!("{address}/sign#{token}"))))
+}
+
+/// Papers that run out on one day, with a link to sign them again before it. Nothing when they were signed meanwhile.
+async fn runs_out(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    let day = e.data["runs_out_on"].as_str().and_then(|d| d.parse::<NaiveDate>().ok());
+    let (Some(person), Some(club), Some(day)) = (e.id_in("person_id"), e.id_in("club_id"), day) else { return Ok(None) };
+    let club = Club::read(&mut *db, club).await?;
+    let (today, by) = (club.today(), e.data["signer"].as_str().unwrap_or("self"));
+    let signer: Option<Uuid> = if by == "payer" {
+        sqlx::query_scalar(
+            "SELECT a.person_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN billing.account a ON a.id = m.account_id
+             WHERE mp.person_id = $1 AND m.state <> 'ended' ORDER BY (m.club_id = $2) DESC, m.starts_on LIMIT 1",
+        )
+        .bind(person)
+        .bind(club.id)
+        .fetch_optional(&mut *db)
+        .await?
+        .flatten()
+    } else {
+        Some(messages::reader(&mut *db, person, "email", Some(&club)).await?.0)
+    };
+    let Some(signer) = signer else { return Ok(None) };
+    let mut papers = Vec::new();
+    for n in documents::running_out(&mut *db, &club, &[person], today, day).await?.remove(&person).unwrap_or_default() {
+        if n.signer == by
+            && let Some(signed_as) = standing(&mut *db, signer, person, by, today).await?
+        {
+            papers.push((n, signed_as));
+        }
+    }
+    if papers.is_empty() {
+        return Ok(None);
+    }
+    let name: String = sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(person).fetch_one(&mut *db).await?;
+    let says: Vec<String> = papers.iter().map(|(n, _)| format!("{} for {name}", n.title)).collect();
+    let until = Utc::now() + Duration::days((day - today).num_days() + 7);
+    let (_, to) = messages::reader(&mut *db, signer, "email", Some(&club)).await?;
+    let made_by = json!({ "kind": "harbor", "name": "Harbor" });
+    let link = mailed(db, signer, &made_by, to, "sign", None, until, club.id).await?;
+    for (n, signed_as) in papers.iter().filter(|_| link.is_some()) {
+        sqlx::query(
+            "INSERT INTO documents.link_item (link_id, person_id, template_version_id, signed_as, club_id, renew_months) VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(link.as_ref().map(|l| l.0))
+        .bind(person)
+        .bind(n.template_version_id)
+        .bind(signed_as)
+        .bind(club.id)
+        .bind(n.renew_months)
+        .execute(&mut *db)
+        .await?;
+    }
+    let whom = names_of(&mut *db, [person].into_iter()).await?;
+    let mut f = letter(signer, person, &whom, &says, &club, until, link.map(|l| l.1));
+    f.say("runs_out", documents::long(day));
+    Ok(Some(f))
 }
 
 /// What a club chose about links to sign.
@@ -517,6 +590,8 @@ pub struct PaperToSign {
     pub text_sha256: String,
     /// The signed copy, once it is signed.
     pub document_id: Option<Uuid>,
+    /// Since this day the club uses a newer text for whoever is asked now. This page keeps the one it was made for.
+    pub newer_since: Option<NaiveDate>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -662,9 +737,12 @@ async fn page(db: &mut PgConnection, link: &LinkRow) -> Result<SignPage> {
         birth_date: Option<NaiveDate>,
         /// What was signed, when it was.
         was: Option<String>,
+        newer_since: Option<NaiveDate>,
     }
     let items: Vec<Item> = sqlx::query_as(
-        "SELECT i.person_id, i.template_version_id, i.signed_as, i.club_id, i.document_id, v.title, v.body, v.questions, p.first_name || ' ' || p.last_name AS person, p.birth_date, d.body AS was
+        "SELECT i.person_id, i.template_version_id, i.signed_as, i.club_id, i.document_id, v.title, v.body, v.questions, p.first_name || ' ' || p.last_name AS person, p.birth_date, d.body AS was,
+           (SELECT coalesce(n.starts_on, (n.published_at AT TIME ZONE coalesce((SELECT time_zone FROM platform.club WHERE id = i.club_id), 'UTC'))::date) FROM documents.template_version n
+             WHERE i.document_id IS NULL AND n.id = documents.live_version(v.template_id, platform.today(i.club_id)) AND n.number > v.number) AS newer_since
          FROM documents.link_item i JOIN documents.template_version v ON v.id = i.template_version_id JOIN people.person p ON p.id = i.person_id LEFT JOIN documents.document d ON d.id = i.document_id
          WHERE i.link_id = $1 ORDER BY p.birth_date DESC NULLS LAST, i.person_id, v.title",
     )
@@ -695,6 +773,7 @@ async fn page(db: &mut PgConnection, link: &LinkRow) -> Result<SignPage> {
             body,
             questions: i.questions,
             document_id: i.document_id,
+            newer_since: i.newer_since,
         });
         at = at.or(club.map(|c| c.name));
     }

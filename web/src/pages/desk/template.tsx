@@ -2,11 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { count, date, dayOf } from "../../format";
 import { useEverywhere } from "../../session";
-import { Area, Button, Choose, Dialog, Failed, Field, Finish, IconButton, Loading, Menu, Page, Section, TextButton, Tick, toast } from "../../ui";
+import { Area, Button, Choose, Failed, Field, Finish, IconButton, Loading, Menu, Page, Section, TextButton, Tick, toast } from "../../ui";
 import { Sure, useChange } from "./common";
 import { kindWords } from "./documents";
+import { approved, AskApproval, draftOf, liveOf, Publish, Review, standsNow, Versions } from "./paper-texts";
 import { Words } from "./words";
 
 type Text = Schemas["Text"];
@@ -25,21 +25,23 @@ export function Editor({ id }: { id: string }) {
 
 /** For whoever may read a text and not change it. */
 function Read({ template: t }: { template: Schemas["Template"] }) {
-  const live = t.versions.find((v) => v.published_at);
+  const live = liveOf(t);
   return (
     <Page title={t.name} about={kindWords[t.kind] ?? t.kind}>
-      {!live ? <p className="quiet">Not published yet.</p> : <section aria-label="How it reads" className="reads"><h2>{live.title}</h2><Words text={live.body} /></section>}
+      {!live ? <p className="quiet">Not in use yet.</p> : <section aria-label="How it reads" className="reads"><h2>{live.title}</h2><Words text={live.body} /></section>}
       {live && live.questions.length > 0 && <Section title="Questions"><ul className="lines">{live.questions.map((q) => <li key={q.key}><span><strong>{q.label}</strong><small>{kinds[q.type] ?? q.type}</small></span></li>)}</ul></Section>}
+      <Versions template={t} />
     </Page>
   );
 }
 
 function Write({ template: t }: { template: Schemas["Template"] }) {
   const go = useNavigate();
-  const draft = t.versions.find((v) => !v.published_at), live = t.versions.find((v) => v.published_at), from = draft ?? live;
+  const draft = draftOf(t), from = draft ?? t.versions.find((v) => v.state !== "called_off"), ready = approved(t);
   const start: Text = { title: from?.title ?? "", body: from?.body ?? "", questions: from?.questions ?? [] };
   const [text, setText] = useState(start);
   const [publishing, setPublishing] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [retiring, setRetiring] = useState(false);
   const changed = JSON.stringify(text) !== JSON.stringify(start), signs = t.kind !== "letter";
   const save = useChange((body: Text, key) => ask(api.PUT("/v1/document-templates/{id}/draft", { params: { path: { id: t.id }, header: { "If-Match": `"${draft?.version ?? 0}"` } }, headers: key, body })), { fresh: ["templates"], done: () => toast("Draft saved.") });
@@ -48,11 +50,12 @@ function Write({ template: t }: { template: Schemas["Template"] }) {
   const questions = text.questions ?? [];
   const setQ = (n: number, part: Partial<Question>) => setText({ ...text, questions: questions.map((q, i) => (i === n ? { ...q, ...part } : q)) });
   return (
-    <Page title={t.name} about={`${kindWords[t.kind] ?? t.kind}. ${live ? `Version ${live.number} is in use since ${date(dayOf(live.published_at!))}.` : "Not published yet."}`} actions={<Menu words="More" items={[{ name: "Stop using it", do: () => setRetiring(true) }]} />}>
+    <Page title={t.name} about={`${kindWords[t.kind] ?? t.kind}. ${standsNow(t)}`} actions={<Menu words="More" items={[{ name: "Stop using it", do: () => setRetiring(true) }]} />}>
+      {draft && !changed && <Review template={t} draft={draft} />}
       <div className="writing">
         <form onSubmit={(e) => { e.preventDefault(); save.go(text); }} noValidate>
           <Field label="Title" value={text.title} onChange={(e) => setText({ ...text, title: e.target.value })} error={save.wrong("title")} autoComplete="off" />
-          <Area label="Text" rows={20} value={text.body} onChange={(e) => setText({ ...text, body: e.target.value })} error={save.wrong("body")} hint="Start a line with # for a heading, or with - for a list." />
+          <Area label="Text" rows={20} value={text.body} onChange={(e) => setText({ ...text, body: e.target.value })} error={save.wrong("body")} hint="Start a line with # for a heading, or with - for a list. **Two stars** around words make them bold." />
           <Menu words="Put in a name, a date or a sum" end={false} items={Object.entries(fills).map(([word, name]) => ({ name, do: () => put(word) }))} />
         </form>
         <section aria-label="How it reads" className="reads"><h2>{text.title}</h2><Words text={text.body.replace(/\{\{\s*(\w+)\s*\}\}/g, (all, w: string) => (w in fills ? `[${fills[w as keyof typeof fills]}]` : all))} /></section>
@@ -70,27 +73,14 @@ function Write({ template: t }: { template: Schemas["Template"] }) {
           ))}
         </Section>
       )}
-      <Section title="Published versions">{live ? <ul className="lines">{t.versions.filter((v) => v.published_at).map((v) => <li key={v.id}><span><strong>Version {v.number}</strong><small>{date(dayOf(v.published_at!))}{v.published_by && ` by ${v.published_by}`}</small></span></li>)}</ul> : <p className="quiet">None yet.</p>}</Section>
+      <Versions template={t} loses={changed || Boolean(draft)} onStart={(v) => { setText({ title: v.title, body: v.body, questions: v.questions }); toast(`These are the words of version ${v.number}. Save them as a draft when they are right.`); }} />
       {(changed || draft) && (
-        <Finish actions={<><Button busy={save.busy} disabled={!changed} onClick={() => save.go(text)}>Save draft</Button><Button kind="main" disabled={changed || !draft} onClick={() => setPublishing(true)}>Publish</Button></>}>{changed ? "You have changes that are not saved." : "This draft is not published yet."}</Finish>
+        <Finish actions={<><Button busy={save.busy} disabled={!changed} onClick={() => save.go(text)}>Save draft</Button>{ready ? <Button kind="main" disabled={changed || !draft} onClick={() => setPublishing(true)}>Publish</Button> : <Button kind="main" disabled={changed || !draft} onClick={() => setAsking(true)}>Ask for approval</Button>}</>}>{changed ? "You have changes that are not saved." : ready ? "This draft is not published yet." : "Somebody else has to approve this draft before it is published."}</Finish>
       )}
       {save.error && !save.wrong("title") && !save.wrong("body") && <Failed error={save.error} />}
+      {asking && draft && <AskApproval template={t} draft={draft} onClose={() => setAsking(false)} />}
       {publishing && draft && <Publish template={t} draft={draft} signs={signs} onClose={() => setPublishing(false)} />}
       {retiring && <Sure title={`Stop using ${t.name}?`} does="Stop using it" busy={retire.busy} onDo={() => retire.go(null)} onClose={() => setRetiring(false)}><p>What was signed is kept.</p>{retire.error && <Failed error={retire.error} />}</Sure>}
     </Page>
-  );
-}
-
-function Publish({ template: t, draft, signs, onClose }: { template: Schemas["Template"]; draft: Schemas["Version"]; signs: boolean; onClose: () => void }) {
-  const effect = useQuery({ queryKey: ["templates", t.id, "effect"], gcTime: 0, queryFn: () => ask(api.GET("/v1/document-templates/{id}/publish", { params: { path: { id: t.id } } })) });
-  const publish = useChange((_: null, key) => ask(api.POST("/v1/document-templates/{id}/publish", { params: { path: { id: t.id }, header: { "If-Match": `"${draft.version}"` } }, headers: key })), { fresh: ["templates", "unsigned"], done: () => { toast(`Version ${draft.number} is in use.`); onClose(); } });
-  const again = effect.data?.sign_again ?? 0;
-  return (
-    <Dialog title={`Publish version ${draft.number}`} onClose={onClose}>
-      <p>{signs ? "Everyone who signs from now on gets this text." : "Everything written from now on uses this text."} It cannot be changed after, only replaced by a new version.</p>
-      {effect.error ? <Failed error={effect.error} /> : again > 0 && <p><strong>{again === 1 ? "1 person has" : `${count(again)} people have`} to sign again at the next visit.</strong></p>}
-      {publish.error && <Failed error={publish.error} />}
-      <footer><Button onClick={onClose}>Cancel</Button><Button kind="main" disabled={!effect.data} busy={publish.busy} onClick={() => publish.go(null)}>Publish</Button></footer>
-    </Dialog>
   );
 }

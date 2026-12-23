@@ -40,7 +40,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
   const held = useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")), enabled: kind.code === "plan", retry: false });
   const rows = q.data?.pages.flatMap((p) => p.items) ?? [];
   const counts = q.data?.pages[0]?.counts ?? {};
-  const add = useMay("content.write") && <Button kind="main" onClick={() => setAdding(true)}>New {kind.name.toLowerCase()}</Button>;
+  const writes = useMay("content.write"), add = writes && !kind.ended && <Button kind="main" onClick={() => setAdding(true)}>New {kind.name.toLowerCase()}</Button>;
   const pictures = kind.section === "say" && rows.some((r) => r.image);
   const columns: Column<Row>[] = [
     ...(kind.sold ? [{ name: "Price", phone: true, cell: (r: Row) => { const cadence = held.data?.find((p) => p.id === r.id)?.billing_cadence; return r.prices.length ? <>{range(r.prices)}{cadence && <small>{every[cadence]}</small>}</> : <span className="quiet">None</span>; } }] : []),
@@ -59,7 +59,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
       )}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={6} /> : !rows.length ? (
         narrowed ? <Empty title="Nothing matches" action={text || state ? <Button onClick={() => { setText(""); setState(""); }}>Show all</Button> : undefined}>{club && !text && !state ? "Nothing here is for the club chosen above." : "Try another word or status."}</Empty>
-          : <Empty title={`No ${kind.plural.toLowerCase()} yet`} action={add}>{kind.about}</Empty>
+          : <Empty title={kind.ended ? `No ${kind.plural.toLowerCase()} here` : `No ${kind.plural.toLowerCase()} yet`} action={add}>{!kind.ended && kind.about}</Empty>
       ) : (
         <div className={pictures ? "with-pictures" : undefined}>
           <List
@@ -77,5 +77,5 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
 export const Sell = () => <Lists page="/plans" title="What you sell" />;
 export const Prices = () => <Lists page="/prices" title="Prices" />;
 export const Rules = () => <Lists page="/rules" title="Rules" />;
-export const Paperwork = () => <Lists page="/paperwork" title="Paperwork" />;
+export const Kept = () => <Lists page="/kept" title="Kept to read" about="Papers are written under Documents now, and messages under Messages. What was written here before can be read, and nobody changes it." />;
 export const Website = () => <Lists page="/website" title="Pages and news" about="What people read on your website and in your app." />;

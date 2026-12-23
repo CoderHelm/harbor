@@ -23,7 +23,7 @@ use crate::files::Files;
 use crate::hosted::Place;
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
-use crate::{access, desk, documents, keeping, machines, messages, routing, sales, seal, signing, stock, webhooks};
+use crate::{access, desk, documents, keeping, machines, messages, routing, sales, seal, signing, stock, texts, webhooks};
 use crate::{
     adults, billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans,
     providers, schedule, staff, updates, web,
@@ -635,7 +635,11 @@ fn document_routes() -> OpenApiRouter<App> {
         .routes(routes!(documents::templates, documents::add_template))
         .routes(routes!(documents::template))
         .routes(routes!(documents::save_draft))
-        .routes(routes!(documents::publish_effect, documents::publish))
+        .routes(routes!(documents::publish_effect, texts::publish))
+        .routes(routes!(texts::call_off))
+        .routes(routes!(texts::ask))
+        .routes(routes!(texts::answer))
+        .routes(routes!(texts::approval, texts::save_approval))
         .routes(routes!(documents::retire_template))
         .routes(routes!(documents::requirements, documents::add_requirement))
         .routes(routes!(documents::end_requirement))
@@ -693,6 +697,7 @@ fn message_routes() -> OpenApiRouter<App> {
         .routes(routes!(messages::editor::save_draft))
         .routes(routes!(messages::editor::publish))
         .routes(routes!(messages::editor::back))
+        .routes(routes!(messages::editor::call_off))
         .routes(routes!(messages::editor::preview))
         .routes(routes!(messages::editor::test))
         .routes(routes!(messages::consents, messages::add_consent))

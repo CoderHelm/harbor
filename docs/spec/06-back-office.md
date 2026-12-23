@@ -40,7 +40,6 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Plans, What you sell | Plans, packs, services, fees, shop items and what they allow, with price, members and status | built |
 | Plans, Prices | Prices, price rules and offers, accounting | built |
 | Plans, Rules | Freezes, cancellations, unpaid balances, bookings | built |
-| Plans, Paperwork | Documents, forms, who signs what, messages | built |
 | Plans, Changes | What waits for a second person, releases, and a calendar of what goes out when | built |
 | Website, Pages and news | Pages, news, clubs and hours | built |
 | Website, Images | The image library, each image with words for people who cannot see it | built |

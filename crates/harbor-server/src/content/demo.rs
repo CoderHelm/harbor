@@ -207,7 +207,6 @@ pub async fn tidewater(app: &App) -> Result<()> {
     let mut d = Demo { db: &mut tx, kinds, ids, writer: kofi, second: petra, today };
     Box::pin(sold(&mut d)).await?;
     Box::pin(rules(&mut d)).await?;
-    Box::pin(paperwork(&mut d)).await?;
     Box::pin(words(&mut d)).await?;
     Box::pin(under_way(&mut d)).await?;
     tx.commit().await?;
@@ -389,97 +388,17 @@ async fn rules(d: &mut Demo<'_>) -> Result<()> {
             { "when": "no_show", "from_time": 3, "what": "pause", "pause_days": 7 }] }),
     )
     .await?;
-    for (word, name, when, days, by, marketing, subject, body) in [
-        (
-            "m_failed",
-            "A payment did not go through",
-            "payment_failed",
-            None,
-            vec!["email", "text"],
-            false,
-            "Your payment to {club_name}",
-            vec![
-                "Hello {first_name},",
-                "We could not take {amount} for {plan_name} on {date}. Nothing changes for now. We will try again in three days.",
-                "Has your card changed? Tell us at the front desk or in the app.",
-            ],
-        ),
-        (
-            "m_welcome",
-            "Welcome",
-            "joined",
-            None,
-            vec!["email"],
-            false,
-            "Welcome to {club_name}, {first_name}",
-            vec![
-                "Hello {first_name},",
-                "You are in. Pick up your card at the front desk, any day from six in the morning.",
-                "- Bring something with your photo on it - The first hour with a coach is on us - The pool is quietest at eleven",
-            ],
-        ),
-        (
-            "m_document",
-            "Something to sign",
-            "document_due",
-            Some(7),
-            vec!["email"],
-            false,
-            "One thing to sign before your next visit",
-            vec!["Hello {first_name},", "Your waiver runs out on {date}. It takes about two minutes to sign the new one."],
-        ),
-        ("m_birthday", "Birthday", "birthday", None, vec!["email"], true, "Happy birthday, {first_name}", vec!["Bring a friend this week. They come in free."]),
-    ] {
-        let values = json!({ "name": name, "when": when, "days": days, "by": by, "marketing": marketing, "subject": subject, "body": text(&body) });
-        d.live(word, "message", 139, values).await?;
-    }
     d.live(
         "debt",
         "debt_policy",
         139,
         json!({ "name": "When a payment fails", "smallest": usd(500), "steps": [
-            { "after_days": 0, "action": "message", "message": d.id("m_failed") },
+            { "after_days": 0, "action": "message" },
             { "after_days": 3, "action": "retry" },
             { "after_days": 10, "action": "call" },
             { "after_days": 21, "action": "stop_entry" }] }),
     )
     .await
-}
-
-async fn paperwork(d: &mut Demo<'_>) -> Result<()> {
-    let agreement = text(&[
-        "This is the agreement between {member_name} and {club_name} for {plan_name}, at {price}.",
-        "# Paying",
-        "You pay ahead for each month. If a payment fails we write to you and try again after three days. We never charge a fee for a failed payment.",
-        "# Pausing and leaving",
-        "You can freeze twice a year, for up to ninety days each time. To leave, tell us thirty days ahead, at the desk or online.",
-        "# Looking after each other",
-        "- Shoes that are clean and dry - Weights back where they were - Under twelve only with a grown up",
-        "Signed by {signer_name} on {today}.",
-    ]);
-    d.live("agreement", "document", 139, json!({ "name": "Membership agreement", "use": "contract", "body": agreement })).await?;
-    let waiver = text(&[
-        "I, {signer_name}, know that swimming and training carry some risk, for me and for {member_name}, born {birth_date}.",
-        "I have told the club about anything a coach should know. I will ask when I am not sure how something works.",
-        "This does not take away any right I have when the club has been careless.",
-    ]);
-    d.live("waiver", "document", 139, json!({ "name": "Pool and gym waiver", "use": "waiver", "body": waiver })).await?;
-    d.live(
-        "health",
-        "form",
-        139,
-        json!({ "name": "Before you train", "intro": "Four questions, so your coach knows where to start. Only coaches see the answers.", "questions": [
-            { "question": "Has a doctor ever told you to be careful with exercise?", "answer": "yes_no", "must": true },
-            { "question": "Is there an injury we should know about?", "answer": "long" },
-            { "question": "How often do you move now?", "answer": "one_of", "choices": ["Hardly ever", "Once or twice a week", "Most days"], "must": true },
-            { "question": "What would you like to be able to do by summer?", "answer": "long" }] }),
-    )
-    .await?;
-    let plans = d.all(&["all", "one", "family", "offpeak", "annual"]);
-    d.live("r_agreement", "requirement", 139, json!({ "document": d.id("agreement"), "products": plans, "signer": "payer", "before": "joining" })).await?;
-    d.live("r_waiver", "requirement", 139, json!({ "document": d.id("waiver"), "signer": "guardian", "before": "entry", "renew_months": 12 })).await?;
-    let coached = d.all(&["training", "pack10"]);
-    d.live("r_health", "requirement", 139, json!({ "document": d.id("health"), "products": coached, "signer": "member", "before": "booking" })).await
 }
 
 async fn words(d: &mut Demo<'_>) -> Result<()> {

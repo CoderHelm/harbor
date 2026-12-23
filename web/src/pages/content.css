@@ -1,5 +1,5 @@
 /* The form of a record, and beside it what people see */
-.editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 72px; align-items: start; }
+.editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 72px; align-items: start; } .editor.alone { grid-template-columns: minmax(0, 760px); }
 .editor > aside { position: sticky; top: 24px; max-height: calc(100dvh - 48px); overflow-y: auto; padding-right: 2px; }
 .bare { min-width: 0; padding: 0; border: 0; }
 .saving { min-height: 1.375rem; margin-bottom: 24px; }
@@ -29,11 +29,8 @@
 .not-here { margin-bottom: 14px; color: var(--ink); font-weight: 600; }
 .site { overflow: hidden; border: 1px solid var(--line); border-radius: 10px; } .top-image { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
 .article { padding: 32px 36px 36px; font-size: 1rem; line-height: 1.625rem; overflow-wrap: anywhere; } .article > h2:first-child { font-size: 1.875rem; line-height: 2.25rem; letter-spacing: -.02em; } .opening { font-size: 1.125rem; line-height: 1.6875rem; color: var(--mute); } .cost { font-size: 1.125rem; } .cost b { font-size: 1.5rem; font-weight: 700; } .address { white-space: pre-line; }
-.article > h3:not(:first-child) { margin-top: 28px; } .article .button { pointer-events: none; } .paper .article { font-size: .9375rem; line-height: 1.5rem; } .paper .article > h2:first-child { font-size: 1.5rem; line-height: 1.875rem; }
-.put-in { font-weight: 600; } .put-in.quiet { font-weight: 400; } .signature { display: flex; justify-content: space-between; margin-top: 40px !important; padding-top: 8px; border-top: 1px solid var(--ink); font-size: .875rem; color: var(--mute); }
-.mail { padding: 24px 28px; } .mail > h2 { margin-top: 16px; } .mail .article { padding: 14px 0 0; }
+.article > h3:not(:first-child) { margin-top: 28px; } .article .button { pointer-events: none; }
 .preview section, .preview > h3 { margin-top: 28px; } .preview section > h3 { padding-bottom: 8px; } .allowed li { padding: 10px 0; border-top: 1px solid var(--line); }
-.questions li { padding: 14px 0; } .blank { display: block; height: 40px; margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; } .blank.tall { height: 80px; } .answers { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 8px; } .answers span { display: flex; align-items: center; gap: 8px; } .answers i { width: 16px; height: 16px; border: 1px solid var(--edge); border-radius: 50%; }
 
 /* What differs */
 .changes { max-width: 860px; } .changes > li { padding: 18px 0; border-bottom: 1px solid var(--line); } .changes > li:first-child { padding-top: 4px; } .changes :is(h2, h4) { margin-bottom: 6px; color: var(--ink); font-size: .9375rem; line-height: 1.375rem; font-weight: 700; letter-spacing: normal; } .changes > li > p:last-child { margin-top: 8px; }

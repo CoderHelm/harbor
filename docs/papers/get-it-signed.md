@@ -30,6 +30,12 @@ A child does not sign. A guardian does, and has to be on record first with the r
 
 A PDF with the text, the name, the time and a fingerprint that shows whether the file was changed. It is under **Documents** on the person's page.
 
+If somebody typed another name than the one on record, the paper and the person's page show both.
+
+## Before it runs out
+
+Two weeks before a paper has to be signed again, Harbor sends a link to do it. Change the days, or switch it off, under **Settings**, **Messages**, **Paper runs out soon**.
+
 ## What can go wrong
 
 | What you see | What to do |

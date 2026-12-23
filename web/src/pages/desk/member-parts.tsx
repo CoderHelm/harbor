@@ -11,7 +11,7 @@ import { kindWords, whyWords } from "./documents";
 import { EntryList, useEntries } from "./entries";
 import { Language } from "./message-text";
 import { MessageList, useMessages } from "./messages";
-import { cameBy, Keeping, Paper, Signers } from "./papers";
+import { cameBy, Keeping, otherName, Paper, Signers } from "./papers";
 import "../desk.css";
 
 type Person = { id: string; first_name: string; last_name: string };
@@ -50,7 +50,7 @@ export function MemberPapers({ person: p }: { person: Person }) {
         {!documents.length ? <p className="quiet">Nothing yet.</p> : (
           <List label="Documents" first="Document" rows={documents} id={(d) => d.id} name={(d) => d.title} sub={(d) => kindWords[d.kind] ?? d.kind} columns={[
             { name: "Date", cell: (d: Doc) => date(dayOf(d.created_at)) },
-            { name: "Signed by", cell: (d) => d.signed_name && <>{d.signed_name}<small>{d.taken_back_at ? "No longer counts" : cameBy(d)}</small></> },
+            { name: "Signed by", cell: (d) => d.signed_name && <>{d.signed_name}{otherName(d) && <small>On record as {otherName(d)}</small>}<small>{d.taken_back_at ? "No longer counts" : cameBy(d)}</small></> },
             { name: "Good until", cell: (d) => (d.good_until ? date(d.good_until) : d.signed_name && "No end") },
             { name: "Open", quiet: true, right: true, phone: true, cell: (d) => <Button small aria-label={`Open ${d.title}`} onClick={() => setOpen(d)}>Open</Button> },
           ]} />

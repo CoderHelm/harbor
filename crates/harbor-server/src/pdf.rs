@@ -28,7 +28,7 @@ pub type Line = Vec<(f32, f32)>;
 pub struct Paper<'a> {
     pub title: &'a str,
     pub club: &'a str,
-    /// Paragraphs with an empty line between. `# ` starts a heading and `- ` a list line.
+    /// Paragraphs with an empty line between. `# ` starts a heading, `- ` a list line, and two stars around words make them bold.
     pub body: &'a str,
     pub answers: Vec<(String, String)>,
     /// Facts about the signing, or none for a letter.
@@ -51,31 +51,25 @@ impl Letters<'_> {
         let (map, sizes) = (self.face.charmap(), self.face.glyph_metrics(Size::new(size), LocationRef::default()));
         text.chars().map(|c| map.map(c).and_then(|g| sizes.advance_width(g)).unwrap_or(size)).sum()
     }
-    /// Lines no wider than this. A word that is too long on its own is cut.
-    fn wrap(&self, text: &str, size: f32, wide: f32) -> Vec<String> {
-        let mut out = vec![String::new()];
-        for word in text.split_whitespace() {
-            let line = out.last().cloned().unwrap_or_default();
-            let longer = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
-            if self.width(&longer, size) <= wide {
-                out.pop();
-                out.push(longer);
-                continue;
-            }
-            if line.is_empty() {
-                out.pop();
-            }
-            let mut part = String::new();
-            for c in word.chars() {
-                part.push(c);
-                if self.width(&part, size) > wide {
-                    part.pop();
-                    out.push(std::mem::replace(&mut part, c.to_string()));
-                }
-            }
-            out.push(part);
-        }
-        out
+}
+
+/// The parts of a line, and which of them are bold: `**so**`. Stars without a partner are read as they stand.
+/// The page people sign on reads a text in the same way.
+pub fn parts(line: &str) -> Vec<(bool, &str)> {
+    let (paired, rest) = match line.match_indices("**").last() {
+        Some((at, _)) if line.matches("**").count() % 2 == 1 => line.split_at(at),
+        _ => (line, ""),
+    };
+    paired.split("**").enumerate().map(|(n, t)| (n % 2 == 1, t)).chain([(false, rest)]).filter(|(_, t)| !t.is_empty()).collect()
+}
+
+/// A line as it is drawn: pieces that are bold or not.
+type Pieces = Vec<(bool, String)>;
+
+fn add(line: &mut Pieces, bold: bool, c: char) {
+    match line.last_mut() {
+        Some((b, text)) if *b == bold => text.push(c),
+        _ => line.push((bold, c.into())),
     }
 }
 
@@ -94,6 +88,48 @@ struct Sheet<'a> {
 }
 
 impl Sheet<'_> {
+    fn width(&self, line: &[(bool, String)], size: f32) -> f32 {
+        line.iter().map(|(bold, text)| if *bold { self.bold.width(text, size) } else { self.regular.width(text, size) }).sum()
+    }
+    /// Lines no wider than this. A word that is too long on its own is cut.
+    fn wrap(&self, text: &[(bool, &str)], size: f32, wide: f32) -> Vec<Pieces> {
+        let mut words: Vec<Pieces> = vec![Pieces::new()];
+        for (bold, c) in text.iter().flat_map(|(bold, t)| t.chars().map(|c| (*bold, c))) {
+            if c.is_whitespace() {
+                words.push(Pieces::new());
+            } else if let Some(word) = words.last_mut() {
+                add(word, bold, c);
+            }
+        }
+        let mut out = vec![Pieces::new()];
+        for word in words.into_iter().filter(|w| !w.is_empty()) {
+            let line = out.last().cloned().unwrap_or_default();
+            let mut longer = line.clone();
+            if let (Some((before, _)), Some((after, _))) = (line.last(), word.first()) {
+                add(&mut longer, *before && *after, ' ');
+            }
+            word.iter().for_each(|(bold, t)| t.chars().for_each(|c| add(&mut longer, *bold, c)));
+            if self.width(&longer, size) <= wide {
+                out.pop();
+                out.push(longer);
+                continue;
+            }
+            if line.is_empty() {
+                out.pop();
+            }
+            let mut part = Pieces::new();
+            for (bold, c) in word.iter().flat_map(|(bold, t)| t.chars().map(|c| (*bold, c))) {
+                let before = part.clone();
+                add(&mut part, bold, c);
+                if self.width(&part, size) > wide {
+                    out.push(before);
+                    part = vec![(bold, c.into())];
+                }
+            }
+            out.push(part);
+        }
+        out
+    }
     /// Makes sure this much fits, or turns the page.
     fn room(&mut self, high: f32) {
         if self.y + high > PAGE.1 - BOTTOM {
@@ -107,11 +143,18 @@ impl Sheet<'_> {
         }
     }
     fn text(&mut self, text: &str, size: f32, bold: bool, quiet: bool, indent: f32) {
-        let letters = if bold { &self.bold } else { &self.regular };
-        for line in letters.wrap(text, size, PAGE.0 - 2.0 * SIDE - indent) {
+        self.pieces(&[(bold, text)], size, quiet, indent);
+    }
+    fn pieces(&mut self, text: &[(bool, &str)], size: f32, quiet: bool, indent: f32) {
+        for line in self.wrap(text, size, PAGE.0 - 2.0 * SIDE - indent) {
             self.room(size * 1.5);
             self.y += size * 1.5;
-            self.put(Mark::Text { bold, size, x: SIDE + indent, y: self.y, text: line, quiet });
+            let mut x = SIDE + indent;
+            for piece in line {
+                let wide = self.width(std::slice::from_ref(&piece), size);
+                self.put(Mark::Text { bold: piece.0, size, x, y: self.y, text: piece.1, quiet });
+                x += wide;
+            }
         }
     }
     fn body(&mut self, body: &str) {
@@ -121,7 +164,8 @@ impl Sheet<'_> {
                 // A heading is never the last thing on a page.
                 self.room(64.0);
                 self.y += 6.0;
-                self.text(heading, 12.5, true, false, 0.0);
+                let heading: Vec<_> = parts(heading).into_iter().map(|(_, t)| (true, t)).collect();
+                self.pieces(&heading, 12.5, false, 0.0);
                 continue;
             }
             for line in part.lines() {
@@ -129,9 +173,9 @@ impl Sheet<'_> {
                     Some(item) => {
                         self.room(16.0);
                         self.put(Mark::Text { bold: false, size: 10.5, x: SIDE + 4.0, y: self.y + 15.75, text: "\u{2022}".into(), quiet: false });
-                        self.text(item, 10.5, false, false, 16.0);
+                        self.pieces(&parts(item), 10.5, false, 16.0);
                     }
-                    None => self.text(line, 10.5, false, false, 0.0),
+                    None => self.pieces(&parts(line.trim()), 10.5, false, 0.0),
                 }
             }
         }
@@ -245,7 +289,7 @@ mod tests {
 
     #[test]
     fn a_long_paper_takes_the_pages_it_needs() {
-        let body = format!("# One\n\n{}\n\n- first\n- second\n\n{}", "Swimming is done at your own risk. ".repeat(200), "x".repeat(400));
+        let body = format!("# One\n\n{}\n\n- first **and bold**\n- second\n\n{}", "Swimming is done at your own risk. ".repeat(200), "x".repeat(400));
         let line = vec![(0.0, 0.5), (0.5, 0.1), (1.0, 0.9)];
         let paper = Paper {
             title: "Waiver",
@@ -263,8 +307,22 @@ mod tests {
             std::fs::write(path, bytes).unwrap();
         }
         let l = Letters::load(REGULAR).unwrap();
-        let lines = l.wrap(&"word ".repeat(100), 10.0, 200.0);
-        assert!(lines.len() > 5 && lines.iter().all(|t| l.width(t, 10.0) <= 200.0));
         assert!(["Ł", "ş", "Γ", "И"].iter().all(|c| l.face.charmap().map(c.chars().next().unwrap()).is_some()));
+    }
+
+    #[test]
+    fn words_between_two_stars_are_bold_and_nothing_else_is_lost() {
+        assert_eq!(parts("I know **the risk** of it"), [(false, "I know "), (true, "the risk"), (false, " of it")]);
+        assert_eq!(parts("2 ** 3 and **so**"), [(false, "2 "), (true, " 3 and "), (false, "so"), (false, "**")]);
+        assert_eq!(parts("**All of it**"), [(true, "All of it")]);
+        assert_eq!(parts("5 * 3"), [(false, "5 * 3")]);
+
+        let sheet = Sheet { regular: Letters::load(REGULAR).unwrap(), bold: Letters::load(BOLD).unwrap(), pages: vec![Vec::new()], y: TOP };
+        let text = "Nobody dives **at the shallow end** or runs**.** ".repeat(20);
+        let lines = sheet.wrap(&parts(&text), 10.0, 200.0);
+        assert!(lines.len() > 5 && lines.iter().all(|l| sheet.width(l, 10.0) <= 200.0));
+        let said: Vec<String> = lines.iter().map(|l| l.iter().map(|(_, t)| t.as_str()).collect()).collect();
+        assert_eq!(said.join(" "), text.replace("**", "").trim());
+        assert!(lines.iter().flatten().any(|(bold, t)| *bold && t.contains("at the shallow")));
     }
 }

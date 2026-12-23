@@ -43,10 +43,11 @@ pub use release::*;
 pub type Kinds = BTreeMap<String, Kind>;
 
 pub async fn kinds(db: &mut PgConnection) -> Result<Vec<Kind>> {
-    let rows: Vec<(Value,)> =
-        sqlx::query_as("SELECT definition || jsonb_build_object('code', code, 'needs_review', needs_review) FROM catalog.kind ORDER BY sort, code")
-            .fetch_all(db)
-            .await?;
+    let rows: Vec<(Value,)> = sqlx::query_as(
+        "SELECT definition || jsonb_build_object('code', code, 'needs_review', needs_review, 'ended', ended) FROM catalog.kind ORDER BY sort, code",
+    )
+    .fetch_all(db)
+    .await?;
     Ok(rows.into_iter().map(|(v,)| serde_json::from_value(v)).collect::<std::result::Result<_, _>>()?)
 }
 
@@ -56,6 +57,15 @@ async fn by_code(db: &mut PgConnection) -> Result<Kinds> {
 
 fn kind_of<'a>(kinds: &'a Kinds, code: &str) -> Result<&'a Kind> {
     kinds.get(code).ok_or_else(|| Error::invalid("kind", "There is no such kind of record."))
+}
+
+/// Refuses to write a kind that has a home of its own now, and says where that is.
+fn still_written(kind: &str, ended: bool) -> Result<()> {
+    match (ended, kind) {
+        (false, _) => Ok(()),
+        (true, "message") => Err(Error::conflict("This is kept to read. Messages are written under Settings, Messages.")),
+        (true, _) => Err(Error::conflict("This is kept to read. Papers are written under Members, Documents.")),
+    }
 }
 
 /// The clubs whose records the caller sees, drafts too. None is every club. A key that only reads is for
@@ -119,10 +129,13 @@ async fn seen(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<Vec<Ve
     if sets.iter().any(|s| overlaps(&mine, s)) { Ok(sets) } else { Err(Error::not_found("record")) }
 }
 
-/// Whether the caller may do this to a record: at every club it is for now, and at every club its draft is for.
+/// Whether the caller may change a record: its kind is still written here, and they may do this at every club it is for now, and at every club its draft is for.
 /// Otherwise somebody at one club could take a record away from another.
 async fn reach(db: &mut PgConnection, caller: &Caller, permission: &str, id: Uuid) -> Result<()> {
-    seen(db, caller, id).await?.iter().try_for_each(|clubs| covers(caller, permission, clubs))
+    seen(&mut *db, caller, id).await?.iter().try_for_each(|clubs| covers(caller, permission, clubs))?;
+    let (kind, ended): (String, bool) =
+        sqlx::query_as("SELECT k.code, k.ended FROM catalog.item i JOIN catalog.kind k ON k.code = i.kind WHERE i.id = $1").bind(id).fetch_one(db).await?;
+    still_written(&kind, ended)
 }
 
 /// A record named in what somebody writes has to be one they see.

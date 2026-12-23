@@ -276,7 +276,8 @@ async fn papers_are_kept_as_long_as_they_must_be_and_no_longer(pool: PgPool) {
     assert_eq!(ben.send("POST", &forget, Some(json!({ "why": "" }))).await.status, 422);
     let r = ben.send("POST", &forget, Some(json!({ "why": "Asked by email" }))).await;
     assert_eq!((r.status.as_u16(), &r.body["goes"], r.body["stays"].as_array().unwrap().len()), (202, &json!(0), 2));
-    // It takes a second person who is signed in.
+    // It takes a second person who is signed in, and whoever asked is told so before they try.
+    assert_eq!(papers(&p, p.ada).await["forget"]["others_may_agree"], true);
     assert_eq!((ben.send("POST", &agree, None).await.status.as_u16(), p.post(&agree, json!({})).await.status.as_u16()), (409, 409));
     p.app.run(Job::Keep, None).await.unwrap();
     assert_eq!(count().await, 2);
@@ -373,7 +374,8 @@ async fn the_only_member_of_staff_can_agree_alone_and_a_wish_can_be_taken_back(p
     let forget = format!("/v1/people/{}/papers/forget", p.ada);
     let ask = || ben.send("POST", &forget, Some(json!({ "why": "Asked at the desk" })));
     assert_eq!((ask().await.status.as_u16(), ask().await.status.as_u16()), (202, 409));
-    assert_eq!(papers(&p, p.ada).await["forget"]["asked_by"], "Ben");
+    let wish = papers(&p, p.ada).await["forget"].clone();
+    assert_eq!((&wish["asked_by"], wish["asked_by_id"].is_string(), &wish["others_may_agree"]), (&json!("Ben"), true, &json!(false)));
     assert_eq!(ben.send("POST", &format!("{forget}/stop"), None).await.status, 204);
     assert_eq!(ben.send("POST", &format!("{forget}/agree"), None).await.status, 404);
     ask().await;

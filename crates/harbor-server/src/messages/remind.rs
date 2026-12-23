@@ -1,6 +1,8 @@
 //! What is coming up: once for each thing and each time, as an event like any other.
 
-use chrono::{NaiveDate, Timelike, Utc};
+use std::collections::BTreeSet;
+
+use chrono::{Days, Months, NaiveDate, Timelike, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -9,6 +11,7 @@ use super::prepare::live;
 use crate::access::Club;
 use crate::app::App;
 use crate::change::event;
+use crate::documents;
 use crate::error::Result;
 
 struct Coming {
@@ -113,7 +116,18 @@ const COMING: &[Coming] = &[
         subject: "sign_link",
         find: "SELECT l.id, l.created_at::date::text AS due, jsonb_build_object('club_id', i.club_id, 'signer_id', l.signer_person_id) AS data
            FROM documents.sign_link l CROSS JOIN LATERAL (SELECT club_id FROM documents.link_item WHERE link_id = l.id AND document_id IS NULL LIMIT 1) i JOIN sending s ON s.club_id = i.club_id
-           WHERE l.purpose = 'sign' AND l.handed <> 'desk' AND l.after_link IS NULL AND l.finished_at IS NULL AND l.ended_at IS NULL AND l.created_at + make_interval(days => $2) BETWEEN s.sends_from AND now()",
+           WHERE l.purpose = 'sign' AND l.handed <> 'desk' AND l.after_link IS NULL AND l.made_by->>'kind' <> 'harbor' AND l.finished_at IS NULL AND l.ended_at IS NULL AND l.created_at + make_interval(days => $2) BETWEEN s.sends_from AND now()",
+    },
+    // Somebody born on 29 February has theirs on the 28th in the years between.
+    Coming {
+        kind: "birthday",
+        event: "person.birthday",
+        subject: "person",
+        find: "SELECT DISTINCT ON (p.id) p.id, s.today::text AS due, jsonb_build_object('club_id', m.club_id, 'person_id', p.id) AS data
+           FROM people.person p JOIN memberships.membership_person mp ON mp.person_id = p.id JOIN memberships.membership m ON m.id = mp.membership_id JOIN sending s ON s.club_id = m.club_id
+           WHERE p.status = 'active' AND people.of_age(p.birth_date) AND m.state IN ('active', 'frozen') AND (mp.ends_on IS NULL OR mp.ends_on >= s.today)
+             AND (p.birth_date + make_interval(years => (extract(year FROM s.today) - extract(year FROM p.birth_date))::int))::date = s.today AND $2::int IS NOT NULL
+           ORDER BY p.id, (m.club_id IS NOT DISTINCT FROM p.home_club_id) DESC, m.starts_on, m.id",
     },
 ];
 
@@ -156,10 +170,71 @@ pub async fn run(app: &App) -> Result<()> {
         }
         tx.commit().await?;
     }
+    if let Some(k) = kinds.iter().find(|k| k.key == "paper_runs_out" && k.on) {
+        papers_run_out(app, &actor, k.ahead.unwrap_or(0)).await?;
+    }
     if kinds.iter().any(|k| k.key == "staff_day" && k.on) {
         staff_day(app, &actor).await?;
     }
     Ok(())
+}
+
+/// Once a day at each club: which signed papers have to be signed again soon. Papers of one person that run out on one
+/// day are one message.
+async fn papers_run_out(app: &App, actor: &Value, ahead: i32) -> Result<()> {
+    let clubs: Vec<(Uuid, NaiveDate)> = sqlx::query_as(crate::db::fixed(format!(
+        "{SENDING} SELECT club_id, since FROM sending s WHERE EXISTS (SELECT 1 FROM documents.requirement r WHERE r.ended_at IS NULL AND r.renew_months IS NOT NULL AND (r.club_id IS NULL OR r.club_id = s.club_id))"
+    )))
+    .fetch_all(&app.pool)
+    .await?;
+    for (id, since) in clubs {
+        let mut tx = app.pool.begin().await?;
+        let club = Club::read(&mut tx, id).await?;
+        let (today, ahead) = (club.today(), Days::new(ahead.unsigned_abs().into()));
+        if !first_time(&mut tx, "papers_looked_at", id, &today.to_string()).await? {
+            continue;
+        }
+        let members: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT p.id FROM people.person p JOIN memberships.membership_person mp ON mp.person_id = p.id JOIN memberships.membership m ON m.id = mp.membership_id
+             WHERE p.status = 'active' AND m.club_id = $1 AND m.state IN ('active', 'frozen', 'pending') AND (mp.ends_on IS NULL OR mp.ends_on >= $2)",
+        )
+        .bind(id)
+        .bind(today)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (person, papers) in documents::running_out(&mut tx, &club, &members, today, today + ahead).await? {
+            let mut days: BTreeSet<(NaiveDate, String)> = BTreeSet::new();
+            for p in papers {
+                let Some(ends) = p.last_signed_on.zip(p.renew_months).and_then(|(d, m)| d.checked_add_months(Months::new(m.unsigned_abs()))) else { continue };
+                if ends - ahead >= since && first_time(&mut tx, "paper_runs_out", person, &format!("{ends} {}", p.template_version_id)).await? {
+                    days.insert((ends, p.signer));
+                }
+            }
+            for (ends, signer) in days {
+                event(
+                    &mut tx,
+                    actor,
+                    "document.runs_out_soon",
+                    ("person", person),
+                    1,
+                    json!({ "person_id": person, "club_id": id, "runs_out_on": ends, "signer": signer }),
+                )
+                .await?;
+            }
+        }
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+async fn first_time(tx: &mut PgConnection, kind: &str, subject: Uuid, due: &str) -> Result<bool> {
+    let fresh = sqlx::query("INSERT INTO messages.reminded (kind, subject_id, due) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
+        .bind(kind)
+        .bind(subject)
+        .bind(due)
+        .execute(tx)
+        .await?;
+    Ok(fresh.rows_affected() > 0)
 }
 
 /// Once each morning, by the clock of the first club, and only when something needs somebody.
@@ -171,12 +246,7 @@ async fn staff_day(app: &App, actor: &Value) -> Result<()> {
     if clock.hour() < 7 {
         return Ok(());
     }
-    let fresh = sqlx::query("INSERT INTO messages.reminded (kind, subject_id, due) VALUES ('staff_day', $1, $2) ON CONFLICT DO NOTHING")
-        .bind(Uuid::nil())
-        .bind(clock.date().to_string())
-        .execute(&mut *tx)
-        .await?;
-    if fresh.rows_affected() == 0 {
+    if !first_time(&mut tx, "staff_day", Uuid::nil(), &clock.date().to_string()).await? {
         return Ok(());
     }
     let to_do = needs_somebody(&mut tx).await?;
@@ -194,7 +264,7 @@ async fn needs_somebody(db: &mut PgConnection) -> Result<Vec<String>> {
            (1, 'Messages that did not arrive since yesterday', (SELECT count(*) FROM messages.message WHERE state IN ('failed', 'unsure', 'came_back') AND created_at > now() - interval '1 day')),
            (2, 'Calls to other programs that were given up since yesterday', (SELECT count(*) FROM platform.webhook_delivery WHERE state = 'failed' AND finished_at > now() - interval '1 day')),
            (3, 'Cash drawers still open from yesterday', (SELECT count(*) FROM desk.drawer WHERE closed_at IS NULL AND opened_at < now() - interval '16 hours')),
-           (4, 'Links to sign that wait longer than three days', (SELECT count(*) FROM documents.sign_link WHERE purpose = 'sign' AND finished_at IS NULL AND ended_at IS NULL AND created_at BETWEEN now() - interval '7 days' AND now() - interval '3 days'))
+           (4, 'Links to sign that wait longer than three days', (SELECT count(*) FROM documents.sign_link WHERE purpose = 'sign' AND made_by->>'kind' <> 'harbor' AND finished_at IS NULL AND ended_at IS NULL AND created_at BETWEEN now() - interval '7 days' AND now() - interval '3 days'))
          ) x (at, what, n) WHERE n > 0 ORDER BY at",
     )
     .fetch_all(db)

@@ -15,7 +15,7 @@
 .code-picture { display: block; width: 260px; max-width: 100%; margin: 0 auto 16px; padding: 12px; border-radius: 8px; background: #fff; }
 
 /* A text as it is read */
-.words { font-size: 1.0625rem; line-height: 1.6875rem; overflow-wrap: anywhere; } .words > * + * { margin-top: 14px; } .words :is(h2, h3) { margin-top: 28px; font-size: 1.0625rem; } .words li { padding-left: 20px; position: relative; } .words li::before { content: ""; position: absolute; left: 4px; top: .75em; width: 5px; height: 5px; border-radius: 50%; background: currentColor; } .words li + li { margin-top: 6px; }
+.words { font-size: 1.0625rem; line-height: 1.6875rem; overflow-wrap: anywhere; } .words > * + * { margin-top: 14px; } .words :is(h2, h3, h4) { margin-top: 28px; font-size: 1.0625rem; } .words li { padding-left: 20px; position: relative; } .words li::before { content: ""; position: absolute; left: 4px; top: .75em; width: 5px; height: 5px; border-radius: 50%; background: currentColor; } .words li + li { margin-top: 6px; } .words strong { font-weight: 650; }
 .writing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; margin-bottom: 44px; } .reads { padding-top: 28px; } .reads h2 { margin-bottom: 16px; } .writing form { align-content: start; } .writing form > .menu-of { justify-self: start; align-self: start; }
 .question { display: grid; grid-template-columns: minmax(0, 1fr) 200px 40px; align-items: end; gap: 12px 16px; padding: 18px 0; border-bottom: 1px solid var(--line); } .question > :is(.quick, .field:has(textarea)) { grid-column: 1 / -1; }
 
@@ -61,3 +61,4 @@
 .sign-steps { display: grid; gap: 20px; justify-items: center; margin-top: 32px; } .sign > .button, .sign-steps > .button { width: 100%; } .sign .digits { font-size: 1.5rem; letter-spacing: 0.25em; font-variant-numeric: tabular-nums; }
 .tick:has(.tick-more) { align-items: start; padding-block: 8px; } .tick:has(.tick-more) input { margin-top: 3px; } .tick-more { margin-top: 2px; } .print { overflow-wrap: anywhere; font-size: 0.8125rem; }
 .lines > li > select { flex: none; width: 112px; }
+.before { margin-top: 32px; }

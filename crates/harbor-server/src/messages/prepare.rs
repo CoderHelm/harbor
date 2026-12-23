@@ -61,7 +61,7 @@ pub async fn live(db: &mut PgConnection) -> Result<Vec<Live>> {
         needs: k.needs,
         urgent: k.urgent,
         staff: k.for_staff(),
-        news: false,
+        news: k.news,
         on: k.from_start && k.missing().is_none(),
         email: true,
         sms: false,
@@ -106,7 +106,8 @@ pub async fn text_for(db: &mut PgConnection, key: &str, club: Option<Uuid>, lang
         // An empty text was published to go back to the one a step more general.
         let written: Option<(Json<MessageText>,)> = sqlx::query_as(
             "SELECT text FROM (SELECT DISTINCT ON (club_id) club_id, text FROM messages.text_version
-               WHERE kind = $1 AND language = $2 AND published_at IS NOT NULL AND (club_id IS NULL OR club_id = $3) ORDER BY club_id, number DESC) t
+               WHERE kind = $1 AND language = $2 AND published_at IS NOT NULL AND (club_id IS NULL OR club_id = $3) AND (starts_on IS NULL OR starts_on <= platform.today($3))
+                 AND id NOT IN (SELECT version_id FROM messages.text_called_off) ORDER BY club_id, number DESC) t
              WHERE text IS NOT NULL ORDER BY club_id NULLS LAST LIMIT 1",
         )
         .bind(key)

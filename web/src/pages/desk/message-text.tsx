@@ -5,7 +5,7 @@ import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, dayOf } from "../../format";
 import { useEverywhere } from "../../session";
-import { Area, Button, Choose, Dialog, Failed, Field, Finish, IconButton, Loading, Menu, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
+import { Area, Button, Choose, DateField, Dialog, Failed, Field, Finish, IconButton, Loading, Menu, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { eventWords, Sure, useChange } from "./common";
 import { Mail } from "./mail";
 import { howOf } from "./message-kinds";
@@ -192,11 +192,13 @@ function Write({ data: d, scope }: { data: Loaded; scope: Scope }) {
 
 function Publish({ kind: k, scope, version, onClose }: { kind: Schemas["MessageKind"]; scope: Scope; version: number; onClose: () => void }) {
   const { clubs } = useClub();
-  const publish = useChange((_: null, key) => ask(api.POST("/v1/message-kinds/{kind}/publish", { params: { path: { kind: k.kind } }, headers: key, body: { ...scope, version } })), { fresh: ["message-text", "message-kinds"], done: () => { toast("It is sent from now on."); onClose(); } });
+  const [day, setDay] = useState<string | null>(null);
+  const publish = useChange((_: null, key) => ask(api.POST("/v1/message-kinds/{kind}/publish", { params: { path: { kind: k.kind } }, headers: key, body: { ...scope, version, starts_on: day } })), { fresh: ["message-text", "message-kinds"], done: () => { toast(day ? `It is sent from ${date(day)}.` : "It is sent from now on."); onClose(); } });
   return (
     <Dialog title={`Publish ${k.name}`} onClose={onClose}>
-      <p>{scope.club_id ? `${clubs.find((c) => c.id === scope.club_id)?.name ?? "This club"} sends` : "Every club without a text of its own sends"} this text from now on. What is already waiting goes as it was. You can go back to any version.</p>
-      {publish.error && <Failed error={publish.error} />}
+      <p>{scope.club_id ? `${clubs.find((c) => c.id === scope.club_id)?.name ?? "This club"} sends` : "Every club without a text of its own sends"} this text from then on. What is already waiting goes as it was. You can go back to any version.</p>
+      <DateField label="First day" optional value={day} onChange={setDay} hint="Empty is now. Any other day begins at midnight at each club." error={publish.wrong("starts_on")} />
+      {publish.error && !publish.wrong("starts_on") && <Failed error={publish.error} />}
       <footer><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={publish.busy} onClick={() => publish.go(null)}>Publish</Button></footer>
     </Dialog>
   );
@@ -204,13 +206,16 @@ function Publish({ kind: k, scope, version, onClose }: { kind: Schemas["MessageK
 
 function Versions({ data: d, scope }: { data: Loaded; scope: Scope }) {
   const [asking, setAsking] = useState<number | null>();
+  const [off, setOff] = useState<Schemas["MessageTextVersion"]>();
   const writes = useWrites(scope);
   const back = useChange((number: number | null, key) => ask(api.POST("/v1/message-kinds/{kind}/back", { params: { path: { kind: d.kind.kind } }, headers: key, body: { ...scope, number: number ?? undefined } })), { fresh: ["message-text", "message-kinds", "message-preview"], done: () => { setAsking(undefined); toast("It is sent from now on."); } });
-  const own = d.versions.length > 0 && !d.versions[0]!.back, behind = scope.club_id ? "the text for every club" : "the text that comes with Harbor";
+  const stop = useChange((number: number, key) => ask(api.POST("/v1/message-kinds/{kind}/call-off", { params: { path: { kind: d.kind.kind } }, headers: key, body: { ...scope, number } })), { fresh: ["message-text", "message-kinds"], done: () => { setOff(undefined); toast("It is called off."); } });
+  const now = d.versions.find((v) => v.state === "live"), own = Boolean(now && !now.back), behind = scope.club_id ? "the text for every club" : "the text that comes with Harbor";
   if (!d.versions.length) return null;
   return (
     <Section title="Versions" aside={writes && own && !(d.kind.own && !scope.club_id) && <TextButton onClick={() => setAsking(null)}>Go back to {behind}</TextButton>}>
-      <ul className="lines">{d.versions.map((v, n) => <li key={v.number}><span><strong>{v.back ? `Back to ${behind}` : `Version ${v.number}`}</strong><small>{date(dayOf(v.published_at))}{v.published_by && ` by ${v.published_by}`}</small></span>{n === 0 ? <span>In use</span> : writes && !v.back && <Button small onClick={() => setAsking(v.number)}>Use it again</Button>}</li>)}</ul>
+      <ul className="lines">{d.versions.map((v) => <li key={v.number}><span><strong>{v.back ? `Back to ${behind}` : `Version ${v.number}`}</strong><small>{v.state === "waits" ? `Begins on ${date(v.starts_on!)}, published ` : v.state === "called_off" ? "Called off, published " : ""}{date(dayOf(v.published_at))}{v.published_by && ` by ${v.published_by}`}</small></span>{v.state === "live" ? <span>In use</span> : v.state === "waits" ? writes && <Button small onClick={() => { stop.clear(); setOff(v); }}>Call off</Button> : writes && !v.back && <Button small onClick={() => setAsking(v.number)}>Use it again</Button>}</li>)}</ul>
+      {off && <Sure title={`Call off version ${off.number}?`} does="Call it off" busy={stop.busy} onDo={() => stop.go(off.number)} onClose={() => setOff(undefined)}><p>It is not sent from {date(off.starts_on!)}. The version stays in this list.</p>{stop.error && <Failed error={stop.error} />}</Sure>}
       {asking !== undefined && <Sure title={asking === null ? `Go back to ${behind}?` : `Use version ${asking} again?`} does="Use it" busy={back.busy} onDo={() => back.go(asking)} onClose={() => setAsking(undefined)}><p>It is sent from now on. The versions stay in this list{d.draft ? ", and so does your draft" : ""}.</p>{back.error && <Failed error={back.error} />}</Sure>}
     </Section>
   );

@@ -12,7 +12,7 @@ From then on Harbor asks everybody it is meant for, and shows who has not signed
 
 1. Open **Members**, **Documents**, **Texts**.
 2. Press **Write a text**, or open one that is there.
-3. Press **Publish**. A published text is never changed. If you change it later, it becomes the next version.
+3. Press **Save draft**, then **Publish**. A published text is never changed. If you change it later, it becomes the next version.
 4. Open **Who signs what** and press **Ask for a signature**.
 5. Choose the text, the ages, the plan and how often.
 6. If somebody should not come in without it, tick **Nobody comes in without it**. The desk then says **Ask first**.
@@ -20,6 +20,26 @@ From then on Harbor asks everybody it is meant for, and shows who has not signed
 
 > [!NOTE]
 > Ask your lawyer to read a waiver before you use it. The ones in the demo are examples.
+
+## Make words stand out
+
+Start a line with `#` for a heading and with `-` for a list. Put two stars around words to make them bold, such as `**at your own risk**`. The page people sign and the signed copy show it the same way.
+
+## Change a text from a day on
+
+When you press **Publish**, write a **First day**. The new text begins at midnight at each club, and until then people sign the one before. Under **Published versions** you can press **Call off** until that day has come at the first club.
+
+Somebody who opened the page before that midnight signs the text the page was made with, and the page says that there is a newer one.
+
+## Go back to an earlier text
+
+1. Open the text and find the version under **Published versions**.
+2. Press **Read**, then **Start a draft from it**.
+3. Press **Save draft** and publish it. It becomes the next version.
+
+## Let a second person read each text
+
+At the end of **Texts**, under **Before a text is published**, press **Change**. From then on the button says **Ask for approval** until somebody who wrote none of it has pressed **Approve**. One more change, and it has to be read again. Turning this off takes somebody who may change settings and signed in a moment ago.
 
 ## Choose how strict to be
 

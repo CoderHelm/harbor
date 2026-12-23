@@ -11,6 +11,15 @@
     ],
     "sms": "Welcome to {{club}}, {{first_name}}. Come to the desk the first time and we will show you around."
   },
+  "birthday": {
+    "subject": "Happy birthday, {{first_name}}",
+    "preview": "From everybody at {{club}}.",
+    "body": [
+      "Hello {{first_name}},",
+      "Happy birthday from everybody at {{club}}. We hope it is a good one."
+    ],
+    "sms": "Happy birthday, {{first_name}}, from everybody at {{club}}."
+  },
   "sign_in_code": {
     "subject": "Your code for {{club}}",
     "preview": "It works for {{minutes}} minutes.",
@@ -670,6 +679,19 @@
       "This is a new link. It works until {{works_until}} and is for you only."
     ],
     "sms": "{{club}} is still waiting for your signature. The link works until {{works_until}}: {{link_sign}}"
+  },
+  "paper_runs_out": {
+    "subject": "Sign again for {{club}} before {{runs_out}}",
+    "preview": "It takes about two minutes.",
+    "body": [
+      "Hello {{first_name}},",
+      "What you signed has to be signed again on {{runs_out}}:",
+      "{{papers}}",
+      "Do it now, and nobody has to stop at the desk for it.",
+      "[Read and sign](sign)",
+      "The link works until {{works_until}} and is for you only. You can also have it on paper. Just ask at the desk."
+    ],
+    "sms": "{{club}} asks you to sign again before {{runs_out}}. The link works until {{works_until}}: {{link_sign}}"
   },
   "paper_signed": {
     "subject": "Your signed copy from {{club}}",

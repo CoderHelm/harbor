@@ -10,6 +10,12 @@ Field types are text, long text, running text, number, percent, money, date, tim
 
 Running text is a small set of blocks: paragraphs, headings, lists, quotes, images and lines, with bold, italic and links. It is stored as data and never as HTML.
 
+## What is written elsewhere
+
+Papers and messages are no content. What people sign is written under **Members**, **Documents**, and what is sent to them under **Settings**, **Messages**, each with its own versions and rules.
+
+Four kinds, `document`, `form`, `requirement` and `message`, are marked `ended`. Their entries, versions and drafts are kept and can be read. Nobody can add, change or publish one, and the refusal says where it is written now. They are in no list unless it is asked for by `kind`, and `GET /v1/published` leaves them out. A club that has such entries finds a link to them under Documents and under Messages.
+
 ## How a change goes live
 
 ```mermaid
@@ -20,7 +26,7 @@ flowchart LR
 
 1. **Draft.** A record has at most one. Members see nothing of it. A save sends only what changed and the version of the draft it was based on. When somebody else saved first the answer is `412`, and the screen puts both changes together, or shows both where two people changed the same field.
 2. **Preview.** What a member would see and pay for a chosen club, person and day, with what they pay now beside it. It counts what is typed and not saved yet, and changes nothing.
-3. **A second person.** Plans, prices, offers, policies, accounts and legal documents need one. The approval keeps a copy of exactly what was approved, so a later edit needs a new one. Nobody can approve something they wrote any part of. News, pages, messages, forms and club details need nobody.
+3. **A second person.** Plans, prices, offers, policies and accounts need one. The approval keeps a copy of exactly what was approved, so a later edit needs a new one. Nobody can approve something they wrote any part of. News, pages and club details need nobody.
 4. **Check.** Everything needed is filled in. What it points at is published, or goes out with it. Everything sold has a price, a revenue account and a tax category at each of its clubs. Amounts are in the club's currency. No two prices answer for the same days. Whoever publishes covers all its clubs. Whatever is wrong names the record to open.
 5. **Version.** It carries who wrote it, who approved it, who published it and when. The database refuses to change it, and refuses one that was not approved.
 6. **In effect.** From its date, at midnight in each club's own time zone. Every read compares the dates, so nothing has to run at midnight for a price to be right. An event follows for each club.

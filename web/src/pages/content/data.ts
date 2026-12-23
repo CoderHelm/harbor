@@ -24,7 +24,7 @@ export const useItems = (kind: string | undefined, on = true) =>
 
 /** Prices stand apart from what they are the price of. */
 const prices = ["price", "offer", "account_map"];
-const pages: Record<string, string> = { sell: "/plans", rules: "/rules", paperwork: "/paperwork", say: "/website" };
+const pages: Record<string, string> = { sell: "/plans", rules: "/rules", paperwork: "/kept", say: "/website" };
 /** The page a kind is listed on. A new kind finds its place by its section. */
 export const pageOf = (kind: Kind) => (prices.includes(kind.code) ? "/prices" : pages[kind.section] ?? "/website");
 

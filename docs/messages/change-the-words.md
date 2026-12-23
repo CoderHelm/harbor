@@ -19,6 +19,10 @@ Members get your own words from the moment you press **Publish**.
 
 Choose a club above the text to write one for that club alone. The others keep the text for every club.
 
+## Change it from a day on
+
+When you press **Publish**, write a **First day**. Each club sends the new text from midnight on that day. Until then, **Call off** under **Versions** takes it back.
+
 ## Go back to an older text
 
 Under **Versions** press **Use it again** beside the one you want, or **Go back to the text that comes with Harbor**. Your own versions stay in the list.
@@ -26,6 +30,10 @@ Under **Versions** press **Use it again** beside the one you want, or **Go back 
 ## Switch a message off
 
 Press **Change** under **How it goes** and take the tick out of **Send it**. There you also choose how many days ahead a reminder goes.
+
+## Wish people a happy birthday
+
+**Birthday** is off until you switch it on. It goes to adults with a membership who said yes to news, in the morning of the day.
 
 ## Add a message of your own
 

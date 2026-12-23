@@ -224,6 +224,10 @@ const FREE: &[&str] = &[
     "PUT /v1/document-templates/{id}/draft",
     "POST /v1/document-templates/{id}/publish",
     "POST /v1/document-templates/{id}/retire",
+    "PUT /v1/document-approval",
+    "POST /v1/document-templates/{id}/answer",
+    "POST /v1/document-templates/{id}/ask",
+    "POST /v1/document-templates/{id}/call-off",
     "POST /v1/documents/signed-before",
     "POST /v1/documents/{id}/take-back",
     "POST /v1/letter-rules",
@@ -236,6 +240,7 @@ const FREE: &[&str] = &[
     "POST /v1/message-kinds",
     "PUT /v1/message-kinds/{kind}",
     "POST /v1/message-kinds/{kind}/back",
+    "POST /v1/message-kinds/{kind}/call-off",
     "PUT /v1/message-kinds/{kind}/draft",
     "POST /v1/message-kinds/{kind}/end",
     "POST /v1/message-kinds/{kind}/publish",
@@ -401,19 +406,30 @@ fn a_secret_in_an_answer_is_marked() {
         types(&spec, &what["responses"], &mut found);
     }
     let mut open = Vec::new();
-    let mut marked = 0;
+    let mut marked = Vec::new();
     for name in found {
         let mut all = Vec::new();
         fields(&spec["components"]["schemas"][name], &mut all);
         for (field, what) in all {
             let sounds = ["code", "secret", "token", "link", "url", "password"].iter().any(|s| field == *s || field.ends_with(&format!("_{s}")));
             if what.to_string().contains("\"#/components/schemas/Secret\"") {
-                marked += 1;
+                marked.push(format!("{name}.{field}"));
             } else if sounds && !NO_SECRET.contains(&(name, field)) {
                 open.push(format!("{name}.{field}"));
             }
         }
     }
     assert_eq!(open, Vec::<String>::new(), "make it a change::Secret, so it is not kept with the answer");
-    assert_eq!(marked, 9);
+    let shown_once = [
+        "ContentSending.url",
+        "GiftCard.code",
+        "MadeAdapter.secret",
+        "MadeKey.key",
+        "PairCode.code",
+        "SendTo.url",
+        "SigningLink.url",
+        "StoreSetup.url",
+        "WithSecret.secret",
+    ];
+    assert_eq!(marked, shown_once);
 }

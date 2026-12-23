@@ -99,6 +99,7 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
       {page.papers.length > 1 && <p className="quiet">{n} of {page.papers.length}</p>}
       <h1 tabIndex={-1}>{paper.title}</h1>
       <p className="sign-for">{child ? `${page.signer}, you sign this for ${paper.person}.` : `For ${paper.person}.`}</p>
+      {paper.newer_since && <p className="quiet">The club has a newer text since {date(paper.newer_since)}. This page keeps the one it was made with, and that is what you sign.</p>}
       <Words text={paper.body} heading="h2" />
       <form ref={form} onSubmit={submit} onChange={(e) => { if (Object.keys(gaps).length) setGaps(missing(e.currentTarget)); if (sign.error) sign.clear(); }} noValidate>
         {paper.questions.map((q) => <Ask key={q.key} q={q} error={wrong(q.key) ?? sign.wrong(`answers.${q.key}`)} />)}
