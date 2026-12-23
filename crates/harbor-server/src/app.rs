@@ -431,7 +431,6 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::ledger::journal))
         .routes(routes!(billing::ledger::journal_file))
         .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part))
-        .merge(schedule::routes())
         .routes(routes!(billing::terminals::list, billing::terminals::add))
         .routes(routes!(billing::terminals::remove))
         .routes(routes!(billing::terminals::pay))
