@@ -9,6 +9,7 @@ import { MOVED, SITE } from "../config.mjs";
 import { TEMPLATE } from "../infra/headers.mjs";
 import { different, pages as files } from "../infra/live.mjs";
 import { store } from "../lib/files.mjs";
+import { plain } from "../lib/html.mjs";
 import { gaps } from "../lib/pages.mjs";
 import { page as render } from "../lib/markdown.mjs";
 import { PAGES } from "../lib/pages.mjs";
@@ -69,7 +70,7 @@ test("the words keep to the house style", () => {
 
 test("a page says what is there: no excuse, and nothing promised for later", () => {
   const not = /not ready to run|what works today|where harbor stands|before (its|the) first release|not open yet|roadmap|opens? later|(is|being|still) (being )?(built|finished) (yet|now)|is being (built|finished)|not (been )?(built|finished|released|open|tried|out|proven)[^.]{0,40} yet|first release is|coming soon|will be able to|in a later release|there (is|are) no \w+ yet/i;
-  for (const [page, text] of html) assert.doesNotMatch(text.replace(/<(pre|svg|script)[\s\S]*?<\/\1>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " "), not, page);
+  for (const [page, text] of html) assert.doesNotMatch(plain(text.replace(/<(pre|svg|script)[\s\S]*?<\/\1>/g, "")), not, page);
 });
 
 test("every picture and photograph is used, and every photograph says where it comes from", () => {
