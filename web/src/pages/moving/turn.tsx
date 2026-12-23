@@ -216,7 +216,7 @@ function Billed({ move: m, turn: t }: { move: Move; turn: Turn }) {
       {!q.data.length ? <p className="quiet">Nothing. Your current system can bill as before.</p> : (
         <>
           <p><Problem>Set these paid through dates in your current system before you turn its billing on.</Problem></p>
-          <List label="What Harbor billed" first="Payer" rows={q.data} id={(b) => `${b.old_id}${b.payer}${b.plan}${b.from}`} name={(b) => b.payer} sub={(b) => b.plan} columns={[
+          <List label="What Harbor billed" first="Paid for" rows={q.data} id={(b) => `${b.membership_old_id}${b.old_id}${b.payer}${b.plan}${b.from}`} name={(b) => b.members.map((p) => p.name).join(", ") || b.payer} sub={(b) => [b.plan, b.membership_old_id && `number ${b.membership_old_id}`, `paid by ${b.payer}`].filter(Boolean).join(", ")} columns={[
             { name: "Paid through", phone: true, cell: (b) => date(b.to) }, { name: "Amount", right: true, cell: (b) => money(b.amount_minor, b.currency) }, { name: "Payment", right: true, cell: (b) => b.state },
           ]} />
         </>
