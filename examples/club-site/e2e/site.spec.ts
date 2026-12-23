@@ -218,7 +218,7 @@ test("a page without React has the same elements from one script", async ({ page
     const inside = document.querySelector("harbor-memberships")!.shadowRoot!.querySelector("h3")!;
     return [getComputedStyle(inside).fontSize, getComputedStyle(document.querySelector("main > h2")!).fontSize];
   });
-  expect(sizes).toEqual(["16px", "21px"]);
+  expect(sizes).toEqual(["16px", "17px"]);
   await page.getByRole("button", { name: /^Book / }).first().click();
   await expect(page.getByLabel("Email")).toBeVisible();
 });

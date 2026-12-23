@@ -28,7 +28,8 @@ async function pictures(name: string, of = page, sizes: readonly (readonly ["lig
   for (const [colorScheme, width, height] of sizes) {
     await of.setViewportSize({ width, height });
     await of.emulateMedia({ colorScheme });
-    expect.soft(await of.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} moves sideways at ${width}`).toBeLessThanOrEqual(0);
+    // The pages of an area find their new room one picture after the window has changed.
+    await expect.configure({ soft: true }).poll(() => of.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), { message: `${name} moves sideways at ${width}` }).toBeLessThanOrEqual(0);
     await of.screenshot({ path: `shots/${name}-${width}-${colorScheme}.png`, fullPage: width === 390 });
   }
   await of.emulateMedia({ colorScheme: "light" });
@@ -587,7 +588,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.locator(".loading")).toHaveCount(0);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
-        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${path} moves sideways at ${width}`).toBeLessThanOrEqual(0);
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), { message: `${path} moves sideways at ${width}` }).toBeLessThanOrEqual(0);
         await page.screenshot({ path: `shots/at${path.split("?").join("-").replace(member.person_id, "one").replaceAll(/[/=]/g, "-")}-${width}-${colorScheme}.png`, fullPage: true });
         if (width !== 1024) await axe();
       }

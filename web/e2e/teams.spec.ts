@@ -212,9 +212,10 @@ test("the first club is added", async () => {
   await page.getByRole("menuitem", { name: "Support" }).click();
   await expect(bar.getByRole("link", { name: "Support" })).toBeInViewport({ ratio: 1 });
   await expect(bar.getByRole("link", { name: "Your organization" })).toBeHidden();
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1728, height: 900 });
   await expect(bar.getByRole("button", { name: "More in Settings" })).toBeHidden();
   await expect(bar.getByRole("link", { name: "Your organization" })).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
   // What is done is marked, and the rest is still there to do.
   await page.goto(at("tidewater"));
   await expect(page.getByRole("row", { name: /^Add a club/ })).toContainText("Done");

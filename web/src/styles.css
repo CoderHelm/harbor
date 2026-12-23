@@ -89,10 +89,12 @@ tbody > tr > * { padding: var(--row) 16px var(--row) 0; border-bottom: 1px solid
 /* A list of a few columns keeps them together. The first is as wide on every page, the others as what is in them, and the room left over is at the end */
 @media (min-width: 1300px) {
   body:not(:has(.drawer)) main.wide .few:not(.narrow *, dialog *) {
-    > * > tr > * { padding-right: 48px; white-space: nowrap; } > * > tr > td small { white-space: nowrap; } > * > tr > :first-child { min-width: clamp(300px, 25vw, 400px); white-space: normal; } > * > tr > .right + .right { padding-left: 0; }
+    > * > tr > * { padding-right: 48px; }
+    &.log > * > tr > * { white-space: nowrap; } .cell { width: max-content; max-width: min(16.5vw, 320px); } .columns & .cell { max-width: 10.5vw; } .right > .cell { margin-left: auto; } > * > tr > :first-child { min-width: clamp(300px, 25vw, 400px); white-space: normal; } > * > tr > .right + .right { padding-left: 0; }
     > * > tr::after { content: ""; display: table-cell; width: 100%; border-bottom: 1px solid var(--line); } > thead > tr::after { border-color: var(--head, var(--ink)); }
-    > * > tr > .wraps, > * > tr > .wraps small { width: 100%; white-space: normal; } > * > tr:has(> .wraps)::after { content: none; } > * > tr:has(> .wraps) > :last-child { padding-right: 0; }
-    .even & > * > tr > * { white-space: normal; } .opens { display: inline-block; width: max-content; max-width: min(34vw, 560px); } .even & .opens { max-width: 100%; }
+    > * > tr > .wraps, > * > tr > .wraps small { width: 100%; white-space: normal; } .wraps > .cell { width: auto; max-width: none; } > * > tr:has(> .wraps)::after { content: none; } > * > tr:has(> .wraps) > :last-child { padding-right: 0; }
+    .opens { display: inline-block; width: max-content; max-width: min(34vw, 520px); } .columns & .opens { max-width: 18vw; } .even & :is(.cell, .opens) { max-width: 100%; }
+    .columns & > * > tr > :first-child { min-width: 310px; }
   }
 }
 /* When something was done takes little room */

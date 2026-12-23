@@ -40,7 +40,7 @@ export function List<T>({ label, rows, id, name, sub, to, open, current, first =
           {rows.map((r) => (
             <tr key={id(r)} aria-current={current === id(r) || undefined}>
               <th scope="row">{to ? <Link to={to(r)} className="opens">{name(r)}</Link> : open ? <button type="button" className="opens" onClick={() => open(r)}>{name(r)}</button> : name(r)}{sub && <small>{sub(r)}</small>}</th>
-              {columns.map((c) => <td key={c.name} className={at(c)}>{c.cell(r)}</td>)}
+              {columns.map((c) => <td key={c.name} className={at(c)}><div className="cell">{c.cell(r)}</div></td>)}
             </tr>
           ))}
         </tbody>
