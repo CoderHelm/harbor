@@ -245,8 +245,12 @@ stories = ["many_presses_at_once_pay_one_bill_once", "a_page_and_the_desk_pay_on
 says = "rule 1: .* for the bill"
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
-line = "        within_bill(tx, &payer, bill, body.amount_minor).await?;"
+line = "        still_open(tx, payer, bill).await?;"
 instead = "        let _ = bill;"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "Some(bill) => within_bill(tx, payer, bill, amount).await,"
+instead = "Some(_) => Ok(()),"
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
 line = "(p.invoice_id IS NULL OR (SELECT open_minor FROM billing.invoice_standing WHERE id = p.invoice_id) >= p.amount_minor)"
