@@ -33,6 +33,23 @@ pub fn day(offset: i64) -> String {
     (chrono::Utc::now().with_timezone(&chrono_tz::America::New_York).date_naive() + chrono::Duration::days(offset)).to_string()
 }
 
+/// The rule for leaving, or for one kind of freeze, says this too, and always has.
+pub async fn ruled(pool: &PgPool, kind: &str, freeze: Option<&str>, more: Value) {
+    let done = sqlx::query(
+        "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, origin, written_by, published_by)
+         SELECT gen_random_uuid(), v.item_id, v.number + 1, v.title, v.body || $3, v.clubs, 'import', v.written_by, v.published_by
+         FROM catalog.version v JOIN catalog.item i ON i.id = v.item_id LEFT JOIN memberships.freeze_kind k ON k.item_id::text = v.body ->> 'freeze_kind'
+         WHERE i.kind = $1 AND k.code IS NOT DISTINCT FROM $2 AND v.number = (SELECT max(number) FROM catalog.version WHERE item_id = v.item_id)",
+    )
+    .bind(kind)
+    .bind(freeze)
+    .bind(more)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_eq!(done.rows_affected(), 1);
+}
+
 pub async fn open(pool: PgPool) -> Club {
     // A job logs what it could not do and carries on, so a failed test has to show it.
     let _ = tracing_subscriber::fmt().with_test_writer().with_max_level(tracing::Level::ERROR).try_init();

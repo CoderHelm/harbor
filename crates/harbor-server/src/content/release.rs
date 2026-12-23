@@ -440,7 +440,7 @@ pub async fn calendar(State(app): State<App>, caller: Caller, Query(q): Query<Be
     let mut db = app.pool.acquire().await?;
     let kinds = by_code(&mut db).await?;
     let sql = format!(
-        "SELECT {}, v.retires, (SELECT name FROM catalog.release WHERE id = v.release_id) AS release FROM catalog.standing_version v WHERE v.starts_on BETWEEN $1 AND $2 ORDER BY v.starts_on, v.title, v.id",
+        "SELECT {}, v.retires, (SELECT name FROM catalog.release WHERE id = v.release_id) AS release FROM catalog.standing_version v WHERE v.starts_on BETWEEN $1 AND $2 AND v.id NOT IN (SELECT version_id FROM catalog.not_applied) ORDER BY v.starts_on, v.title, v.id",
         catalog::COLUMNS
     );
     #[derive(FromRow)]
@@ -456,8 +456,8 @@ pub async fn calendar(State(app): State<App>, caller: Caller, Query(q): Query<Be
     let known = names(&mut db, &starting.iter().map(|s| &s.version).chain(&ending).flat_map(|v| ids_in(&v.values)).collect::<Vec<_>>()).await?;
     let mut out = Vec::new();
     let mut put = |v: &catalog::Version, on: NaiveDate, what: &str, release: Option<String>| -> Result<()> {
-        if overlaps(&allowed, &v.clubs) {
-            let kind = kind_of(&kinds, &v.kind)?;
+        let kind = kind_of(&kinds, &v.kind)?;
+        if !kind.ended && overlaps(&allowed, &v.clubs) {
             out.push(Coming {
                 on,
                 what: what.into(),

@@ -14,6 +14,7 @@ pub mod effect;
 pub mod increases;
 pub mod join;
 pub mod reading;
+mod rules;
 pub mod settle;
 mod store;
 mod terms;

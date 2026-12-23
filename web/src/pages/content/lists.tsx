@@ -7,6 +7,7 @@ import { ago, count, every, local } from "../../format";
 import { useMay } from "../../session";
 import { Button, type Column, Empty, Failed, List, Loading, Page, Search, Views } from "../../ui";
 import { image, type Kind, listed, pageOf, range, type Row, standing, useAddress, useKinds } from "./data";
+import { Differences } from "./differences";
 import { New } from "./dialogs";
 import "../content.css";
 
@@ -16,7 +17,7 @@ const states: [value: string, name: string][] = [["", "Any status"], ["live", "L
 function Lists({ page, title, about }: { page: string; title: string; about?: string }) {
   const { kind: code } = useParams();
   const kinds = useKinds();
-  const here = (kinds.data ?? []).filter((k) => pageOf(k) === page);
+  const here = (kinds.data ?? []).filter((k) => pageOf(k) === page && !k.ended);
   const kind = code ? here.find((k) => k.code === code) : here[0];
   if (kinds.error) return <Page title={title}><Failed error={kinds.error} again={() => kinds.refetch()} /></Page>;
   if (!kinds.data) return <Page title={title}><Loading rows={8} /></Page>;
@@ -52,6 +53,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
   const narrowed = search || state || club;
   return (
     <Page title={title} about={about ?? kind.about} actions={(rows.length > 0 || narrowed) && add}>
+      {page === "/rules" && <Differences />}
       {here.length > 1 && <Views label={title} items={here.map((k, n) => ({ to: n ? `${page}/${k.code}` : page, name: k.plural, count: counts[k.code] ? count(counts[k.code]!) : undefined, on: k === kind }))} />}
       {(rows.length > 7 || text || state) && (
         <Search label={`Search ${kind.plural.toLowerCase()}`} hint={`Search ${kind.plural.toLowerCase()}`} value={text} onChange={setText}>

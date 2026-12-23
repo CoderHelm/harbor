@@ -22,9 +22,17 @@ pub async fn more(app: &App, staff: bool) -> Result<()> {
         return Ok(());
     }
     let maya = if staff { Some(ensure_staff(&mut *app.pool.acquire().await?, "maya.lund@tidewater.example.com", "Maya Lund").await?) } else { None };
-    sqlx::query("UPDATE memberships.policy SET buy_out_percent = 50, freeze_fee_minor = 1500, freeze_most_days = 90 WHERE plan_id IS NULL AND club_id IS NULL")
-        .execute(&app.pool)
-        .await?;
+    // What a freeze and leaving early cost at Tidewater, since before these stories began.
+    sqlx::query(
+        "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, origin, written_by, published_by)
+         SELECT gen_random_uuid(), v.item_id, v.number + 1, v.title, v.body || r.more, v.clubs, 'import', v.written_by, v.published_by
+         FROM catalog.version v JOIN catalog.item i ON i.id = v.item_id LEFT JOIN memberships.freeze_kind k ON k.item_id::text = v.body ->> 'freeze_kind'
+         JOIN (VALUES ('cancel_policy', NULL, '{\"early_percent\": 50}'::jsonb),
+           ('freeze_policy', 'ordinary', '{\"days_a_year\": 90, \"monthly_fee\": {\"amount_minor\": 1500, \"currency\": \"USD\"}}')) r (kind, code, more)
+           ON r.kind = i.kind AND r.code IS NOT DISTINCT FROM k.code",
+    )
+    .execute(&app.pool)
+    .await?;
     // Works out where every membership stands before anyone asks for anything.
     settle::run(app, Utc::now(), None).await?;
     companies(&app.pool).await?;

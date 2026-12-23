@@ -3,7 +3,7 @@ import { useState } from "react";
 import api, { ask } from "../../api";
 import { useClub } from "../../club";
 import { date, money } from "../../format";
-import { Choose, DateField, Field, MoneyField, PersonField, type Someone, Tick } from "../../ui";
+import { Choose, DateField, Dialog, Field, MoneyField, PersonField, type Someone, Tick } from "../../ui";
 import { addDays, addMonths } from "../../ui/dates";
 import { Change, From, noPrice, OwnPrice, priced, type Wish } from "./ask";
 import { covered, type Held, holds, price, useChoices, useFamily, usePlans } from "./data";
@@ -15,7 +15,7 @@ const nextTurn = (m: Held) => { const on = m.outlook.next_payment?.on; return on
 const startDays = (m: Held) => [{ name: "Today", day: m.today }, ...(nextTurn(m) > m.today ? [{ name: `Next payment, ${date(nextTurn(m))}`, day: nextTurn(m) }] : [])];
 
 export function Freeze({ held, onClose }: Its) {
-  const kinds = useChoices()?.freeze_kinds ?? [];
+  const kinds = held.freeze_kinds;
   const [code, setCode] = useState("");
   const [from, setFrom] = useState<string | null>(first(held));
   const [until, setUntil] = useState<string | null>(addDays(addMonths(first(held), 1), -1));
@@ -24,13 +24,14 @@ export function Freeze({ held, onClose }: Its) {
   const kind = kinds.find((k) => k.code === code) ?? kinds[0];
   const months = (n: number) => ({ name: n === 1 ? "1 month" : `${n} months`, day: addDays(addMonths(from ?? held.today, n), -1) });
   const wish: Wish | null = kind && from && (open || until) ? { on: from, change: { kind: "freeze", freeze_kind: kind.code, until: open ? null : until, fee_minor: free ? 0 : null } } : null;
+  if (!kinds.length) return <Dialog title="Freeze" onClose={onClose}><p>No kind of freeze is offered for {held.plan} at {held.club}.</p></Dialog>;
   return (
     <Change held={held} title="Freeze" button={open || !until ? "Freeze" : `Freeze until ${date(until)}`} wish={wish} onClose={onClose} said={() => `Frozen from ${date(from!)}${open ? "" : ` to ${date(until!)}`}.`}>
       {(wrong) => (
         <>
           <Choose label="Kind" value={kind?.code ?? ""} onChange={(e) => setCode(e.target.value)} error={wrong("freeze_kind")}>{kinds.map((k) => <option key={k.code} value={k.code}>{k.name}</option>)}</Choose>
           <div className="two">
-            <From held={held} label="First day" value={from} onChange={setFrom} wrong={wrong} back={kind && addDays(held.today, -kind.backdate_days)} />
+            <From held={held} label="First day" value={from} onChange={setFrom} wrong={wrong} back={kind && addDays(held.today, -kind.back_days)} />
             {open ? <Tick label="No last day yet" checked onChange={() => setOpen(false)} /> : (
               <div className="field">
                 <DateField label="Last day" value={until} onChange={setUntil} from={held.today} min={from ?? held.today} quick={[1, 2, 3].map(months)} error={wrong("until")} />
@@ -38,7 +39,7 @@ export function Freeze({ held, onClose }: Its) {
               </div>
             )}
           </div>
-          {kind?.has_fee && <Tick label="Without the fee" checked={free} onChange={(e) => setFree(e.target.checked)} />}
+          {kind && kind.fee_minor > 0 && <Tick label="Without the fee" checked={free} onChange={(e) => setFree(e.target.checked)} />}
         </>
       )}
     </Change>

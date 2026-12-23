@@ -274,13 +274,6 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         let values = json!({ "name": name, "description": about, "image": d.id(picture), "sessions": sessions, "services": [d.id(service)], "good_for_days": days, "can_share": share });
         d.live(word, "pack", 140, values).await?;
     }
-    for (word, name, about, charged) in [
-        ("joining", "Joining fee", "Your card, a tour and a first hour with a coach.", "joining"),
-        ("guest", "Guest for a day", "Bring a friend. They get the whole club.", "guest"),
-        ("noshow", "Missed class", "When a place stays empty and somebody was waiting for it.", "no_show"),
-    ] {
-        d.live(word, "fee", 140, json!({ "name": name, "description": about, "charged": charged })).await?;
-    }
     d.live("goggles", "retail", 140, json!({ "name": "Swim goggles", "description": "Clear or smoked.", "code": "0400000004608", "stock_kept": true })).await?;
     d.live("towel", "retail", 140, json!({ "name": "Towel to take home", "code": "0400000004615", "stock_kept": true })).await?;
     for (word, product, minor) in [
@@ -295,9 +288,6 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         ("p_court", "court", 4_000),
         ("p_pack10", "pack10", 85_000),
         ("p_pack5", "pack5", 20_000),
-        ("p_joining", "joining", 4_900),
-        ("p_guest", "guest", 2_500),
-        ("p_noshow", "noshow", 1_000),
         ("p_goggles", "goggles", 1_850),
         ("p_towel", "towel", 2_200),
     ] {
@@ -322,71 +312,33 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         "newyear",
         "offer",
         12,
-        json!({ "name": "New year, no joining fee", "change": "percent", "percent": 100, "products": [d.id("joining")], "member_months_max": 0, "code": "LANTERN",
+        json!({ "name": "New year", "change": "percent", "percent": 10, "products": d.all(&["one", "offpeak"]), "member_months_max": 0, "code": "LANTERN",
             "starts_on": d.today - Days::new(12), "ends_on": d.today + Days::new(40) }),
     )
     .await?;
-    for (word, name, account, tax, kinds) in [
-        ("a_plans", "Membership income", "4000", "Services", vec!["plan"]),
-        ("a_coaching", "Coaching income", "4100", "Services", vec!["pack", "service"]),
-        ("a_shop", "Shop", "4200", "Goods", vec!["retail"]),
-        ("a_fees", "Fees", "4300", "Services", vec!["fee"]),
-    ] {
-        d.live(word, "account_map", 139, json!({ "name": name, "account": account, "tax": tax, "kinds": kinds })).await?;
-    }
-    for (word, name, products, more) in [
-        ("e_all", "Every club, any time", vec!["all", "annual"], json!({ "allows": "enter" })),
-        ("e_one", "Their own club, any time", vec!["one", "family"], json!({ "allows": "enter", "home_only": true })),
-        (
-            "e_offpeak",
-            "Weekdays from ten to four",
-            vec!["offpeak"],
-            json!({ "allows": "enter", "from_time": "10:00", "to_time": "16:00", "days": ["mon", "tue", "wed", "thu", "fri"], "home_only": true }),
-        ),
-        ("e_guest", "Two guests a month", vec!["all", "annual", "family"], json!({ "allows": "enter", "areas": ["Gym", "Pool"], "times": 2, "per": "month" })),
-        ("e_swim", "Pool, three times a week", vec!["swim"], json!({ "allows": "enter", "areas": ["Pool"], "times": 3, "per": "week" })),
-        ("e_court", "Four court hours a month", vec!["all", "annual"], json!({ "allows": "book", "services": [d.id("court")], "times": 4, "per": "month" })),
-    ] {
-        let mut values = more;
-        values["name"] = json!(name);
-        values["products"] = json!(d.all(&products));
-        d.live(word, "entitlement", 139, values).await?;
+    for (word, name, products, home_only) in
+        [("e_all", "Every club", vec!["all", "annual"], false), ("e_one", "The club they joined", vec!["one", "family", "offpeak", "swim"], true)]
+    {
+        d.live(word, "entitlement", 139, json!({ "name": name, "products": d.all(&products), "home_only": home_only })).await?;
     }
     Ok(())
 }
 
 async fn rules(d: &mut Demo<'_>) -> Result<()> {
-    d.live(
-        "freeze",
-        "freeze_policy",
-        139,
-        json!({ "name": "Freeze", "min_days": 14, "max_days": 90, "times_a_year": 2, "notice_days": 3, "monthly_fee": usd(1_000), "extends_commitment": true }),
+    // The rules every membership goes by were there before anything was written here.
+    let ordinary: Uuid = sqlx::query_scalar("SELECT item_id FROM memberships.freeze_kind WHERE code = 'ordinary'").fetch_one(&mut *d.db).await?;
+    let freeze: Uuid = sqlx::query_scalar(
+        "SELECT i.id FROM catalog.item i JOIN catalog.version v ON v.item_id = i.id WHERE i.kind = 'freeze_policy' AND v.body ->> 'freeze_kind' = $1 LIMIT 1",
     )
+    .bind(ordinary.to_string())
+    .fetch_one(&mut *d.db)
     .await?;
+    d.ids.insert("freeze", freeze);
     d.live(
         "freeze_annual",
         "freeze_policy",
         139,
-        json!({ "name": "Freeze for Annual", "products": [d.id("annual")], "min_days": 30, "max_days": 60, "times_a_year": 1, "notice_days": 7 }),
-    )
-    .await?;
-    d.live("leave", "cancel_policy", 139, json!({ "name": "Leaving", "notice_days": 30, "ends": "paid_period", "cooling_days": 14, "online": true })).await?;
-    d.live(
-        "leave_stay",
-        "cancel_policy",
-        139,
-        json!({ "name": "Leaving All Clubs and Family", "products": d.all(&["all", "family"]), "notice_days": 30, "commitment_months": 12, "ends": "paid_period",
-            "early_fee": usd(15_000), "cooling_days": 14, "online": true }),
-    )
-    .await?;
-    d.live(
-        "booking",
-        "booking_policy",
-        139,
-        json!({ "name": "Classes", "opens_days": 7, "opens_at": "06:00", "closes_minutes": 10, "most_open": 5, "cancel_hours": 12, "waitlist": true, "penalties": [
-            { "when": "late_cancel", "from_time": 1, "what": "nothing" },
-            { "when": "no_show", "from_time": 1, "what": "fee", "fee": usd(1_000) },
-            { "when": "no_show", "from_time": 3, "what": "pause", "pause_days": 7 }] }),
+        json!({ "name": "Ordinary freeze for Annual", "freeze_kind": ordinary, "products": [d.id("annual")], "counts": true, "days_a_year": 60, "monthly_fee": usd(1_500), "extends_commitment": true }),
     )
     .await?;
     for (word, name, when, days, by, marketing, subject, body) in [
@@ -433,17 +385,7 @@ async fn rules(d: &mut Demo<'_>) -> Result<()> {
         let values = json!({ "name": name, "when": when, "days": days, "by": by, "marketing": marketing, "subject": subject, "body": text(&body) });
         d.live(word, "message", 139, values).await?;
     }
-    d.live(
-        "debt",
-        "debt_policy",
-        139,
-        json!({ "name": "When a payment fails", "smallest": usd(500), "steps": [
-            { "after_days": 0, "action": "message", "message": d.id("m_failed") },
-            { "after_days": 3, "action": "retry" },
-            { "after_days": 10, "action": "call" },
-            { "after_days": 21, "action": "stop_entry" }] }),
-    )
-    .await
+    Ok(())
 }
 
 async fn paperwork(d: &mut Demo<'_>) -> Result<()> {
@@ -632,7 +574,7 @@ async fn under_way(d: &mut Demo<'_>) -> Result<()> {
     d.ask("p_one", "Five dollars more, as we said in the budget meeting. Foundry keeps its own price.").await?;
     d.answer("p_all", true, None).await?;
     // Waiting, sent back, and half written.
-    d.draft("freeze", "freeze_policy", json!({ "max_days": 120, "notice_days": 1 })).await?;
+    d.draft("freeze", "freeze_policy", json!({ "days_a_year": 120 })).await?;
     d.ask("freeze", "People with a long injury keep asking for four months.").await?;
     d.draft("student", "offer", json!({ "name": "Students", "change": "percent", "percent": 20, "products": d.all(&["one", "offpeak"]), "max_age": 26 }))
         .await?;

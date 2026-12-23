@@ -40,6 +40,8 @@ pub struct Row {
     pub began_reason: Option<String>,
     pub began_by: Option<Value>,
     pub began_at: Option<DateTime<Utc>>,
+    /// When Harbor first had it.
+    pub added_at: DateTime<Utc>,
 }
 
 #[derive(Clone, Debug, FromRow, Deserialize)]
@@ -49,7 +51,10 @@ pub struct Stored {
     pub number: i32,
     pub effective_on: NaiveDate,
     pub details: Json<What>,
+    /// Why, in the words of whoever made it, or the name of the reason that was chosen.
     pub reason: String,
+    pub reason_id: Option<Uuid>,
+    pub reason_name: Option<String>,
     pub waived: bool,
     pub state: String,
     pub made_by: Value,
@@ -97,8 +102,8 @@ pub async fn open_at(db: &mut PgConnection, id: Uuid, now: DateTime<Utc>) -> Res
 pub async fn load(db: &mut PgConnection, ids: &[Uuid], now: DateTime<Utc>) -> Result<Vec<Record>> {
     let mut rows: Vec<Row> = sqlx::query_as(
         "SELECT m.id, m.account_id, m.plan_id, m.club_id, m.state, m.starts_on, m.ends_on, m.void_from, m.commitment_ends_on, m.billed_through, m.next_on, m.version,
-           a.currency::text AS currency, c.time_zone, p.name AS plan, p.billing_cadence, p.people_covered, p.notice_days,
-           s.life, s.how, s.reason AS began_reason, s.made_by AS began_by, s.made_at AS began_at
+           a.currency::text AS currency, c.time_zone, p.name AS plan, p.billing_cadence, p.people_covered, catalog.term_at(p, m.club_id, 'notice_days') AS notice_days,
+           s.life, s.how, s.reason AS began_reason, s.made_by AS began_by, s.made_at AS began_at, m.created_at AS added_at
          FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = m.club_id JOIN catalog.plan p ON p.id = m.plan_id
          LEFT JOIN memberships.membership_start s ON s.membership_id = m.id
          WHERE m.id = ANY($1)",
@@ -111,7 +116,8 @@ pub async fn load(db: &mut PgConnection, ids: &[Uuid], now: DateTime<Utc>) -> Re
     rows.sort_by_key(|r| place.get(&r.id).copied());
     let mut changes: HashMap<Uuid, Vec<Stored>> = HashMap::new();
     for c in sqlx::query_as::<_, Stored>(
-        "SELECT id, membership_id, number, effective_on, details, reason, waived, state, increase_id, made_by, made_at, undone_by, undone_at
+        "SELECT id, membership_id, number, effective_on, details, reason, reason_id,
+           (SELECT r.name FROM memberships.reason r WHERE r.id = reason_id) AS reason_name, waived, state, increase_id, made_by, made_at, undone_by, undone_at
          FROM memberships.membership_change WHERE membership_id = ANY($1) ORDER BY membership_id, number",
     )
     .bind(ids)

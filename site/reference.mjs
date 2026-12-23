@@ -319,6 +319,8 @@ export const REFERENCE = [
       ["readContentHistory", "List the versions of a record", "Lists every version of a record, newest first, each with what differs from the one before."],
       ["restoreContent", "Restore a version", "Brings an earlier version back as a new draft. Nothing is published by this."],
       ["readContentCalendar", "Get the content calendar", "Returns what changes for members between two days."],
+      ["listContentDifferences", "List published rules that are not followed", "Lists what was published about unpaid balances, bookings and accounting where Harbor does something else, with both. These are set on pages of their own now. A record is listed until somebody has seen it."],
+      ["seeContentDifference", "Mark a difference as seen", "Says that you have seen a published rule that is not followed. Nothing else changes, and it is not listed again."],
     ] },
     { slug: "content-reviews", name: "Content reviews", object: "ContentWaiting", about: "A second person who looks at a draft before it is published.", routes: [
       ["listContentReviews", "List drafts to review", "Lists drafts that wait for a second person, the longest wait first."],

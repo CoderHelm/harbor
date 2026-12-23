@@ -112,17 +112,46 @@ pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
         if v.kind == "plan" && !v.retires {
             // Memberships, imports and exports read this copy.
             sqlx::query(
-                "INSERT INTO catalog.plan AS t (id, name, description, billing_cadence, commitment_months, notice_days, people_covered, content_version_id)
-                 SELECT item_id, title, body ->> 'description', body ->> 'billing_cadence', (body ->> 'commitment_months')::int, (body ->> 'notice_days')::int, coalesce((body ->> 'people_covered')::int, 1), id
+                "INSERT INTO catalog.plan AS t (id, name, description, billing_cadence, commitment_months, notice_days, at_clubs, people_covered, content_version_id)
+                 SELECT item_id, title, body ->> 'description', body ->> 'billing_cadence', (body ->> 'commitment_months')::int, (body ->> 'notice_days')::int, coalesce(body -> 'at_clubs', '[]'), coalesce((body ->> 'people_covered')::int, 1), id
                  FROM catalog.version WHERE id = $1
                  ON CONFLICT (id) DO UPDATE SET name = excluded.name, description = excluded.description, billing_cadence = excluded.billing_cadence, commitment_months = excluded.commitment_months,
-                   notice_days = excluded.notice_days, people_covered = excluded.people_covered, content_version_id = excluded.content_version_id, version = t.version + 1, updated_at = now()
+                   notice_days = excluded.notice_days, at_clubs = excluded.at_clubs, people_covered = excluded.people_covered, content_version_id = excluded.content_version_id, version = t.version + 1, updated_at = now()
                  WHERE t.content_version_id IS DISTINCT FROM excluded.content_version_id",
             )
             .bind(v.id)
             .execute(&mut *tx)
             .await?;
         }
+        if v.kind == "freeze_kind" && !v.retires {
+            // A freeze that was made is kept under the code, so that stays when the name changes.
+            sqlx::query(
+                "INSERT INTO memberships.freeze_kind AS k (code, name, has_fee, counts, position, item_id)
+                 SELECT CASE WHEN n.code = '' OR EXISTS (SELECT 1 FROM memberships.freeze_kind WHERE code = n.code) THEN v.item_id::text ELSE n.code END,
+                   v.title, true, true, (SELECT coalesce(max(position), 0) + 1 FROM memberships.freeze_kind), v.item_id
+                 FROM catalog.version v CROSS JOIN LATERAL (SELECT trim('_' FROM regexp_replace(lower(v.title), '[^a-z0-9]+', '_', 'g')) AS code) n WHERE v.id = $1
+                 ON CONFLICT (item_id) DO UPDATE SET name = excluded.name",
+            )
+            .bind(v.id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    if come.iter().any(|v| v.kind == "reason") {
+        // One that was taken away is no longer offered. What was counted under it stays.
+        sqlx::query(
+            "INSERT INTO memberships.reason AS r (id, name, for_leaving, for_freezing, about_health, offered, sort)
+             SELECT item_id, title, coalesce((body ->> 'for_leaving')::boolean, false), coalesce((body ->> 'for_freezing')::boolean, false), coalesce((body ->> 'about_health')::boolean, false),
+               NOT retires, (SELECT coalesce(max(sort), 0) + 1 FROM memberships.reason WHERE sort < 1000)
+             FROM (SELECT DISTINCT ON (item_id) * FROM catalog.standing_version WHERE id = ANY($1) ORDER BY item_id, starts_on DESC, number DESC) v
+             WHERE item_id IN (SELECT id FROM catalog.item WHERE kind = 'reason')
+             ON CONFLICT (id) DO UPDATE SET offered = excluded.offered, name = CASE WHEN excluded.offered THEN excluded.name ELSE r.name END,
+               for_leaving = CASE WHEN excluded.offered THEN excluded.for_leaving ELSE r.for_leaving END, for_freezing = CASE WHEN excluded.offered THEN excluded.for_freezing ELSE r.for_freezing END,
+               about_health = CASE WHEN excluded.offered THEN excluded.about_health ELSE r.about_health END",
+        )
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
     }
     if come.iter().any(|v| matches!(v.kind.as_str(), "plan" | "entitlement")) {
         sqlx::query("SELECT catalog.note_plan_reach()").execute(&mut *tx).await?;

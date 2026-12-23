@@ -198,6 +198,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
         free: vec![],
     };
     let first = harbor_core::membership::owed(&life, starts_on, starts_on, 1).into_iter().next();
+    let rules = super::rules::Rules::load(db, ask.plan_id, ask.club_id, &terms.currency, today, today).await?;
     let next = ahead::of(db, &Known { membership_id: Uuid::nil(), version: 1, billed_through: None, life: life.clone() }).await?.next;
     let quote = Quote {
         plan: terms.plan.clone(),
@@ -213,7 +214,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
         outlook: outlook(&life, starts_on, next),
         commitment_ends_on: commitment,
         notice_days: terms.notice_days,
-        cool_off_until: today + chrono::Duration::days(terms.cool_off_days),
+        cool_off_until: today + chrono::Duration::days(rules.leaving().cooling_days),
         warnings,
     };
     Ok(Ready { life, account_id, today, quote })

@@ -34,7 +34,7 @@ export function useDraft(id: string) {
   /** Takes in how the record stands on the server, without losing anything typed here. */
   const take = useCallback((item: Item) => {
     const s = now.current;
-    const theirs = (item.draft?.values ?? item.live?.values ?? item.later[0]?.values ?? {}) as Values;
+    const theirs = (item.draft?.values ?? item.live?.values ?? item.later[0]?.values ?? item.not_applied?.values ?? {}) as Values;
     const next: Values = { ...theirs };
     const found: Clash[] = [];
     if (s.ready) {

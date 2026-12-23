@@ -101,9 +101,10 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
             say("changed", None, "An import changed this record after the draft was begun. Look at what is there now, then save the draft again.".into());
         }
         if d.retires {
-            for v in after.iter().filter(|v| v.kind != "account_map") {
-                let Some(k) = kinds.get(&v.kind) else { continue };
-                // A price goes quiet with its plan. A signature rule without its document would be broken.
+            for v in &after {
+                // What is only kept to read holds nothing back.
+                let Some(k) = kinds.get(&v.kind).filter(|k| !k.ended) else { continue };
+                // A price goes quiet with its plan. A rule that names something else would be left without it.
                 if content::links(k, &v.values).iter().any(|(_, to, id)| *id == d.item_id && !to.iter().any(|t| kinds.get(t).is_some_and(|t| t.sold))) {
                     let who = if overlaps(&mine, &v.clubs) { v.title.as_str() } else { "A record of another club" };
                     say("in_use", None, format!("{who} still uses this. Change that first."));
@@ -160,6 +161,16 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
         for (field, message) in currencies(kind, d, &clubs) {
             say("not_finished", Some(&field), message);
         }
+        if d.kind == "plan" {
+            let rows: Vec<Vec<Uuid>> = as_version(d, on).rows("at_clubs").map(content::clubs).collect();
+            let all: Vec<Uuid> = rows.concat();
+            if all.iter().collect::<BTreeSet<_>>().len() < all.len() {
+                say("twice", Some("at_clubs"), "Other terms at some clubs: one of the clubs stands in two lines.".into());
+            }
+            if !d.clubs().is_empty() && all.iter().any(|c| !d.clubs().contains(c)) {
+                say("not_finished", Some("at_clubs"), "Other terms at some clubs: the plan is not sold at one of these clubs.".into());
+            }
+        }
         // One they do not see can only be in the way at a club they do not cover, and that stops them already.
         for other in after.iter().filter(|v| v.item_id != d.item_id && v.kind == d.kind && overlaps(&mine, &v.clubs)) {
             if let Some((field, message)) = clash(d, other) {
@@ -167,7 +178,7 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
             }
         }
         let later: Option<(NaiveDate,)> =
-            sqlx::query_as("SELECT starts_on FROM catalog.standing_version WHERE item_id = $1 AND starts_on > $2 ORDER BY starts_on LIMIT 1")
+            sqlx::query_as("SELECT starts_on FROM catalog.standing_version WHERE item_id = $1 AND starts_on > $2 AND id NOT IN (SELECT version_id FROM catalog.not_applied) ORDER BY starts_on LIMIT 1")
                 .bind(d.item_id)
                 .bind(on)
                 .fetch_optional(&mut *db)
@@ -177,9 +188,9 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
         }
     }
 
-    // Everything sold that this touches: the products in it, and those whose price or account it changes.
+    // Everything sold that this touches: the products in it, and those whose price it changes.
     let changed: BTreeSet<Uuid> = set.iter().map(|d| d.item_id).collect();
-    let sold = |v: &&Version| kinds.get(&v.kind).is_some_and(|k| k.sold);
+    let sold = |v: &&Version| kinds.get(&v.kind).is_some_and(|k| k.sold && !k.ended);
     for club in clubs.iter().filter(|c| overlaps(&mine, &[c.id])) {
         let (was, will) = (Shelf::from(&before, club.id, on), Shelf::from(&after, club.id, on));
         for p in after.iter().filter(sold).filter(|p| p.clubs.is_empty() || p.clubs.contains(&club.id)) {
@@ -190,9 +201,6 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
             // Something that already had no price is not made worse by a change to something else.
             if will.standing_price(p.item_id).is_none() && (own || was.standing_price(p.item_id).is_some()) {
                 say("no_price", format!("There is no price at {}.", club.name));
-            }
-            if will.account(p.item_id).is_none() && (own || was.account(p.item_id).is_some()) {
-                say("no_account", format!("There is no revenue account and tax category at {}.", club.name));
             }
         }
     }
@@ -232,7 +240,15 @@ fn clash(d: &Stored, other: &Version) -> Option<(&'static str, String)> {
     let own = d.clubs();
     let meet = own.is_empty() || other.clubs.is_empty() || own.iter().any(|c| other.clubs.contains(c));
     let same = |f: &str| d.body.get(f).is_some() && d.body.get(f) == other.values.get(f);
+    // Two that name different things are told apart by the more exact one. Two that are as exact as each other are not.
+    let plans = |v: &content::Values| content::ids(v, "products");
+    let (here, there) = (plans(&d.body), plans(&other.values));
+    let one_plan = here.is_empty() == there.is_empty() && (here.is_empty() || here.iter().any(|p| there.contains(p)));
+    let as_exact = meet && one_plan && own.is_empty() == other.clubs.is_empty();
+    let already = || format!("{} already says this for the same plans and clubs. Change that one instead.", other.title);
     match d.kind.as_str() {
+        "freeze_policy" if as_exact && same("freeze_kind") => Some(("freeze_kind", already())),
+        "cancel_policy" if as_exact => Some(("products", already())),
         "price" if meet && same("product") && own.is_empty() == other.clubs.is_empty() => {
             let days = |v: &content::Values| {
                 let day = |f: &str| v.get(f).and_then(|d| d.as_str()).and_then(|d| d.parse::<NaiveDate>().ok());

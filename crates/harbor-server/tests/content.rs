@@ -5,7 +5,7 @@ mod common;
 use chrono::{Days, NaiveDate};
 use common::{Browser, Client, Reply, actor, app, day, folder, with_key};
 use harbor::app::App;
-use harbor::catalog::{self, Policy};
+use harbor::catalog;
 use harbor::imports::run_folder;
 use harbor::{auth, content, demo, export};
 use serde_json::{Value, json};
@@ -40,7 +40,7 @@ fn usd(n: i64) -> Value {
     json!({ "amount_minor": n, "currency": "USD" })
 }
 
-/// One club and one plan from an import, two people who may do everything, and a price and an account.
+/// One club and one plan from an import, two people who may do everything, and a price.
 struct Club {
     app: App,
     ada: Client,
@@ -58,7 +58,6 @@ impl Club {
         let plan = sqlx::query_scalar("SELECT id FROM catalog.plan").fetch_one(&pool).await.unwrap();
         let (ada, ben) = (staff(&app, "Ada").await, staff(&app, "Ben").await);
         let mut c = Club { app, ada, ben, club, plan, price: String::new() };
-        c.out("account_map", json!({ "name": "Income", "account": "4000", "tax": "Services", "kinds": ["plan", "service"] }), None).await;
         c.price = c.out("price", json!({ "product": plan, "amount": usd(10_000) }), None).await;
         c
     }
@@ -310,8 +309,8 @@ async fn a_draft_is_published_once_however_many_press(pool: PgPool) {
     answers.sort();
     assert_eq!(answers, [vec![200], vec![409; 9]].concat());
     assert_eq!(c.number("SELECT max(number)::bigint FROM catalog.version v JOIN catalog.item i ON i.id = v.item_id WHERE i.kind = 'price'").await, 2);
-    // Two for the first price and its account, one for this one: each said once for the one club.
-    assert_eq!(c.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'content.in_effect'").await, 3);
+    // One for the first price, one for this one: each said once for the one club.
+    assert_eq!(c.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'content.in_effect'").await, 2);
 
     // The same press sent again, with its key, gets the same answer.
     c.change(&c.price, json!({ "amount": usd(13_000) })).await;
@@ -636,7 +635,7 @@ async fn the_demo_could_have_been_published_by_hand(pool: PgPool) {
     assert_eq!(sqlx::query_scalar::<_, i64>(count).fetch_one(&pool).await.unwrap(), n);
     let ada = staff(&app, "Ada").await;
     let list = ok(ada.get("/v1/content?limit=500").await);
-    assert_eq!(list["counts"].as_object().unwrap().len(), 20, "{}", list["counts"]);
+    assert_eq!(list["counts"].as_object().unwrap().len(), 18, "{}", list["counts"]);
     // Begin a change to each and check it: only the second person may be missing.
     for i in list["items"].as_array().unwrap().iter().filter(|i| i["draft"].is_null() && i["live"] == json!(true)) {
         let path = format!("/v1/content/{}", i["id"].as_str().unwrap());
@@ -650,8 +649,9 @@ async fn the_demo_could_have_been_published_by_hand(pool: PgPool) {
     for (club, amount) in [("Tidewater Harbour", 12_900), ("Tidewater Foundry", 9_900)] {
         let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = $1").bind(club).fetch_one(&mut *db).await.unwrap();
         assert_eq!(catalog::price_for(&mut db, one, club, None, day()).await.unwrap().unwrap().amount_minor, amount);
-        let freeze = catalog::policy(&mut db, Policy::Freeze, one, club, day()).await.unwrap().unwrap();
-        assert_eq!(freeze.number("max_days"), Some(90));
+        let rules = catalog::rules(&mut db, club, day()).await.unwrap();
+        // One for each kind of freeze, and one for leaving.
+        assert_eq!(rules.rules(one).len(), 3);
         assert_eq!(catalog::entitlements(&mut db, one, club, day()).await.unwrap().len(), 1);
         assert_eq!(catalog::requirements(&mut db, one, club, day()).await.unwrap().len(), 2);
     }
@@ -856,7 +856,7 @@ async fn a_member_is_found_where_their_plan_works(pool: PgPool) {
     // Sold at every club is not the same as good at every club.
     assert_eq!((finds(&at_south).await, finds(&at_west).await), ((404, 0), (404, 0)));
 
-    let pass = c.out("entitlement", json!({ "name": "Gym", "products": [c.plan], "allows": "enter", "clubs": [c.club, south] }), None).await;
+    let pass = c.out("entitlement", json!({ "name": "Gym", "products": [c.plan], "clubs": [c.club, south] }), None).await;
     assert_eq!((finds(&at_south).await, finds(&at_west).await), ((200, 1), (404, 0)));
     // Only at the club they joined, and it opens no other one.
     c.change(&pass, json!({ "home_only": true })).await;

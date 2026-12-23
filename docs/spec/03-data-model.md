@@ -65,7 +65,8 @@ A plan has the same id in `item` and in `plan`. `plan` is the copy that membersh
 | `brought_price` | A price with dates that was set before the membership was moved in | built |
 | `membership_start`, `membership_change` | How a membership stood at first, and each dated change since | built |
 | `freeze_kind`, `price_reason` | The kinds of freeze and the reasons for a price a club uses | built |
-| `policy` | What the terms allow, for all, for a club, for a plan, or for both | built, and moves to the catalog with versioned products |
+| `reason` | Why somebody leaves or freezes, chosen from a list. Kept in step with the published records | built |
+| `policy` | What the terms allowed before the published rules were followed. No longer read | kept |
 | `price_increase`, `price_increase_item` | A new price for everyone on a plan, and one membership in it | built |
 | `entitlement_grant`, `entitlement_usage` | What a person may use, and each use | |
 

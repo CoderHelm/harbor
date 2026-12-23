@@ -7,6 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use billing_help::{World, change, club, days_in_month, dispute, membership, month, on, send, world};
 use chrono::{Days, Months};
+use common::club::ruled;
 use common::{app, with_key};
 use harbor::billing::{check, payments, runs, stops};
 use harbor_core::membership::What;
@@ -368,7 +369,7 @@ async fn whatever_changes_every_day_is_paid_once(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_sum_said_at_the_desk_is_the_sum_that_is_taken(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
-    sqlx::query("UPDATE memberships.policy SET freeze_fee_minor = 1500").execute(&w.pool).await.unwrap();
+    ruled(&w.pool, "freeze_policy", Some("ordinary"), json!({ "monthly_fee": { "amount_minor": 1500, "currency": "USD" } })).await;
     w.billed().await;
     let before = w.provider_took().await;
     let id = membership(&w, 0).await;

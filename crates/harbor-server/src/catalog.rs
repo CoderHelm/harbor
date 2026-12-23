@@ -7,9 +7,8 @@
 //! | You need | Ask |
 //! | --- | --- |
 //! | What a plan costs somebody at a club on a day | [`price_for()`], or [`price_with_code()`] when they gave a code |
-//! | What a plan or a pack lets them enter and book | [`entitlements()`] |
-//! | The freeze, cancellation, unpaid balance or booking rule | [`policy()`] |
-//! | The revenue account and tax category of a sale | [`account()`] |
+//! | The clubs a plan opens | [`entitlements()`] |
+//! | The rule for a freeze or for leaving | [`rules()`], then [`Shelf::freeze()`] or [`Shelf::leaving()`] |
 //! | The paperwork somebody has to sign | [`requirements()`] |
 //! | The messages an occasion sets off | [`messages()`] |
 //! | One version exactly as it was | [`version()`] |
@@ -18,8 +17,8 @@
 //! ```ignore
 //! let on = catalog::today(&mut tx, club).await?;
 //! let price = catalog::price_for(&mut tx, plan, club, Some(person), on).await?;
-//! let freeze = catalog::policy(&mut tx, Policy::Freeze, plan, club, on).await?;
-//! let longest = freeze.as_ref().and_then(|f| f.number("max_days"));
+//! let rules = catalog::rules(&mut tx, club, on).await?;
+//! let most = rules.freeze(medical, plan).and_then(|f| f.number("days_a_year"));
 //! ```
 //!
 //! For many answers about one club and day, such as a monthly run, load a [`Shelf`] once and ask
@@ -30,6 +29,8 @@
 //! then the newest. `None` means the club has not said. What to do then is up to you.
 //!
 //! A plan here has the same id as its row in `catalog.plan`, which memberships point at.
+
+use std::collections::BTreeSet;
 
 use chrono::{Datelike, NaiveDate};
 use harbor_core::content::{self, Values};
@@ -89,6 +90,15 @@ impl Version {
     pub fn runs(&self, on: NaiveDate) -> bool {
         self.date("starts_on").is_none_or(|d| d <= on) && self.date("ends_on").is_none_or(|d| d >= on)
     }
+    /// Why this one goes before the others, in words.
+    pub fn why(&self, field: &str) -> &'static str {
+        match (self.ids(field).is_empty(), self.clubs.is_empty()) {
+            (false, false) => "It is for this plan at this club.",
+            (false, true) => "It is for this plan.",
+            (true, false) => "It is for this club.",
+            (true, true) => "It is for every plan and club.",
+        }
+    }
     /// How closely it is about this product at this club. None when it is not.
     fn fits(&self, field: &str, product: Uuid) -> Option<u8> {
         let named = self.ids(field);
@@ -96,25 +106,6 @@ impl Version {
             return None;
         }
         Some(u8::from(!named.is_empty()) * 4 + u8::from(!self.clubs.is_empty()))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Policy {
-    Freeze,
-    Cancellation,
-    Debt,
-    Booking,
-}
-
-impl Policy {
-    fn kind(self) -> &'static str {
-        match self {
-            Policy::Freeze => "freeze_policy",
-            Policy::Cancellation => "cancel_policy",
-            Policy::Debt => "debt_policy",
-            Policy::Booking => "booking_policy",
-        }
     }
 }
 
@@ -182,15 +173,6 @@ pub struct Price {
     pub lines: Vec<PriceLine>,
 }
 
-/// Where a sale is booked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-#[schema(as = ContentAccount)]
-pub struct Account {
-    pub account: String,
-    pub tax: String,
-    pub version_id: Uuid,
-}
-
 /// Everything in effect at one club on one day.
 pub struct Shelf {
     pub club: Uuid,
@@ -200,13 +182,15 @@ pub struct Shelf {
 
 pub(crate) const COLUMNS: &str = "v.id AS version_id, v.item_id, v.kind, v.number, v.title, v.clubs, v.starts_on, v.body AS values";
 
-/// What is in effect on a day, for these kinds or for all of them, at one club or anywhere.
+/// What is in effect on a day, for these kinds or for all of them, at one club or anywhere. What was published
+/// while nothing followed it is left out.
 pub async fn in_effect(db: &mut PgConnection, kinds: &[&str], club: Option<Uuid>, on: NaiveDate) -> Result<Vec<Version>> {
     // The latest one is found first, and only then asked whether it is for the club: a version
     // may have taken the club out.
     let sql = format!(
         "SELECT * FROM (SELECT DISTINCT ON (v.item_id) {COLUMNS}, v.retires FROM catalog.standing_version v
            WHERE (cardinality($1::text[]) = 0 OR v.kind = ANY($1)) AND (v.starts_on IS NULL OR v.starts_on <= $2)
+             AND NOT EXISTS (SELECT 1 FROM catalog.not_applied n WHERE n.version_id = v.id)
            ORDER BY v.item_id, v.starts_on DESC NULLS LAST, v.number DESC) latest
          WHERE NOT retires AND ($3::uuid IS NULL OR clubs = '{{}}' OR $3 = ANY(clubs)) ORDER BY title, item_id"
     );
@@ -242,8 +226,9 @@ impl Shelf {
         self.versions.iter().filter(move |v| v.kind == kind && v.runs(self.on))
     }
 
-    fn best<'a>(&'a self, kind: &'a str, field: &str, product: Uuid) -> Option<&'a Version> {
-        self.all(kind).filter_map(|v| Some((v.fits(field, product)?, v.starts_on, v.item_id, v))).max_by_key(|(f, d, i, _)| (*f, *d, *i)).map(|x| x.3)
+    /// The one that is most exactly about this product, then the newest.
+    fn best<'a>(among: impl Iterator<Item = &'a Version>, product: Uuid) -> Option<&'a Version> {
+        among.filter_map(|v| Some((v.fits("products", product)?, v.starts_on, v.item_id, v))).max_by_key(|(f, d, i, _)| (*f, *d, *i)).map(|x| x.3)
     }
 
     /// The price before any rule. One with dates goes before the standing one.
@@ -298,23 +283,20 @@ impl Shelf {
         self.all("entitlement").filter(|v| v.ids("products").contains(&product)).collect()
     }
 
-    pub fn policy(&self, policy: Policy, product: Uuid) -> Option<&Version> {
-        self.best(policy.kind(), "products", product)
+    /// The rule for one kind of freeze.
+    pub fn freeze(&self, kind: Uuid, product: Uuid) -> Option<&Version> {
+        Self::best(self.all("freeze_policy").filter(|v| v.ids("freeze_kind").contains(&kind)), product)
     }
 
-    /// One that names the product goes first, then one for its kind of product.
-    pub fn account(&self, product: Uuid) -> Option<Account> {
-        let kind = self.item(product)?.kind.as_str();
-        let found = self
-            .all("account_map")
-            .filter_map(|v| {
-                let named = v.ids("products").contains(&product);
-                let of_kind = v.words("kinds").contains(&kind);
-                (named || of_kind).then_some(((named, !v.clubs.is_empty(), v.starts_on, v.item_id), v))
-            })
-            .max_by_key(|(rank, _)| *rank)?
-            .1;
-        Some(Account { account: found.text("account")?.into(), tax: found.text("tax")?.into(), version_id: found.version_id })
+    /// The rule for leaving early and for taking a purchase back.
+    pub fn leaving(&self, product: Uuid) -> Option<&Version> {
+        Self::best(self.all("cancel_policy"), product)
+    }
+
+    /// Every rule that would be followed for this product, one for each kind of freeze and one for leaving.
+    pub fn rules(&self, product: Uuid) -> Vec<&Version> {
+        let kinds: BTreeSet<Uuid> = self.all("freeze_policy").flat_map(|v| v.ids("freeze_kind")).collect();
+        kinds.into_iter().filter_map(|k| self.freeze(k, product)).chain(self.leaving(product)).collect()
     }
 
     pub fn requirements(&self, product: Uuid) -> Vec<&Version> {
@@ -378,20 +360,14 @@ pub async fn price_with_code(
     Ok(Shelf::of(db, &sold, club, on).await?.price(product, who.as_ref(), code))
 }
 
-/// What a plan or a pack lets somebody enter or book at this club. The fields are those of the
-/// `entitlement` kind: `allows`, `areas`, `services`, `times`, `per`, `days`, `from_time`, `to_time`, `home_only`.
+/// The clubs a plan opens beside the one somebody joined, as records of the `entitlement` kind.
 pub async fn entitlements(db: &mut PgConnection, product: Uuid, club: Uuid, on: NaiveDate) -> Result<Vec<Version>> {
     Ok(Shelf::of(db, &["entitlement"], club, on).await?.entitlements(product).into_iter().cloned().collect())
 }
 
-/// The rule for this plan at this club, if the club has set one.
-pub async fn policy(db: &mut PgConnection, policy: Policy, product: Uuid, club: Uuid, on: NaiveDate) -> Result<Option<Version>> {
-    Ok(Shelf::of(db, &[policy.kind()], club, on).await?.policy(policy, product).cloned())
-}
-
-/// The revenue account and tax category of a product at a club.
-pub async fn account(db: &mut PgConnection, product: Uuid, club: Uuid, on: NaiveDate) -> Result<Option<Account>> {
-    Ok(Shelf::of(db, &["account_map", "plan", "pack", "service", "fee", "retail"], club, on).await?.account(product))
+/// The rules for freezes and for leaving at a club on a day.
+pub async fn rules(db: &mut PgConnection, club: Uuid, on: NaiveDate) -> Result<Shelf> {
+    Shelf::of(db, &["freeze_policy", "cancel_policy"], club, on).await
 }
 
 /// Who has to sign what for this product. `document` points at the document or the form.
@@ -514,17 +490,18 @@ mod tests {
             ("price", "Here", json!({ "product": PLAN, "amount": usd(90), "clubs": [CLUB] })),
             ("price", "June", json!({ "product": PLAN, "amount": usd(80), "ends_on": "2030-06-30" })),
             ("price", "July", json!({ "product": PLAN, "amount": usd(70), "starts_on": "2030-07-01" })),
-            ("freeze_policy", "Any", json!({ "max_days": 30 })),
-            ("freeze_policy", "Here", json!({ "max_days": 40, "clubs": [CLUB] })),
-            ("freeze_policy", "This plan", json!({ "max_days": 60, "products": [PLAN] })),
-            ("freeze_policy", "Another", json!({ "max_days": 99, "products": [Uuid::from_u128(77)] })),
-            ("account_map", "Plans", json!({ "kinds": ["plan"], "account": "4000", "tax": "Exempt" })),
-            ("account_map", "Shop", json!({ "kinds": ["retail"], "account": "4900", "tax": "Standard" })),
+            ("freeze_policy", "Any", json!({ "freeze_kind": Uuid::from_u128(5), "days_a_year": 30 })),
+            ("freeze_policy", "Here", json!({ "freeze_kind": Uuid::from_u128(5), "days_a_year": 40, "clubs": [CLUB] })),
+            ("freeze_policy", "This plan", json!({ "freeze_kind": Uuid::from_u128(5), "days_a_year": 60, "products": [PLAN] })),
+            ("freeze_policy", "Another plan", json!({ "freeze_kind": Uuid::from_u128(5), "days_a_year": 99, "products": [Uuid::from_u128(77)] })),
+            ("freeze_policy", "Medical", json!({ "freeze_kind": Uuid::from_u128(6), "products": [PLAN], "clubs": [CLUB] })),
         ]);
         assert_eq!(s.price(PLAN, None, None).unwrap().amount_minor, 80);
-        assert_eq!(s.policy(Policy::Freeze, PLAN).unwrap().number("max_days"), Some(60));
-        assert_eq!(s.account(PLAN).unwrap().account, "4000");
-        assert!(s.policy(Policy::Debt, PLAN).is_none());
+        let days = |plan| s.freeze(Uuid::from_u128(5), plan).unwrap().number("days_a_year");
+        assert_eq!((days(PLAN), days(Uuid::from_u128(77)), days(Uuid::from_u128(78))), (Some(60), Some(99), Some(40)));
+        assert_eq!(s.freeze(Uuid::from_u128(6), PLAN).unwrap().title, "Medical");
+        assert!(s.freeze(Uuid::from_u128(6), Uuid::from_u128(77)).is_none() && s.leaving(PLAN).is_none());
+        assert_eq!(s.rules(PLAN).len(), 2);
     }
 
     #[test]

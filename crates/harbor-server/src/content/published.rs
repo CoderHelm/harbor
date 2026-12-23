@@ -84,7 +84,10 @@ async fn now(db: &mut PgConnection, club: Option<Uuid>) -> Result<Now> {
     .bind(club)
     .fetch_one(&mut *db)
     .await?;
-    Ok(Now { on, left: left as i64, kinds: by_code(db).await?, versions: catalog::in_effect(db, &[], club, on).await? })
+    let kinds = by_code(db).await?;
+    let mut versions = catalog::in_effect(db, &[], club, on).await?;
+    versions.retain(|v| kinds.get(&v.kind).is_some_and(|k| !k.ended));
+    Ok(Now { on, left: left as i64, kinds, versions })
 }
 
 /// An answer that a browser or a cache may keep for a minute, but never past the end of the day

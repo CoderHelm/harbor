@@ -6,6 +6,7 @@ import { count, date, local } from "../../format";
 import { useMay } from "../../session";
 import { Button, Empty, Failed, Filters, List, Loading, Page, TextButton } from "../../ui";
 import { useTakeBack } from "./data";
+import { because } from "./history";
 
 const kinds: Record<string, string> = {
   freeze: "Freezes", unfreeze: "Freezes that end", cancel: "Leaving", buy_out: "Buying out", change_plan: "Changing plan", price: "Prices", transfer_club: "Moving club", transfer_person: "Going to another person", change_payer: "Changing payer",
@@ -34,7 +35,7 @@ export function Coming() {
           columns={[
             { name: "Change", cell: (e) => <>{e.title}<small>{local(e.text)}</small>{e.why_not && <small>Will not happen. {local(e.why_not)}</small>}</> },
             { name: "On", phone: true, cell: (e) => <>{date(e.on)}<small className="only-small">{e.title}</small></> },
-            { name: "By", cell: (e) => <>{e.by}<small>{e.reason}</small></> },
+            { name: "By", cell: (e) => <>{e.by}<small>{because(e)}</small></> },
             { name: "Undo", quiet: true, right: true, cell: (e) => writes && e.can_undo && <TextButton aria-label={`Undo ${e.title} for ${e.person ?? "nobody"}`} onClick={() => takeBack(e)}>Undo</TextButton> },
           ]}
           more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => q.fetchNextPage() } : undefined}

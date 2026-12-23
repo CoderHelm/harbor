@@ -188,7 +188,7 @@ async fn cancelling_goes_by_notice_and_commitment(pool: PgPool) {
 #[sqlx::test]
 async fn buying_out_costs_what_the_terms_say(pool: PgPool) {
     let c = open(pool).await;
-    sqlx::query("UPDATE memberships.policy SET buy_out_percent = 50").execute(&c.pool).await.unwrap();
+    ruled(&c.pool, "cancel_policy", None, json!({ "early_percent": 50 })).await;
     let id = c.old(SOLO, ADA, 4900, -200, Some(100)).await;
     let ask = json!({ "kind": "buy_out", "last_day": day(30) });
     let seen = c.desk.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(ask.clone())).await.body;
@@ -610,7 +610,7 @@ async fn upcoming_and_timeline_say_what_was_and_will_be(pool: PgPool) {
 #[sqlx::test]
 async fn the_next_payment_is_what_the_month_then_owes(pool: PgPool) {
     let c = open(pool).await;
-    sqlx::query("UPDATE memberships.policy SET freeze_fee_minor = 1500").execute(&c.pool).await.unwrap();
+    ruled(&c.pool, "freeze_policy", Some("ordinary"), json!({ "monthly_fee": { "amount_minor": 1500, "currency": "USD" } })).await;
     let today: chrono::NaiveDate = day(0).parse().unwrap();
     let next = today.with_day0(0).unwrap() + chrono::Months::new(1);
     let (gone, whole) = (i64::from(today.day0()), (next - today.with_day0(0).unwrap()).num_days());

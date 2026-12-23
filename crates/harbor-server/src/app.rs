@@ -405,6 +405,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(content::restore))
         .routes(routes!(content::history))
         .routes(routes!(content::reviews))
+        .routes(routes!(content::differences))
+        .routes(routes!(content::see_difference))
         .routes(routes!(content::calendar))
         .routes(routes!(content::releases, content::add_release))
         .routes(routes!(content::read_release, content::change_release))

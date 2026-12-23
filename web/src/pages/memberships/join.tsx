@@ -9,7 +9,7 @@ import { addMonths } from "../../ui/dates";
 import { AddPerson } from "../members";
 import { noPrice, OwnPrice, priced } from "./ask";
 import { useAgreements } from "./changes";
-import { price, useFamily, usePlans, useSettled } from "./data";
+import { committed, price, useFamily, usePlans, useSettled } from "./data";
 import { NextPayment } from "./effect";
 import { useSave, wrongIn } from "./saving";
 
@@ -91,7 +91,7 @@ export function Join() {
               {plans.map((p) => (
                 <label key={p.id}>
                   <input type="radio" name="plan" checked={p.id === planId} onChange={() => { setPlan(p.id); setAgreement(""); }} />
-                  <span><strong>{p.name}</strong><small>{[p.people_covered > 1 ? `Up to ${p.people_covered} people` : "1 person", p.commitment_months ? `${many(p.commitment_months, "month")} commitment` : "no commitment"].join(", ")}</small></span>
+                  <span><strong>{p.name}</strong><small>{[p.people_covered > 1 ? `Up to ${p.people_covered} people` : "1 person", committed(p, club?.id)].join(", ")}</small></span>
                   <span>{p.usual_minor != null && p.currency ? price(p.usual_minor, p.currency, p.billing_cadence) : ""}</span>
                 </label>
               ))}

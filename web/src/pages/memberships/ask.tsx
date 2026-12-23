@@ -37,6 +37,9 @@ function useBelow(form: RefObject<HTMLFormElement | null>, shown: unknown) {
   return below;
 }
 
+/** Why somebody leaves or freezes is chosen from a list, so that it can be counted. */
+const listedFor = (kind: string | undefined) => (kind === "freeze" ? "for_freezing" : kind && ["cancel", "buy_out", "cool_off"].includes(kind) ? "for_leaving" : undefined);
+
 /**
  * One change to a membership: its fields, what it would do, the reason, and the button that does it.
  * `wish` is null while something still has to be filled in.
@@ -46,10 +49,14 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
 }) {
   const form = useRef<HTMLFormElement>(null);
   const [reason, setReason] = useState("");
+  const [chosen, setChosen] = useState("");
   const [waive, setWaive] = useState(false);
+  const [tried, setTried] = useState(false);
   const [key] = useState(once);
   const fresh = useFresh();
   const undo = useUndo();
+  const what = listedFor(wish?.change.kind), reasons = useChoices()?.reasons.filter((r) => what && r[what]) ?? [];
+  const why = reasons.find((r) => r.id === chosen);
   const text = wish && JSON.stringify({ on: wish.on ?? null, ...wish.change });
   const settled = useSettled(text);
   const effect = useQuery({
@@ -61,21 +68,26 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const ready = shown && settled === text && !effect.isPlaceholderData;
   const below = useBelow(form, shown);
   const save = useMutation({
-    mutationFn: () => sure(() => api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, waive } })),
+    mutationFn: () => sure(() => api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, reason_id: why?.id ?? null, waive } })),
     onSuccess: (made) => { fresh(); toast(said?.(shown!) ?? `${made.title}, from ${date(made.on)}.`, () => undo(made)); onClose(); },
     onError: (e) => { if (spent(e)) Object.assign(key, once()); if (e instanceof Failure && e.status === 412) void effect.refetch(); },
   });
   const failed = (save.error ?? (wish ? effect.error : null)) as Error | null;
-  const [placed] = useState(() => new Set<string>(["reason", "waive"]));
+  const [placed] = useState(() => new Set<string>(["reason", "reason_id", "waive"]));
   const wrong: Wrong = (field) => { placed.add(field); return failed instanceof Failure && failed.field === field ? local(failed.message) : undefined; };
   const fields = children?.(wrong);
   const loose = failed && !(failed instanceof Failure && failed.field && placed.has(failed.field)) ? local(failed.message) : undefined;
-  const submit = (e: FormEvent) => { e.preventDefault(); if (ready && !save.isPending) save.mutate(); };
+  const submit = (e: FormEvent) => { e.preventDefault(); if (ready && !save.isPending) { setTried(true); if (!reasons.length || why) save.mutate(); } };
   return (
     <Dialog title={title} wide onClose={onClose}>
       <form ref={form} onSubmit={submit} noValidate onChange={() => save.error && save.reset()}>
         {fields}
-        <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} maxLength={500} autoComplete="off" />
+        {reasons.length ? (
+          <div className="two">
+            <Choose label="Reason" value={why?.id ?? ""} onChange={(e) => setChosen(e.target.value)} error={wrong("reason_id") ?? (tried && !why ? "Choose a reason." : undefined)}><option value="">Choose</option>{reasons.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Choose>
+            <Field label="Note" optional value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} maxLength={500} autoComplete="off" />
+          </div>
+        ) : <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} maxLength={500} autoComplete="off" />}
         <div className="outcome" aria-busy={wish !== null && !ready}>
           {shown ? <WhatChanges effect={shown} /> : wish && !failed ? <p className="quiet">Working it out...</p> : !wish && <p className="quiet">Fill in the rest to see what it does.</p>}
           {loose && <p role="alert"><Problem>{loose}</Problem></p>}

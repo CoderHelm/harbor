@@ -23,7 +23,7 @@ export const useItems = (kind: string | undefined, on = true) =>
   useQuery({ queryKey: ["content", "all", kind], queryFn: () => ask(api.GET("/v1/content", { params: { query: { kind, limit: 500 } } })), enabled: on, staleTime: 30_000 });
 
 /** Prices stand apart from what they are the price of. */
-const prices = ["price", "offer", "account_map"];
+const prices = ["price", "offer"];
 const pages: Record<string, string> = { sell: "/plans", rules: "/rules", paperwork: "/paperwork", say: "/website" };
 /** The page a kind is listed on. A new kind finds its place by its section. */
 export const pageOf = (kind: Kind) => (prices.includes(kind.code) ? "/prices" : pages[kind.section] ?? "/website");
@@ -73,11 +73,11 @@ const drafts: Record<string, string> = { writing: "Draft", asked: "Waits for rev
 export const draftWord = (status: string) => drafts[status] ?? status;
 
 /** How a record stands, and what is on its way to it. */
-export function standing(row: Pick<Row, "live" | "next_on" | "draft">): [word: string, coming?: string] {
+export function standing(row: Pick<Row, "live" | "next_on" | "draft" | "not_applied">): [word: string, coming?: string] {
   const next = row.next_on ? `${row.live ? "Changes" : "Starts"} ${date(row.next_on)}` : undefined;
   if (row.draft) return row.live ? ["Live", row.draft === "writing" ? "Has a draft" : `Change ${draftWord(row.draft).toLowerCase()}`] : [next ?? draftWord(row.draft), next && draftWord(row.draft)];
   if (row.live) return ["Live", next];
-  return [next ?? "Not offered any more"];
+  return [next ?? (row.not_applied ? "Not applied yet" : "Not offered any more")];
 }
 
 /** A name inside a sentence or a list of names. */

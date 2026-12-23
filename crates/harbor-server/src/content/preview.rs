@@ -15,7 +15,7 @@ use super::read::as_version;
 use super::{Kinds, STORED, Stored, by_code, drafts, ids_in, kind_of, names, overlaps, seen, stored, title};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::catalog::{self, Policy, Price, Shelf, Version, Who};
+use crate::catalog::{self, Price, Shelf, Version, Who};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::people;
@@ -156,7 +156,7 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
         now: before.item(p.item_id).and_then(|_| before.price(p.item_id, who.as_ref(), ask.code.as_deref())),
         then: after.item(p.item_id).and_then(|_| after.price(p.item_id, who.as_ref(), ask.code.as_deref())),
         allows: after.entitlements(p.item_id).into_iter().map(part).collect(),
-        rules: [Policy::Freeze, Policy::Cancellation, Policy::Booking].into_iter().filter_map(|r| after.policy(r, p.item_id)).map(part).collect(),
+        rules: after.rules(p.item_id).into_iter().map(part).collect(),
     });
     let fill = fill(&mut db, ask.person_id, ask.club_id, on, sold.as_ref()).await?;
     let mut called = names(&mut db, &ids_in(&this.values)).await?.into_iter().collect::<BTreeMap<_, _>>();
@@ -179,8 +179,7 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
 fn after_ids(this: &Version, shelf: &Shelf, product: Option<Uuid>) -> Vec<Uuid> {
     let mut out = ids_in(&this.values);
     if let Some(p) = product {
-        for v in shelf.entitlements(p).into_iter().chain([Policy::Freeze, Policy::Cancellation, Policy::Booking].into_iter().filter_map(|r| shelf.policy(r, p)))
-        {
+        for v in shelf.entitlements(p).into_iter().chain(shelf.rules(p)) {
             out.extend(ids_in(&v.values));
         }
     }
@@ -195,7 +194,7 @@ fn facts(kinds: &Kinds, v: &Version, known: &content::Names) -> Vec<Fact> {
 
 /// The product to show a price or a rule on: the first one it names, or the one most people hold there.
 async fn about(db: &mut PgConnection, this: &Version, shelf: &Shelf) -> Result<Option<Uuid>> {
-    if !matches!(this.kind.as_str(), "price" | "offer" | "entitlement" | "freeze_policy" | "cancel_policy" | "booking_policy") {
+    if !matches!(this.kind.as_str(), "price" | "offer" | "entitlement" | "freeze_policy" | "cancel_policy") {
         return Ok(None);
     }
     let named = this.ids("product").into_iter().chain(this.ids("products")).find(|p| shelf.item(*p).is_some());

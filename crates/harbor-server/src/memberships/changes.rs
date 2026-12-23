@@ -13,8 +13,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::effect::{self, Effect, Says};
+use super::rules::Rules;
 use super::store::{self, Record};
-use super::terms::{self, Terms};
+use super::terms;
 use super::words::{Names, amount, describe};
 use crate::app::App;
 use crate::auth::Caller;
@@ -121,9 +122,11 @@ pub struct SetPrice {
 pub struct NewChange {
     /// The day it takes effect. Leave out for today. A cancel goes by its last day instead.
     pub on: Option<NaiveDate>,
-    /// Why. Needed to save, and kept for good.
+    /// Why, in your own words. Kept for good, and needed to save when no `reason_id` is given.
     #[serde(default)]
     pub reason: String,
+    /// Why somebody leaves or freezes, from the reasons in the membership choices. It is counted as "Not recorded" without one.
+    pub reason_id: Option<Uuid>,
     /// Set the terms aside where they say no.
     #[serde(default)]
     pub waive: bool,
@@ -149,6 +152,21 @@ pub(super) fn reason(text: &str) -> Result<String> {
         return Err(Error::invalid("reason", "This seems to hold a card number. Never write one here."));
     }
     Ok(text.into())
+}
+
+/// The reason that was chosen from the list. It has to be one for this change, and still offered.
+async fn chosen(db: &mut PgConnection, ask: &NewChange) -> Result<Option<(Uuid, String)>> {
+    let Some(id) = ask.reason_id else { return Ok(None) };
+    let (leaving, freezing) =
+        (matches!(ask.change, Wanted::Cancel { .. } | Wanted::BuyOut { .. } | Wanted::CoolOff), matches!(ask.change, Wanted::Freeze { .. }));
+    sqlx::query_as("SELECT id, name FROM memberships.reason WHERE id = $1 AND offered AND (for_leaving AND $2 OR for_freezing AND $3)")
+        .bind(id)
+        .bind(leaving)
+        .bind(freezing)
+        .fetch_optional(db)
+        .await?
+        .map(Some)
+        .ok_or_else(|| Error::invalid("reason_id", "Choose one of the reasons on the list."))
 }
 
 /// The payer's account at a club, made if they have none there.
@@ -283,10 +301,10 @@ pub(super) fn earliest_end(life: &Life, today: NaiveDate) -> NaiveDate {
     life.ends_on.map_or(first, |e| e.min(first))
 }
 
-pub(super) fn buy_out_price(life: &Life, last_day: NaiveDate, terms: &Terms) -> i64 {
+pub(super) fn buy_out_price(life: &Life, last_day: NaiveDate, percent: i64) -> i64 {
     let Some(end) = life.commitment().filter(|c| *c > last_day) else { return 0 };
     let left: i64 = due(life, last_day + Duration::days(1), end, 1).iter().map(|l| l.amount_minor).sum();
-    (left * terms.buy_out_percent).div_euclid(100)
+    (left * percent).div_euclid(100)
 }
 
 /// Works a request out against the terms, into a change that has everything decided.
@@ -304,18 +322,18 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
     let mut takes_effect = on;
     let what = match &ask.change {
         Wanted::Freeze { freeze_kind, until, fee_minor } => {
-            let kind: Option<(String, bool, bool, i32, bool)> =
-                sqlx::query_as("SELECT name, has_fee, counts, backdate_days, extends FROM memberships.freeze_kind WHERE code = $1")
-                    .bind(freeze_kind)
-                    .fetch_optional(&mut *db)
-                    .await?;
-            let (name, has_fee, counts, back, extends) = kind.ok_or_else(|| Error::invalid("freeze_kind", "Choose one of the kinds of freeze."))?;
-            backdate = back.into();
+            // One that begins in the past still goes by the rules of today.
+            let rules = Rules::of(db, r, term.plan_id, term.club_id, currency, on.max(today)).await?;
+            let (name, rule) = (rules.name(freeze_kind)?.to_string(), rules.freeze(freeze_kind));
+            if rule.is_none() {
+                says_if(false, format!("{name} freezes are not offered for {} at this club.", term.plan));
+            }
+            backdate = rule.as_ref().map_or(0, |f| f.back_days);
+            let (extends, counts) = rule.as_ref().map_or((true, false), |f| (f.extends_commitment, f.counts));
             if until.is_some_and(|u| u < on) {
                 return Err(Error::invalid("until", "The last day is before the first."));
             }
-            let terms = terms::of(db, term.plan_id, term.club_id, on).await?;
-            let asked = if has_fee { terms.freeze_fee_minor } else { 0 };
+            let asked = rule.as_ref().map_or(0, |f| f.fee_minor);
             let fee = fee_minor.unwrap_or(asked);
             if fee < 0 {
                 return Err(Error::invalid("fee_minor", "A fee cannot be below zero."));
@@ -323,13 +341,13 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
             if fee < asked {
                 says_if(false, format!("The terms ask {} for each month of a freeze.", amount(asked, currency)));
             }
-            if counts && let Some(most) = terms.freeze_most_days {
-                let counted: Vec<(String,)> = sqlx::query_as("SELECT code FROM memberships.freeze_kind WHERE counts").fetch_all(&mut *db).await?;
+            if counts && let Some(most) = rule.as_ref().and_then(|f| f.days_a_year) {
+                let counted = rules.codes_that_count();
                 let (from, to) = (on - Months::new(12), until.unwrap_or(on + Months::new(12)));
                 let used: i64 = life
                     .freezes
                     .iter()
-                    .filter(|f| f.code.as_ref().is_none_or(|c| counted.iter().any(|k| k.0 == *c)))
+                    .filter(|f| f.code.as_ref().is_none_or(|c| counted.contains(&c.as_str())))
                     .map(|f| (f.to.unwrap_or(to).min(to) - f.from.max(from)).num_days() + 1)
                     .filter(|d| *d > 0)
                     .sum();
@@ -382,17 +400,14 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
                     let end = commitment
                         .filter(|c| *c > last)
                         .ok_or_else(|| Error::conflict("The commitment is over by then. Cancel it instead, which costs nothing."))?;
-                    let terms = terms::of(db, term.plan_id, term.club_id, today).await?;
-                    let asked = buy_out_price(life, last, &terms);
+                    let percent = Rules::of(db, r, term.plan_id, term.club_id, currency, today).await?.leaving().early_percent;
+                    let asked = buy_out_price(life, last, percent);
                     let Wanted::BuyOut { fee_minor, .. } = &ask.change else { unreachable!("matched above") };
                     let fee = fee_minor.unwrap_or(asked);
                     if fee < 0 {
                         return Err(Error::invalid("fee_minor", "A fee cannot be below zero."));
                     }
-                    says_if(
-                        fee >= asked,
-                        format!("Leaving before {end} costs {}, which is {}% of what is left.", amount(asked, currency), terms.buy_out_percent),
-                    );
+                    says_if(fee >= asked, format!("Leaving before {end} costs {}, which is {}% of what is left.", amount(asked, currency), percent));
                     What::BuyOut { asked_on: today, fee_minor: fee }
                 } else {
                     match commitment {
@@ -405,13 +420,13 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
         }
         Wanted::CoolOff => {
             takes_effect = today;
-            let terms = terms::of(db, term.plan_id, term.club_id, today).await?;
+            let cooling = Rules::of(db, r, term.plan_id, term.club_id, currency, today).await?.leaving().cooling_days;
             let bought = match (r.row.how.as_deref(), r.row.began_at) {
                 (Some("joined"), Some(at)) => store::today_in(&r.row.time_zone, at),
                 _ => life.starts_on,
             };
-            let until = bought + Duration::days(terms.cool_off_days);
-            says_if(today <= until, format!("Bought on {bought}. It can be taken back within {}, until {until}.", days(terms.cool_off_days)));
+            let until = bought + Duration::days(cooling);
+            says_if(today <= until, format!("Bought on {bought}. It can be taken back within {}, until {until}.", days(cooling)));
             What::CoolOff
         }
         Wanted::ChangePlan { plan_id, price, keep } => {
@@ -604,7 +619,21 @@ pub(super) async fn prepare(db: &mut PgConnection, caller: &Caller, id: Uuid, as
     if let Some(payer) = new_payer {
         elsewhere::refuse(db, record.row.club_id, record.row.account_id, payer).await?;
     }
-    place(db, record, before, worked, &ask.reason, &caller.actor()).await
+    explained(db, record, before, worked, ask, &caller.actor()).await
+}
+
+/// With the reason that was chosen, whose name stands where nothing else was written.
+async fn explained(db: &mut PgConnection, record: Record, before: Built, worked: Worked, ask: &NewChange, actor: &Value) -> Result<Prepared> {
+    let chosen = chosen(db, ask).await?;
+    let text = match &chosen {
+        Some((_, name)) if ask.reason.trim().is_empty() => name.as_str(),
+        _ => &ask.reason,
+    };
+    let mut p = place(db, record, before, worked, text, actor).await?;
+    if let (Some((id, name)), Some(made)) = (chosen, p.record.changes.last_mut()) {
+        (made.reason_id, made.reason_name) = (Some(id), Some(name));
+    }
+    Ok(p)
 }
 
 /// Puts a change that is worked out among the others, and refuses it when it does not fit.
@@ -617,6 +646,8 @@ pub(super) async fn place(db: &mut PgConnection, mut record: Record, before: Bui
         effective_on: worked.on,
         details: Stored(worked.what.clone()),
         reason: reason.into(),
+        reason_id: None,
+        reason_name: None,
         waived: worked.says.iter().any(|s| !s.ok),
         state: "scheduled".into(),
         made_by: actor.clone(),
@@ -634,7 +665,7 @@ pub async fn make_at(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewCh
     may_touch(&record)?;
     let before = record.built()?;
     let worked = work_out(tx, &record, &before.life, ask).await?;
-    let p = place(tx, record, before, worked, &ask.reason, actor).await?;
+    let p = explained(tx, record, before, worked, ask, actor).await?;
     save(tx, actor, &p, None).await
 }
 
@@ -665,7 +696,9 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
 pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewChange>) -> Result<Answer> {
     caller.need_any(&["memberships.write"])?;
     let expected = change::expected_version(&headers)?;
-    body.reason = reason(&body.reason)?;
+    if body.reason_id.is_none() || !body.reason.trim().is_empty() {
+        body.reason = reason(&body.reason)?;
+    }
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/memberships/{id}/changes {expected}")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -717,8 +750,8 @@ pub(super) async fn save(tx: &mut PgConnection, actor: &Value, p: &Prepared, inc
     let state = if on <= r.today { "done" } else { "scheduled" };
     store::keep_start(tx, r, actor).await?;
     sqlx::query(
-        "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, waived, state, increase_id, made_by, made_at, settled_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, CASE WHEN $9 = 'done' THEN now() END)",
+        "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, reason_id, waived, state, increase_id, made_by, made_at, settled_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, CASE WHEN $10 = 'done' THEN now() END)",
     )
     .bind(p.id)
     .bind(r.row.id)
@@ -727,6 +760,7 @@ pub(super) async fn save(tx: &mut PgConnection, actor: &Value, p: &Prepared, inc
     .bind(on)
     .bind(&stored.details)
     .bind(&stored.reason)
+    .bind(stored.reason_id)
     .bind(stored.waived)
     .bind(state)
     .bind(increase)
@@ -740,7 +774,10 @@ pub(super) async fn save(tx: &mut PgConnection, actor: &Value, p: &Prepared, inc
     let mut after = facts(r, &p.after.life, on);
     after["change"] = json!(kind);
     after["on"] = json!(on);
-    after["reason"] = json!(stored.reason);
+    // Activity is read by more people than memberships are, and somebody's health is not for them.
+    let health: Option<bool> =
+        sqlx::query_scalar("SELECT about_health FROM memberships.reason WHERE id = $1").bind(stored.reason_id).fetch_optional(&mut *tx).await?;
+    after["reason"] = json!(if health == Some(true) { "It is on the membership." } else { &stored.reason });
     after["says"] = json!(text);
     audit(tx, actor, "membership.changed", ("membership", r.row.id), person, Some(facts(r, &p.before.life, on)), Some(after)).await?;
     event(

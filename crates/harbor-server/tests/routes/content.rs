@@ -14,6 +14,8 @@ pub fn routes() -> Vec<Route> {
         ("readContent", May(read, Its), none()),
         ("readContentHistory", May(read, Its), none()),
         ("listContentReviews", May(read, Its), none()),
+        ("listContentDifferences", May(publish, Every), none()),
+        ("seeContentDifference", May(publish, Every), none()),
         ("readContentCalendar", May(read, Its), json!("from=2030-01-01&to=2030-01-31")),
         ("checkContent", May(read, Its), none()),
         ("previewContent", May(read, Named), json!({ "club_id": NOBODY })),

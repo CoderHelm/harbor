@@ -73,7 +73,8 @@ test("a membership is sold, frozen, seen ahead and the freeze is undone", async 
   // A reason is always asked for.
   await box.getByRole("button", { name: /^Freeze until/ }).click();
   await expect(box.getByLabel("Reason")).toHaveAttribute("aria-invalid", "true");
-  await box.getByLabel("Reason").fill("Broken wrist");
+  await box.getByLabel("Reason").selectOption("Health");
+  await box.getByLabel("Note").fill("Broken wrist");
   await box.getByRole("button", { name: /^Freeze until/ }).click();
   await expect(box).toBeHidden();
   await expect(page.getByText(/^Frozen until/)).toBeVisible();
@@ -81,7 +82,7 @@ test("a membership is sold, frozen, seen ahead and the freeze is undone", async 
   await page.getByRole("button", { name: "Undo", exact: true }).first().click();
   await expect(page.getByText(/^Active since/)).toBeVisible();
   await page.getByRole("link", { name: "History" }).click();
-  await expect(page.getByText("Reason: Broken wrist")).toBeVisible();
+  await expect(page.getByText("Reason: Health. Broken wrist")).toBeVisible();
   await expect(page.getByText(/^Undone by Grace Lin/)).toBeVisible();
 });
 
@@ -90,7 +91,7 @@ test("the terms are said before somebody leaves early", async ({ page }) => {
   await page.getByRole("button", { name: "End", exact: true }).click();
   const box = page.getByRole("dialog");
   await box.getByRole("button", { name: "Today" }).click();
-  await box.getByLabel("Reason").fill("Moving away");
+  await box.getByLabel("Reason").selectOption("Moved away");
   const terms = box.getByLabel("Do it anyway, against the terms");
   await expect(terms).toBeVisible();
   await box.getByRole("button", { name: "End the membership" }).click();
