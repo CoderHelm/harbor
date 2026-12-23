@@ -3,87 +3,14 @@
 
 mod common;
 
-use common::front::{Front, followed_with, nobody_knows_yet};
-use common::{Client, Reply, someone, with_key};
+use common::front::nobody_knows_yet;
+use common::payer::club;
+use common::someone;
 use harbor::connected::command::due;
-use harbor_core::acting::Call;
 use harbor_core::acting::faults::{Fault, Other};
-use harbor_core::acting::pretend::{Person, System};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
-
-struct Club {
-    f: Front,
-    staff: Client,
-    /// Signed in a moment ago.
-    person: Client,
-    account: Uuid,
-}
-
-/// Ada owes 80.00 there.
-async fn club(pool: PgPool, by_bank: bool) -> Club {
-    let f = followed_with(
-        pool,
-        &[
-            ("plans", "id,name,billing_cadence\nmonthly,One Club,monthly\n"),
-            ("memberships", "id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\nM1,P1,C1,monthly,active,2024-01-01,80.00,USD\n"),
-            ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\n"),
-        ],
-    )
-    .await;
-    let saved = f.save(0, &["payments"]).await;
-    assert_eq!(saved.status, 200, "{}", saved.body);
-    let mut system = System::default();
-    system.people.insert("P1".into(), Person { owes_minor: 8000, by_bank, ..Person::default() });
-    f.faults(system, &[]).await;
-    let account = sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1").bind(f.ada).fetch_one(&f.pool).await.unwrap();
-    let staff = with_key(&f.app, &["billing.read", "billing.write", "desk.use"]).await;
-    let person = someone(&f.app, &["billing.read", "billing.write", "desk.use"]).await;
-    Club { f, staff, person, account }
-}
-
-impl Club {
-    async fn send(&self, key: Uuid, body: Value) -> Reply {
-        let staff = Client { app: self.f.app.clone(), headers: self.staff.headers.clone() }.with("idempotency-key", &key.to_string());
-        staff.send("POST", "/v1/payments", Some(body)).await
-    }
-    async fn pay(&self, amount: i64) -> Reply {
-        self.send(Uuid::now_v7(), json!({ "account_id": self.account, "amount_minor": amount, "how": "stored" })).await
-    }
-    async fn later(&self, seconds: i32) {
-        self.f.pass(seconds).await;
-        due(&self.f.app).await.unwrap();
-    }
-    async fn settle(&self, by: &Client, first: &Reply, done: bool) -> Reply {
-        let path = format!("/v1/requests/{}/settle", first.body["id"].as_str().unwrap());
-        by.send("POST", &path, Some(json!({ "done": done, "note": "I looked there" }))).await
-    }
-    async fn request(&self, first: &Reply) -> Value {
-        self.staff.get(&format!("/v1/requests/{}", first.body["id"].as_str().unwrap())).await.body
-    }
-    /// Something the other system does by itself.
-    async fn there(&self, path: &str, body: Value) {
-        let mut system = self.f.system().await.other;
-        let said = system.answer(&Call::json(path, &body, true), chrono::Utc::now());
-        assert_eq!(said.status, 200, "{}", said.body);
-        self.f.faults(system, &[]).await;
-    }
-    /// What every payment there amounts to, with who took it.
-    async fn payments(&self) -> Vec<(String, i64)> {
-        self.f.system().await.other.payments.into_iter().map(|p| (p.by, p.amount_minor)).collect()
-    }
-    /// What a switch says while something is open.
-    async fn switch(&self) -> Result<(), String> {
-        let mut tx = self.f.pool.begin().await.unwrap();
-        sqlx::query("SELECT platform.changing_hands()").execute(&mut *tx).await.unwrap();
-        let taken = sqlx::query("UPDATE platform.run_by SET runner = 'here' WHERE club_id = $1 AND area = 'access'").bind(self.f.club).execute(&mut *tx).await;
-        taken.map(|_| ()).map_err(|e| match harbor::moves::owner::refused(&e) {
-            Some(harbor::error::Error::Told(no)) => no.detail,
-            _ => panic!("{e}"),
-        })
-    }
-}
 
 fn by_harbor(amount: i64) -> Vec<(String, i64)> {
     vec![("program".to_string(), amount)]

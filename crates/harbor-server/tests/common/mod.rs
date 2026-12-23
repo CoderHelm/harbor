@@ -4,6 +4,7 @@ pub mod club;
 pub mod desk;
 pub mod front;
 pub mod members;
+pub mod payer;
 pub mod provider;
 
 use std::sync::Arc;
