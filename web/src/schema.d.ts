@@ -11384,6 +11384,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             currency: string;
+            /** @description What went wrong. While it is `running`, Harbor tries again by itself. */
             failure?: string | null;
             /** Format: date-time */
             finished_at?: string | null;

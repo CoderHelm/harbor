@@ -106,6 +106,10 @@ Harbor corrects only days it has billed itself. When a club goes back to its old
 
 A payer's invoice, its ledger lines and how far the membership is billed are saved together. The charge follows with a record of its own. So a run that is cut off anywhere leaves each payer either billed or not, and starting again finishes the work. The tests stop a run at every single step, start it again, and compare what the provider took with what Harbor recorded.
 
+**When something goes wrong at one payer**, such as a lost connection or a row somebody else holds for longer than ten seconds, the others are billed all the same. The payer keeps the reason, and the page of the run says how many are not done yet. The regular work looks every few minutes for a run nobody is at, also after a server has died, and goes on with it. One worker is at a run at a time. After five tries that came no further the run pauses, says why, and writes the event `billing_run.trouble`. When somebody lets it go on and the same payer fails once more, that payer is left out and listed under **To look at**, so that one payer does not hold up the month. A bill that was made by then is charged by itself later, once. A charge that may have been sent is only asked about, never sent again.
+
+**When a club or a payer goes back during a run**, whoever is not billed yet is held back, and whoever is billed is not charged. The bills that were made stay on the page of the run and on the list of the move.
+
 **Approval.** A club can ask that somebody else approves each run, and one run can be held for approval on its own. Whoever worked it out cannot approve it, and the database refuses to start it without.
 
 **A few first.** Start with a number of payers, or with chosen ones. They are billed and charged, and then the run pauses so that you can look at the result before anybody else is billed.

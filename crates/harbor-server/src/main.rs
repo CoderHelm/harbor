@@ -241,7 +241,6 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                 }
             });
-            harbor::billing::runs::carry_on(&app).await?;
             harbor::moving_payments::proving::carry_on(&app).await?;
             // A version published for a later day starts at midnight at its club, whether or not anybody is working then.
             let clock = app.clone();

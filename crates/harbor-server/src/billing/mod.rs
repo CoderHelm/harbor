@@ -24,6 +24,7 @@ pub mod settings;
 pub mod shares;
 pub mod stops;
 pub mod terminals;
+mod tries;
 
 use serde_json::{Value, json};
 
