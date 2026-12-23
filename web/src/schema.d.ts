@@ -8255,14 +8255,14 @@ export interface components {
             their_line?: number | null;
         };
         InTheWay: {
-            message: string;
-            /** @description Where to deal with it: the key of a step. */
-            step: string;
             /**
              * Format: uuid
              * @description The import to open, when it is dealt with there.
              */
             import_id?: string | null;
+            message: string;
+            /** @description Where to deal with it: the key of a step. */
+            step: string;
         };
         Incoming: {
             file: string;
