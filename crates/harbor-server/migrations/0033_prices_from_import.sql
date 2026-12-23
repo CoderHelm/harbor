@@ -22,17 +22,37 @@ CREATE FUNCTION memberships.price_on(membership uuid, on_day date) RETURNS TABLE
     NOT EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = m.id) AS as_brought) d
   LEFT JOIN LATERAL (
     SELECT p.amount_minor FROM (
-      SELECT l.amount_minor, l.starts_on, l.starts_on AS written, 0 AS dated FROM memberships.membership_price_line l
+      SELECT l.amount_minor, NULL::date AS dated FROM memberships.membership_price_line l
         WHERE l.membership_id = m.id AND NOT l.for_a_while AND l.starts_on <= d.day
           AND CASE WHEN d.as_brought THEN l.reason = 'imported' ELSE l.ends_on IS NULL OR l.ends_on >= d.day END
-      UNION ALL SELECT b.amount_minor, greatest(b.starts_on, m.starts_on), b.starts_on, 1 FROM memberships.brought_price b
+      UNION ALL SELECT b.amount_minor, b.starts_on FROM memberships.brought_price b
         WHERE d.as_brought AND b.membership_id = m.id AND b.ends_on IS NULL AND b.starts_on <= d.day) p
-    ORDER BY p.starts_on DESC, p.dated DESC, p.written DESC LIMIT 1) usual ON true
+    ORDER BY p.dated DESC NULLS LAST LIMIT 1) usual ON true
   LEFT JOIN LATERAL (SELECT b.amount_minor FROM memberships.brought_price b
     WHERE d.as_brought AND b.membership_id = m.id AND b.starts_on <= d.day AND b.ends_on >= d.day) whole ON true
   LEFT JOIN LATERAL (SELECT l.amount_minor FROM memberships.membership_price_line l
     WHERE NOT d.as_brought AND l.membership_id = m.id AND l.for_a_while AND l.starts_on <= d.day AND (l.ends_on IS NULL OR l.ends_on >= d.day)) apart ON true
   WHERE m.id = $1
+$$;
+
+-- The same for every membership of these clubs, or of all without a list, in one pass. Without a day it is today at
+-- each club. It says what price_on says for each of them, and tests/what_it_costs.rs holds the two together.
+CREATE FUNCTION memberships.prices_on(at_clubs uuid[], on_day date) RETURNS TABLE (membership_id uuid, amount_minor bigint, usual_minor bigint, currency text) LANGUAGE sql STABLE AS $$
+  SELECT m.id, coalesce(whole.amount_minor, coalesce(dated.amount_minor, l.amount_minor) + coalesce(apart.amount_minor, 0)), coalesce(dated.amount_minor, l.amount_minor), a.currency::text
+  FROM (
+    SELECT x.id, x.account_id, greatest(x.starts_on, least(coalesce($2, c.today), x.ends_on)) AS day, s.membership_id IS NULL AS as_brought
+    FROM memberships.membership x JOIN (SELECT id, platform.today(id) AS today FROM platform.club OFFSET 0) c ON c.id = x.club_id
+      LEFT JOIN memberships.membership_start s ON s.membership_id = x.id
+    WHERE $1 IS NULL OR x.club_id = ANY($1)) m
+  JOIN billing.account a ON a.id = m.account_id
+  LEFT JOIN memberships.membership_price_line l ON l.membership_id = m.id AND NOT l.for_a_while AND l.starts_on <= m.day
+    AND CASE WHEN m.as_brought THEN l.reason = 'imported' ELSE l.ends_on IS NULL OR l.ends_on >= m.day END
+  LEFT JOIN memberships.membership_price_line apart ON NOT m.as_brought AND apart.membership_id = m.id AND apart.for_a_while AND apart.starts_on <= m.day
+    AND (apart.ends_on IS NULL OR apart.ends_on >= m.day)
+  LEFT JOIN (SELECT b.membership_id, b.amount_minor, b.starts_on, lead(b.starts_on) OVER (PARTITION BY b.membership_id ORDER BY b.starts_on) AS next_on
+    FROM memberships.brought_price b WHERE b.ends_on IS NULL) dated
+    ON m.as_brought AND dated.membership_id = m.id AND dated.starts_on <= m.day AND (dated.next_on IS NULL OR dated.next_on > m.day)
+  LEFT JOIN memberships.brought_price whole ON m.as_brought AND whole.membership_id = m.id AND whole.starts_on <= m.day AND whole.ends_on >= m.day
 $$;
 
 -- Whether anything is to be paid for a membership on this day or later, also when it is free until then.
@@ -42,4 +62,17 @@ CREATE FUNCTION memberships.pays_from(membership uuid, on_day date) RETURNS bool
       AND NOT EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = $1))
     OR EXISTS (SELECT 1 FROM memberships.membership_change c WHERE c.membership_id = $1 AND c.state = 'scheduled' AND (c.details ->> 'amount_minor')::bigint > 0)
     OR EXISTS (SELECT 1 FROM memberships.membership_addon a WHERE a.membership_id = $1 AND a.amount_minor > 0 AND a.cadence <> 'once' AND (a.ends_on IS NULL OR a.ends_on >= $2))
+$$;
+
+-- The memberships of these clubs for which pays_from is true, in one pass. A membership can come more than once.
+CREATE FUNCTION memberships.paying_from(at_clubs uuid[], on_day date) RETURNS TABLE (membership_id uuid) LANGUAGE sql STABLE AS $$
+  SELECT p.membership_id FROM (
+    SELECT l.membership_id, l.ends_on FROM memberships.membership_price_line l WHERE l.amount_minor > 0
+    UNION ALL SELECT b.membership_id, b.ends_on FROM memberships.brought_price b
+      WHERE b.amount_minor > 0 AND NOT EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = b.membership_id)
+    UNION ALL SELECT c.membership_id, NULL FROM memberships.membership_change c WHERE c.state = 'scheduled' AND (c.details ->> 'amount_minor')::bigint > 0
+    UNION ALL SELECT a.membership_id, a.ends_on FROM memberships.membership_addon a WHERE a.amount_minor > 0 AND a.cadence <> 'once') p
+  JOIN memberships.membership m ON m.id = p.membership_id
+  JOIN (SELECT id, platform.today(id) AS today FROM platform.club OFFSET 0) c ON c.id = m.club_id
+  WHERE ($1 IS NULL OR m.club_id = ANY($1)) AND (p.ends_on IS NULL OR p.ends_on >= coalesce($2, c.today))
 $$;
