@@ -53,7 +53,7 @@ pub async fn daily(app: &App) {
     }
     // The version before this one may still have been at work while the database was changed.
     if let Err(e) = failures::read_earlier(&app.pool).await {
-        return tracing::error!(error = %e, "the earlier payments that failed could not be read, so nothing is charged by itself");
+        tracing::error!(error = %e, "the earlier payments that failed could not be read");
     }
     for club in clubs {
         for (what, done) in [

@@ -73,7 +73,7 @@ When payment after payment meets the same trouble, Harbor stops the run and says
 
 ## After an update
 
-Payments that failed or were disputed before Harbor kept why are read once by the same rules, as part of the update. A card that was refused as stolen stays unused, and what worked again since then is left alone. Until an earlier payment has been read, nobody can charge the card or account it was made with. Where the reason was not kept, as for a bank debit that came back, nothing is charged by itself and the payer stands under **Needs attention**.
+Payments that failed or were disputed before Harbor kept why are read once by the same rules, as part of the update. A card that was refused as stolen stays unused, and what worked again since then is left alone. Until an earlier payment has been read, nobody can charge the card or account it was made with. A bill that waits for this is charged by itself afterwards, and if a payment cannot be read, the payer stands under **Needs attention** with that reason. Where the reason was not kept, as for a bank debit that came back, nothing is charged by itself and the payer stands under **Needs attention**.
 
 ## What members should hear
 

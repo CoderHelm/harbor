@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use super::accounts::account_for;
 use super::corrections::{self, Fix};
+use super::failures::UNREAD;
 use super::fees::{self, Which};
 use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
@@ -1299,6 +1300,10 @@ impl Run<'_> {
                 Began::No(PAID_THERE) => {
                     held_back = true;
                     ("declined", Some(PAID_THERE))
+                }
+                Began::No(UNREAD) => {
+                    held_back = true;
+                    ("declined", Some(UNREAD))
                 }
                 Began::No(TRIED_TODAY) => {
                     held_back = true;

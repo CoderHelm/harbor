@@ -27,6 +27,10 @@ use crate::error::{Error, Problem, Result};
 /// then, so that it never says something that is over.
 pub(super) const NOT_COLLECTED: &str = "The provider could not collect this payment.";
 
+/// Why nothing is charged to a way to pay between an update and the reading of what failed before it.
+pub(crate) const UNREAD: &str =
+    "Harbor has not read yet why an earlier payment failed. It is charged once that is done, which takes a day at most. If this stays, look into the log.";
+
 /// The code of a payment that somebody let go of. It may have been taken after all.
 pub(super) const LET_GO: &str = "let_go";
 
@@ -167,53 +171,35 @@ struct Earlier {
 }
 
 /// Reads what failed under an earlier version by the rules for what fails now. Until then the database refuses to charge
-/// those ways to pay. What is written down already stays as it is.
-pub(crate) async fn read_earlier(pool: &PgPool) -> anyhow::Result<()> {
+/// those ways to pay, so one that cannot be read keeps nobody else waiting. What is written down already stays as it is.
+pub(crate) async fn read_earlier(pool: &PgPool) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>("SELECT to_regclass('billing.unread_failure') IS NOT NULL").fetch_one(pool).await? {
         return Ok(());
     }
+    let mut left: Vec<Uuid> = vec![];
     loop {
         let mut tx = pool.begin().await?;
         let found: Vec<Earlier> = sqlx::query_as(
             "SELECT u.*, u.dispute IS DISTINCT FROM 'open' AND NOT EXISTS (SELECT 1 FROM billing.payment_method m WHERE m.id = u.method_id AND m.ended_at IS NULL
                  AND NOT EXISTS (SELECT 1 FROM billing.payment n WHERE n.method_id = m.id AND n.state = 'paid' AND n.created_at > u.happened_at
                    AND NOT EXISTS (SELECT 1 FROM billing.dispute x WHERE x.payment_id = n.id AND x.state <> 'won'))) AS over
-             FROM billing.unread_failure u JOIN billing.payment p ON p.id = u.payment_id ORDER BY p.id LIMIT 500 FOR UPDATE OF p SKIP LOCKED",
+             FROM billing.unread_failure u JOIN billing.payment p ON p.id = u.payment_id WHERE p.id <> ALL($1) ORDER BY p.id LIMIT 500 FOR UPDATE OF p SKIP LOCKED",
         )
+        .bind(&left)
         .fetch_all(&mut *tx)
         .await?;
         if found.is_empty() {
             return Ok(());
         }
         for e in &found {
-            // Why a debit came back was kept only in words, so a person looks.
-            let (kind, code) = match e.dispute.as_deref() {
-                None => ("declined", e.decline_code.as_deref().unwrap_or("unknown")),
-                Some("lost") if e.how == "bank" => ("returned", "unknown"),
-                Some(_) => ("dispute", "disputed"),
-            };
-            let cause = why(kind, &e.how, code);
-            let written = sqlx::query(
-                "INSERT INTO billing.payment_failure (id, payment_id, account_id, method_id, kind, code, cause, next, created_at, updated_at, lifted_at, lifted_by, lifted_why)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, CASE WHEN $10 THEN now() END, CASE WHEN $10 THEN $11::jsonb END, CASE WHEN $10 THEN 'It was over when Harbor began to keep this.' END)
-                 ON CONFLICT (payment_id) DO NOTHING",
-            )
-            .bind(Uuid::now_v7())
-            .bind(e.payment_id)
-            .bind(e.account_id)
-            .bind(e.method_id)
-            .bind(kind)
-            .bind(code)
-            .bind(cause.name())
-            .bind(next(cause))
-            .bind(e.happened_at)
-            .bind(e.over)
-            .bind(harbor())
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            if let (1, false, Next::Another | Next::Stop, Some(method)) = (written, e.over, cause.next(), e.method_id) {
-                finish(&mut tx, method, cause).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            let mut one = tx.begin().await?;
+            match e.read(&mut one).await {
+                Ok(()) => one.commit().await?,
+                Err(why) => {
+                    one.rollback().await?;
+                    tracing::error!(payment = %e.payment_id, error = %why, "why an earlier payment failed could not be read, so nothing is charged the same way");
+                    left.push(e.payment_id);
+                }
             }
         }
         // Which debit was the first for a debt is known only now, and the ones after it count towards its limit.
@@ -229,6 +215,41 @@ pub(crate) async fn read_earlier(pool: &PgPool) -> anyhow::Result<()> {
     }
 }
 
+impl Earlier {
+    async fn read(&self, tx: &mut PgConnection) -> Result<()> {
+        // Why a debit came back was kept only in words, so a person looks.
+        let (kind, code) = match self.dispute.as_deref() {
+            None => ("declined", self.decline_code.as_deref().unwrap_or("unknown")),
+            Some("lost") if self.how == "bank" => ("returned", "unknown"),
+            Some(_) => ("dispute", "disputed"),
+        };
+        let cause = why(kind, &self.how, code);
+        let written = sqlx::query(
+            "INSERT INTO billing.payment_failure (id, payment_id, account_id, method_id, kind, code, cause, next, created_at, updated_at, lifted_at, lifted_by, lifted_why)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, CASE WHEN $10 THEN now() END, CASE WHEN $10 THEN $11::jsonb END, CASE WHEN $10 THEN 'It was over when Harbor began to keep this.' END)
+             ON CONFLICT (payment_id) DO NOTHING",
+        )
+        .bind(Uuid::now_v7())
+        .bind(self.payment_id)
+        .bind(self.account_id)
+        .bind(self.method_id)
+        .bind(kind)
+        .bind(code)
+        .bind(cause.name())
+        .bind(next(cause))
+        .bind(self.happened_at)
+        .bind(self.over)
+        .bind(harbor())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if let (1, false, Next::Another | Next::Stop, Some(method)) = (written, self.over, cause.next(), self.method_id) {
+            finish(tx, method, cause).await?;
+        }
+        Ok(())
+    }
+}
+
 /// Why a way to pay, or the usual one, is not charged now, in words for staff. None when nothing is in the way.
 pub(crate) async fn cannot_charge(db: &mut PgConnection, payer: Uuid, method: Option<Uuid>, cause: &str) -> Result<Option<&'static str>> {
     let why: Option<String> = sqlx::query_scalar("SELECT billing.cannot_charge($1, $2, $3)").bind(payer).bind(method).bind(cause).fetch_one(db).await?;
@@ -238,7 +259,7 @@ pub(crate) async fn cannot_charge(db: &mut PgConnection, payer: Uuid, method: Op
 /// What `billing.cannot_charge` answers, in words for staff.
 pub(crate) fn says(why: &str) -> &'static str {
     match why {
-        "unread" => "Harbor still has to read why an earlier payment failed. Try again in a few minutes.",
+        "unread" => UNREAD,
         "none" => "There is no way to pay on file.",
         "off" => "The payment provider for this way to pay is not switched on.",
         "elsewhere" => "This way to pay is kept in another account of the club at the provider. Ask for a new card, or send a link to pay.",
