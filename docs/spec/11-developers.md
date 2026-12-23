@@ -116,6 +116,8 @@ Notes by staff, health notes, categories, blocks and their reasons, old ids, oth
 
 Every answer says where the caller stands with `RateLimit` and `RateLimit-Policy`. One over the limit gets `429` with `Retry-After`. Counts are kept in the database, since there may be many copies of the API function. The caller's network address is kept only as a hash and is cleared within a day.
 
+On a [server with many teams](09-hosted-clubs.md) each team has its own keys, sites and counts, and they work only at that team's address. Members cannot sign in there yet. A team that is put back from a copy keeps the keys it has now, and its members sign in again.
+
 ## Shape of the API
 
 The [rules for every route](04-api-and-events.md) hold here too: problem details for errors, `Idempotency-Key` on changes, `If-Match` on records with a version, `limit` and `after` with `next` for lists. The two token routes also carry the `error` field that OAuth libraries look for.

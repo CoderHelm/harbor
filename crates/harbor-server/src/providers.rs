@@ -236,7 +236,7 @@ fn unique(e: sqlx::Error) -> Error {
 async fn seal(app: &App, provider: Uuid, secret: &str) -> Result<String> {
     let secret = clean("client_secret", secret, "Paste the client secret.")?;
     for tries in 0..25 {
-        if let Some(sealed) = directory::seal(&app.files, provider, &secret).await? {
+        if let Some(sealed) = directory::seal(&app.files, app.team_id(), provider, &secret).await? {
             return Ok(sealed);
         }
         if tries == 0 {
@@ -259,7 +259,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     let name = clean("name", &body.name, "Give it the name people should see on the button.")?;
     let issuer = issuer(&body.kind, &body.issuer)?;
     let client_id = clean("client_id", &body.client_id, "Paste the client ID.")?;
-    let address = signin::origin(&body.address)?;
+    let address = signin::own_origin(&app, &body.address)?;
     let domains = domains(&body.domains)?;
     let (proof_claim, proof_values) = proof(body.proof.as_ref())?;
     let groups_claim = body.groups_claim.as_deref().map(str::trim).filter(|g| !g.is_empty() && body.kind != "google");
@@ -327,7 +327,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     }
     let name = body.name.as_deref().map(|n| clean("name", n, "Give it a name.")).transpose()?.unwrap_or_else(|| was.name.clone());
     let client_id = body.client_id.as_deref().map(|n| clean("client_id", n, "Paste the client ID.")).transpose()?.unwrap_or_else(|| was.client_id.clone());
-    let address = body.address.as_deref().map(signin::origin).transpose()?.unwrap_or_else(|| was.address.clone());
+    let address = body.address.as_deref().map(|a| signin::own_origin(&app, a)).transpose()?.unwrap_or_else(|| was.address.clone());
     let new_domains = body.domains.as_deref().map(domains).transpose()?.unwrap_or_else(|| was.domains.clone());
     let groups_claim = match body.groups_claim.as_deref().map(str::trim) {
         None => was.groups_claim.clone(),

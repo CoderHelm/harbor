@@ -2,6 +2,7 @@
 
 pub mod club;
 pub mod provider;
+pub mod shape;
 
 use std::sync::Arc;
 
@@ -68,7 +69,9 @@ pub fn app(pool: PgPool) -> App {
         sign_in: Arc::new(Install { links: true, ..Install::default() }),
         directory: Some(Arc::new(directory)),
         may_call: Arc::default(),
+        address: None,
         place: None,
+        team: None,
     }
 }
 
@@ -78,6 +81,20 @@ pub fn actor() -> Value {
 
 pub fn day() -> chrono::NaiveDate {
     chrono::Utc::now().date_naive()
+}
+
+/// Makes the bills of a club older. They are only added to, so nothing in Harbor can do this.
+pub async fn age_bills(pool: &PgPool, club: uuid::Uuid, days: i32) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE billing.invoice DISABLE TRIGGER invoice_kept").execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE billing.invoice SET issued_on = issued_on - $2::int, due_on = due_on - $2::int WHERE club_id = $1")
+        .bind(club)
+        .bind(days)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE billing.invoice ENABLE TRIGGER invoice_kept").execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
 }
 
 /// Two clubs' worth of the least a move needs, plus any other files.

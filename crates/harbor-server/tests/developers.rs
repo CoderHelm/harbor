@@ -462,6 +462,11 @@ fn entries_in_another_order_are_not_believed() {
         assert_eq!(read(line, gateway_saw), "unknown", "{line}");
     }
     assert_eq!(Address::behind_the_edge(&HeaderMap::new(), None).0, "unknown");
+    // Where the edge runs a function that writes it down.
+    for (says, counted) in [(Some("192.0.2.7"), "192.0.2.7"), (Some("::ffff:192.0.2.7"), "192.0.2.7"), (Some("nonsense"), "unknown"), (None, "unknown")] {
+        let headers = says.map(|s| (axum::http::HeaderName::from_static("x-harbor-address"), s.parse().unwrap())).into_iter().collect();
+        assert_eq!(Address::the_edge_says(&headers).0, counted);
+    }
 }
 
 #[test]

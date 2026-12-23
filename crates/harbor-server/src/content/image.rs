@@ -227,8 +227,9 @@ pub async fn add_image(State(app): State<App>, caller: Caller, headers: HeaderMa
     change.finish(&app, answer).await
 }
 
+/// Among what is sent for an import, which goes by itself after some days when nobody finishes it.
 fn incoming(id: Uuid) -> String {
-    format!("images/incoming/{id}")
+    format!("imports/images/{id}")
 }
 
 fn kept(id: Uuid, width: u32) -> String {

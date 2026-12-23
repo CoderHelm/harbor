@@ -25,7 +25,11 @@ fi
 
 [ -n "$BUILT" ] || npm run build
 [ -f dist/index.html ] || { echo "There is no built site in dist." >&2; exit 1; }
-aws cloudformation deploy --stack-name "$STACK" --template-file infra/template.yaml ${ZONE:+--parameter-overrides "HostedZoneId=$ZONE"} --no-fail-on-empty-changeset
+if ! aws cloudformation deploy --stack-name "$STACK" --template-file infra/template.yaml ${ZONE:+--parameter-overrides "HostedZoneId=$ZONE"} --no-fail-on-empty-changeset; then
+  echo "What AWS said:" >&2
+  aws cloudformation describe-stack-events --stack-name "$STACK" --max-items 20 --query "StackEvents[?contains(ResourceStatus, 'FAILED')].[Timestamp, LogicalResourceId, ResourceStatusReason]" --output text >&2 || true
+  exit 1
+fi
 output() { aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 BUCKET="s3://$(output Bucket)"
 

@@ -11,6 +11,7 @@ use axum::http::{HeaderMap, HeaderValue};
 const UNKNOWN: &str = "unknown";
 /// Asked with an address, answered with yes or no. `infra/check-address.mjs` uses it.
 pub const COUNTED_AS: &str = "x-harbor-counted-as";
+const SAID_BY_THE_EDGE: &str = "x-harbor-address";
 
 /// The caller's address, as the code in front of the routes saw it. Only that code may put one on a request.
 #[derive(Clone, Debug)]
@@ -35,6 +36,13 @@ impl Address {
             _ => None,
         };
         Address(caller.map_or_else(|| UNKNOWN.into(), |a| a.to_string()))
+    }
+
+    /// On AWS, where the edge runs a function that writes down who called it, over whatever the caller
+    /// wrote. Only for an install that has this function, or a caller could name any address.
+    pub fn the_edge_says(headers: &HeaderMap) -> Self {
+        let caller = headers.get(SAID_BY_THE_EDGE).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<IpAddr>().ok());
+        Address(caller.map_or_else(|| UNKNOWN.into(), |a| a.to_canonical().to_string()))
     }
 
     /// Says yes or no to a caller who asks whether they are counted as the address they name.
