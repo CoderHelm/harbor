@@ -68,7 +68,7 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
                 Outcome::Paid { amount_minor, .. } => ("paid", Some(*amount_minor)),
                 Outcome::Pending { .. } => ("pending", seen.amount_minor),
                 Outcome::Declined { .. } => ("declined", seen.amount_minor),
-                Outcome::Never => return Ok("not_ours"),
+                Outcome::Never | Outcome::Begun | Outcome::NotKnown => return Ok("not_ours"),
             };
             // A payment known already only changes how it ended. A late notice never takes back that it was paid.
             let known = sqlx::query("UPDATE billing.old_payment SET result = $3, updated_at = now() WHERE provider = $1 AND payment_ref = $2 AND result <> $3 AND (result = 'pending' OR $3 = 'paid')")

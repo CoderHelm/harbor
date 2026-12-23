@@ -22,9 +22,6 @@ const DEBITS: &[&str] = &["ach", "sepadirectdebit", "directdebit_GB", "eft_direc
 const AT_DESK: Duration = Duration::from_secs(170);
 /// For this long a request can still be on its way to a terminal.
 const TERMINAL_HEARS: TimeDelta = TimeDelta::minutes(5);
-/// A terminal tells requests of the last 48 hours apart. One it does not know after that may have
-/// been paid all the same, so its word is only taken well within that time.
-const TERMINAL_REMEMBERS: TimeDelta = TimeDelta::hours(36);
 
 /// Where a club's account is. Kept with the account, since none of it is secret.
 pub struct Place {
@@ -807,17 +804,12 @@ impl Provider for Adyen {
         if let Some(said) = status.pointer("/RepeatedMessageResponse/RepeatedResponseMessageBody/PaymentResponse") {
             return at_terminal(said, &desk.charge.currency);
         }
-        if text(status, "/Response/ErrorCondition").as_deref() != Some("NotFound") {
-            return Answer::Unknown { why: "The terminal has not finished.".into() };
+        match text(status, "/Response/ErrorCondition").as_deref() {
+            Some("InProgress") => Answer::Charge(Outcome::Begun),
+            Some("NotFound") if Utc::now() - desk.charge.asked_at > TERMINAL_HEARS => Answer::Charge(Outcome::NotKnown),
+            Some("NotFound") => Answer::Unknown { why: "The request may still reach the terminal.".into() },
+            _ => Answer::Unknown { why: "The terminal did not say how the payment stands.".into() },
         }
-        let ago = Utc::now() - desk.charge.asked_at;
-        if ago > TERMINAL_REMEMBERS {
-            return Answer::Unknown { why: "Too much time has passed for the terminal to know. Look for the payment in Adyen's own pages.".into() };
-        }
-        if ago > TERMINAL_HEARS {
-            return Answer::Charge(Outcome::Never);
-        }
-        Answer::Unknown { why: "The request may still reach the terminal.".into() }
     }
 }
 

@@ -3435,7 +3435,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. A page to pay on can be let go once the payment is listed, which is after a day, and any other payment after two days without an answer. */
+        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A stored way to pay is then not charged by itself until somebody allows it. */
         post: operations["letGoOfPayment"];
         delete?: never;
         options?: never;
@@ -7346,6 +7346,8 @@ export interface components {
             in_the_way: components["schemas"]["OtherPayer"][];
         };
         LetGo: {
+            /** @description When the provider took something else than it was asked for, such as another currency: it was given back there. */
+            given_back?: boolean;
             /** @description Whoever lets go has looked in the provider's own records and found no payment. */
             looked_there: boolean;
             /** @description What they found there. */

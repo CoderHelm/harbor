@@ -10767,7 +10767,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. A page to pay on can be let go once the payment is listed, which is after a day, and any other payment after two days without an answer.",
+        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A stored way to pay is then not charged by itself until somebody allows it.",
         "operationId": "letGoOfPayment",
         "parameters": [
           {
@@ -22797,6 +22797,10 @@
           "reason"
         ],
         "properties": {
+          "given_back": {
+            "type": "boolean",
+            "description": "When the provider took something else than it was asked for, such as another currency: it was given back there."
+          },
           "looked_there": {
             "type": "boolean",
             "description": "Whoever lets go has looked in the provider's own records and found no payment."

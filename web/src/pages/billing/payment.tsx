@@ -67,8 +67,8 @@ function Answer({ id, first }: { id: string; first: Payment }) {
   return <p role="status" className={q.data.state === "declined" ? "problem" : undefined}>{tell(q.data)}</p>;
 }
 
-/** A charge without an answer can be let go after this long. */
-const twoDaysAgo = (at: string) => Date.now() - new Date(at).getTime() > 2 * 86_400_000;
+/** The provider took something else than it was asked for, such as another currency. */
+const tookOther = (p: Payment) => p.state === "unknown" && Boolean(p.provider_ref);
 
 /** One payment beside its list: what it paid, what was given back, and what can be done with it. */
 export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for a refund of this much at once. */ refund?: number; onClose: () => void }) {
@@ -89,8 +89,8 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
     <SidePanel title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={!writes ? (open || p.look || (p.state === "paid" && left > 0)) && <WhoCan to={open ? "ask the provider" : p.look && !late ? "mark this as looked at" : "give money back"} needs={["billing.write"]} club={p.club_id} /> :
       <>
         {open && <Button busy={again.isPending} onClick={() => again.mutate()}>Ask the provider</Button>}
-        {decides && open && p.look && (p.cause === "link" || (p.state === "unknown" && twoDaysAgo(p.created_at))) && <Button onClick={() => setLettingGo(true)}>Let go</Button>}
-        {p.look && !late && <Button busy={looked.isPending} onClick={() => looked.mutate()}>Looked at</Button>}
+        {decides && open && p.look && <Button onClick={() => setLettingGo(true)}>Let go</Button>}
+        {p.look && !late && !tookOther(p) && <Button busy={looked.isPending} onClick={() => looked.mutate()}>Looked at</Button>}
         {p.state === "paid" && left > 0 && <Button onClick={() => setRefunding(true)}>Refund</Button>}
       </>
     }>
@@ -116,13 +116,14 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
 /** Stops waiting for a payment the provider says nothing about, once somebody has looked there. */
 function LetGo({ payment: p, onClose }: { payment: Payment; onClose: () => void }) {
   const [looked, setLooked] = useState(false), [reason, setReason] = useState("");
-  const go = useDo((_: void, key) => sure(() => api.POST("/v1/payments/{id}/let-go", { params: { path: { id: p.id } }, headers: key, body: { looked_there: looked, reason } })), () => { toast("Harbor no longer waits for it."); onClose(); });
+  const took = tookOther(p);
+  const go = useDo((_: void, key) => sure(() => api.POST("/v1/payments/{id}/let-go", { params: { path: { id: p.id } }, headers: key, body: { looked_there: looked, given_back: looked && took, reason } })), () => { toast("Harbor no longer waits for it."); onClose(); });
   return (
     <Dialog title="Stop waiting for this payment" onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!go.isPending && looked) go.mutate(); }}>
-        <p>Look for {p.reference ?? p.id} in the provider's own list of payments first. If {money(p.amount_minor, p.currency)} was paid there and you let go, {p.payer ?? "the payer"} can be charged a second time.</p>
-        <Tick label="I looked at the provider, and it was not paid" checked={looked} onChange={(e) => setLooked(e.target.checked)} />
-        <Area label="What you found there" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(go.error, "reason")} />
+        {took ? <p>{p.look} Give it back at the provider first. After that, {p.payer ?? "the payer"} owes {money(p.amount_minor, p.currency)} as before.</p> : <p>Look for {p.reference ?? p.id} in the provider's own list of payments first. If {money(p.amount_minor, p.currency)} was paid there and you let go, {p.payer ?? "the payer"} can be charged a second time.</p>}
+        <Tick label={took ? "I gave it back at the provider" : "I looked at the provider, and it was not paid"} checked={looked} onChange={(e) => setLooked(e.target.checked)} />
+        <Area label={took ? "How it was given back" : "What you found there"} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(go.error, "reason")} />
         <Wrong error={go.error} fields={["reason"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={go.isPending} disabled={!looked}>Let go</Button></footer>
       </form>

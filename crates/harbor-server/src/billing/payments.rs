@@ -53,6 +53,13 @@ pub struct Pay {
     pub version: i32,
 }
 
+impl Pay {
+    /// Whether the provider took something else than it was asked for, such as another currency.
+    pub fn took_other(&self) -> bool {
+        self.state == "unknown" && self.provider_ref.is_some()
+    }
+}
+
 const PAY: &str = "SELECT id, club_id, account_id, invoice_id, run_item_id, method_id, provider_account_id, how, amount_minor, taken_minor, currency::text AS currency, state, cause, terminal_id,
    provider_ref, created_at, version FROM billing.payment";
 
@@ -276,7 +283,8 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
             Outcome::Paid { .. } => "paid",
             Outcome::Pending { .. } => "pending",
             Outcome::Declined { .. } => "declined",
-            Outcome::Never => "never",
+            Outcome::Never | Outcome::NotKnown => "never",
+            Outcome::Begun => "unknown",
         },
         Said::Refund(RefundOutcome::Accepted { .. }) => "accepted",
         Said::Refund(RefundOutcome::Done { .. }) => "done",
@@ -362,6 +370,11 @@ pub(super) async fn pretend_notice(app: &App, account: Uuid, notice: &Notice) ->
 /// After this long without an answer a person looks for a charge at the provider.
 pub(super) const NO_ANSWER: chrono::TimeDelta = chrono::TimeDelta::days(2);
 
+/// How long a payment is usually on its way at most.
+pub(super) const ON_ITS_WAY_AT_MOST: chrono::TimeDelta = chrono::TimeDelta::days(10);
+
+pub(super) const READER_LOST_IT: &str = "The card reader does not know this payment. It may never have begun, or the reader was reset or exchanged since. Look for it at the provider, and let go of it if it is not there. Until then, nothing else is charged.";
+
 /// Whether something was asked for so long ago that it must not be asked for again.
 fn old(asked_at: DateTime<Utc>) -> bool {
     Utc::now() - asked_at > provider::KEYS_LAST
@@ -376,8 +389,8 @@ async fn again(app: &App, id: Uuid, anew: bool) -> Result<()> {
     let open: Vec<&str> = if anew { vec!["sent"] } else { vec!["sent", "unknown", "pending"] };
     let pay: Option<Pay> = sqlx::query_as(fixed(sql)).bind(id).bind(&open).fetch_optional(&mut *tx).await?;
     let ask = if let Some(pay) = pay {
-        if pay.cause == "link" {
-            // These are followed on their own.
+        if pay.cause == "link" || pay.took_other() {
+            // Links are followed on their own, and the provider has said already what it took.
             return Ok(());
         }
         if let (Some(terminal), Some(account)) = (pay.terminal_id, pay.provider_account_id) {
@@ -600,6 +613,13 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
             _ => return Ok(()),
         }
     }
+    // Money moved, so nothing but the provider's word that it cancelled or took it makes this one end.
+    if pay.took_other()
+        && !matches!(said, Said::Charge(Outcome::Paid { .. }))
+        && !matches!(said, Said::Charge(Outcome::Declined { code, .. }) if code == CANCELLED)
+    {
+        return Ok(());
+    }
     let outcome = match said {
         Said::Charge(outcome) => outcome,
         Said::Refused { why } if open => {
@@ -635,15 +655,20 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 return Ok(());
             }
             if *currency != pay.currency || *amount_minor <= 0 {
+                // It was given back already.
+                if pay.state == "missed" && pay.provider_ref.as_ref() == Some(provider_ref) {
+                    return Ok(());
+                }
                 let look = format!(
                     "The provider says it took {} {currency}, and it was asked for {} {}.",
                     harbor_core::money::format(*amount_minor, currency),
                     harbor_core::money::format(pay.amount_minor, &pay.currency),
                     pay.currency
                 );
-                sqlx::query("UPDATE billing.payment SET state = 'unknown', look = $2, version = version + 1 WHERE id = $1")
+                sqlx::query("UPDATE billing.payment SET state = 'unknown', look = $2, provider_ref = $3, version = version + 1 WHERE id = $1")
                     .bind(id)
                     .bind(look)
+                    .bind(provider_ref)
                     .execute(&mut *tx)
                     .await?;
                 return item_said(tx, &pay, "unknown", None).await;
@@ -661,11 +686,12 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
             } else {
                 None
             };
-            sqlx::query("UPDATE billing.payment SET state = 'paid', taken_minor = $2, provider_ref = $3, look = $4, decline_code = NULL, decline_text = NULL, settled_at = now(), version = version + 1 WHERE id = $1")
+            sqlx::query("UPDATE billing.payment SET state = 'paid', taken_minor = $2, provider_ref = $3, look = CASE WHEN $5 THEN look ELSE $4 END, decline_code = NULL, decline_text = NULL, settled_at = now(), version = version + 1 WHERE id = $1")
                 .bind(id)
                 .bind(amount_minor)
                 .bind(provider_ref)
                 .bind(look)
+                .bind(pay.took_other())
                 .execute(&mut *tx)
                 .await?;
             stops::here().await;
@@ -733,23 +759,35 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
         Outcome::Never => {
             // One that is only 'sent' is asked for again by the caller, unless it is so old that the
             // provider may have forgotten its key.
-            if pay.state != "unknown" && !(pay.state == "sent" && (old(pay.created_at) || pay.terminal_id.is_some())) {
+            if pay.state != "unknown" && !(pay.state == "sent" && old(pay.created_at)) {
                 return Ok(());
             }
-            not_taken(tx, &club, &pay, "It never reached the provider, and nothing was taken.").await
+            not_taken(tx, &club, &pay, "It never reached the provider, and nothing was taken.", "provider").await
+        }
+        Outcome::Begun | Outcome::NotKnown => {
+            if open {
+                // A reader that has it again is waited for, whatever it said before.
+                let look = (*outcome == Outcome::NotKnown).then_some(READER_LOST_IT);
+                sqlx::query("UPDATE billing.payment SET state = 'unknown', look = $2, version = version + 1 WHERE id = $1 AND (state, look) IS DISTINCT FROM ('unknown', $2)")
+                    .bind(id)
+                    .bind(look)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            Ok(())
         }
     }
 }
 
-/// Ends the wait for a charge that is known not to have been taken. The payer must be held.
-pub(super) async fn not_taken(tx: &mut PgConnection, club: &Club, pay: &Pay, text: &str) -> Result<()> {
+/// Ends the wait for a charge that was not taken, and says by `code` what a failure of it means. The payer must be held.
+pub(super) async fn not_taken(tx: &mut PgConnection, club: &Club, pay: &Pay, text: &str, code: &str) -> Result<()> {
     sqlx::query("UPDATE billing.payment SET state = 'missed', decline_text = $2, look = NULL, settled_at = now(), version = version + 1 WHERE id = $1")
         .bind(pay.id)
         .bind(text)
         .execute(&mut *tx)
         .await?;
     item_said(tx, pay, "declined", Some(text)).await?;
-    failures::note(tx, pay, failures::Heard { kind: "declined", code: "provider", answer_by: None }).await?;
+    failures::note(tx, pay, failures::Heard { kind: "declined", code, answer_by: None }).await?;
     debts::look(tx, club, pay.account_id).await
 }
 
@@ -2247,6 +2285,9 @@ pub async fn looked(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let (before, over): (Option<String>, bool) = sqlx::query_as(fixed(sql)).bind(id).fetch_one(&mut *tx).await?;
     if over {
         return Err(Error::conflict("The time to collect this payment is over. Ask the provider, and say whether it was collected."));
+    }
+    if pay.took_other() {
+        return Err(Error::conflict("The provider took money for this. Give it back there, and then let go of this payment."));
     }
     if let Some(before) = before {
         sqlx::query("UPDATE billing.payment SET look = NULL, version = version + 1 WHERE id = $1").bind(id).execute(&mut *tx).await?;
