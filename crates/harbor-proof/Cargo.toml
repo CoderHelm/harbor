@@ -31,6 +31,7 @@ uuid = { version = "1.29.3", features = ["v4", "serde"] }
 
 # The stories need a database with a moved clock. `run.sh` starts one and switches this on.
 [features]
+default = ["stories", "beside", "people", "links", "teams", "updated"]
 stories = []
 # A club with its old system beside Harbor. It has a switch of its own because it needs the guided move.
 beside = []
