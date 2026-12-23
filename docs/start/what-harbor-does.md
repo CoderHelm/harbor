@@ -40,5 +40,5 @@ Your people, families, plans, memberships, balances and notes come out again as 
 ## Next
 
 - [Look around the demo](look-around.md)
-- [How a move goes](../how-a-move-goes.md)
+- [How a move goes](../moving/README.md)
 - [Your account or ours](your-account-or-ours.md)

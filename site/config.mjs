@@ -28,7 +28,6 @@ export const AREAS = [
   ] },
   { name: "Move in", sections: [
     { name: "Moving to Harbor", folder: "docs/moving", waits: true, first: true, pages: [
-      { slug: "how-a-move-goes", file: "docs/how-a-move-goes.md", name: "How a move goes", about: "The steps from the first test to the day you switch, and how to go back." },
       { slug: "moving-in", file: "docs/moving-in.md", name: "Bring your data in", about: "Send the files your current system exports, check every row, load them and see the proof." },
       { slug: "taking-data-out", file: "docs/taking-data-out.md", name: "Take your data out", about: "Everything Harbor holds, as plain files, whenever you ask." },
       { slug: "import-format", file: "docs/import-format-v1.md", name: "Import format", about: "Every file and every column, version 1." },
@@ -82,7 +81,8 @@ export const MOVED = {
   spec: {},
   product: {},
   "back-office": {},
-  "move-without-stopping": { file: "docs/move-without-stopping.md", to: "docs/how-a-move-goes.md" },
+  "move-without-stopping": { file: "docs/move-without-stopping.md", to: "docs/moving/README.md" },
+  "how-a-move-goes": { file: "docs/how-a-move-goes.md", to: "docs/moving/README.md" },
   "using/everyday": { file: "docs/using/everyday.md", to: "docs/using/find-somebody.md" },
   "using/memberships": { file: "docs/using/memberships.md", to: "docs/memberships/sell.md" },
   "using/schedule": { file: "docs/using/schedule.md", to: "docs/schedule/a-day-of-classes.md" },

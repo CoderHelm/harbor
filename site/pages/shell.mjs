@@ -109,7 +109,7 @@ ${card("hosted", "Hosted by us", "We run the servers and you open Harbor in a br
 ${card("own", "On your own", "Harbor runs in your own AWS account, free and open source. Try it on your computer first.", [["try-it", "Run it on your machine"], ["install", "Host it yourself on AWS"]])}
 </div></section>
 <section><h2>What brings you here</h2><div class="cards">
-${card("club", "You run a club", "See what Harbor does, and what it takes to move.", [["start/what-harbor-does", "What Harbor does"], ["how-a-move-goes", "How a move goes"], ["costs", "What it costs to run"]])}
+${card("club", "You run a club", "See what Harbor does, and what it takes to move.", [["start/what-harbor-does", "What Harbor does"], ["moving", "How a move goes"], ["costs", "What it costs to run"]])}
 ${card("desk", "You work at the desk", "One page for each thing you do in a day.", [["start/first-day", "Your first day"], ["schedule/book-somebody", "Book somebody into a class"], ["memberships/freeze", "Freeze a membership"]])}
 ${card("code", "You build software", "Use members and classes from your own programs.", [["developers/first-call", "Make your first call"], ["developers/book-a-class", "Book a class from your website"], ["api", "Every route, with examples"]])}
 ${card("systems", "You look after the systems", "Sign-in, updates and backups of your own install.", [["signing-in", "How sign-in works"], ["updating", "Update"], ["backups", "Back up and restore"]])}

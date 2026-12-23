@@ -1,64 +1,71 @@
+---
+description: Switch the club in the morning before you open, and confirm that the old billing has stopped.
+who: The person named on the run sheet. One person decides
+needs: A run sheet with a name on every line, and about two hours before you open
+also: go live cutover launch day switch over
+---
+
 # 9. Switch
 
-**Goal:** Harbor runs the club when the doors open.
+At the end Harbor runs the club. It is one press, and you can [go back](going-back.md) until you close the move. If the power fails in the middle, nothing has changed and you can press again.
 
-**Who:** the person named on the run sheet. One person decides.
+1. Stop changes in your current system, and **turn its next billing run off**.
+2. Open your move, choose **Switch**, and press **Stop the regular updates**.
+3. Make the last export. Send it under **Files**, and say that it is the last one when you load it.
+4. Read [the five questions](#the-five-questions). Each says **Yes**, or somebody has written why not.
+5. Press **Switch**, then **Switch now**. Harbor asks you to sign in again if the last time was more than ten minutes ago.
+6. Do the desk checks on the [run sheet](run-sheet.md): look three members up, let one in, change a phone number, compare what three people owe.
+7. Open the doors.
 
-**How long:** about two hours before you open.
+![Before the switch: how many questions still say no, and the five questions with what Harbor saw](../images/move-switch-light.webp)
 
-## Before you start
+What opens your doors today has to go on working, because Harbor does not open them. [Find that out](questions.md#what-opens-the-doors) before you choose a date.
 
-Harbor asks five questions, and answers them from its own data:
+## Stop the old billing
 
-| | It is open when |
-| --- | --- |
-| **The data agrees** | The last export is in, and rows and money are the same on both sides |
-| **Billing matches** | Two months in a row have no unexplained difference |
-| **Every payer can be charged** | Everyone who pays, also a part of a bill, is matched with the payment provider, pays by invoice, or is excused by name |
-| **Desk staff are trained and signed in** | Everyone on the list is marked as trained and has signed in |
-| **Going back was rehearsed** | A rehearsal went there and back |
+Harbor charges nobody until you say that your current system has stopped. Do this on the same day.
 
-Somebody with the right to manage settings can let a club pass without one of them, and has to write why. It stays in the activity log. Think of it as a door with an alarm: it opens, and everyone hears it.
+1. Press **Take them off the old billing**. The list names everyone who pays, also a company or a second person who pays a part.
+2. In your current system, stop the billing of each. Take out planned runs, retries and payment links too.
+3. Press **They are all off**, then **I have checked, they are off**.
 
-> **Not joined yet.** The third question needs what the payment part of Harbor finds out. Until your version has it, that question stays shut, and can only be passed over with a reason. Do not pass over it with real cards.
-
-> **Not built yet.** Harbor does not run doors. What opens them today has to go on working after the switch. [Find that out](questions.md#what-opens-the-doors) before you choose a date.
-
-## Do this
-
-1. Print the [run sheet](run-sheet.md), or take the one under **Switch**, which has your names and times.
-2. Stop changes in your current system, and **turn its next billing run off**.
-3. Press **Stop the regular updates**.
-4. Make the last export. Send it, and say that it is the last one for this club.
-5. Read the five questions. All of them say yes, or somebody has written why not.
-6. Press **Switch**. If you signed in more than ten minutes ago, Harbor asks you to do it again. It takes a few seconds. If the power fails in the middle, nothing has changed, and you can press again.
-7. Do the desk checks on the sheet: look three members up, let one in at the door, change a phone number, compare what three people owe.
-8. Open the doors.
-9. Before the next billing day, take the payers out of your current system's billing. Harbor has the list under **Take them off the old billing**. It names everyone who pays, also a second person or a company who pays a part of a bill. Work through it, then press **They are all off**. **Until then Harbor charges nobody.**
-
-![The switch, with its five questions](images/switch.png)
-
-## How to check
-
-The club says **Run by Harbor**. A member's page lets you change a phone number. The first line of the activity log is your switch.
-
-## What goes wrong
-
-| | |
-| --- | --- |
-| **A question says no** | The page says why, and leads you to where it is dealt with |
-| **The last export refuses new rows** | Stop. Find out why. You can switch tomorrow |
-| **You find a mistake at half past six** | One member: correct it in Harbor. Everybody: [go back](going-back.md) |
-| **An export of the old system still arrives** | It changes nothing here. Harbor lists it, so that you see somebody is still working there |
+![The payers to take off the old billing, and what each of them pays for](../images/move-off-light.webp)
 
 ## Days nobody has billed
 
-A bill that falls due around the switch may be made by both systems, or by neither. Harbor lists the days it knows no bill for, under **Days nobody has billed**. Look each one up in your current system and say who bills it.
+A bill that falls due around the switch may be made by both systems, or by neither. Harbor lists the days it knows of no bill for.
 
-When several people share the bill, tick those who were billed there. Harbor keeps the others under **Parts of bills still open**, by name and amount. Each stays there until you press **Bill it in Harbor** or **Let it go** and say why. The move cannot be closed before that.
+1. Look each one up in your current system.
+2. Press **Say who**, and choose whether your current system billed it or Harbor should.
+3. If several people share the bill, tick those who were billed. The others stay under **Parts of bills still open** until you bill each of them or let it go.
+
+## The five questions
+
+| Question | It says yes when |
+| --- | --- |
+| **The data agrees** | The last export is in, and rows and money are the same on both sides |
+| **Billing matches** | Two months in a row have no difference without a reason |
+| **Every payer can be charged** | Everyone who pays is matched with the payment provider, pays by invoice, or is excused by name |
+| **Desk staff are trained and signed in** | Everyone on the list is marked as trained and has signed in |
+| **Going back was rehearsed** | A rehearsal went there and back |
+
+Somebody who may manage settings can press **Go without** and write why. It stays in the activity log. Do not go without the question about payers when real cards are behind it: a card that Harbor has not looked up may not be charged.
 
 ## In the evening
 
-Sit down together and decide to stay or to go back. Going back is easiest on the first evening, because the list of changes is short. If you do, follow [Going back](going-back.md) to the end: billing in your current system is still off, and has to be turned on again after the paid through dates are set.
+Sit down together and decide to stay or to go back. The list of changes is short on the first evening, so going back is easiest then.
 
-Next: [Close](10-close.md)
+## What can go wrong
+
+| What it says | What to do |
+| --- | --- |
+| This club cannot switch yet. | The page names the question that says no. |
+| The regular imports for this club still run. | Press **Stop the regular updates**. |
+| Harbor and the files do not agree. | Stop, and find out why. You can switch tomorrow. |
+| There are 212 payers on the list now, not 210. | Somebody was added. Open the list again, and go through what is new. |
+
+If one member is wrong after the switch, correct them in Harbor. If everybody is wrong in the same way, go back.
+
+## Next
+
+[Close the move](10-close.md)

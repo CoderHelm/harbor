@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { picture, type Shows } from "./guide";
 import { harbor, link } from "./sign-in";
 
 // Follows docs/moving with the invented files, and takes its pictures. `npm run guide` puts them into the guide.
@@ -23,19 +24,21 @@ const tooWide = () => {
   return inner.concat(out.slice(0, 1)).map((e) => `${e.tagName} ${e.className} +${Math.ceil(e.getBoundingClientRect().right - window.innerWidth)}: ${e.innerText.slice(0, 60)}`);
 };
 
-/** Usable at any width and by everyone, and pictured for the guide. */
-async function fine(name: string) {
+/** Usable at any width and by everyone, and pictured for the guide where a page of it shows this. */
+async function fine(name: string, shows?: Shows) {
   await expect(page.locator(".loading")).toHaveCount(0);
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     expect.soft(await page.evaluate(tooWide), `${name} at ${width} is too wide`).toEqual([]);
     const { violations } = await new AxeBuilder({ page }).analyze();
     expect(violations.map((v) => `${name} at ${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
-    await page.screenshot({ path: `shots/moving-${name}-${width}.png`, fullPage: !(await page.getByRole("dialog").count()) });
+    await page.screenshot({ path: `shots/moving-${name}-${width}.png`, fullPage: !(await page.getByRole("dialog").count()), scale: "css" });
   }
   await page.setViewportSize({ width: 1200, height: 860 });
-  await page.screenshot({ path: join(pictures, `${name}.png`) });
+  if (shows) await picture(page, pictures, name, shows);
 }
+const section = (name: string) => (on: Page) => on.locator("section").filter({ has: on.getByRole("heading", { name, exact: true }) }).last();
+const dialog = (on: Page) => on.getByRole("dialog").last();
 const say = async (reason: string, does: string | RegExp) => {
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox").first().fill(reason);
@@ -53,7 +56,7 @@ test.describe.configure({ mode: "serial" });
 test.setTimeout(120_000);
 test.beforeAll(async ({ browser }) => {
   execFileSync(harbor, ["import", "example", folder]);
-  context = await browser.newContext({ reducedMotion: "reduce" });
+  context = await browser.newContext({ reducedMotion: "reduce", deviceScaleFactor: 2 });
   page = await context.newPage();
   await signIn();
 });
@@ -72,7 +75,7 @@ test("a move starts, and says what to ask for", async () => {
   await fine("steps-first");
   await view("Ask");
   await expect(page.getByRole("row", { name: /Everyone you have a record of/ })).toContainText("Needed");
-  await fine("ask");
+  await fine("ask", { high: 760 });
   await page.getByRole("button", { name: "Read the letter" }).click();
   await expect(page.getByRole("dialog")).toContainText("Please send us a complete export");
   await page.keyboard.press("Escape");
@@ -89,20 +92,20 @@ test("the exports are matched, checked and loaded, and the money agrees", async 
     if (await box.count()) await box.selectOption(value);
   }
   await page.getByLabel(/Winding Down/).selectOption("active");
-  await fine("match");
+  await fine("match", { high: 900 });
   await page.getByLabel(/Prospect/).selectOption({ label: "Leave these rows out" });
   await check.click();
   await expect(page.getByRole("heading", { name: /are refused/ })).toBeVisible({ timeout: 20_000 });
   await page.getByRole("button", { name: /^Load/ }).click();
   await expect(page.getByText("Every row is accounted for and all money agrees")).toBeVisible({ timeout: 30_000 });
-  await fine("trial");
+  await fine("trial", { high: 800 });
 });
 
 test("what stays refused gets a reason", async () => {
   await page.goto(`${move}/files`);
   const open = page.getByRole("button", { name: /^Say why/ });
   await expect(open.first()).toBeVisible();
-  await fine("refused");
+  await fine("refused", { part: section("Refused rows") });
   while (await open.count()) {
     const left = await open.count();
     await open.first().click();
@@ -119,7 +122,7 @@ test("the next delivery loads by itself", async () => {
   await expect(page.getByText(/Every row is accounted for/)).toBeVisible({ timeout: 30_000 });
   await page.goto(`${move}/files`);
   await expect(page.getByRole("table", { name: "Deliveries" }).getByRole("row", { name: /Loaded/ })).toHaveCount(1);
-  await fine("files");
+  await fine("files", { high: 900 });
 });
 
 test("staff compare members and say what is wrong", async () => {
@@ -127,7 +130,7 @@ test("staff compare members and say what is wrong", async () => {
   await page.getByRole("button", { name: "Pick members" }).click();
   await page.getByRole("button", { name: "Look at the next" }).click();
   await expect(page.getByRole("button", { name: "Right", exact: true })).toBeVisible();
-  await fine("look");
+  await fine("look", { part: (on) => on.locator(".drawer"), tall: 780 });
   await page.getByRole("button", { name: "Right", exact: true }).click();
   await expect(page.getByText(/^1 of /)).toBeVisible();
   await page.getByRole("button", { name: "Wrong", exact: true }).click();
@@ -149,20 +152,20 @@ test("two months of billing are compared, by cause", async () => {
   await compare(1, "North, last month.csv");
   await compare(0, "North, this month.csv");
   await expect(page.getByRole("heading", { name: "Everyone on Student differs by the same amount: 3" })).toBeVisible();
-  await fine("billing");
+  await fine("billing", { high: 900 });
   await page.getByRole("button", { name: /^Explain it Everyone on Student/ }).click();
   await say("Students keep the price of last year until August.", "Explain");
   await expect(page.getByText(/Explained by .*Students keep/)).toBeVisible();
   await view("Steps");
   await expect(page.getByRole("row", { name: /Keep current/ })).toContainText(/The newest data is from [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s[AP]M\./);
   await expect(page.getByRole("row", { name: /1\. Collect/ })).toContainText(/[A-Z][a-z]{2} \d{1,2}(, \d{4})? to ([A-Z][a-z]{2} )?\d{1,2}/);
-  await fine("steps");
+  await fine("steps", { high: 900 });
 });
 
 test("classes say who runs them, and Harbor takes one type over", async () => {
   await view("Classes");
   await page.getByRole("checkbox", { name: "Morning Swim" }).check();
-  await fine("classes");
+  await fine("classes", { high: 520 });
   await page.getByRole("button", { name: "Take these over" }).click();
   // The first look at the classes after the press may still come before Harbor has them.
   const classes = `**/v1/moves/${move.split("/").pop()}/classes`;
@@ -182,24 +185,27 @@ test("classes say who runs them, and Harbor takes one type over", async () => {
 test("moving one member shows everyone who has to come along", async () => {
   await view("Switch");
   await expect(page.getByRole("table", { name: "Run sheet" }).getByRole("row")).not.toHaveCount(0);
-  await fine("switch");
+  await fine("switch", { high: 860 });
   await page.getByRole("button", { name: "Move some people first" }).click();
   await page.getByRole("combobox", { name: "Members" }).fill("Cy Moss");
   await page.getByRole("option", { name: /Cy Moss/ }).first().click();
   const along = page.getByRole("table", { name: "Who comes along" });
   await expect(along.getByRole("row", { name: /Ada Moss/ })).toBeVisible();
   await expect(along.getByRole("button", { name: "Leave behind Ada Moss" })).toHaveCount(0);
-  await fine("people");
+  await fine("people", { part: dialog, high: 900 });
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
 });
 
 test("the sheet has names, and desk staff are listed", async () => {
-  await page.getByRole("button", { name: "Tell staff when to stop" }).click();
-  await page.getByRole("dialog").getByLabel("Who").fill("Lee Marsh");
-  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("row", { name: /Tell staff when to stop/ })).toContainText("Lee Marsh");
-  await page.getByRole("heading", { name: "Run sheet for the switch" }).scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(pictures, "sheet.png") });
+  const lines = page.getByRole("table", { name: "Run sheet" }).locator("tbody").getByRole("row");
+  for (let n = 0; n < await lines.count(); n++) {
+    const who = ["Lee Marsh", "Noor Hale", "Grace Lin"][n % 3]!;
+    await lines.nth(n).getByRole("button").first().click();
+    await page.getByRole("dialog").getByLabel("Who").fill(who);
+    await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+    await expect(lines.nth(n)).toContainText(who);
+  }
+  await picture(page, pictures, "sheet", { part: section("Run sheet for the switch"), high: 900 });
   await page.getByRole("button", { name: "Add somebody" }).click();
   await page.getByRole("dialog").getByLabel("Name").fill("Grace Lin");
   await page.getByRole("dialog").getByLabel("Email").fill("grace@example.com");
@@ -241,7 +247,7 @@ test("a rehearsal goes there and back, and lists the change made in it", async (
   await page.getByRole("button", { name: "Go back", exact: true }).click();
   await say("Rehearsal", "Go back");
   await expect(page.getByRole("table", { name: "Changed in Harbor" })).toContainText("Dee", { timeout: 20_000 });
-  await fine("back");
+  await fine("back", { part: section("Changed in Harbor") });
 });
 
 test("the club switches once every question is answered, and nobody is charged before somebody confirms", async () => {
@@ -260,8 +266,8 @@ test("the club switches once every question is answered, and nobody is charged b
   await expect(page.getByRole("heading", { name: "Harbor runs this club, and charges nobody yet" })).toBeVisible({ timeout: 20_000 });
   await page.getByRole("link", { name: "Take them off the old billing" }).click();
   await expect(page.getByRole("table", { name: "Take them off the old billing" }).getByRole("row", { name: /Ada Moss/ })).toContainText("Family");
-  await fine("off");
+  await fine("off", { part: section("Take them off the old billing"), high: 560 });
   await view("After");
   await expect(page.getByRole("table", { name: "Every day since the switch" }).getByRole("row")).toHaveCount(2);
-  await fine("after");
+  await fine("after", { high: 640 });
 });
