@@ -340,7 +340,7 @@ async fn money_goes_by_its_own_club_and_never_by_the_earliest(pool: PgPool) {
     ok(&c, "POST", "/v1/memberships", None, ask(BEN, ADA)).await;
 
     // A right to book holds until its last day is over everywhere.
-    sql(&c, format!("INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights, ends_on) VALUES (gen_random_uuid(), '{ADA}', '{DOT}', 'guardian', '{{book_for}}', '{earliest}')")).await;
+    sql(&c, format!("INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights, ends_on, confirmed) VALUES (gen_random_uuid(), '{ADA}', '{DOT}', 'guardian', '{{book_for}}', '{earliest}', true)")).await;
     let mut db = c.pool.acquire().await.unwrap();
     assert!(harbor::schedule::rules::books_for(&mut db, ADA.parse().unwrap(), DOT.parse().unwrap()).await.unwrap());
 }

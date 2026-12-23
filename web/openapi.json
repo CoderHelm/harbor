@@ -41075,7 +41075,8 @@
           "first_name",
           "last_name",
           "rights",
-          "holds"
+          "holds",
+          "unconfirmed"
         ],
         "properties": {
           "ends_on": {
@@ -41112,6 +41113,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "unconfirmed": {
+            "type": "boolean",
+            "description": "Nobody at the club has confirmed these rights yet. Do not act on them, such as when a child is picked up."
           }
         }
       },
@@ -45125,7 +45130,8 @@
           "from_person_id",
           "to_person_id",
           "kind",
-          "rights"
+          "rights",
+          "unconfirmed"
         ],
         "properties": {
           "ends_on": {
@@ -45155,6 +45161,10 @@
           "to_person_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "unconfirmed": {
+            "type": "boolean",
+            "description": "Nobody at the club has confirmed these rights yet, so the holder cannot use them."
           },
           "version": {
             "type": "integer",

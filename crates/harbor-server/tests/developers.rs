@@ -394,7 +394,7 @@ async fn no_member_route_reaches_past_the_clubs_of_the_app(pool: PgPool) {
     let (account, membership, hal) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     for sql in [
         "INSERT INTO people.person (id, first_name, last_name, birth_date, home_club_id) VALUES ($5, 'Hal', 'Moss', '2017-01-01', $1)",
-        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) VALUES (gen_random_uuid(), $2, $5, 'guardian', '{book_for,pay_for,sign_for,view}')",
+        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights, confirmed) VALUES (gen_random_uuid(), $2, $5, 'guardian', '{book_for,pay_for,sign_for,view}', true)",
         "INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ($3, $2, $1, 'USD')",
         "INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on) SELECT $4, $3, id, $1, 'active', '2020-01-01' FROM catalog.plan WHERE name = 'One Club'",
         "INSERT INTO memberships.membership_person (id, membership_id, person_id, role, starts_on) VALUES (gen_random_uuid(), $4, $2, 'holder', '2020-01-01')",
@@ -1225,7 +1225,7 @@ async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
     run("INSERT INTO people.person (id, first_name, last_name, birth_date) VALUES ('00000000-0000-7000-8000-0000000000b2', 'Bo', 'Moss', current_date - 3000)")
         .await;
     run(&format!(
-        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) VALUES (gen_random_uuid(), '{ada}', '00000000-0000-7000-8000-0000000000b2', 'guardian', '{{view,book_for}}')"
+        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights, confirmed) VALUES (gen_random_uuid(), '{ada}', '00000000-0000-7000-8000-0000000000b2', 'guardian', '{{view,book_for}}', true)"
     ))
     .await;
     let children = async || {

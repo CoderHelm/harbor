@@ -167,7 +167,7 @@ async fn only_someone_with_the_right_books_for_another(pool: PgPool) {
     let ask = json!({ "session_id": s["id"], "person_id": people[1], "booked_by_id": people[0] });
     assert_eq!(t.refused("/v1/bookings", ask.clone(), 403).await, "They do not hold the right to book for this person.");
     t.sql(&format!(
-        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) VALUES (gen_random_uuid(), '{}', '{}', 'guardian', '{{book_for}}')",
+        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights, confirmed) VALUES (gen_random_uuid(), '{}', '{}', 'guardian', '{{book_for}}', true)",
         people[0], people[1]
     ))
     .await

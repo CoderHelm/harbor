@@ -112,6 +112,51 @@ type Email = (Uuid, Uuid, String);
 pub(crate) struct Said {
     pub emails: Vec<Email>,
     pub ties: Vec<(Uuid, Value)>,
+    /// The files are Harbor's own, so they repeat what stands here, whoever wrote it.
+    pub own: bool,
+}
+
+impl Said {
+    /// Harbor's own files say nothing new about an email or a right that is here already.
+    async fn only_new(&mut self, db: &mut PgConnection) -> Result<()> {
+        if !self.own || self.emails.is_empty() && self.ties.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<Uuid> = self.emails.iter().map(|e| e.0).chain(self.ties.iter().map(|t| t.0)).collect();
+        let here: HashSet<Email> =
+            sqlx::query_as("SELECT id, person_id, lower(value) FROM people.person_contact WHERE id = ANY($1) AND kind = 'email' AND ended_at IS NULL")
+                .bind(&ids)
+                .fetch_all(&mut *db)
+                .await?
+                .into_iter()
+                .collect();
+        self.emails.retain(|e| !here.contains(e));
+        let waits: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM people.relationship WHERE id = ANY($1) AND NOT confirmed AND rights <> '{}'").bind(&ids).fetch_all(db).await?;
+        self.ties.retain(|t| !waits.contains(&t.0));
+        Ok(())
+    }
+}
+
+/// Rows that give more than the files say, since a change made in Harbor was set beside them. Nobody has said that, so
+/// they wait like those of a key.
+async fn more_than_said(db: &mut PgConnection, rows: &[(Uuid, &mut Value)], said: &Said) -> Result<HashSet<Uuid>> {
+    if said.ties.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let (usual, today) = (usual_rights(db).await?, crate::db::today(db, None).await?);
+    let mut sent = HashMap::new();
+    for (id, values) in &said.ties {
+        sent.insert(*id, Tie::of(values.clone(), &usual)?);
+    }
+    let mut more = HashSet::new();
+    for (id, values) in rows {
+        let new = Tie::of((*values).clone(), &usual)?;
+        if !sent.get(id).is_some_and(|s| s.covers(&new, today)) {
+            more.insert(*id);
+        }
+    }
+    Ok(more)
 }
 
 /// Whoever changes one of these people elsewhere at this moment is waited for, so that two changes cannot each see a child
@@ -145,14 +190,14 @@ fn about(file: &str) -> &str {
 }
 
 /// Takes out of these rows what waits for a person, and leaves in its place what is there now. When whoever brings them
-/// decides, the rows stay as they are, but for rights of somebody whose email no person has decided about. Whom the rows
-/// are about is locked already.
+/// decides, the rows stay as they are, but for rights of somebody whose email no person has decided about, and rights that
+/// no file says. Whom the rows are about is locked already.
 pub(crate) async fn hold_back(
     db: &mut PgConnection,
     batch: Uuid,
     file: &str,
     rows: Vec<(Uuid, &mut Value)>,
-    said: Said,
+    mut said: Said,
     decided_by: Option<&Value>,
 ) -> Result<Held> {
     if !ASKED.contains(&file) || rows.is_empty() && said.emails.is_empty() && said.ties.is_empty() {
@@ -177,7 +222,9 @@ pub(crate) async fn hold_back(
         .fetch_all(&mut *db)
         .await?;
     let holder = |row: &Value| row["from_person_id"].as_str().and_then(|p| p.parse().ok()).is_some_and(|p| unsure.contains(&p));
-    let (mut wait, decided): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(_, row)| decided_by.is_none() || holder(row));
+    let more = more_than_said(db, &rows, &said).await?;
+    said.only_new(db).await?;
+    let (mut wait, decided): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(id, row)| decided_by.is_none() || holder(row) || more.contains(id));
     let mut copies: Vec<(Uuid, Value)> = decided.into_iter().map(|(id, row)| (id, row.clone())).collect();
     let mut decided: Vec<(Uuid, &mut Value)> = copies.iter_mut().map(|(id, row)| (*id, row)).collect();
     let mut new_emails = Vec::new();
@@ -477,24 +524,31 @@ async fn decide_ties(db: &mut PgConnection, batch: Uuid, by: &Value, rows: Vec<(
     if rows.is_empty() {
         return Ok(());
     }
-    let sql = "SELECT id, from_person_id, to_person_id, kind, rights, starts_on, ends_on FROM people.relationship
-       WHERE id = ANY($1) AND unconfirmed AND rights <> '{}' AND (ends_on IS NULL OR ends_on >= platform.today(NULL)) FOR UPDATE";
-    let now: Vec<Standing> = sqlx::query_as(sql).bind(rows.iter().map(|r| r.0).collect::<Vec<_>>()).fetch_all(&mut *db).await?;
-    if now.is_empty() {
+    #[derive(FromRow)]
+    struct Open {
+        #[sqlx(flatten)]
+        now: Standing,
+        known: bool,
+    }
+    let sql = "SELECT id, from_person_id, to_person_id, kind, rights, starts_on, ends_on, created_at < (SELECT b.created_at FROM platform.import_batch b WHERE b.id = $2) AS known FROM people.relationship
+       WHERE id = ANY($1) AND NOT confirmed AND rights <> '{}' AND (ends_on IS NULL OR ends_on >= platform.today(NULL)) FOR UPDATE";
+    let open: Vec<Open> = sqlx::query_as(sql).bind(rows.iter().map(|r| r.0).collect::<Vec<_>>()).bind(batch).fetch_all(&mut *db).await?;
+    if open.is_empty() {
         return Ok(());
     }
-    let now: HashMap<Uuid, Tie> = now.into_iter().map(|n| (n.id, n.tie)).collect();
+    let open: HashMap<Uuid, Open> = open.into_iter().map(|o| (o.now.id, o)).collect();
     let (usual, today) = (usual_rights(db).await?, crate::db::today(db, None).await?);
-    let mut sure = Vec::new();
+    let (mut known, mut new) = (Vec::new(), Vec::new());
     for (id, values) in rows {
-        if let Some(stands) = now.get(&id)
-            && Tie::of(values, &usual)?.covers(stands, today)
+        if let Some(o) = open.get(&id)
+            && Tie::of(values, &usual)?.covers(&o.now.tie, today)
         {
-            sure.push(id);
+            if o.known { known.push(id) } else { new.push(id) }
         }
     }
-    let how = json!({ "reason": CAME, "with_id": batch });
-    family::confirm_ties(db, by, &sure, &how).await
+    // The import itself tells of those that it brought.
+    sqlx::query("UPDATE people.relationship SET confirmed = true WHERE id = ANY($1)").bind(new).execute(&mut *db).await?;
+    family::confirm_ties(db, by, &known, &json!({ "reason": CAME, "with_id": batch })).await
 }
 
 /// One line of the log, for `log`.
@@ -893,13 +947,15 @@ async fn allow_tie(tx: &mut PgConnection, caller: &Caller, mine: &Option<Vec<Uui
     }
     let holder = ask.holder.as_deref().unwrap_or_default();
     family::old_enough(tx, wants.from_person_id, holder, &wants.rights).await?;
-    sqlx::query("UPDATE people.relationship SET rights = $2, starts_on = $3, ends_on = $4, unconfirmed = false, version = version + 1, updated_at = now() WHERE id = $1")
-        .bind(ask.target_id)
-        .bind(&wants.rights)
-        .bind(wants.starts_on)
-        .bind(wants.ends_on)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE people.relationship SET rights = $2, starts_on = $3, ends_on = $4, confirmed = true, version = version + 1, updated_at = now() WHERE id = $1",
+    )
+    .bind(ask.target_id)
+    .bind(&wants.rights)
+    .bind(wants.starts_on)
+    .bind(wants.ends_on)
+    .execute(&mut *tx)
+    .await?;
     let made = family::tie(tx, ask.target_id).await?;
     still_loaded(tx, &ask.file, ask.target_id, before.version, made.version).await?;
     let was = (!before.rights.is_empty()).then(|| json!({ "rights": before.rights, "ends_on": before.ends_on }));

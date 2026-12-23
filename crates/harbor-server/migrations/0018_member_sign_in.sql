@@ -331,12 +331,16 @@ INSERT INTO people.email_decision (person_id, email, decided_by, decided_at)
 DROP TRIGGER right_ends ON people.relationship;
 DROP FUNCTION members.right_ends();
 
--- Rights that nobody at the club gave open nothing for whoever holds them until a person confirms them. What is written from
--- now on either comes from such a person or waits outside this table, so only rights that are here already are marked: all
--- but those that somebody at the club gave and that are as they were then.
-ALTER TABLE people.relationship ADD COLUMN unconfirmed boolean NOT NULL DEFAULT false;
-UPDATE people.relationship t SET unconfirmed = true WHERE rights <> '{}' AND NOT (version = 1 AND EXISTS (SELECT 1 FROM platform.audit_log l
-  WHERE l.person_id = t.to_person_id AND l.action = 'relationship.added' AND l.subject_id = t.id AND l.occurred_at = t.created_at AND l.actor ->> 'kind' = 'staff'));
+-- Rights that nobody at the club gave open nothing for whoever holds them until a person confirms them. Whatever writes a tie
+-- has to say that a person did, so one that says nothing leaves it unconfirmed.
+ALTER TABLE people.relationship ADD COLUMN confirmed boolean NOT NULL DEFAULT false;
+-- Whether somebody confirmed a tie is Harbor's own, whoever runs the members of the club. Only what the tie says is guarded.
+DROP TRIGGER relationship_run_by ON people.relationship;
+CREATE TRIGGER relationship_run_by BEFORE INSERT OR UPDATE OF from_person_id, to_person_id, kind, rights, starts_on, ends_on ON people.relationship
+  FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people', 'to_person_id');
+-- Of those that are here already, only what somebody at the club gave and that is as it was then.
+UPDATE people.relationship t SET confirmed = true WHERE rights <> '{}' AND version = 1 AND EXISTS (SELECT 1 FROM platform.audit_log l
+  WHERE l.person_id = t.to_person_id AND l.action = 'relationship.added' AND l.subject_id = t.id AND l.occurred_at = t.created_at AND l.actor ->> 'kind' = 'staff');
 
 -- The emails somebody can sign in with, the main one first, and whether a person decided that they are theirs.
 CREATE FUNCTION people.emails_of(who uuid) RETURNS TABLE (email text, decided boolean) LANGUAGE sql STABLE AS $$

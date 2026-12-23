@@ -127,6 +127,16 @@ impl From<Error> for anyhow::Error {
     }
 }
 
+/// Goes with an error that came after a payment provider was asked. Then the question is saved, and money may have moved.
+#[derive(Debug)]
+pub struct Asked;
+
+impl std::fmt::Display for Asked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("after the payment provider was asked")
+    }
+}
+
 /// Two changes that waited for each other. The database ends one of them, and nothing of it is written.
 fn ended_for_another(e: &anyhow::Error) -> bool {
     e.downcast_ref::<sqlx::Error>().and_then(|e| e.as_database_error()).and_then(|d| d.code()).as_deref() == Some("40P01")
@@ -136,6 +146,11 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let problem = match self {
             Error::Told(p) => *p,
+            Error::Broken(e) if e.is::<Asked>() => {
+                tracing::error!(error = %format!("{e:#}"), "a request failed after a payment provider was asked");
+                let detail = "Something went wrong in Harbor after the payment provider was asked. Look at how it stands before you try again.";
+                Problem { kind: "broken".into(), status: 500, detail: detail.into(), field: None }
+            }
             Error::Broken(e) if ended_for_another(&e) => Problem {
                 kind: "conflict".into(),
                 status: 409,

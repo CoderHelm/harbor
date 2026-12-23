@@ -69,7 +69,7 @@ If somebody else or a script sent the files, or matched them, everything but the
 
 A right can wait in your own load too. That is when whoever gets it has an email in Harbor that a script brought and that is not in your files. The row names the email. Allowing the right says that the email is theirs.
 
-**Emails and rights that a script brought** open nothing for others until somebody at the club confirms them. **Members**, **Emails and rights** lists everybody who acts or pays for others with one. Tick those you know, press **Confirm**, and say how you know. Loading files of your own with the same emails and rights in them does this for all of them.
+**Emails and rights that a script brought** open nothing for others until somebody at the club confirms them. **Members**, **Emails and rights** lists everybody who acts or pays for others with one. Tick those you know, press **Confirm**, and say how you know. Loading the files of your old system with the same emails and rights in them does this for all of them. An export of Harbor does not, because it holds what the script brought too.
 
 A file that is not the one that was checked is refused. Send it again.
 

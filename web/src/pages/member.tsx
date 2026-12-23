@@ -10,7 +10,7 @@ import { MemberPayments } from "./billing/account";
 import { EmailChange } from "./email-change";
 import { BlockDialog, Blocked } from "./memberships/blocks";
 import { History } from "./memberships/history";
-import { Household } from "./memberships/household";
+import { Household, unconfirmed } from "./memberships/household";
 import { Memberships } from "./memberships/membership";
 import { Merge } from "./memberships/merge";
 import { RunBy } from "./moving/run-by";
@@ -67,20 +67,21 @@ function Attention({ person: p }: { person: Person }) {
 }
 
 /** Who may do what for whom. People with the same rights share a line: Can book and pay for Yara and Mateo. */
-function rightsOf(p: Person) {
-  const lines = new Map<string, { holds: boolean; can: string; names: string[] }>();
-  const add = (holds: boolean, can: string, name: string) => {
-    const line = lines.get(`${holds} ${can}`) ?? { holds, can, names: [] };
+function rightsOf(p: Person): { says: string; doubt?: string }[] {
+  const lines = new Map<string, { holds: boolean; can: string; names: string[]; doubt?: string }>();
+  const add = (holds: boolean, can: string, name: string, doubt?: string) => {
+    const key = `${holds} ${can} ${doubt}`;
+    const line = lines.get(key) ?? { holds, can, names: [], doubt };
     line.names.push(name);
-    lines.set(`${holds} ${can}`, line);
+    lines.set(key, line);
   };
   for (const r of p.relationships) {
-    const act = r.rights.filter((x) => x !== "view").map((x) => rights[x] ?? x);
-    if (act.length) add(r.holds, `${list.format(act)} for`, r.first_name);
-    if (r.rights.includes("view")) add(r.holds, "see the details of", r.first_name);
+    const act = r.rights.filter((x) => x !== "view");
+    if (act.length) add(r.holds, `${list.format(act.map((x) => rights[x] ?? x))} for`, r.first_name, r.unconfirmed ? unconfirmed(act) : undefined);
+    if (r.rights.includes("view")) add(r.holds, "see the details of", r.first_name, r.unconfirmed ? unconfirmed([]) : undefined);
   }
-  const said = [...lines.values()].map((l) => (l.holds ? `Can ${l.can} ${list.format(l.names)}` : `${list.format(l.names)} can ${l.can} ${p.first_name}`));
-  return [...said, ...p.relationships.filter((r) => !r.rights.length).map((r) => `${r.reads} ${r.first_name}`)];
+  const said = [...lines.values()].map((l) => ({ says: l.holds ? `Can ${l.can} ${list.format(l.names)}` : `${list.format(l.names)} can ${l.can} ${p.first_name}`, doubt: l.doubt }));
+  return [...said, ...p.relationships.filter((r) => !r.rights.length).map((r) => ({ says: `${r.reads} ${r.first_name}` }))];
 }
 
 function Beside({ person: p }: { person: Person }) {
@@ -116,7 +117,7 @@ function Beside({ person: p }: { person: Person }) {
           <li>{p.home_club ?? "No home club"}</li>
         </ul>
       </Aside>
-      {family.size > 0 && <Aside title="Household"><ul>{[...family].map(([id, f]) => <li key={id}><Link className="link" to={`/members/${id}`}>{f.name}</Link>{f.age !== undefined && f.age < 18 && `, ${f.age}`}</li>)}</ul>{rights.map((m) => <small key={m} className="may">{m}</small>)}</Aside>}
+      {family.size > 0 && <Aside title="Household"><ul>{[...family].map(([id, f]) => <li key={id}><Link className="link" to={`/members/${id}`}>{f.name}</Link>{f.age !== undefined && f.age < 18 && `, ${f.age}`}</li>)}</ul>{rights.map((m) => <div key={m.says + m.doubt} className="may"><small>{m.says}</small>{m.doubt && <small><Problem>{m.doubt}</Problem></small>}</div>)}</Aside>}
       {p.accounts.length > 0 && (
         <Aside title="Pays with">
           <ul>

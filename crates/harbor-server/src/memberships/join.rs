@@ -126,14 +126,14 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
         }
         let unsigned: Option<(Uuid,)> = sqlx::query_as(
             "SELECT p.id FROM people.person p WHERE p.id = $1 AND p.birth_date > $2::date - interval '18 years' AND NOT EXISTS (SELECT 1 FROM people.relationship
-               WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= $2))",
+               WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND confirmed AND (ends_on IS NULL OR ends_on >= $2))",
         )
         .bind(p)
         .bind(today)
         .fetch_optional(&mut *db)
         .await?;
         if unsigned.is_some() {
-            warnings.push(format!("{name} is under 18 and nobody is recorded who can sign for them."));
+            warnings.push(format!("{name} is under 18 and nobody is confirmed who can sign for them."));
         }
     }
     person_name(db, ask.payer_id, "payer_id").await?;

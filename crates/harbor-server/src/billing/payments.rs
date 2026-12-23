@@ -27,7 +27,7 @@ use crate::app::{App, Work};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Asked, Error, Problem, Result};
 
 #[derive(FromRow, Clone)]
 pub struct Pay {
@@ -96,6 +96,13 @@ pub async fn may_charge(db: &mut PgConnection, account: Uuid) -> Result<bool> {
 /// Every charge leaves through here, also one that is sent again, and who may be charged can
 /// have changed since it was saved.
 pub async fn send(app: &App, ask: Ask) -> Result<()> {
+    deliver(app, ask).await.map_err(|e| match e {
+        Error::Broken(e) => Error::Broken(e.context(Asked)),
+        told => told,
+    })
+}
+
+async fn deliver(app: &App, ask: Ask) -> Result<()> {
     if let What::Charge(charge) = &ask.what {
         let mut db = app.pool.acquire().await?;
         let account: Uuid = sqlx::query_scalar("SELECT account_id FROM billing.payment WHERE id = $1").bind(charge.reference).fetch_one(&mut *db).await?;

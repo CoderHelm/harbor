@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import api, { ask, once, type Schemas, sure } from "../../api";
 import { age, date } from "../../format";
 import { useMay } from "../../session";
-import { Button, Choose, DateField, Empty, Failed, Field, Loading, Menu, PersonField, Section, type Someone, stateWord, TextButton, Tick, toast } from "../../ui";
+import { Button, Choose, DateField, Empty, Failed, Field, Loading, Menu, PersonField, Problem, Section, type Someone, stateWord, TextButton, Tick, toast } from "../../ui";
 import { list, seen, useFamily, useFresh } from "./data";
 import { useDoubts } from "./doubts";
 import { EndRights, Leave, rightsLeft, type Tie } from "./leave";
@@ -132,6 +132,9 @@ function Join({ home, onClose }: { home: Home; onClose: () => void }) {
   );
 }
 
+/** What stands beside rights that nobody at the club has confirmed. */
+export const unconfirmed = (rights: string[]) => (rights.includes("pick_up") ? "Not confirmed yet. Ask a manager before handing the child over." : "Not confirmed yet.");
+
 function TieRow({ tie: t, person, name }: { tie: Tie; person: string; name: string }) {
   const [changing, setChanging] = useState(false);
   const writes = useMay("people.write");
@@ -139,7 +142,7 @@ function TieRow({ tie: t, person, name }: { tie: Tie; person: string; name: stri
   return (
     <tr>
       <th scope="row"><Link className="link" to={`/members/${t.person_id}`}>{t.name}</Link><small>{name} is {t.reads.toLowerCase()} {t.name}</small></th>
-      <td>{t.rights.length ? <>{who} may {can(t.rights)} for {whom}.</> : <span className="quiet">Nothing</span>}{t.ends_on && <small>Until {date(t.ends_on)}</small>}{t.unconfirmed && <small>Nobody has confirmed this, so {who} cannot use it when they sign in.{writes && <> <Link className="link" to="/emails-to-confirm">Confirm it</Link></>}</small>}</td>
+      <td>{t.rights.length ? <>{who} may {can(t.rights)} for {whom}.</> : <span className="quiet">Nothing</span>}{t.ends_on && <small>Until {date(t.ends_on)}</small>}{t.unconfirmed && <><small><Problem>{unconfirmed(t.rights)}</Problem></small><small>{who} cannot use it when they sign in.{writes && <> <Link className="link" to="/emails-to-confirm">Confirm it</Link></>}</small></>}</td>
       <td className="right">{writes && <TextButton aria-label={`Change what ${who} may do for ${whom}`} onClick={() => setChanging(true)}>Change</TextButton>}{changing && <ChangeTie tie={t} holder={t.holds ? person : t.person_id} who={who} whom={whom} onClose={() => setChanging(false)} />}</td>
     </tr>
   );

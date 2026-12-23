@@ -10189,6 +10189,8 @@ export interface components {
             /** @description How it reads from this person, such as "Guardian of". */
             reads: string;
             rights: string[];
+            /** @description Nobody at the club has confirmed these rights yet. Do not act on them, such as when a child is picked up. */
+            unconfirmed: boolean;
         };
         Release: {
             notes?: string;
@@ -11486,6 +11488,8 @@ export interface components {
             rights: string[];
             /** Format: uuid */
             to_person_id: string;
+            /** @description Nobody at the club has confirmed these rights yet, so the holder cannot use them. */
+            unconfirmed: boolean;
             /** Format: int32 */
             version: number;
         };

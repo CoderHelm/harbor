@@ -78,6 +78,25 @@ async fn a_refund_killed_at_any_step_is_given_once(pool: PgPool) {
     }
 }
 
+/// Two changes that wait for each other are ended by the database, also when one of them holds the provider's answer.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_is_told_that_nothing_was_saved_once_the_provider_was_asked(pool: PgPool) {
+    let w = world(app(pool), &["tok_visa"]).await;
+    invoice(&w, 0, 5_000).await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION ended() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END $$;
+         CREATE TRIGGER ended BEFORE UPDATE OF state ON billing.payment FOR EACH ROW EXECUTE FUNCTION ended()",
+    )
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let r = w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored" })).await;
+    let says = r.body["detail"].as_str().unwrap();
+    assert_eq!((r.status, w.provider_took().await), (StatusCode::INTERNAL_SERVER_ERROR, 5_000), "{}", r.body);
+    assert!(says.contains("after the payment provider was asked") && !says.contains("Nothing"), "{says}");
+    assert_eq!(w.number("SELECT count(*) FROM billing.payment").await, 1);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_large_refund_needs_somebody_who_may(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;

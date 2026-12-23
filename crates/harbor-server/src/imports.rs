@@ -731,7 +731,7 @@ async fn load_chunk(
     let mut incoming = Vec::new();
     let mut arrived = Vec::new();
     // Whoever decides about the files decides about the emails and rights in them, also about those that are there already.
-    let mut said = asks::Said::default();
+    let mut said = asks::Said { own: w.source == HARBOR_SOURCE, ..Default::default() };
     let mut says = |row: &Row, target: Uuid, links: &Links| match (w.spec.name, w.decided_by, row.text("value")) {
         ("contacts", Some(_), Some(email)) => {
             said.emails.extend(w.spec.columns.iter().find_map(|c| links.person(c, row)).map(|whose| (target, whose, email.to_lowercase())));

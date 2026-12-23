@@ -137,7 +137,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     }
     let ties = sqlx::query_as(
         "SELECT r.id, r.version, r.kind, CASE WHEN r.from_person_id = $1 THEN k.name ELSE k.inverse_name END AS reads, p.id AS person_id, p.first_name || ' ' || p.last_name AS name,
-           r.rights, r.from_person_id = $1 AS holds, r.starts_on, r.ends_on, r.unconfirmed
+           r.rights, r.from_person_id = $1 AS holds, r.starts_on, r.ends_on, NOT r.confirmed AS unconfirmed
          FROM people.relationship r JOIN people.relationship_kind k ON k.code = r.kind
          JOIN people.person p ON p.id = CASE WHEN r.from_person_id = $1 THEN r.to_person_id ELSE r.from_person_id END
          WHERE $1 IN (r.from_person_id, r.to_person_id) AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL)) AND r.rights <> '{}' ORDER BY holds DESC, name, r.id",
@@ -573,6 +573,8 @@ pub struct TieMade {
     pub kind: String,
     pub rights: Vec<String>,
     pub ends_on: Option<NaiveDate>,
+    /// Nobody at the club has confirmed these rights yet, so the holder cannot use them.
+    pub unconfirmed: bool,
 }
 
 fn rights(list: &[String]) -> Result<Vec<String>> {
@@ -596,7 +598,7 @@ pub(crate) fn in_words(rights: &[String]) -> String {
 }
 
 pub(crate) async fn tie(db: &mut PgConnection, id: Uuid) -> Result<TieMade> {
-    sqlx::query_as("SELECT id, version, from_person_id, to_person_id, kind, rights, ends_on FROM people.relationship WHERE id = $1 FOR UPDATE")
+    sqlx::query_as("SELECT id, version, from_person_id, to_person_id, kind, rights, ends_on, NOT confirmed AND rights <> '{}' AS unconfirmed FROM people.relationship WHERE id = $1 FOR UPDATE")
         .bind(id)
         .fetch_optional(db)
         .await?
@@ -618,7 +620,7 @@ pub(crate) async fn confirm_ties(db: &mut PgConnection, by: &Value, ids: &[Uuid]
         return Ok(());
     }
     let sure: Vec<(Uuid, Uuid, Uuid, Vec<String>, String, String)> = sqlx::query_as(
-        "WITH sure AS (UPDATE people.relationship SET unconfirmed = false WHERE id = ANY($1) AND unconfirmed RETURNING *)
+        "WITH sure AS (UPDATE people.relationship SET confirmed = true WHERE id = ANY($1) AND NOT confirmed RETURNING *)
          SELECT s.id, s.from_person_id, s.to_person_id, s.rights, f.first_name || ' ' || f.last_name, t.first_name || ' ' || t.last_name
          FROM sure s JOIN people.person f ON f.id = s.from_person_id JOIN people.person t ON t.id = s.to_person_id ORDER BY s.id",
     )
@@ -778,7 +780,7 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
     }
     let id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights, starts_on, ends_on) VALUES ($1, $2, $3, $4, $5, platform.today(NULL), $6)",
+        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights, starts_on, ends_on, confirmed) VALUES ($1, $2, $3, $4, $5, platform.today(NULL), $6, true)",
     )
     .bind(id)
     .bind(body.from_person_id)
@@ -818,15 +820,19 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
     if more {
         both_ours(tx, &before, &clubs).await?;
         caller.proved_person()?;
+        if before.unconfirmed {
+            // Whoever gives more has seen all of them, so this confirms them, and asks for what confirming asks for.
+            let both = emails::in_both(clubs.clone(), caller.clubs("people.read")?);
+            emails::all_agree(tx, &caller, before.from_person_id, &both).await?;
+        }
         emails::seen(tx, &caller, before.from_person_id, &clubs, &body.emails).await?;
     }
     let (from, to) = (full_name(tx, before.from_person_id).await?, full_name(tx, before.to_person_id).await?);
     old_enough(tx, before.from_person_id, &from, &given).await?;
-    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = CASE WHEN $3::date IS NOT NULL THEN greatest($3, starts_on) END, unconfirmed = unconfirmed AND NOT $4, version = version + 1, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = CASE WHEN $3::date IS NOT NULL THEN greatest($3, starts_on) END, confirmed = confirmed OR $4, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(&given)
         .bind(body.ends_on)
-        // Whoever gives more has seen all of them.
         .bind(more)
         .execute(&mut **tx)
         .await?;

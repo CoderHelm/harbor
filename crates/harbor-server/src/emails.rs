@@ -238,8 +238,8 @@ const PAGE: usize = 100;
 /// `acts_for`, `pays_for` or `rights` when it is about a person whom only other clubs know.
 #[utoipa::path(get, path = "/v1/emails-to-confirm", operation_id = "listEmailsToConfirm", tag = "People", params(EmailsFind), responses((status = 200, body = [EmailToConfirm])))]
 pub async fn to_confirm(State(app): State<App>, caller: Caller, Query(q): Query<EmailsFind>) -> Result<Json<Vec<EmailToConfirm>>> {
-    let mine = both(caller.clubs("people.write")?, caller.clubs("people.read")?);
-    let open = "r.unconfirmed AND r.rights <> '{}' AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))";
+    let mine = in_both(caller.clubs("people.write")?, caller.clubs("people.read")?);
+    let open = "NOT r.confirmed AND r.rights <> '{}' AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))";
     let sql = format!(
         "WITH found AS (SELECT p.id, p.first_name, p.last_name, p.birth_date, people.undecided_emails(p.id) AS emails, people.from_a_program(p.id) AS from_a_program,
              people.acts_for(p.id) AS acts, people.pays_for(p.id) AS pays
@@ -262,7 +262,7 @@ pub async fn to_confirm(State(app): State<App>, caller: Caller, Query(q): Query<
 }
 
 /// The clubs that are in both.
-fn both(one: Option<Vec<Uuid>>, other: Option<Vec<Uuid>>) -> Option<Vec<Uuid>> {
+pub(crate) fn in_both(one: Option<Vec<Uuid>>, other: Option<Vec<Uuid>>) -> Option<Vec<Uuid>> {
     match (one, other) {
         (Some(one), Some(other)) => Some(one.into_iter().filter(|c| other.contains(c)).collect()),
         (one, other) => one.or(other),
@@ -324,7 +324,8 @@ pub struct EmailsDone {
 #[utoipa::path(post, path = "/v1/emails-to-confirm", operation_id = "confirmEmails", tag = "People", request_body = EmailsConfirmed,
     responses((status = 200, body = EmailsDone), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn confirm(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<EmailsConfirmed>) -> Result<Answer> {
-    let mine = caller.clubs("people.write")?;
+    // The answer names emails, as the list does.
+    let mine = in_both(caller.clubs("people.write")?, caller.clubs("people.read")?);
     caller.proved_person()?;
     let how = explained(&body.how)?;
     if body.people.is_empty() || body.people.len() > PAGE {

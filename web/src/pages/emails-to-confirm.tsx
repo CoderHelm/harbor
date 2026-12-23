@@ -125,7 +125,12 @@ function Chosen({ people }: { people: One[] }) {
 
 function End({ of: p, right: r, onClose }: { of: One; right: Right; onClose: () => void }) {
   const save = useSave((key) => ask(api.POST("/v1/relationships/{id}/end", { params: seen(r.id, r.version), headers: key })), onClose, () => `${p.name} may do nothing for ${r.name} now.`);
-  return <Ask title={`End what ${p.name} may do for ${r.name}?`} button="End it" save={save} onClose={onClose}><p>{may(p, r)} Nobody has confirmed that. Ended, it is gone from both records.</p></Ask>;
+  return (
+    <Ask title={`End what ${p.name} may do for ${r.name}?`} button="End it" save={save} onClose={onClose}>
+      <p>The right of {p.name} over {r.name} ends: {p.name} may {can(r.rights)} for {r.name}. Nobody has confirmed it.</p>
+      <p>You can give it again at any time, under Household on the page of either. Both keep it in their history.</p>
+    </Ask>
+  );
 }
 
 function Change({ id, onClose }: { id: string; onClose: () => void }) {

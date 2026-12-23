@@ -42,7 +42,7 @@ const CHILDREN: &str = "SELECT c.id FROM people.person c WHERE c.status = 'activ
     AND ($3::uuid[] IS NULL OR people.at_clubs(c.id, $3) OR NOT people.at_clubs(c.id, ARRAY(SELECT id FROM platform.club)))
     AND EXISTS (SELECT 1 FROM people.person m WHERE m.id = $1 AND m.status = 'active' AND people.is_adult(m))
     AND EXISTS (SELECT 1 FROM members.session s JOIN people.email_decision d ON d.person_id = s.person_id AND d.email = s.email WHERE s.id = $4 AND s.person_id = $1)
-    AND EXISTS (SELECT 1 FROM people.relationship r WHERE r.from_person_id = $1 AND r.to_person_id = c.id AND $2 = ANY(r.rights) AND NOT r.unconfirmed
+    AND EXISTS (SELECT 1 FROM people.relationship r WHERE r.from_person_id = $1 AND r.to_person_id = c.id AND $2 = ANY(r.rights) AND r.confirmed
       AND (r.starts_on IS NULL OR r.starts_on <= platform.today(NULL)) AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL)))";
 
 /// The member, and every child they hold this right for.

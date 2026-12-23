@@ -49,6 +49,8 @@ Whoever reads the email of a parent can act for the child. So with an email that
 2. Tick what you know is right. Press **Change** beside a wrong email, and **End it** beside a right that should not be there.
 3. Press **Confirm**, read the emails and rights once more, and write how you know. Harbor may ask you to sign in again first.
 
+Until a right is confirmed, the pages of the member and the child say **Not confirmed yet**. When it is about picking up a child, ask a manager before handing the child over.
+
 When something changes while the page is open, its tick goes and the row says so. Look at it again.
 
 Those that a key, a feed or a script brought come first. Every member you confirm has a line in **History** with your name.

@@ -90,7 +90,7 @@ const MATCHES: &str = "
     OR ($5 = 'owes' AND p.id IN (SELECT a.person_id FROM billing.account a JOIN billing.ledger_entry l ON l.account_id = a.id
         WHERE l.ledger_code = 'receivable' GROUP BY a.id HAVING sum(l.amount_minor) > 0))
     OR ($5 = 'no_guardian' AND p.status = 'active' AND p.id IN (SELECT person_id FROM people.adult_now WHERE NOT adult)
-        AND NOT EXISTS (SELECT 1 FROM people.relationship WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= current_date)))
+        AND NOT EXISTS (SELECT 1 FROM people.relationship WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND confirmed AND (ends_on IS NULL OR ends_on >= current_date)))
     OR ($5 IN ('no_payment_method', 'nobody_covered', 'ending_soon') AND p.id IN (SELECT a.person_id FROM billing.account a
         JOIN memberships.membership m ON m.account_id = a.id JOIN catalog.plan pl ON pl.id = m.plan_id
         WHERE ($5 = 'ending_soon' AND m.state = 'active' AND m.ends_on BETWEEN current_date AND current_date + 30)
@@ -218,6 +218,8 @@ pub struct Relation {
     /// Whether this person holds the rights, or the other one does.
     pub holds: bool,
     pub ends_on: Option<NaiveDate>,
+    /// Nobody at the club has confirmed these rights yet. Do not act on them, such as when a child is picked up.
+    pub unconfirmed: bool,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -395,11 +397,11 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     .fetch_all(&mut *db)
     .await?;
     let relationships: Vec<Relation> = sqlx::query_as(
-        "SELECT r.id, k.name AS reads, p.id AS person_id, p.first_name, p.last_name, r.rights, true AS holds, r.ends_on
+        "SELECT r.id, k.name AS reads, p.id AS person_id, p.first_name, p.last_name, r.rights, true AS holds, r.ends_on, NOT r.confirmed AND r.rights <> '{}' AS unconfirmed
          FROM people.relationship r JOIN people.relationship_kind k ON k.code = r.kind JOIN people.person p ON p.id = r.to_person_id
          WHERE r.from_person_id = $1 AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))
          UNION ALL
-         SELECT r.id, k.inverse_name, p.id, p.first_name, p.last_name, r.rights, false, r.ends_on
+         SELECT r.id, k.inverse_name, p.id, p.first_name, p.last_name, r.rights, false, r.ends_on, NOT r.confirmed AND r.rights <> '{}'
          FROM people.relationship r JOIN people.relationship_kind k ON k.code = r.kind JOIN people.person p ON p.id = r.from_person_id
          WHERE r.to_person_id = $1 AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))
          ORDER BY holds DESC, first_name, id",
@@ -472,8 +474,11 @@ fn flags(who: &Profile, memberships: &[Membership], accounts: &[Account], ties: 
         let amount = harbor_core::money::format(a.owes_minor, &a.currency);
         add("stop", "owes", format!("Owes {amount} {} at {}.", a.currency, a.club));
     }
-    if !who.adult && !ties.iter().any(|t| !t.holds && t.rights.iter().any(|r| r == "sign_for")) {
-        add("warn", "no_guardian", "A child with nobody recorded who can sign for them.".into());
+    let signs: Vec<&Relation> = ties.iter().filter(|t| !t.holds && t.rights.iter().any(|r| r == "sign_for")).collect();
+    if !who.adult && signs.iter().all(|t| t.unconfirmed) {
+        let says =
+            if signs.is_empty() { "A child with nobody recorded who can sign for them." } else { "Nobody has confirmed yet who can sign for this child." };
+        add("warn", "no_guardian", says.into());
     }
     for m in memberships.iter().map(|m| (&m.terms, &m.freezes)) {
         let (t, freezes) = m;
