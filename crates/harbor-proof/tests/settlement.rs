@@ -1,9 +1,10 @@
 //! Lines of a settlement report that take money back or give it back after a payout. Two of them have a notice that is
 //! off until a club asks for it, so the report may be the only word of them.
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::Event;
 use harbor_proof::world::{Member, PRICE, World};
+use serde_json::Value;
 
 /// A month is billed and paid out. The thirty days are not waited for, as another month would be billed in them.
 async fn paid_out() -> Result<World> {
@@ -114,41 +115,118 @@ async fn nothing_came() -> Result<(World, String)> {
     Ok((w, payment))
 }
 
+/// It comes, and the report is the only word of it again. Every line has its place then.
+async fn it_comes_late(w: &mut World, payment: String) -> Result<()> {
+    w.bank(Event::ReceivedLate { payment }).await?;
+    next_payout(w).await?;
+    let open: Vec<String> = w.books().await?.paid_out.into_iter().filter(|l| l.problem.is_some()).map(|l| format!("{l:?}")).collect();
+    ensure!(open.is_empty(), "the money came and went and came, and lines are left over: {open:?}");
+    Ok(())
+}
+
+/// Harbor's account of the payer: what is owed, and what is credit.
+async fn stands_at(w: &World, owes: i64, credit: i64) -> Result<()> {
+    let account = w.get(&format!("/v1/billing/accounts/{}", w.account(0))).await?;
+    ensure!(account["owes_minor"] == owes && account["credit_minor"] == credit, "{owes} should be owed and {credit} be credit, and it is {account}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn money_that_comes_late_is_not_taken_twice() -> Result<()> {
     let (mut w, payment) = nothing_came().await?;
-    w.bank(Event::ReceivedLate { payment }).await?;
-    next_payout(&mut w).await?;
+    stands_at(&w, 0, 0).await?;
+    it_comes_late(&mut w, payment).await?;
     ensure!(w.book().await?.charges.len() == 1, "the money came late, and it was charged again");
-    ensure!(w.owes(0).await? == 0, "the money came, and Harbor says that {} is owed", w.owes(0).await?);
+    ensure!(w.to_decide(0).await?.is_empty(), "the money came, and it still stands as missing");
+    stands_at(&w, 0, 0).await?;
     w.proven().await
 }
 
-/// A person charged again before it came. It counts once on its own payment, and what is too much is credit. Somebody is
-/// shown both payments, and nothing is given back by itself.
+/// Another month falls due while the money is missing. The payer is held, so nothing is charged for it either.
+#[tokio::test]
+async fn nothing_else_is_charged_while_money_is_missing() -> Result<()> {
+    let (mut w, payment) = nothing_came().await?;
+    w.days(31).await?;
+    w.bill().await?;
+    w.days(8).await?;
+    ensure!(w.book().await?.charges.len() == 1, "the next month was charged while the money of the first is missing");
+    ensure!(!w.to_decide(0).await?.is_empty(), "nobody is shown it any more");
+    it_comes_late(&mut w, payment).await?;
+    w.proven().await
+}
+
+/// The first report was missed and is read after the one that takes the money back. Its line is not the money coming late.
+#[tokio::test]
+async fn an_old_line_read_late_is_not_the_money() -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    w.bill().await?;
+    w.days(1).await?;
+    w.bank(Event::Payout).await?;
+    w.bank(Event::NoticesWait(true)).await?;
+    let payment = w.last_taken(0).await?;
+    w.bank(Event::NotReceived { payment: payment.clone(), told: false }).await?;
+    w.days(1).await?;
+    w.payout().await?;
+    ensure!(w.books().await?.paid_out.len() == 1, "Harbor has read the first report already, so this story shows nothing");
+    w.bank(Event::NoticesWait(false)).await?;
+    w.deliver().await?;
+    w.days(3).await?;
+    ensure!(!w.to_decide(0).await?.is_empty(), "the money did not come, and nobody is shown it");
+    ensure!(w.book().await?.charges.len() == 1, "it was charged again before anybody decided");
+    w.holds().await?;
+    it_comes_late(&mut w, payment).await?;
+    ensure!(w.to_decide(0).await?.is_empty(), "the money came, and it still stands as missing");
+    stands_at(&w, 0, 0).await?;
+    w.proven().await
+}
+
+/// Somebody says that it will not come. It is owed again, and still nothing is charged by itself.
+async fn given_up(w: &mut World) -> Result<String> {
+    let first = w.payment(0).await?["id"].as_str().unwrap_or_default().to_string();
+    w.days(12).await?;
+    ensure!(w.was_not_collected(&first).await?, "nobody can say that it was not collected");
+    w.days(8).await?;
+    ensure!(w.book().await?.charges.len() == 1, "it was charged again, and nobody pressed for it");
+    stands_at(w, PRICE, 0).await?;
+    Ok(first)
+}
+
+/// The payer has paid another way, and the money comes. It counts once on its own payment, and what is too much is
+/// credit. Somebody is shown both payments, and nothing is given back by itself.
+async fn both_were_paid(mut w: World, late: String, first: &str) -> Result<()> {
+    let charges = w.book().await?.charges.len();
+    it_comes_late(&mut w, late).await?;
+    let book = w.book().await?;
+    ensure!((book.charges.len(), book.refunds.len()) == (charges, 0), "after it came, Harbor charged or gave back by itself");
+    stands_at(&w, 0, PRICE).await?;
+    let payments = w.payments(0).await?;
+    let other = payments.iter().find(|p| p["id"] != first).context("there is no other payment")?;
+    let names = |on: &Value, one: &Value| {
+        let look = on["look"].as_str().unwrap_or_default();
+        [&one["id"], &one["provider_ref"]].iter().any(|r| r.as_str().is_some_and(|r| look.contains(r)))
+    };
+    let late = payments.iter().find(|p| p["id"] == first).context("the first payment is gone")?;
+    ensure!(names(late, other) || names(other, late), "nobody is shown that both were paid: {payments:?}");
+    w.proven().await
+}
+
 #[tokio::test]
 async fn money_that_comes_late_after_another_charge_is_credit() -> Result<()> {
     let (mut w, late) = nothing_came().await?;
-    let first = w.payment(0).await?["id"].as_str().unwrap_or_default().to_string();
-    w.days(12).await?;
-    ensure!(w.book().await?.charges.len() == 1, "it was charged again before anybody decided");
-    ensure!(w.was_not_collected(&first).await?, "nobody can say that it was not collected");
-    w.charge(0, PRICE, None).await?.went()?;
+    let first = given_up(&mut w).await?;
+    ensure!(w.charge(0, PRICE, None).await?.went()?, "a person may charge again, and Harbor said no");
     w.deliver().await?;
-    let again = w.last_taken(0).await?;
-    w.bank(Event::ReceivedLate { payment: late.clone() }).await?;
     w.paid_late(0, PRICE);
-    next_payout(&mut w).await?;
-    let book = w.book().await?;
-    ensure!((book.charges.len(), book.refunds.len()) == (2, 0), "after it came, Harbor charged or gave back by itself");
-    let account = w.get(&format!("/v1/billing/accounts/{}", w.account(0))).await?;
-    ensure!(account["credit_minor"] == PRICE, "{PRICE} came in too much, and the credit is {}", account["credit_minor"]);
-    let payments = w.payments(0).await?;
-    let ids = |psp: &str| payments.iter().find(|p| p["provider_ref"] == psp).and_then(|p| p["id"].as_str()).unwrap_or("no such payment");
-    let names = |on: &str, other: &str| {
-        let look = payments.iter().find(|p| p["provider_ref"] == on).and_then(|p| p["look"].as_str()).unwrap_or_default();
-        look.contains(other) || look.contains(ids(other))
-    };
-    ensure!(names(&late, &again) || names(&again, &late), "nobody is shown that {late} and {again} were both paid: {payments:?}");
-    w.proven().await
+    both_were_paid(w, late, &first).await
+}
+
+/// Every notice comes twice here, so each report is read twice as well.
+#[tokio::test]
+async fn money_that_comes_late_after_cash_is_credit() -> Result<()> {
+    let (mut w, late) = nothing_came().await?;
+    w.notices_come(2);
+    let first = given_up(&mut w).await?;
+    ensure!(w.cash(0, PRICE).await?, "the desk could not take cash for it");
+    w.paid_late(0, PRICE);
+    both_were_paid(w, late, &first).await
 }

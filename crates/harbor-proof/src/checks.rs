@@ -376,9 +376,9 @@ impl Books {
             if fee != theirs {
                 say(6, format!("the fee for {} was {}, and Harbor says {}", m.psp, money(fee), money(theirs)));
             }
-            // What was reversed because nothing came within 30 days can be booked once more, and only one of the two has a
-            // place then. The line that reverses it has no fee.
-            let late = self.provider.moves.iter().any(|o| o.psp == m.psp && matches!(o.kind.as_str(), "SettledReversed" | "RefundNotCleared"));
+            // A refund nobody processed within 30 days is booked back, and once more when it is processed. The payer has it all
+            // the while, so only the first line has a place. The others have no fee, which tells them from the payment.
+            let late = self.provider.moves.iter().any(|o| o.psp == m.psp && o.kind == "RefundNotCleared");
             let own = || lines.iter().filter(|l| !late || l.fee == m.fee);
             let nowhere = if late && own().any(|l| l.problem.is_none()) { None } else { own().find_map(|l| l.problem.as_ref()) };
             let plain = m.kind == "Settled" && self.payments.iter().any(|p| p.psp.as_ref() == Some(&m.psp) && p.state == "paid" && p.taken == Some(m.amount));
@@ -709,15 +709,17 @@ mod tests {
         assert_eq!(b.broken(), []);
         b.paid_out[1].problem = Some("again".into());
         assert_eq!(rules(&b), [6], "both of them are its own");
-        // Money that came late is booked twice, and the second line is for a person.
-        b.provider.moves[1] = b.provider.moves[0].clone();
-        b.paid_out[1] = PaidOut { problem: Some("again".into()), ..b.paid_out[0].clone() };
-        let reversed = crate::bank::Move { by: "REV1".into(), kind: "SettledReversed".into(), amount: -12_900, fee: 0, ..b.provider.moves[0].clone() };
-        b.provider.moves.push(reversed);
-        b.paid_out.push(PaidOut { provider_ref: "PSP1".into(), amount: -12_900, fee: 0, problem: Some("unknown".into()) });
-        assert_eq!(b.broken(), []);
+        // A refund nobody processed is booked back and then once more. One of the two has a place.
+        let mut b = good();
+        b.provider.refunds.push(refund(Back::Given));
+        b.refunds.push(GivenBack { id: "ref1".into(), state: "done".into(), amount: 12_900 });
+        let of = |kind: &str, amount| crate::bank::Move { psp: "PSP1".into(), by: "R1".into(), kind: kind.into(), amount, fee: 0, at, batch: Some(1) };
+        let line = |amount, problem: Option<&str>| PaidOut { provider_ref: "R1".into(), amount, fee: 0, problem: problem.map(Into::into) };
+        b.provider.moves = vec![of("Refunded", -12_900), of("RefundNotCleared", 12_900), of("Refunded", -12_900)];
+        b.paid_out = vec![line(-12_900, None), line(12_900, Some("unknown")), line(-12_900, Some("again"))];
+        assert!(!rules(&b).contains(&6), "one of them has a place: {:?}", b.broken());
         b.paid_out[0].problem = Some("unknown".into());
-        assert_eq!(rules(&b), [6], "neither of them has a place");
+        assert!(rules(&b).contains(&6), "neither of them has a place");
     }
 
     #[test]
