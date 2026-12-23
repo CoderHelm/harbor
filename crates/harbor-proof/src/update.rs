@@ -12,7 +12,7 @@ use crate::bank::{Charge, Event, State};
 use crate::beside::Before;
 use crate::person::Press;
 use crate::relay::Cut;
-use crate::world::{KEY, Member, NOTICE_KEY, Reply, World, list, number, string};
+use crate::world::{KEY, Member, NOTICE_KEY, Reply, World, list, string};
 
 /// How many statements further the update comes each time before the power goes.
 const FURTHER: u64 = 2;
@@ -184,10 +184,6 @@ impl World {
     }
 
     // ------------------------------------------------------------- what people see
-
-    pub async fn owes(&self, n: usize) -> Result<i64> {
-        Ok(number(&self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?, "/owes_minor"))
-    }
 
     /// Why a member is not charged by itself, as the list of who owes something says it.
     pub async fn why_held(&self, n: usize) -> Result<String> {

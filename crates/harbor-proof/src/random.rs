@@ -157,7 +157,7 @@ impl World {
         Ok(self.billed.is_none_or(|through| through < today))
     }
 
-    async fn owes(&self, n: usize) -> Result<i64> {
+    pub async fn owes(&self, n: usize) -> Result<i64> {
         Ok(number(&self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?, "/owes_minor"))
     }
 
