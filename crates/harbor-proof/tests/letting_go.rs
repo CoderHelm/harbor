@@ -42,8 +42,7 @@ async fn holds_the_card_to_it(w: &World) -> Result<()> {
 }
 
 /// The member pays at the reader and nobody hears of it: the reader is reset, and the notice is late.
-/// Then somebody looks in the wrong place and lets go of the payment.
-async fn wrongly_let_go(w: &World, reader: &str, amount: i64) -> Result<String> {
+async fn pays_unnoticed(w: &World, reader: &str, amount: i64) -> Result<String> {
     w.at_reader(DESK, vec![AtReader::Waits]).await?;
     let paid = id(&w.pay_at_reader(reader, 0, amount).await?.done()?);
     w.minutes(2)?;
@@ -51,6 +50,12 @@ async fn wrongly_let_go(w: &World, reader: &str, amount: i64) -> Result<String> 
     w.bank(Event::ReaderForgets { device: DESK.into() }).await?;
     w.minutes(6)?;
     w.ask_again(&paid).await?;
+    Ok(paid)
+}
+
+/// The same, and then somebody looks in the wrong place and lets go of the payment.
+async fn wrongly_let_go(w: &World, reader: &str, amount: i64) -> Result<String> {
+    let paid = pays_unnoticed(w, reader, amount).await?;
     let who = w.sign_in().await?;
     w.press(&who, &let_go(&paid)).await?.done()?;
     ensure!(payment(w, &paid).await?["state"] == "missed", "Harbor still waits for what somebody let go of");
@@ -200,6 +205,102 @@ async fn letting_go_of_what_the_reader_took_finds_it_paid() -> Result<()> {
     ensure!(now["state"] == "paid", "the reader says that it was paid, and somebody could let go of it: {now}");
     w.nights_without_word(9).await?;
     the_word_comes(w, &paid).await
+}
+
+/// What was taken from the member or is on its way, in cents.
+async fn asked_for(w: &World) -> Result<i64> {
+    Ok(w.book().await?.charges.iter().filter(|c| matches!(c.state, State::Taken | State::Pending)).map(|c| c.amount).sum())
+}
+
+/// A payment of the month was made by itself, and somebody lets go of it after `days` without a word.
+async fn month_wrongly_let_go(w: &mut World, days: u32) -> Result<String> {
+    let run = w.preview().await?;
+    w.act(&run, json!({ "action": "start" })).await?;
+    w.finished_without_word(&run).await?;
+    let paid = id(&w.payment(0).await?);
+    w.nights_without_word(days).await?;
+    let who = w.sign_in().await?;
+    w.press(&who, &let_go(&paid)).await?.done()?;
+    w.nights_without_word(9).await?;
+    assert_eq!(asked_for(w).await?, PRICE, "the month was asked for again after somebody let go of it");
+    ensure!(!w.to_decide(0).await?.is_empty(), "nobody is shown that this member is not charged by itself any more");
+    Ok(paid)
+}
+
+/// The card on file was charged, and every answer about it gets lost.
+#[tokio::test]
+async fn a_card_on_file_is_not_charged_again_after_a_wrong_let_go() -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    w.next(0, vec![Next::LoseAnswer; 200]).await?;
+    let paid = month_wrongly_let_go(&mut w, 3).await?;
+    the_word_comes(w, &paid).await
+}
+
+/// The bank takes longer than anybody waits for it, and pays in the end.
+#[tokio::test]
+async fn a_bank_account_is_not_charged_again_after_a_wrong_let_go() -> Result<()> {
+    let mut w = World::open(vec![Member::debit()]).await?;
+    let paid = month_wrongly_let_go(&mut w, 11).await?;
+    w.bank(Event::Settle { payment: w.last_taken(0).await? }).await?;
+    the_word_comes(w, &paid).await
+}
+
+fn found(payment: &str, number: Option<&str>) -> Press {
+    Press::new(format!("/v1/payments/{payment}/found"), json!({ "provider_ref": number, "reason": "It is in the provider's records" }))
+}
+
+/// Somebody found it at the provider and says its number, right or with a slip in it. Then nobody lets
+/// go of it, nothing else is taken, and the provider's own word decides.
+/// Red until somebody can say that they found it.
+#[tokio::test]
+async fn what_somebody_found_at_the_provider_is_paid_once() -> Result<()> {
+    for slip in [false, true] {
+        let mut w = World::open(vec![Member::card()]).await?;
+        let reader = owes(&mut w).await?;
+        let paid = pays_unnoticed(&w, &reader, PRICE).await?;
+        let number = if slip { "PSP9999999999999".to_string() } else { w.last_taken(0).await? };
+        let press = found(&paid, Some(&number));
+        let key = w.key(&["billing.read", "billing.write", "billing.refund", "settings.manage"]).await?;
+        w.refused_to_a_key(&key, &press).await?;
+        let who = w.sign_in().await?;
+        w.minutes(11)?;
+        w.has_to_prove_again(&who, &press).await?;
+        let who = w.sign_in().await?;
+        w.press(&who, &press).await?.done()?;
+        ensure!(!w.press(&who, &let_go(&paid)).await?.went()?, "somebody let go of what was found at the provider");
+        w.ask_again(&paid).await?;
+        ensure!(!w.pay_at_reader(&reader, 0, PRICE).await?.went()?, "the reader was asked again for what was found at the provider");
+        let now = payment(&w, &paid).await?;
+        ensure!(now["state"] == "unknown" && now["look"].is_string(), "a person's word is not the provider's, and somebody still has to look: {now}");
+        w.nights_without_word(9).await?;
+        assert_eq!(taken(&w).await?, PRICE, "the card was charged for what was found at the provider");
+        the_word_comes(w, &paid).await?;
+    }
+    Ok(())
+}
+
+/// Red until somebody can say that they found it.
+#[tokio::test]
+async fn a_number_that_was_a_mistake_is_taken_back() -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    let reader = owes(&mut w).await?;
+    let of_another = w.last_asked_for(0).await?;
+    w.at_reader(DESK, vec![AtReader::Unreached, AtReader::Pays { shopper: shopper(0) }]).await?;
+    let lost = id(&w.pay_at_reader(&reader, 0, PRICE).await?.done()?);
+    w.minutes(6)?;
+    w.ask_again(&lost).await?;
+    let who = w.sign_in().await?;
+    for wrong in ["", of_another.as_str()] {
+        ensure!(!w.press(&who, &found(&lost, Some(wrong))).await?.went()?, "{wrong:?} was taken for the number of this payment");
+    }
+    w.press(&who, &found(&lost, Some("PSP9999999999999"))).await?.done()?;
+    ensure!(!w.press(&who, &let_go(&lost)).await?.went()?, "somebody let go of what was found at the provider");
+    w.press(&who, &found(&lost, None)).await?.done()?;
+    w.press(&who, &let_go(&lost)).await?.done()?;
+    w.pay_at_reader(&reader, 0, PRICE).await?.done()?;
+    w.days(ALL_STEPS).await?;
+    assert_eq!(taken(&w).await?, PRICE);
+    w.proven().await
 }
 
 /// Every notice comes twice, and that is nothing to look at. Then the provider takes the same payment
