@@ -1756,6 +1756,10 @@ impl World {
             }
         }
         self.none_is_broken(&broken).await?;
+        let came_back = after.came_back();
+        if !came_back.is_empty() {
+            eprintln!("{}\n{}", came_back.join("\n"), history::told(&self.database, &self.provider.url, &self.whose()).await?);
+        }
         self.told_all.store(true, Ordering::Relaxed);
         Ok(())
     }

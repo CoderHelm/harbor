@@ -204,16 +204,23 @@ impl Books {
     }
 
     /// Whether this much is there only because refunds came back after the same debt had been paid once more. Harbor keeps such
-    /// money as credit and tells a person at the payment it was given back from. A charge while it had the credit is a fault
-    /// of its own.
+    /// money as credit and tells a person at the payment it was given back from. It excuses no charge that was taken once the
+    /// bank had sent the money back, whether or not Harbor knew.
     fn came_back_late(&self, p: &Payer, over: i64) -> bool {
         let shown = |psp: &str| self.payments.iter().any(|x| x.psp.as_deref() == Some(psp) && x.look && x.note.contains("refund came back"));
         let theirs = |c: &&Charge| p.shoppers.contains(&c.shopper) && c.state == State::Taken;
         let back = self.provider.refunds.iter().filter(|r| r.state == Back::Returned && shown(&r.payment)).filter(|r| {
             let mut all = self.provider.charges.iter().filter(theirs);
-            all.clone().any(|c| c.psp == r.payment) && all.any(|c| c.at > r.at)
+            all.clone().any(|c| c.psp == r.payment) && all.any(|c| c.psp != r.payment && r.was_away(c.at))
         });
         p.harbor_credit >= over && back.map(|r| r.amount).sum::<i64>() >= over
+    }
+
+    /// The payers whose books are right only because of `came_back_late`, for whoever reads what a story printed.
+    pub fn came_back(&self) -> Vec<String> {
+        let over = |p: &&Payer| self.taken(p) - self.returned(p) + p.hand_in - p.hand_out + p.gifts_used - p.owed;
+        let late = self.payers.iter().filter(|p| over(p) > 0 && self.came_back_late(p, over(p)));
+        late.map(|p| format!("{} has {} of credit from refunds that came back after the debt was paid again", p.name, money(over(&p)))).collect()
     }
 
     /// Every charge that took more than was open on the bill it was for, and every charge after which a
@@ -237,10 +244,8 @@ impl Books {
                 }
             }
             let earlier: Vec<&Charge> = self.provider.charges.iter().filter(theirs).filter(|o| o.at <= c.at).collect();
-            // Whatever had left the club by then, also when it came back afterwards.
-            let gone = |r: &&crate::bank::Refund| matches!(r.state, Back::Given | Back::Returned);
             let of_these = |payment: &str| earlier.iter().any(|o| o.psp == payment);
-            let refunded: i64 = self.provider.refunds.iter().filter(|r| gone(r) && r.at <= c.at && of_these(&r.payment)).map(|r| r.amount).sum();
+            let refunded: i64 = self.provider.refunds.iter().filter(|r| r.was_away(c.at) && of_these(&r.payment)).map(|r| r.amount).sum();
             let disputed: i64 = self.provider.disputes.iter().filter(|d| d.at <= c.at && of_these(&d.payment)).map(|d| d.amount).sum();
             let until = |all: &[(DateTime<Utc>, i64)]| all.iter().filter(|(at, _)| *at <= c.at).map(|(_, amount)| amount).sum::<i64>();
             let paid = earlier.iter().map(|o| o.amount).sum::<i64>() + until(&p.by_hand) - refunded - disputed;
@@ -465,7 +470,7 @@ mod tests {
     }
 
     fn refund(state: Back) -> crate::bank::Refund {
-        crate::bank::Refund { psp: "R1".into(), payment: "PSP1".into(), reference: "ref1".into(), amount: 12_900, state, at: Utc::now() }
+        crate::bank::Refund { psp: "R1".into(), payment: "PSP1".into(), reference: "ref1".into(), amount: 12_900, state, at: Utc::now(), back_at: None }
     }
 
     #[test]
@@ -521,14 +526,17 @@ mod tests {
         assert_eq!(b.broken(), []);
     }
 
-    /// Another bill is open, so the payer owes the money, and not for this one.
     #[test]
     fn a_refund_that_comes_back_after_the_debt_was_paid_again_is_credit_a_person_sees() {
         let at = Utc::now();
         let mut b = good();
         b.provider.charges.push(Charge { at: at + chrono::TimeDelta::days(4), ..charge(2, 12_900) });
         b.payments.push(paid(2, 12_900));
-        b.provider.refunds.push(crate::bank::Refund { at: at + chrono::TimeDelta::days(1), ..refund(Back::Returned) });
+        b.provider.refunds.push(crate::bank::Refund {
+            at: at + chrono::TimeDelta::days(1),
+            back_at: Some(at + chrono::TimeDelta::days(9)),
+            ..refund(Back::Returned)
+        });
         b.refunds.push(GivenBack { id: "ref1".into(), state: "failed".into(), amount: 12_900 });
         assert_eq!(rules(&b), [1], "nobody is told, and the money is nowhere");
         b.payers[0].harbor_credit = 12_900;
@@ -542,6 +550,13 @@ mod tests {
         b.payments[1].credit_before = 12_900;
         assert_eq!(rules(&b), [4], "it was charged while the credit was there");
         b.payments[1].credit_before = 0;
+        let mut bounced = b.clone();
+        bounced.provider.refunds[0].back_at = Some(at + chrono::TimeDelta::days(3));
+        assert_eq!(rules(&bounced), [1], "the club had the money again, and Harbor did not say so");
+        bounced.payers[0].harbor_credit = 0;
+        bounced.payers[0].owed = 25_800;
+        bounced.payers[0].bills.push((at + chrono::TimeDelta::days(6), 12_900));
+        assert_eq!(rules(&bounced), [1], "also when a later bill uses it up");
         let mut twice = b.clone();
         twice.provider.charges.push(Charge { at: at + chrono::TimeDelta::days(5), ..charge(3, 12_900) });
         twice.payments.push(paid(3, 12_900));
@@ -551,6 +566,7 @@ mod tests {
         assert!(rules(&b).contains(&1), "both were taken before anything was given back");
     }
 
+    /// Another bill is open, so the payer owes the money, and not for this one.
     #[test]
     fn a_charge_for_a_bill_that_was_paid_is_found() {
         let mut b = good();

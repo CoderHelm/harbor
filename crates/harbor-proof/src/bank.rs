@@ -62,6 +62,15 @@ pub struct Refund {
     pub amount: i64,
     pub state: Back,
     pub at: DateTime<Utc>,
+    /// When the bank sent it back.
+    pub back_at: Option<DateTime<Utc>>,
+}
+
+impl Refund {
+    /// Whether the payer had this money at that moment, as far as the bank knew.
+    pub fn was_away(&self, at: DateTime<Utc>) -> bool {
+        matches!(self.state, Back::Given | Back::Returned) && self.at <= at && self.back_at.is_none_or(|back| back > at)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -695,7 +704,7 @@ impl Bank {
             ""
         };
         let state = if why.is_empty() { Back::Given } else { Back::Refused };
-        self.book.refunds.push(Refund { psp: psp.clone(), payment: payment.into(), reference: reference.clone(), amount, state, at: now });
+        self.book.refunds.push(Refund { psp: psp.clone(), payment: payment.into(), reference: reference.clone(), amount, state, at: now, back_at: None });
         self.then_refuse();
         if state == Back::Given {
             self.moved(&c, &psp, "Refunded", -amount, now);
@@ -773,6 +782,7 @@ impl Bank {
     fn refund_is_back(&mut self, refund: &str, kind: &str, word: Option<&str>, now: DateTime<Utc>) -> Result<(), String> {
         let n = self.book.refunds.iter().position(|r| r.psp == refund && r.state == Back::Given).ok_or("this refund was not given")?;
         self.book.refunds[n].state = Back::Returned;
+        self.book.refunds[n].back_at = Some(now);
         let r = self.book.refunds[n].clone();
         let c = self.book.charges[self.charge_at(&r.payment)?].clone();
         self.moved(&c, &r.psp, kind, r.amount, now);

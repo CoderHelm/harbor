@@ -398,7 +398,8 @@ impl Cloud {
                 Ok(_) => return,
                 Err(e) => why = format!("{key}: {e:#}"),
             }
-            eprintln!("a function failed on {why}");
+            let job = hold(&self.files).get(key).filter(|_| key.starts_with("jobs/")).map(|f| String::from_utf8_lossy(f).into_owned());
+            eprintln!("a function failed on {why} {}", job.unwrap_or_default());
             if *self.kept_away.borrow() {
                 self.under_way.fetch_sub(1, Ordering::SeqCst);
                 wait(&mut self.kept_away.subscribe(), false).await;

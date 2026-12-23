@@ -131,13 +131,24 @@ pub(crate) async fn told(database: &str, provider: &str, whose: &[Whose]) -> Res
         .await?;
         lines.extend(payments.iter().map(|p| (p.created_at, line(p, &book))));
         lines.extend(why_they_failed(&mut db, &w.account).await?);
+        let ended: Vec<(DateTime<Utc>, String, i64, Option<String>)> = sqlx::query_as(
+            "SELECT r.settled_at, r.state, r.amount_minor, r.provider_ref FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id
+             WHERE p.account_id = $1::uuid AND r.settled_at IS NOT NULL",
+        )
+        .bind(&w.account)
+        .fetch_all(&mut db)
+        .await?;
+        lines.extend(ended.into_iter().map(|(at, state, amount, psp)| {
+            (at, format!("Harbor wrote down last that the refund {} of {} is {state}", psp.unwrap_or_default(), money(amount)))
+        }));
         let theirs = |c: &Charge| c.shopper == w.shopper || payments.iter().any(|p| is_of(c, p));
         for c in book.charges.iter().filter(|c| theirs(c)) {
             if !payments.iter().any(|p| is_of(c, p)) {
                 lines.push((c.at, format!("no payment of Harbor's. Provider: {}", at_the_provider(c))));
             }
             let back = book.refunds.iter().filter(|r| r.payment == c.psp);
-            lines.extend(back.map(|r| (r.at, format!("{} of {} given back: {:?}", money(r.amount), r.payment, r.state))));
+            lines.extend(back.clone().map(|r| (r.at, format!("{} of {} given back as {}: {:?}", money(r.amount), r.payment, r.psp, r.state))));
+            lines.extend(back.filter_map(|r| Some((r.back_at?, format!("the bank sent the {} of {} back to the club", money(r.amount), r.psp)))));
             for d in book.disputes.iter().filter(|d| d.payment == c.psp) {
                 let has = if d.withdrawn { "the bank" } else { "the club" };
                 lines.push((d.at, format!("{} of {} disputed, and {has} has the money today", money(d.amount), d.payment)));
