@@ -280,7 +280,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
     statements: [connect("harbor_app"), canTellMissing],
     forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/imports/images/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
-      allow("s3:GetObject", s3("files", "/directory/public.json")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/directory/answers/*")), ...stops],
+      allow("s3:GetObject", s3("files", "/directory/public.json")), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/payments/answers/*")]), ...stops],
     forMany: [...asATeam, allow("s3:PutObject", [s3("files", "/hosted/*"), s3("files", "/mail/requests/*")])],
   });
   // Who the emails of a server with many teams come from.

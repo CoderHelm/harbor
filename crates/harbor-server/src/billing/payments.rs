@@ -276,15 +276,26 @@ pub(super) async fn stop(app: &App, of: Uuid) -> Result<bool> {
     })
 }
 
-/// The same for a person who lets go, which has to wait while a question hangs. That one is not stopped, so that it can
-/// still bring the answer.
-pub(super) async fn stop_unless_it_hangs(app: &App, of: Uuid) -> Result<bool> {
-    let hangs = leaves(app)
-        && provider::hangs(&app.files, of).await.map_err(|e| {
-            tracing::error!(%of, error = %e, "the marks of a payment could not be read");
-            Error::because(503, "not_stopped", NOT_STOPPED)
-        })?;
-    if hangs { Ok(true) } else { stop(app, of).await }
+/// The same for a person who lets go. A question that can still come back is not stopped, so that it brings its answer.
+pub(super) async fn stop_unless_asked(app: &App, of: Uuid) -> Result<bool> {
+    if leaves(app) && marks(app, of).await?.open { Ok(true) } else { stop(app, of).await }
+}
+
+/// Records the answers of a provider that wait, so that nobody decides about a payment without them.
+pub(super) async fn record_what_waits(app: &App, of: Uuid) -> Result<()> {
+    if leaves(app) {
+        for answer in marks(app, of).await?.answers {
+            Box::pin(heard_file(app, answer)).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn marks(app: &App, of: Uuid) -> Result<provider::Asked> {
+    provider::asked_for(&app.files, of, Utc::now()).await.map_err(|e| {
+        tracing::error!(%of, error = %e, "the marks of a payment could not be read");
+        Error::because(503, "not_stopped", NOT_STOPPED)
+    })
 }
 
 /// Stops the charges and refunds without an answer that are wrong because of what was done in this transaction, for one

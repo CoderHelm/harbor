@@ -548,6 +548,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if let Some(number) = pay.found_ref.as_ref().filter(|_| waits(&pay)) {
         return Err(Error::conflict(format!("Somebody found this at the provider as {number}. Say first that it was another payment.")));
     }
+    payments::record_what_waits(&app, id).await?;
     let at_reader = pay.terminal_id.is_some() && matches!(pay.state.as_str(), "sent" | "unknown") && !pay.took_other();
     let reader = if at_reader { ask_reader(&app, id).await? } else { None };
 
@@ -589,9 +590,9 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 "The card reader gives no answer at the moment, so only the provider's own records can say whether this was paid. Ask again later, or confirm that you looked there.",
             ));
         }
-        if payments::stop_unless_it_hangs(&app, id).await? {
+        if payments::stop_unless_asked(&app, id).await? {
             return Err(Error::conflict(
-                "Harbor is asking the provider about this at this moment, or is still working on the answer, so it can have been taken. Try again in five minutes, and look at the provider again before that.",
+                "Harbor is asking the provider about this at this moment, or waits for a question that stopped halfway, so it can have been taken. Try again in five minutes, or in two hours if it still says this. Look at the provider again before that.",
             ));
         }
         let club = settings::club(&mut tx, pay.club_id).await?;

@@ -5,6 +5,8 @@ mod adyen_help;
 mod billing_help;
 mod common;
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use adyen_help::{ACCOUNT, Fake, bring, files, into_folder, item, moved};
@@ -12,13 +14,14 @@ use axum::http::StatusCode;
 use billing_help::{away_after_the_answer, back_again, month};
 use chrono::{Days, Months};
 use common::{Browser, actor, app};
-use harbor::app::Job;
+use harbor::app::{App, Job, Work};
 use harbor::billing::owed::{Before, Since, billed_before, owed};
 use harbor::billing::{payments, runs};
 use harbor::imports::run_folder;
 use harbor::moving_payments::{proving, ready};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
@@ -2187,4 +2190,72 @@ async fn stopping_a_payment_is_never_called_nothing(pool: PgPool) {
     assert_eq!((said.status, said.body["state"].as_str()), (StatusCode::OK, Some("unknown")), "{}", said.body);
     assert_eq!(at.m.fake.books.lock().unwrap().cancels.len(), 1);
     at.takes_nothing_else().await;
+}
+
+/// A club that only Harbor charges, with a payment that waits in the bucket. Then the first cards of another system arrive.
+struct FirstCards {
+    m: adyen_help::Mover,
+    queue: App,
+    desk: common::Client,
+    pay: Value,
+}
+
+impl FirstCards {
+    async fn new(pool: PgPool) -> Self {
+        let m = moved(app(pool), files(1), 1).await;
+        sqlx::query("DELETE FROM platform.run_by WHERE club_id = $1").bind(m.club).execute(&m.pool).await.unwrap();
+        let queue = App { work: Work::Queue, ..m.app.clone() };
+        let desk = common::with_person(&queue, billing_help::EVERYTHING).await;
+        let payer: Uuid = sqlx::query_scalar("SELECT account_id FROM billing.payment_method").fetch_one(&m.pool).await.unwrap();
+        let bill = json!({ "account_id": payer, "lines": [{ "description": "Locker", "amount_minor": 5_000 }] });
+        assert_eq!(desk.send("POST", "/v1/invoices", Some(bill)).await.status, StatusCode::CREATED);
+        let pay = json!({ "account_id": payer, "amount_minor": 5_000, "how": "stored" });
+        Self { m, queue, desk, pay }
+    }
+
+    async fn is_asked_for(&self) -> String {
+        let made = self.desk.send("POST", "/v1/payments", Some(self.pay.clone())).await;
+        assert_eq!((made.status, made.body["state"].as_str()), (StatusCode::CREATED, Some("sent")), "{}", made.body);
+        self.queue.files.list("payments/asks").await.unwrap().remove(0)
+    }
+
+    async fn cards_arrive(&self) {
+        assert_eq!(bring(&self.queue, &files(2)).await.state, "done");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_that_waits_is_not_sent_once_cards_of_another_system_arrive(pool: PgPool) {
+    let c = FirstCards::new(pool).await;
+    let key = c.is_asked_for().await;
+    c.cards_arrive().await;
+    payments::tell(&c.queue.files, &HashMap::new(), &key).await.unwrap();
+    assert!(c.m.fake.taken().is_empty());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_is_not_repeated_once_cards_of_another_system_arrive(pool: PgPool) {
+    let c = FirstCards::new(pool).await;
+    let key = c.is_asked_for().await;
+    let wait = Arc::new((Notify::new(), Notify::new()));
+    c.m.fake.books.lock().unwrap().wait = Some(wait.clone());
+    let files = c.queue.files.clone();
+    let asking = tokio::spawn(async move { payments::tell(&files, &HashMap::new(), &key).await.unwrap() });
+    wait.0.notified().await;
+    c.cards_arrive().await;
+    c.m.fake.books.lock().unwrap().mute = true;
+    wait.1.notify_one();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    c.m.fake.books.lock().unwrap().mute = false;
+    asking.await.unwrap();
+    assert!(c.m.fake.taken().is_empty());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_is_asked_for_after_cards_of_another_system_arrived(pool: PgPool) {
+    let c = FirstCards::new(pool).await;
+    c.cards_arrive().await;
+    let made = c.desk.send("POST", "/v1/payments", Some(c.pay.clone())).await;
+    assert!(!made.status.is_success(), "{}", made.body);
+    assert!(c.queue.files.list("payments/asks").await.unwrap().is_empty());
 }

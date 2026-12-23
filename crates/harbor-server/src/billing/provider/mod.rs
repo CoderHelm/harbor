@@ -643,6 +643,9 @@ pub const ASKS_FOR: Duration = Duration::from_secs(240);
 /// A question is certainly over this long after its mark was written.
 const SURELY_OVER: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 
+/// The queue brings a question back within this long after whoever asked it stopped halfway, or puts it aside.
+const COMES_BACK: chrono::TimeDelta = chrono::TimeDelta::hours(2);
+
 /// What every request that can move money goes through, so that none leaves once a person has stopped it.
 ///
 /// Whoever asks writes "asking" and then reads "stopped". Whoever stops writes "stopped" and then reads "asking". The
@@ -751,15 +754,30 @@ impl<'a> Gate<'a> {
     }
 }
 
-/// Whether a question about a payment or refund that may have moved money has not come back, or its answer is not recorded.
-pub(super) async fn hangs(files: &Files, of: Uuid) -> anyhow::Result<bool> {
+/// What the marks of a payment or refund say at a moment.
+pub(super) struct Asked {
+    /// The provider's answers that are there and not recorded yet.
+    pub answers: Vec<Uuid>,
+    /// It is being asked for, or the question that may have moved the money can still come back.
+    pub open: bool,
+}
+
+pub(super) async fn asked_for(files: &Files, of: Uuid, now: DateTime<Utc>) -> anyhow::Result<Asked> {
+    let mut found = Asked { answers: Vec::new(), open: false };
     for asking in files.list(&format!("payments/asking/{of}")).await? {
-        let names = String::from_utf8(files.get(&asking).await?.unwrap_or_default())?;
-        if !names.is_empty() && files.stored_at(&names).await?.is_some() {
-            return Ok(true);
+        let Some(names) = files.get(&asking).await? else { continue };
+        let names = String::from_utf8(names)?;
+        let is_there = !names.is_empty() && files.stored_at(&names).await?.is_some();
+        if let Some(answer) = names.strip_prefix("payments/answers/").and_then(|a| a.strip_suffix(".json")) {
+            if is_there {
+                found.answers.push(answer.parse()?);
+            }
+            continue;
         }
+        let at_most = if is_there { COMES_BACK } else { SURELY_OVER };
+        found.open |= files.stored_at(&asking).await?.is_some_and(|at| now - at < at_most);
     }
-    Ok(false)
+    Ok(found)
 }
 
 /// Stops every question about a payment or refund for good, also those that wait somewhere. After this only its end is
@@ -768,21 +786,8 @@ pub(super) async fn stop(files: &Files, of: Uuid) -> anyhow::Result<bool> {
     let mark = stopped(of);
     files.put(&mark, Vec::new()).await?;
     let now = files.stored_at(&mark).await?.ok_or_else(|| anyhow::anyhow!("a mark that was just written is not there"))?;
-    for asking in files.list(&format!("payments/asking/{of}")).await? {
-        let Some(names) = files.get(&asking).await? else { continue };
-        let names = String::from_utf8(names)?;
-        if !names.is_empty() && files.stored_at(&names).await?.is_some() {
-            return Ok(true);
-        }
-        // Its answer was recorded.
-        if names.starts_with("payments/answers/") {
-            continue;
-        }
-        if files.stored_at(&asking).await?.is_some_and(|at| now - at < SURELY_OVER) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let asked = asked_for(files, of, now).await?;
+    Ok(asked.open || !asked.answers.is_empty())
 }
 
 /// Asks once. The second part says that somebody had stopped it, so that it was only looked for.

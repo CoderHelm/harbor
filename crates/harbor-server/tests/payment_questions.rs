@@ -1255,7 +1255,7 @@ async fn what_was_taken_beside_cash_stays_apart_until_somebody_looks(pool: PgPoo
     b.w.sound().await;
 }
 
-/// The provider's answer is there, and the server has not recorded it yet. However long that takes, nobody lets go.
+/// The provider's answer is there, and the server has not recorded it yet. Whoever lets go has it recorded first.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nobody_lets_go_of_a_payment_whose_answer_waits(pool: PgPool) {
     let b = bucket(pool).await;
@@ -1263,13 +1263,12 @@ async fn nobody_lets_go_of_a_payment_whose_answer_waits(pool: PgPool) {
     b.after(21).await;
     b.tell(&key).await;
     assert_eq!((b.state(payment).await == "paid", b.fake.taken().len()), (false, 1));
-    for _ in 0..2 {
-        assert_eq!(b.let_go(payment).await.status, StatusCode::CONFLICT);
-        b.payer_is_held().await;
-        common::marks_are_old(b.files());
-    }
-    b.record().await;
+    common::marks_are_old(b.files());
+    assert_eq!(b.let_go(payment).await.status, StatusCode::CONFLICT);
     assert_eq!((b.state(payment).await.as_str(), b.w.owes(0).await), ("paid", 0));
+    // The worker finds nothing left to do.
+    b.record().await;
+    assert_eq!((b.fake.taken().len(), b.w.credit(0).await), (1, 0));
     assert_eq!(b.let_go(payment).await.status, StatusCode::CONFLICT);
     b.w.sound().await;
 }
@@ -1286,6 +1285,89 @@ async fn nobody_lets_go_of_a_payment_whose_question_comes_back(pool: PgPool) {
     b.tell(&key).await;
     b.record().await;
     assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len(), b.w.owes(0).await), ("paid", 1, 0));
+    b.w.sound().await;
+}
+
+/// The question never comes back, since the queue has put it aside. After two hours a person can let go, and the payer can
+/// pay again. When somebody sends the question back after all, it moves nothing.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_question_that_never_comes_back_holds_nobody_for_good(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    let question = b.files().get(&key).await.unwrap().unwrap();
+    let mark = format!("payments/asking/{payment}/{}", Uuid::now_v7());
+    // The function wrote its marks, and stopped before anything reached Adyen.
+    b.files().put(&key.replace("asks", "begun").replace(".json", ""), Vec::new()).await.unwrap();
+    b.files().put(&mark, key.clone().into_bytes()).await.unwrap();
+    b.after(21).await;
+    assert!(b.look(payment).await.is_some(), "it is listed for a person");
+    common::marks_are(b.files(), 119 * 60);
+    assert_eq!(b.let_go(payment).await.status, StatusCode::CONFLICT);
+    common::marks_are(b.files(), 121 * 60);
+    let gone = b.let_go(payment).await;
+    assert_eq!((gone.status, gone.body["state"].as_str()), (StatusCode::OK, Some("missed")), "{}", gone.body);
+
+    for key in b.files().list("payments/asks").await.unwrap() {
+        b.files().remove(&key).await.unwrap();
+    }
+    let (next, second) = b.charge().await;
+    b.tell(&second).await;
+    b.record().await;
+    b.files().put(&key, question).await.unwrap();
+    b.tell(&key).await;
+    b.record().await;
+    assert_eq!((b.state(next).await.as_str(), b.state(payment).await.as_str(), b.fake.taken().len()), ("paid", "missed", 1));
+    assert_eq!((b.w.owes(0).await, b.w.credit(0).await), (0, 0));
+    b.w.sound().await;
+}
+
+/// The same where the server itself asks. No queue brings anything back there, so five minutes after the last question.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_server_that_gets_no_answer_holds_nobody_for_good(pool: PgPool) {
+    let mut b = bucket(pool).await;
+    let app = App { work: Work::Caller, ..b.w.app.clone() };
+    let desk = with_person(&app, EVERYTHING).await;
+    (b.w.app, b.w.desk) = (app, desk);
+    b.fake.books.lock().unwrap().mute = true;
+    let pay = json!({ "account_id": b.w.accounts[0], "amount_minor": OWED, "how": "stored" });
+    let made = b.w.done("POST", "/v1/payments", pay.clone()).await;
+    let payment: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(b.state(payment).await, "unknown");
+    b.after(21).await;
+    assert!(b.look(payment).await.is_some(), "it is listed for a person");
+    common::marks_are_old(b.files());
+    assert_eq!(b.let_go(payment).await.status, StatusCode::OK);
+    b.fake.books.lock().unwrap().mute = false;
+    let next = b.w.done("POST", "/v1/payments", pay).await;
+    assert_eq!((next["state"].as_str(), b.fake.taken().len(), b.w.owes(0).await), (Some("paid"), 1, 0));
+    b.w.sound().await;
+}
+
+/// The regular work tries a part again when it fails. The charge it had made is not made again under another name.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn regular_work_that_is_tried_again_charges_once(pool: PgPool) {
+    let mut b = bucket(pool).await;
+    b.w.app.work = Work::Caller;
+    let charges = async || {
+        let taken: Vec<String> = b.fake.taken().into_iter().map(|t| t.reference).collect();
+        (taken.len(), b.w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1").await)
+    };
+    common::age_bills(&b.w.pool, b.w.club, 40).await;
+    // Nothing can be saved, so nothing is asked for in any of the three tries.
+    run(&b, "CREATE FUNCTION no() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the disk is full'; END $$").await;
+    run(&b, "CREATE CONSTRAINT TRIGGER no AFTER INSERT ON billing.payment DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION no()").await;
+    assert_eq!((harbor::billing::daily(&b.w.app).await, charges().await), (vec!["debts"], (0, 0)));
+    run(&b, "DROP TRIGGER no ON billing.payment").await;
+
+    // The charge is made, and its answer cannot be saved.
+    run(&b, "CREATE CONSTRAINT TRIGGER no AFTER UPDATE ON billing.payment DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.state = 'paid') EXECUTE FUNCTION no()").await;
+    harbor::billing::daily(&b.w.app).await;
+    assert_eq!(charges().await, (1, 1));
+    assert_eq!(harbor::billing::daily(&b.w.app).await, ["asking again about payments"]);
+    assert_eq!(charges().await, (1, 1));
+    run(&b, "DROP TRIGGER no ON billing.payment").await;
+    assert!(harbor::billing::daily(&b.w.app).await.is_empty());
+    assert_eq!((charges().await, b.w.owes(0).await, b.w.credit(0).await), ((1, 1), 0, 0));
     b.w.sound().await;
 }
 

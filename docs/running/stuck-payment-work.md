@@ -43,7 +43,7 @@ AWS describes the same steps in [its own guide](https://docs.aws.amazon.com/AWSS
 
 **A payment that was let go stays let go.** The same goes for one that was paid in cash meanwhile. Harbor marks such a payment, and a question about it that comes back only looks for it and takes nothing. If the provider took the money before that, its notice still counts: the payment is listed for a person, and what is too much is kept as credit.
 
-**Harbor may refuse to let go of a payment.** It says that it is still working on the answer. The provider was asked for that money, and the question or the answer is among the work that was put aside. So nobody can say yet that it was not taken. Send the work back first. Then look at the provider again before you let go, also when you looked there before.
+**Harbor may refuse to let go of a payment.** It says that it waits for a question. The provider was asked for that money, and the question stopped halfway. It says so for two hours at most, or until you send the work back. Then look at the provider again before you let go, also when you looked there before.
 
 ## See that it was taken in
 

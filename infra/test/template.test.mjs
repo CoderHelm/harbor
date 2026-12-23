@@ -145,6 +145,7 @@ test("a payment is stopped by one side and asked for by the other, and each read
   for (const role of ["ApiRole", "WorkerRole"]) {
     for (const [action, folder] of [["s3:PutObject", "stopped"], ["s3:GetObject", "stopped"], ["s3:GetObject", "asking"], ["s3:GetObject", "asks"], ["s3:GetObject", "answers"]]) assert.ok(may(role, action).includes(`/payments/${folder}/*`), `${role} ${action} ${folder}`);
     assert.ok(!may(role, "s3:PutObject").includes("/payments/asking/*") && !may(role, "s3:DeleteObject").includes("/payments/stopped/*"), role);
+    assert.ok(may(role, "s3:DeleteObject").includes("/payments/answers/*"), `${role} records what waits`);
   }
   for (const [action, folder] of [["s3:PutObject", "asking"], ["s3:DeleteObject", "asking"], ["s3:GetObject", "stopped"]]) assert.ok(may("TellerRole", action).includes(`/payments/${folder}/*`), `${action} ${folder}`);
   for (const action of ["s3:PutObject", "s3:DeleteObject"]) assert.ok(!may("TellerRole", action).includes("/payments/stopped/*"), action);
