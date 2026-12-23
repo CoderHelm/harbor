@@ -1,5 +1,7 @@
 //! Memberships as staff see them: how each one stands, what is ahead, and everything that was done.
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -19,8 +21,6 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ahead;
 use crate::error::{Error, Problem, Result};
-use crate::history::reading::newest;
-use crate::history::words::areas;
 use crate::people;
 
 #[derive(Serialize, ToSchema)]
@@ -73,15 +73,6 @@ pub struct HeldShare {
     pub basis_points: u32,
     pub from: NaiveDate,
     pub to: Option<NaiveDate>,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct HeldStop {
-    /// `cancel`, `buy_out`, `cool_off` or `freeze`.
-    pub kind: String,
-    pub by: String,
-    pub at: DateTime<Utc>,
-    pub reason: Option<String>,
 }
 
 #[derive(Clone, Serialize, ToSchema)]
@@ -138,8 +129,6 @@ pub struct HeldMembership {
     /// The last day it can be taken back at no cost, while there is one.
     pub cool_off_until: Option<NaiveDate>,
     pub outlook: Outlook,
-    /// Who ended it, or froze it, when it stands so and Harbor knows.
-    pub stopped: Option<HeldStop>,
     pub people: Vec<HeldBy>,
     pub prices: Vec<HeldPrice>,
     pub freezes: Vec<HeldFreeze>,
@@ -147,6 +136,61 @@ pub struct HeldMembership {
     pub shares: Vec<HeldShare>,
     /// What is planned, soonest first.
     pub ahead: Vec<MembershipEntry>,
+}
+
+pub struct Beyond {
+    pub holder: Option<Uuid>,
+    pub entry: MembershipEntry,
+    /// It has to be made once more when Harbor runs this membership again and no other system has it.
+    pub again: bool,
+}
+
+/// Changes made in Harbor that no row of an export shows: what is planned, extras, shared bills, free
+/// days, prices for a while, fees, and a sale taken back.
+pub async fn beyond_the_rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Beyond>> {
+    let mut out = Vec::new();
+    let billed: HashSet<String> = sqlx::query_scalar(
+        "SELECT l.once_key FROM billing.invoice_line l JOIN memberships.membership_change c ON l.once_key = 'once:' || c.id WHERE c.membership_id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?
+    .into_iter()
+    .collect();
+    for r in store::load(db, ids, Utc::now()).await? {
+        let names = Names::load(db, std::slice::from_ref(&r)).await?;
+        let person = super::changes::holder(&r, &r.built()?.life);
+        let hidden: Vec<Uuid> = r
+            .changes
+            .iter()
+            .filter(|c| {
+                let apart = matches!(
+                    c.details.0,
+                    What::BuyOut { .. }
+                        | What::CoolOff
+                        | What::Freeze { fee_minor: 1.., .. }
+                        | What::FreeDays { .. }
+                        | What::Price { until: Some(_), .. }
+                        | What::AddAddon { .. }
+                        | What::EndAddon { .. }
+                        | What::StartShare { .. }
+                        | What::EndShare
+                );
+                c.state == "scheduled" || c.state == "done" && apart
+            })
+            .map(|c| c.id)
+            .collect();
+        out.extend(entries(&r, &names)?.into_iter().filter(|e| hidden.contains(&e.id)).map(|mut e| {
+            let mut again = e.state == "scheduled" || !matches!(e.kind.as_str(), "cool_off" | "freeze" | "end_addon" | "end_share");
+            if e.kind == "buy_out" {
+                let done = billed.contains(&format!("once:{}", e.id));
+                e.text = format!("{} {}", e.text, if done { "Harbor has billed this." } else { "Nobody has billed this yet." });
+                again = !done;
+            }
+            Beyond { holder: person, entry: e, again }
+        }));
+    }
+    Ok(out)
 }
 
 fn entries(r: &Record, names: &Names) -> Result<Vec<MembershipEntry>> {
@@ -287,22 +331,11 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
         let approvers: Vec<Uuid> = life.prices.iter().chain(&life.extras).filter_map(|p| p.approved_by).collect();
         let approvers: std::collections::HashMap<Uuid, String> =
             sqlx::query_as("SELECT id, name FROM platform.staff_user WHERE id = ANY($1)").bind(approvers).fetch_all(&mut *db).await?.into_iter().collect();
-        let all = entries(r, &names)?;
-        let state = life.state_on(r.today);
-        let stops: &[&str] = match state {
-            harbor_core::membership::State::Ended => &["cancel", "buy_out", "cool_off"],
-            harbor_core::membership::State::Frozen => &["freeze"],
-            _ => &[],
-        };
-        let stopped = all.iter().filter(|e| stops.contains(&e.kind.as_str()) && e.state == "done").max_by_key(|e| e.at).map(|e| HeldStop {
-            kind: e.kind.clone(),
-            by: e.by.clone(),
-            at: e.at,
-            reason: e.reason.clone(),
-        });
-        let mut ahead: Vec<MembershipEntry> = all.into_iter().filter(|e| matches!(e.state.as_str(), "scheduled" | "passed_over") && e.on >= r.today).collect();
+        let mut ahead: Vec<MembershipEntry> =
+            entries(r, &names)?.into_iter().filter(|e| matches!(e.state.as_str(), "scheduled" | "passed_over") && e.on >= r.today).collect();
         ahead.extend(by_itself(r, &ahead)?);
         ahead.sort_by_key(|e| e.on);
+        let state = life.state_on(r.today);
         let ended = state == harbor_core::membership::State::Ended;
         let allows = terms::of(db, term.plan_id, term.club_id, r.today).await?;
         let bought = match (r.row.how.as_deref(), r.row.began_at) {
@@ -344,7 +377,6 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
             earliest_end: earliest_end(raw, r.today),
             cool_off_until: (!ended && r.today <= cool_off).then_some(cool_off),
             outlook: outlook(&life, r.today, next),
-            stopped,
             people: shown
                 .people
                 .iter()
@@ -451,19 +483,59 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         ahead.extend(later);
         past.extend(before);
     }
-    // Changes to a membership are told above, with whether they can be undone.
-    let actions: Vec<&str> = areas().into_iter().filter(|a| a.0 == "people.read").flat_map(|a| a.1).collect();
-    for l in newest(&mut db, id, &actions, 200).await? {
+    let given_back = store::given_back(&mut db, &records).await?;
+    let names = Names::load(&mut db, &given_back).await?;
+    for r in &given_back {
+        past.extend(entries(r, &names)?.into_iter().filter(|e| e.kind != "start").map(|mut e| {
+            if matches!(e.state.as_str(), "scheduled" | "passed_over") {
+                e.state = "passed_over".into();
+                e.why_not = e.why_not.or(Some("It was given back to the other system before.".into()));
+            }
+            MembershipEntry { version: None, can_undo: false, ..e }
+        }));
+    }
+    // One that was sold here began that way, whatever is known of it since.
+    let joined: HashSet<Uuid> = past.iter().filter(|e| e.kind == "join").map(|e| e.id).collect();
+    past.retain(|e| e.kind != "start" || !joined.contains(&e.id));
+    #[derive(FromRow)]
+    struct Logged {
+        id: Uuid,
+        occurred_at: DateTime<Utc>,
+        actor: Value,
+        action: String,
+        before: Option<Value>,
+        after: Option<Value>,
+    }
+    let logged: Vec<Logged> = sqlx::query_as(
+        "SELECT l.id, l.occurred_at, l.actor, l.action, l.before, l.after FROM platform.audit_log l
+         WHERE l.person_id IN (SELECT id FROM people.person WHERE id = $1 OR merged_into = $1)
+           AND split_part(l.action, '.', 1) IN ('household', 'relationship', 'person', 'block', 'company') ORDER BY l.occurred_at DESC, l.id DESC LIMIT 200",
+    )
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
+    for l in logged {
+        let after = l.after.unwrap_or_default();
+        let (title, text) = match l.action.as_str() {
+            "person.created" => ("Added", String::new()),
+            "person.updated" => {
+                let was = l.before.unwrap_or_default();
+                let word = |v: &Value| v.as_str().filter(|s| !s.is_empty()).unwrap_or("empty").to_string();
+                let said = after.as_object().into_iter().flatten().map(|(k, v)| format!("{}: {}, now {}", k.replace('_', " "), word(&was[k]), word(v)));
+                ("Details changed", said.collect::<Vec<_>>().join(". "))
+            }
+            _ => (after["title"].as_str().unwrap_or("Changed"), after["says"].as_str().unwrap_or_default().to_string()),
+        };
         past.push(MembershipEntry {
             id: l.id,
             membership_id: None,
             version: None,
-            kind: l.subject_type,
+            kind: l.action.split('.').next().unwrap_or_default().into(),
             on: l.occurred_at.date_naive(),
-            title: l.title,
-            text: l.details.join(". "),
-            reason: l.reason,
-            by: l.by,
+            title: title.into(),
+            text,
+            reason: after["reason"].as_str().map(Into::into),
+            by: l.actor["name"].as_str().unwrap_or("Harbor").into(),
             at: l.occurred_at,
             state: "done".into(),
             why_not: None,

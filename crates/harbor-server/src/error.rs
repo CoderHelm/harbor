@@ -1,12 +1,11 @@
 //! Every failure a caller sees, as problem details (RFC 9457).
 
+use axum::Json;
+use axum::extract::rejection::JsonRejection;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-
-use crate::history::refused::Refusal;
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Problem {
@@ -30,6 +29,9 @@ pub enum Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// What came with a request, for handlers that look at the caller's permission before they say what is wrong with it.
+pub type Sent<T> = std::result::Result<Json<T>, JsonRejection>;
+
 fn told(status: StatusCode, kind: &str, detail: impl Into<String>, field: Option<&str>) -> Error {
     Error::Told(Box::new(Problem { kind: kind.into(), status: status.as_u16(), detail: detail.into(), field: field.map(Into::into) }))
 }
@@ -47,6 +49,10 @@ impl Error {
     }
     pub fn conflict(detail: impl Into<String>) -> Self {
         told(StatusCode::CONFLICT, "conflict", detail, None)
+    }
+    /// The change belongs in the club's current system, which Harbor only follows.
+    pub fn run_there(detail: impl Into<String>) -> Self {
+        told(StatusCode::CONFLICT, "run_there", detail, None)
     }
     pub fn signed_out() -> Self {
         told(StatusCode::UNAUTHORIZED, "signed_out", "Sign in to continue.", None)
@@ -93,8 +99,13 @@ impl From<sqlx::Error> for Error {
                 Error::conflict("On some of these days a company's agreement and a shared bill would both pay for this membership. End one of them first.")
             }
             Some("company_share_by_agreement") => Error::conflict("A company pays a share by an agreement. Add the agreement to the membership instead."),
-            _ => Error::Broken(e.into()),
+            _ => crate::moves::owner::refused(&e).unwrap_or_else(|| Error::Broken(e.into())),
         }
+    }
+}
+impl From<JsonRejection> for Error {
+    fn from(e: JsonRejection) -> Self {
+        told(e.status(), "invalid", e.body_text(), None)
     }
 }
 impl From<anyhow::Error> for Error {
@@ -126,7 +137,6 @@ impl IntoResponse for Error {
             }
         };
         let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        let kind = Extension(Refusal(problem.kind.clone()));
-        (status, kind, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response()
+        (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response()
     }
 }
