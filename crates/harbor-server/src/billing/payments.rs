@@ -9,6 +9,7 @@
 use std::pin::Pin;
 use std::time::Duration;
 
+use anyhow::Context;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -31,6 +32,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::hosted::teams::paying::{NOT_TRIED, TAKEN};
 use crate::moving_payments::{history, proving};
 
 #[derive(FromRow, Clone)]
@@ -88,6 +90,8 @@ pub async fn question(tx: &mut PgConnection, account: &ProviderAccount, kind: &s
         provider: account.provider.clone(),
         key_name: account.key_name.clone(),
         settings: account.settings.clone(),
+        team: None,
+        claimed: None,
         what,
     };
     sqlx::query("INSERT INTO billing.provider_ask (id, provider_account_id, what, subject_id, body) VALUES ($1, $2, $3, $4, $5)")
@@ -168,8 +172,12 @@ async fn no_longer(db: &mut PgConnection, id: Uuid, first: bool) -> Result<Optio
 ///
 /// Every charge leaves through here, also one that is sent again, and who may be charged can
 /// have changed since it was saved.
-pub async fn send(app: &App, ask: Ask) -> Result<()> {
+pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
     crate::change::something_left();
+    if let Some(why) = stays(app, &mut ask).await? {
+        record(app.clone(), Heard { ask, said: Said::Refused { why: why.into() } }).await?;
+        return Ok(());
+    }
     if let What::Charge(charge) | What::ChargeState(charge) = &ask.what {
         // At Adyen, asking what became of a charge sends it again.
         let first = matches!(ask.what, What::Charge(_));
@@ -214,15 +222,32 @@ pub(super) async fn send_saved(app: &App, ask: Ask) {
 
 /// Whether a question may go to the function that calls providers.
 fn leaves(app: &App) -> bool {
-    app.place.is_none() && app.team.is_none()
+    app.place.is_none()
 }
 
-async fn ask_now(app: App, ask: Ask) -> Result<Taken> {
+/// Why this question must not leave, if it must not. On a server with many teams this also says whose it is.
+async fn stays(app: &App, ask: &mut Ask) -> Result<Option<&'static str>> {
+    ask.team = app.team_id().filter(|_| !invents(app));
+    match (provider::refused(app, &ask.provider), &app.team) {
+        (Some(why), _) => Ok(Some(why)),
+        (None, Some(team)) if !team.invents() => team.stops(&app.pool, ask).await,
+        (None, _) => Ok(None),
+    }
+}
+
+async fn keys(app: &App, ask: &Ask) -> Result<Option<provider::Keys>> {
+    Ok(match &app.team {
+        Some(team) => team.keys(ask.provider_account).await?,
+        None => provider::local_keys().remove(&ask.key_name),
+    })
+}
+
+async fn ask_now(app: App, mut ask: Ask) -> Result<Taken> {
     stops::here().await;
-    let said = if let Some(why) = provider::refused(&app, &ask.provider) {
+    let said = if let Some(why) = stays(&app, &mut ask).await? {
         Said::Refused { why: why.into() }
     } else {
-        provider::answer(&app.files, &provider::local_keys(), &ask).await
+        provider::answer(&app.files, keys(&app, &ask).await?.as_ref(), &ask).await
     };
     stops::here().await;
     record(app, Heard { ask, said }).await
@@ -267,6 +292,10 @@ pub enum Taken {
 
 /// Records what a provider said. The same answer twice changes nothing the second time.
 pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
+    // An answer counts only for whoever asked.
+    if h.ask.team != app.team_id().filter(|_| !invents(app)) {
+        return Err(Error::not_found("question"));
+    }
     if let What::Notice { .. } = h.ask.what {
         let notices = match &h.said {
             Said::Notices(notices) => notices,
@@ -282,10 +311,16 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
         return Ok(Taken::Recorded);
     }
     let mut tx = app.pool.begin().await?;
-    let subject: Option<Uuid> = sqlx::query_scalar("SELECT subject_id FROM billing.provider_ask WHERE id = $1").bind(h.ask.id).fetch_optional(&mut *tx).await?;
+    let subject: Option<Uuid> = sqlx::query_scalar("SELECT subject_id FROM billing.provider_ask WHERE id = $1 AND provider_account_id = $2")
+        .bind(h.ask.id)
+        .bind(h.ask.provider_account)
+        .fetch_optional(&mut *tx)
+        .await?;
     let subject = subject.ok_or_else(|| Error::not_found("question"))?;
+    let claimed = claimed(app, &mut tx, h).await?;
+    let what_was_said = claimed.as_ref().unwrap_or(&h.said);
     // A question that was refused says nothing about the money.
-    let said = match &h.said {
+    let said = match what_was_said {
         Said::Refused { why } if h.ask.what.only_asks() => &Said::Unknown { why: why.clone() },
         said => said,
     };
@@ -313,7 +348,7 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
         (What::Payouts { until, .. }, Said::Payouts(payouts)) => matching::arrived(&mut tx, h.ask.provider_account, payouts, Some(*until)).await?,
         _ => {}
     }
-    let short = match &h.said {
+    let short = match what_was_said {
         Said::Charge(o) => match o {
             Outcome::Paid { .. } => "paid",
             Outcome::Pending { .. } => "pending",
@@ -338,8 +373,8 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
         Said::Refused { .. } => "refused",
         Said::Unknown { .. } => "unknown",
     };
-    let note = match &h.said {
-        Said::Works { note: why } | Said::Refused { why } | Said::Unknown { why } => Some(why),
+    let note = match what_was_said {
+        Said::Works { note: why, .. } | Said::Refused { why } | Said::Unknown { why } => Some(why),
         _ => None,
     };
     sqlx::query("UPDATE billing.provider_ask SET answer = $2, note = $3, answered_at = now() WHERE id = $1")
@@ -362,6 +397,29 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
         Box::pin(again(app, subject, true)).await?;
     }
     Ok(Taken::Recorded)
+}
+
+fn invents(app: &App) -> bool {
+    app.team.as_ref().is_some_and(|t| t.invents())
+}
+
+/// Claims the account that the keys of a team were found to belong to. What the provider said is another thing
+/// when the account is not the team's to have.
+async fn claimed(app: &App, tx: &mut PgConnection, h: &Heard) -> Result<Option<Said>> {
+    let (Some(team), What::Works, Said::Works { account, .. }) = (&app.team, &h.ask.what, &h.said) else { return Ok(None) };
+    let no = |why: &str| Ok(Some(Said::Refused { why: why.into() }));
+    let Some(account) = account else { return no(NOT_TRIED) };
+    if !team.claim(&h.ask.provider, "account", account, h.ask.provider_account).await? {
+        return no(TAKEN);
+    }
+    let claim = serde_json::to_value(account)?;
+    sqlx::query("UPDATE billing.provider_account SET claim = $2 WHERE id = $1 AND claim IS NULL")
+        .bind(h.ask.provider_account)
+        .bind(&claim)
+        .execute(&mut *tx)
+        .await?;
+    let now: Option<Value> = sqlx::query_scalar("SELECT claim FROM billing.provider_account WHERE id = $1").bind(h.ask.provider_account).fetch_one(tx).await?;
+    if now.as_ref() == Some(&claim) { Ok(None) } else { no("These keys belong to another account than before. Add it as a new payment provider.") }
 }
 
 pub async fn provider_account(db: &mut PgConnection, id: Uuid) -> Result<ProviderAccount> {
@@ -1266,12 +1324,14 @@ async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
         return Ok(());
     }
     stops::here().await;
-    let mut outcome = act_on(&mut tx, account, &notice.about).await?;
+    // One that names no account could be about anybody's on a server with many teams.
+    let whose = notice.seen.no_account && app.team.is_some();
+    let mut outcome = if whose { "waiting" } else { act_on(&mut tx, account, &notice.about).await? };
     if outcome == "not_ours" {
         outcome = history::told(&mut tx, account, notice).await?;
     }
     let kept = matches!(outcome, "waiting" | "not_ours" | "several" | "other_club");
-    if outcome == "waiting" && matches!(notice.about, About::Dispute { .. }) {
+    if outcome == "waiting" && (whose || matches!(notice.about, About::Dispute { .. })) {
         // Money left and nobody knows whose, which cannot wait.
         event(&mut tx, &harbor(), "notice.needs_a_person", ("provider_account", account), 1, json!({ "notice_id": id })).await?;
     }
@@ -1900,7 +1960,16 @@ pub async fn notice(State(app): State<App>, Path(id): Path<Uuid>, headers: Heade
     let kept = ["stripe-signature", "hmacsignature", "x-demo-signature"];
     let headers = kept.iter().filter_map(|k| Some(((*k).to_string(), headers.get(*k)?.to_str().ok()?.to_string()))).collect();
     let what = What::Notice { headers, body: base64::prelude::BASE64_STANDARD.encode(&body) };
-    let ask = Ask { id: Uuid::now_v7(), provider_account: id, provider: account.provider, key_name: account.key_name, settings: account.settings, what };
+    let ask = Ask {
+        id: Uuid::now_v7(),
+        provider_account: id,
+        provider: account.provider,
+        key_name: account.key_name,
+        settings: account.settings,
+        team: None,
+        claimed: None,
+        what,
+    };
     // The pretend one needs no network, and answered here its key is never in a file.
     if app.work == Work::Queue && leaves(&app) && ask.provider != provider::PRETEND {
         send(&app, ask).await?;
@@ -2601,12 +2670,35 @@ pub async fn looked(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     Ok(Json(payment))
 }
 
-/// What the function outside the network does with one question from the bucket.
+/// The team a question is from, by its place. Whoever asks cannot choose that.
+pub fn team_of(key: &str) -> anyhow::Result<Option<Uuid>> {
+    let rest = key.strip_prefix("payments/asks/").context("this is no question for a payment provider")?;
+    Ok(match rest.split_once('/') {
+        Some((team, _)) => Some(team.parse()?),
+        None => None,
+    })
+}
+
+/// The provider account whose keys are thrown away with its team, if that is what lies here.
+pub fn to_forget(key: &str) -> Option<Uuid> {
+    key.rsplit('/').next()?.strip_prefix("forget-")?.strip_suffix(".json")?.parse().ok()
+}
+
+/// The name of the keys a question needs, on a server that holds one organization.
 #[cfg(feature = "aws")]
-pub async fn tell(files: &crate::files::Files, keys: &std::collections::HashMap<String, provider::Keys>, key: &str) -> anyhow::Result<()> {
+pub async fn name_of_keys(files: &crate::files::Files, key: &str) -> anyhow::Result<Option<String>> {
+    let Some(bytes) = files.get(key).await? else { return Ok(None) };
+    Ok(Some(serde_json::from_slice::<Ask>(&bytes)?.key_name))
+}
+
+/// What the function outside the network does with one question from the bucket. The keys have to be the ones
+/// of the team that `team_of` says.
+pub async fn tell(files: &crate::files::Files, keys: Option<&provider::Keys>, key: &str) -> anyhow::Result<()> {
     // No file means it was answered already.
     let Some(bytes) = files.get(key).await? else { return Ok(()) };
     let mut ask: Ask = serde_json::from_slice(&bytes)?;
+    let team = team_of(key)?;
+    anyhow::ensure!(ask.team == team, "a question lies at the place of another team");
     let said = provider::answer(files, keys, &ask).await;
     if let (What::Notice { .. }, Said::Unknown { why }) = (&ask.what, &said) {
         anyhow::bail!("a notice could not be read yet: {why}");
@@ -2617,7 +2709,8 @@ pub async fn tell(files: &crate::files::Files, keys: &std::collections::HashMap<
         body.clear();
     }
     let id = ask.id;
-    files.put(&format!("payments/answers/{id}.json"), serde_json::to_vec(&Heard { ask, said })?).await?;
-    files.put(&format!("jobs/{id}.json"), serde_json::to_vec(&crate::app::Job::Heard(id))?).await?;
+    let place = |kind: &str| team.map_or_else(|| format!("{kind}/{id}.json"), |team| format!("{kind}/{team}/{id}.json"));
+    files.put(&place("payments/answers"), serde_json::to_vec(&Heard { ask, said })?).await?;
+    files.put(&place("jobs"), serde_json::to_vec(&crate::app::Job::Heard(id))?).await?;
     files.remove(key).await
 }

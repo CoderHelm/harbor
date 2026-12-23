@@ -36,6 +36,7 @@ pub struct Taken {
     pub payer: String,
     pub token: String,
     pub amount: i64,
+    pub account: String,
 }
 
 pub struct Page {
@@ -57,11 +58,18 @@ pub struct Books {
     /// Payers whose first answer gets lost after the money was taken.
     pub lose: HashSet<String>,
     pub refunds: Vec<(String, i64)>,
+    /// What it calls each of them, in the same order.
+    pub back: Vec<String>,
     pub cancels: Vec<String>,
     pub sessions: Vec<Value>,
     pub pages: Vec<Page>,
     pub looks: HashMap<String, usize>,
     pub report: String,
+    /// The one account each key may use, and its own report. With none, `test-key` may use them all.
+    pub keys: HashMap<String, String>,
+    pub reports: HashMap<String, String>,
+    /// What readers took, as (account, reference, amount in cents).
+    pub desk: Vec<(String, String, i64)>,
     pub down: bool,
     /// No charge gets an answer, and none is made.
     pub mute: bool,
@@ -85,19 +93,31 @@ fn no(status: StatusCode, code: &str, message: &str) -> Said {
     (status, Json(json!({ "status": status.as_u16(), "errorCode": code, "message": message, "errorType": "validation" })))
 }
 
-fn may(headers: &HeaderMap) -> Result<(), Said> {
-    if headers.get("x-api-key").is_some_and(|k| k == "test-key") {
-        Ok(())
-    } else {
-        Err(no(StatusCode::UNAUTHORIZED, "000", "HTTP Status Response - Unauthorized"))
+fn key_of(headers: &HeaderMap) -> &str {
+    headers.get("x-api-key").and_then(|k| k.to_str().ok()).unwrap_or_default()
+}
+
+impl Books {
+    fn may(&self, headers: &HeaderMap, account: Option<&str>) -> Result<(), Said> {
+        match self.keys.get(key_of(headers)) {
+            Some(own) if account.is_none_or(|a| a == own) => Ok(()),
+            Some(_) => Err(no(StatusCode::FORBIDDEN, "901", "Invalid Merchant Account")),
+            None if self.keys.is_empty() && key_of(headers) == "test-key" => Ok(()),
+            None => Err(no(StatusCode::UNAUTHORIZED, "000", "HTTP Status Response - Unauthorized")),
+        }
     }
 }
 
+/// Each account has its own list of what was asked before.
+fn once(headers: &HeaderMap) -> String {
+    format!("{}:{}", key_of(headers), headers["idempotency-key"].to_str().unwrap())
+}
+
 async fn payments(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
-    may(&headers)?;
-    let key = headers["idempotency-key"].to_str().unwrap().to_string();
-    assert!(key.len() <= 64);
+    assert!(headers["idempotency-key"].len() <= 64);
+    let key = once(&headers);
     let mut b = books.lock().unwrap();
+    b.may(&headers, body["merchantAccount"].as_str())?;
     if let Some(said) = b.answers.get(&key) {
         return Ok((StatusCode::OK, Json(said.clone())));
     }
@@ -108,7 +128,7 @@ async fn payments(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Js
     let token = body["paymentMethod"]["storedPaymentMethodId"].as_str().unwrap().to_string();
     let amount = body["amount"]["value"].as_i64().unwrap();
     assert_eq!((body["shopperInteraction"].as_str(), body["recurringProcessingModel"].as_str().is_some()), (Some("ContAuth"), true));
-    let there = b.stored.get(&(account, payer.clone())).is_some_and(|l| l.iter().any(|m| m["id"] == token.as_str()));
+    let there = b.stored.get(&(account.clone(), payer.clone())).is_some_and(|l| l.iter().any(|m| m["id"] == token.as_str()));
     if !there {
         return Err(no(StatusCode::UNPROCESSABLE_ENTITY, "800", "Contract not found"));
     }
@@ -116,8 +136,10 @@ async fn payments(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Js
     let said = if token.contains("poor") {
         json!({ "pspReference": psp, "resultCode": "Refused", "refusalReason": "Not enough balance", "refusalReasonCode": "12", "merchantReference": body["reference"] })
     } else {
-        b.taken.push(Taken { reference: body["reference"].as_str().unwrap().into(), psp: psp.clone(), payer: payer.clone(), token, amount });
-        json!({ "pspReference": psp, "resultCode": "Authorised", "amount": body["amount"], "merchantReference": body["reference"] })
+        // The bank says days later what became of a debit.
+        let result = if token.contains("debit") { "Received" } else { "Authorised" };
+        b.taken.push(Taken { reference: body["reference"].as_str().unwrap().into(), psp: psp.clone(), payer: payer.clone(), token, amount, account });
+        json!({ "pspReference": psp, "resultCode": result, "amount": body["amount"], "merchantReference": body["reference"] })
     };
     b.answers.insert(key, said.clone());
     if b.lose.remove(&payer) {
@@ -127,13 +149,13 @@ async fn payments(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Js
 }
 
 async fn stored(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Result<Said, Said> {
-    may(&headers)?;
     let mut b = books.lock().unwrap();
+    let (account, payer) = (q["merchantAccount"].clone(), q["shopperReference"].clone());
+    b.may(&headers, Some(&account))?;
     if b.down {
         return Err(no(StatusCode::SERVICE_UNAVAILABLE, "905", "Down for a moment"));
     }
-    let (account, payer) = (q["merchantAccount"].clone(), q["shopperReference"].clone());
-    if !account.starts_with("Tidewater") {
+    if b.keys.is_empty() && !account.starts_with("Tidewater") {
         return Err(no(StatusCode::FORBIDDEN, "901", "Invalid Merchant Account"));
     }
     *b.looks.entry(payer.clone()).or_default() += 1;
@@ -142,29 +164,34 @@ async fn stored(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Quer
 }
 
 async fn refund(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Path(psp): Path<String>, Json(body): Json<Value>) -> Result<Said, Said> {
-    may(&headers)?;
     let mut b = books.lock().unwrap();
-    let key = headers["idempotency-key"].to_str().unwrap().to_string();
+    b.may(&headers, body["merchantAccount"].as_str())?;
+    let key = once(&headers);
     if let Some(said) = b.answers.get(&key) {
         return Ok((StatusCode::CREATED, Json(said.clone())));
     }
+    if b.taken.iter().any(|t| t.psp == psp && Some(t.account.as_str()) != body["merchantAccount"].as_str()) {
+        return Err(no(StatusCode::UNPROCESSABLE_ENTITY, "167", "Original pspReference required for this operation"));
+    }
     b.refunds.push((psp.clone(), body["amount"]["value"].as_i64().unwrap()));
-    let said =
-        json!({ "paymentPspReference": psp, "pspReference": format!("REF{:013}", b.answers.len() + 1), "status": "received", "reference": body["reference"] });
+    let name = format!("REF{:013}", b.answers.len() + 1);
+    b.back.push(name.clone());
+    let said = json!({ "paymentPspReference": psp, "pspReference": name, "status": "received", "reference": body["reference"] });
     b.answers.insert(key, said.clone());
     Ok((StatusCode::CREATED, Json(said)))
 }
 
 async fn cancel(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
-    may(&headers)?;
-    books.lock().unwrap().cancels.push(body["paymentReference"].as_str().unwrap().into());
+    let mut b = books.lock().unwrap();
+    b.may(&headers, body["merchantAccount"].as_str())?;
+    b.cancels.push(body["paymentReference"].as_str().unwrap().into());
     Ok((StatusCode::CREATED, Json(json!({ "pspReference": "CAN1", "status": "received", "paymentReference": body["paymentReference"] }))))
 }
 
 async fn session(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
-    may(&headers)?;
     let mut b = books.lock().unwrap();
-    let key = headers["idempotency-key"].to_str().unwrap().to_string();
+    b.may(&headers, body["merchantAccount"].as_str())?;
+    let key = once(&headers);
     if let Some(said) = b.answers.get(&key) {
         return Ok((StatusCode::CREATED, Json(said.clone())));
     }
@@ -177,12 +204,12 @@ async fn session(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Jso
 
 /// A page to pay on. It says `active` until a test says something else.
 async fn pay_link(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
-    may(&headers)?;
     let mut b = books.lock().unwrap();
+    b.may(&headers, body["merchantAccount"].as_str())?;
     if b.down {
         return Err(no(StatusCode::SERVICE_UNAVAILABLE, "905", "Down for a moment"));
     }
-    let key = headers["idempotency-key"].to_str().unwrap().to_string();
+    let key = once(&headers);
     if let Some(said) = b.answers.get(&key) {
         return Ok((StatusCode::CREATED, Json(said.clone())));
     }
@@ -194,23 +221,23 @@ async fn pay_link(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Js
 }
 
 async fn link_state(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Path(id): Path<String>) -> Result<Said, Said> {
-    may(&headers)?;
     let b = books.lock().unwrap();
+    let n: usize = id.trim_start_matches("PLINK").parse().unwrap();
+    b.may(&headers, b.pages[n - 1].asked["merchantAccount"].as_str())?;
     if b.down {
         return Err(no(StatusCode::SERVICE_UNAVAILABLE, "905", "Down for a moment"));
     }
-    let n: usize = id.trim_start_matches("PLINK").parse().unwrap();
     Ok((StatusCode::OK, Json(json!({ "id": id, "status": b.pages[n - 1].status }))))
 }
 
 async fn close_link(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Result<Said, Said> {
-    may(&headers)?;
     assert_eq!(body, json!({ "status": "expired" }));
     let mut b = books.lock().unwrap();
+    let n: usize = id.trim_start_matches("PLINK").parse().unwrap();
+    b.may(&headers, b.pages[n - 1].asked["merchantAccount"].as_str())?;
     if b.down {
         return Err(no(StatusCode::SERVICE_UNAVAILABLE, "905", "Down for a moment"));
     }
-    let n: usize = id.trim_start_matches("PLINK").parse().unwrap();
     let page = &mut b.pages[n - 1];
     page.patched += 1;
     if page.closes && page.status == "active" {
@@ -223,15 +250,15 @@ async fn close_link(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, 
 async fn device(
     State(books): State<Arc<Mutex<Books>>>,
     headers: HeaderMap,
-    Path((_, device)): Path<(String, String)>,
+    Path((account, device)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Result<Said, Said> {
-    may(&headers)?;
     let ask = &body["SaleToPOIRequest"];
     let head = &ask["MessageHeader"];
     assert!(head["ServiceID"].as_str().unwrap().len() <= 10);
     assert_eq!(head["POIID"], device.as_str());
     let mut b = books.lock().unwrap();
+    b.may(&headers, Some(&account))?;
     let said = match head["MessageCategory"].as_str().unwrap() {
         "Payment" => {
             let sale = &ask["PaymentRequest"]["SaleData"]["SaleTransactionID"]["TransactionID"];
@@ -241,6 +268,9 @@ async fn device(
                 "PaymentResult": { "AmountsResp": { "AuthorizedAmount": ask["PaymentRequest"]["PaymentTransaction"]["AmountsReq"]["RequestedAmount"] } },
                 "SaleData": { "SaleTransactionID": { "TransactionID": sale } },
             });
+            let amount = ask["PaymentRequest"]["PaymentTransaction"]["AmountsReq"]["RequestedAmount"].as_f64().unwrap();
+            let reference = format!("TERM{}", b.terminal.len() + 1);
+            b.desk.push((account, reference, (amount * 100.0).round() as i64));
             b.terminal.insert(head["ServiceID"].as_str().unwrap().into(), said.clone());
             if b.terminal_silent || b.terminal_away {
                 return Err((StatusCode::GATEWAY_TIMEOUT, Json(Value::Null)));
@@ -268,9 +298,10 @@ async fn device(
     Ok((StatusCode::OK, Json(json!({ "SaleToPOIResponse": said }))))
 }
 
-async fn report(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap) -> Result<String, Said> {
-    may(&headers)?;
-    Ok(books.lock().unwrap().report.clone())
+async fn report(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Path((account, _)): Path<(String, String)>) -> Result<String, Said> {
+    let b = books.lock().unwrap();
+    b.may(&headers, Some(&account))?;
+    Ok(b.reports.get(&account).unwrap_or(&b.report).clone())
 }
 
 impl Fake {
@@ -304,6 +335,12 @@ impl Fake {
         self.books.lock().unwrap().stored.entry((account.into(), payer.into())).or_default().push(method);
     }
 
+    /// Somebody pays on a page.
+    pub fn pays(&self, account: &str, reference: &str, amount: i64, psp: &str) {
+        let taken = Taken { reference: reference.into(), psp: psp.into(), payer: String::new(), token: String::new(), amount, account: account.into() };
+        self.books.lock().unwrap().taken.push(taken);
+    }
+
     pub fn taken(&self) -> Vec<Taken> {
         self.books.lock().unwrap().taken.clone()
     }
@@ -333,13 +370,20 @@ impl Fake {
 
 /// One item of a standard notice, signed as Adyen signs it.
 pub fn item(event: &str, psp: &str, original: &str, reference: &str, amount: i64, success: bool, more: Value) -> Value {
+    item_of((ACCOUNT, NOTICE_KEY), event, psp, original, reference, amount, success, more)
+}
+
+/// The same for another merchant account and the key its notices are signed with.
+#[allow(clippy::too_many_arguments)]
+pub fn item_of(of: (&str, &str), event: &str, psp: &str, original: &str, reference: &str, amount: i64, success: bool, more: Value) -> Value {
+    let (account, key) = of;
     let currency = more["currency"].as_str().unwrap_or("USD").to_string();
-    let over = format!("{psp}:{original}:{ACCOUNT}:{reference}:{amount}:{currency}:{event}:{success}");
-    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&hex::decode(NOTICE_KEY).unwrap()).unwrap();
+    let over = format!("{psp}:{original}:{account}:{reference}:{amount}:{currency}:{event}:{success}");
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&hex::decode(key).unwrap()).unwrap();
     mac.update(over.as_bytes());
     let signature = base64::prelude::BASE64_STANDARD.encode(mac.finalize().into_bytes());
     let mut item = json!({
-        "additionalData": { "hmacSignature": signature }, "pspReference": psp, "originalReference": original, "merchantAccountCode": ACCOUNT, "merchantReference": reference,
+        "additionalData": { "hmacSignature": signature }, "pspReference": psp, "originalReference": original, "merchantAccountCode": account, "merchantReference": reference,
         "amount": { "value": amount, "currency": currency }, "eventCode": event, "success": success.to_string(), "eventDate": chrono::Utc::now().to_rfc3339(), "paymentMethod": "visa",
     });
     for (k, v) in more.as_object().into_iter().flatten() {
@@ -352,6 +396,13 @@ pub fn item(event: &str, psp: &str, original: &str, reference: &str, amount: i64
         }
     }
     item
+}
+
+/// The signature of a notice that is signed as a whole.
+pub fn sign_whole(body: &str, key: &str) -> String {
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&hex::decode(key).unwrap()).unwrap();
+    mac.update(body.as_bytes());
+    base64::prelude::BASE64_STANDARD.encode(mac.finalize().into_bytes())
 }
 
 pub struct Mover {
@@ -603,9 +654,7 @@ impl Mover {
     pub async fn token_notice(&self, body: Value) -> StatusCode {
         use tower::ServiceExt;
         let body = body.to_string();
-        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&hex::decode(NOTICE_KEY).unwrap()).unwrap();
-        mac.update(body.as_bytes());
-        let signature = base64::prelude::BASE64_STANDARD.encode(mac.finalize().into_bytes());
+        let signature = sign_whole(&body, NOTICE_KEY);
         let r = axum::http::Request::post(format!("/v1/payments/notices/{}", self.provider))
             .header("hmacsignature", signature)
             .body(axum::body::Body::from(body))

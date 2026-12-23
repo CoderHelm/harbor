@@ -8,12 +8,12 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    About, Answer, Charge, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage, hmac_sha256, same,
-    send, text,
+    About, Account, Answer, Charge, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage,
+    hmac_sha256, same, send, text,
 };
 
 const VERSION: &str = "2026-12-16.endive";
-const HOST: &str = "https://api.stripe.com/v1";
+pub const HOST: &str = "https://api.stripe.com/v1";
 /// Stripe forgets a key after 24 hours. Before that, asking again is always safe.
 const KEY_LASTS: Duration = Duration::hours(23);
 /// How old a signed notice may be.
@@ -22,6 +22,9 @@ const TOLERANCE: i64 = 300;
 pub struct Stripe {
     pub keys: Keys,
     pub http: reqwest::Client,
+    pub host: String,
+    /// On a server with many teams a notice is read again at Stripe, with the keys of the team.
+    pub team: bool,
 }
 
 type Form = Vec<(&'static str, String)>;
@@ -235,15 +238,30 @@ fn method_label(m: &Value) -> Option<(String, String, Option<NaiveDate>)> {
 }
 
 impl Stripe {
+    /// The account these keys belong to.
+    pub async fn account(&self) -> Result<Account, Answer> {
+        let reply = self.get("/account", &[]).await?;
+        match (reply.status, text(&reply.body, "/id")) {
+            (200, Some(reference)) => Ok(Account { reference, live: self.keys.api_key.contains("_live_") }),
+            (200, None) => Err(Answer::Unknown { why: "Stripe did not say whose keys these are.".into() }),
+            _ => Err(trouble(&reply)),
+        }
+    }
+
     async fn post(&self, path: &str, form: &Form, key: String) -> Result<Reply, Answer> {
         send(
-            self.http.post(format!("{HOST}{path}")).bearer_auth(&self.keys.api_key).header("Stripe-Version", VERSION).header("Idempotency-Key", key).form(form),
+            self.http
+                .post(format!("{}{path}", self.host))
+                .bearer_auth(&self.keys.api_key)
+                .header("Stripe-Version", VERSION)
+                .header("Idempotency-Key", key)
+                .form(form),
         )
         .await
     }
     async fn get(&self, path: &str, query: &[(&str, String)]) -> Result<Reply, Answer> {
         let query: Vec<String> = query.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        send(self.http.get(format!("{HOST}{path}?{}", query.join("&"))).bearer_auth(&self.keys.api_key).header("Stripe-Version", VERSION)).await
+        send(self.http.get(format!("{}{path}?{}", self.host, query.join("&"))).bearer_auth(&self.keys.api_key).header("Stripe-Version", VERSION)).await
     }
 
     /// Every item of a list, page after page.
@@ -438,11 +456,29 @@ impl Provider for Stripe {
         if !signed(header, body, &self.keys.notice_secret, Utc::now().timestamp()) {
             return Answer::Refused { why: "The signature is not right.".into() };
         }
-        let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::Refused { why: "The notice could not be read.".into() } };
+        let Ok(mut v) = serde_json::from_slice::<Value>(body) else { return Answer::Refused { why: "The notice could not be read.".into() } };
+        if self.team {
+            // It names no account, so it counts only as Stripe tells it to these keys.
+            let Some(id) = text(&v, "/id").filter(|id| id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')) else {
+                return Answer::Refused { why: "The notice has no id.".into() };
+            };
+            match self.get(&format!("/events/{id}"), &[]).await {
+                Ok(reply) if reply.status == 200 => v = reply.body,
+                Ok(reply) => return trouble(&reply),
+                Err(answer) => return answer,
+            }
+        }
         let (Some(id), Some(kind)) = (text(&v, "/id"), text(&v, "/type")) else { return Answer::Refused { why: "The notice has no id.".into() } };
         or(self.about(&kind, v.pointer("/data/object").unwrap_or(&Value::Null)).await, |about| {
             Answer::Notices(vec![Notice { id, kind, about, seen: Default::default() }])
         })
+    }
+
+    async fn works(&self) -> Answer {
+        match self.account().await {
+            Ok(account) => Answer::Works { note: format!("Stripe knows the account {}.", account.reference), account: Some(account) },
+            Err(answer) => answer,
+        }
     }
 }
 

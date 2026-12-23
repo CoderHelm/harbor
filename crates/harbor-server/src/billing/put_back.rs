@@ -66,9 +66,9 @@ struct Asked {
     terminal_id: Option<Uuid>,
 }
 
-/// Whether this Harbor keeps marks. The demo takes no real money, and neither does a team yet.
+/// Whether this Harbor keeps marks. The demo takes no real money, and neither do invented people.
 fn watched(app: &App) -> bool {
-    app.place.is_none() && app.team.is_none()
+    app.place.is_none() && app.team.as_ref().is_none_or(|t| !t.invents())
 }
 
 /// Asking what became of a charge can send it again, so that counts too.
@@ -116,6 +116,13 @@ async fn found(app: &App, why: &str) -> Result<()> {
         event(&mut tx, &harbor(), "billing.put_back", ("put_back", id), 1, json!({})).await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// Lets payments wait for a person after something that Harbor itself did, if there ever was a payment provider.
+pub(crate) async fn wait(db: &mut PgConnection, why: &str) -> Result<()> {
+    let sql = "INSERT INTO billing.put_back (id, why) SELECT $1, $2 WHERE EXISTS (SELECT 1 FROM billing.provider_account WHERE provider <> $3) ON CONFLICT DO NOTHING";
+    sqlx::query(sql).bind(Uuid::now_v7()).bind(why).bind(PRETEND).execute(db).await?;
     Ok(())
 }
 

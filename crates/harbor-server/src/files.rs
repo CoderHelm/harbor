@@ -33,8 +33,21 @@ pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "phot
 
 /// What a team may keep. The last ones are read by functions that know the team from the
 /// place in the store, so what a team writes there can only ever be its own.
-pub(crate) const TEAM_KINDS: &[&str] =
-    &["imports", "exports", "jobs", "moves", "photos", "images", "events", "directory/requests", "directory/answers", "directory/public"];
+pub(crate) const TEAM_KINDS: &[&str] = &[
+    "imports",
+    "exports",
+    "jobs",
+    "moves",
+    "photos",
+    "images",
+    "events",
+    "directory/requests",
+    "directory/answers",
+    "directory/public",
+    "payments/asks",
+    "payments/answers",
+    "asked",
+];
 
 /// Where a browser sends a file.
 pub enum Upload {
@@ -317,7 +330,9 @@ mod tests {
             team.put(its, vec![1]).await.unwrap();
             assert_eq!(whole.get(whole_key).await.unwrap(), Some(vec![1]), "{its}");
         }
-        for key in ["directory/other", "directory/publicity/1", "mail/requests/1.json", "hosted/1.json", "updates/requests/1.json"] {
+        for key in
+            ["directory/other", "directory/publicity/1", "payments/demo/1", "payments/1", "mail/requests/1.json", "hosted/1.json", "updates/requests/1.json"]
+        {
             assert!(team.put(key, vec![]).await.is_err(), "{key}");
         }
         whole.remove_under("imports/a/").await.unwrap();

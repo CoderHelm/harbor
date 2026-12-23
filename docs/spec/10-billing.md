@@ -183,6 +183,16 @@ Links to pay that were opened since are named in the list for a person to look u
 
 The functions that reach the database have no way out to the internet. A question for a provider is a small file under `payments/asks/`. A function outside the network, which is the only one that may read the provider's keys, asks it and leaves the answer as a file that starts the worker. It cannot reach the database.
 
+### On a server with many teams
+
+No payment provider can be switched on there yet. What keeps the teams apart is built, and tried with pretend providers:
+
+- **Keys belong to a team and one of its provider accounts.** The server finds them by those two ids. On AWS each is a secret `<name>-payments-teams/<team>/<provider account>`, read with credentials for that team alone. On a plain machine it is a file `<team>/<provider account>.json` in the folder of `HARBOR_TEAM_PAYMENT_KEYS`. Each holds one entry, such as `{ "api_key": "...", "notice_secret": "..." }`, and whoever runs the server puts it there.
+- **An account is claimed before it is used.** Harbor asks the provider whose keys these are, and writes the account down for this team in the main database. A second team that comes with the same account is refused. So is one whose provider does not say.
+- **Only the database a team works with asks a provider.** A copy, one that is kept after a restore and one to practice in do not.
+- **After a restore, or when a closed team is opened again,** payments wait for a person, as above.
+- **Closing a team** ends every open page to pay first. Its keys are thrown away only when the team is deleted.
+
 ### In the demo
 
 A copy of [the public demo](../demo.md#what-billing-does-in-a-demo) has only the pretend provider. Its questions are answered inside the program and none is written to `payments/asks/`. On AWS a demo is made without the function that calls providers and without the secret for their keys.

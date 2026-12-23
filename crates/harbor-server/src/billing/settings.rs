@@ -13,11 +13,12 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::provider::{PROVIDERS, refused};
+use super::provider::{PRETEND, PROVIDERS, refused};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
+use crate::hosted::teams::paying::NOT_TRIED;
 
 /// The steps a club starts with. It can change every one.
 const STEPS: &[(i32, &str, Option<&str>)] = &[
@@ -618,6 +619,15 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
                 return Err(Error::invalid("kinds", "Choose cards, bank debits or both."));
             }
             let new = account.unwrap_or_else(Uuid::now_v7);
+            // The keys of a team are found by its id, so no name of any keys is taken from anybody.
+            let key_name = if app.team.is_some() { "" } else { key_name.as_str() };
+            if *on && app.team.is_some() && provider != PRETEND {
+                let tried: Option<bool> =
+                    sqlx::query_scalar("SELECT claim IS NOT NULL FROM billing.provider_account WHERE id = $1").bind(new).fetch_optional(&mut **tx).await?;
+                if tried != Some(true) {
+                    return Err(Error::conflict(NOT_TRIED));
+                }
+            }
             let taken: Option<i32> = sqlx::query_scalar(
                 "SELECT 1 FROM billing.provider_account WHERE club_id = $1 AND provider = $2 AND state = 'on' AND kinds && $3 AND id <> $4 LIMIT 1",
             )
