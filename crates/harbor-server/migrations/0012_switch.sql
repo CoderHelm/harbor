@@ -63,11 +63,7 @@ CREATE TABLE platform.move_turn (
   started_by    jsonb NOT NULL,
   started_at    timestamptz NOT NULL DEFAULT now(),
   switched_at   timestamptz,
-  -- who said that the current system no longer bills them, and which payers were on the list then
-  off_by        jsonb,
-  off_at        timestamptz,
-  off_payers    uuid[] NOT NULL DEFAULT '{}',
-  -- who let Harbor charge them, after an export made since then agreed
+  -- who confirmed that the current system no longer bills them
   confirmed_by  jsonb,
   confirmed_at  timestamptz,
   returned_by   jsonb,
@@ -75,7 +71,6 @@ CREATE TABLE platform.move_turn (
   returned_at   timestamptz,
   CHECK (state NOT IN ('switched', 'returning', 'back', 'closed') OR (switched_at IS NOT NULL AND snapshot_key IS NOT NULL)),
   CHECK (NOT rehearsal OR confirmed_at IS NULL),
-  CHECK (confirmed_at IS NULL OR off_at IS NOT NULL),
   CHECK (what = 'classes' OR activities = '{}')
 );
 CREATE UNIQUE INDEX move_turn_club ON platform.move_turn (move_id) WHERE what = 'club' AND state IN ('switching', 'switched', 'returning');
@@ -340,24 +335,6 @@ ALTER TABLE platform.import_batch
   ADD COLUMN chosen jsonb,
   -- the last import before this move switches. It may write what the freeze holds back
   ADD COLUMN last_for uuid REFERENCES platform.move (id);
-
--- Somebody said that nobody was ever billed for a membership that began long ago. With another first day it is
--- another question.
-CREATE TABLE platform.never_billed (
-  id          uuid PRIMARY KEY,
-  source      text NOT NULL,
-  -- its number in the other system
-  source_key  text NOT NULL,
-  starts_on   date NOT NULL,
-  batch_id    uuid NOT NULL REFERENCES platform.import_batch (id),
-  -- as they signed it
-  name        text NOT NULL CHECK (trim(name) <> ''),
-  actor       jsonb NOT NULL,
-  said_at     timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (source, source_key, starts_on)
-);
--- What the last check found to ask about.
-ALTER TABLE platform.import_batch ADD COLUMN never_billed jsonb;
 CREATE INDEX import_batch_source ON platform.import_batch (source, created_at DESC) WHERE source IS NOT NULL;
 
 -- When a complete export no longer had it. The record itself stays.
@@ -542,29 +519,15 @@ BEGIN
 END $$;
 
 -- Ways to pay are looked up and stored here before Harbor charges anybody with them, so staff may
--- always work on them. Only an import has to stop once Harbor runs the club's payments, and it always
--- did where no other system is named. The first import of such a club names the clubs it may still fill.
+-- always work on them. Only an import has to stop once Harbor runs the club's payments.
 CREATE FUNCTION platform.guard_method() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE a record; filling uuid[];
 BEGIN
   PERFORM platform.steady();
   IF coalesce(current_setting('harbor.follows', true), '') = 'on' THEN
-    filling := coalesce(nullif(current_setting('harbor.first_ways', true), ''), '{}')::uuid[];
-    -- the payer it is taken from has a say as well
-    FOR a IN SELECT club_id, person_id FROM billing.account WHERE id = NEW.account_id OR (TG_OP = 'UPDATE' AND id = OLD.account_id) LOOP
-      PERFORM platform.guard(coalesce(platform.runner(a.club_id, 'payments', a.person_id), CASE WHEN a.club_id = ANY(filling) THEN 'there' ELSE 'here' END), 'payments');
-    END LOOP;
+    PERFORM platform.guard(platform.runner(a.club_id, 'payments', a.person_id), 'payments') FROM billing.account a WHERE a.id = NEW.account_id;
   END IF;
   RETURN NEW;
 END $$;
-
--- Clubs that were always run by Harbor and have no way to pay yet but those that this import brought itself.
-CREATE FUNCTION platform.first_ways(batch uuid) RETURNS uuid[] LANGUAGE sql STABLE AS $$
-  SELECT coalesce(array_agg(c.id), '{}') FROM platform.club c
-  WHERE NOT EXISTS (SELECT 1 FROM platform.run_by r WHERE r.club_id = c.id AND r.area = 'payments' AND r.activity_id IS NULL)
-    AND NOT EXISTS (SELECT 1 FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = c.id
-      AND NOT EXISTS (SELECT 1 FROM platform.import_record i WHERE i.target_id = m.id AND i.file = 'payment_methods' AND i.batch_id = batch))
-$$;
 
 -- How a bill is shared may be set up under either system, but not while one hands over to the other.
 CREATE FUNCTION platform.guard_split() RETURNS trigger LANGUAGE plpgsql AS $$

@@ -1,3 +1,55 @@
+-- Who said that the current system no longer bills them, and which payers were on the list then. The confirmation
+-- comes after it, with an export made since. One from before this change said both at once.
+ALTER TABLE platform.move_turn
+  ADD COLUMN off_by     jsonb,
+  ADD COLUMN off_at     timestamptz,
+  ADD COLUMN off_payers uuid[] NOT NULL DEFAULT '{}';
+UPDATE platform.move_turn SET off_by = confirmed_by, off_at = confirmed_at WHERE confirmed_at IS NOT NULL;
+ALTER TABLE platform.move_turn ADD CONSTRAINT move_turn_off_first CHECK (confirmed_at IS NULL OR off_at IS NOT NULL);
+
+-- Somebody said that nobody was ever billed for a membership that began long ago. With another first day it is
+-- another question.
+CREATE TABLE platform.never_billed (
+  id          uuid PRIMARY KEY,
+  source      text NOT NULL,
+  -- its number in the other system
+  source_key  text NOT NULL,
+  starts_on   date NOT NULL,
+  batch_id    uuid NOT NULL REFERENCES platform.import_batch (id),
+  -- as they signed it
+  name        text NOT NULL CHECK (trim(name) <> ''),
+  actor       jsonb NOT NULL,
+  said_at     timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (source, source_key, starts_on)
+);
+-- What the last check found to ask about.
+ALTER TABLE platform.import_batch ADD COLUMN never_billed jsonb;
+
+-- Ways to pay are looked up and stored here before Harbor charges anybody with them, so staff may
+-- always work on them. Only an import has to stop once Harbor runs the club's payments, and it always
+-- did where no other system is named. The first import of such a club names the clubs it may still fill.
+CREATE OR REPLACE FUNCTION platform.guard_method() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE a record; filling uuid[];
+BEGIN
+  PERFORM platform.steady();
+  IF coalesce(current_setting('harbor.follows', true), '') = 'on' THEN
+    filling := coalesce(nullif(current_setting('harbor.first_ways', true), ''), '{}')::uuid[];
+    -- the payer it is taken from has a say as well
+    FOR a IN SELECT club_id, person_id FROM billing.account WHERE id = NEW.account_id OR (TG_OP = 'UPDATE' AND id = OLD.account_id) LOOP
+      PERFORM platform.guard(coalesce(platform.runner(a.club_id, 'payments', a.person_id), CASE WHEN a.club_id = ANY(filling) THEN 'there' ELSE 'here' END), 'payments');
+    END LOOP;
+  END IF;
+  RETURN NEW;
+END $$;
+
+-- Clubs that were always run by Harbor and have no way to pay yet but those that this import brought itself.
+CREATE FUNCTION platform.first_ways(batch uuid) RETURNS uuid[] LANGUAGE sql STABLE AS $$
+  SELECT coalesce(array_agg(c.id), '{}') FROM platform.club c
+  WHERE NOT EXISTS (SELECT 1 FROM platform.run_by r WHERE r.club_id = c.id AND r.area = 'payments' AND r.activity_id IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = c.id
+      AND NOT EXISTS (SELECT 1 FROM platform.import_record i WHERE i.target_id = m.id AND i.file = 'payment_methods' AND i.batch_id = batch))
+$$;
+
 -- Balances an import could not bring. A lost credit would charge its payer too much on the first day, and nobody
 -- would ask for a lost debt, so each waits for a person.
 CREATE TABLE platform.balance_out (
@@ -67,11 +119,12 @@ CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS b
   END
 $$;
 
+-- Somebody who pays in person is not charged by a system, and a payment that was taken is only written down.
 CREATE OR REPLACE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE payer record; r jsonb := to_jsonb(NEW);
 BEGIN
   IF TG_TABLE_NAME = 'invoice' AND (r ->> 'kind' <> 'invoice' OR r ->> 'period_start' IS NULL AND r ->> 'run_id' IS NULL)
-    OR TG_TABLE_NAME = 'payment' AND r ->> 'how' NOT IN ('card', 'bank') THEN
+    OR TG_TABLE_NAME = 'payment' AND (r ->> 'how' NOT IN ('card', 'bank') OR r ->> 'cause' IN ('desk', 'history') OR r ->> 'cause' = 'link' AND r ->> 'state' = 'paid') THEN
     RETURN NEW;
   END IF;
   IF TG_TABLE_NAME = 'invoice' AND platform.import_open(NEW.club_id) THEN
