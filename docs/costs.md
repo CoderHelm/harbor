@@ -19,9 +19,7 @@ Aurora Serverless is billed by capacity units and by the hour. A unit is [$0.12 
 | `0.5`, which you get when you change nothing | It stays awake at half a unit | 0.5 × $0.12 × 730 hours = **$43.80** |
 | `1` | It stays awake at one unit | 1 × $0.12 × 730 hours = **$87.60** |
 
-The database never sleeps unless you ask for it. To try Harbor out for less, set `DatabaseMin` to `0`. The database then sleeps after 30 minutes without use, and AWS charges [nothing for capacity while it sleeps](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html). What is left is storage, and about half an hour awake each day for tidying up.
-
-The first person after that waits about 15 seconds, or 30 and more after a whole day. In a club that is open, that is somebody standing at the door in the morning, so do not use it there.
+`0` lets AWS put the database to sleep after 30 minutes without use. **An install for a club does not save anything with it today.** Harbor looks every five minutes for payments that wait for an answer, for billing runs to go on with and for files of a system you still use, and each look keeps the database awake. Only a [public demo](demo.md) does without that work, and sleeps.
 
 An update keeps the choice an install was made with. To change an older one, set `DatabaseMin` when you update the stack.
 
