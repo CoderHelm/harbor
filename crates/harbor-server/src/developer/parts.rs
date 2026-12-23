@@ -249,6 +249,7 @@ pub enum PaymentPurpose {
 }
 
 /// Who asks for a change: written to the audit log and the event, as for staff.
+#[derive(Clone, Copy)]
 pub struct Asker<'a> {
     pub person: Uuid,
     pub actor: &'a Value,

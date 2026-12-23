@@ -270,7 +270,7 @@ impl Parts for Sample {
 
     fn join<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, ask: &'a JoinAsk, return_url: &'a str) -> Later<'a, JoinedPlan> {
         Box::pin(async move {
-            let q = self.quote(&mut *tx, by.person, ask).await?;
+            let q = self.quote(&mut *tx, by, ask).await?;
             let account: Uuid = sqlx::query_scalar(
                 "INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ($1, $2, $3, $4)
                  ON CONFLICT (person_id, club_id, currency) DO UPDATE SET currency = excluded.currency RETURNING id",
