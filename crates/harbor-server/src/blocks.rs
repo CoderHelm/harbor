@@ -38,9 +38,13 @@ const ROWS: &str =
     "SELECT b.id, b.version, b.club_id, c.name AS club, b.scope, b.reason, b.starts_on, b.ends_on, coalesce(b.made_by->>'name', '') AS by, b.lifted_at
     FROM people.block b LEFT JOIN platform.club c ON c.id = b.club_id";
 
+/// The day it is where the block holds. For every club it is the earliest of theirs, so a block made now holds now at each of them.
+const TODAY: &str =
+    "(SELECT least(current_date, min((now() AT TIME ZONE t.time_zone)::date)) FROM platform.club t WHERE b.club_id IS NULL OR t.id = b.club_id)";
+
 /// The blocks that hold now or are still to come.
 pub async fn of(db: &mut PgConnection, person: Uuid) -> Result<Vec<Block>> {
-    let sql = format!("{ROWS} WHERE b.person_id = $1 AND b.lifted_at IS NULL AND (b.ends_on IS NULL OR b.ends_on >= current_date) ORDER BY b.starts_on, b.id");
+    let sql = format!("{ROWS} WHERE b.person_id = $1 AND b.lifted_at IS NULL AND (b.ends_on IS NULL OR b.ends_on >= {TODAY}) ORDER BY b.starts_on, b.id");
     Ok(sqlx::query_as(crate::db::fixed(sql)).bind(person).fetch_all(db).await?)
 }
 
@@ -81,25 +85,21 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         let known: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM platform.club WHERE id = $1").bind(club).fetch_optional(&mut **tx).await?;
         known.ok_or_else(|| Error::invalid("club_id", "There is no such club."))?;
     }
-    // One for every club holds from now on where the day began last.
-    let today: NaiveDate =
-        sqlx::query_scalar("SELECT coalesce(min((now() AT TIME ZONE time_zone)::date), current_date) FROM platform.club WHERE id = coalesce($1, id)")
-            .bind(body.club_id)
-            .fetch_one(&mut **tx)
-            .await?;
-    if body.ends_on.is_some_and(|d| d < today) {
+    let (from,): (NaiveDate,) =
+        sqlx::query_as(crate::db::fixed(format!("SELECT {TODAY} FROM (SELECT $1::uuid AS club_id) b"))).bind(body.club_id).fetch_one(&mut **tx).await?;
+    if body.ends_on.is_some_and(|d| d < from) {
         return Err(Error::invalid("ends_on", "Choose today or a later day."));
     }
     let (block, actor) = (Uuid::now_v7(), caller.actor());
-    sqlx::query("INSERT INTO people.block (id, person_id, club_id, scope, reason, starts_on, ends_on, made_by) VALUES ($1, $2, $3, $4, $5, $8, $6, $7)")
+    sqlx::query("INSERT INTO people.block (id, person_id, club_id, scope, reason, starts_on, ends_on, made_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
         .bind(block)
         .bind(person)
         .bind(body.club_id)
         .bind(&scope)
         .bind(reason)
+        .bind(from)
         .bind(body.ends_on)
         .bind(&actor)
-        .bind(today)
         .execute(&mut **tx)
         .await?;
     let made: Block = sqlx::query_as(crate::db::fixed(format!("{ROWS} WHERE b.id = $1"))).bind(block).fetch_one(&mut **tx).await?;
