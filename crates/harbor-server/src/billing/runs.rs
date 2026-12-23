@@ -1347,13 +1347,15 @@ pub async fn held_back(app: &App, club: &Club) -> Result<()> {
     .fetch_all(&app.pool)
     .await?;
     let actor = harbor();
+    let mut went = Ok(());
     for (item, run, month) in held {
         let run = Run { app, id: run, club, month, actor: &actor, deadline: None };
         if let Err(e) = run.charge(item).await {
             tracing::error!(%item, error = %e, "a bill that had to wait could not be charged");
+            went = Err(e);
         }
     }
-    Ok(())
+    went
 }
 
 #[derive(Serialize, FromRow, ToSchema)]

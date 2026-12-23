@@ -193,7 +193,7 @@ pub(crate) async fn read_earlier(pool: &PgPool) -> Result<()> {
         .fetch_all(&mut *tx)
         .await?;
         if found.is_empty() {
-            return Ok(());
+            return if left.is_empty() { Ok(()) } else { Err(Error::Broken(anyhow::anyhow!("{} earlier payments could not be read", left.len()))) };
         }
         for e in &found {
             let mut one = tx.begin().await?;

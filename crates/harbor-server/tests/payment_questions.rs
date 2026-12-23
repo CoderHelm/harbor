@@ -1535,3 +1535,52 @@ async fn a_payment_is_stopped_in_a_bucket_too(pool: PgPool) {
     b.record().await;
     assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("missed", 0));
 }
+
+#[derive(Clone, Default)]
+struct Lines(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Lines {
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend(line);
+        Ok(line.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The lines that set off the alarm, as the function on AWS writes them.
+async fn alarms(app: &App) -> (Vec<&'static str>, Vec<Value>) {
+    let lines = Lines::default();
+    let to = lines.clone();
+    let log = tracing_subscriber::fmt().json().without_time().with_writer(move || to.clone()).finish();
+    let quiet = tracing::subscriber::set_default(log);
+    let left = harbor::billing::daily(app).await;
+    drop(quiet);
+    let all = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+    let all = all.lines().map(|l| serde_json::from_str::<Value>(l).unwrap());
+    (left, all.filter(|l| l["fields"]["alarm"].is_string()).collect())
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn regular_work_that_stays_undone_sets_off_an_alarm(pool: PgPool) {
+    let b = bucket(pool).await;
+    let app = App { work: Work::Caller, ..b.w.app.clone() };
+    assert_eq!(alarms(&app).await, (vec![], vec![]));
+
+    run(&b, "ALTER TABLE billing.payout_line RENAME TO payout_line_away").await;
+    let (left, lines) = alarms(&app).await;
+    assert_eq!((left, lines.len()), (vec!["payouts"], 1));
+    let said = lines[0]["fields"].as_object().unwrap();
+    assert_eq!(said.keys().map(String::as_str).collect::<HashSet<_>>(), HashSet::from(["alarm", "club", "message", "what"]));
+    assert_eq!((said["alarm"].as_str(), said["club"].as_str().unwrap().contains(&b.w.club.to_string())), (Some("billing_work"), true));
+    run(&b, "ALTER TABLE billing.payout_line_away RENAME TO payout_line").await;
+
+    // What fails once and then works is nobody's trouble.
+    run(&b, "CREATE SEQUENCE tries").await;
+    run(&b, "CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT CASE WHEN nextval('tries') = 1 THEN 1 / (nextval('tries') - 2) = 1 ELSE true END $$").await;
+    assert_eq!(alarms(&app).await, (vec![], vec![]));
+    let tried: i64 = sqlx::query_scalar("SELECT last_value FROM tries").fetch_one(&b.w.pool).await.unwrap();
+    assert!(tried > 2, "it failed once and was tried again");
+}

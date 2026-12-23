@@ -1523,7 +1523,9 @@ async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
         About::Charge { reference, outcome: Outcome::Paid { provider_ref, .. }, .. } => {
             look_again(app, account, Again::Paid { provider_ref, payment: *reference }).await;
         }
-        _ if outcome == "waiting" => look_again(app, account, Again::Waits(&id)).await,
+        _ if outcome == "waiting" => {
+            look_again(app, account, Again::Waits(&id)).await;
+        }
         _ => {}
     }
     app.publish().await;
@@ -1710,7 +1712,7 @@ async fn read_again(tx: &mut PgConnection, account: Uuid, notice: &str) -> Resul
 
 /// Two notices about one payment can be saved in the same moment, and neither sees the other. So each looks
 /// once more when it is saved, and the later one finds both. What this misses is left to the daily work.
-async fn look_again(app: &App, account: Uuid, heard: Again<'_>) {
+async fn look_again(app: &App, account: Uuid, heard: Again<'_>) -> bool {
     let done = async {
         let mut tx = app.pool.begin().await?;
         let read = match heard {
@@ -1723,8 +1725,12 @@ async fn look_again(app: &App, account: Uuid, heard: Again<'_>) {
         tx.commit().await?;
         Ok::<_, Error>(())
     };
-    if let Err(e) = done.await {
-        tracing::error!(%account, error = %e, "a payment notice that waits could not be read again");
+    match done.await {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::error!(%account, error = %e, "a payment notice that waits could not be read again");
+            false
+        }
     }
 }
 
@@ -1747,11 +1753,14 @@ pub async fn left_waiting(app: &App) -> Result<()> {
     )
     .fetch_all(&app.pool)
     .await?;
+    let mut left = 0;
     for (account, notice) in rows {
-        look_again(app, account, Again::Waits(&notice)).await;
+        if !look_again(app, account, Again::Waits(&notice)).await {
+            left += 1;
+        }
     }
     app.publish().await;
-    Ok(())
+    if left == 0 { Ok(()) } else { Err(Error::Broken(anyhow::anyhow!("{left} payment notices could not be read"))) }
 }
 
 /// Ends a way to pay that the provider no longer has.
