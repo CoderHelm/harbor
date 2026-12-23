@@ -15,7 +15,7 @@
 
 .hero { position: relative; background: #17181c; color: #fff; color-scheme: dark; }
 .hero .photo img { height: clamp(620px, calc(100svh - 64px), 860px); object-position: 50% 40%; }
-.hero::after { content: ""; position: absolute; inset: 45% 0 0; background: linear-gradient(to top, rgb(10 11 14 / .72), transparent); }
+.hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, rgb(8 14 28 / .8), rgb(8 14 28 / .52) 42%, transparent 72%); }
 .hero .wrap { position: absolute; inset: auto 0 0; z-index: 1; padding-bottom: 64px; }
 .hero h1 { max-width: 14em; font-size: clamp(40px, 5vw, 72px); line-height: 1.04; letter-spacing: -.034em; color: #fff; }
 .hero p { max-width: 560px; margin-top: 18px; font-size: 20px; line-height: 30px; color: #fff; }
