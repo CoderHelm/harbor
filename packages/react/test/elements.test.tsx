@@ -194,6 +194,16 @@ test("a purchase begun in another window is found when joining is refused", asyn
   expect((await screen.findAllByRole("button", { name: "Continue with One Club" })).length).toBeGreaterThan(0);
 });
 
+test("a next bill for two months has the whole sum and a line for each", async () => {
+  const w = world({ signedIn: true }), usd = (amount_minor: number) => ({ amount_minor, currency: "USD" });
+  const month = (from: string, to: string) => ({ what: "Family", from, to, amount: usd(28900) });
+  w.state.next_payment = { on: "2030-02-01", amount: usd(57800), parts: [month("2030-01-01", "2030-01-31"), month("2030-02-01", "2030-02-28")] };
+  const { container } = render(<w.Wrap><Account /></w.Wrap>);
+  await screen.findByText("$578.00 on Feb 1, 2030");
+  for (const text of ["Family, Jan 1, 2030 to Jan 31, 2030: $289.00", "Family, Feb 1, 2030 to Feb 28, 2030: $289.00"]) expect(screen.getByText(text)).toBeTruthy();
+  await clean(container);
+});
+
 test("a membership that is not paid yet says so in the account", async () => {
   const w = world({ signedIn: true });
   w.state.unpaid = "on_its_way";
