@@ -1,0 +1,60 @@
+name: Load
+on:
+  push:
+    branches: ["try-*"]
+permissions:
+  contents: read
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      DATABASE_URL: postgres://harbor:harbor@127.0.0.1:5432/harbor
+      HARBOR_FILES: /tmp/files
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: nproc; free -m; lscpu | grep 'Model name'
+      - run: npm ci && npm run build
+        working-directory: web
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && cargo build --release --locked
+      - name: The clubs
+        run: |
+          docker run -d --name pg -p 5432:5432 -e POSTGRES_USER=harbor -e POSTGRES_PASSWORD=harbor postgres:16-alpine -c shared_preload_libraries=pg_stat_statements,auto_explain -c shared_buffers=256MB -c effective_cache_size=640MB -c max_wal_size=4GB -c auto_explain.log_min_duration=-1 -c random_page_cost=1.1
+          until docker exec pg pg_isready -U harbor; do sleep 1; done; sleep 3
+          time ./target/release/harbor migrate
+          time ./target/release/harbor demo --people 100000 > /tmp/demo.txt; tail -5 /tmp/demo.txt
+          time docker exec -i pg psql -U harbor harbor < load/seed.sql
+          docker exec pg psql -U harbor harbor -c 'CREATE EXTENSION pg_stat_statements'
+      - name: Measure
+        run: |
+          links() { A=""; for n in 1 2 3 4; do A="$A --link $(./target/release/harbor sign-in-link "load$n@example.com" --name "Load $n" | grep -o 'http.*')"; done; echo "$A"; }
+          serve() { ./target/release/harbor serve > /tmp/serve.log 2>&1 & curl --retry 60 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4600/v1/health; }
+          sql() { docker exec -i pg psql -U harbor harbor "$@"; }
+          serve
+          echo "== one after the other, the whole machine for the database"
+          node load/run.mjs $(links) --mix day --rate 5 --seconds 60 || true
+          sql -c "ALTER SYSTEM SET auto_explain.log_min_duration='60ms'" -c "ALTER SYSTEM SET auto_explain.log_analyze=on" -c "ALTER SYSTEM SET auto_explain.log_buffers=on" -c "SELECT pg_reload_conf()"
+          docker update --cpus 0.5 --memory 1g --memory-swap 1g pg
+          echo "== plans, half a processor and 1 GB"
+          node load/run.mjs $(links) --mix first --rate 4 --seconds 90 || true
+          docker logs pg > /tmp/plans.log 2>&1
+          sql -c "ALTER SYSTEM SET auto_explain.log_min_duration=-1" -c "SELECT pg_reload_conf()"
+          for size in "0.5 1g" "2 4g"; do set -- $size; docker update --cpus $1 --memory $2 --memory-swap $2 pg
+            for mix in day opening first; do for rate in 25 50 100 200; do
+              sql -qc 'SELECT pg_stat_statements_reset()' > /dev/null
+              extra=""; [ "$mix $rate" = "first 50" ] && extra="--billing"
+              echo "== database $1 processors, $2; $mix; $rate"
+              timeout 400 node load/run.mjs $(links) --mix $mix --rate $rate --seconds 45 $extra || true
+            done; done
+            sql -c "SELECT calls, round(mean_exec_time::numeric,1) mean, round(max_exec_time::numeric) max, round(total_exec_time::numeric/1000,1) total_s, left(regexp_replace(query,'\s+',' ','g'),200) q FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 25"
+          done
+          grep -i error /tmp/serve.log | sort | uniq -c | sort -rn | head -20
+      - name: Slow plans
+        if: always()
+        run: grep -c 'duration:' /tmp/plans.log; head -c 900000 /tmp/plans.log
