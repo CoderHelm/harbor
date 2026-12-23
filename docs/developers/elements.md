@@ -1,6 +1,6 @@
 # Elements
 
-The schedule, plans, joining, booking, receipts and paying show the invented club that `./dev` starts. In a club's own Harbor receipts and paying answer with the club's bills. The other parts answer `not_ready`, and an element then says so.
+The schedule, plans, joining, booking, receipts and paying show the invented club that `./dev` starts. In a club's own Harbor the plans are the ones it has published, and receipts and paying answer with the club's bills. The other parts answer `not_ready`, and an element then says so.
 
 Put them inside one `<HarborProvider>`. They work in React 18 and 19, with server rendering, and with a content policy that allows no inline style or script.
 

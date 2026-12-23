@@ -19,6 +19,7 @@ use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
 use super::provider::{About, Ask, Notice, StorePage, What};
 use super::{agreements, settings};
+use crate::address::Address;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
@@ -431,7 +432,14 @@ pub struct NewMethod {
 /// Ask the club's provider for a page where a card or bank account can be stored.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/methods", operation_id = "storePaymentMethod", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewMethod,
     responses((status = 201, body = StoreSetup), (status = 409, body = Problem)))]
-pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewMethod>) -> Result<Answer> {
+pub async fn store(
+    State(app): State<App>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    from: Address,
+    headers: HeaderMap,
+    Json(body): Json<NewMethod>,
+) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     if !["card", "bank"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
@@ -444,7 +452,7 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let (setup, ask) = begin_store(tx, &payer, &body.kind, |setup| format!("{origin}/billing/stored/{setup}")).await?;
     match body.agreed.as_deref() {
         Some(version) => {
-            let by = agreements::Given { version, how: "desk", headers: &headers, by: caller.actor() };
+            let by = agreements::Given { version, how: "desk", from: &from, headers: &headers, by: caller.actor() };
             agreements::keep(tx, &payer, setup, &body.kind, by).await?;
         }
         None if body.kind == "bank" => {

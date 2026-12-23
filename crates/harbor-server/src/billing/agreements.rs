@@ -13,6 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::invoices::Payer;
+use crate::address::Address;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Problem, Result};
@@ -34,6 +35,7 @@ pub(crate) struct Given<'a> {
     pub version: &'a str,
     /// `link` or `desk`.
     pub how: &'a str,
+    pub from: &'a Address,
     pub headers: &'a HeaderMap,
     pub by: Value,
 }
@@ -55,7 +57,7 @@ pub(crate) async fn keep(tx: &mut PgConnection, payer: &Payer, setup: Uuid, kind
     .bind(given.how)
     .bind(given.version)
     .bind(agree::words(kind, &club))
-    .bind(header("x-forwarded-for"))
+    .bind(given.from.known())
     .bind(header("user-agent"))
     .bind(given.by)
     .execute(tx)
@@ -77,6 +79,7 @@ pub struct GivenAgreement {
     /// Exactly what they read. Another system's words stay there.
     pub words: Option<String>,
     pub words_version: Option<String>,
+    /// The address the request came from, as Harbor saw it. Never one the caller wrote.
     pub came_from: Option<String>,
     pub browser: Option<String>,
     pub recorded_by: Option<String>,

@@ -9,7 +9,10 @@ What answers depends on how Harbor was started:
 | The clubs, with their time zone and currency | yes | yes |
 | Signing in, a member's own details, children, memberships and what is owed | yes | yes |
 | Receipts, and a page to pay on or to store a card | an invented club's | yes |
-| Classes, booking, plans with prices, joining and documents | an invented club's | no, the answer is `not_ready` |
+| The plans a club has published, with their prices | an invented club's | yes |
+| Classes, booking, joining and documents | an invented club's | no, the answer is `not_ready` |
+
+Harbor cannot send emails yet. On your own machine it writes the sign-in code to a file. On AWS nobody gets a code, so members cannot sign in there yet.
 
 ## A schedule on your page in five minutes
 

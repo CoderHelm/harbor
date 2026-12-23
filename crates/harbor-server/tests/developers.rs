@@ -413,59 +413,53 @@ async fn too_many_requests_are_told_when_to_come_back(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
     let w = World::new(pool).await;
-    // What the edge and the gateway in front of Harbor add stands at the end.
-    let ask = async |forwarded: &[&str]| {
-        let mut r = Request::get("/v1/public/clubs").header("x-harbor-key", &w.key);
-        for line in forwarded {
-            r = r.header("x-forwarded-for", *line);
+    // The edge writes its own header over whatever the caller sent. The other one is the caller's own idea.
+    let ask = async |edge: Option<&str>, made_up: &str| {
+        let mut r = Request::get("/v1/public/clubs").header("x-harbor-key", &w.key).header("x-forwarded-for", made_up);
+        if let Some(edge) = edge {
+            r = r.header("x-harbor-address", edge);
         }
-        // Not read, wherever it says it comes from.
-        let mut r = r.header("x-harbor-address", "192.0.2.77").body(Body::empty()).unwrap();
-        // Who the gateway says called it is the same as what it writes last.
-        let edge = forwarded.last().and_then(|l| l.rsplit(", ").next());
-        let from = Address::behind_the_edge(r.headers(), edge);
+        let mut r = r.body(Body::empty()).unwrap();
+        let from = Address::the_edge_says(r.headers());
         r.extensions_mut().insert(from);
         router_with(w.app.clone(), w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
     };
-    assert_eq!(ask(&["203.0.113.9, 198.51.100.7"]).await, 200);
+    assert_eq!(ask(Some("203.0.113.9"), "203.0.113.9").await, 200);
     sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'site:%'")
         .execute(&w.app.pool)
         .await
         .unwrap();
-    for made_up in
-        [&["10.0.0.1, 203.0.113.9, 198.51.100.8"][..], &["203.0.113.10, 10.0.0.2, 203.0.113.9, 198.51.100.7"], &["10.0.0.3", "203.0.113.9, 198.51.100.7"]]
-    {
-        assert_eq!(ask(made_up).await, 429, "{made_up:?}");
+    for made_up in ["10.0.0.1", "203.0.113.10, 10.0.0.2, 198.51.100.7", "nobody"] {
+        assert_eq!(ask(Some("203.0.113.9"), made_up).await, 429, "{made_up}");
     }
-    assert_eq!(ask(&["203.0.113.9, 203.0.113.10, 198.51.100.7"]).await, 200);
+    assert_eq!(ask(Some("203.0.113.10"), "203.0.113.9").await, 200);
     // With nothing there, everybody counts as one.
-    assert_eq!(ask(&[]).await, 200);
+    assert_eq!(ask(None, "203.0.113.9").await, 200);
+    // A server without an edge counts the connection, and believes neither header.
+    let direct = |r: axum::http::request::Builder| {
+        let mut r = r.body(Body::empty()).unwrap();
+        r.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 20], 4000))));
+        Address::of(&r.into_parts().0).0
+    };
+    assert_eq!(direct(Request::get("/").header("x-harbor-address", "10.0.0.1").header("x-forwarded-for", "10.0.0.2")), "203.0.113.20");
 }
 
 #[test]
-fn entries_in_another_order_are_not_believed() {
-    let read = |line: &str, gateway_saw: Option<&str>| {
-        let headers = HeaderMap::from_iter([(HeaderName::from_static("x-forwarded-for"), HeaderValue::from_str(line).unwrap())]);
-        Address::behind_the_edge(&headers, gateway_saw).0
-    };
-    assert_eq!(read("192.0.2.1, 203.0.113.9, 198.51.100.7", Some("198.51.100.7")), "203.0.113.9");
-    assert_eq!(read("2001:db8::9, 2001:DB8:0::7", Some("2001:db8::7")), "2001:db8::9");
-    for (line, gateway_saw) in [
-        // Without the gateway's entry, the one before the last is the caller's own writing.
-        ("192.0.2.1, 203.0.113.9", Some("198.51.100.7")),
-        ("192.0.2.1, 203.0.113.9, 198.51.100.7", Some("203.0.113.9")),
-        ("192.0.2.1, 203.0.113.9, 198.51.100.7", None),
-        ("198.51.100.7", Some("198.51.100.7")),
-        ("me, 198.51.100.7", Some("198.51.100.7")),
-        ("192.0.2.1, nobody", Some("nobody")),
+fn an_address_is_only_what_the_edge_wrote() {
+    for (says, counted, known) in [
+        (Some("192.0.2.7"), "192.0.2.7", true),
+        (Some("::ffff:192.0.2.7"), "192.0.2.7", true),
+        (Some("2001:DB8:0::7"), "2001:db8::7", true),
+        (Some("nonsense"), "unknown", false),
+        (Some("192.0.2.7, 192.0.2.8"), "unknown", false),
+        (None, "unknown", false),
     ] {
-        assert_eq!(read(line, gateway_saw), "unknown", "{line}");
-    }
-    assert_eq!(Address::behind_the_edge(&HeaderMap::new(), None).0, "unknown");
-    // Where the edge runs a function that writes it down.
-    for (says, counted) in [(Some("192.0.2.7"), "192.0.2.7"), (Some("::ffff:192.0.2.7"), "192.0.2.7"), (Some("nonsense"), "unknown"), (None, "unknown")] {
-        let headers = says.map(|s| (axum::http::HeaderName::from_static("x-harbor-address"), s.parse().unwrap())).into_iter().collect();
-        assert_eq!(Address::the_edge_says(&headers).0, counted);
+        let mut headers = HeaderMap::from_iter([(HeaderName::from_static("x-forwarded-for"), HeaderValue::from_static("192.0.2.99"))]);
+        if let Some(says) = says {
+            headers.insert("x-harbor-address", says.parse().unwrap());
+        }
+        let from = Address::the_edge_says(&headers);
+        assert_eq!((from.0.as_str(), from.known().is_some()), (counted, known));
     }
 }
 

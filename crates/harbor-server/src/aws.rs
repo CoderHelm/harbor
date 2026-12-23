@@ -11,7 +11,6 @@ use aws_sdk_eventbridge::types::PutEventsRequestEntry;
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::IntoResponse;
-use lambda_http::request::RequestContext;
 use lambda_runtime::{LambdaEvent, service_fn};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -206,8 +205,6 @@ async fn api() -> Result<(), lambda_http::Error> {
     let (database, app) = open(2).await?;
     let edge = var("HARBOR_EDGE_KEY")?;
     let base = base()?;
-    // The same condition as in the template, which gives the edge this function only then.
-    let edge_says = is_demo() || base.is_some();
     let routes = match base {
         Some(base) => teams::front::router(teams(&database, app, base, 2, 8, false)?),
         None if is_demo() => front::router(Demo::new(app, Limits::default(), 2, 2)),
@@ -223,14 +220,10 @@ async fn api() -> Result<(), lambda_http::Error> {
             if let Err(e) = database.renew().await {
                 tracing::error!(error = %format!("{e:#}"), "the database pass could not be renewed");
             }
-            let gateway_saw = match request.extensions().get::<RequestContext>() {
-                Some(RequestContext::ApiGatewayV2(call)) => call.http.source_ip.as_deref(),
-                _ => None,
-            };
-            let from = if edge_says { Address::the_edge_says(request.headers()) } else { Address::behind_the_edge(request.headers(), gateway_saw) };
+            // Written by the edge over whatever the caller sent, and only the edge gets this far.
+            let from = Address::the_edge_says(request.headers());
             let answer = from.is_it(request.headers());
             request.extensions_mut().insert(from);
-            // Written by the edge over whatever the caller sent, and only the edge gets this far.
             let host = request.headers().get("x-harbor-host").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
             request.extensions_mut().insert(Hostname(host));
             let mut response = next.run(request).await;

@@ -31,7 +31,7 @@ export async function check({ host, own }, { get, say }) {
     return 0;
   }
   if (counted.some((a) => MADE_UP.includes(a))) say("Bad. A caller can choose the address, so the limits per address stop nobody.");
-  else if (counted.includes("unknown")) say("Too strict. The addresses do not come in the order Harbor expects, so all callers share one limit.");
+  else if (counted.includes("unknown")) say("Too strict. The edge did not say who called, so all callers share one limit.");
   else say("Not clear. Harbor counts an address that is none of these. If your network uses several, give the right one with --own.");
   return 1;
 }

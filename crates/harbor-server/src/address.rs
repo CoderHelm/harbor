@@ -24,25 +24,16 @@ impl Address {
         known.or_else(direct).unwrap_or_else(|| Address(UNKNOWN.into()))
     }
 
-    /// On AWS. The edge writes the caller's address after anything the caller wrote, and the gateway
-    /// writes the edge's after that, so the caller's is the last but one. `gateway_saw` is who the
-    /// gateway says called it. When that is not the last entry, the order is not this one and any
-    /// entry may be made up. All callers then count as one, which is too strict and never too loose.
-    pub fn behind_the_edge(headers: &HeaderMap, gateway_saw: Option<&str>) -> Self {
-        let all: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).collect();
-        let ip = |text: &str| text.parse::<IpAddr>().ok().map(|a| a.to_canonical());
-        let caller = match all.as_slice() {
-            [.., caller, edge] if ip(edge).is_some() && ip(edge) == gateway_saw.and_then(ip) => ip(caller),
-            _ => None,
-        };
-        Address(caller.map_or_else(|| UNKNOWN.into(), |a| a.to_string()))
-    }
-
-    /// On AWS, where the edge runs a function that writes down who called it, over whatever the caller
-    /// wrote. Only for an install that has this function, or a caller could name any address.
+    /// On AWS, where a function at the edge writes down who called it, over whatever the caller wrote.
+    /// Only for a request that came through the edge, or a caller could name any address.
     pub fn the_edge_says(headers: &HeaderMap) -> Self {
         let caller = headers.get(SAID_BY_THE_EDGE).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<IpAddr>().ok());
         Address(caller.map_or_else(|| UNKNOWN.into(), |a| a.to_canonical().to_string()))
+    }
+
+    /// The address, or nothing when nobody could say.
+    pub fn known(&self) -> Option<&str> {
+        (self.0 != UNKNOWN).then_some(self.0.as_str())
     }
 
     /// Says yes or no to a caller who asks whether they are counted as the address they name.

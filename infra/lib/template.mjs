@@ -274,7 +274,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
     }),
     // Each holds a few connections for each of the teams it served last. This many can never use up what the database allows.
     ReservedConcurrentExecutions: when("HoldsMany", 60),
-    Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
+    // The program believes the address the edge writes down, so the edge has to do that before the program runs.
+    Timeout: 29, MemorySize: 1024, networked: true, DependsOn: ["Migration", "Edge"],
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
     statements: [connect("harbor_app"), canTellMissing],
     forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/imports/images/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
@@ -468,7 +469,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   }
   add("SayAddress", "AWS::CloudFront::Function", {
     Name: sub(`${NAME}-address`), AutoPublish: true, FunctionCode: SAY_ADDRESS, FunctionConfig: { Comment: "Says where a visitor calls from and which address they opened", Runtime: "cloudfront-js-2.0" },
-  }, makesDatabases);
+  });
   // The same file for every team, and still kept apart for each address, so that nothing kept for one is ever given to another.
   add("CacheForEach", "AWS::CloudFront::CachePolicy", { CachePolicyConfig: {
     Name: sub(`${NAME}-for-each-address`), MinTTL: 0, DefaultTTL: DAY, MaxTTL: 365 * DAY,
@@ -477,7 +478,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       CookiesConfig: { CookieBehavior: "none" }, QueryStringsConfig: { QueryStringBehavior: "none" },
     },
   } }, manyOnly);
-  const says = when("MakesDatabases", [{ EventType: "viewer-request", FunctionARN: att("SayAddress", "FunctionMetadata.FunctionARN") }]);
+  const says = [{ EventType: "viewer-request", FunctionARN: att("SayAddress", "FunctionMetadata.FunctionARN") }];
   const behavior = (cache, rest = {}) => ({ TargetOriginId: "harbor", ViewerProtocolPolicy: "redirect-to-https", Compress: true, CachePolicyId: cache, OriginRequestPolicyId: ALL_VIEWER_EXCEPT_HOST, ...rest });
   add("Edge", "AWS::CloudFront::Distribution", {
     Tags: tags,

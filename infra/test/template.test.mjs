@@ -203,7 +203,7 @@ test("a bucket left by an earlier install is never in the way of a new one", () 
 });
 
 test("database changes run before the new program", () => {
-  for (const id of ["Api", "Worker"]) assert.equal(t.Resources[id].DependsOn, "Migration");
+  for (const id of ["Api", "Worker"]) assert.ok([t.Resources[id].DependsOn].flat().includes("Migration"), id);
   assert.ok(t.Resources.Migration.DependsOn.includes("DatabaseUsers"));
 });
 
@@ -271,11 +271,11 @@ test("the demo is off unless asked for, and leaves nothing of itself in a club's
   assert.equal(t.Parameters.DatabaseMin.Default, "0.5");
   const only = Object.entries(t.Resources).filter(([, r]) => ["IsDemo", "MakesDatabases"].includes(r.Condition)).map(([id]) => id).toSorted();
   assert.deepEqual(t.Conditions.MakesDatabases, { "Fn::Or": [{ "Fn::Equals": [{ Ref: "Demo" }, "on"] }, { "Fn::Equals": [{ Ref: "Hosting" }, "many"] }] });
-  assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFeed", "KeeperLog", "KeeperRole", "SayAddress"]);
+  assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFeed", "KeeperLog", "KeeperRole"]);
   assert.deepEqual(named(["HoldsOne", "IsForAClub"], only), []);
   // Turning it on goes through the migration, which refuses a real club before anything else changes.
   assert.deepEqual(t.Resources.Migration.Properties.Demo, { Ref: "Demo" });
-  for (const id of ["Api", "Worker", "Keeper"]) assert.equal(t.Resources[id].DependsOn, "Migration", id);
+  for (const id of ["Api", "Worker", "Keeper"]) assert.ok([t.Resources[id].DependsOn].flat().includes("Migration"), id);
 });
 
 test("a demo has nothing that could reach a payment provider", () => {
@@ -310,7 +310,13 @@ test("a zone in the account is enough for an address, and an own certificate sti
   assert.ok(may.Condition["ForAllValues:StringLike"]);
 });
 
-test("the demo is told the address the edge saw, never one a visitor sent", () => {
+test("every install is told the address the edge saw, never one a visitor sent", () => {
+  const { SayAddress, Edge, Api } = t.Resources;
+  assert.equal(SayAddress.Condition, undefined);
+  const { FunctionAssociations } = Edge.Properties.DistributionConfig.DefaultCacheBehavior;
+  assert.deepEqual(FunctionAssociations, [{ EventType: "viewer-request", FunctionARN: { "Fn::GetAtt": ["SayAddress", "FunctionMetadata.FunctionARN"] } }]);
+  // An update gives the edge the function before the program that reads what it writes.
+  assert.ok(Api.DependsOn.includes("Edge"));
   const handler = new Function(`${t.Resources.SayAddress.Properties.FunctionCode}; return handler;`)();
   const sent = { viewer: { ip: "192.0.2.7" }, request: { headers: { host: { value: "tidewater.app.example.com" }, "x-harbor-host": { value: "saltmarsh.app.example.com" }, "x-harbor-address": { value: "10.0.0.1", multiValue: [{ value: "10.0.0.1" }, { value: "10.0.0.2" }] } } } };
   assert.deepEqual(handler(sent).headers["x-harbor-address"], { value: "192.0.2.7" });

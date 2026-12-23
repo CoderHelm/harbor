@@ -8,17 +8,21 @@ mod common;
 use std::time::Instant;
 
 use adyen_help::{ACCOUNT, Fake, bring, files, into_folder, item, moved};
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use billing_help::month;
 use chrono::{Days, Months};
 use common::{actor, app};
+use harbor::address::Address;
 use harbor::app::Job;
 use harbor::billing::owed::{Before, Since, billed_before, owed};
 use harbor::billing::{payments, runs};
 use harbor::imports::run_folder;
 use harbor::moving_payments::{proving, ready};
+use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tower::ServiceExt;
 use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
@@ -856,14 +860,19 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     let before = member.send("POST", "/v1/method-links/open", Some(json!({ "secret": secret, "agreed": "an older one" }))).await;
     assert_eq!(before.status, StatusCode::UNPROCESSABLE_ENTITY, "they agree to the words they saw");
     let words = &member.send("POST", "/v1/method-links/read", Some(body)).await.body["words"];
-    let member = member.with("user-agent", "Tidewater browser");
-    let page = member.send("POST", "/v1/method-links/open", Some(json!({ "secret": secret, "agreed": words["version"] }))).await;
-    assert_eq!(
-        (page.status, page.body["state"].as_str(), page.body["url"].as_str()),
-        (StatusCode::OK, Some("ready"), Some("https://test.adyen.link/PL1")),
-        "{}",
-        page.body
-    );
+    // The payer can write any address into a header. Kept is the one Harbor saw.
+    let mut ask = Request::post("/v1/method-links/open")
+        .header("content-type", "application/json")
+        .header("user-agent", "Tidewater browser")
+        .header("x-forwarded-for", "192.0.2.66")
+        .header("x-harbor-address", "192.0.2.67")
+        .body(Body::from(json!({ "secret": secret, "agreed": words["version"] }).to_string()))
+        .unwrap();
+    ask.extensions_mut().insert(Address("203.0.113.9".into()));
+    let page = harbor::app::router(m.app.clone()).oneshot(ask).await.unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    let page: Value = serde_json::from_slice(&page.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!((page["state"].as_str(), page["url"].as_str()), (Some("ready"), Some("https://test.adyen.link/PL1")), "{page}");
     let wrong = member.send("POST", "/v1/method-links/read", Some(json!({ "secret": "somethingelse" }))).await;
     assert_eq!(wrong.status, StatusCode::NOT_FOUND);
     let session = m.fake.books.lock().unwrap().sessions[0].clone();
@@ -882,6 +891,8 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     let proof = m.get(&format!("/v1/billing/accounts/{three}/agreements")).await;
     let kept = proof["agreements"].as_array().unwrap().iter().find(|a| a["how"] == "link").unwrap();
     assert_eq!((&kept["words"], &kept["browser"], kept["label"].is_string()), (&words["text"], &json!("Tidewater browser"), true), "{proof}");
+    assert_eq!(kept["came_from"], "203.0.113.9");
+    assert!(!m.texts("SELECT g::text FROM billing.agreement g").await.concat().contains("192.0.2."));
     assert!(sqlx::query("UPDATE billing.agreement SET words = 'something else'").execute(&m.pool).await.is_err());
     assert!(sqlx::query("DELETE FROM billing.agreement").execute(&m.pool).await.is_err());
 }
