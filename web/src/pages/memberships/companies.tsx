@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { count, date, many, today } from "../../format";
+import { useToday } from "../../club";
+import { count, date, many } from "../../format";
 import { everywhere, useSession } from "../../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Empty, Failed, Field, List, Loading, Page, PersonField, Search, Section, type Someone, TextButton, toast } from "../../ui";
 import { addDays, addMonths } from "../../ui/dates";
@@ -53,6 +54,7 @@ function Details({ company: c, onClose, onDone }: { company?: Company; onClose: 
 export function CompanyPage() {
   const { id = "" } = useParams();
   const writes = everywhere(useSession().data, "people.write");
+  const today = useToday("");
   const [doing, setDoing] = useState<"details" | "agreement" | "list" | "one" | Agreement>();
   const q = useQuery({ queryKey: ["companies", id], queryFn: () => ask(api.GET("/v1/companies/{id}", { params: { path: { id } } })) });
   const leave = useSave((key, e: Schemas["Employee"]) => ask(api.POST("/v1/company-people/{id}/leave", { params: seen(e.id, e.version), headers: key })));
@@ -70,7 +72,7 @@ export function CompanyPage() {
                 <tr key={a.id}>
                   <th scope="row">{a.name}<small>{a.who_qualifies}</small></th>
                   <td>{a.basis_points / 100}% of {a.plan ?? "any plan"}<small>{a.family_allowed ? `And ${many(a.family_allowed, "membership")} of family` : "Not for family"}</small></td>
-                  <td>{a.ends_on && a.ends_on < today() ? `Ended ${date(a.ends_on)}` : `From ${date(a.starts_on)}`}{a.ends_on && a.ends_on >= today() && <small>Until {date(a.ends_on)}</small>}<small>{many(a.used_by, "membership")}</small></td>
+                  <td>{a.ends_on && a.ends_on < today ? `Ended ${date(a.ends_on)}` : `From ${date(a.starts_on)}`}{a.ends_on && a.ends_on >= today && <small>Until {date(a.ends_on)}</small>}<small>{many(a.used_by, "membership")}</small></td>
                   <td className="right">{writes && <TextButton aria-label={`Change ${a.name}`} onClick={() => setDoing(a)}>Change</TextButton>}</td>
                 </tr>
               ))}</tbody>
@@ -97,13 +99,13 @@ export function CompanyPage() {
 }
 
 function NewAgreement({ company, onClose }: { company: Company; onClose: () => void }) {
-  const plans = usePlans();
+  const plans = usePlans(), today = useToday("");
   const [name, setName] = useState("");
   const [who, setWho] = useState("");
   const [plan, setPlan] = useState("");
   const [percent, setPercent] = useState("50");
   const [family, setFamily] = useState("0");
-  const [from, setFrom] = useState<string | null>(today());
+  const [from, setFrom] = useState<string | null>(today);
   const [until, setUntil] = useState<string | null>(null);
   const save = useSave((key) => sure(() => api.POST("/v1/companies/{id}/agreements", { params: { path: { id: company.id } }, headers: key, body: { name, who_qualifies: who, plan_id: plan || null, basis_points: Math.round(Number(percent.replace(",", ".")) * 100) || 0, family_allowed: Number(family) || 0, starts_on: from!, ends_on: until } })), onClose, () => `${name} added.`);
   const wrong = wrongIn(save);
@@ -116,7 +118,7 @@ function NewAgreement({ company, onClose }: { company: Company; onClose: () => v
         <Choose label="Of" value={plan} onChange={(e) => setPlan(e.target.value)} error={wrong("plan_id")}><option value="">Any plan</option>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Choose>
       </div>
       <Field label="Memberships of family for each person" inputMode="numeric" value={family} onChange={(e) => setFamily(e.target.value.replace(/\D/g, ""))} error={wrong("family_allowed")} autoComplete="off" />
-      <div className="two"><DateField label="First day" value={from} onChange={setFrom} error={wrong("starts_on")} /><DateField label="Last day" optional value={until} onChange={setUntil} min={from ?? undefined} quick={[{ name: "1 year", day: addDays(addMonths(from ?? today(), 12), -1) }]} error={wrong("ends_on")} /></div>
+      <div className="two"><DateField label="First day" from={today} value={from} onChange={setFrom} error={wrong("starts_on")} /><DateField label="Last day" optional value={until} onChange={setUntil} min={from ?? undefined} quick={[{ name: "1 year", day: addDays(addMonths(from ?? today, 12), -1) }]} error={wrong("ends_on")} /></div>
     </Ask>
   );
 }

@@ -452,6 +452,9 @@ fn cannot() -> Answer {
 /// days, the soonest after one, and a charge sent then would be taken a second time.
 pub const KEYS_LAST: chrono::TimeDelta = chrono::TimeDelta::hours(20);
 
+/// For this long a payment can still be on its way to a card reader.
+pub const READER_HEARS: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
+
 const DESK_WAITS: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
 
 impl What {

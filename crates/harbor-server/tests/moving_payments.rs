@@ -12,6 +12,7 @@ use axum::http::StatusCode;
 use billing_help::month;
 use chrono::{Days, Months};
 use common::{actor, app};
+use harbor::app::Job;
 use harbor::billing::owed::{Before, Since, billed_before, owed};
 use harbor::billing::{payments, runs};
 use harbor::imports::run_folder;
@@ -1145,6 +1146,22 @@ impl AtReader {
         }
     }
 
+    /// Lets time go by at the reader, and does what Harbor does every few minutes.
+    async fn minutes(&self, minutes: i32) {
+        for sql in [
+            "UPDATE billing.payment SET created_at = created_at - make_interval(mins => $1) WHERE terminal_id IS NOT NULL",
+            "UPDATE billing.provider_ask SET created_at = created_at - make_interval(mins => $1), answered_at = answered_at - make_interval(mins => $1)",
+        ] {
+            sqlx::query(sql).bind(minutes).execute(&self.m.pool).await.unwrap();
+        }
+        self.m.app.run(Job::Follow, None).await.unwrap();
+    }
+
+    /// How often the reader was asked what became of the payment.
+    async fn asked(&self) -> i64 {
+        self.m.number("SELECT count(*) FROM billing.provider_ask WHERE what = 'desk_state'").await
+    }
+
     /// The reader answers again, after so many hours, and does not know the payment.
     async fn does_not_know_it(&self, hours: i32) {
         {
@@ -1242,6 +1259,101 @@ async fn a_payment_the_reader_forgot_may_have_been_paid(pool: PgPool) {
     r.nights(3).await;
     assert_eq!((r.at_reader().await.1.as_str(), r.at_reader().await.2), ("paid", None));
     assert_eq!((r.charged(), r.owes().await), (PRICE, 0));
+}
+
+/// Nobody presses anything.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn harbor_finds_out_within_minutes_that_somebody_left_the_reader(pool: PgPool) {
+    let r = no_answer_from_the_reader(pool).await;
+    r.m.first_run().await;
+    {
+        let mut books = r.m.fake.books.lock().unwrap();
+        (books.terminal_away, books.terminal_busy) = (false, true);
+    }
+    let before = r.asked().await;
+    r.minutes(4).await;
+    assert_eq!(r.asked().await, before, "nothing is asked while the request may still be on its way");
+    r.minutes(2).await;
+    assert_eq!((r.asked().await, r.at_reader().await.1.as_str(), r.charged()), (before + 1, "unknown", 0), "they are still there");
+
+    {
+        let mut books = r.m.fake.books.lock().unwrap();
+        books.terminal_busy = false;
+        for said in books.terminal.values_mut() {
+            *said = json!({ "Response": { "Result": "Failure", "ErrorCondition": "Cancel" } });
+        }
+    }
+    r.minutes(5).await;
+    assert_eq!((r.asked().await, r.at_reader().await.1.as_str()), (before + 2, "declined"));
+
+    // They pay the locker in cash, and the month that had to wait is charged.
+    r.m.done("POST", "/v1/payments", json!({ "account_id": r.account, "amount_minor": LOCKER, "how": "cash" })).await;
+    for _ in 0..3 {
+        r.minutes(5).await;
+        r.nights(1).await;
+    }
+    let taken: Vec<i64> = r.m.fake.taken().iter().map(|t| t.amount).collect();
+    assert_eq!((taken, r.owes().await), (vec![PRICE], 0));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_reader_off_the_network_is_not_asked_all_the_time(pool: PgPool) {
+    let r = no_answer_from_the_reader(pool).await;
+    r.m.first_run().await;
+    let before = r.asked().await;
+    for round in 1..=12 {
+        r.minutes(5).await;
+        // Two at once, as when one round takes longer than usual.
+        r.m.app.run(Job::Follow, None).await.unwrap();
+        assert!(r.asked().await <= before + round, "asked more than once in round {round}");
+    }
+    assert!(r.asked().await >= before + 6, "it is asked again and again");
+    assert_eq!((r.at_reader().await.1.as_str(), r.charged()), ("unknown", 0));
+    assert_eq!(r.m.fake.books.lock().unwrap().terminal.len(), 1, "no second payment was begun");
+
+    // Less often after hours, and not by this after a day.
+    r.minutes(10 * 60).await;
+    let later = r.asked().await;
+    r.minutes(30).await;
+    assert_eq!(r.asked().await, later);
+    r.minutes(60).await;
+    assert_eq!(r.asked().await, later + 1);
+    r.minutes(24 * 60).await;
+    assert_eq!(r.asked().await, later + 1);
+
+    // It is back, and says that they had paid.
+    r.m.fake.books.lock().unwrap().terminal_away = false;
+    r.nights(3).await;
+    assert_eq!((r.at_reader().await.1.as_str(), r.charged(), r.owes().await), ("paid", PRICE, 0));
+}
+
+/// Harbor asks for the first time after more than two days, and the reader no longer knows.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn after_days_without_harbor_a_person_is_told_what_to_do(pool: PgPool) {
+    let r = no_answer_from_the_reader(pool).await;
+    {
+        let mut books = r.m.fake.books.lock().unwrap();
+        books.terminal_away = false;
+        books.terminal.clear();
+    }
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '50 hours'").execute(&r.m.pool).await.unwrap();
+    r.nights(1).await;
+    let (payment, ..) = r.at_reader().await;
+    let listed = r.m.get("/v1/payments?state=look").await;
+    assert_eq!((listed["payments"].as_array().unwrap().len(), &listed["payments"][0]["id"]), (1, &json!(payment)), "{listed}");
+    let says = listed["payments"][0]["look"].as_str().unwrap();
+    assert!(says.contains("Look for it at the provider") && says.contains("let go of it if it is not there"), "{says}");
+
+    // It stays listed, and is told once.
+    r.dues_and_a_step().await;
+    assert_eq!(r.m.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'payment.pending_long'").await, 1);
+    assert_eq!((r.charged(), r.owes().await), (0, LOCKER + PRICE));
+
+    // After somebody let go of it, the payer is listed until that is decided too.
+    let go = json!({ "looked_there": true, "reason": "Not in their list of payments" });
+    r.m.done("POST", &format!("/v1/payments/{payment}/let-go"), go).await;
+    r.charges_nothing_by_itself().await;
+    r.allowed(payment).await;
 }
 
 /// A reader that was reset or exchanged forgets sooner than one that is only old.

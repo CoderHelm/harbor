@@ -1,7 +1,9 @@
 use anyhow::Context;
-use sqlx::PgPool;
+use chrono::NaiveDate;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
 
 pub static MIGRATIONS: Migrator = sqlx::migrate!();
 
@@ -35,6 +37,11 @@ pub async fn grant(pool: &PgPool) -> anyhow::Result<()> {
 /// refuses. A request on AWS ends after half a minute, so without this nobody would hear why.
 pub(crate) async fn not_long(tx: &mut sqlx::PgConnection) -> sqlx::Result<()> {
     sqlx::query("SET LOCAL lock_timeout = '10s'").execute(tx).await.map(drop)
+}
+
+/// The day it is at a club, by its own clock. Without one it is the earliest day at any club.
+pub async fn today(db: &mut PgConnection, club: Option<Uuid>) -> sqlx::Result<NaiveDate> {
+    sqlx::query_scalar("SELECT platform.today($1)").bind(club).fetch_one(db).await
 }
 
 /// The advisory lock that keeps two loads from one source apart.

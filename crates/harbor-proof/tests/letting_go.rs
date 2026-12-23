@@ -206,7 +206,6 @@ async fn letting_go_of_what_the_reader_took_finds_it_paid() -> Result<()> {
 /// Harbor was down for so long that the reader has forgotten the payment. The member left without paying,
 /// and nobody can know that but a person. Until they say so the member is listed, and neither a run nor
 /// a step charges anything. Then all that is owed is charged once.
-/// Red until other programs are told of a payment the reader has forgotten, as of any other that hangs.
 #[tokio::test]
 async fn what_a_reader_forgot_while_harbor_was_down_waits_for_a_person() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
