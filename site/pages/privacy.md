@@ -2,7 +2,7 @@
 
 This site has no tracking. It sets no cookies, runs no analytics, and loads nothing from any other site: the fonts, pictures and scripts all come from here.
 
-If you switch between light and dark, your browser remembers it on your own machine and does not send it to us.
+If you choose a language for the examples in the docs, such as Python, your browser remembers it on your own machine and does not send it to us.
 
 The site is served by Amazon CloudFront. To send you a page it has to see your address, as every web server does. We have not turned on its request logs, so we keep no list of who came.
 

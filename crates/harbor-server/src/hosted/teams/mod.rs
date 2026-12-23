@@ -316,9 +316,12 @@ fn checked(options: sqlx::postgres::PgPoolOptions, database: &str) -> sqlx::post
                 Err(sqlx::Error::Protocol("the wrong database answered".into()))
             })
         })
-        .before_acquire(move |connection, _| {
-            let database = each.clone();
+        .before_acquire(move |connection, about| {
+            let (database, young) = (each.clone(), crate::db::young_enough(&about));
             Box::pin(async move {
+                if !young {
+                    return Ok(false);
+                }
                 let good = is_its_own(connection, &database).await?;
                 if !good {
                     tracing::error!(alarm = "wrong_database", "a connection changed hands and was closed");

@@ -7,7 +7,7 @@ also: pause hold suspend break medical injury travel stop for a while unfreeze
 
 # Freeze a membership
 
-A frozen membership is a pause. The member pays what the plan asks for a freeze, and goes back to the usual price by itself when it is over.
+A freeze pauses a membership. The member pays what the plan asks for a freeze, and the usual price returns by itself when the freeze is over.
 
 1. Open the member and press **Freeze** above the membership.
 2. Choose the kind. **Medical** has terms of its own.
@@ -18,7 +18,7 @@ A frozen membership is a pause. The member pays what the plan asks for a freeze,
 
 ![Freezing a membership: the kind, the days, a reason, and what changes: the price while frozen, the next payment and the terms](../images/freeze-light.webp)
 
-## What the box tells you
+## What a freeze changes
 
 - **The next payment**, with the days it was made from.
 - **Less on the next bill**, if the member already paid for days that are now frozen. Harbor takes it off by itself.
@@ -32,7 +32,7 @@ If you do not know the last day, tick **No last day yet**. The member then shows
 - **Before it begins:** press **Undo** beside it on the person's page.
 - **While it lasts:** press **End the freeze**, choose the first day back and write a reason.
 
-## What can go wrong
+## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |

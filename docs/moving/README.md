@@ -1,5 +1,5 @@
 ---
-menu: How a move goes
+menu: How migration works
 description: The ten steps from your first export to the day your old system can go, and who runs what on the way.
 who: A person who leads the move, with finance and the front desk
 also: migrate migration change system cutover plan steps transfer overview
@@ -53,6 +53,14 @@ The club now has a page of its own. Harbor looks at its data to say which steps 
 | Names, descriptions and photographs of classes | Harbor | Harbor |
 
 What your current system runs is read only in Harbor. The page says **Run by your current system** and when the data is from.
+
+## How totals are checked
+
+After each load Harbor counts. The rows in your files must equal the rows loaded and the rows refused, and the money must be the same for each club. If it is not, Harbor says where.
+
+## Return to your old system
+
+You can [go back](going-back.md) until you close the move. Harbor lists what changed since the switch, so that your old system can be brought up to date.
 
 ## Hosted and self-hosted
 
