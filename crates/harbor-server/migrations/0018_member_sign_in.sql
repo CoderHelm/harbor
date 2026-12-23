@@ -275,7 +275,7 @@ CREATE FUNCTION members.strong(who uuid, with_email text, ways text[]) RETURNS b
 -- Nobody signs in as somebody whose old email objected, until staff have settled it.
 CREATE OR REPLACE FUNCTION people.kept_out(who uuid) RETURNS boolean LANGUAGE sql STABLE
   RETURN EXISTS (SELECT 1 FROM people.block b WHERE b.person_id = who AND 'sign_in' = ANY(b.scope) AND b.lifted_at IS NULL
-    AND (now() AT TIME ZONE people.last_zone())::date BETWEEN b.starts_on AND coalesce(b.ends_on, 'infinity'))
+    AND b.starts_on <= members.day(b.club_id) AND (b.ends_on IS NULL OR b.ends_on >= members.day(b.club_id)))
   OR EXISTS (SELECT 1 FROM members.email_change c WHERE c.person_id = who AND c.objected_at IS NOT NULL AND c.settled_at IS NULL);
 
 -- Sign-ins that work now, for whatever else stands on one. A row goes in the same transaction as what it stood on.

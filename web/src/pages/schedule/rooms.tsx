@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
+import { useToday } from "../../club";
 import { many } from "../../format";
 import { useMay } from "../../session";
 import { Button, DateField, Dialog, Empty, Failed, IconButton, LinkButton, Loading, Page, toast } from "../../ui";
@@ -18,7 +19,7 @@ export function Rooms() {
   const lists = useLists(id);
   const client = useQueryClient();
   const [query, setQuery] = useSearchParams();
-  const today = useMemo(() => localOf(Date.now() / 60_000 - new Date().getTimezoneOffset()).slice(0, 10), []);
+  const today = useToday(id);
   const day = query.get("day") ?? today, open = query.get("class") ?? undefined;
   const set = (name: string, value?: string) => setQuery((q) => { if (value) q.set(name, value); else q.delete(name); return q; }, { replace: true });
   const span = useSpan(id, day, day);

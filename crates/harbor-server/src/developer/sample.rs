@@ -173,7 +173,7 @@ fn day(d: NaiveDate) -> String {
 async fn standing(db: &mut PgConnection, membership: Uuid) -> Result<(Uuid, String, i32, NaiveDate)> {
     let (club, state, notice): (Uuid, String, i32) = sqlx::query_as(
         "SELECT m.club_id, m.state, coalesce(p.notice_days, 0) FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.id = $1 AND m.ends_on IS NULL
-           AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND (f.ends_on IS NULL OR f.ends_on >= current_date))",
+           AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND (f.ends_on IS NULL OR f.ends_on >= platform.today(m.club_id)))",
     )
     .bind(membership)
     .fetch_optional(&mut *db)
@@ -461,10 +461,10 @@ impl Parts for Sample {
                  WHERE a.person_id = $1 AND p.billing_cadence = 'monthly' ORDER BY m.starts_on, m.id LIMIT 1",
             )
             .bind(payer)
-            .fetch_optional(db)
+            .fetch_optional(&mut *db)
             .await?;
             let Some((id, club_id, plan, amount_minor, currency, since)) = row else { return Ok(vec![]) };
-            let first = Utc::now().date_naive().with_day(1).unwrap_or(since);
+            let first = today(db, club_id).await?.with_day(1).unwrap_or(since);
             let all: Vec<Receipt> = (0..24u32)
                 .filter_map(|n| first.checked_sub_months(Months::new(n)))
                 .take_while(|d| *d >= since)

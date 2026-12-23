@@ -352,7 +352,7 @@ async fn a_passkey_ends_with_what_it_stands_on(pool: PgPool) {
     let (phone, page) = (Phone::new(), w.open(&[]).await);
     page.by_code(ADA).await;
     phone.add(&page).await;
-    set(&w, "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) SELECT gen_random_uuid(), id, '{sign_in}', 'x', current_date, '{}' FROM people.person WHERE first_name = 'Ada'").await;
+    set(&w, "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) SELECT gen_random_uuid(), id, '{sign_in}', 'x', platform.today(NULL), '{}' FROM people.person WHERE first_name = 'Ada'").await;
     let r = phone.sign_in(&w.open(&[]).await).await;
     assert!(r.status == 400 && !r.headers.contains_key("location"));
 }

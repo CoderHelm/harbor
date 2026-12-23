@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, once, type Schemas } from "../../api";
-import { useClub } from "../../club";
-import { date, today } from "../../format";
+import { useClub, useToday } from "../../club";
+import { date } from "../../format";
 import { everywhere, may, useSession } from "../../session";
 import { Button, Choose, DateField, Dialog, Failed, Field, Now, Tick } from "../../ui";
 import { addMonths } from "../../ui/dates";
@@ -20,7 +20,7 @@ export function BlockDialog({ person, name, onClose }: { person: string; name: s
   const all = everywhere(useSession().data, "people.write");
   const [club, setClub] = useState(id || (all ? "" : clubs[0]?.id ?? ""));
   const [until, setUntil] = useState<string | null>(null);
-  const [ends, setEnds] = useState(false);
+  const [ends, setEnds] = useState(false), today = useToday(club);
   const save = useSave((key) => ask(api.POST("/v1/people/{id}/blocks", { params: { path: { id: person } }, headers: key, body: { scope, reason, club_id: club || null, ends_on: ends ? until : null } })), onClose, () => `${name} is blocked.`, lift);
   const wrong = wrongIn(save);
   return (
@@ -29,7 +29,7 @@ export function BlockDialog({ person, name, onClose }: { person: string; name: s
       <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} autoComplete="off" />
       {clubs.length > 1 && <Choose label="Where" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">Every club</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
       <Tick label="Ends by itself" checked={ends} onChange={(e) => setEnds(e.target.checked)} />
-      {ends && <DateField label="Last day" value={until} onChange={setUntil} min={today()} quick={[1, 3, 6].map((n) => ({ name: n === 1 ? "1 month" : `${n} months`, day: addMonths(today(), n) }))} error={wrong("ends_on")} />}
+      {ends && <DateField label="Last day" value={until} onChange={setUntil} from={today} min={today} quick={[1, 3, 6].map((n) => ({ name: n === 1 ? "1 month" : `${n} months`, day: addMonths(today, n) }))} error={wrong("ends_on")} />}
     </Ask>
   );
 }

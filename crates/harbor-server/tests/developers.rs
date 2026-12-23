@@ -752,6 +752,41 @@ async fn a_child_without_a_birth_date_is_still_a_child(pool: PgPool) {
     assert!(offered().await.2.text.contains("Cal Moss"));
 }
 
+/// At any hour one of the two clubs is on another day than UTC.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_right_a_block_and_a_freeze_go_by_the_day_at_the_club(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (ada, eve) = (w.person("Ada").await, w.person("Eve").await);
+    let token = w.sign_in("ada@example.com", &[]).await;
+    let run = async |sql: &str| {
+        sqlx::query(sqlx::AssertSqlSafe(
+            sql.replace("DAY", "platform.today((SELECT id FROM platform.club))").replace("ADA", &ada.to_string()).replace("EVE", &eve.to_string()),
+        ))
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    };
+    let kept_out = async || sqlx::query_scalar::<_, bool>("SELECT people.kept_out($1)").bind(eve).fetch_one(&w.app.pool).await.unwrap();
+    let list = async || w.me(&token, "GET", "/v1/me/memberships", None).await.body;
+    run("INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES (gen_random_uuid(), 'EVE', '{sign_in}', 'x', '2020-01-01', '{}')")
+        .await;
+    run("INSERT INTO memberships.membership_freeze (id, membership_id, starts_on, ends_on) SELECT gen_random_uuid(), id, '2020-01-01', '2020-01-02' FROM memberships.membership m WHERE state = 'active' AND EXISTS (SELECT 1 FROM billing.account a WHERE a.id = m.account_id AND a.person_id = 'ADA')").await;
+    for zone in ["Pacific/Pago_Pago", "Pacific/Kiritimati"] {
+        run(&format!("UPDATE platform.club SET time_zone = '{zone}'")).await;
+        for (last, holds) in [("DAY", true), ("DAY - 1", false)] {
+            run(&format!("UPDATE people.block SET ends_on = {last}")).await;
+            assert_eq!(kept_out().await, holds, "{zone}: {last}");
+            run(&format!("UPDATE memberships.membership_freeze SET ends_on = {last}")).await;
+            assert_eq!(list().await[0]["freeze"].is_object(), holds, "{zone}: {last}");
+        }
+        for (first, holds) in [("DAY", true), ("DAY + 1", false)] {
+            run(&format!("UPDATE people.block SET starts_on = {first}, ends_on = NULL")).await;
+            assert_eq!(kept_out().await, holds, "{zone}: {first}");
+            run("UPDATE people.block SET starts_on = '2020-01-01'").await;
+        }
+    }
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn staff_say_who_is_an_adult_when_there_is_no_birth_date(pool: PgPool) {
     let w = World::new(pool).await;
@@ -1056,7 +1091,7 @@ async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
         "UPDATE people.person_contact SET ended_at = now() WHERE value = 'ada.work@example.com'".into(),
         "UPDATE people.person_contact SET ended_at = now(), is_primary = false WHERE kind = 'phone'".into(),
         format!("UPDATE people.person SET preferred_name = 'Addie', version = version + 1 WHERE id = '{ada}'"),
-        format!("UPDATE people.relationship SET rights = rights || '{{pick_up}}'::text[], ends_on = current_date + 1 WHERE {tie}"),
+        format!("UPDATE people.relationship SET rights = rights || '{{pick_up}}'::text[], ends_on = platform.today(NULL) + 1 WHERE {tie}"),
     ] {
         run(&sql).await;
         assert!(stands(&token).await, "{sql}");
@@ -1079,7 +1114,7 @@ async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
     for (sql, undo) in [
         (format!("UPDATE people.relationship SET rights = '{{}}' WHERE {tie}"), format!("UPDATE people.relationship SET rights = '{{view}}' WHERE {tie}")),
         (
-            format!("UPDATE people.relationship SET ends_on = current_date - 1 WHERE {tie}"),
+            format!("UPDATE people.relationship SET ends_on = platform.today(NULL) - 1 WHERE {tie}"),
             format!("UPDATE people.relationship SET ends_on = NULL WHERE {tie}"),
         ),
         (

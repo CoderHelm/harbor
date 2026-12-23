@@ -143,7 +143,10 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         }
         let with = needs(asks);
         for p in if matches!(asks, Any(_)) { &with[..] } else { &with[..with.len().min(1)] } {
-            let r = ask(&people[p].1).await;
+            let r = match asks {
+                Both(p, q) => ask(&someone(&app, name, &[*p, *q, "staff.manage", "people.read"]).await).await,
+                _ => ask(&people[p].1).await,
+            };
             assert!(![401, 403].contains(&r.status.as_u16()), "{name} with {p}: {} {}", r.status, r.body);
         }
         // The same permission at one club only. What names a club names another one here.

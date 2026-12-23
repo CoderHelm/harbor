@@ -904,7 +904,7 @@ pub async fn person(State(app): State<App>, headers: HeaderMap, form: Result<For
         return again("Write your first and last name.");
     }
     let Ok(born) = form.new.birth_date.trim().parse::<NaiveDate>() else { return again("Write your birth date.") };
-    let today = Utc::now().date_naive();
+    let today = crate::db::today(&mut tx, None).await?;
     if born > today || today.years_since(born).is_none_or(|y| y > 120) {
         return again("Check the birth date.");
     }
