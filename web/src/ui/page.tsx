@@ -95,9 +95,10 @@ export const Empty = ({ title, children, action }: { title: string; children?: R
 /** What went wrong and what to do now, where it happened. A page somebody may not see is no error, and is not tried again. */
 export function Failed({ error, again }: { error: unknown; again?: () => void }) {
   const refused = error instanceof Failure && error.status === 403;
+  const said = error instanceof Failure ? error.message : "Something went wrong. Try again.";
   return (
     <div className="failed" role="alert">
-      <p className={refused && again ? undefined : "problem"}>{error instanceof Failure ? error.message : "Something went wrong. Try again."}</p>
+      <p className={refused && again ? undefined : "problem"}>{again ? said.replace(/ Try again\.$/, "") : said}</p>
       {again && !refused && <Button small onClick={again}>Try again</Button>}
     </div>
   );
