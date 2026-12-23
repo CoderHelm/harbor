@@ -474,7 +474,7 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
             stop_what_is_wrong(app, &mut tx, payer).await?;
         }
         (_, Said::Charge(_) | Said::Refund(_) | Said::Payouts(_)) => {
-            stop_what_is_wrong(app, &mut tx, None).await?;
+            
         }
         _ => {}
     }
@@ -1502,7 +1502,7 @@ async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
             }
         }
         About::Charge { .. } | About::Refund { .. } | About::Dispute { .. } | About::Warned { .. } | About::Gone { .. } | About::Payouts(_) => {
-            stop_what_is_wrong(app, &mut tx, None).await?;
+            
         }
         _ => {}
     }
@@ -1707,7 +1707,7 @@ async fn look_again(app: &App, account: Uuid, heard: Again<'_>) {
             Again::Waits(notice) => read_again(&mut tx, account, notice).await?,
         };
         if read {
-            stop_what_is_wrong(app, &mut tx, None).await?;
+            
         }
         tx.commit().await?;
         Ok::<_, Error>(())
