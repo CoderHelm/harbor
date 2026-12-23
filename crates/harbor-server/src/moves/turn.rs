@@ -15,7 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::handback::{self, Scope, Snapshot};
-use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, one, payers, shares, steps};
+use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, one, shares, steps};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::{debts, invoices, payments, settings};
@@ -221,7 +221,6 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
                     // Named first, because it is what somebody has to do now.
                     left_open(tx, &about, "club", &[]).await?;
                     Box::pin(closed_gates(tx, &about)).await?;
-                    payers::settled(tx, &about, None).await?;
                 }
                 None => {}
             }
@@ -243,7 +242,6 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             }
             if !body.rehearsal {
                 left_open(tx, &about, "people", &ids).await?;
-                payers::settled(tx, &about, Some(&ids)).await?;
             }
             if let Some(o) = joins::pays_from_outside(tx, club, &ids).await?.filter(|_| !body.rehearsal) {
                 let name = o.name;
@@ -416,10 +414,6 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
             if work.what == "club" && !work.rehearsal {
                 Box::pin(closed_gates(&mut tx, &about)).await?;
                 left_open(&mut tx, &about, "club", &[]).await?;
-            }
-            if work.what != "classes" && !work.rehearsal {
-                let people = if let Scope::People(_, people) = &scope { Some(people.as_slice()) } else { None };
-                payers::settled(&mut tx, &about, people).await?;
             }
             let key = format!("moves/{}/{id}.json", work.move_id);
             let now = Box::pin(handback::snapshot(&mut tx, &scope, &source, None)).await?;
@@ -678,13 +672,13 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
         return Err(Error::conflict("Harbor does not bill these people, so there is nothing to confirm."));
     }
     if now.confirmed_at.is_none() {
-        shares::settled(tx, &about).await?;
-        if let Some(people) = payers::people(tx, &now).await?
-            && let Some(joins::Outside { name, .. }) = joins::pays_from_outside(tx, about.club()?, &people).await?
-        {
-            return Err(Error::conflict(format!(
-                "{name} pays for these people too, and the current system still charges {name}. End that part in Harbor, or confirm when {name} has moved as well."
-            )));
+        if now.what == "people" {
+            let people: Vec<Uuid> = sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE turn_id = $1").bind(at).fetch_all(&mut **tx).await?;
+            if let Some(joins::Outside { name, .. }) = joins::pays_from_outside(tx, about.club()?, &people).await? {
+                return Err(Error::conflict(format!(
+                    "{name} pays for these people too, and the current system still charges {name}. End that part in Harbor, or confirm when {name} has moved as well."
+                )));
+            }
         }
         let listed = off_payers(tx, &about, &now).await?.len() as i64;
         let due = unbilled(tx, &about, &now).await?.iter().filter(|d| d.reason.is_none()).count();
@@ -693,8 +687,6 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
                 "{due} bills fell due since the last import. Say for each who billed it, so that nobody pays twice and nobody is missed."
             )));
         }
-        let people = payers::people(tx, &now).await?;
-        payers::agree(tx, &about, people.as_deref()).await?;
         if listed != body.payers {
             return Err(Error::invalid(
                 "payers",
@@ -949,10 +941,13 @@ pub async fn billed_file(State(app): State<App>, caller: Caller, Path((id, at)):
     let rows = joins::billed_here(&mut db, about.club()?, about.source()?, &at).await?;
     csv_file(
         "billed-by-harbor.csv",
-        &["number", "name", "plan", "from", "to", "amount", "currency", "paid"],
+        &["membership number", "member numbers", "members", "payer number", "payer", "plan", "from", "to", "amount", "currency", "paid"],
         rows.into_iter().map(|b| {
             let amount = harbor_core::money::format(b.amount_minor, &b.currency);
-            vec![b.old_id.unwrap_or_default(), b.payer, b.plan, b.from.to_string(), b.to.to_string(), amount, b.currency, b.state]
+            let numbers: Vec<&str> = b.members.iter().filter_map(|m| m.old_id.as_deref()).collect();
+            let names: Vec<&str> = b.members.iter().map(|m| m.name.as_str()).collect();
+            let whose = [b.membership_old_id.unwrap_or_default(), numbers.join("; "), names.join("; "), b.old_id.unwrap_or_default()];
+            whose.into_iter().chain([b.payer, b.plan, b.from.to_string(), b.to.to_string(), amount, b.currency, b.state]).collect()
         }),
     )
 }
