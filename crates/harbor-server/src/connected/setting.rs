@@ -26,7 +26,7 @@ use crate::moves::{MOVE, MoveRow, steps};
 const PASSED_ON: [&str; 4] = ["access", "classes", "memberships", "people"];
 
 /// No connector can say this yet, so a person has to look.
-const UNSEEN: &str = "Harbor cannot see whether a payment or a bank debit is still on its way in your current system. After the switch it asks you about each payer who does not pay by card, and bills nobody of whom nobody has said it.";
+const UNSEEN: &str = "Harbor cannot see whether a payment or a bank debit is still on its way in your current system. After the switch it asks you about each payer who does not pay by card, and does not bill them before you have answered.";
 
 /// Harbor in front of the system a club has today.
 #[derive(Debug, Serialize, ToSchema)]
@@ -45,8 +45,8 @@ pub struct ClubFront {
     pub holding_until: Option<DateTime<Utc>>,
     /// The move this belongs to. Its `turns` switch the club and go back.
     pub move_id: Uuid,
-    /// What a switch would be refused for now, in sentences. Empty when it can happen.
-    pub in_the_way: Vec<String>,
+    /// What a switch would be refused for now. Empty when it can happen.
+    pub in_the_way: Vec<BeforeSwitch>,
     /// When what Harbor has from the current system was true.
     pub copy_as_of: Option<DateTime<Utc>>,
     /// It is older than the club allows. This is no reason for a refusal, and worth a look before a switch.
@@ -58,6 +58,15 @@ pub struct ClubFront {
     pub money_since: bool,
     /// Send it in `If-Match` to change this. 0 before the first time.
     pub version: i32,
+}
+
+/// Something that has to be settled before the club can switch.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BeforeSwitch {
+    /// The question before the switch, or whom it is about.
+    pub what: String,
+    /// What is missing, in a sentence.
+    pub detail: String,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -174,10 +183,11 @@ async fn money(db: &mut PgConnection, club: Uuid, since: DateTime<Utc>) -> Resul
 }
 
 /// Everything a switch of the whole club is refused for, as far as it is known now. The switch looks again itself.
-async fn in_the_way(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<Vec<String>> {
+async fn in_the_way(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<Vec<BeforeSwitch>> {
+    let one = |what: &str, detail: &str| BeforeSwitch { what: what.into(), detail: detail.into() };
     let about: MoveRow = sqlx::query_as(fixed(format!("{MOVE} WHERE id = $1"))).bind(move_id).fetch_one(&mut *db).await?;
     let (_, gates) = steps::now(&mut *db, &about).await?;
-    let mut all: Vec<String> = gates.iter().filter(|g| !g.passed && g.passed_over.is_none()).map(|g| format!("{}: {}", g.title, g.evidence)).collect();
+    let mut all: Vec<BeforeSwitch> = gates.iter().filter(|g| !g.passed && g.passed_over.is_none()).map(|g| one(&g.title, &g.evidence)).collect();
     let payers: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT p.first_name || ' ' || p.last_name FROM platform.command c JOIN people.person p ON p.id = c.payer_id
          WHERE c.club_id = $1 AND c.state IN ('saved', 'sent', 'not_known') ORDER BY 1 LIMIT 20",
@@ -185,17 +195,17 @@ async fn in_the_way(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<
     .bind(club)
     .fetch_all(&mut *db)
     .await?;
-    all.extend(payers.iter().map(|name| format!("Something about money for {name} has no certain end yet.")));
+    all.extend(payers.iter().map(|name| one(name, "Nobody knows yet how a request about their money ended.")));
     let checking: i64 =
         sqlx::query_scalar("SELECT count(*) FROM platform.command WHERE club_id = $1 AND payer_id IS NULL AND state IN ('saved', 'sent', 'not_known')")
             .bind(club)
             .fetch_one(&mut *db)
             .await?;
     if checking > 0 {
-        all.push("Harbor is still finding out how some requests ended.".into());
+        all.push(one("Open requests", "Harbor is still finding out how they ended."));
     }
     if let Err(Error::Told(no)) = rehearsal::no_open(&mut *db, club).await {
-        all.push(no.detail);
+        all.push(one("What Harbor would have said", &no.detail));
     }
     Ok(all)
 }

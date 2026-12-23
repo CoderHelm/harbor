@@ -128,9 +128,12 @@ test("no switch in the middle of a payment, and it is taken once", async () => {
   }
   const account = (await get<{ id: string }[]>(`/v1/billing/accounts?person_id=${ids.L3}`))[0]!.id;
   // Harbor first asks for the payments and the memberships that are there already. The payment itself is slow.
-  await tell("next", "PUT", [{ slow: 0 }, { slow: 0 }, { slow: 14 }]);
+  await tell("next", "PUT", [{ slow: 0 }, { slow: 0 }, { slow: 20 }]);
   const paying = await post("/v1/payments", { account_id: account, amount_minor: 8000, how: "stored" });
   expect(paying.status(), await paying.text()).toBe(202);
+  await page.goto(`/move/club/${move}/front`);
+  await expect(page.getByRole("table", { name: "Needs somebody" }).getByRole("row", { name: "Take a payment, Ivy Nolan" })).toContainText("Checking");
+  await expect(page.getByRole("table", { name: "In the way of the switch" }).getByRole("row", { name: /^Ivy Nolan/ })).toContainText("Nobody knows yet how a request about their money ended.");
   await page.goto(`/move/club/${move}/switch`);
   await page.getByRole("button", { name: "Switch", exact: true }).click();
   await page.getByRole("button", { name: "Switch now" }).click();
@@ -168,6 +171,7 @@ test("the switch comes in the middle of a booking and a scan, and nothing is los
   expect(Object.keys((await inside()).bookings)).toHaveLength(before);
   await page.goto(`/move/club/${move}/front`);
   await expect(page.getByRole("heading", { name: "Harbor decides" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Who decides" })).toBeVisible();
   await fine("switched");
   await desk.close();
 });

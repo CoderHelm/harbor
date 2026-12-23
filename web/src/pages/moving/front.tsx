@@ -13,7 +13,7 @@ type Sent = Schemas["SentRequest"];
 const states: Record<string, string> = { followed: "Changed there", connected: "Harbor passes it on", harbor: "Harbor decides" };
 const asked: Record<string, string> = {
   book: "Book a class", cancel_booking: "Cancel a booking", show_up: "Mark who came", write_visit: "Write down a visit", add_person: "Add a person", change_person: "Change a person",
-  join: "Sell a membership", freeze: "Freeze a membership", end_freeze: "End a freeze", cancel_membership: "Cancel a membership",
+  pay: "Take a payment", join: "Sell a membership", freeze: "Freeze a membership", end_freeze: "End a freeze", cancel_membership: "Cancel a membership",
 };
 const said: Record<string, string> = { booked: "A place", waiting: "The waitlist", refused: "No", free: "Free", fee: "A fee", lose_session: "The session is lost" };
 
@@ -39,9 +39,9 @@ export function InFront({ move: m }: { move: Move }) {
             : <p>{f.in_the_way.length ? "Not ready to switch yet." : "Nothing is in the way of a switch."}{f.copy_as_of && ` What Harbor has is from ${moment(f.copy_as_of)}.`}</p>}
         {!ran && f.copy_old && <p><Problem>The last update is older than you allow.</Problem></p>}
       </Now>
-      {!ran && f.in_the_way.length > 0 && <Section title="In the way of the switch">{f.in_the_way.map((w) => <p key={w}>{local(w)}</p>)}</Section>}
-      <Section title="What Harbor passes on" aside={!ran && <TextButton onClick={() => setChoosing(true)}>Change</TextButton>}>
-        <List label="What Harbor passes on" first="Data" rows={f.areas} id={(a) => a.area} name={(a) => a.name} sub={(a) => a.why_not} columns={[{ name: "Status", phone: true, right: true, cell: (a) => states[a.state] }]} />
+      {!ran && f.in_the_way.length > 0 && <Section title="In the way of the switch"><List label="In the way of the switch" first="What" rows={f.in_the_way} id={(w) => `${w.what} ${w.detail}`} name={(w) => w.what} sub={(w) => local(w.detail)} columns={[]} /></Section>}
+      <Section title={ran ? "Who decides" : "What Harbor passes on"} aside={!ran && <TextButton onClick={() => setChoosing(true)}>Change</TextButton>}>
+        <List label={ran ? "Who decides" : "What Harbor passes on"} first="Data" rows={f.areas} id={(a) => a.area} name={(a) => a.name} sub={(a) => a.why_not} columns={[{ name: "Status", phone: true, right: true, cell: (a) => states[a.state] }]} />
       </Section>
       {!ran && <Section title={`What nobody knows about ${f.system}`}>{f.unknown.map((u) => <p key={u}>{u}</p>)}</Section>}
       <Requests club={club} />
@@ -66,7 +66,7 @@ function Choose({ club, front: f, onClose }: { club: string; front: Front; onClo
     <Dialog title="What Harbor passes on" onClose={onClose}>
       <form onSubmit={submit}>
         <p>Staff and members do these in Harbor. {f.system} decides, and Harbor shows its answer.</p>
-        {f.areas.filter((a) => a.state !== "harbor" && !a.why_not).map((a) => <Tick key={a.area} name="area" value={a.area} defaultChecked={a.state === "connected"} label={a.name} />)}
+        <fieldset className="ticks"><legend>Passed on</legend>{f.areas.filter((a) => a.state !== "harbor" && !a.why_not).map((a) => <Tick key={a.area} name="area" value={a.area} defaultChecked={a.state === "connected"} label={a.name} />)}</fieldset>
         <Field label="Seconds a door waits for an answer" name="seconds" type="number" min={0.2} max={3} step={0.1} required defaultValue={f.doors.door_ms / 1000} error={wrong("door_ms")} />
         <Tick name="copy" defaultChecked={f.doors.without_answer === "copy"} label="Without an answer, open the door by what Harbor has" />
         <Field label="Hours that may be old" name="hours" type="number" min={1} max={336} required defaultValue={f.doors.copy_hours} error={wrong("copy_hours")} hint="Older than this it opens no door." />
@@ -90,7 +90,7 @@ function Requests({ club }: { club: string }) {
         <List label="Needs somebody" first="Request" rows={q.data} id={(r) => r.id} name={(r) => <>{asked[r.what] ?? r.what}{r.person && `, ${r.person}`}</>} sub={(r) => r.by_hand ?? r.detail} columns={[
           { name: "Asked", cell: (r) => <>{ago(r.asked_at)}<small>{r.asked_by}</small></> },
           { name: "Status", phone: true, right: true, cell: (r) => (r.state === "refused" ? <Problem>Not done</Problem> : r.state === "done" ? "Done there" : "Checking") },
-          { name: "What to do", quiet: true, right: true, cell: (r) => (r.state === "refused" ? <TextButton onClick={() => told.mutate(r.id)}>They know now</TextButton> : r.by_hand && <TextButton onClick={() => { setDone(false); setAbout(r); }}>Say how it ended</TextButton>) },
+          ...(q.data.some((r) => r.state === "refused" || r.by_hand) ? [{ name: "What to do", quiet: true, right: true, cell: (r: Sent) => (r.state === "refused" ? <TextButton onClick={() => told.mutate(r.id)}>They know now</TextButton> : r.by_hand && <TextButton onClick={() => { setDone(false); setAbout(r); }}>Say how it ended</TextButton>) }] : []),
         ]} />
       )}
       {told.error !== null && <Failed error={told.error} />}
