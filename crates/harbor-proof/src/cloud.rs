@@ -484,7 +484,7 @@ impl Cloud {
         let signed = headers.get("authorization").and_then(|a| a.to_str().ok()).unwrap_or_default();
         let name = signed.split_once("Credential=").and_then(|(_, rest)| rest.split('/').next()).unwrap_or_default();
         let Some(falls) = hold(&self.fallible).get(name).cloned() else { return false };
-        if self.falls.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_err() {
+        if self.falls.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_err() {
             return false;
         }
         self.fell.fetch_add(1, Ordering::SeqCst);
