@@ -144,6 +144,10 @@ impl Visitor {
     }
 
     async fn send(&mut self, method: &str, path: &str, body: Option<Value>) -> Reply {
+        self.send_bytes(method, path, body.map_or(vec![], |b| b.to_string().into_bytes())).await
+    }
+
+    async fn send_bytes(&mut self, method: &str, path: &str, body: Vec<u8>) -> Reply {
         let mut r = Request::builder().method(method).uri(path).header("x-harbor-request", "1").header("content-type", "application/json");
         let jar = self.jars.entry(self.host.clone()).or_default();
         if !jar.is_empty() {
@@ -152,7 +156,7 @@ impl Visitor {
         for (n, v) in &self.extra {
             r = r.header(n, v);
         }
-        let mut r = r.body(body.map_or(Body::empty(), |b| Body::from(b.to_string()))).unwrap();
+        let mut r = r.body(Body::from(body)).unwrap();
         r.extensions_mut().insert(Hostname(self.host.clone()));
         r.extensions_mut().insert(Address(self.from.clone()));
         let (parts, body) = self.routes.clone().oneshot(r).await.unwrap().into_parts();
@@ -208,6 +212,36 @@ impl Visitor {
     fn cookies_of(&self, address: &str) -> BTreeMap<String, String> {
         self.jars[&format!("{address}.{BASE}")].clone()
     }
+}
+
+fn png() -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(400, 200, image::Rgb([12, 90, 90])).write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+/// Sends an image the way a browser does, and gives its id.
+async fn send_image(v: &mut Visitor) -> String {
+    let r = v.post("/v1/content/images", json!({ "name": "pool.png", "size": png().len(), "alt": "The pool" })).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let id = r.body["id"].as_str().unwrap().to_string();
+    assert_eq!(v.send_bytes("PUT", r.body["url"].as_str().unwrap(), png()).await.status, 204);
+    let r = v.post(&format!("/v1/content/images/{id}/finish"), json!({})).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    id
+}
+
+/// Writes news and publishes it, from a day on or at once, and gives its id.
+async fn tell(v: &mut Visitor, values: Value, on: Option<chrono::NaiveDate>) -> String {
+    let r = v.post("/v1/content", json!({ "kind": "news", "values": values })).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    let id = r.body["id"].as_str().unwrap().to_string();
+    let draft = v.get(&format!("/v1/content/{id}")).await.body["draft"]["version"].clone();
+    v.extra.push(("if-match".into(), format!("\"{draft}\"")));
+    let r = v.post(&format!("/v1/content/{id}/publish"), json!({ "starts_on": on })).await;
+    v.extra.pop();
+    assert!(r.status.is_success(), "{}", r.body);
+    id
 }
 
 /// What was mailed to somebody, oldest first.
@@ -374,7 +408,7 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     let mut there = BTreeMap::new();
     for (path, methods) in spec["paths"].as_object().unwrap() {
         for (method, about) in methods.as_object().unwrap() {
-            let path = path.replace("{id}", NOBODY).replace("{rule}", NOBODY).replace("{other}", NOBODY);
+            let path = path.replace("{id}", NOBODY).replace("{rule}", NOBODY).replace("{other}", NOBODY).replace("{width}", "320");
             there.insert(about["operationId"].as_str().unwrap().to_string(), (method.to_uppercase(), path));
         }
     }
@@ -529,6 +563,61 @@ fn read_all(folder: &std::path::Path) -> String {
     out
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_a_team_publishes_is_shown_only_at_its_own_address(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut a = s.team("tidewater", "ada@example.com").await;
+    let mut b = s.team("saltmarsh", "ben@example.com").await;
+    let (of_a, of_b) = (s.app("tidewater").await, s.app("saltmarsh").await);
+    bring(&of_a, "Alderton").await;
+    bring(&of_b, "Birchwood").await;
+
+    // Sent to the wrong team, a file is not taken in.
+    let asked = a.at("tidewater").post("/v1/content/images", json!({ "name": "pool.png", "size": png().len(), "alt": "The pool" })).await.body;
+    assert_eq!(b.at("saltmarsh").send_bytes("PUT", asked["url"].as_str().unwrap(), png()).await.status, 404);
+    let image = send_image(&mut a).await;
+    let news = tell(&mut a, json!({ "title": "New pool", "summary": "It is wet.", "image": image }), None).await;
+    let open = format!("/v1/published/images/{image}/320");
+    let mut guest = s.visitor();
+    let seen = guest.at("tidewater").get(&open).await;
+    assert_eq!((seen.status.as_u16(), seen.headers["content-type"].to_str().unwrap()), (200, "image/jpeg"));
+    for host in ["saltmarsh", BASE, "nobody"] {
+        assert_eq!(guest.at(host).get(&open).await.status, 404, "{host}");
+    }
+    for path in [format!("/v1/content/{news}"), format!("/v1/content/{news}/history"), format!("/v1/content/images/{image}/320")] {
+        assert_eq!(a.get(&path).await.status, 200, "{path}");
+        assert_eq!(b.get(&path).await.status, 404, "{path}");
+    }
+    // Nor can another team put it into news of its own.
+    let r = b.post("/v1/content", json!({ "kind": "news", "values": { "title": "Ours", "summary": "Not so.", "image": image } })).await;
+    if r.status.is_success() {
+        let id = r.body["id"].as_str().unwrap().to_string();
+        let draft = b.get(&format!("/v1/content/{id}")).await.body["draft"]["version"].clone();
+        b.extra.push(("if-match".into(), format!("\"{draft}\"")));
+        assert!(b.post(&format!("/v1/content/{id}/publish"), json!({})).await.status.is_client_error());
+        b.extra.pop();
+    }
+    assert_eq!(guest.at("saltmarsh").get(&open).await.status, 404);
+    let Files::Folder(folder) = &s.main.files else { unreachable!() };
+    let its_team = of_a.team.as_ref().unwrap().id.to_string();
+    let teams: Vec<_> = std::fs::read_dir(folder.join("images")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    assert_eq!(teams, [its_team]);
+
+    // The hourly work of each team says when its own day has come.
+    let later = chrono::Utc::now().date_naive() + chrono::Days::new(20);
+    for v in [&mut a, &mut b] {
+        tell(v, json!({ "title": "Summer", "summary": "It is warm." }), Some(later)).await;
+    }
+    let begun = async |app: &App| {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.outbox_event WHERE type = 'content.in_effect'").fetch_one(&app.pool).await.unwrap()
+    };
+    let (before_a, before_b) = (begun(&of_a).await, begun(&of_b).await);
+    sqlx::query("UPDATE catalog.due SET starts_on = starts_on - 30").execute(&of_a.pool).await.unwrap();
+    s.teams.tidy_all().await.unwrap();
+    assert_eq!((begun(&of_a).await, begun(&of_b).await), (before_a + 1, before_b));
+    s.end().await;
+}
+
 /// The walls hold also when the program in front of them is wrong.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_database_user_of_a_team_can_enter_no_other_database(pool: PgPool) {
@@ -677,6 +766,14 @@ async fn an_update_that_breaks_leaves_every_team_whole(pool: PgPool) {
     assert!(s.teams.update_all(&next, None, true).await.unwrap());
     for address in ["tidewater", "saltmarsh", "northwind"] {
         assert!(has(address, "motto").await, "{address}");
+    }
+
+    // A change may come later than one with a higher number. No team is passed over.
+    std::fs::write(changes.path().join("9000_between.sql"), "ALTER TABLE platform.club ADD COLUMN slogan text;").unwrap();
+    let late = Migrator::new(changes.path()).await.unwrap();
+    assert!(s.teams.update_all(&late, None, true).await.unwrap());
+    for address in ["tidewater", "saltmarsh", "northwind"] {
+        assert!(has(address, "slogan").await, "{address}");
     }
 
     // A team with an older database than the program needs is not served by half: it gets a clear page.
@@ -883,7 +980,7 @@ async fn support_comes_in_only_when_let_in_and_can_change_nothing(pool: PgPool) 
             .flat_map(|(p, m)| m.as_object().unwrap().iter().map(move |(m, o)| (p, m, o)))
             .find(|x| x.2["operationId"] == name)
             .unwrap();
-        let path = found.0.replace("{id}", NOBODY).replace("{rule}", NOBODY).replace("{other}", NOBODY);
+        let path = found.0.replace("{id}", NOBODY).replace("{rule}", NOBODY).replace("{other}", NOBODY).replace("{width}", "320");
         if found.1 != "get" {
             let r = robin.send(&found.1.to_uppercase(), &path, Some(body)).await;
             assert!(r.status.is_client_error(), "{name}: {} {}", r.status, r.body);
@@ -1123,6 +1220,10 @@ async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
     bring(&s.app("saltmarsh").await, "Birchwood").await;
     let then = s.app("tidewater").await;
     then.files.put("photos/a.webp", b"a picture".to_vec()).await.unwrap();
+    let image = send_image(a.at("tidewater")).await;
+    tell(&mut a, json!({ "title": "New pool", "summary": "It is wet.", "image": image }), None).await;
+    let shown = format!("/v1/published/images/{image}/320");
+    let looks = s.visitor().at("tidewater").get(&shown).await.bytes;
     // Somebody whose place among the staff ends after the copy.
     sqlx::query("INSERT INTO platform.staff_user (id, email, name) VALUES ($1, 'gone@example.com', 'Gone')")
         .bind(Uuid::now_v7())
@@ -1146,6 +1247,10 @@ async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
     sqlx::query("UPDATE people.person SET last_name = 'Wrong'").execute(&then.pool).await.unwrap();
     sqlx::query("UPDATE platform.staff_user SET disabled_at = now() WHERE email = 'gone@example.com'").execute(&then.pool).await.unwrap();
     then.files.remove("photos/a.webp").await.unwrap();
+    for key in then.files.list("images").await.unwrap() {
+        then.files.remove(&key).await.unwrap();
+    }
+    assert_eq!(s.visitor().at("tidewater").get(&shown).await.status, 404);
     let kept = ["saltmarsh", "northwind"];
     let mut others = vec![];
     for team in &kept {
@@ -1163,6 +1268,8 @@ async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
         }
     }
     assert_eq!(now.files.get("photos/a.webp").await.unwrap().unwrap(), b"a picture");
+    let again = s.visitor().at("tidewater").get(&shown).await;
+    assert_eq!((again.status.as_u16(), again.bytes), (200, looks));
     let (off,): (bool,) =
         sqlx::query_as("SELECT disabled_at IS NOT NULL FROM platform.staff_user WHERE email = 'gone@example.com'").fetch_one(&now.pool).await.unwrap();
     assert!(off, "somebody who was sent away does not come back with an old copy");
@@ -1377,6 +1484,7 @@ async fn a_team_closes_itself_and_is_gone_after_a_month(pool: PgPool) {
     bring(&s.app("tidewater").await, "Alderton").await;
     bring(&s.app("saltmarsh").await, "Birchwood").await;
     s.app("tidewater").await.files.put("photos/a.webp", b"a picture".to_vec()).await.unwrap();
+    send_image(a.at("tidewater")).await;
     s.teams.copy_all(None).await.unwrap();
     let copy = copies_of(&s, "tidewater").await.0[0].id.to_string();
     let first = name_of(&s, "tidewater").await;
@@ -1502,6 +1610,14 @@ async fn invented_people_come_and_go_and_leave_nothing(pool: PgPool) {
     let people = a.get("/v1/people").await.body["people"].as_array().unwrap().len();
     assert!(people > 10, "{people}");
     assert_eq!(b.at("saltmarsh").get("/v1/people").await.body["people"], json!([]));
+    // The plans, pages and images come with them.
+    let items = a.get("/v1/content").await.body["items"].as_array().unwrap().len();
+    assert!(items > 10, "{items}");
+    let images = a.get("/v1/content/images").await.body["images"].clone();
+    let photo = format!("/v1/content/images/{}/320", images[0]["id"].as_str().unwrap());
+    assert_eq!(a.get(&photo).await.status, 200);
+    assert_eq!((&b.get("/v1/content").await.body["items"], &b.get("/v1/content/images").await.body["images"]), (&json!([]), &json!([])));
+    assert_eq!(b.get(&photo).await.status, 404);
     // Somebody invited while looking around stays.
     let app = s.app("tidewater").await;
     assert_eq!(words(&app.pool).await["platform.staff_user"].len(), 1, "no invented staff who could sign in");
@@ -1522,8 +1638,13 @@ async fn invented_people_come_and_go_and_leave_nothing(pool: PgPool) {
     }
     assert_eq!(after["platform.staff_user"].len(), 2);
     assert_eq!(a.get("/v1/people").await.body["people"], json!([]));
+    assert_eq!(a.get(&photo).await.status, 404);
 
-    // Not for a team that has begun.
+    // Not for a team that has begun, if only with an image.
+    let mut c = s.team("northwind", "cleo@example.com").await;
+    let image = send_image(&mut c).await;
+    assert_eq!(c.post("/v1/team/invented", json!({})).await.status, 409);
+    assert_eq!(c.get(&format!("/v1/content/images/{image}/320")).await.status, 200);
     let club = json!({ "name": "North", "time_zone": "Europe/Amsterdam", "currency": "EUR", "country": "NL" });
     assert_eq!(a.post("/v1/clubs", club.clone()).await.status, 201);
     assert_eq!(a.post("/v1/team/invented", json!({})).await.status, 409);

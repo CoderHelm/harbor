@@ -112,12 +112,13 @@ fn only_its_own(bucket: &str, team: uuid::Uuid) -> Value {
         "directory/public" => format!("arn:aws:s3:::{bucket}/{kind}/{team}.json"),
         _ => format!("arn:aws:s3:::{bucket}/{kind}/{team}/*"),
     };
-    let all: Vec<String> = TEAM_KINDS.iter().map(|kind| place(kind)).collect();
-    // The directory function writes these, and nobody else may answer for it.
-    let its: Vec<String> = TEAM_KINDS.iter().filter(|k| !matches!(**k, "directory/answers" | "directory/public")).map(|kind| place(kind)).collect();
+    // The directory function writes the answers, and nobody else may answer for it. Each place stands here
+    // once, because AWS takes no policy of more than 2,048 characters.
+    let (answers, its): (Vec<&str>, Vec<&str>) = TEAM_KINDS.iter().copied().partition(|k| matches!(**k, "directory/answers" | "directory/public"));
+    let places = |kinds: Vec<&str>| kinds.into_iter().map(place).collect::<Vec<_>>();
     json!({ "Version": "2012-10-17", "Statement": [
-        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": all },
-        { "Effect": "Allow", "Action": "s3:PutObject", "Resource": its },
+        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": places(answers) },
+        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": places(its) },
     ] })
 }
 
@@ -458,12 +459,15 @@ mod tests {
     #[test]
     fn the_credentials_of_a_team_name_only_its_own_files() {
         let team = uuid::Uuid::now_v7();
-        let policy = only_its_own("harbor-hosted-files-0a1b2c3d", team);
+        // As long as the name of a bucket can be.
+        let bucket = "h".repeat(63);
+        let policy = only_its_own(&bucket, team);
         let places = |n: usize| policy["Statement"][n]["Resource"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect::<Vec<_>>();
-        assert_eq!((places(0).len(), places(1).len()), (TEAM_KINDS.len(), TEAM_KINDS.len() - 2));
+        assert_eq!((places(0).len(), places(1).len()), (2, TEAM_KINDS.len() - 2));
         assert!(!places(1).iter().any(|p| p.contains("answers") || p.contains("public")));
-        for place in places(0) {
-            assert!(place.contains(&format!("/{team}")) && place.starts_with("arn:aws:s3:::harbor-hosted-files-0a1b2c3d/"), "{place}");
+        assert!(places(0).iter().all(|p| p.contains("answers") || p.contains("public")) && !policy["Statement"][0]["Action"].to_string().contains("Put"));
+        for place in places(0).into_iter().chain(places(1)) {
+            assert!(place.contains(&format!("/{team}")) && place.starts_with(&format!("arn:aws:s3:::{bucket}/")), "{place}");
             assert_eq!(place.matches('*').count(), usize::from(place.ends_with("/*")), "{place}");
         }
         // What AWS accepts for a session policy.

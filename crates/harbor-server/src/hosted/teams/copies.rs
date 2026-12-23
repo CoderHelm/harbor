@@ -5,6 +5,7 @@
 //! Who may come in is not put back. It stays as it is now, or somebody who was sent away since
 //! would be back in. So do the list of who did what, and the events, which were sent and are not sent again.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,7 @@ use sqlx::migrate::Migrator;
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
-use super::ending::is_invented;
+use super::ending::{has_begun, is_invented};
 use super::{Team, Teams, newest};
 use crate::app::{App, Work};
 use crate::change::audit;
@@ -107,9 +108,14 @@ fn folder(team: Uuid, copy: Uuid) -> String {
     format!("copies/data/{team}/{copy}")
 }
 
-/// The changes up to one, to make the tables a copy was made from.
-fn up_to(version: i64) -> Migrator {
-    Migrator::with_migrations(db::MIGRATIONS.iter().filter(|m| m.version <= version).cloned().collect())
+/// Where a copy keeps a picture that the team knows as `key`.
+fn kept(team: Uuid, key: &str) -> String {
+    format!("copies/pictures/{team}/{key}")
+}
+
+/// Only these changes, to make the tables a copy was made from.
+fn only(changes: &[i64]) -> Migrator {
+    Migrator::with_migrations(db::MIGRATIONS.iter().filter(|m| changes.contains(&m.version)).cloned().collect())
 }
 
 impl Teams {
@@ -187,31 +193,39 @@ impl Teams {
         let files = &self.parts.main.files;
         let copy = Uuid::now_v7();
         let from = db::connect(self.owner(&team.database), 1).await?;
-        let made = copy::write(&from, files, &folder(id, copy)).await;
+        let made = async {
+            let made = copy::write(&from, files, &folder(id, copy)).await?;
+            let ready: HashSet<String> =
+                sqlx::query_scalar("SELECT id::text FROM catalog.image WHERE state = 'ready'").fetch_all(&from).await?.into_iter().collect();
+            anyhow::Ok((made, ready))
+        }
+        .await;
         from.close().await;
-        let made = made?;
-        // A picture is never changed under the same name, so each is copied once.
+        let (made, ready) = made?;
+        // A picture is never changed under the same name, so each is copied once. The sizes of an image
+        // may still change until it is ready, and until then nothing shows it.
         let own = self.app(team).await?.files;
-        let there = files.list(&format!("copies/photos/{id}")).await?;
-        let mut photos = Vec::new();
-        for key in files.list(&format!("photos/{id}")).await? {
-            let name = key.rsplit('/').next().unwrap_or_default().to_string();
-            let kept = format!("copies/photos/{id}/{name}");
-            if !there.contains(&kept) {
-                let Some(photo) = own.get(&format!("photos/{name}")).await? else { continue };
-                files.put(&kept, photo).await?;
+        let there: HashSet<String> = files.list(&format!("copies/pictures/{id}")).await?.into_iter().collect();
+        let mut pictures = Vec::new();
+        for key in self.pictures(id).await? {
+            if key.strip_prefix("images/").is_some_and(|k| !k.split('/').next().is_some_and(|image| ready.contains(image))) {
+                continue;
             }
-            photos.push(name);
+            if !there.contains(&kept(id, &key)) {
+                let Some(picture) = own.get(&key).await? else { continue };
+                files.put(&kept(id, &key), picture).await?;
+            }
+            pictures.push(key);
         }
         let mut tx = self.main().begin().await?;
-        sqlx::query("INSERT INTO platform.team_copy (id, team_id, version, made_at, rows, bytes, photos) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+        sqlx::query("INSERT INTO platform.team_copy (id, team_id, version, made_at, rows, bytes, pictures) VALUES ($1, $2, $3, $4, $5, $6, $7)")
             .bind(copy)
             .bind(id)
-            .bind(made.version)
+            .bind(made.changes.len() as i64)
             .bind(made.made_at)
             .bind(made.rows())
             .bind(made.bytes)
-            .bind(&photos)
+            .bind(&pictures)
             .execute(&mut *tx)
             .await?;
         // A copy nobody ever put back is only a hope. Each team's is tried once a month.
@@ -243,11 +257,10 @@ impl Teams {
             }
             sqlx::query("DELETE FROM platform.team_copy WHERE id = $1").bind(id).execute(self.main()).await?;
             let needed: Vec<String> =
-                sqlx::query_scalar("SELECT DISTINCT unnest(photos) FROM platform.team_copy WHERE team_id = $1").bind(team).fetch_all(self.main()).await?;
-            for key in files.list(&format!("copies/photos/{team}")).await? {
-                if !needed.iter().any(|n| key.rsplit('/').next() == Some(n.as_str())) {
-                    files.remove(&key).await?;
-                }
+                sqlx::query_scalar("SELECT DISTINCT unnest(pictures) FROM platform.team_copy WHERE team_id = $1").bind(team).fetch_all(self.main()).await?;
+            let needed: HashSet<String> = needed.iter().map(|key| kept(team, key)).collect();
+            for key in files.list(&format!("copies/pictures/{team}")).await?.iter().filter(|key| !needed.contains(*key)) {
+                files.remove(key).await?;
             }
         }
         Ok(())
@@ -288,8 +301,8 @@ impl Teams {
             Source::Copy(copy) => {
                 let (files, folder) = (&self.parts.main.files, folder(team.id, copy));
                 let manifest = copy::manifest(files, &folder).await?;
-                ensure_known(manifest.version)?;
-                db::apply(&up_to(manifest.version), into).await?;
+                ensure_known(&manifest.changes)?;
+                db::apply(&only(&manifest.changes), into).await?;
                 copy::read(files, &folder, &manifest, into).await?;
                 Some(manifest.made_at)
             }
@@ -327,9 +340,9 @@ impl Teams {
                 };
                 let from = db::connect(options, 2).await?;
                 let done = async {
-                    let version = copy::version(&mut *from.acquire().await?).await?;
-                    ensure_known(version)?;
-                    db::apply(&up_to(version), into).await?;
+                    let changes = copy::changes(&mut *from.acquire().await?).await?;
+                    ensure_known(&changes)?;
+                    db::apply(&only(&changes), into).await?;
                     let mut tx = into.begin().await?;
                     copy::across(&from, &mut tx, None).await?;
                     tx.commit().await?;
@@ -349,9 +362,9 @@ impl Teams {
     /// Puts the new database in the place of the one the team has.
     async fn take_over(self: &Arc<Self>, asked: &Asked, team: &Arc<Team>, new: &str, into: &PgPool, from: Option<DateTime<Utc>>) -> anyhow::Result<()> {
         db::grant_to(into, new).await?;
-        let photos: Vec<String> =
-            sqlx::query_scalar("SELECT unnest(photos) FROM platform.team_copy WHERE id::text = $1").bind(&asked.source).fetch_all(self.main()).await?;
-        self.bring_back(team, &photos).await?;
+        let pictures: Vec<String> =
+            sqlx::query_scalar("SELECT unnest(pictures) FROM platform.team_copy WHERE id::text = $1").bind(&asked.source).fetch_all(self.main()).await?;
+        self.bring_back(team, &pictures).await?;
         // From here on nothing is written to the old one, or it would be lost without a word.
         self.may_enter(&team.database, false).await?;
         let from_us = matches!(source(&asked.source), Source::Invented | Source::Empty);
@@ -361,9 +374,7 @@ impl Teams {
         let mut tx = into.begin().await?;
         let kept = async {
             if invented && from_us {
-                let (real,): (bool,) =
-                    sqlx::query_as("SELECT EXISTS (SELECT 1 FROM platform.club) OR EXISTS (SELECT 1 FROM people.person)").fetch_one(&old).await?;
-                ensure!(!real, "the team has clubs or people of its own by now");
+                ensure!(!has_begun(&old).await?, "the team has clubs, people or words of its own by now");
             }
             copy::across(&old, &mut tx, Some(&tables)).await
         }
@@ -417,13 +428,24 @@ impl Teams {
         Ok(())
     }
 
+    /// The keys of a team's pictures, as the team knows them.
+    async fn pictures(&self, team: Uuid) -> anyhow::Result<Vec<String>> {
+        let mut out = Vec::new();
+        for kind in ["photos", "images"] {
+            let place = format!("{kind}/{team}/");
+            let found = self.parts.main.files.list(place.trim_end_matches('/')).await?;
+            out.extend(found.iter().filter_map(|key| key.strip_prefix(&place)).map(|rest| format!("{kind}/{rest}")));
+        }
+        Ok(out)
+    }
+
     /// Pictures that were thrown away since.
-    async fn bring_back(&self, team: &Arc<Team>, photos: &[String]) -> anyhow::Result<()> {
+    async fn bring_back(&self, team: &Arc<Team>, pictures: &[String]) -> anyhow::Result<()> {
         let own = self.app(team.clone()).await?.files;
-        let there = self.parts.main.files.list(&format!("photos/{}", team.id)).await?;
-        for name in photos.iter().filter(|n| !there.iter().any(|t| t.rsplit('/').next() == Some(n.as_str()))) {
-            if let Some(photo) = self.parts.main.files.get(&format!("copies/photos/{}/{name}", team.id)).await? {
-                own.put(&format!("photos/{name}"), photo).await?;
+        let there: HashSet<String> = self.pictures(team.id).await?.into_iter().collect();
+        for key in pictures.iter().filter(|key| !there.contains(*key)) {
+            if let Some(picture) = self.parts.main.files.get(&kept(team.id, key)).await? {
+                own.put(key, picture).await?;
             }
         }
         Ok(())
@@ -451,7 +473,7 @@ impl Teams {
     }
 }
 
-fn ensure_known(version: i64) -> anyhow::Result<()> {
-    ensure!(version <= newest(), "that was made by a newer Harbor than this one");
+fn ensure_known(changes: &[i64]) -> anyhow::Result<()> {
+    ensure!(changes.iter().all(|c| db::MIGRATIONS.iter().any(|m| m.version == *c)), "that was made by a newer Harbor than this one");
     Ok(())
 }

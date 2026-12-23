@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
-use crate::{billing, demo_memberships, demo_staff, schedule};
+use crate::{billing, content, demo_memberships, demo_staff, schedule};
 
 /// What the invented files say they come from.
 const SOURCE: &str = "tidewater-old";
@@ -101,15 +101,19 @@ pub async fn was_filled(pool: &PgPool) -> Result<bool> {
 /// Its clubs and members, and its staff where they are wanted.
 pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Result<Import> {
     let folder = tidewater(people, mistakes, chrono::Utc::now().date_naive());
-    let import = imports::run_folder(app, &folder, "Tidewater demo", false, &json!({ "kind": "command", "name": "Command line" })).await?;
+    // Each step is on the heap, so whoever waits for all of them does not carry the largest on the stack.
+    let actor = json!({ "kind": "command", "name": "Command line" });
+    let import = Box::pin(imports::run_folder(app, &folder, "Tidewater demo", false, &actor)).await?;
     if staff {
         demo_staff::load(&app.pool).await?;
     }
     if !mistakes {
-        demo_memberships::more(app, staff).await?;
+        Box::pin(demo_memberships::more(app, staff)).await?;
     }
-    billing::demo::fill(app).await?;
-    schedule::demo::seed(app).await?;
+    Box::pin(billing::demo::fill(app)).await?;
+    Box::pin(schedule::demo::seed(app)).await?;
+    // It adds its editor and its approver where they are not among the staff.
+    Box::pin(content::demo::tidewater(app)).await?;
     Ok(import)
 }
 

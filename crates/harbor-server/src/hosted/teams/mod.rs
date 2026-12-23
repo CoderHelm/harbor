@@ -157,9 +157,10 @@ struct Row {
 const ROW: &str =
     "SELECT t.id, t.name, t.address, t.state, t.database, d.version, t.sign_in FROM platform.team t LEFT JOIN platform.team_database d ON d.name = t.database";
 
-/// The last database change this program knows. It works with a later one, and not with an earlier.
+/// How many database changes this program knows. It works with a database that has more, and not with
+/// one that has fewer. The highest number would not tell: a change may come with a lower one.
 pub(crate) fn newest() -> i64 {
-    db::MIGRATIONS.iter().map(|m| m.version).max().unwrap_or_default()
+    db::MIGRATIONS.iter().count() as i64
 }
 
 impl Teams {

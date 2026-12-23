@@ -24,7 +24,8 @@ One install serves one organization. It can hold many clubs and many legal entit
 | Area | What it holds |
 | --- | --- |
 | People | Profiles, contacts, households, relationships and the rights that come with them, company accounts, notes, consents |
-| Catalog | Plans, packs, services, prices, price rules, policies, document templates |
+| Catalog | Plans, packs, services, fees, prices, offers, policies, document templates |
+| Content | One place to write, preview, approve, publish and bring back everything in the catalog, together with club details, pages, news and images |
 | Memberships | Who is covered, who pays, price lines with reasons, freezes, changes with an effective date |
 | Billing | Accounts, stored payment methods, invoices, payments, refunds, a ledger, monthly runs, follow up on unpaid balances |
 | Bookings | Timetables, classes, appointments, courts, courses, camps, teams, instructors, waitlists |
@@ -40,7 +41,7 @@ One install serves one organization. It can hold many clubs and many legal entit
 4. **Money is only added to.** Ledger lines are never edited. A correction is a new line that points at the old one. Balances are worked out from the lines.
 5. **Charging twice must be impossible.** Every change and every charge carries a key, and a repeat returns the first answer.
 6. **Changes have a date and a reason.** Freezes, cancellations, price changes and transfers are scheduled records. History is not overwritten.
-7. **Rules are records.** A price, a policy or a required document is edited by staff and versioned. What a member bought keeps the terms it was sold under.
+7. **Rules are records.** A price, a policy or a required document is edited by staff, approved by a second person and published as a version that is never edited. What a member bought keeps the terms it was sold under.
 8. **Every change leaves an event and an audit entry,** saved in the same transaction as the change.
 9. **Everything staff can do in a club, a key can do.** The back office uses the public API and nothing else. Only who may come in, and what they may do, takes a person.
 10. **Your data leaves as easily as it arrived.** Export writes the same format that import reads.
@@ -52,4 +53,4 @@ Harbor is free to run in your own AWS account, with everything in it, and it sta
 ## Not in scope
 
 - Food and drink point of sale, payroll and general accounting. Harbor hands those systems what they need.
-- A website builder. Harbor has an API for the website you already have.
+- A website builder. Harbor holds the words, images and prices for your website and apps, and gives them out through its API. How they look there is up to the website.

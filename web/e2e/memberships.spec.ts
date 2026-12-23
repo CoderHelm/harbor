@@ -6,8 +6,9 @@ type Row = { id: string; first_name: string; last_name: string };
 const read = async <T>(page: Page, path: string) => (await page.request.get(path)).json() as Promise<T>;
 async function accessible(page: Page) {
   // Right after going somewhere there is nothing on the page yet.
-  await expect(page.locator("h1").first()).toBeVisible();
+  await expect(page.locator("main h1").first()).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
+  await expect(page.locator(".old")).toHaveCount(0);
   expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
 }
 

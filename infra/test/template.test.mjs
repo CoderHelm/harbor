@@ -82,7 +82,7 @@ test("sign up is off, and needs the terms people agree to", () => {
 });
 
 test("on a server with many teams a function reaches a team's files only by becoming that team", () => {
-  const kinds = /\/(imports|exports|incoming|moves|photos|events|directory\/[a-z]+)\//;
+  const kinds = /\/(imports|exports|incoming|moves|photos|images|events|directory\/[a-z]+)\//;
   for (const id of ["Api", "Worker", "Keeper", "Migrate", "Operator"]) {
     const own = where(t.Resources[`${id}Role`].Properties.Policies, "HoldsMany").flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow");
     assert.ok(!own.some((s) => [s.Resource].flat().some((r) => kinds.test(text(r)))), id);
@@ -119,6 +119,17 @@ test("the limits AWS sets for policies are kept in every kind of install", () =>
     assert.ok(boundary < 6144, `the boundary is ${boundary} in ${kind}`);
     for (const [id, r] of of("AWS::IAM::Role")) assert.ok(long(r.Properties.Policies, kind) < 10_240, `${id} is ${long(r.Properties.Policies, kind)} in ${kind}`);
   }
+});
+
+test("the web function can put a file in every folder it hands work over in", () => {
+  const may = statements(t.Resources.ApiRole).filter((s) => [s.Action].flat().includes("s3:PutObject")).flatMap((s) => [s.Resource].flat()).map(text);
+  for (const folder of ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"]) assert.ok(may.some((r) => r.includes(`/${folder}/*`)), folder);
+});
+
+test("the worker can send the payments of a monthly run and take in the answers", () => {
+  const may = (action) => statements(t.Resources.WorkerRole).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
+  assert.ok(may("s3:PutObject").includes("/payments/asks/*"));
+  assert.ok(may("s3:GetObject").includes("/payments/answers/*"));
 });
 
 test("photos can be stored, shown and replaced, and go with a copy of the demo", () => {

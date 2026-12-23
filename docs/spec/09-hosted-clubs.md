@@ -75,13 +75,13 @@ The price of it is AWS's limits: 1,000 pools in an account, which AWS can raise,
 
 ## Updates
 
-Changes to the tables always work with the release before. So teams are updated one after another while the program before still runs, and the new program goes live when all are done. The list of teams holds the version each is at.
+Changes to the tables always work with the release before. So teams are updated one after another while the program before still runs, and the new program goes live when all are done. The list of teams holds how many changes each has.
 
 A change is applied whole or not at all. A team where one fails stays on its old tables, stops the release, is named in the reason, and rings an alarm. The ones already updated keep working with the program before.
 
 ## Copies of each team
 
-- **Every day** each team is copied whole: every row of every table, as it was at one moment, and its pictures. The copies are kept for 30 days, where only the program that looks after teams can reach.
+- **Every day** each team is copied whole: every row of every table, as it was at one moment, its pictures, and the images of its website. The copies are kept for 30 days, where only the program that looks after teams can reach.
 - **The server** can also go back to any second of the last 35 days. That brings back every team at once, so AWS does it into a second server, and one team is taken from there.
 - **A copy nobody has put back is only a hope.** Once a month one of each team is put back into an empty database, compared and thrown away. The list of copies says when, and how long it took. One that fails rings an alarm.
 

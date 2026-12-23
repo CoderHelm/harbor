@@ -7,7 +7,7 @@
 CREATE TABLE platform.team_database (
   name        text PRIMARY KEY CHECK (name ~ '^harbor_team_[0-9a-f]{16}$'),
   state       text NOT NULL CHECK (state IN ('making', 'template', 'ready', 'taken', 'loading', 'kept', 'ending')),
-  -- the last database change in it
+  -- how many database changes it has
   version     bigint NOT NULL DEFAULT 0,
   -- why the last update of it stopped
   problem     text,
@@ -121,7 +121,7 @@ CREATE TABLE platform.team_job (
 );
 CREATE INDEX team_job_team ON platform.team_job (team_id, state, created_at);
 
--- Whole copies of a team's database in the file store, and which pictures they need.
+-- Whole copies of a team's database in the file store, and the keys of the pictures they need.
 CREATE TABLE platform.team_copy (
   id              uuid PRIMARY KEY,
   team_id         uuid NOT NULL REFERENCES platform.team (id),
@@ -129,7 +129,7 @@ CREATE TABLE platform.team_copy (
   made_at         timestamptz NOT NULL,
   rows            bigint NOT NULL,
   bytes           bigint NOT NULL,
-  photos          text[] NOT NULL,
+  pictures        text[] NOT NULL,
   -- when it was last put back into an empty database and found whole
   proved_at       timestamptz,
   proved_seconds  int

@@ -271,6 +271,14 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 }
             });
             harbor::billing::runs::carry_on(&app).await?;
+            // A version published for a later day starts at midnight at its club, whether or not anybody is working then.
+            let clock = app.clone();
+            tokio::spawn(async move {
+                loop {
+                    clock.publish().await;
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                }
+            });
             app.ask(uuid::Uuid::now_v7(), Question::Ready).await?;
             // Changes to memberships take effect soon after midnight in each club. A day that was missed is caught up.
             let clock = app.clone();

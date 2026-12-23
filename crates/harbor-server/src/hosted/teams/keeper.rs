@@ -186,7 +186,7 @@ impl Teams {
     /// stops it, and is as it was: each change is applied whole or not at all. Says whether all
     /// are done, or time ran out. `again` also tries those that failed before.
     pub async fn update_all(&self, changes: &Migrator, deadline: Option<Instant>, again: bool) -> anyhow::Result<bool> {
-        let newest = changes.iter().map(|m| m.version).max().unwrap_or_default();
+        let newest = changes.iter().count() as i64;
         loop {
             let next: Option<(String, String)> = sqlx::query_as(
                 "SELECT d.name, t.address FROM platform.team_database d JOIN platform.team t ON t.database = d.name

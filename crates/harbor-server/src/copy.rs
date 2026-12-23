@@ -60,8 +60,8 @@ struct InFiles {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Manifest {
     format: u32,
-    /// The last database change in it.
-    pub version: i64,
+    /// The database changes in it.
+    pub changes: Vec<i64>,
     pub made_at: DateTime<Utc>,
     tables: Vec<InFiles>,
     sequences: Vec<(String, i64)>,
@@ -97,7 +97,8 @@ impl Count {
     }
 }
 
-/// Every table but the list of database changes, which the program writes itself.
+/// Every table but the list of database changes, which the program writes itself. The columns are in the
+/// order of their names, because two databases may have got them in another order.
 pub async fn tables(db: &mut PgConnection) -> anyhow::Result<Vec<Table>> {
     const OURS: &str = "n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'";
     let strange: Option<String> = sqlx::query_scalar(fixed(format!(
@@ -109,7 +110,7 @@ pub async fn tables(db: &mut PgConnection) -> anyhow::Result<Vec<Table>> {
         bail!("{name} is of a kind that a copy does not know");
     }
     let found: Vec<(String, Vec<String>)> = sqlx::query_as(fixed(format!(
-        "SELECT format('%I.%I', n.nspname, c.relname), array_agg(quote_ident(a.attname) ORDER BY a.attnum)
+        "SELECT format('%I.%I', n.nspname, c.relname), array_agg(quote_ident(a.attname) ORDER BY a.attname)
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
          WHERE {OURS} AND c.relkind = 'r' AND c.relname <> '_sqlx_migrations' GROUP BY 1 ORDER BY 1"
@@ -119,10 +120,11 @@ pub async fn tables(db: &mut PgConnection) -> anyhow::Result<Vec<Table>> {
     Ok(found.into_iter().map(|(name, columns)| Table { name, columns }).collect())
 }
 
-/// The last change in a database.
-pub async fn version(db: &mut PgConnection) -> anyhow::Result<i64> {
-    let version: Option<i64> = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success").fetch_one(db).await?;
-    version.context("this is not a database of Harbor")
+/// The changes a database has.
+pub async fn changes(db: &mut PgConnection) -> anyhow::Result<Vec<i64>> {
+    let changes: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success ORDER BY 1").fetch_all(db).await?;
+    ensure!(!changes.is_empty(), "this is not a database of Harbor");
+    Ok(changes)
 }
 
 fn piece(folder: &str, table: &str, n: u32) -> String {
@@ -147,7 +149,7 @@ pub async fn write(from: &PgPool, files: &Files, folder: &str) -> anyhow::Result
     let mut tx = from.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
     sqlx::raw_sql(ALIKE).execute(&mut *tx).await?;
-    let mut manifest = Manifest { format: FORMAT, version: version(&mut tx).await?, made_at: Utc::now(), tables: vec![], sequences: vec![], bytes: 0 };
+    let mut manifest = Manifest { format: FORMAT, changes: changes(&mut tx).await?, made_at: Utc::now(), tables: vec![], sequences: vec![], bytes: 0 };
     for table in tables(&mut tx).await? {
         let (mut count, mut held, mut pieces) = (Count::default(), Vec::new(), 0);
         let mut rows = tx.copy_out_raw(&table.read()).await?;
@@ -200,7 +202,7 @@ async fn count_on(db: &mut PgConnection, sequences: &[(String, i64)]) -> anyhow:
 pub async fn read(files: &Files, folder: &str, manifest: &Manifest, into: &PgPool) -> anyhow::Result<()> {
     let mut tx = into.begin().await?;
     let whole: Vec<Table> = manifest.tables.iter().map(|t| t.held.table.clone()).collect();
-    ensure!(version(&mut tx).await? == manifest.version && tables(&mut tx).await? == whole, "the copy does not fit the tables it should go in");
+    ensure!(changes(&mut tx).await? == manifest.changes && tables(&mut tx).await? == whole, "the copy does not fit the tables it should go in");
     let loose = Loose::begin(&mut tx, &whole).await?;
     for t in &manifest.tables {
         let mut rows = tx.copy_in_raw(&t.held.table.write()).await?;
@@ -226,7 +228,7 @@ pub async fn across(from: &PgPool, into: &mut PgConnection, only: Option<&[&str]
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *source).await?;
     sqlx::raw_sql(ALIKE).execute(&mut *source).await?;
     let all = tables(&mut source).await?;
-    ensure!(version(&mut source).await? == version(into).await? && all == tables(into).await?, "the two databases do not have the same tables");
+    ensure!(changes(&mut source).await? == changes(into).await? && all == tables(into).await?, "the two databases do not have the same tables");
     let wanted: Vec<Table> = all.into_iter().filter(|t| only.is_none_or(|o| o.contains(&t.name.as_str()))).collect();
     ensure!(only.is_none_or(|o| o.len() == wanted.len()), "a table that should be copied is not there");
     let loose = Loose::begin(into, &wanted).await?;

@@ -15,7 +15,7 @@ import { SignIn, signOut } from "./pages/sign-in";
 import { TeamBar } from "./pages/team";
 import { type Session, useSession } from "./session";
 import { applyTheme, type Theme, theme } from "./theme";
-import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Menu, Offline, Options, Page, Toasts } from "./ui";
+import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Menu, Offline, Options, Page, Toasts, useLine } from "./ui";
 
 export function App() {
   const { pathname } = useLocation();
@@ -102,11 +102,7 @@ function Bars({ session, onFind }: { session: Session; onFind: () => void }) {
   const client = useQueryClient();
   const menu = useRef<HTMLButtonElement>(null);
   const pages = useRef<HTMLElement>(null);
-  // On a phone the open page may be out of sight in the line that scrolls.
-  useEffect(() => {
-    const tab = pages.current?.querySelector("[aria-current]");
-    if (tab) pages.current!.scrollLeft += Math.max(0, tab.getBoundingClientRect().right - pages.current!.getBoundingClientRect().right);
-  }, [pathname]);
+  useLine(pages);
   useEffect(() => { setOpen(false); }, [pathname]);
   const here = placeOf(pathname);
   const { name } = session;

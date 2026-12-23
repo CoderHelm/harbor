@@ -228,7 +228,7 @@ impl Teams {
             clear(main, &own, &format!("{kind}/{id}")).await?;
         }
         own.remove(&format!("directory/public/{id}.json")).await?;
-        for kind in ["data", "photos"] {
+        for kind in ["data", "pictures"] {
             clear(main, main, &format!("copies/{kind}/{id}")).await?;
         }
 
@@ -314,6 +314,12 @@ async fn clear(sees: &Files, may: &Files, place: &str) -> anyhow::Result<()> {
         may.remove(&key).await?;
     }
     Ok(())
+}
+
+/// Whether there is something here that somebody would miss: a club, a person, or what is written for the website.
+pub(super) async fn has_begun(pool: &sqlx::PgPool) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM platform.club) OR EXISTS (SELECT 1 FROM people.person) OR EXISTS (SELECT 1 FROM catalog.item) OR EXISTS (SELECT 1 FROM catalog.image)";
+    Ok(sqlx::query_scalar(sql).fetch_one(pool).await?)
 }
 
 /// Whether what is in this database was invented by Harbor.
