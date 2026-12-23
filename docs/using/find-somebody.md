@@ -17,7 +17,7 @@ You can find any member from any page, by name, email, phone or card number.
 
 ![The search with a name typed, and people below it with their email and status](../images/search-light.webp)
 
-If it says **There are more. Keep typing.**, add another letter or the first name.
+The search shows eight people at most. When it says that there are more, add another letter or the first name.
 
 ## A list of people
 
