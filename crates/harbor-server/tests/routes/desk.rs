@@ -110,6 +110,12 @@ fn documents() -> Vec<Route> {
         ("stopForgettingPapers", Both("documents.write", "settings.manage"), none()),
         ("exportPerson", person(Both("export.read", "health.read")), none()),
         ("readTextsOfPerson", person(Both("export.read", "health.read")), none()),
+        ("readErasure", person(Both("people.write", "settings.manage")), none()),
+        ("askToErase", person(Both("people.write", "settings.manage")), json!({ "why": "x" })),
+        ("agreeToErase", person(Both("people.write", "settings.manage")), none()),
+        ("confirmErasedThere", person(Both("people.write", "settings.manage")), none()),
+        ("stopErasing", person(Both("people.write", "settings.manage")), none()),
+        ("finishErasureTask", person(Both("people.write", "settings.manage")), none()),
         ("readAuditSeals", May("audit.read", Every), none()),
         ("readSigningRule", May("documents.read", Named), at(NOBODY)),
         (

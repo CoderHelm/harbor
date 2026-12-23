@@ -96,6 +96,7 @@ impl From<sqlx::Error> for Error {
         // The database's own guard, whichever change ran into it.
         match e.as_database_error().and_then(|d| d.code()).as_deref() {
             Some("HB001") => return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first."),
+            Some("HB021") => return Error::conflict("This person was erased. Nothing new can be kept about them."),
             Some("55P03") => return Error::conflict(BUSY),
             _ => {}
         }

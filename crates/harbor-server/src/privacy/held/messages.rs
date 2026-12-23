@@ -3,7 +3,7 @@ use super::{Held, PERSON, held};
 
 pub const HELD: &[Held] = &[
     held("messages.message", "Messages to them, with the text", Messages)
-        .of("person_id = ANY($1) OR about_id = ANY($1)")
+        .of("person_id = ANY($1) OR about_id = ANY($1) OR id IN (SELECT m.gathered_in FROM messages.message m WHERE m.about_id = ANY($1))")
         .mine("person_id = ANY($1)")
         .also("subject preview body why")
         .goes()

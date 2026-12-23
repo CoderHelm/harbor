@@ -24,7 +24,7 @@ use crate::hosted::Place;
 use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
-use crate::{access, desk, documents, keeping, machines, messages, routing, sales, seal, signing, stock, texts, webhooks};
+use crate::{access, desk, documents, keeping, machines, messages, privacy, routing, sales, seal, signing, stock, texts, webhooks};
 use crate::{
     adults, billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people,
     plans, providers, schedule, staff, updates, web,
@@ -95,6 +95,8 @@ pub enum Job {
     Sender(Uuid),
     /// Deletes papers whose time is up.
     Keep,
+    /// Erases somebody a second member of staff agreed to.
+    Erase(Uuid),
     /// Look stored ways to pay up at their provider.
     Prove(Uuid),
 }
@@ -251,6 +253,7 @@ impl App {
             Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
             Job::Schedule => Box::pin(self.keep_schedule(deadline)),
             Job::Keep => Box::pin(keeping::sweep(self)),
+            Job::Erase(id) => Box::pin(privacy::erase::run(self, id)),
         }
     }
 
@@ -271,7 +274,7 @@ impl App {
         };
         // A server with many teams has no shorter clock for what others are waited for.
         let follow = async { if self.team.is_some() { self.follow().await } else { Ok(()) } };
-        let steps: [Step<'_>; 11] = [
+        let steps: [Step<'_>; 12] = [
             Box::pin(tidy(self)),
             Box::pin(messages::setup::note_address(self)),
             Box::pin(follow),
@@ -280,6 +283,7 @@ impl App {
             Box::pin(moving_payments::proving::carry_on(self)),
             self.work_on(Job::Schedule, deadline),
             self.work_on(Job::Keep, deadline),
+            Box::pin(privacy::erase::daily(self)),
             Box::pin(seal::run(self)),
             Box::pin(async {
                 self.work_on(Job::Remind, deadline).await?;
@@ -378,6 +382,7 @@ fn api() -> OpenApiRouter<App> {
         access_routes,
         sale_routes,
         document_routes,
+        privacy_routes,
         signing_routes,
         message_routes,
         webhook_routes,
@@ -387,6 +392,15 @@ fn api() -> OpenApiRouter<App> {
         schedule::routes,
     ];
     developer::routes(parts.into_iter().fold(OpenApiRouter::with_openapi(Api::openapi()), |api, part| api.merge(part())))
+}
+
+fn privacy_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(privacy::erase::read, privacy::erase::ask))
+        .routes(routes!(privacy::erase::agree))
+        .routes(routes!(privacy::erase::stop))
+        .routes(routes!(privacy::erase::gone_there))
+        .routes(routes!(privacy::erase::done))
 }
 
 fn staff_routes() -> OpenApiRouter<App> {

@@ -14,7 +14,12 @@ pub const HELD: &[Held] = &[
         .see("entry_id IN (SELECT id FROM access.entry WHERE person_id = ANY($1))")
         .staff("actor"),
     held("access.entry_credential", "Cards and codes that open a door", Visits).of("person_id = ANY($1)").goes().them("value").plain("kind ended_why"),
-    held("access.guest_pass", "Guests they brought", Visits).of("host_person_id = ANY($1)").goes().others("name contact").free("extra_reason").staff("made_by"),
+    held("access.guest_pass", "Guests they brought", Visits)
+        .of("host_person_id = ANY($1)")
+        .end(End::Loose(&[("host_person_id", "NULL"), ("name", "'Guest'"), ("contact", "NULL"), ("extra_reason", "NULL")]))
+        .others("name contact")
+        .free("extra_reason")
+        .staff("made_by"),
     held("desk.sale", "What they bought at the front desk", Money)
         .of("person_id = ANY($1)")
         .end(End::Loose(&[("person_id", "NULL"), ("reason", "CASE WHEN reason IS NULL THEN NULL ELSE 'Erased' END")]))

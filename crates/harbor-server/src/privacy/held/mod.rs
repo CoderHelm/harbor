@@ -16,6 +16,10 @@ mod people;
 mod platform;
 pub mod stores;
 
+use std::collections::BTreeMap;
+
+use sqlx::{PgConnection, PgPool};
+
 /// What something is held for. It decides how long it is kept and what the person is told about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Purpose {
@@ -197,6 +201,8 @@ pub struct Held {
     pub secret: &'static str,
     /// Codes, states, and texts the club wrote for everyone. Looked at, and not about a person.
     pub plain: &'static str,
+    /// Columns that say something about the person and stay with a row that is kept. Every other one is emptied at once.
+    pub keeps: &'static str,
     /// The column with the key of a file that belongs to the row.
     pub file: Option<&'static str>,
 }
@@ -226,6 +232,7 @@ pub const fn held(table: &'static str, what: &'static str, purpose: Purpose) -> 
         others: "",
         secret: "",
         plain: "",
+        keeps: "",
         file: None,
     }
 }
@@ -278,6 +285,10 @@ impl Held {
         self.plain = columns;
         self
     }
+    pub const fn keeps(mut self, columns: &'static str) -> Self {
+        self.keeps = columns;
+        self
+    }
     pub const fn file(mut self, column: &'static str) -> Self {
         self.file = Some(column);
         self
@@ -300,4 +311,75 @@ const PARTS: &[&[Held]] =
 
 pub fn all() -> impl Iterator<Item = &'static Held> {
     PARTS.iter().flat_map(|part| part.iter())
+}
+
+/// Which of the tables that lose rows come first: whatever points at another, or finds its rows by it.
+async fn steps(db: &mut PgConnection) -> anyhow::Result<BTreeMap<&'static str, i32>> {
+    let goes: Vec<&Held> = all().filter(|h| matches!(h.end, End::Goes)).collect();
+    let mut first: Vec<(&str, &str)> = Vec::new();
+    for h in &goes {
+        let at: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT n.nspname || '.' || t.relname FROM pg_constraint k JOIN pg_class t ON t.oid = k.confrelid JOIN pg_namespace n ON n.oid = t.relnamespace
+             WHERE k.contype = 'f' AND k.conrelid = $1::regclass",
+        )
+        .bind(h.table)
+        .fetch_all(&mut *db)
+        .await?;
+        let finds = |table: &str| h.of.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).any(|w| w == table);
+        first.extend(goes.iter().filter(|o| o.table != h.table && (at.iter().any(|t| t == o.table) || finds(o.table))).map(|o| (h.table, o.table)));
+    }
+    let mut steps: BTreeMap<&str, i32> = goes.iter().map(|h| (h.table, 0)).collect();
+    for _ in 0..=goes.len() {
+        let mut moved = false;
+        for (before, after) in &first {
+            let least = steps[before] + 1;
+            if steps[after] < least {
+                steps.insert(after, least);
+                moved = true;
+            }
+        }
+        if !moved {
+            return Ok(steps);
+        }
+    }
+    anyhow::bail!("two tables of what is held about a person each have to be deleted before the other")
+}
+
+fn sets(list: &[Set]) -> Option<String> {
+    (!list.is_empty()).then(|| list.iter().map(|(column, to)| format!("{column} = {to}")).collect::<Vec<_>>().join(", "))
+}
+
+/// Tells the database what this program knows, for the function that erases. Done after each change to the database, by
+/// its owner. Nothing happens in a database from before there was such a function.
+pub async fn write_down(pool: &PgPool) -> anyhow::Result<()> {
+    let mut tx = pool.begin().await?;
+    let there: bool = sqlx::query_scalar("SELECT to_regclass('privacy.held') IS NOT NULL").fetch_one(&mut *tx).await?;
+    if !there {
+        return Ok(());
+    }
+    sqlx::query("LOCK TABLE privacy.held IN SHARE ROW EXCLUSIVE MODE").execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM privacy.held").execute(&mut *tx).await?;
+    let steps = steps(&mut tx).await?;
+    for h in all() {
+        let (ends, now, later) = match h.end {
+            End::Goes => ("goes", None, None),
+            End::Loose(now) => ("loose", sets(now), None),
+            End::Books(now, later) => ("books", sets(now), sets(later)),
+            _ => continue,
+        };
+        sqlx::query("INSERT INTO privacy.held (table_name, step, of_people, ends, sets_now, sets_later, file_column) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+            .bind(h.table)
+            .bind(steps.get(h.table).copied().unwrap_or_default())
+            .bind(h.of)
+            .bind(ends)
+            .bind(now)
+            .bind(later)
+            .bind(h.file)
+            .execute(&mut *tx)
+            .await?;
+    }
+    // A table that is new since then gets the guard too.
+    sqlx::query("SELECT privacy.place_guards()").execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
 }

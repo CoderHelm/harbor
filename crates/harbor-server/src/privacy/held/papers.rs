@@ -31,14 +31,18 @@ pub const HELD: &[Held] = &[
         .free("why")
         .staff("written_by"),
     held("documents.sign_link", "Links sent to sign a paper", Papers)
-        .of("signer_person_id = ANY($1)")
+        .of("signer_person_id = ANY($1) AND id NOT IN (SELECT sign_link_id FROM documents.document WHERE sign_link_id IS NOT NULL)")
+        .see("signer_person_id = ANY($1)")
+        .mine("signer_person_id = ANY($1)")
         .goes()
         .them("sent_to code_sent_to")
+        .keeps("sent_to code_sent_to token_hash code_hash pass_hash")
         .staff("made_by")
         .secret("token_hash code_hash pass_hash")
         .plain("handed purpose electronic"),
     held("documents.link_item", "The papers behind a link", Papers)
-        .of("person_id = ANY($1) OR link_id IN (SELECT id FROM documents.sign_link WHERE signer_person_id = ANY($1))")
+        .of("(person_id = ANY($1) OR link_id IN (SELECT id FROM documents.sign_link WHERE signer_person_id = ANY($1))) AND link_id NOT IN (SELECT sign_link_id FROM documents.document WHERE sign_link_id IS NOT NULL)")
+        .see("person_id = ANY($1) OR link_id IN (SELECT id FROM documents.sign_link WHERE signer_person_id = ANY($1))")
         .goes()
         .plain("signed_as"),
     held("documents.right_proof", "How staff know that somebody may sign for a child", Papers)

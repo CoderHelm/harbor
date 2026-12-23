@@ -1,0 +1,481 @@
+//! Erasing a person (Article 17): what would go and what has to stay, a second member of staff who agrees, and then
+//! the function `privacy.erase` of the database, which looks at everything again itself.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{FromRow, PgConnection};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::held::{self, End};
+use super::{ids, prints};
+use crate::app::{App, Job};
+use crate::auth::Caller;
+use crate::change::{Answer, audit, begin_change, event};
+use crate::db::fixed;
+use crate::error::{Error, Problem, Result};
+use crate::keeping::words;
+
+/// Where the ids of everybody who was erased are, outside the database.
+pub const LIST: &str = "privacy/erased/";
+
+/// Something that has to be settled first.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct ErasureStop {
+    /// `hold`, `membership`, `owes`, `credit`, `payment`, `refund`, `card`, `dispute` or `there`.
+    pub code: String,
+    pub text: String,
+}
+
+/// One kind of record.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct ErasurePart {
+    pub what: String,
+    pub rows: i64,
+}
+
+/// Something that stays, with the reason.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct ErasureStays {
+    pub what: String,
+    pub rows: i64,
+    pub why: String,
+    /// The day it goes. Empty when the club has not chosen how long it is kept, or something holds it.
+    pub until: Option<NaiveDate>,
+}
+
+#[derive(Serialize, Deserialize, FromRow, ToSchema)]
+pub struct ErasureTask {
+    pub id: Uuid,
+    pub what: String,
+    pub done_by: Option<String>,
+    pub done_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, Deserialize, FromRow, ToSchema)]
+pub struct ErasureAsked {
+    pub id: Uuid,
+    pub why: String,
+    pub asked_by: Option<String>,
+    pub asked_by_id: Option<Uuid>,
+    pub asked_at: DateTime<Utc>,
+    pub agreed_by: Option<String>,
+    pub agreed_at: Option<DateTime<Utc>>,
+    /// Somebody else could agree, so whoever asked cannot.
+    pub others_may_agree: bool,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Erasing {
+    /// What has to be settled first. Empty when they can be erased.
+    pub stops: Vec<ErasureStop>,
+    pub goes: Vec<ErasurePart>,
+    pub stays: Vec<ErasureStays>,
+    /// Asked for and not done yet.
+    pub asked: Option<ErasureAsked>,
+    /// When they were erased.
+    pub erased_at: Option<DateTime<Utc>>,
+    /// They also work here. Their account as staff stays.
+    pub works_here: bool,
+    /// What staff do in other systems.
+    pub elsewhere: Vec<ErasureTask>,
+}
+
+fn told(code: &str, about: &str) -> String {
+    match code {
+        "hold" => format!("Their records are on hold: {about}."),
+        "membership" => format!("{about} is not over. End it, or take them off it."),
+        "owes" => "They owe money. Collect it or write it off.".into(),
+        "credit" => "They have credit. Pay it back or use it up.".into(),
+        "payment" => "A payment is not decided yet.".into(),
+        "refund" => "A refund is not decided yet.".into(),
+        "card" => "They have a page open to store a card.".into(),
+        "dispute" => "A bank is still looking at a payment.".into(),
+        "there" => "Your current system still runs their data. Erase them there first. The time to answer them does not stop meanwhile.".into(),
+        other => format!("Something is not settled: {other}."),
+    }
+}
+
+async fn stops(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<ErasureStop>> {
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT DISTINCT code, coalesce(about, '') FROM privacy.stops($1) ORDER BY 1, 2").bind(ids).fetch_all(db).await?;
+    let mut out: Vec<ErasureStop> = rows.into_iter().map(|(code, about)| ErasureStop { text: told(&code, &about), code }).collect();
+    out.dedup_by(|a, b| a.text == b.text);
+    Ok(out)
+}
+
+/// The person behind a request.
+const BY: &str = "SELECT e.id, e.why, e.asked_by->>'name' AS asked_by, (e.asked_by->>'id')::uuid AS asked_by_id, e.asked_at, e.agreed_by->>'name' AS agreed_by, e.agreed_at,
+    EXISTS (SELECT 1 FROM platform.staff_who_may('people.write', NULL) d JOIN platform.staff_who_may('settings.manage', NULL) s ON s = d WHERE d IS DISTINCT FROM (e.asked_by->>'id')::uuid) AS others_may_agree
+  FROM privacy.erasure e WHERE e.person_id = $1 AND e.done_at IS NULL AND e.stopped_at IS NULL";
+
+async fn look(db: &mut PgConnection, person: Uuid) -> Result<Erasing> {
+    let ids = ids(&mut *db, person).await?;
+    let first = *ids.first().ok_or_else(|| Error::not_found("person"))?;
+    let erased_at: Option<DateTime<Utc>> = sqlx::query_scalar("SELECT erased_at FROM people.person WHERE id = $1").bind(first).fetch_one(&mut *db).await?;
+    let (mut goes, mut stays) = (Vec::new(), Vec::new());
+    for h in held::all().filter(|h| !h.of.is_empty() && !matches!(h.end, End::Shell)) {
+        let rows: i64 = sqlx::query_scalar(fixed(format!("SELECT count(*) FROM {} t WHERE {}", h.table, h.of))).bind(&ids).fetch_one(&mut *db).await?;
+        if rows == 0 {
+            continue;
+        }
+        let what = h.what.to_string();
+        let mut stay = |why: &str| stays.push(ErasureStays { what: what.clone(), rows, why: why.into(), until: None });
+        match h.end {
+            End::Goes => goes.push(ErasurePart { what, rows }),
+            End::Loose(_) => stay("It stays without their name, for the numbers in reports."),
+            End::Books(..) => stay("The club keeps it for its books. Nobody can use it for anything else."),
+            End::Log => stay("The lines stay. What they say about the person goes."),
+            End::Stays(why) => stay(why),
+            End::Papers | End::Shell | End::NotAPerson => {}
+        }
+    }
+    // Each paper with its day, and the health answers on it by themselves, as the club keeps those for their own time.
+    let papers: Vec<(String, Option<NaiveDate>)> = sqlx::query_as(
+        "SELECT d.title, documents.kept_until(d.person_id, d.kind, greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) FROM documents.document d WHERE d.person_id = ANY($1)
+         UNION ALL SELECT 'Health answers on ' || d.title, documents.kept_until(d.person_id, 'health', greatest(documents.day_of(d.created_at, d.club_id), d.good_until))
+           FROM documents.document d WHERE d.person_id = ANY($1) AND EXISTS (SELECT 1 FROM documents.answer a WHERE a.document_id = d.id AND a.health) ORDER BY 1",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *db)
+    .await?;
+    let today = crate::db::today(&mut *db, None).await?;
+    for (what, until) in papers {
+        match until {
+            Some(day) if day <= today => goes.push(ErasurePart { what, rows: 1 }),
+            until => stays.push(ErasureStays { what, rows: 1, why: "It may be needed when there is a claim.".into(), until }),
+        }
+    }
+    let elsewhere = sqlx::query_as(
+        "SELECT w.id, w.what, w.done_by->>'name' AS done_by, w.done_at FROM privacy.elsewhere w JOIN privacy.erasure e ON e.id = w.erasure_id WHERE e.person_id = ANY($1) ORDER BY w.id",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *db)
+    .await?;
+    let works_here = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM platform.staff_user u JOIN people.person_contact c ON lower(c.value) = lower(u.email) AND c.kind = 'email' WHERE c.person_id = ANY($1))",
+    )
+    .bind(&ids)
+    .fetch_one(&mut *db)
+    .await?;
+    let stops = if erased_at.is_some() { Vec::new() } else { stops(&mut *db, &ids).await? };
+    let asked = sqlx::query_as(fixed(BY.into())).bind(first).fetch_optional(&mut *db).await?;
+    Ok(Erasing { stops, goes, stays, asked, erased_at, works_here, elsewhere })
+}
+
+fn may(caller: &Caller) -> Result<()> {
+    caller.need("people.write")?;
+    caller.need("settings.manage")?;
+    caller.person().map(drop)
+}
+
+/// What would be deleted when this person is erased, what has to stay and until when, and what has to be settled first.
+#[utoipa::path(get, path = "/v1/people/{id}/erasure", operation_id = "readErasure", tag = "Privacy", params(("id" = Uuid, Path)),
+    responses((status = 200, body = Erasing), (status = 404, body = Problem)))]
+pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Erasing>> {
+    may(&caller)?;
+    let mut db = app.pool.acquire().await?;
+    Ok(Json(look(&mut db, id).await?))
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AskToErase {
+    /// Such as "Asked by email on 4 May". Nothing about the person.
+    pub why: String,
+}
+
+fn blocked(stops: &[ErasureStop]) -> Error {
+    Error::because(409, "not_settled", stops.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" "))
+}
+
+/// Ask for a person to be erased. Nothing is deleted before a second member of staff agreed.
+#[utoipa::path(post, path = "/v1/people/{id}/erasure", operation_id = "askToErase", tag = "Privacy", params(("id" = Uuid, Path)), request_body = AskToErase,
+    responses((status = 202, body = Erasing), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn ask(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AskToErase>) -> Result<Answer> {
+    may(&caller)?;
+    caller.proved_person()?;
+    let why = words("why", &body.why, "Say who asked for it, and when.")?;
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/erasure"));
+    let tx = &mut change.tx;
+    let person = *ids(tx, id).await?.first().ok_or_else(|| Error::not_found("person"))?;
+    let gone: bool = sqlx::query_scalar("SELECT erased_at IS NOT NULL FROM people.person WHERE id = $1 FOR UPDATE").bind(person).fetch_one(&mut **tx).await?;
+    if gone {
+        return Err(Error::conflict("This person was erased already."));
+    }
+    let (erasure, actor) = (Uuid::now_v7(), caller.actor());
+    let new = sqlx::query(
+        "INSERT INTO privacy.erasure (id, person_id, why, asked_by) VALUES ($1, $2, $3, $4) ON CONFLICT (person_id) WHERE done_at IS NULL AND stopped_at IS NULL DO NOTHING",
+    )
+    .bind(erasure)
+    .bind(person)
+    .bind(&why)
+    .bind(&actor)
+    .execute(&mut **tx)
+    .await?;
+    if new.rows_affected() == 0 {
+        return Err(Error::conflict("Somebody asked for this already."));
+    }
+    audit(tx, &actor, "erasure.asked", ("person", person), Some(person), None, Some(json!({ "reason": why }))).await?;
+    event(tx, &actor, "erasure.asked", ("erasure", erasure), 1, json!({ "person_id": person })).await?;
+    let said = look(tx, person).await?;
+    change.finish(&app, Answer::unversioned(StatusCode::ACCEPTED, &said)?).await
+}
+
+/// Agree that a person is erased. It takes another member of staff than who asked, unless there is only one. What is
+/// deleted cannot be brought back.
+#[utoipa::path(post, path = "/v1/people/{id}/erasure/agree", operation_id = "agreeToErase", tag = "Privacy", params(("id" = Uuid, Path)),
+    responses((status = 202, body = Erasing), (status = 404, body = Problem), (status = 409, body = Problem)))]
+pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    may(&caller)?;
+    caller.proved_person()?;
+    let staff = caller.person()?;
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/erasure/agree"));
+    let tx = &mut change.tx;
+    let ids = ids(tx, id).await?;
+    let person = *ids.first().ok_or_else(|| Error::not_found("person"))?;
+    sqlx::query("SELECT 1 FROM privacy.erasure WHERE person_id = $1 AND done_at IS NULL AND stopped_at IS NULL FOR UPDATE")
+        .bind(person)
+        .execute(&mut **tx)
+        .await?;
+    let asked: Option<ErasureAsked> = sqlx::query_as(fixed(BY.into())).bind(person).fetch_optional(&mut **tx).await?;
+    let asked = asked.ok_or_else(|| Error::not_found("request"))?;
+    if asked.agreed_at.is_some() {
+        return Err(Error::conflict("Somebody agreed to this already."));
+    }
+    if asked.others_may_agree && asked.asked_by_id == Some(staff) {
+        return Err(Error::conflict("You asked for this yourself. Somebody else has to agree."));
+    }
+    // Harbor waits for the other system by itself, so that one can be agreed to before.
+    let stops: Vec<ErasureStop> = stops(tx, &ids).await?.into_iter().filter(|s| s.code != "there").collect();
+    if !stops.is_empty() {
+        return Err(blocked(&stops));
+    }
+    let actor = caller.actor();
+    sqlx::query("UPDATE privacy.erasure SET agreed_by = $2, agreed_at = now() WHERE id = $1").bind(asked.id).bind(&actor).execute(&mut **tx).await?;
+    audit(tx, &actor, "erasure.agreed", ("person", person), Some(person), None, None).await?;
+    let said = look(tx, person).await?;
+    let answer = change.finish(&app, Answer::unversioned(StatusCode::ACCEPTED, &said)?).await?;
+    app.start(Job::Erase(asked.id)).await?;
+    Ok(answer)
+}
+
+/// Take a request to erase somebody back, as long as it is not done.
+#[utoipa::path(post, path = "/v1/people/{id}/erasure/stop", operation_id = "stopErasing", tag = "Privacy", params(("id" = Uuid, Path)),
+    responses((status = 204), (status = 404, body = Problem)))]
+pub async fn stop(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    may(&caller)?;
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/erasure/stop"));
+    let tx = &mut change.tx;
+    let person = *ids(tx, id).await?.first().ok_or_else(|| Error::not_found("person"))?;
+    let erasure: Option<Uuid> =
+        sqlx::query_scalar("UPDATE privacy.erasure SET stopped_at = now() WHERE person_id = $1 AND done_at IS NULL AND stopped_at IS NULL RETURNING id")
+            .bind(person)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let erasure = erasure.ok_or_else(|| Error::not_found("request"))?;
+    let actor = caller.actor();
+    audit(tx, &actor, "erasure.stopped", ("person", person), Some(person), None, None).await?;
+    event(tx, &actor, "erasure.stopped", ("erasure", erasure), 2, json!({ "person_id": person })).await?;
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
+}
+
+/// Say that the system that still runs this person has erased them. Harbor then erases them too.
+#[utoipa::path(post, path = "/v1/people/{id}/erasure/gone-there", operation_id = "confirmErasedThere", tag = "Privacy", params(("id" = Uuid, Path)),
+    responses((status = 202, body = Erasing), (status = 404, body = Problem)))]
+pub async fn gone_there(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    may(&caller)?;
+    caller.proved_person()?;
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/erasure/gone-there"));
+    let tx = &mut change.tx;
+    let person = *ids(tx, id).await?.first().ok_or_else(|| Error::not_found("person"))?;
+    let erasure: Option<(Uuid, bool)> = sqlx::query_as(
+        "UPDATE privacy.erasure SET gone_there_at = coalesce(gone_there_at, now()) WHERE person_id = $1 AND done_at IS NULL AND stopped_at IS NULL RETURNING id, agreed_at IS NOT NULL",
+    )
+    .bind(person)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let (erasure, agreed) = erasure.ok_or_else(|| Error::not_found("request"))?;
+    audit(tx, &caller.actor(), "erasure.gone_there", ("person", person), Some(person), None, None).await?;
+    let said = look(tx, person).await?;
+    let answer = change.finish(&app, Answer::unversioned(StatusCode::ACCEPTED, &said)?).await?;
+    if agreed {
+        app.start(Job::Erase(erasure)).await?;
+    }
+    Ok(answer)
+}
+
+/// Mark something in another system as done.
+#[utoipa::path(post, path = "/v1/erasure-tasks/{id}/done", operation_id = "finishErasureTask", tag = "Privacy", params(("id" = Uuid, Path)),
+    responses((status = 204), (status = 404, body = Problem)))]
+pub async fn done(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    may(&caller)?;
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/erasure-tasks/{id}/done"));
+    let tx = &mut change.tx;
+    let actor = caller.actor();
+    let done = sqlx::query("UPDATE privacy.elsewhere SET done_by = $2, done_at = now() WHERE id = $1 AND done_at IS NULL")
+        .bind(id)
+        .bind(&actor)
+        .execute(&mut **tx)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::not_found("task"));
+    }
+    audit(tx, &actor, "erasure_task.done", ("erasure_task", id), None, None, None).await?;
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
+}
+
+/// What staff have to do by hand, worked out while the rows are still there.
+async fn other_systems(db: &mut PgConnection, erasure: Uuid, ids: &[Uuid]) -> sqlx::Result<()> {
+    let list: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT what FROM (
+           SELECT 'Payment provider: remove the stored card or account at ' || m.provider AS what FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = ANY($1)
+           UNION ALL SELECT 'The system before, ' || r.system || ': erase them there if it still has them' FROM people.person_external_ref r WHERE r.person_id = ANY($1)
+           UNION ALL SELECT 'Connected program ' || w.name || ': check that it erased them too' FROM platform.webhook_endpoint w WHERE w.switched_off_at IS NULL
+           UNION ALL SELECT 'Sender of messages ' || a.name || ': check how long it keeps what it sent' FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id WHERE m.person_id = ANY($1) AND m.sent_at IS NOT NULL) x ORDER BY 1",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?;
+    for what in list {
+        sqlx::query("INSERT INTO privacy.elsewhere (id, erasure_id, what) VALUES ($1, $2, $3)")
+            .bind(Uuid::now_v7())
+            .bind(erasure)
+            .bind(what)
+            .execute(&mut *db)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Erases one person that a second member of staff agreed to, and then lets go of the files.
+pub async fn run(app: &App, erasure: Uuid) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let person: Option<(Uuid, Value, bool)> = sqlx::query_as(
+        "SELECT person_id, agreed_by, again FROM privacy.erasure WHERE id = $1 AND agreed_at IS NOT NULL AND done_at IS NULL AND stopped_at IS NULL FOR UPDATE",
+    )
+    .bind(erasure)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((person, actor, again)) = person {
+        let ids = ids(&mut tx, person).await?;
+        // In the order everything else in Harbor takes them.
+        sqlx::query("SELECT 1 FROM billing.account WHERE person_id = ANY($1) ORDER BY id FOR UPDATE").bind(&ids).execute(&mut *tx).await?;
+        sqlx::query("SELECT 1 FROM people.person WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&ids).execute(&mut *tx).await?;
+        let stops = stops(&mut tx, &ids).await?;
+        if !stops.is_empty() && !again {
+            // Something changed since it was agreed to. The page says what, and it is tried again each day.
+            tracing::warn!(erasure = %erasure, "a person cannot be erased yet");
+            return Ok(());
+        }
+        prints::keep(&mut tx, erasure, &ids).await?;
+        other_systems(&mut tx, erasure, &ids).await?;
+        let told: Value = sqlx::query_scalar("SELECT privacy.erase($1)").bind(erasure).fetch_one(&mut *tx).await?;
+        audit(&mut tx, &actor, "person.erased", ("person", person), Some(person), None, Some(json!({ "rows": told["counts"] }))).await?;
+        let versions: Vec<(Uuid, i32)> =
+            sqlx::query_as("SELECT id, version FROM people.person WHERE id = ANY($1) ORDER BY id").bind(&ids).fetch_all(&mut *tx).await?;
+        for (id, version) in versions {
+            event(&mut tx, &actor, "person.erased", ("person", id), version, json!({ "person_id": id })).await?;
+        }
+        tx.commit().await?;
+        for session in told["sessions"].as_array().into_iter().flatten().filter_map(|s| s.as_str()?.parse().ok()) {
+            if let Err(e) = places(app, session).await {
+                tracing::error!(session = %session, error = %e, "nobody was moved up from the waitlist");
+            }
+        }
+        // Papers whose day has come go now, and the others on theirs.
+        app.start(Job::Keep).await?;
+    } else {
+        drop(tx);
+    }
+    finish(app).await?;
+    crate::seal::store_cuts(app).await
+}
+
+/// A place in a class is free again.
+async fn places(app: &App, session: Uuid) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let by = crate::schedule::By::from(json!({ "kind": "clock", "name": "Harbor" }));
+    crate::schedule::sessions::held(&mut tx, &by, session).await?;
+    crate::schedule::bookings::promote(&mut tx, &by, session).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// What is left to do outside the database: the list of ids, and files that go. Whatever fails is tried again each day.
+pub async fn finish(app: &App) -> Result<()> {
+    let new: Vec<(Uuid, Vec<Uuid>)> =
+        sqlx::query_as("SELECT id, privacy.ids_of(person_id) FROM privacy.erasure WHERE done_at IS NOT NULL AND listed_at IS NULL ORDER BY id")
+            .fetch_all(&app.pool)
+            .await?;
+    for (erasure, ids) in new {
+        for id in ids {
+            app.files.put(&format!("{LIST}{id}.json"), serde_json::to_vec(&json!({ "id": id }))?).await?;
+        }
+        sqlx::query("UPDATE privacy.erasure SET listed_at = now() WHERE id = $1").bind(erasure).execute(&app.pool).await?;
+    }
+    let files: Vec<String> =
+        sqlx::query_scalar("SELECT object_key FROM privacy.file_to_go ORDER BY tried_at NULLS FIRST, object_key LIMIT 5000").fetch_all(&app.pool).await?;
+    for key in files {
+        // Files for the outside are never kept in a copy of the demo, and only a Harbor on one machine has an outbox.
+        if (key.starts_with("outbox/") && (app.team.is_some() || app.place.is_some())) || (key.starts_with("outgoing/") && app.place.is_some()) {
+            sqlx::query("DELETE FROM privacy.file_to_go WHERE object_key = $1").bind(&key).execute(&app.pool).await?;
+            continue;
+        }
+        match app.files.let_go(&key).await {
+            Ok(()) => sqlx::query("DELETE FROM privacy.file_to_go WHERE object_key = $1").bind(&key).execute(&app.pool).await?,
+            Err(e) => {
+                tracing::error!(error = %format!("{e:#}"), "a file of an erased person is still there");
+                sqlx::query("UPDATE privacy.file_to_go SET tries = tries + 1, tried_at = now() WHERE object_key = $1").bind(&key).execute(&app.pool).await?
+            }
+        };
+    }
+    Ok(())
+}
+
+/// Erases everybody again who was erased and is here again, because the database was put back to an earlier time.
+pub async fn again(app: &App) -> Result<usize> {
+    let listed: Vec<Uuid> = app.files.list(LIST).await?.iter().filter_map(|k| k.strip_prefix(LIST)?.strip_suffix(".json")?.parse().ok()).collect();
+    if listed.is_empty() {
+        return Ok(0);
+    }
+    let back: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM people.person WHERE id = ANY($1) AND erased_at IS NULL AND merged_into IS NULL ORDER BY id")
+        .bind(&listed)
+        .fetch_all(&app.pool)
+        .await?;
+    let actor = json!({ "kind": "clock", "name": "Harbor" });
+    for person in &back {
+        let mut tx = app.pool.begin().await?;
+        sqlx::query("UPDATE privacy.erasure SET stopped_at = now() WHERE person_id = $1 AND done_at IS NULL AND stopped_at IS NULL")
+            .bind(person)
+            .execute(&mut *tx)
+            .await?;
+        let erasure = Uuid::now_v7();
+        sqlx::query("INSERT INTO privacy.erasure (id, person_id, why, asked_by, agreed_by, agreed_at, again) VALUES ($1, $2, 'The database was put back', $3, $3, now(), true)")
+            .bind(erasure)
+            .bind(person)
+            .bind(&actor)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        run(app, erasure).await?;
+    }
+    Ok(back.len())
+}
+
+/// Once a day: what could not be done before, and what became possible since.
+pub async fn daily(app: &App) -> Result<()> {
+    again(app).await?;
+    let left: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM privacy.erasure WHERE agreed_at IS NOT NULL AND done_at IS NULL AND stopped_at IS NULL ORDER BY id")
+            .fetch_all(&app.pool)
+            .await?;
+    for erasure in left {
+        run(app, erasure).await?;
+    }
+    sqlx::query("SELECT privacy.after_papers()").execute(&app.pool).await?;
+    finish(app).await
+}

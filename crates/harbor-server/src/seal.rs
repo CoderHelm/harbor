@@ -41,6 +41,39 @@ fn file(s: &AuditSeal) -> String {
     format!("seals/{:08}-{}.json", s.number, s.seal.get(..16).unwrap_or_default())
 }
 
+/// The seal of a stretch that something was taken out of, when somebody was erased.
+#[derive(Serialize, Deserialize, FromRow)]
+struct Cut {
+    number: i32,
+    cut_at: DateTime<Utc>,
+    cut_rows: i64,
+    cut_seal: String,
+}
+
+fn cut_file(c: &Cut) -> String {
+    format!("seals/{:08}-{}-erased.json", c.number, c.cut_seal.get(..16).unwrap_or_default())
+}
+
+/// Puts the seals made after an erasing where nobody can change them.
+pub async fn store_cuts(app: &App) -> Result<()> {
+    let new: Vec<Cut> = sqlx::query_as(
+        "SELECT number, cut_at, cut_rows, cut_seal FROM platform.audit_seal WHERE cut_seal IS NOT NULL AND cut_stored_at IS NULL ORDER BY number LIMIT 500",
+    )
+    .fetch_all(&app.pool)
+    .await?;
+    for c in new {
+        if app.files.get(&cut_file(&c)).await?.is_none() {
+            app.files.keep(&cut_file(&c), serde_json::to_vec(&c)?, Utc::now() + Duration::days(7 * 365)).await?;
+        }
+        sqlx::query("UPDATE platform.audit_seal SET cut_stored_at = now() WHERE number = $1 AND cut_seal = $2")
+            .bind(c.number)
+            .bind(&c.cut_seal)
+            .execute(&app.pool)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Seals what is older than an hour. Nothing that is still being written is that old.
 async fn add(app: &App) -> Result<()> {
     let mut tx = app.pool.begin().await?;
@@ -72,7 +105,8 @@ async fn add(app: &App) -> Result<()> {
 /// Whether the log still fits one seal, and the seal still is what its copy in the storage says.
 async fn fits(app: &App, db: &mut PgConnection, s: &AuditSeal) -> Result<bool> {
     let same: bool = sqlx::query_scalar(
-        "SELECT p.rows_total = $4 AND p.seal = $5 FROM platform.audit_print($2, $3, coalesce((SELECT seal FROM platform.audit_seal WHERE number = $1 - 1), '')) p",
+        "SELECT p.rows_total = coalesce(a.cut_rows, $4) AND p.seal = coalesce(a.cut_seal, $5) FROM platform.audit_seal a
+           CROSS JOIN LATERAL platform.audit_print($2, $3, coalesce((SELECT seal FROM platform.audit_seal WHERE number = $1 - 1), '')) p WHERE a.number = $1",
     )
     .bind(s.number)
     .bind(s.since)
@@ -88,6 +122,16 @@ async fn fits(app: &App, db: &mut PgConnection, s: &AuditSeal) -> Result<bool> {
         .await?;
     let stored: bool = sqlx::query_scalar("SELECT stored_at IS NOT NULL FROM platform.audit_seal WHERE number = $1").bind(s.number).fetch_one(&mut *db).await?;
     let copy = app.files.get(&file(s)).await?.and_then(|b| serde_json::from_slice::<AuditSeal>(&b).ok());
+    let cut: Option<Cut> = sqlx::query_as("SELECT number, cut_at, cut_rows, cut_seal FROM platform.audit_seal WHERE number = $1 AND cut_stored_at IS NOT NULL")
+        .bind(s.number)
+        .fetch_optional(&mut *db)
+        .await?;
+    if let Some(cut) = cut {
+        let kept = app.files.get(&cut_file(&cut)).await?.and_then(|b| serde_json::from_slice::<Cut>(&b).ok());
+        if !kept.is_some_and(|k| k.cut_seal == cut.cut_seal) {
+            return Ok(false);
+        }
+    }
     Ok(same && joins && (!stored || copy.is_some_and(|c| c.seal == s.seal)))
 }
 
@@ -123,6 +167,7 @@ async fn check(app: &App, seals: Vec<AuditSeal>) -> Result<Vec<AuditSeal>> {
 /// Adds a seal, and looks again at the newest ones and at those not looked at for longest.
 pub async fn run(app: &App) -> Result<()> {
     add(app).await?;
+    store_cuts(app).await?;
     let some = sqlx::query_as(
         "SELECT number, since, until, rows_total, seal FROM platform.audit_seal WHERE number IN (SELECT number FROM platform.audit_seal ORDER BY number DESC LIMIT 6)
            OR number IN (SELECT number FROM platform.audit_seal ORDER BY checked_at, number LIMIT 24) ORDER BY number",

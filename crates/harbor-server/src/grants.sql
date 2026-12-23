@@ -26,3 +26,12 @@ GRANT DELETE ON memberships.membership_price_line, memberships.membership_person
 REVOKE UPDATE ON memberships.membership_start, people.person_merge FROM harbor_app;
 -- The front door of a server with many teams. Empty everywhere else.
 GRANT DELETE ON platform.front_link, platform.front_session, platform.team_person, platform.team_job TO harbor_app;
+-- Privacy. Only the functions erase, and only the database's owner writes what they do.
+GRANT USAGE ON SCHEMA privacy TO harbor_app;
+GRANT SELECT ON ALL TABLES IN SCHEMA privacy TO harbor_app;
+GRANT INSERT (id, person_id, why, asked_by, agreed_by, agreed_at, again), UPDATE (agreed_by, agreed_at, stopped_at, gone_there_at, listed_at) ON privacy.erasure TO harbor_app;
+GRANT INSERT, UPDATE ON privacy.elsewhere TO harbor_app;
+GRANT UPDATE, DELETE ON privacy.file_to_go TO harbor_app;
+GRANT INSERT, DELETE ON privacy.print TO harbor_app;
+GRANT INSERT ON privacy.print_key TO harbor_app;
+GRANT EXECUTE ON FUNCTION privacy.erase, privacy.finish_books, privacy.after_papers TO harbor_app;

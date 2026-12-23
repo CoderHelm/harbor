@@ -19,6 +19,7 @@ use uuid::Uuid;
 const POINTS_ONLY: &[(&str, &str, &str)] = &[
     ("people.person", "merged_into", "the record that was kept, which `ids` follows"),
     ("platform.export", "given_to", "the guardian who got the copy of a child"),
+    ("bookings.enrolment", "booked_by_id", "who booked a course for somebody else"),
     ("documents.withdrawal", "said_by", "who took back a paper about somebody else"),
 ];
 
@@ -48,6 +49,9 @@ async fn every_table_and_column_is_in_the_list(pool: PgPool) {
             wrong.push(format!("{table} is in no list"));
             continue;
         };
+        for c in h.keeps.split_whitespace().filter(|c| !h.columns().contains(c)) {
+            wrong.push(format!("{table}.{c} is kept, and nobody said what it is"));
+        }
         let known = h.columns();
         let (known_set, there): (BTreeSet<&str>, BTreeSet<&str>) = (known.iter().copied().collect(), there.iter().map(String::as_str).collect());
         if known_set.len() != known.len() {
@@ -136,7 +140,6 @@ async fn a_copy_has_everything_about_a_person_and_nothing_about_others(pool: PgP
     let cory = person(db, p.club, "Coriander", "1981-04-05").await;
     sqlx::query("UPDATE people.person SET last_name = 'Saltmarsh', preferred_name = 'Cory' WHERE id = $1").bind(cory).execute(db).await.unwrap();
     email(db, cory, "cory.saltmarsh@example.com").await;
-    email(db, p.ada, "ada@example.com").await;
     let home = Uuid::now_v7();
     sqlx::query("INSERT INTO people.household (id, name, primary_person_id) VALUES ($1, 'The house by the pier', $2)")
         .bind(home)

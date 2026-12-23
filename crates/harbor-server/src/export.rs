@@ -117,13 +117,17 @@ pub async fn run(app: &App, id: Uuid) -> Result<()> {
     .await;
     match made {
         Ok((key, size, rows)) => {
-            sqlx::query("UPDATE platform.export SET state = 'done', object_key = $2, size_bytes = $3, rows_total = $4, finished_at = now() WHERE id = $1")
+            let kept = sqlx::query("UPDATE platform.export SET state = 'done', object_key = $2, size_bytes = $3, rows_total = $4, finished_at = now() WHERE id = $1 AND state = 'writing'")
                 .bind(id)
-                .bind(key)
+                .bind(&key)
                 .bind(size)
                 .bind(rows)
                 .execute(&app.pool)
                 .await?;
+            // Somebody was erased while it was written, and is still in it.
+            if kept.rows_affected() == 0 {
+                app.files.remove(&key).await?;
+            }
         }
         Err(e) => {
             tracing::error!(error = %format!("{e:#}"), "an export failed");

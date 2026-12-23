@@ -1,6 +1,17 @@
 use super::Purpose::{Club, Moving, Staff};
 use super::{ACCOUNT, End, Held, PAYS, PERSON, held};
 
+/// The rows of another system that became them or something of theirs.
+const CAME: &str = "file = 'people' AND target_id = ANY($1) OR target_id IN (
+      SELECT id FROM people.person_external_ref WHERE person_id = ANY($1) UNION ALL SELECT id FROM people.person_contact WHERE person_id = ANY($1)
+      UNION ALL SELECT id FROM people.household_member WHERE person_id = ANY($1) UNION ALL SELECT id FROM people.relationship WHERE from_person_id = ANY($1) OR to_person_id = ANY($1)
+      UNION ALL SELECT id FROM people.person_note WHERE person_id = ANY($1) UNION ALL SELECT x.id FROM memberships.membership_person x WHERE x.person_id = ANY($1)
+      UNION ALL SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = ANY($1)
+      UNION ALL SELECT x.id FROM billing.payment_method x JOIN billing.account a ON a.id = x.account_id WHERE a.person_id = ANY($1)
+      UNION ALL SELECT x.id FROM billing.opening_balance x JOIN billing.account a ON a.id = x.account_id WHERE a.person_id = ANY($1)
+      UNION ALL SELECT x.id FROM billing.old_invoice x JOIN billing.account a ON a.id = x.account_id WHERE a.person_id = ANY($1)
+      UNION ALL SELECT x.id FROM billing.old_payment x JOIN billing.account a ON a.id = x.account_id WHERE a.person_id = ANY($1))";
+
 pub const HELD: &[Held] = &[
     held("platform.incoming_change", "A change another system sent, waiting for a decision", Moving)
         .of(PERSON)
@@ -10,13 +21,15 @@ pub const HELD: &[Held] = &[
         .secret("fingerprint")
         .plain("source file"),
     held("platform.import_record", "Which row of another system became them", Moving)
-        .of("file = 'people' AND target_id = ANY($1)")
+        .of(CAME)
         .goes()
         .them("source source_key")
         .secret("fingerprint")
         .plain("file"),
     held("platform.import_problem", "Rows of an import that were refused", Moving)
-        .of("file = 'people' AND source_key IN (SELECT source_key FROM platform.import_record WHERE file = 'people' AND target_id = ANY($1))")
+        .of("(file, source_key) IN (SELECT r.file, r.source_key FROM platform.import_record r WHERE (r.file = 'people' AND r.target_id = ANY($1))
+              OR r.target_id IN (SELECT id FROM people.person_external_ref WHERE person_id = ANY($1) UNION ALL SELECT id FROM people.person_contact WHERE person_id = ANY($1)
+                UNION ALL SELECT id FROM people.relationship WHERE from_person_id = ANY($1) OR to_person_id = ANY($1)))")
         .goes()
         .them("source_key message")
         .plain("severity file column_name their_file"),
@@ -37,7 +50,7 @@ pub const HELD: &[Held] = &[
     held("platform.move_membership", "A membership as it was before a switch", Moving).of(PAYS).goes().them("start changes prices brought"),
     held("platform.move_part", "Days one system billed for the other", Moving)
         .of(ACCOUNT)
-        .end(End::Books(&[("lines", "'[]'"), ("waived_why", "CASE WHEN waived_why IS NULL THEN NULL ELSE 'Erased' END")], &[]))
+        .end(End::Books(&[("lines", "'[]'"), ("because", "'Erased'"), ("waived_why", "CASE WHEN waived_why IS NULL THEN NULL ELSE 'Erased' END")], &[]))
         .them("lines")
         .free("because waived_why")
         .staff("settled_by"),

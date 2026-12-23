@@ -48,6 +48,7 @@ pub const HELD: &[Held] = &[
         .of(ACCOUNT)
         .end(End::Books(&[], &[("bill_to", NOBODY), ("reason", "CASE WHEN reason IS NULL THEN NULL ELSE 'Erased' END")]))
         .them("bill_to")
+        .keeps("bill_to reason")
         .free("reason")
         .staff("actor")
         .plain("kind prefix bill_from"),
@@ -56,6 +57,7 @@ pub const HELD: &[Held] = &[
         .see("person_id = ANY($1)")
         .end(End::Books(&[], &[("description", "'Erased'"), ("detail", "NULL")]))
         .them("description detail")
+        .keeps("description detail")
         .plain("tax_category ledger_code once_key"),
     held("billing.invoice_tax", "The tax on bills", Money).of(INVOICE).end(End::Books(&[], &[])).plain("category name"),
     held("billing.settlement", "Which payment settled which bill", Money).of(INVOICE).end(End::Books(&[], &[])).plain("kind"),
@@ -64,10 +66,11 @@ pub const HELD: &[Held] = &[
     held("billing.payment", "Payments, and what the provider answered", Money)
         .of(ACCOUNT)
         .end(End::Books(&[("decline_text", "NULL"), ("look", "NULL")], &[("reference", "NULL"), ("provider_ref", "NULL"), ("found_ref", "NULL")]))
-        .them("reference decline_code decline_text look")
+        .them("reference decline_text look")
+        .keeps("reference")
         .staff("actor")
         .secret("provider_ref found_ref")
-        .plain("how state cause provider"),
+        .plain("how state cause provider decline_code"),
     held("billing.payment_failure", "Payments that did not go through", Money)
         .of(ACCOUNT)
         .end(End::Books(&[("lifted_why", "NULL")], &[]))
@@ -89,7 +92,8 @@ pub const HELD: &[Held] = &[
     held("billing.old_invoice", "Bills from the system before", Money)
         .of(ACCOUNT)
         .end(End::Books(&[], &[("number", "NULL"), ("description", "NULL")]))
-        .them("number description"),
+        .them("number description")
+        .keeps("number description"),
     held("billing.old_payment", "Payments from the system before", Money)
         .of(ACCOUNT)
         .end(End::Books(&[("method_was", "NULL"), ("decided_why", "NULL")], &[("payment_ref", "NULL")]))
@@ -118,8 +122,8 @@ pub const HELD: &[Held] = &[
     held("billing.run_item", "Their part of a billing run", Money)
         .of(ACCOUNT)
         .end(End::Books(&[("lines", "'[]'"), ("changes", "'[]'"), ("note", "NULL")], &[]))
-        .them("lines changes odd note")
-        .plain("state how"),
+        .them("lines changes note")
+        .plain("state how odd"),
     held("billing.proof_item", "A stored card looked up at its provider", Money)
         .of("method_id IN (SELECT m.id FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = ANY($1))")
         .end(End::Books(&[("payer_ref", "NULL"), ("finding", "NULL")], &[]))

@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use super::{End, Held, PURPOSES, Purpose, all, stores::STORES};
 
 fn end(h: &Held) -> String {
-    match h.end {
+    let stays = match h.end {
         End::Goes => "Deleted".into(),
         End::Loose(_) => "Stays without the person, for the numbers in reports".into(),
         End::Books(now, later) => match (now.is_empty(), later.is_empty()) {
@@ -20,6 +20,12 @@ fn end(h: &Held) -> String {
         End::Stays(why) => format!("Stays. {why}"),
         End::NotAPerson if h.see.is_empty() => String::new(),
         End::NotAPerson => "Stays. It hangs on a row that no longer names the person".into(),
+    };
+    match h.end {
+        End::Books(..) if !h.keeps.is_empty() => {
+            format!("{stays}. Kept until then: {}", h.keeps.split_whitespace().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", "))
+        }
+        _ => stays,
     }
 }
 

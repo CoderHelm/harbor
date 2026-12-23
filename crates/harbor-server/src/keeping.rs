@@ -16,7 +16,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, and, audit, begin_change, event};
 use crate::db::{fixed, lock_key, today};
-use crate::documents::{self, club_of, of_person, paper_of};
+use crate::documents::{club_of, of_person, paper_of};
 use crate::error::{Error, Problem, Result};
 use crate::export::Export;
 use crate::people;

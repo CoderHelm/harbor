@@ -47,7 +47,11 @@ pub const HELD: &[Held] = &[
     held("bookings.season_kind", "Kinds of seasons", Club).plain("code name"),
     held("bookings.session", "Each class, and how many came", Club).plain("title state cancel_reason note"),
     held("bookings.space", "Rooms and lanes", Club).plain("kind name state"),
-    held("bookings.space_hold", "Holds on a room, also for a rental", Club).plain("kind title"),
+    held("bookings.space_hold", "Rooms and lanes held for them", Classes)
+        .of("id IN (SELECT hold_id FROM bookings.rental_request WHERE person_id = ANY($1))")
+        .end(End::Loose(&[("title", "'Rental'"), ("removed_at", "CASE WHEN starts_at > now() THEN coalesce(removed_at, now()) ELSE removed_at END")]))
+        .them("title")
+        .plain("kind"),
     held("bookings.space_kind", "Kinds of rooms", Club).plain("code name"),
     held("bookings.space_use", "When a room is used", Club),
     held("bookings.spot", "Spots in a room", Club).plain("label"),

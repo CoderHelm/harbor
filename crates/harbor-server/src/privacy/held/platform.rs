@@ -20,7 +20,7 @@ pub const HELD: &[Held] = &[
     held("platform.webhook_delivery", "What connected programs were told, by ids", Club).plain("event_type body state"),
     held("platform.webhook_endpoint", "Connected programs", Club).secret("secret old_secret").plain("name url events"),
     held("platform.webhook_try", "Each try to reach one", Club).plain("problem"),
-    held("platform.audit_seal", "Seals over the audit log", Club).plain("seal"),
+    held("platform.audit_seal", "Seals over the audit log", Club).plain("seal cut_seal"),
     held("platform.club", "The clubs", Club).plain("name time_zone state"),
     held("platform.run_by", "Which system runs what", Club).plain("area runner"),
     held("platform.staff_user", "Staff who can sign in", Staff).others("email name invited_to problem").plain("role"),
@@ -64,4 +64,26 @@ pub const HELD: &[Held] = &[
     held("catalog.plan_reach", "Where a plan is sold", Club),
     held("catalog.release", "What is published together", Club).staff("published_by created_by").plain("name"),
     held("catalog.version", "Every version of it", Club).staff("written_by published_by").plain("title body origin"),
+    held("privacy.erasure", "Who was erased and when, by id", Privacy)
+        .of("person_id = ANY($1)")
+        .end(End::Stays("It shows that it was done, and holds an id and no name"))
+        .free("why")
+        .staff("asked_by agreed_by")
+        .plain("counts"),
+    held("privacy.elsewhere", "What staff do in other systems for it", Privacy)
+        .of("erasure_id IN (SELECT id FROM privacy.erasure WHERE person_id = ANY($1))")
+        .end(End::Stays("It names the other system and no person"))
+        .staff("done_by")
+        .plain("what"),
+    held("privacy.print", "Prints of old numbers, email addresses, phone numbers and names, to stop an import that brings somebody back", Privacy)
+        .of("erasure_id IN (SELECT id FROM privacy.erasure WHERE person_id = ANY($1))")
+        .end(End::Stays("Without it an old system brings the person back unseen. It goes after the time the club sets"))
+        .secret("print")
+        .plain("kind"),
+    held("privacy.file_to_go", "Files that are being deleted", Privacy)
+        .of("erasure_id IN (SELECT id FROM privacy.erasure WHERE person_id = ANY($1))")
+        .end(End::Stays("It goes with the file"))
+        .secret("object_key"),
+    held("privacy.print_key", "The key of the prints", Club).secret("secret"),
+    held("privacy.held", "This list, for the database", Club).plain("table_name of_people ends sets_now sets_later file_column"),
 ];

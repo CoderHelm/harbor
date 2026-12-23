@@ -14,6 +14,7 @@ pub const HELD: &[Held] = &[
         .see(COVERS)
         .end(End::Books(&[("reason", "CASE WHEN reason IS NULL THEN NULL ELSE 'Erased' END")], &[]))
         .them("life")
+        .keeps("life")
         .free("reason")
         .staff("made_by")
         .plain("how"),
@@ -22,6 +23,7 @@ pub const HELD: &[Held] = &[
         .see(COVERS)
         .end(End::Books(&[("reason", "'Erased'"), ("details", "details - 'note' - 'reason'")], &[]))
         .them("details")
+        .keeps("details")
         .free("reason")
         .staff("made_by undone_by")
         .plain("kind state"),

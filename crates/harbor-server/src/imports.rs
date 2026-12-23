@@ -33,6 +33,7 @@ use crate::moves::classes;
 use crate::moves::handback::{Merge, Open, entered};
 use crate::moves::owner::{Reach, Stand, keep_incoming, reach};
 use crate::moves::{self, feeds};
+use crate::privacy::prints::{Erased, Trace};
 use crate::schedule::outside::Ref;
 
 /// The most a folder may hold, unpacked.
@@ -275,6 +276,8 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fate {
+    /// Somebody who was erased in Harbor. A file never brings them back.
+    Erased,
     New,
     Changed,
     Same,
@@ -324,6 +327,7 @@ impl Counts {
             Fate::Changed => self.updated += 1,
             Fate::Same => self.same += 1,
             Fate::Kept => self.kept += 1,
+            Fate::Erased => self.refused += 1,
         }
     }
 }
@@ -356,9 +360,26 @@ struct Around {
     whole: bool,
 }
 
+const ERASED: &str = "This person was erased in Harbor, so the row is left out. Erase them in the other system too. If they came back, add them by hand.";
+const ERASED_ADDRESS: &str = "This belonged to somebody who was erased in Harbor. Check that it is not the same person.";
+
+/// Whether a row is about somebody who was erased, from its old id or its name and birth date.
+fn of_erased(erased: &Erased, source: &str, file: &str, row: &Row) -> bool {
+    let text = |c| row.text(c).unwrap_or_default();
+    match file {
+        "people" => {
+            erased.knows(&Trace::OldId { system: source, value: &row.id })
+                || !text("birth_date").is_empty() && erased.knows(&Trace::Name { first: text("first_name"), last: text("last_name"), born: text("birth_date") })
+        }
+        "old_ids" => erased.knows(&Trace::OldId { system: text("system"), value: text("value") }),
+        _ => false,
+    }
+}
+
 /// What a load would do. Writes nothing.
 async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, around: &Around) -> Result<Vec<Counts>> {
     let mut out = Vec::new();
+    let erased = Erased::read(db).await?;
     for file in &checked.files {
         let mut counts = Counts { file: file.spec.name.into(), rows: file.total as i64, refused: (file.total - file.rows.len()) as i64, ..Default::default() };
         for chunk in file.rows.chunks(5_000) {
@@ -366,7 +387,10 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             let mut here = here(db, &checked.source, file.spec.name, &keys, false).await?;
             mark_settled(db, file.spec.name, &mut here).await?;
             for row in chunk {
-                let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
+                let mut what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
+                if what == Fate::New && of_erased(&erased, &checked.source, file.spec.name, row) {
+                    what = Fate::Erased;
+                }
                 match around.reach.of(file.spec.name, &row.id) {
                     Stand::NotChosen => counts.left += 1,
                     Stand::Here | Stand::Frozen if what != Fate::Same => counts.held += 1,
@@ -684,6 +708,9 @@ impl Writing<'_> {
 fn refusal(e: &sqlx::Error) -> Option<String> {
     let e = e.as_database_error()?;
     let code = e.code()?;
+    if code == "HB021" {
+        return Some(ERASED.into());
+    }
     if !code.starts_with("23") && !code.starts_with("22") {
         return None;
     }
@@ -738,6 +765,8 @@ async fn load_chunk(
     let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
     let mut here = here(db, w.source, w.spec.name, &keys, true).await?;
     mark_settled(db, w.spec.name, &mut here).await?;
+    // After the rows are held, so that whoever was erased a moment ago is known.
+    let erased = Erased::read(db).await?;
     let mut refused = Vec::new();
     let mut told = Vec::new();
     let mut ready = Vec::new();
@@ -793,6 +822,16 @@ async fn load_chunk(
         if matches!(what, Fate::Same | Fate::Kept) {
             counts.add(what);
             continue;
+        }
+        if what == Fate::New && of_erased(&erased, w.source, w.spec.name, row) {
+            refused.push(Refused { line: row.line, id: row.id.clone(), column: None, message: ERASED.into() });
+            continue;
+        }
+        if what == Fate::New
+            && w.spec.name == "contacts"
+            && row.text("value").is_some_and(|v| erased.knows(&if row.text("kind") == Some("email") { Trace::Email(v) } else { Trace::Phone(v) }))
+        {
+            told.push(Told { line: row.line, id: row.id.clone(), message: ERASED_ADDRESS.into() });
         }
         let target = match found {
             Some(h) => h.target,
@@ -1080,6 +1119,14 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     problems.extend(
         told.map(|((file, line), why)| json!({ "severity": "warning", "file": file, "line": line, "message": why, "their_file": file, "their_line": line })),
     );
+    let erased = Erased::read(&mut tx).await?;
+    if !erased.is_empty() {
+        for file in checked.files.iter().filter(|f| ["people", "old_ids"].contains(&f.spec.name)) {
+            for row in file.rows.iter().filter(|r| of_erased(&erased, &checked.source, file.spec.name, r)) {
+                problems.push(origin.mark(json!({ "severity": "refused", "file": file.spec.name, "line": row.line, "old_id": row.id, "message": ERASED })));
+            }
+        }
+    }
     save_problems(&mut tx, batch, &problems).await?;
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
     sqlx::query(
@@ -1201,8 +1248,18 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             let told = told.into_iter().map(|t| json!({ "severity": "warning", "file": file.spec.name, "line": t.line, "old_id": t.id, "message": t.message }));
             let told: Vec<Value> = told.map(|p| origin.mark(p)).collect();
             save_problems(&mut tx, batch, &told).await?;
+            // The check said so already.
+            let known: Vec<String> = sqlx::query_scalar(
+                "SELECT source_key FROM platform.import_problem WHERE batch_id = $1 AND file = $2 AND message = $3 AND source_key IS NOT NULL",
+            )
+            .bind(batch)
+            .bind(file.spec.name)
+            .bind(ERASED)
+            .fetch_all(&mut *tx)
+            .await?;
             let refused: Vec<Value> = refused
                 .into_iter()
+                .filter(|r| r.message != ERASED || !known.contains(&r.id))
                 .map(|r| json!({ "severity": "refused", "file": file.spec.name, "line": r.line, "old_id": r.id, "column": r.column, "message": r.message }))
                 .map(|p| origin.mark(p))
                 .collect();
