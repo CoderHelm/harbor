@@ -443,7 +443,7 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     // Everything a card can do, with the provider that only pretends.
     let (account, club): (Uuid, Uuid) = sqlx::query_as(
         "SELECT a.id, a.club_id FROM billing.account a JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL
-         WHERE a.person_id IS NOT NULL AND m.token_ref !~ '_(declined|stolen|silent)' AND EXISTS (SELECT 1 FROM billing.run WHERE club_id = a.club_id AND started_at IS NOT NULL) ORDER BY a.id LIMIT 1",
+         WHERE a.person_id IS NOT NULL AND m.kind = 'card' AND m.token_ref !~ '_(declined|stolen|silent|expired)' AND EXISTS (SELECT 1 FROM billing.run WHERE club_id = a.club_id AND started_at IS NOT NULL) ORDER BY a.id LIMIT 1",
     )
     .fetch_one(&of_a.pool)
     .await
