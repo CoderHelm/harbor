@@ -5,7 +5,6 @@ import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, date, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
-import { WhoPays } from "./apart";
 import { failure, match, type Move, other, type Turn, turnWords, useDo } from "./use";
 import { Why } from "./why";
 
@@ -33,7 +32,6 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
       </Now>
       {bills && <Off move={m} turn={t} />}
       {bills && <Unbilled move={m} turn={t} />}
-      {bills && !t.confirmed_at && <WhoPays move={m} turn={t.id} />}
       {["switched", "back", "closed"].includes(t.state) && t.what !== "classes" && !t.rehearsal && <Parts move={m} here={t.state !== "back"} />}
       {["back"].includes(t.state) && t.what !== "classes" && !t.rehearsal && <Billed move={m} turn={t} />}
       {t.state === "back" && <Changes move={m} turn={t} />}
@@ -205,7 +203,7 @@ function Billed({ move: m, turn: t }: { move: Move; turn: Turn }) {
       {!q.data.length ? <p className="quiet">Nothing. Your current system can bill as before.</p> : (
         <>
           <p><Problem>Set these paid through dates in your current system before you turn its billing on.</Problem></p>
-          <List label="What Harbor billed" first="Payer" rows={q.data} id={(b) => `${b.old_id}${b.payer}${b.plan}${b.from}`} name={(b) => b.payer} sub={(b) => b.plan} columns={[
+          <List label="What Harbor billed" first="Paid for" rows={q.data} id={(b) => `${b.membership_old_id}${b.old_id}${b.payer}${b.plan}${b.from}`} name={(b) => b.members.map((p) => p.name).join(", ") || b.payer} sub={(b) => [b.plan, b.membership_old_id && `number ${b.membership_old_id}`, `paid by ${b.payer}`].filter(Boolean).join(", ")} columns={[
             { name: "Paid through", phone: true, cell: (b) => date(b.to) }, { name: "Amount", right: true, cell: (b) => money(b.amount_minor, b.currency) }, { name: "Payment", right: true, cell: (b) => b.state },
           ]} />
         </>
