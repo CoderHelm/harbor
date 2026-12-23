@@ -33,7 +33,7 @@ pub const MEMBERSHIP_CHANGES: &str = "membership_changes";
 /// Not a file of an export either: open bills of payers whose balance does not go along.
 pub const DEBTS: &str = "debts";
 
-const BALANCES: &str = "SELECT coalesce(o.id, a.id)::text AS id, a.person_id::text, a.club_id::text, l.sum::text AS amount, a.currency::text, coalesce(o.as_of, current_date)::text AS as_of
+const BALANCES: &str = "SELECT coalesce(o.id, a.id)::text AS id, a.person_id::text, a.club_id::text, l.sum::text AS amount, a.currency::text, coalesce(o.as_of, platform.today(a.club_id))::text AS as_of
     FROM billing.account a LEFT JOIN billing.opening_balance o ON o.account_id = a.id
     CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor), 0)::bigint AS sum FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable') l
     WHERE a.person_id IS NOT NULL AND (o.id IS NOT NULL OR l.sum <> 0)";
@@ -302,7 +302,7 @@ pub async fn hand_over(db: &mut PgConnection, turn: Uuid, source: &str, scope: &
     // The ledger already holds every line. This only moves the point the next import counts from.
     sqlx::query(
         "INSERT INTO billing.opening_balance AS t (id, account_id, amount_minor, as_of)
-         SELECT r.id, a.id, r.amount::bigint, current_date FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, club_id uuid, currency text, amount text)
+         SELECT r.id, a.id, r.amount::bigint, platform.today(r.club_id) FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, club_id uuid, currency text, amount text)
          JOIN billing.account a ON a.person_id = r.person_id AND a.club_id = r.club_id AND a.currency = r.currency
          ON CONFLICT (id) DO UPDATE SET amount_minor = excluded.amount_minor WHERE t.amount_minor <> excluded.amount_minor",
     )
@@ -584,17 +584,17 @@ pub async fn take_out(db: &mut PgConnection, turn: Uuid, club: Uuid, file: &str,
         "membership_people" => "DELETE FROM memberships.membership_person WHERE id = $1",
         "contacts" => "UPDATE people.person_contact SET ended_at = now(), version = version + 1, updated_at = now() WHERE id = $1 AND ended_at IS NULL",
         "household_members" => {
-            "UPDATE people.household_member SET left_on = greatest(joined_on, current_date), version = version + 1, updated_at = now() WHERE id = $1 AND left_on IS NULL"
+            "UPDATE people.household_member SET left_on = greatest(joined_on, platform.today(NULL)), version = version + 1, updated_at = now() WHERE id = $1 AND left_on IS NULL"
         }
         "relationships" => {
-            "UPDATE people.relationship SET ends_on = greatest(starts_on, current_date), version = version + 1, updated_at = now() WHERE id = $1 AND ends_on IS NULL"
+            "UPDATE people.relationship SET ends_on = greatest(starts_on, platform.today(NULL)), version = version + 1, updated_at = now() WHERE id = $1 AND ends_on IS NULL"
         }
         "payment_methods" => {
             "UPDATE billing.payment_method SET ended_at = now(), is_default = false, version = version + 1, updated_at = now() WHERE id = $1 AND ended_at IS NULL"
         }
         "balances" => {
             let row: Value = sqlx::query_scalar(
-                "SELECT jsonb_build_array(jsonb_build_object('id', o.id, 'person_id', a.person_id, 'club_id', a.club_id, 'currency', a.currency, 'amount', 0, 'as_of', current_date, 'actor', $2::jsonb))
+                "SELECT jsonb_build_array(jsonb_build_object('id', o.id, 'person_id', a.person_id, 'club_id', a.club_id, 'currency', a.currency, 'amount', 0, 'as_of', platform.today(a.club_id), 'actor', $2::jsonb))
                  FROM billing.opening_balance o JOIN billing.account a ON a.id = o.account_id WHERE o.id = $1",
             )
             .bind(id)

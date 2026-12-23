@@ -25049,7 +25049,7 @@
               "string",
               "null"
             ],
-            "description": "`people` when something about the whole club is only taken on for those who move first, and\nthere is no turn yet. It counts for the next turn, and every other one is asked again."
+            "description": "`people` when something about the whole club is only taken on for those who move first, and\nthis is said before the first turn. It counts for the next turn, and every other one is asked again."
           },
           "note": {
             "type": "string",

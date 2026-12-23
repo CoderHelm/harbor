@@ -106,7 +106,7 @@ async fn home(db: &mut PgConnection, id: Uuid) -> Result<Home> {
         "SELECT h.id, h.version, p.id AS person_id, p.first_name || ' ' || p.last_name AS name, p.birth_date, h.role, h.joined_on, m.plan, m.state AS membership_state
          FROM people.household_member h JOIN people.person p ON p.id = h.person_id
          LEFT JOIN LATERAL (SELECT pl.name AS plan, ms.state FROM memberships.membership_person mp JOIN memberships.membership ms ON ms.id = mp.membership_id
-           JOIN catalog.plan pl ON pl.id = ms.plan_id WHERE mp.person_id = p.id AND ms.state <> 'ended' AND (mp.ends_on IS NULL OR mp.ends_on >= current_date)
+           JOIN catalog.plan pl ON pl.id = ms.plan_id WHERE mp.person_id = p.id AND ms.state <> 'ended' AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(ms.club_id))
            ORDER BY array_position(ARRAY['active', 'frozen', 'pending'], ms.state), ms.starts_on DESC LIMIT 1) m ON true
          WHERE h.household_id = $1 AND h.left_on IS NULL ORDER BY array_position(ARRAY['primary', 'partner', 'child', 'other'], h.role), p.birth_date, p.id",
     )
@@ -137,7 +137,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
            r.rights, r.from_person_id = $1 AS holds, r.starts_on, r.ends_on
          FROM people.relationship r JOIN people.relationship_kind k ON k.code = r.kind
          JOIN people.person p ON p.id = CASE WHEN r.from_person_id = $1 THEN r.to_person_id ELSE r.from_person_id END
-         WHERE $1 IN (r.from_person_id, r.to_person_id) AND (r.ends_on IS NULL OR r.ends_on >= current_date) AND r.rights <> '{}' ORDER BY holds DESC, name, r.id",
+         WHERE $1 IN (r.from_person_id, r.to_person_id) AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL)) AND r.rights <> '{}' ORDER BY holds DESC, name, r.id",
     )
     .bind(id)
     .fetch_all(&mut *db)
@@ -210,7 +210,7 @@ async fn leave_all(db: &mut PgConnection, caller: &Caller, person: Uuid, name: &
 
 async fn depart(db: &mut PgConnection, caller: &Caller, place: Uuid, name: &str) -> Result<Home> {
     let (household, person, role): (Uuid, Uuid, String) = sqlx::query_as(
-        "UPDATE people.household_member SET left_on = greatest(current_date, joined_on), version = version + 1, updated_at = now() WHERE id = $1 RETURNING household_id, person_id, role",
+        "UPDATE people.household_member SET left_on = greatest(platform.today(NULL), joined_on), version = version + 1, updated_at = now() WHERE id = $1 RETURNING household_id, person_id, role",
     )
     .bind(place)
     .fetch_one(&mut *db)
@@ -288,7 +288,7 @@ pub async fn start(State(app): State<App>, caller: Caller, headers: HeaderMap, J
         .bind(body.person_id)
         .execute(&mut **tx)
         .await?;
-    sqlx::query("INSERT INTO people.household_member (id, household_id, person_id, role, joined_on) VALUES ($1, $2, $3, 'primary', current_date)")
+    sqlx::query("INSERT INTO people.household_member (id, household_id, person_id, role, joined_on) VALUES ($1, $2, $3, 'primary', platform.today(NULL))")
         .bind(Uuid::now_v7())
         .bind(id)
         .bind(body.person_id)
@@ -392,7 +392,7 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         leave_all(tx, &caller, body.person_id, &name).await?;
     }
     let place = Uuid::now_v7();
-    sqlx::query("INSERT INTO people.household_member (id, household_id, person_id, role, joined_on) VALUES ($1, $2, $3, $4, current_date)")
+    sqlx::query("INSERT INTO people.household_member (id, household_id, person_id, role, joined_on) VALUES ($1, $2, $3, $4, platform.today(NULL))")
         .bind(place)
         .bind(id)
         .bind(body.person_id)
@@ -577,8 +577,9 @@ async fn old_enough(db: &mut PgConnection, person: Uuid, name: &str, rights: &[S
     if !rights.iter().any(|r| r == "sign_for" || r == "pay_for") {
         return Ok(());
     }
-    let (born,): (Option<NaiveDate>,) = sqlx::query_as("SELECT birth_date FROM people.person WHERE id = $1").bind(person).fetch_one(db).await?;
-    if born.and_then(|b| people::age(b, Utc::now().date_naive())).is_some_and(|a| a < 18) {
+    let (born,): (Option<NaiveDate>,) = sqlx::query_as("SELECT birth_date FROM people.person WHERE id = $1").bind(person).fetch_one(&mut *db).await?;
+    let today = crate::db::today(db, None).await?;
+    if born.and_then(|b| people::age(b, today)).is_some_and(|a| a < 18) {
         return Err(Error::invalid("rights", format!("{name} is under 18, and cannot sign or pay for someone else.")));
     }
     Ok(())
@@ -592,7 +593,8 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
     if body.from_person_id == body.to_person_id {
         return Err(Error::invalid("to_person_id", "Choose someone else. Nobody needs rights for themselves."));
     }
-    if body.ends_on.is_some_and(|d| d < Utc::now().date_naive()) {
+    let today = crate::db::today(&mut *app.pool.acquire().await?, None).await?;
+    if body.ends_on.is_some_and(|d| d < today) {
         return Err(Error::invalid("ends_on", "Choose today or a later day."));
     }
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/relationships").await? {
@@ -615,7 +617,7 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
         .execute(&mut **tx)
         .await?;
     let there: Option<(Uuid,)> = sqlx::query_as(
-        "SELECT id FROM people.relationship WHERE from_person_id = $1 AND to_person_id = $2 AND kind = $3 AND rights <> '{}' AND (ends_on IS NULL OR ends_on >= current_date)",
+        "SELECT id FROM people.relationship WHERE from_person_id = $1 AND to_person_id = $2 AND kind = $3 AND rights <> '{}' AND (ends_on IS NULL OR ends_on >= platform.today(NULL))",
     )
     .bind(body.from_person_id)
     .bind(body.to_person_id)
@@ -627,7 +629,7 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
     }
     let id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights, starts_on, ends_on) VALUES ($1, $2, $3, $4, $5, current_date, $6)",
+        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights, starts_on, ends_on) VALUES ($1, $2, $3, $4, $5, platform.today(NULL), $6)",
     )
     .bind(id)
     .bind(body.from_person_id)
@@ -693,7 +695,7 @@ pub async fn end_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
         return Err(Error::stale());
     }
     // No rights from this moment, whatever the day says.
-    sqlx::query("UPDATE people.relationship SET rights = '{}', ends_on = greatest(current_date - 1, starts_on), version = version + 1, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE people.relationship SET rights = '{}', ends_on = greatest(platform.today(NULL) - 1, starts_on), version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .execute(&mut **tx)
         .await?;

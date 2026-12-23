@@ -480,10 +480,9 @@ async fn every_way_to_pay_a_bill_takes_it_once(pool: PgPool) {
 
     // Credit pays what is owed and no more, and the part of a plan that was paid at the desk is not charged on its day.
     let plan = invoice(&w, 9_000).await;
-    let parts = json!({ "parts": [{ "due_on": today + chrono::Days::new(1), "amount_minor": 4_000 }, { "due_on": today + chrono::Days::new(60), "amount_minor": 5_000 }] });
+    let parts = json!({ "parts": [{ "due_on": today, "amount_minor": 4_000 }, { "due_on": today + chrono::Days::new(60), "amount_minor": 5_000 }] });
     w.done("POST", &format!("/v1/invoices/{plan}/installments"), parts).await;
     w.done("POST", "/v1/payments", pay("cash", plan, 4_000)).await;
-    sqlx::query("UPDATE billing.installment SET due_on = due_on - 5").execute(&w.pool).await.unwrap();
     let before = tries(&w).await;
     debts::installments(&w.app, w.club).await.unwrap();
     assert_eq!((tries(&w).await, w.credit(0).await), (before, 0));

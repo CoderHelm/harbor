@@ -78,7 +78,7 @@ The function that talks to Adyen can call Adyen's and other payment providers' a
 
 ## Card readers at the desk
 
-A member can pay a bill by holding a card to a reader. Add the reader under **Billing**, **Settings**, with the name Adyen gives it, such as `V400m-324688179`. Harbor asks through Adyen's cloud, and waits for the member for up to three minutes. If the answer is lost, Harbor asks the reader what became of that payment and does not start another.
+A member can pay a bill by holding a card to a reader. Add the reader under **Billing**, **Settings**, with the name Adyen gives it, such as `V400m-324688179`. Harbor asks through Adyen's cloud, and waits for the member for up to three minutes. If the answer is lost, Harbor asks the reader by itself every few minutes what became of that payment, and does not start another.
 
 Paying at a reader works while an old system still charges the cards on file, because the member is there and nothing stored is used.
 

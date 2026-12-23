@@ -1,8 +1,8 @@
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { useClub } from "../../club";
-import { date, local, today } from "../../format";
+import { todayAt, useClub } from "../../club";
+import { date, local } from "../../format";
 import { Button, Choose, DateField, Dialog, Failed, Field, List, Loading, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
 import { failure, match, type Move, other, stateWords, useDo, useMoves } from "./use";
@@ -10,6 +10,7 @@ import { failure, match, type Move, other, stateWords, useDo, useMoves } from ".
 /** The clubs on their way to Harbor, each with what is next for it. */
 export function Moves() {
   const moves = useMoves();
+  const { clubs } = useClub();
   const [starting, setStarting] = useState(false);
   const shown = moves.data?.filter((m) => m.state !== "dropped") ?? [];
   const next = (m: Move) => m.steps.find((s) => s.key === m.next);
@@ -23,7 +24,7 @@ export function Moves() {
           columns={[
             { name: "Next", cell: (m) => { const s = next(m); return s ? <>{s.title}<small>{local(s.in_the_way[0]?.message ?? s.evidence)}</small></> : "Nothing"; } },
             { name: "Done", cell: (m) => `${m.steps.filter((s) => s.state === "done").length} of ${m.steps.length}` },
-            { name: "Switch", cell: (m) => (m.state === "preparing" && m.switch_on < today() ? <Problem>{date(m.switch_on)}</Problem> : date(m.switched_at?.slice(0, 10) ?? m.switch_on)) },
+            { name: "Switch", cell: (m) => (m.state === "preparing" && m.switch_on < todayAt(clubs, clubs.find((c) => c.id === m.club_id)) ? <Problem>{date(m.switch_on)}</Problem> : date(m.switched_at?.slice(0, 10) ?? m.switch_on)) },
             { name: "Status", phone: true, right: true, cell: (m) => stateWords[m.state] ?? m.state },
           ]}
         />
@@ -37,7 +38,7 @@ export function Moves() {
 export function MoveForm({ move, onClose }: { move?: Move; onClose: () => void }) {
   const go = useNavigate();
   const { clubs } = useClub();
-  const [day, setDay] = useState<string | null>(move?.switch_on ?? addDays(today(), 21));
+  const [day, setDay] = useState<string | null>(move?.switch_on ?? addDays(todayAt(clubs), 21));
   const [size, setSize] = useState<string>(move?.size ?? "small");
   const save = useDo(
     (body: Schemas["MoveChoice"], key) => (move

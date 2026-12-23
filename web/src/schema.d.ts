@@ -8090,7 +8090,7 @@ export interface components {
             accept: components["schemas"]["Accept"][];
             /**
              * @description `people` when something about the whole club is only taken on for those who move first, and
-             *     there is no turn yet. It counts for the next turn, and every other one is asked again.
+             *     this is said before the first turn. It counts for the next turn, and every other one is asked again.
              */
             covers?: string | null;
             /** @description Why it is fine, or who takes care of it. */

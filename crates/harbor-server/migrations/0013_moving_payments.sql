@@ -537,7 +537,7 @@ CREATE FUNCTION billing.old_charges_unseen(club uuid) RETURNS text LANGUAGE sql 
 $$;
 
 -- The same, or null once somebody took it on by name for what moves: the 'club', or the 'people' of
--- a turn, or of the next one while there is no turn yet. While it says something, payments do not move.
+-- a turn, or of the next one before the first turn. While it says something, payments do not move.
 CREATE FUNCTION billing.unseen_open(club uuid, what text DEFAULT 'club', turn uuid DEFAULT NULL) RETURNS text LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM billing.switch_exception e
       WHERE e.club_id = club AND e.account_id IS NULL AND e.problem = 'old_charges_unseen' AND e.settled_at IS NULL AND (e.covers = 'club' OR (what = 'people' AND e.turn_id IS NOT DISTINCT FROM turn)))
