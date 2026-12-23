@@ -2276,7 +2276,10 @@ async fn money_that_cannot_be_read_is_said_and_never_counted_as_nothing(pool: Pg
     assert_eq!((&out["owed"], &out["owed_unknown"], &out["club_unknown"]), (&json!([]), &json!(1), &json!(true)));
     assert_eq!((&out["balances"], &out["balances_sum"], &out["balances_unknown"]), (&json!(1), &json!([]), &json!(1)));
     let check = step(&boss, &north, "check").await;
-    assert_eq!(check["evidence"], "3 memberships would be billed by nobody.");
+    assert!(
+        check["in_the_way"].as_array().unwrap().iter().any(|w| w["message"].as_str().unwrap().starts_with("3 memberships would be billed by nobody.")),
+        "{check}"
+    );
     assert!(check["in_the_way"].as_array().unwrap().iter().any(|w| w["message"].as_str().unwrap().starts_with("balances: amount")), "{check}");
     switches_once_decided(&app, &boss, &north, 3).await;
 }

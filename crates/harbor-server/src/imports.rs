@@ -1516,7 +1516,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     keep_payers(&mut tx, batch, &checked).await?;
     let left_out = left_out(&mut tx, batch, &checked, &origin).await?;
     let mut proof = reconcile(&mut tx, &checked, &around.stands).await?;
-    proof.out = money_out(&mut tx, batch, &checked, &around.stands, &left_out).await?;
+    proof.out = Some(money_out(&mut tx, batch, &checked, &around.stands, &left_out).await?);
     // Everything there was makes up for a load of the same system that was given up before.
     sqlx::query("UPDATE platform.import_batch SET half_written = false WHERE half_written AND (id = $1 OR ($2 AND source = $3))")
         .bind(batch)
@@ -1630,8 +1630,8 @@ pub struct Reconcile {
     pub agrees: bool,
     pub files: Vec<FileProof>,
     pub money: Vec<MoneyProof>,
-    #[serde(default)]
-    pub out: MoneyOut,
+    /// Nothing for an import from before this was worked out.
+    pub out: Option<MoneyOut>,
 }
 
 /// Compares the files with what Harbor holds now, reading Harbor's own tables.
@@ -1736,7 +1736,7 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, stands: &Stands
         files.push(proof);
     }
     let agrees = files.iter().all(|f| f.unaccounted == 0) && money.iter().all(|m| m.files_minor == m.harbor_minor);
-    Ok(Reconcile { agrees, files, money, out: MoneyOut::default() })
+    Ok(Reconcile { agrees, files, money, out: None })
 }
 
 fn owe(sums: &mut Vec<OwedOut>, currency: &str, amount_minor: i64) {

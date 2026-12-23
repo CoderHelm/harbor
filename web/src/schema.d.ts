@@ -8116,6 +8116,47 @@ export interface components {
             plan: string;
             state: string;
         };
+        /** @description What did not come in, and so is in no sum of `money`. */
+        MoneyOut: {
+            /**
+             * Format: int64
+             * @description Memberships that did not come in this time and that Harbor goes on billing as an earlier import left them.
+             */
+            as_before: number;
+            /**
+             * Format: int64
+             * @description Balances that did not come in, whoever owes them.
+             */
+            balances: number;
+            balances_sum: components["schemas"]["OwedOut"][];
+            /**
+             * Format: int64
+             * @description How many of those have no amount that can be read. They are not in the sum.
+             */
+            balances_unknown: number;
+            /** @description The clubs they are at, as far as that can be told. */
+            club_ids: string[];
+            /** @description For some of them it cannot be told. */
+            club_unknown: boolean;
+            /**
+             * Format: int64
+             * @description Memberships somebody pays for that did not come in. Harbor bills nobody for them.
+             */
+            memberships: number;
+            /** @description What whoever pays for them owes at that club by the balances that did come in. */
+            owed: components["schemas"]["OwedOut"][];
+            /**
+             * Format: int64
+             * @description How many of them name nobody who pays, or are of a load without balances. What is owed for them is not known.
+             */
+            owed_unknown: number;
+            /**
+             * Format: int64
+             * @description How many of them have no price that can be read, or more than one. They are in none of `prices`.
+             */
+            price_unknown: number;
+            prices: components["schemas"]["PriceOut"][];
+        };
         MoneyProof: {
             club: string;
             currency: string;
@@ -9191,6 +9232,14 @@ export interface components {
             months: components["schemas"]["Month"][];
             totals: components["schemas"]["Totals"];
         };
+        /** @description Money that is owed, and credit apart from it, by currency. */
+        OwedOut: {
+            /** Format: int64 */
+            credit_minor: number;
+            currency: string;
+            /** Format: int64 */
+            owed_minor: number;
+        };
         OwnRole: {
             about: string;
             /** @description Null is every club. */
@@ -9837,6 +9886,16 @@ export interface components {
             /** @description How the pretend card behaves: `good`, `declined`, `stolen` or `timeout`. */
             behaves: string;
         };
+        /** @description The price of memberships that did not come in, by how often it is billed and by currency. */
+        PriceOut: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description `once`, `monthly` or `yearly`. Nothing when their plan is not known. */
+            cadence?: string | null;
+            currency: string;
+            /** Format: int64 */
+            memberships: number;
+        };
         PriceReason: {
             code: string;
             /** @description A membership at no cost, which someone has to approve. */
@@ -10152,10 +10211,11 @@ export interface components {
             };
         };
         Reconcile: {
-            /** @description Every row is accounted for and all money agrees. */
+            /** @description Every row that came in is accounted for, and its money agrees. What did not come in is in `out`. */
             agrees: boolean;
             files: components["schemas"]["FileProof"][];
             money: components["schemas"]["MoneyProof"][];
+            out?: components["schemas"]["MoneyOut"] | null;
         };
         RefundRow: {
             /** Format: int64 */

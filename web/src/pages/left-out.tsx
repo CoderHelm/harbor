@@ -6,6 +6,7 @@ import { price } from "./memberships/data";
 import { useMoves, viewOf } from "./moving/use";
 
 type Out = Schemas["MoneyOut"];
+const nothing: Out = { memberships: 0, prices: [], price_unknown: 0, owed: [], owed_unknown: 0, club_ids: [], club_unknown: false, as_before: 0, balances: 0, balances_sum: [], balances_unknown: 0 };
 
 const and = (parts: string[]) => parts.join(" and ");
 const owes = (sums: Schemas["OwedOut"][]) => and(sums.filter((s) => s.owed_minor > 0).map((s) => money(s.owed_minor, s.currency)));
@@ -45,7 +46,10 @@ function Balances({ out }: { out: Out }) {
 
 /** What an import did, and the money of what it could not bring. */
 export function Outcome({ import: i, refused, missing }: { import: Schemas["Import"]; refused: number; missing: string }) {
-  const { agrees, money: compared, out } = i.reconcile!;
+  const { agrees, money: compared } = i.reconcile!;
+  const out = i.reconcile!.out ?? nothing;
+  // One from before the money was worked out says at least that memberships are missing.
+  const unknown = !i.reconcile!.out && i.counts.some((c) => c.file === "memberships" && c.refused > 0);
   const moves = useMoves().data?.filter((m) => i.whole && m.source === i.source && m.state === "preparing" && (out.club_unknown || (m.club_id && out.club_ids.includes(m.club_id)))) ?? [];
   const every = agrees
     ? `Every ${refused ? "other " : ""}row is accounted for${compared.length === 0 ? "" : refused ? ", and its money agrees" : " and all money agrees"}`
@@ -69,9 +73,10 @@ export function Outcome({ import: i, refused, missing }: { import: Schemas["Impo
     );
   }
   return (
-    <Now problem={!agrees} title={refused && agrees ? `${many(refused, "row was", "rows were")} refused` : every} action={agrees && <LinkButton to="/members">See your members</LinkButton>}>
+    <Now problem={!agrees || unknown} title={refused && agrees ? `${many(refused, "row was", "rows were")} refused` : every} action={agrees && <LinkButton to="/members">See your members</LinkButton>}>
       <Balances out={out} />
       <AsBefore out={out} />
+      {unknown && <p><Problem>Memberships are among them.</Problem> Load the files again to see their money.</p>}
       {!agrees ? wrong : refused ? <p>{every}. <a className="link" href="#rows">See the rows</a></p> : <p>Nothing was refused.</p>}
     </Now>
   );

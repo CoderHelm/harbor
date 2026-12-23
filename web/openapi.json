@@ -25638,6 +25638,86 @@
           }
         }
       },
+      "MoneyOut": {
+        "type": "object",
+        "description": "What did not come in, and so is in no sum of `money`.",
+        "required": [
+          "memberships",
+          "prices",
+          "price_unknown",
+          "owed",
+          "owed_unknown",
+          "club_ids",
+          "club_unknown",
+          "as_before",
+          "balances",
+          "balances_sum",
+          "balances_unknown"
+        ],
+        "properties": {
+          "as_before": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that did not come in this time and that Harbor goes on billing as an earlier import left them."
+          },
+          "balances": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Balances that did not come in, whoever owes them."
+          },
+          "balances_sum": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwedOut"
+            }
+          },
+          "balances_unknown": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of those have no amount that can be read. They are not in the sum."
+          },
+          "club_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The clubs they are at, as far as that can be told."
+          },
+          "club_unknown": {
+            "type": "boolean",
+            "description": "For some of them it cannot be told."
+          },
+          "memberships": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships somebody pays for that did not come in. Harbor bills nobody for them."
+          },
+          "owed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwedOut"
+            },
+            "description": "What whoever pays for them owes at that club by the balances that did come in."
+          },
+          "owed_unknown": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them name nobody who pays, or are of a load without balances. What is owed for them is not known."
+          },
+          "price_unknown": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them have no price that can be read, or more than one. They are in none of `prices`."
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PriceOut"
+            }
+          }
+        }
+      },
       "MoneyProof": {
         "type": "object",
         "required": [
@@ -28819,6 +28899,28 @@
           }
         }
       },
+      "OwedOut": {
+        "type": "object",
+        "description": "Money that is owed, and credit apart from it, by currency.",
+        "required": [
+          "currency",
+          "owed_minor",
+          "credit_minor"
+        ],
+        "properties": {
+          "credit_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "owed_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "OwnRole": {
         "type": "object",
         "required": [
@@ -30815,6 +30917,35 @@
           }
         }
       },
+      "PriceOut": {
+        "type": "object",
+        "description": "The price of memberships that did not come in, by how often it is billed and by currency.",
+        "required": [
+          "currency",
+          "amount_minor",
+          "memberships"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cadence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`once`, `monthly` or `yearly`. Nothing when their plan is not known."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "memberships": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "PriceReason": {
         "type": "object",
         "required": [
@@ -31835,7 +31966,7 @@
         "properties": {
           "agrees": {
             "type": "boolean",
-            "description": "Every row is accounted for and all money agrees."
+            "description": "Every row that came in is accounted for, and its money agrees. What did not come in is in `out`."
           },
           "files": {
             "type": "array",
@@ -31848,6 +31979,17 @@
             "items": {
               "$ref": "#/components/schemas/MoneyProof"
             }
+          },
+          "out": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MoneyOut",
+                "description": "Nothing for an import from before this was worked out."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
