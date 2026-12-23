@@ -184,6 +184,7 @@ pub async fn look(app: &App) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock($1)").bind(lock_key("look for deliveries")).fetch_one(&mut *tx).await? {
         return Ok(());
     }
+    imports::take_up(app, imports::STILL).await?;
     connections::settle(app).await?;
     connections::upkeep(app).await?;
     collect(app).await?;
@@ -232,8 +233,10 @@ pub fn key(source: &str, name: &str, file: &str) -> String {
 }
 
 /// Says that every file of a delivery is there. Only then is it taken.
-pub async fn ready(files: &Files, source: &str, name: &str, ready: &Ready) -> anyhow::Result<()> {
-    files.put(&key(source, name, READY), serde_json::to_vec(ready)?).await
+pub async fn ready(files: &Files, source: &str, name: &str, ready: &Ready) -> anyhow::Result<String> {
+    let key = key(source, name, READY);
+    files.put(&key, serde_json::to_vec(ready)?).await?;
+    Ok(key)
 }
 
 /// Puts a delivery where the next look finds it. When nobody says when it was made, that stays open. What says that it is complete goes last.
@@ -253,7 +256,12 @@ pub async fn put(app: &App, source: &str, files: &Folder, whole: bool, taken_at:
 
 async fn collect(app: &App) -> Result<()> {
     let mut folders: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for key in app.files.list(INCOMING).await? {
+    let there: Vec<String> = match &app.team {
+        None => app.files.list(INCOMING).await?,
+        // A team on a server with others has no such folder, and may not look through one. It has what the reader brought it.
+        Some(_) => sqlx::query_scalar("SELECT unnest(brought) FROM platform.connection").fetch_all(&app.pool).await?,
+    };
+    for key in there {
         if let Some((folder, _)) = key.rsplit_once('/') {
             folders.entry(folder.into()).or_default().push(key);
         }
@@ -291,7 +299,12 @@ async fn collect(app: &App) -> Result<()> {
         let id = Uuid::new_v8(id);
         let delivery = Delivery { source: source.into(), whole: told.whole, taken_at: told.taken_at, refreshed: told.refreshed };
         match take(app, id, name, &delivery, files).await {
-            Ok(true) => app.start(Job::Check(id)).await?,
+            Ok(true) => {
+                app.start(Job::Check(id)).await?;
+                continue;
+            }
+            // Nothing is removed before the import has come to an end or a person has to look at it.
+            Ok(false) if at_work(app, id).await? => continue,
             Ok(false) => {}
             // Left where it is, so nothing is lost while nobody follows this source.
             Err(Error::Told(p)) => {
@@ -300,11 +313,23 @@ async fn collect(app: &App) -> Result<()> {
             }
             Err(e) => return Err(e),
         }
-        for key in keys.iter().chain([&ready]) {
+        keys.push(ready);
+        for key in &keys {
             app.files.remove(key).await?;
+        }
+        if app.team.is_some() {
+            sqlx::query("UPDATE platform.connection SET brought = ARRAY(SELECT k FROM unnest(brought) k WHERE k <> ALL($1)) WHERE brought && $1")
+                .bind(&keys)
+                .execute(&app.pool)
+                .await?;
         }
     }
     Ok(())
+}
+
+async fn at_work(app: &App, batch: Uuid) -> Result<bool> {
+    let open = "SELECT state IN ('checking', 'loading') OR state = 'ready' AND held_why = '{}' FROM platform.import_batch WHERE id = $1";
+    Ok(sqlx::query_scalar(open).bind(batch).fetch_one(&app.pool).await?)
 }
 
 /// Stores a delivery as an import. False when it was taken before.

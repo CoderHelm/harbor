@@ -31,7 +31,7 @@ function Reader({ source, minutes, onClose }: { source: string; minutes: number;
       {key ? (
         <>
           <p>Copy this now. The key is not shown again.</p>
-          <pre className="letter" tabIndex={0} aria-label="Commands">{`export HARBOR_URL=${window.location.origin}\nexport HARBOR_KEY=${key}\nharbor bring --recipe ${source}.toml --every ${every}`}</pre>
+          <pre className="letter command" tabIndex={0} aria-label="Commands">{`export HARBOR_URL=${window.location.origin}\nexport HARBOR_KEY=${key}\nharbor bring --recipe ${source}.toml --every ${every}`}</pre>
           <p>It asks for the address, the name, the user and the password of the database, and says what it found. The password stays on that computer.</p>
           <div className="actions"><Button kind="main" onClick={onClose}>Done</Button></div>
         </>

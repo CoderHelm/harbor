@@ -168,6 +168,7 @@ Each membership and who pays for it. When others pay a part, they are in `member
 | `billed_through` |  | Last day already billed, or `never` when nobody was billed for it yet. Needed when it costs anything | Date, `YYYY-MM-DD`, or `never` |
 | `amount` | Yes | Price each billing period before tax, such as `129.00` | Amount |
 | `currency` | Yes | Currency of the amount | Three letters, such as `USD` |
+| `payment_method_id` |  | The `id` in `payment_methods.csv` it is charged to. Leave it empty when the payer's default is used | Text, up to 200 characters |
 
 ## membership_payers.csv
 
@@ -247,7 +248,71 @@ References held by your payment provider. **Never a card or bank account number.
 | `kind` | Yes | What it is | One of `card`, `bank` |
 | `label` |  | What the member sees, such as `Visa ending 4242` | Text, up to 100 characters |
 | `expires_on` |  | Last day it can be used | Date, `YYYY-MM-DD` |
-| `is_default` |  | The one to charge. At most one for a payer at a club | `true` or `false` |
+| `is_default` |  | The one to charge when a membership names none. When two are marked for a payer at a club, neither is used until somebody chooses | `true` or `false` |
+| `last_four` |  | The last four digits, to prove it is the right one | Text, up to 4 characters |
+| `agreed_on` |  | The day the payer agreed to be charged with it | Date, `YYYY-MM-DD` |
+| `ended_on` |  | The day it stopped being used. Empty while it works | Date, `YYYY-MM-DD` |
+| `merchant_account` |  | The provider's account it is stored in, when there are several | Text, up to 100 characters |
+
+## price_changes.csv
+
+Free periods and prices that change on a day. The usual price stays in `memberships.csv` and comes back when a change ends.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `membership_id` | Yes | The membership | An `id` in `memberships.csv` |
+| `starts_on` | Yes | First day | Date, `YYYY-MM-DD` |
+| `ends_on` |  | Last day. Empty when it stays | Date, `YYYY-MM-DD` |
+| `amount` | Yes | The price in that time. `0` for a free period | Amount |
+| `currency` | Yes | Currency of the amount | Three letters, such as `USD` |
+| `reason` |  | Why, such as `Two months free on joining` | Text, up to 500 characters |
+
+## invoices.csv
+
+Bills made before Harbor, kept to read. They change no balance: what is owed comes from `balances.csv`, and what is open here is held against it. One part of an installment plan is one row with its own `due_on`.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `payer_person_id` | Yes | Who it was sent to | An `id` in `people.csv` |
+| `club_id` | Yes | The club | An `id` in `clubs.csv` |
+| `membership_id` |  | The membership it was for | An `id` in `memberships.csv` |
+| `number` |  | The number on it | Text, up to 100 characters |
+| `description` |  | What it was for | Text, up to 500 characters |
+| `issued_on` | Yes | Its date | Date, `YYYY-MM-DD` |
+| `due_on` |  | The day it is due | Date, `YYYY-MM-DD` |
+| `period_from` |  | First day it pays for | Date, `YYYY-MM-DD` |
+| `period_to` |  | Last day it pays for | Date, `YYYY-MM-DD` |
+| `amount` | Yes | The whole of it, with tax | Amount |
+| `open` |  | What is still to be paid. `0` when left empty | Amount |
+| `currency` | Yes | Currency of the amounts | Three letters, such as `USD` |
+
+## payments.csv
+
+Payments taken before Harbor, kept to read. They change no balance. The rows marked `recurring` are the old system's own runs, and Harbor is held against the last one before it charges anybody.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `payer_person_id` | Yes | Who paid | An `id` in `people.csv` |
+| `club_id` | Yes | The club | An `id` in `clubs.csv` |
+| `membership_id` |  | The membership it paid for. Without it a payment taken twice is harder to see | An `id` in `memberships.csv` |
+| `invoice_id` |  | The bill it paid | An `id` in `invoices.csv` |
+| `paid_on` | Yes | The day it was asked for | Date, `YYYY-MM-DD` |
+| `period_from` |  | First day it pays for | Date, `YYYY-MM-DD` |
+| `period_to` |  | Last day it pays for | Date, `YYYY-MM-DD` |
+| `kind` | Yes | How it was paid | One of `card`, `bank`, `cash`, `check`, `other` |
+| `cause` |  | `recurring` for a run, `joining` for the first payment, `desk` when somebody paid in person. `other` when left empty | One of `recurring`, `joining`, `desk`, `other` |
+| `result` | Yes | What became of it | One of `paid`, `declined`, `pending` |
+| `amount` | Yes | How much was asked for | Amount |
+| `refunded` |  | How much of it was given back | Amount |
+| `currency` | Yes | Currency of the amounts | Three letters, such as `USD` |
+| `payment_method_id` |  | The `id` in `payment_methods.csv` it was charged to | Text, up to 200 characters |
+| `provider` |  | The payment provider | Text, up to 100 characters |
+| `payment_ref` |  | The provider's reference for the payment. Needed to refund it from Harbor | Text, up to 300 characters |
+| `merchant_account` |  | The provider's account it was taken in | Text, up to 100 characters |
+| `dispute` |  | Set when the payer's bank disputed it | One of `open`, `won`, `lost` |
 
 ## balances.csv
 

@@ -1,0 +1,79 @@
+# When a payment fails
+
+What Harbor does by itself, what waits for you, and what to say to the member. For the people who look after payments at a club.
+
+## The short version
+
+- Harbor charges again only when the reason allows it, on days 3 and 7, and always what is owed on that day.
+- A card or account that is finished is never charged again. The member has to add another one.
+- When a member disputes a payment or says that they did not agree, Harbor stops charging that way to pay at once. You decide what comes next.
+- A reason that Harbor does not know waits for you.
+- Harbor tries a card or account by itself once a day, so when a try for an older debt was made in the night before a billing run, that member's dues are charged the next day.
+
+## Find out what happened
+
+Open the member and press **Payments**. The balance says why the last payment did not work, when the next try is, and what to tell the member. All payments that wait for you are under **Owed**, **To decide**, the ones with the soonest deadline first.
+
+## What to do
+
+| What you see | What Harbor does | What you do |
+| --- | --- | --- |
+| Not enough money | Tries again on days 3 and 7. A bank account is tried twice at most, within 30 days | Nothing, unless the member calls |
+| The bank said no | The same | Nothing. If it keeps happening, the member should call their bank |
+| The bank wants the member there | Does not try again for this bill | Take the payment at the desk, or open the member's payments and choose **More**, **Make a link to pay** |
+| Expired, closed, lost, stolen, wrong number | Never charges it again | Ask for another way to pay |
+| Tried too often | Lets the card rest for 30 days | Ask for another way to pay |
+| The member did not agree, or stopped the payment | Never charges it again, for everybody who pays with that account | Call the member first. See below |
+| The bank asks about a payment | Stops charging, and shows the day by which to answer | Answer at your payment provider before that day |
+| Disputed | Stops charging. What was taken back is owed again | See below |
+| On its way for more than 10 days | Waits. Nothing else is charged | Look at your payment provider what became of it |
+| No answer from the provider | Asks what became of it, and does not charge again | Nothing. If it stays open, look at the provider |
+
+Do not take cash for a bill while a card payment for it has no answer yet. Harbor stops you, unless you say that you mean it.
+
+## A member disputes a payment
+
+1. Talk to the member before you do anything else. Many disputes are a name on a statement that nobody recognized.
+2. Show the bank what they agreed to. On the member's **Payments**, press **What the payer agreed to**, and print it. It has the words, the day and time, and where it came from.
+3. Answer the dispute at your payment provider before the deadline. Harbor cannot do that for you.
+4. If you win, Harbor goes on as before by itself.
+5. If you lose, the amount is owed again and Harbor charges nothing. Agree with the member how it is paid, or give the debt up.
+
+**A dispute is not a refund.** Do not refund a payment that is disputed. The member would have the money twice. If it did happen, the payment says so.
+
+**Before you charge again** after somebody said that they did not agree, let them agree again: add the way to pay once more, and let them read the words. Then open the payment, press **Allow charging again**, and write down what was agreed. That is kept with your name.
+
+## A bank debit comes back late
+
+A debit can come back after months, and in some cases after two years, also when the member has left or the bill was settled long ago. Harbor puts the amount back on the same account, once, and does not charge it by itself. If the member had already got the money back, the payment says that they may have it twice.
+
+## A new number from the bank
+
+Sometimes a bank says that an account has a new number. The payment went through, and it is not the member's fault. Ask them to add their account again. After some time the bank stops taking debits with the old number.
+
+## Too many debits come back
+
+The bank network in the United States looks at how many debits come back to you:
+
+| Because | Allowed |
+| --- | --- |
+| The payer did not agree | 0.5 percent |
+| The account is closed or wrong | 3 percent |
+| Any reason | 15 percent |
+
+Harbor counts the last 60 days for each club and warns you before a limit is reached. If the first one rises, look at how people sign up: do they know what they agree to, and do they recognize the name on their statement?
+
+## A run pauses by itself
+
+When payment after payment meets the same trouble, Harbor stops the run and says so. It is most likely the provider and not your members.
+
+1. Look whether your payment provider reports a problem.
+2. Try the connection in **Billing**, **Setup**.
+3. When it works, press **Go on billing**. Nobody who was charged is charged again.
+
+## What members should hear
+
+Harbor has the words for each reason, and shows them with the debt. They say what happened, what comes next and by when. Two rules if you write your own:
+
+- Never pass on the bank's code or its words.
+- Never write that a payment was declined when it was disputed.

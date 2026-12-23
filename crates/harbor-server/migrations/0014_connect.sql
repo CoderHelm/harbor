@@ -85,7 +85,7 @@ CREATE OR REPLACE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpg
 DECLARE payer uuid; r jsonb := to_jsonb(NEW);
 BEGIN
   IF TG_TABLE_NAME = 'invoice' AND (r ->> 'kind' <> 'invoice' OR r ->> 'period_start' IS NULL AND r ->> 'run_id' IS NULL)
-    OR TG_TABLE_NAME = 'payment' AND r ->> 'how' NOT IN ('card', 'bank') THEN
+    OR TG_TABLE_NAME = 'payment' AND (r ->> 'how' NOT IN ('card', 'bank') OR r ->> 'cause' IN ('desk', 'history') OR r ->> 'cause' = 'link' AND r ->> 'state' = 'paid') THEN
     RETURN NEW;
   END IF;
   IF TG_TABLE_NAME = 'invoice' AND platform.import_open(NEW.club_id) THEN
@@ -153,6 +153,8 @@ CREATE TABLE platform.connection (
   trial          boolean NOT NULL DEFAULT true,
   problem        text,
   read_at        timestamptz,
+  -- files a read left for a team that cannot list them, until they are an import
+  brought        text[] NOT NULL DEFAULT '{}',
   version        int NOT NULL DEFAULT 1,
   created_at     timestamptz NOT NULL DEFAULT now(),
   updated_at     timestamptz NOT NULL DEFAULT now(),

@@ -119,8 +119,12 @@ export function Import() {
   const [last, setLast] = useState(false);
   const moves = useMoves();
   const prices = useNewMemberPrices(undefined, id, q.data?.state === "done");
+  const check = useMutation({
+    mutationFn: () => sure(() => api.POST("/v1/imports/{id}/check", { params: { path: { id } } })),
+    onSuccess: (now) => client.setQueryData(["import", id], now),
+  });
   const load = useMutation({
-    mutationFn: () => ask(api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite, last_for: last ? ending?.id : undefined } })),
+    mutationFn: () => sure(() => api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite, last_for: last ? ending?.id : undefined } })),
     onSuccess: (i) => { client.setQueryData(["import", id], i); for (const key of ["overview", "people", "plans", "clubs", "person", "audit", "imports", "moves", "move", "feeds"]) client.invalidateQueries({ queryKey: [key] }); },
   });
   if (q.error) return <Page title="Import"><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -139,8 +143,8 @@ export function Import() {
       {i.state === "checking" && <Working text="Reading every row and every link between files." />}
       {i.state === "loading" && <Working text={`${count(i.rows_done)} of ${count(i.rows_total)} rows. You can leave this page.`} value={i.rows_done} max={i.rows_total} />}
       {i.state === "receiving" && <Empty title="The files did not all arrive" action={<LinkButton kind="main" to="/move">Send them again</LinkButton>} />}
-      {i.state === "failed" && <Now problem title="The import stopped" action={i.rows_done > 0 ? <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>Carry on</Button> : <LinkButton to="/move">Send files again</LinkButton>}><p role="alert">{i.failure}</p></Now>}
-      {load.error && <Failed error={load.error} />}
+      {i.state === "failed" && <Now problem title="The import stopped" action={i.rows_done > 0 ? <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>Carry on</Button> : <><LinkButton to="/move">Send files again</LinkButton><Button busy={check.isPending} onClick={() => check.mutate()}>Check again</Button></>}><p role="alert">{i.failure}</p></Now>}
+      {(load.error ?? check.error) && <Failed error={load.error ?? check.error} />}
       {i.state === "ready" && !matching && (
         <Now
           title={fresh + changed === 0 ? "There is nothing new to load" : refused ? `${many(fresh + changed, "row is", "rows are")} ready, ${count(refused)} ${refused === 1 ? "is" : "are"} refused` : `All ${count(fresh + changed + same + kept)} rows are good`}

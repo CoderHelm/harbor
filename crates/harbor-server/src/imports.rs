@@ -151,6 +151,9 @@ pub(crate) fn table(file: &str) -> &'static str {
         "freezes" => "memberships.membership_freeze",
         "payment_methods" => "billing.payment_method",
         "balances" => "billing.opening_balance",
+        "price_changes" => "memberships.brought_price",
+        "invoices" => "billing.old_invoice",
+        "payments" => "billing.old_payment",
         "notes" => "people.person_note",
         "class_types" => "bookings.activity",
         "rooms" => "bookings.space",
@@ -272,8 +275,8 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
              JOIN {table} t ON t.id = r.target_id WHERE r.source = $1 AND r.file = $2 AND r.source_key = ANY($3::text[]) {lock}"
         )
     };
-    let rows = sqlx::query(fixed(sql)).bind(source).bind(file).bind(keys).fetch_all(db).await?;
-    Ok(rows
+    let rows = sqlx::query(fixed(sql)).bind(source).bind(file).bind(keys).fetch_all(&mut *db).await?;
+    let mut found: HashMap<String, Here> = rows
         .iter()
         .map(|r| {
             let loaded: Option<i32> = r.get("target_version");
@@ -281,7 +284,24 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
                 Here { target: r.get("id"), fingerprint: r.get("fingerprint"), edited: loaded != Some(r.get("version")), gone: r.get("gone"), settled: false };
             (r.get("key"), here)
         })
-        .collect())
+        .collect();
+    if file == "price_changes" {
+        // Going back puts these away, because Harbor's own price came after them. The same row in the
+        // next file says nothing new, and must not win over that price. One that changed there does.
+        let away: Vec<(String, Uuid, String)> = sqlx::query_as(
+            "SELECT r.source_key, r.target_id, r.fingerprint FROM platform.import_record r WHERE r.source = $1 AND r.file = $2 AND r.source_key = ANY($3::text[])
+               AND r.gone_at IS NULL AND r.fingerprint IS NOT NULL AND NOT EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.id = r.target_id)",
+        )
+        .bind(source)
+        .bind(file)
+        .bind(keys)
+        .fetch_all(db)
+        .await?;
+        for (key, target, fingerprint) in away {
+            found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false });
+        }
+    }
+    Ok(found)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -340,7 +360,7 @@ impl Counts {
 }
 
 /// People who were made one from two records, ways to pay that were removed, and memberships with
-/// changes of their own. For the people and freezes of a membership, that membership counts.
+/// changes of their own. For the people, freezes and prices of a membership, that membership counts.
 async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
     let sql = match file {
         "people" => "SELECT kept_id FROM people.person_merge WHERE kept_id = ANY($1)",
@@ -357,6 +377,7 @@ async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<Stri
             "SELECT x.id FROM (SELECT id, membership_id FROM billing.split UNION ALL SELECT id, membership_id FROM memberships.membership_share) x
              JOIN memberships.membership_start s USING (membership_id) WHERE x.id = ANY($1)"
         }
+        "price_changes" => "SELECT b.id FROM memberships.brought_price b JOIN memberships.membership_start s USING (membership_id) WHERE b.id = ANY($1)",
         "payment_methods" => "SELECT id FROM billing.payment_method WHERE id = ANY($1) AND ended_at IS NOT NULL",
         _ => return Ok(()),
     };
@@ -590,12 +611,12 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             "INSERT INTO billing.account (id, person_id, club_id, currency)
              SELECT gen_random_uuid(), payer_person_id, club_id, currency FROM jsonb_to_recordset($1) r(payer_person_id uuid, club_id uuid, currency text)
              GROUP BY 2, 3, 4 ON CONFLICT DO NOTHING",
-            "INSERT INTO memberships.membership AS t (id, account_id, plan_id, club_id, state, starts_on, ends_on, commitment_ends_on, billed_through)
-             SELECT r.id, a.id, plan_id, r.club_id, state, starts_on, ends_on, commitment_ends_on, billed_through
-             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, currency text, plan_id uuid, state text, starts_on date, ends_on date, commitment_ends_on date, billed_through date)
+            "INSERT INTO memberships.membership AS t (id, account_id, plan_id, club_id, state, starts_on, ends_on, commitment_ends_on, billed_through, payment_method_was)
+             SELECT r.id, a.id, plan_id, r.club_id, state, starts_on, ends_on, commitment_ends_on, billed_through, payment_method_id
+             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, currency text, plan_id uuid, state text, starts_on date, ends_on date, commitment_ends_on date, billed_through date, payment_method_id text)
              JOIN billing.account a ON a.person_id = r.payer_person_id AND a.club_id = r.club_id AND a.currency = r.currency
              ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, plan_id = excluded.plan_id, club_id = excluded.club_id, state = excluded.state, starts_on = excluded.starts_on,
-               ends_on = excluded.ends_on, void_from = CASE WHEN excluded.state = 'ended' THEN t.void_from END, commitment_ends_on = excluded.commitment_ends_on, billed_through = excluded.billed_through, next_on = NULL, version = t.version + 1, updated_at = now()",
+               ends_on = excluded.ends_on, void_from = CASE WHEN excluded.state = 'ended' THEN t.void_from END, commitment_ends_on = excluded.commitment_ends_on, billed_through = excluded.billed_through, payment_method_was = excluded.payment_method_was, next_on = NULL, version = t.version + 1, updated_at = now()",
             "DELETE FROM memberships.membership_price_line l USING jsonb_to_recordset($1) r(id uuid) WHERE l.membership_id = r.id AND l.reason <> 'imported'",
             "INSERT INTO memberships.membership_price_line AS t (id, membership_id, amount_minor, currency, reason, starts_on)
              SELECT gen_random_uuid(), id, amount, currency, 'imported', starts_on FROM jsonb_to_recordset($1) r(id uuid, amount bigint, currency text, starts_on date)
@@ -654,13 +675,17 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
              FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, payer_company_id uuid, club_id uuid, is_default boolean), platform.club c, billing.account a
              WHERE r.is_default AND c.id = r.club_id AND (a.person_id = r.payer_person_id OR a.company_id = r.payer_company_id) AND a.club_id = c.id AND a.currency = c.currency
                AND p.account_id = a.id AND p.is_default AND p.id <> r.id",
-            "INSERT INTO billing.payment_method AS t (id, account_id, provider, token_ref, payer_ref, kind, label, expires_on, is_default)
-             SELECT r.id, a.id, provider, token_ref, payer_ref, kind, label, expires_on, coalesce(is_default, false)
-             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, payer_company_id uuid, club_id uuid, provider text, token_ref text, payer_ref text, kind text, label text, expires_on date, is_default boolean)
+            "INSERT INTO billing.payment_method AS t (id, account_id, provider, token_ref, payer_ref, kind, label, expires_on, is_default, last_four, agreed_on, ended_on, merchant_account, said_default)
+             SELECT r.id, a.id, provider, token_ref, payer_ref, kind, label, expires_on, coalesce(is_default, false), last_four, agreed_on, ended_on, merchant_account, coalesce(said_default, false)
+             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, payer_company_id uuid, club_id uuid, provider text, token_ref text, payer_ref text, kind text, label text, expires_on date, is_default boolean,
+               last_four text, agreed_on date, ended_on date, merchant_account text, said_default boolean)
              JOIN platform.club c ON c.id = r.club_id JOIN billing.account a ON (a.person_id = r.payer_person_id OR a.company_id = r.payer_company_id) AND a.club_id = c.id AND a.currency = c.currency
              ORDER BY coalesce(is_default, false)
              ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, provider = excluded.provider, token_ref = excluded.token_ref, payer_ref = excluded.payer_ref,
                kind = excluded.kind, label = excluded.label, expires_on = excluded.expires_on, is_default = excluded.is_default,
+               last_four = excluded.last_four, agreed_on = excluded.agreed_on, ended_on = excluded.ended_on, merchant_account = excluded.merchant_account, said_default = excluded.said_default,
+               -- What was proved holds for as long as it is about the same thing.
+               proof = CASE WHEN (t.token_ref, t.payer_ref, t.kind, t.last_four, t.merchant_account) IS NOT DISTINCT FROM (excluded.token_ref, excluded.payer_ref, excluded.kind, excluded.last_four, excluded.merchant_account) THEN t.proof END,
                version = t.version + 1, updated_at = now() RETURNING id, version",
         ],
         "balances" => &[
@@ -684,6 +709,48 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
              SELECT r.id, a.id, amount, as_of FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, company_id uuid, club_id uuid, currency text, amount bigint, as_of date)
              JOIN billing.account a ON (a.person_id = r.person_id OR a.company_id = r.company_id) AND a.club_id = r.club_id AND a.currency = r.currency
              ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, amount_minor = excluded.amount_minor, as_of = excluded.as_of,
+               version = t.version + 1, updated_at = now() RETURNING id, version",
+        ],
+        "price_changes" => &[
+            "UPDATE memberships.membership m SET next_on = least(m.next_on, platform.today(m.club_id)) FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
+            "INSERT INTO memberships.brought_price AS t (id, membership_id, starts_on, ends_on, amount_minor, reason)
+            SELECT id, membership_id, starts_on, ends_on, amount, reason
+            FROM jsonb_to_recordset($1) r(id uuid, membership_id uuid, starts_on date, ends_on date, amount bigint, reason text)
+            ON CONFLICT (id) DO UPDATE SET membership_id = excluded.membership_id, starts_on = excluded.starts_on, ends_on = excluded.ends_on, amount_minor = excluded.amount_minor,
+              reason = excluded.reason, version = t.version + 1, updated_at = now() RETURNING id, version",
+        ],
+        "invoices" => &[
+            "INSERT INTO billing.account (id, person_id, club_id, currency)
+             SELECT gen_random_uuid(), payer_person_id, club_id, currency FROM jsonb_to_recordset($1) r(payer_person_id uuid, club_id uuid, currency text)
+             GROUP BY 2, 3, 4 ON CONFLICT DO NOTHING",
+            "INSERT INTO billing.old_invoice AS t (id, account_id, membership_id, number, description, issued_on, due_on, period_from, period_to, amount_minor, open_minor)
+             SELECT r.id, a.id, membership_id, number, description, issued_on, due_on, period_from, period_to, amount, coalesce(open, 0)
+             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, membership_id uuid, number text, description text, issued_on date, due_on date,
+               period_from date, period_to date, amount bigint, open bigint, currency text)
+             JOIN billing.account a ON a.person_id = r.payer_person_id AND a.club_id = r.club_id AND a.currency = r.currency
+             ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, membership_id = excluded.membership_id, number = excluded.number, description = excluded.description,
+               issued_on = excluded.issued_on, due_on = excluded.due_on, period_from = excluded.period_from, period_to = excluded.period_to, amount_minor = excluded.amount_minor,
+               open_minor = excluded.open_minor, version = t.version + 1, updated_at = now() RETURNING id, version",
+        ],
+        "payments" => &[
+            "INSERT INTO billing.account (id, person_id, club_id, currency)
+             SELECT gen_random_uuid(), payer_person_id, club_id, currency FROM jsonb_to_recordset($1) r(payer_person_id uuid, club_id uuid, currency text)
+             GROUP BY 2, 3, 4 ON CONFLICT DO NOTHING",
+            // The provider may have told of it before the file came. It is one payment.
+            "UPDATE billing.old_payment p SET id = r.id, heard_by = 'file' FROM jsonb_to_recordset($1) r(id uuid, provider text, payment_ref text)
+             WHERE p.provider = r.provider AND p.payment_ref = r.payment_ref AND p.heard_by = 'notice' AND p.id <> r.id",
+            "INSERT INTO billing.old_payment AS t (id, account_id, membership_id, invoice_id, paid_on, period_from, period_to, kind, cause, result, amount_minor, refunded_minor,
+               method_was, provider, payment_ref, merchant_account, dispute)
+             SELECT r.id, a.id, membership_id, invoice_id, paid_on, period_from, period_to, kind, coalesce(cause, 'other'), result, amount, coalesce(refunded, 0),
+               payment_method_id, provider, payment_ref, merchant_account, dispute
+             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, membership_id uuid, invoice_id uuid, paid_on date, period_from date, period_to date, kind text,
+               cause text, result text, amount bigint, refunded bigint, currency text, payment_method_id text, provider text, payment_ref text, merchant_account text, dispute text)
+             JOIN billing.account a ON a.person_id = r.payer_person_id AND a.club_id = r.club_id AND a.currency = r.currency
+             ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, membership_id = excluded.membership_id, invoice_id = excluded.invoice_id, paid_on = excluded.paid_on,
+               period_from = excluded.period_from, period_to = excluded.period_to, kind = excluded.kind, cause = excluded.cause,
+               result = CASE excluded.result WHEN 'pending' THEN t.result ELSE excluded.result END, amount_minor = excluded.amount_minor,
+               refunded_minor = greatest(excluded.refunded_minor, least(t.refunded_minor, excluded.amount_minor)), method_was = excluded.method_was, provider = excluded.provider,
+               payment_ref = excluded.payment_ref, merchant_account = excluded.merchant_account, dispute = coalesce(excluded.dispute, t.dispute),
                version = t.version + 1, updated_at = now() RETURNING id, version",
         ],
         "notes" => &["INSERT INTO people.person_note AS t (id, person_id, body, author, written_at)
@@ -792,6 +859,8 @@ fn refusal(e: &sqlx::Error) -> Option<String> {
         "opening_balance_account_id_key" => "This payer already has an opening balance at this club, loaded from another row.".into(),
         "household_member_live" => "This person is already in this household in Harbor.".into(),
         "membership_person_live" => "This person is already covered by this membership in Harbor.".into(),
+        "old_payment_provider_payment_ref_key" => "Another row has the same provider reference for its payment.".into(),
+        "brought_price_once" | "brought_price_from_once" => "Another change of this membership's price is in Harbor for the same days.".into(),
         "membership_person_once" => "This person is covered by this membership twice at the same time.".into(),
         "company_name" => "There is another company with this name in Harbor. If it is the same one, take this row out or rename one of them.".into(),
         "shared_one_way" => "Somebody pays a part of this membership in Harbor already, in another way.".into(),
@@ -952,7 +1021,7 @@ async fn load_chunk(
             !held
         });
     }
-    if ["membership_people", "freezes"].contains(&w.spec.name) {
+    if ["membership_people", "freezes", "price_changes"].contains(&w.spec.name) {
         // A membership that was changed here is worked out from those changes, so a new row from a file would be lost.
         let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
         let ids: Vec<Uuid> = ready.iter().filter_map(|r| of(&r.1)).collect();
@@ -966,6 +1035,26 @@ async fn load_chunk(
                 refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("membership_id"), message });
             }
             !held
+        });
+    }
+    if w.spec.name == "price_changes" {
+        let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
+        let ids: Vec<Uuid> = ready.iter().filter_map(|r| of(&r.1)).collect();
+        let currencies: HashMap<Uuid, String> =
+            sqlx::query_as("SELECT m.id, a.currency::text FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = ANY($1)")
+                .bind(ids)
+                .fetch_all(&mut *db)
+                .await?
+                .into_iter()
+                .collect();
+        ready.retain(|(_, r)| {
+            let Some(theirs) = of(r).and_then(|m| currencies.get(&m)) else { return true };
+            let same = r.values["currency"].as_str() == Some(theirs);
+            if !same {
+                let message = format!("This membership is paid in {theirs}.");
+                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("currency"), message });
+            }
+            same
         });
     }
     let (fates, mut ready): (Vec<Fate>, Vec<Ready>) = ready.into_iter().unzip();
@@ -1198,8 +1287,8 @@ async fn save_problems(db: &mut PgConnection, batch: Uuid, problems: &[Value]) -
     Ok(())
 }
 
-/// Marks the import failed with a reason a person can act on.
-async fn fail(app: &App, batch: Uuid, e: Error) -> Result<()> {
+/// Marks the import failed with a reason a person can act on, unless another turn has brought it further in the meantime.
+async fn fail(app: &App, batch: Uuid, doing: &str, e: Error) -> Result<()> {
     let told = match &e {
         Error::Told(p) => p.detail.clone(),
         Error::Broken(e) => {
@@ -1207,9 +1296,10 @@ async fn fail(app: &App, batch: Uuid, e: Error) -> Result<()> {
             "Something went wrong in Harbor. What was loaded so far is safe. Try again to carry on from there.".into()
         }
     };
-    sqlx::query("UPDATE platform.import_batch SET state = 'failed', failure = $2, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE platform.import_batch SET state = 'failed', failure = $2, updated_at = now() WHERE id = $1 AND state = $3")
         .bind(batch)
         .bind(told)
+        .bind(doing)
         .execute(&app.pool)
         .await?;
     Ok(())
@@ -1217,10 +1307,89 @@ async fn fail(app: &App, batch: Uuid, e: Error) -> Result<()> {
 
 /// Reads and checks the files, and works out what a load would do.
 pub async fn check(app: &App, batch: Uuid) -> Result<()> {
-    match check_now(app, batch).await {
-        Ok(()) => Ok(()),
-        Err(e) => fail(app, batch, e).await,
+    use sqlx::Connection;
+    let mut lock = holder(app).await?;
+    // Whoever holds it is doing this very check.
+    if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(check_key(batch)).fetch_one(&mut lock).await? {
+        return Ok(());
     }
+    let ended = match check_now(app, batch).await {
+        Ok(()) => Ok(()),
+        Err(e) => fail(app, batch, "checking", e).await,
+    };
+    lock.close().await?;
+    ended
+}
+
+/// How long an import may stand still before the regular work looks whether anybody is at it. A job of the
+/// worker that was cut off comes back sooner than this.
+pub const STILL: Duration = Duration::from_secs(20 * 60);
+/// The first time counts too. Every step forward starts the count again.
+const TRIES: i16 = 3;
+
+/// Begins checks and loads again that nobody holds any more, because the program stopped or the job was lost.
+pub async fn take_up(app: &App, still: Duration) -> Result<()> {
+    let left: Vec<(Uuid, String, Option<String>)> =
+        sqlx::query_as("SELECT id, state, source FROM platform.import_batch WHERE state IN ('checking', 'loading') AND updated_at <= now() - make_interval(secs => $1) ORDER BY updated_at")
+            .bind(still.as_secs_f64())
+            .fetch_all(&app.pool)
+            .await?;
+    for (id, state, source) in left {
+        // One that cannot be begun must not keep the others waiting.
+        if let Err(e) = take_up_one(app, id, &state, source.as_deref(), still).await {
+            tracing::error!(error = ?e, batch = %id, "an import that stood still could not be begun again");
+        }
+    }
+    Ok(())
+}
+
+async fn take_up_one(app: &App, id: Uuid, state: &str, source: Option<&str>, still: Duration) -> Result<()> {
+    let loads = state == "loading";
+    let key = if loads { load_key(source.unwrap_or_default()) } else { check_key(id) };
+    let mut tx = app.pool.begin().await?;
+    if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock($1)").bind(key).fetch_one(&mut *tx).await? {
+        return Ok(());
+    }
+    let again: Option<bool> = sqlx::query_scalar(
+        "UPDATE platform.import_batch SET taken_up = taken_up + 1, updated_at = now(), state = CASE WHEN taken_up + 1 < $4 THEN state ELSE 'failed' END,
+           failure = CASE WHEN taken_up + 1 < $4 THEN failure ELSE $5 END
+         WHERE id = $1 AND state = $2 AND updated_at <= now() - make_interval(secs => $3) RETURNING state <> 'failed'",
+    )
+    .bind(id)
+    .bind(state)
+    .bind(still.as_secs_f64())
+    .bind(TRIES)
+    .bind(if loads { LOAD_LOST } else { CHECK_LOST })
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    tracing::warn!(batch = %id, state, begun_again = ?again, "an import stood still");
+    if again == Some(true) {
+        app.start(if loads { Job::Load(id) } else { Job::Check(id) }).await?;
+    }
+    Ok(())
+}
+
+const CHECK_LOST: &str = "Harbor began to check these files three times and never came to the end. Nothing was changed. Press Check again. If it stops once more, ask whoever runs Harbor to look in its log.";
+const LOAD_LOST: &str = "Harbor began this load three times and never came to the end. What was loaded so far is safe, and nobody is billed from it. Load it again to carry on from there.";
+
+fn check_key(batch: Uuid) -> i64 {
+    crate::db::lock_key(&format!("check import {batch}"))
+}
+
+fn load_key(source: &str) -> i64 {
+    crate::db::lock_key(&format!("import {source}"))
+}
+
+/// A connection that only holds a lock. The database frees it within two minutes when this program is gone without a word.
+async fn holder(app: &App) -> Result<PgConnection> {
+    let mut held = app.pool.acquire().await?.detach();
+    sqlx::raw_sql("SET tcp_keepalives_idle = 60; SET tcp_keepalives_interval = 15; SET tcp_keepalives_count = 4").execute(&mut held).await?;
+    Ok(held)
+}
+
+async fn checking(db: &mut PgConnection, batch: Uuid) -> Result<bool> {
+    Ok(sqlx::query("SELECT 1 FROM platform.import_batch WHERE id = $1 AND state = 'checking' FOR UPDATE").bind(batch).fetch_optional(db).await?.is_some())
 }
 
 /// What the files of an import turned out to be.
@@ -1305,11 +1474,18 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
 }
 
 async fn check_now(app: &App, batch: Uuid) -> Result<()> {
+    if !checking(&mut *app.pool.acquire().await?, batch).await? {
+        return Ok(());
+    }
     let (checked, origin) = match read_and_check(app, batch).await? {
         Found::Rows(checked, _, origin) => (checked, origin),
         Found::Theirs(sketches) => return crate::mapping::ask(app, batch, sketches).await,
     };
     let mut tx = app.pool.begin().await?;
+    // A person may have begun something else with it since.
+    if !checking(&mut tx, batch).await? {
+        return Ok(());
+    }
     let mut around = around(&mut tx, batch, &checked).await?;
     // Finding rows that were typed in there since is part of a load, so here it is undone again.
     sqlx::query("SAVEPOINT look").execute(&mut *tx).await?;
@@ -1333,7 +1509,7 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'ready', source = $2, preview = $3, rows_total = $4, rows_done = 0, counts = '[]', reconcile = NULL,
-           failure = NULL, shares = $5, never_billed = $6, updated_at = now() WHERE id = $1 AND state = 'checking'",
+           failure = NULL, shares = $5, never_billed = $6, taken_up = 0, updated_at = now() WHERE id = $1 AND state = 'checking'",
     )
     .bind(batch)
     .bind(&checked.source)
@@ -1373,7 +1549,7 @@ pub async fn half_written(db: &mut PgConnection, club: Uuid) -> Result<bool> {
 pub async fn load(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<bool> {
     match load_now(app, batch, deadline).await {
         Ok(done) => Ok(done),
-        Err(e) => fail(app, batch, e).await.map(|()| true),
+        Err(e) => fail(app, batch, "loading", e).await.map(|()| true),
     }
 }
 
@@ -1392,9 +1568,9 @@ async fn load_now(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<b
         return Ok(true);
     }
     let source: String = row.get("source");
-    let key = crate::db::lock_key(&format!("import {source}"));
+    let key = load_key(&source);
     // Held by this connection, so it is freed even when this program is stopped half way.
-    let mut lock = app.pool.acquire().await?.detach();
+    let mut lock = holder(app).await?;
     let asked = Instant::now();
     while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(key).fetch_one(&mut lock).await? {
         // The holder may have been stopped and its connection not cleared yet. That is not the
@@ -1480,7 +1656,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
                 .collect();
             save_problems(&mut tx, batch, &refused).await?;
             done += chunk.len();
-            sqlx::query("UPDATE platform.import_batch SET rows_done = $2, counts = $3, half_written = true, updated_at = now() WHERE id = $1")
+            sqlx::query("UPDATE platform.import_batch SET rows_done = $2, counts = $3, half_written = true, taken_up = 0, updated_at = now() WHERE id = $1")
                 .bind(batch)
                 .bind(done as i32)
                 .bind(json!(all))
@@ -1489,6 +1665,9 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             tx.commit().await?;
         }
         start = end;
+    }
+    if !crate::moving_payments::settling::settle(app, source, deadline).await? {
+        return Ok(false);
     }
 
     let mut tx = app.pool.begin().await?;
@@ -1507,6 +1686,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             if !file.rows.is_empty() {
                 follow(&mut tx).await?;
                 classes::gone(&mut tx, &classes::quiet(&actor), file.spec.name, source).await?;
+                crate::moving_payments::settling::taken_back(&mut tx, file.spec.name, source).await?;
             }
             if let Some(c) = all.iter_mut().find(|c| c.file == file.spec.name) {
                 c.missing = n;
@@ -1572,7 +1752,8 @@ pub struct FileProof {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct MoneyProof {
-    /// `memberships` for prices, `balances` for what is owed, and `membership_payers` for the next bill of everybody who pays.
+    /// `memberships` for prices, `balances` for what is owed, `invoices` and `payments` for what was before, and
+    /// `membership_payers` for the next bill of everybody who pays.
     pub file: String,
     /// The one payer whose bill is not the same. Empty for a whole club.
     #[serde(default)]
@@ -1704,8 +1885,12 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, stands: &Stands
             }
             money.append(&mut payers_proof(db, checked, &settled).await?);
         }
-        if matches!(name, "memberships" | "balances") {
-            let sql = if name == "memberships" {
+        if matches!(name, "memberships" | "balances" | "invoices" | "payments") {
+            let sql = if name == "invoices" {
+                "SELECT a.club_id, a.currency::text, sum(i.amount_minor)::bigint FROM billing.old_invoice i JOIN billing.account a ON a.id = i.account_id WHERE i.id = ANY($1) GROUP BY 1, 2"
+            } else if name == "payments" {
+                "SELECT a.club_id, a.currency::text, sum(p.amount_minor)::bigint FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id WHERE p.id = ANY($1) GROUP BY 1, 2"
+            } else if name == "memberships" {
                 "SELECT m.club_id, l.currency::text, sum(l.amount_minor)::bigint FROM memberships.membership m
                  JOIN memberships.membership_price_line l ON l.membership_id = m.id AND l.reason = 'imported' WHERE m.id = ANY($1) GROUP BY 1, 2"
             } else {
@@ -2263,7 +2448,7 @@ pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadCho
     }
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'loading', overwrite = $2, last_for = coalesce($3, last_for), chosen = coalesce($4, chosen), held_why = '{}', failure = NULL,
-           updated_at = now() WHERE id = $1",
+           taken_up = 0, updated_at = now() WHERE id = $1",
     )
         .bind(id)
         .bind(choice.overwrite)
@@ -2557,7 +2742,7 @@ pub async fn receive(State(app): State<App>, caller: Caller, Path((id, n)): Path
 #[utoipa::path(post, path = "/v1/imports/{id}/check", operation_id = "checkImport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 202, body = Import), (status = 409, body = Problem)))]
 pub async fn start_check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<(StatusCode, Json<Import>)> {
     feeds::may_deliver(&app, &caller, None, Some(id)).await?;
-    let moved = sqlx::query("UPDATE platform.import_batch SET state = 'checking', failure = NULL, updated_at = now() WHERE id = $1 AND state IN ('receiving', 'ready') OR id = $1 AND state = 'failed' AND rows_done = 0")
+    let moved = sqlx::query("UPDATE platform.import_batch SET state = 'checking', failure = NULL, taken_up = 0, updated_at = now() WHERE id = $1 AND state IN ('receiving', 'ready') OR id = $1 AND state = 'failed' AND rows_done = 0")
         .bind(id).execute(&app.pool).await?.rows_affected();
     let now = fetch(&app, id).await?;
     if moved == 0 {
@@ -2582,7 +2767,18 @@ pub struct LoadChoice {
 #[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 409, body = Problem)))]
 pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
-    begin_load(&mut *app.pool.acquire().await?, id, &body).await?;
+    let mut db = app.pool.acquire().await?;
+    let cards: Option<bool> =
+        sqlx::query_scalar("SELECT coalesce(preview, '[]') @> '[{\"file\": \"payment_methods\"}]' FROM platform.import_batch WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&mut *db)
+            .await?;
+    // Which card is charged for whom is said by a person who has just signed in.
+    if cards == Some(true) {
+        caller.proved_person()?;
+    }
+    begin_load(&mut db, id, &body).await?;
+    drop(db);
     app.start(Job::Load(id)).await?;
     Ok((StatusCode::ACCEPTED, Json(fetch(&app, id).await?)))
 }

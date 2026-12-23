@@ -439,7 +439,9 @@ async fn another_site_cannot_do_anything_with_a_session(pool: PgPool) {
     let cookie = format!("harbor={}", admin.token());
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut asked = 0;
-    for (path, methods) in spec["paths"].as_object().unwrap() {
+    // These are opened with the secret of a link, and never look at who is signed in.
+    let by_secret = ["/v1/method-links/read", "/v1/method-links/open", "/v1/method-links/back"];
+    for (path, methods) in spec["paths"].as_object().unwrap().iter().filter(|p| !by_secret.contains(&p.0.as_str())) {
         let path = path.replace("{id}", &id).replace("{rule}", &id);
         for method in methods.as_object().unwrap().keys().filter(|m| *m != "get") {
             let r = Client::new(&app)

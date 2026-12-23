@@ -418,3 +418,19 @@ async fn a_freeze_that_came_without_dates_stays(pool: PgPool) {
     next_month(&w).await;
     assert_eq!((w.provider_took().await, corrections(&w).await.len()), (0, 0));
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refund_uses_what_a_correction_gave_back(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    sqlx::query("UPDATE memberships.membership SET ends_on = $2 WHERE account_id = $1").bind(w.accounts[0]).bind(on(10)).execute(&w.pool).await.unwrap();
+    let run = w.billed().await;
+    let back = w.credit(0).await;
+    assert_eq!(back, share(PRICE, 11, days_in_month()));
+    let payment = w.last(0).await.0;
+    w.done("POST", &format!("/v1/payments/{payment}/refunds"), json!({ "amount_minor": back, "reason": "Left on the tenth", "owes_less": false })).await;
+    assert_eq!((w.credit(0).await, w.owes(0).await), (0, 0));
+    assert!(found(&w, run).await.credit_left.is_empty());
+    assert_eq!(w.provider_took().await, share(PRICE, 1, 10));
+    w.sound().await;
+}

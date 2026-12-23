@@ -44,7 +44,7 @@ export function WhoPays({ move: m, turn }: { move: Move; turn?: string }) {
       {last && <p>Compared with <Link className="link" to={`/move/${last.id}`}>{last.name}</Link>, {last.time_known ? "made" : "which came"} on {moment(last.taken_at)}.{last.time_known && !last.refreshed && " That is when it was read. Your system does not say how new its data was."}</p>}
       {old && <p><Problem>{old}</Problem></p>}
       {newer.map((n) => (
-        <p key={n.id}><Problem><Link className="link" to={`/move/${n.id}`}>{n.name}</Link> of {date(n.taken_at)} is newer and is not compared. {n.why === "changes" ? "It holds only what changed. Send a complete export to compare it." : "It was not loaded. Load it to compare it."}</Problem></p>
+        <p key={n.id}><Problem><Link className="link" to={`/move/${n.id}`}>{n.name}</Link> from {moment(n.taken_at)} is newer and is not compared. {n.why === "changes" ? "It holds only what changed. Send a complete export to compare it." : "It was not loaded. Load it to compare it."}</Problem></p>
       ))}
       {nobody.length > 0 && <p><Problem>{many(nobody.length, "membership")} of these would be billed by nobody.</Problem> Your current system is paid for {nobody.length === 1 ? "it, and its rows were" : "them, and their rows were"} refused, so Harbor does not have {nobody.length === 1 ? "it" : "them"}. Correct the files and load them again. What should stay out needs a reason for each membership.</p>}
       {shared.slice(0, 5).map(([what, of]) => <p key={what}><Problem>{of.length} have one cause: {plainly(what)}</Problem> That is most likely one thing to correct in your current system or in the files, and not {of.length}.</p>)}
@@ -69,10 +69,10 @@ export function WhoPays({ move: m, turn }: { move: Move; turn?: string }) {
         ) },
       ]} more={rows.length > most ? { busy: false, load: () => setMost(most + 100) } : undefined} />
       {picked.length > 0 && !about && (
-        <p role="group" aria-label="Chosen memberships">
-          <Button onClick={() => { say.reset(); setWhy(true); }}>Say why Harbor is right about {many(picked.length, "membership")}</Button>{" "}
+        <div className="actions" role="group" aria-label="Chosen memberships">
+          <Button onClick={() => { say.reset(); setWhy(true); }}>Say why Harbor is right about {many(picked.length, "membership")}</Button>
           {alike.length > picked.length && <TextButton onClick={() => setKeys(alike.slice(0, 1000).map((a) => a.key))}>Choose all {Math.min(alike.length, 1000)} with the same cause</TextButton>}
-        </p>
+        </div>
       )}
       {why && picked.length > 0 && (
         <Why title={about ? "Nobody pays for this one" : "Harbor is right"} does={about ? "Nobody pays" : "Harbor is right"} busy={say.isPending} error={say.error} hint="It is kept for each membership with your name, and counts until either side changes." onClose={() => { setWhy(false); if (about) setKeys([]); }} onSay={(reason) => say.mutate(reason, { onError: () => { q.refetch(); } })}>

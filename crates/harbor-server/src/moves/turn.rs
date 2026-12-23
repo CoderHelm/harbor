@@ -20,8 +20,10 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::{debts, invoices, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
+use crate::db::not_long;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::zip_up;
+use crate::moving_payments::ready::{payers_of, payments_ready};
 use crate::schedule::lock_schedule;
 
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
@@ -203,6 +205,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns"));
     let tx = &mut change.tx;
+    not_long(tx).await?;
     alone(tx, false).await?;
     let about = hold(tx, &caller, "imports.run", id).await?;
     about.preparing()?;
@@ -569,6 +572,7 @@ pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
     let why = super::Why { reason: body.reason.clone() }.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/back"));
     let tx = &mut change.tx;
+    not_long(tx).await?;
     alone(tx, false).await?;
     let about = hold(tx, &caller, "imports.run", id).await?;
     let now = turn(tx, id, at).await?;
@@ -604,6 +608,7 @@ pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
             "{payer} pays for {stays}, who stays in Harbor. After going back {payer} would be charged by the current system. End that part first, or go back with {stays} first."
         )));
     }
+    joins::forget_due(tx, id, about.club()?, at, now.what == "people").await?;
     let shares = shares::were_told(tx, &about, &now, body.shares.as_deref()).await?;
     // Nobody can change them in Harbor from here on, so the list of changes is complete.
     sqlx::query("UPDATE platform.run_by SET runner = 'there', since = now(), charge_from = NULL, version = version + 1 WHERE id = ANY(SELECT unnest(took) FROM platform.move_turn WHERE id = $1)")
@@ -718,6 +723,7 @@ pub async fn off(State(app): State<App>, caller: Caller, Path((id, at)): Path<(U
     let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/off"));
     let tx = &mut change.tx;
+    not_long(tx).await?;
     alone(tx, false).await?;
     let about = hold(tx, &caller, "billing.write", id).await?;
     let now = turn(tx, id, at).await?;
@@ -754,6 +760,7 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
     let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
     let tx = &mut change.tx;
+    not_long(tx).await?;
     alone(tx, false).await?;
     let about = hold(tx, &caller, "billing.write", id).await?;
     let now = turn(tx, id, at).await?;
@@ -779,6 +786,8 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
         balances::settled(tx, &about, people.as_deref()).await?;
         payers::agree(tx, &about, people.as_deref()).await?;
         as_listed(listed.len(), body.payers)?;
+        let payers = payers_of(tx, at).await?;
+        payments_ready(tx, about.club()?, payers.as_deref()).await?.or_refuse()?;
         let compared = made_since(tx, &about, &now, &listed, body.made_at).await?;
         sqlx::query("UPDATE platform.move_turn SET confirmed_by = $2, confirmed_at = now() WHERE id = $1")
             .bind(at)

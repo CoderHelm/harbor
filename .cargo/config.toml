@@ -1,3 +1,3 @@
-# Without optimization every call takes far more stack than in a release, and the default is too little for the longest ones.
+# The same as the program gives its own threads: STACK in crates/harbor-server/src/main.rs.
 [env]
 RUST_MIN_STACK = "8388608"

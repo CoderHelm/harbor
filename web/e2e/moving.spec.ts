@@ -26,6 +26,7 @@ const tooWide = () => {
 
 /** Usable at any width and by everyone, and pictured for the guide where a page of it shows this. */
 async function fine(name: string, shows?: Shows) {
+  await expect(page.locator("h1").first()).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
   const said = page.getByRole("button", { name: "Close this message" });
   if (await said.count()) await said.click();
@@ -157,6 +158,18 @@ test("a database is connected once, and a mistake in it is said", async () => {
   await page.getByRole("link", { name: "Connect the database" }).click();
   await expect(page.getByLabel("Server", { exact: true })).toBeVisible();
   await fine("connect");
+  // A whole connection pasted into one field is neither sent nor left on the screen.
+  let sent = 0;
+  await page.route("**/v1/feeds/*/connection", (route) => { sent++; return route.continue(); });
+  await page.getByLabel("Server", { exact: true }).fill("postgres://harbor_reader:only-for-this-test@reports.old-system.invalid");
+  await page.getByLabel("Name of the database", { exact: true }).fill("reports");
+  await page.getByLabel("User", { exact: true }).fill("harbor_reader");
+  await page.getByLabel("Password", { exact: true }).fill("only-for-this-test");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByText("may have held a password")).toBeVisible();
+  await expect(page.getByLabel("Server", { exact: true })).toHaveValue("");
+  expect(sent).toBe(0);
+  await page.unroute("**/v1/feeds/*/connection");
   await page.getByLabel("Server", { exact: true }).fill("reports.old-system.invalid");
   await page.getByLabel("Name of the database", { exact: true }).fill("reports");
   await page.getByLabel("User", { exact: true }).fill("harbor_reader");
@@ -164,6 +177,8 @@ test("a database is connected once, and a mistake in it is said", async () => {
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByText("There is no server called reports.old-system.invalid")).toBeVisible({ timeout: 30_000 });
   await fine("connect-problem");
+  expect(await page.content()).not.toContain("only-for-this-test");
+  expect(await (await page.request.get("/v1/connections")).text()).not.toContain("only-for-this-test");
   // The password is asked for again before it would go to another server.
   await page.getByRole("button", { name: "Change", exact: true }).click();
   await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");

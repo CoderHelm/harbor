@@ -23,7 +23,10 @@ const FREE: &[&str] = &[
     "POST /v1/billing/runs",
     "POST /v1/billing/runs/{id}/comparisons",
     "POST /v1/billing/setups/{id}/pretend",
+    "POST /v1/payments/{id}/pretend",
     "POST /v1/payments/{id}/ask",
+    "POST /v1/payments/{id}/found",
+    "POST /v1/payments/{id}/let-go",
     "POST /v1/payments/{id}/looked",
     "POST /v1/price-increases",
     // A person can be booked or enrolled once, and a booking cancelled once.
@@ -67,6 +70,21 @@ const FREE: &[&str] = &[
     "PUT /v1/feeds/{source}/connection",
     "POST /v1/imports/{id}/never-billed",
     "POST /v1/imports/{id}/nobody-shares",
+    // Looking at stored ways to pay and asking for new ones. The provider is asked, and nobody is charged.
+    "POST /v1/billing/provider-accounts/{id}/test",
+    "POST /v1/clubs/{id}/method-links",
+    "POST /v1/clubs/{id}/moving/exceptions",
+    "POST /v1/clubs/{id}/moving/stored-file",
+    "POST /v1/clubs/{id}/proving",
+    "POST /v1/clubs/{id}/proving/fix",
+    "POST /v1/clubs/{id}/terminals",
+    "POST /v1/method-links/back",
+    "POST /v1/method-links/open",
+    // The second one takes the place of the first, and only the provider's answer moves money.
+    "POST /v1/billing/accounts/{id}/pay-link",
+    "POST /v1/method-links/read",
+    "DELETE /v1/switch-exceptions/{id}",
+    "DELETE /v1/terminals/{id}",
     // Nothing is written.
     "POST /v1/billing/splits/preview",
     "POST /v1/content/{id}/check",
@@ -91,6 +109,9 @@ const FREE: &[&str] = &[
     "POST /v1/content/{id}/publish",
     "POST /v1/content/{id}/restore",
     // No money.
+    "POST /v1/clubs",
+    "POST /v1/help",
+    "DELETE /v1/help",
     "POST /v1/activities",
     "PUT /v1/activities/{id}",
     "PUT /v1/activities/{id}/club",
@@ -197,7 +218,6 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("Settings", "default_ledger_code"),
     ("Settings", "fee_ledger_code"),
     ("TaxCategory", "code"),
-    // Where the browser goes to sign in. That request has no key and its answer is never kept, and only the browser that asked can come back.
     ("Trip", "url"),
 ];
 
@@ -313,5 +333,5 @@ fn a_secret_in_an_answer_is_marked() {
         }
     }
     assert_eq!(open, Vec::<String>::new(), "make it a change::Secret, so it is not kept with the answer");
-    assert_eq!(marked, 5);
+    assert_eq!(marked, 8);
 }

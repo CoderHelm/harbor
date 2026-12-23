@@ -95,8 +95,8 @@ impl Reach {
 /// Which area the rows of a file belong to.
 pub fn area_of(file: &str) -> &'static str {
     match file {
-        "memberships" | "membership_people" | "freezes" => "memberships",
-        "payment_methods" | "balances" => "payments",
+        "memberships" | "membership_people" | "freezes" | "price_changes" => "memberships",
+        "payment_methods" | "balances" | "invoices" | "payments" => "payments",
         file if classes::kind(file).is_some() => "classes",
         _ => "people",
     }
@@ -351,7 +351,7 @@ fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
                 "households" => person(r, "primary_person_id"),
                 "relationships" => person(r, "to_person_id"),
                 "memberships" => membership.get(r.id.as_str()).copied().unwrap_or(Stand::Take),
-                "membership_people" | "freezes" => {
+                "membership_people" | "freezes" | "price_changes" => {
                     r.text("membership_id").and_then(|m| membership.get(m).copied().or_else(|| stored(m))).unwrap_or(Stand::Take)
                 }
                 "payment_methods" => {
@@ -367,6 +367,7 @@ fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
                         stand
                     }
                 }
+                "invoices" | "payments" => known.of(r.text("club_id").and_then(|c| known.club(c)), payer(r, "payer_person_id"), "payments"),
                 "balances" => known.of(r.text("club_id").and_then(|c| known.club(c)), payer(r, "person_id"), "payments"),
                 // Made once and Harbor's from then on, so there is nothing to hold back.
                 "class_types" | "rooms" | "coaches" => Stand::Take,
@@ -402,6 +403,8 @@ pub struct RunBy {
     pub late: bool,
     /// Harbor runs payments, and still waits for the club to confirm that the current system bills nobody.
     pub waits_to_charge: bool,
+    /// The move of the club, once somebody started one.
+    pub move_id: Option<Uuid>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -415,7 +418,7 @@ pub struct RunByFind {
 /// Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor.
 #[utoipa::path(get, path = "/v1/run-by", operation_id = "listRunBy", tag = "Moving data", params(RunByFind), responses((status = 200, body = [RunBy]), (status = 403, body = Problem)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<RunByFind>) -> Result<Json<Vec<RunBy>>> {
-    let clubs = caller.clubs("people.read")?;
+    let clubs = caller.clubs("people.read").or_else(|_| caller.clubs("billing.read"))?;
     #[derive(FromRow)]
     struct Line {
         club_id: Uuid,
@@ -426,11 +429,12 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<RunByF
         charge_from: Option<DateTime<Utc>>,
         data_from: Option<DateTime<Utc>>,
         late: bool,
+        move_id: Option<Uuid>,
     }
     let lines: Vec<Line> = sqlx::query_as(
         "SELECT r.club_id, r.area, CASE WHEN $3::uuid IS NULL THEN r.runner ELSE coalesce(platform.runner(r.club_id, r.area, $3), r.runner) END AS runner, r.activity_id, r.since,
            CASE WHEN $3::uuid IS NULL THEN r.charge_from WHEN platform.may_charge(r.club_id, $3) THEN r.since END AS charge_from, last.taken AS data_from,
-           coalesce(f.stopped_at IS NULL AND last.taken < now() - make_interval(mins => f.every_minutes * 2), false) AS late
+           coalesce(f.stopped_at IS NULL AND last.taken < now() - make_interval(mins => f.every_minutes * 2), false) AS late, m.id AS move_id
          FROM platform.run_by r
          LEFT JOIN platform.move m ON m.club_id = r.club_id AND m.state IN ('preparing', 'switched')
          LEFT JOIN platform.feed f ON f.source = m.source
@@ -449,6 +453,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<RunByF
             data_from: l.data_from.filter(|_| follows),
             late: l.late && follows,
             waits_to_charge: l.area == "payments" && !follows && l.charge_from.is_none(),
+            move_id: l.move_id,
             club_id: l.club_id,
             area: l.area,
             runner: l.runner,

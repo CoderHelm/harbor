@@ -34,7 +34,7 @@ flowchart LR
 1. Open the move, then **Files**, and press **Connect the database**.
 2. If your provider only lets in known addresses, press **Get an address** first and send them the one that appears. More on [what it costs](#an-address-of-your-own) below.
 3. Type in the server, the port, the name, the user and the password. Paste [a recipe](../recipe.md) if somebody gave you one. Harbor asks you to sign in again, because a password is being saved.
-4. Read **What we found**. Harbor tries the connection at once and loads nothing. Without a recipe it looks at the tables and writes a first one, which you read, correct and save. With one it counts every file. Compare the numbers with what your current system says.
+4. Read **What Harbor found**. Harbor tries the connection at once and loads nothing. Without a recipe it looks at the tables and writes a first one, which you read, correct and save. With one it counts every file. Compare the numbers with what your current system says.
 5. Press **Start reading**. Harbor brings everything, and then only what changed. **Change the updates** under Files says how often.
 
 ### The password
@@ -51,6 +51,8 @@ flowchart LR
 Without one, Harbor calls from a different address each time. Many providers let in only addresses on a list. **Get an address** makes one that stays, in your AWS account, for [about $37 a month](../costs.md#only-while-you-read-another-system). It can take half an hour to appear.
 
 Give it back when you have switched. If you forget, Harbor gives it back two weeks after nothing uses it. Another one later has another number, so tell your provider again.
+
+On a server that many teams share, whoever runs the server decides about the address, and it is the same for every team. Harbor reads there once an hour at most.
 
 ## A computer of yours reads
 
