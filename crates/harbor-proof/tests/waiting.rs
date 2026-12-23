@@ -73,8 +73,8 @@ async fn at_the_reader_when_a_step_is_due(company: bool, pays: bool) -> Result<(
     let then = if pays { Event::FinishAtReader { device: DESK.into(), shopper: w.shopper(n) } } else { Event::NobodyAtReader { device: DESK.into() } };
     w.bank(then).await?;
     if !pays {
-        // Harbor asks every few minutes, and a reader says for two days what became of a payment. These
-        // days go by at once, so without this the first question would come after it has forgotten.
+        // The member was there for a whole day, and by the next night the reader has forgotten the
+        // payment. Harbor would then wait for a person, so staff ask once before that.
         w.minutes(6)?;
         w.ask_again(asked["id"].as_str().unwrap_or_default()).await?;
     }
@@ -99,6 +99,28 @@ async fn a_debt_paid_at_the_reader_on_the_day_of_a_step_is_paid_once() -> Result
 #[tokio::test]
 async fn a_debt_of_a_company_is_tried_again_after_it_left_the_reader() -> Result<()> {
     at_the_reader_when_a_step_is_due(true, false).await
+}
+
+/// The member leaves on the same day and nobody at the desk asks what became of it. The nightly work
+/// asks while the reader still knows, and then tries the card.
+#[tokio::test]
+async fn the_night_alone_charges_whoever_left_the_reader() -> Result<()> {
+    for company in [false, true] {
+        let (mut w, n) = payer(company).await?;
+        let reader = w.add_reader(DESK).await?;
+        w.next(n, vec![Next::Refuse("12".into())]).await?;
+        w.bill().await?;
+        w.days(2).await?;
+        w.at_reader(DESK, vec![AtReader::Waits]).await?;
+        w.pay_at_reader(&reader, n, PRICE).await?.done()?;
+        w.minutes(6)?;
+        w.bank(Event::NobodyAtReader { device: DESK.into() }).await?;
+        w.days(ALL_STEPS).await?;
+        w.rest().await?;
+        assert_eq!(taken(&w, n).await?, PRICE, "nobody pressed anything, and the month was not taken once");
+        w.proven().await?;
+    }
+    Ok(())
 }
 
 /// A page for a new card is open during the run, and nobody ever types one in.
