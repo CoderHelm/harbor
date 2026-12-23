@@ -542,9 +542,10 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     change.finish(&app, answer).await
 }
 
-/// Take an exception back, so that it stops the switch again.
+/// Take an exception back, so that it stops the switch again. Only a person can.
 #[utoipa::path(delete, path = "/v1/switch-exceptions/{id}", operation_id = "withdrawSwitchException", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 204)))]
 pub async fn withdraw(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<StatusCode> {
+    caller.person()?;
     caller.need_any(&["billing.refund"])?;
     let mut tx = app.pool.begin().await?;
     let row: Option<(Uuid, String, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(

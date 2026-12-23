@@ -56,10 +56,11 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Api
 pub struct NewKey {
     /// What it is for.
     pub name: String,
+    /// Not `memberships.write`, `billing.refund` or `schedule.own`, which are for people.
     pub permissions: Vec<String>,
     /// Left out for every club.
     pub clubs: Option<Vec<Uuid>>,
-    /// Left out for a key that does not expire.
+    /// Left out for a key that does not expire. A key that can change something needs it, at most one year ahead.
     pub expires_at: Option<DateTime<Utc>>,
 }
 
@@ -77,10 +78,10 @@ pub async fn make(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     if body.permissions.is_empty() {
         return Err(Error::invalid("permissions", "Choose at least one thing the key can do."));
     }
-    auth::known(&body.permissions)?;
     if body.expires_at.is_some_and(|e| e <= Utc::now()) {
         return Err(Error::invalid("expires_at", "Choose a day in the future."));
     }
+    auth::fit_for_a_key(&body.permissions, body.expires_at)?;
     caller.may_give(false, &body.permissions, body.clubs.as_deref())?;
     // Nobody stands behind a key to say why it looked.
     if body.permissions.iter().any(|p| p == "health.read") && caller.may_give(true, &[], None).is_err() {

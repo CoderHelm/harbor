@@ -215,10 +215,11 @@ async fn snapshot(db: &mut PgConnection, id: Uuid) -> Result<Value> {
     Ok(row)
 }
 
-/// Make two records one. Everything of the other record moves to this one, and its id goes on working.
+/// Make two records one. Everything of the other record moves to this one, also what it owes, and its id goes on working. Only a person can.
 #[utoipa::path(post, path = "/v1/people/{id}/merge", operation_id = "mergePeople", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = Merge,
     responses((status = 200, body = Merged), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Merge>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     let expected = change::expected_version(&headers)?;
     let reason = body.reason.trim().to_string();

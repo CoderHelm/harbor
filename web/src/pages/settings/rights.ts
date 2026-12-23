@@ -19,9 +19,13 @@ export const sensitive = ["health.read", "billing.write", "billing.refund"];
 export const guarded = ["health.read"];
 /** What some mean for a key, which can do less with them than a person. */
 const forKeys: Record<string, string> = {
-  "billing.write": "Send bills and take payments, also from a card on file. It gives nothing back",
-  "billing.refund": "Give money back: refunds, credit and credit notes, up to the limit of the club",
+  "billing.write": "Send bills, and record cash, checks and wires",
 };
+/** Only what a person has to answer for, so it is worth nothing to a key and the server gives it to none. */
+export const forPeople = ["memberships.write", "billing.refund", "schedule.own"];
+/** What a new key starts with: looking, and nothing about health, papers, activity or a copy of everything. */
+export const toStart = ["people.read", "memberships.read", "billing.read", "schedule.read", "content.read"];
+export const changesSomething = (permissions: string[]) => permissions.some((p) => !p.endsWith(".read"));
 const words = new Map(rights.flatMap((g) => g.items));
 export const right = (permission: string) => words.get(permission) ?? permission;
 export const rightOfKey = (permission: string) => forKeys[permission] ?? right(permission);

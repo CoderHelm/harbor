@@ -401,8 +401,7 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     let s = Server::new(pool).await;
     let a = s.team("tidewater", "ada@example.com").await;
     let b = s.team("saltmarsh", "ben@example.com").await;
-    let all: Vec<String> = auth::PERMISSIONS.iter().map(|p| p.to_string()).collect();
-    let key = auth::create_key(&s.app("tidewater").await.pool, "everything", &all).await.unwrap();
+    let key = common::a_key(&s.app("tidewater").await.pool, auth::PERMISSIONS).await;
 
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut there = BTreeMap::new();

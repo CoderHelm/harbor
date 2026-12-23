@@ -99,12 +99,12 @@ enum Command {
         #[arg(long, env = "HARBOR_URL", default_value = "http://127.0.0.1:4600")]
         url: String,
     },
-    /// Make a key another program can use. It is shown once.
+    /// Make a key another program can use. It is shown once. One that can change something works for a year.
     ApiKey {
         #[command(flatten)]
         store: Store,
         name: String,
-        /// One or more of people.read, people.write, imports.run, export.read, audit.read, billing.read, billing.write, billing.refund
+        /// One or more of people.read, people.write, imports.run, export.read, audit.read, billing.read, billing.write
         #[arg(required = true)]
         permissions: Vec<String>,
     },

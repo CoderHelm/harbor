@@ -511,10 +511,11 @@ pub async fn promise(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     change.finish(&app, answer).await
 }
 
-/// Charge what is due now, on the usual way to pay.
+/// Charge what is due now, on the usual way to pay. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/debts/{id}/charge", operation_id = "chargeDebt", tag = "Billing", params(("id" = Uuid, Path)),
     responses((status = 200, body = DebtNow), (status = 409, body = Problem)))]
 pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
     let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/billing/debts/{id}/charge"));
     let tx = &mut change.tx;

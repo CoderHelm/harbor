@@ -331,7 +331,7 @@ pub struct AgreementChange {
 
 /// Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
 /// for another one, end this and add a new one. Memberships under it lose the company's part on the
-/// day after a new, sooner last day. A later last day, or more memberships of family, takes a person who just signed in.
+/// day after a new, sooner last day. A later last day, or more memberships of family, takes a sign in from the last ten minutes. Only a person can.
 #[utoipa::path(patch, path = "/v1/company-agreements/{id}", operation_id = "changeAgreement", tag = "Companies", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AgreementChange,
     responses((status = 200, body = Company), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn change_agreement(
@@ -341,6 +341,7 @@ pub async fn change_agreement(
     headers: HeaderMap,
     Json(body): Json<AgreementChange>,
 ) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     let who = words("who_qualifies", &body.who_qualifies, "Say who qualifies")?;
     if !(0..=20).contains(&body.family_allowed) {
@@ -507,10 +508,11 @@ pub async fn add_people(State(app): State<App>, caller: Caller, Path(id): Path<U
 }
 
 /// Take someone off a company's list. The company stops paying its part tomorrow, for them and for
-/// family who only qualified through them.
+/// family who only qualified through them. Only a person can.
 #[utoipa::path(post, path = "/v1/company-people/{id}/leave", operation_id = "removeEmployee", tag = "Companies", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Company), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn remove_person(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), &format!("POST /v1/company-people/{id}/leave {expected}")).await? {

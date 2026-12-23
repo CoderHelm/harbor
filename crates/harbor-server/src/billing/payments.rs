@@ -2364,11 +2364,14 @@ pub(crate) async fn none_open(tx: &mut PgConnection, payer: &Payer, meant: bool)
     }
 }
 
-/// Take a payment. One on file is charged, and the answer says how that went. On a hosted
-/// install the answer can take a few seconds: read the payment again while it is `sent`.
+/// Take a payment. One on file is charged, which only a person can do, and the answer says how that went. A key can write down
+/// what was paid by cash, check or wire. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`.
 #[utoipa::path(post, path = "/v1/payments", operation_id = "takePayment", tag = "Billing", request_body = NewPayment,
     responses((status = 201, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPayment>) -> Result<Answer> {
+    if body.how == "stored" {
+        caller.person()?;
+    }
     caller.need_any(&["billing.write"])?;
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
@@ -2536,11 +2539,12 @@ fn yes() -> bool {
     true
 }
 
-/// Give back a payment or part of it, the way it was paid.
+/// Give back a payment or part of it, the way it was paid. Only a person can.
 #[utoipa::path(post, path = "/v1/payments/{id}/refunds", operation_id = "refundPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewRefund,
     responses((status = 201, body = Payment), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewRefund>) -> Result<Answer> {
-    caller.need_any(&[caller.gives_back()])?;
+    caller.person()?;
+    caller.need_any(&["billing.write"])?;
     caller.just_proved()?;
     let why = reason(&body.reason)?;
     let mut change = match crate::change::begin(&app, &caller, &headers, &body, &format!("POST /v1/payments/{id}/refunds")).await? {
@@ -2549,7 +2553,7 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     };
     let tx = &mut change.tx;
     let (payer, pay) = held(tx, id).await?;
-    caller.need_of(caller.gives_back(), pay.club_id, "payment")?;
+    caller.need_of("billing.write", pay.club_id, "payment")?;
     let club = settings::club(tx, pay.club_id).await?;
     let Some(taken) = pay.taken_minor else { return Err(Error::conflict("This payment did not go through, so there is nothing to give back.")) };
     let disputed: Option<i32> =

@@ -372,7 +372,7 @@ async fn the_sum_said_at_the_desk_is_the_sum_that_is_taken(pool: PgPool) {
     w.billed().await;
     let before = w.provider_took().await;
     let id = membership(&w, 0).await;
-    let desk = with_key(&w.app, &["memberships.read", "memberships.write", "people.read"]).await;
+    let desk = common::with_person(&w.app, &["memberships.read", "memberships.write", "people.read"]).await;
     let today = harbor::billing::settings::today("America/New_York");
     let until = month().0 + Months::new(2);
     let ask = json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": today, "until": until, "reason": "Asked at the desk" });

@@ -77,11 +77,11 @@ struct Ready {
     quote: Quote,
 }
 
-async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) -> Result<Ready> {
-    named(db, caller, "holder_id", ask.holder_id).await?;
-    named(db, caller, "payer_id", ask.payer_id).await?;
+async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, ask: &NewMembership) -> Result<Ready> {
+    named(db, caller, may, "holder_id", ask.holder_id).await?;
+    named(db, caller, may, "payer_id", ask.payer_id).await?;
     for p in &ask.covers {
-        named(db, caller, "covers", *p).await?;
+        named(db, caller, may, "covers", *p).await?;
     }
     let today = store::club_today(db, ask.club_id).await?;
     let starts_on = ask.starts_on.unwrap_or(today);
@@ -223,16 +223,9 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
 #[utoipa::path(post, path = "/v1/memberships/preview", operation_id = "previewMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 200, body = Quote), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<NewMembership>) -> Result<Json<Quote>> {
-    caller.need_at("memberships.write", body.club_id)?;
+    caller.need_at("memberships.read", body.club_id)?;
     let mut tx = app.pool.begin().await?;
-    Ok(Json(prepare(&mut tx, &caller, &body).await?.quote))
-}
-
-async fn pays_for(db: &mut PgConnection, payer: Uuid, holder: Uuid) -> Result<bool> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN memberships.membership_person mp ON mp.membership_id = m.id
-               WHERE a.person_id = $1 AND mp.person_id = $2 AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= platform.today(m.club_id))
-                 AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id)))";
-    Ok(sqlx::query_scalar(sql).bind(payer).bind(holder).fetch_one(db).await?)
+    Ok(Json(prepare(&mut tx, &caller, "memberships.read", &body).await?.quote))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -243,10 +236,11 @@ pub struct Joined {
     pub starts_on: NaiveDate,
 }
 
-/// Sell a membership. A key can name somebody else as the payer only when they pay for a membership of the holder already.
+/// Sell a membership. Only a person can.
 #[utoipa::path(post, path = "/v1/memberships", operation_id = "joinMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 201, body = Joined), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewMembership>) -> Result<Answer> {
+    caller.person()?;
     caller.need_at("memberships.write", body.club_id)?;
     body.reason = reason(&body.reason)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/memberships").await? {
@@ -254,10 +248,7 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let ready = prepare(tx, &caller, &body).await?;
-    if caller.person().is_err() && body.payer_id != body.holder_id && !pays_for(tx, body.payer_id, body.holder_id).await? {
-        return Err(Error::forbidden("They do not pay for this person yet, so a person has to decide it. A key cannot."));
-    }
+    let ready = prepare(tx, &caller, "memberships.write", &body).await?;
     let (life, id, actor) = (ready.life, Uuid::now_v7(), caller.actor());
     let state = life.state_on(ready.today).text();
     sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, commitment_ends_on, version) VALUES ($1, $2, $3, $4, $5, $6, $7, 0)")

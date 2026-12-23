@@ -113,11 +113,22 @@ impl Client {
     }
 }
 
+/// A key with these permissions, also those that no new key is given. One from before that rule still has them.
+pub async fn a_key(pool: &sqlx::PgPool, permissions: &[&str]) -> String {
+    let all: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();
+    let may: Vec<String> = all.iter().filter(|p| !harbor::auth::NEVER_FOR_A_KEY.contains(&p.as_str())).cloned().collect();
+    let key = harbor::auth::create_key(pool, "test", &may).await.unwrap();
+    if may.len() < all.len() {
+        let changed =
+            sqlx::query("UPDATE platform.api_key SET permissions = $1 WHERE key_hash = $2").bind(all).bind(harbor::auth::hash(&key)).execute(pool).await;
+        assert_eq!(changed.unwrap().rows_affected(), 1);
+    }
+    key
+}
+
 /// A caller with a key that can do these things.
 pub async fn with_key(app: &App, permissions: &[&str]) -> Client {
-    let permissions: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();
-    let key = harbor::auth::create_key(&app.pool, "test", &permissions).await.unwrap();
-    Client::new(app).with("x-api-key", &key)
+    Client::new(app).with("x-api-key", &a_key(&app.pool, permissions).await)
 }
 
 /// A person who just signed in and may do these things at every club. Each call is somebody else.

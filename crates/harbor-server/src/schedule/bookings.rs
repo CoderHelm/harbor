@@ -448,7 +448,7 @@ pub(super) async fn refund(tx: &mut PgConnection, booking: Uuid) -> Result<()> {
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct CancelBooking {
-    /// Why staff let a late cancel go without its cost.
+    /// Why staff let a late cancel go without its cost. Only a person can.
     pub waive: Option<String>,
 }
 
@@ -456,6 +456,9 @@ pub struct CancelBooking {
 #[utoipa::path(post, path = "/v1/bookings/{id}/cancel", operation_id = "cancelBooking", tag = "Bookings", params(("id" = Uuid, Path)), request_body = CancelBooking,
     responses((status = 200, body = Place), (status = 409, body = Problem)))]
 pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CancelBooking>) -> Result<Answer> {
+    if optional(&body.waive).is_some() {
+        caller.person()?;
+    }
     caller.need_any(&["bookings.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/bookings/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));

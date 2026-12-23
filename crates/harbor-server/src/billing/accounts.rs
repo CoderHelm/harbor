@@ -285,10 +285,11 @@ pub struct AccountChange {
     pub po_number: Option<String>,
 }
 
-/// Change how an account is collected. Needs `If-Match` with the version you read.
+/// Change how an account is collected. Needs `If-Match` with the version you read. Only a person can, because it says whether a card is charged.
 #[utoipa::path(patch, path = "/v1/billing/accounts/{id}", operation_id = "changeAccount", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AccountChange,
     responses((status = 200, body = BillingAccount), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AccountChange>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
     let expected = expected_version(&headers)?;
     if !["charge", "invoice"].contains(&body.collect.as_str()) {
@@ -597,10 +598,11 @@ async fn choose(tx: &mut PgConnection, payer: &Payer, id: Uuid, label: Option<&s
     event(tx, actor, "payment_method.chosen", ("account", payer.id), 1, json!({ "payment_method_id": id })).await
 }
 
-/// Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen.
+/// Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/methods/{id}", operation_id = "changePaymentMethod", tag = "Billing", params(("id" = Uuid, Path)), request_body = MethodAction,
     responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<MethodAction>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/methods/{id}"));
     let tx = &mut change.tx;
@@ -661,11 +663,12 @@ pub struct GiveCredit {
     pub something_else: bool,
 }
 
-/// Give somebody account credit. It pays what they owe first, and then the next bills.
+/// Give somebody account credit. It pays what they owe first, and then the next bills. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/credit", operation_id = "giveCredit", tag = "Billing", params(("id" = Uuid, Path)), request_body = GiveCredit,
     responses((status = 200, body = BillingAccount), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<GiveCredit>) -> Result<Answer> {
-    caller.need_any(&[caller.gives_back()])?;
+    caller.person()?;
+    caller.need_any(&["billing.write"])?;
     caller.just_proved()?;
     let why = reason(&body.reason)?;
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
@@ -674,7 +677,7 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/accounts/{id}/credit"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
-    caller.need_of(caller.gives_back(), payer.club_id, "account")?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     limit(&caller, &club, body.amount_minor)?;
     let (source, actor) = (Uuid::now_v7(), caller.actor());
@@ -729,14 +732,13 @@ pub struct GiftCard {
 const GIFT_CARDS: &str = "SELECT g.id, g.ends_with, (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.gift_card_move WHERE gift_card_id = g.id) AS left_minor, g.currency::text AS currency,
     coalesce((SELECT open_minor <= 0 FROM billing.invoice_standing WHERE id = g.invoice_id), true) AS usable, g.created_at FROM billing.gift_card g";
 
-/// Sell or give a gift card. Its code is shown once.
+/// Sell or give a gift card. Its code is shown once. Only a person can give one as a present.
 #[utoipa::path(post, path = "/v1/billing/gift-cards", operation_id = "sellGiftCard", tag = "Billing", request_body = NewGiftCard,
     responses((status = 201, body = GiftCard), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewGiftCard>) -> Result<Answer> {
-    let may = if body.how == "given" { caller.gives_back() } else { "billing.write" };
-    caller.need_any(&[may])?;
+    caller.need_any(&["billing.write"])?;
     if body.how == "given" {
-        caller.just_proved()?;
+        caller.proved_person()?;
     }
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
@@ -747,7 +749,7 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/gift-cards");
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
-    caller.need_of(may, payer.club_id, "account")?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
     let mut invoice = None;
@@ -848,10 +850,11 @@ pub struct UseGiftCard {
     pub even_if_open: bool,
 }
 
-/// Pay with a gift card.
+/// Pay with a gift card. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/gift-card", operation_id = "useGiftCard", tag = "Billing", params(("id" = Uuid, Path)), request_body = UseGiftCard,
     responses((status = 200, body = BillingAccount), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<UseGiftCard>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
     payments::close_page(&app, &caller, id).await?;
     // The code is left out of what is kept for a repeat.

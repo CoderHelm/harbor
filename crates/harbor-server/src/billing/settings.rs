@@ -472,10 +472,11 @@ fn code(field: &str, value: &str) -> Result<()> {
     if fine { Ok(()) } else { Err(Error::invalid(field, "Use lower case letters, digits and underscores, starting with a letter.")) }
 }
 
-/// Add or replace one part of a club's billing settings. Only a person can change the payment provider and the debt steps.
+/// Add or replace one part of a club's billing settings. Only a person can.
 #[utoipa::path(post, path = "/v1/clubs/{id}/billing", operation_id = "setBillingPart", tag = "Billing", params(("id" = Uuid, Path)), request_body = SettingsPart,
     responses((status = 200, body = BillingSettings), (status = 422, body = Problem)))]
 pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettingsPart>) -> Result<Answer> {
+    caller.person()?;
     caller.need_at("settings.manage", id)?;
     if matches!(body, SettingsPart::Provider { .. } | SettingsPart::Steps(_)) {
         caller.proved_person()?;

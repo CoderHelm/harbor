@@ -157,6 +157,63 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     }
 }
 
+/// What a key can still do with money, and why it may: a person decides after it, the payer acts on the provider's own page,
+/// or it writes down what already happened. Everything else that takes money or changes what somebody owes is for a person.
+const MONEY_FOR_A_KEY: [&str; 25] = [
+    // It works something out. A person starts it.
+    "previewBillingRun",
+    "compareBillingRun",
+    "previewSplit",
+    "readStoredFile",
+    "changeProving",
+    "addBillingProof",
+    // An account to send bills to, and a bill.
+    "openAccount",
+    "changeCompanyBilling",
+    "createInvoice",
+    // The payer does the rest where the provider asks for a card. The last two only work in a demo.
+    "storePaymentMethod",
+    "makeMethodLinks",
+    "makePayLink",
+    "pretendToStore",
+    "pretendToPay",
+    // Paid elsewhere: cash, a check or a wire. With a way to pay on file it is refused, as tests/key_money.rs shows.
+    "takePayment",
+    "sellGiftCard",
+    "takeOnOldPayment",
+    "recordDeposit",
+    "matchDeposit",
+    "settlePayoutLine",
+    // It takes nothing: a question, a promise, a mark, or a payment that is stopped.
+    "askAboutPayment",
+    "cancelPayment",
+    "markPaymentLookedAt",
+    "promiseToPay",
+    "askToWriteOff",
+];
+
+#[test]
+fn what_a_key_can_do_with_money_is_named() {
+    let (table, spec) = (routes::all(), spec());
+    let asks = |route: &routes::Route, permission: &str| match inside(&route.1) {
+        May(p, _) => *p == permission,
+        Both(p, q) => [*p, *q].contains(&permission),
+        Any(list) => list.contains(&permission),
+        _ => false,
+    };
+    let for_people = |route: &routes::Route| matches!(route.1, PersonOnly(_));
+    let changes = |route: &routes::Route| spec.iter().any(|r| r.2 == route.0 && r.0 != "GET");
+    let money = ["billing.write", "billing.refund", "memberships.write"];
+    let open: BTreeSet<&str> = table.iter().filter(|r| changes(r) && !for_people(r) && money.iter().any(|p| asks(r, p))).map(|r| r.0).collect();
+    assert_eq!(open, MONEY_FOR_A_KEY.into(), "write person(...) in tests/routes and ask for caller.person() first, or say here why a key may");
+    // A permission that only opens what a person has to do is worth nothing to a key, so none can have it.
+    for p in auth::PERMISSIONS.iter().filter(|p| **p != "schedule.own") {
+        let with: Vec<_> = table.iter().filter(|r| asks(r, p)).collect();
+        let empty = !with.is_empty() && with.iter().all(|r| for_people(r));
+        assert_eq!(empty, auth::NEVER_FOR_A_KEY.contains(p), "{p} in NEVER_FOR_A_KEY");
+    }
+}
+
 /// What is served beside the description has no line in `routes`, so it is named here with why.
 const BESIDE: [&str; 18] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.

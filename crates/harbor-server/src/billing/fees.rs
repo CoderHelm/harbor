@@ -259,10 +259,11 @@ pub struct BillFee {
     pub not_charged_elsewhere: bool,
 }
 
-/// Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once.
+/// Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once. Only a person can.
 #[utoipa::path(post, path = "/v1/bookings/{id}/bill-fee", operation_id = "billBookingFee", tag = "Billing", params(("id" = Uuid, Path)), request_body = BillFee,
     responses((status = 201, body = Invoice), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<BillFee>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
     if !body.not_charged_elsewhere {
         return Err(Error::invalid("not_charged_elsewhere", "Make sure first that the other system has not charged it."));
@@ -307,10 +308,11 @@ pub struct WaivedFee {
     pub credit_note_id: Option<Uuid>,
 }
 
-/// Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`.
+/// Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. Only a person can.
 #[utoipa::path(post, path = "/v1/bookings/{id}/waive-fee", operation_id = "waiveBookingFee", tag = "Billing", params(("id" = Uuid, Path)), request_body = WaiveFee,
     responses((status = 200, body = WaivedFee), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<WaiveFee>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["bookings.write"])?;
     let why = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/bookings/{id}/waive-fee"));
@@ -337,7 +339,7 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         Some((.., true)) => return Err(Error::conflict("This fee was given back already.")),
         Some((invoice, account, amount, false)) => {
             let payer = hold(tx, account).await?;
-            caller.need_at(caller.gives_back(), payer.club_id)?;
+            caller.need_at("billing.write", payer.club_id)?;
             caller.just_proved()?;
             let club = settings::club(tx, payer.club_id).await?;
             limit(&caller, &club, amount)?;

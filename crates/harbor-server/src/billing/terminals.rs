@@ -135,10 +135,11 @@ pub struct DeskPayment {
     pub more_than_owed: bool,
 }
 
-/// Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later.
+/// Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later. Only a person can.
 #[utoipa::path(post, path = "/v1/terminals/{id}/payments", operation_id = "payAtTerminal", tag = "Billing", params(("id" = Uuid, Path)), request_body = DeskPayment,
     responses((status = 201, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<DeskPayment>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
     if body.amount_minor <= 0 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
