@@ -146,13 +146,19 @@ impl Bank {
     pub fn stripe_page(&mut self, asked_by: &str, key: &str, form: &Form, now: DateTime<Utc>) -> Said {
         self.keys_last = KEYS_LAST;
         let (status, body) = if of(form, "mode") == "setup" {
+            if let Some(refused_keys) = self.refuses_keys() {
+                return Some(refused(refused_keys));
+            }
+            if of(form, "success_url").is_empty() || form.get("customer").is_some_and(|c| !self.stored.iter().any(|s| s.shopper == *c)) {
+                return Some(no(400, "resource_missing", "No success_url, or no such customer"));
+            }
             let reference = of(form, "client_reference_id");
             let shopper = form.get("customer").cloned().unwrap_or_else(|| format!("CUS{reference}"));
             let ask = json!({
                 "merchantAccount": MERCHANT, "shopperReference": shopper, "returnUrl": of(form, "success_url"), "reference": reference,
                 "amount": { "currency": of(form, "currency").to_uppercase() },
             });
-            self.session(key, &ask, now)
+            self.store_page(key, &ask, now)
         } else {
             let ends = of(form, "expires_at").parse().ok().and_then(|t| DateTime::from_timestamp(t, 0)).unwrap_or(now);
             if !self.knows(key) && (ends < now + TimeDelta::minutes(30) || ends > now + TimeDelta::hours(24)) {
@@ -342,8 +348,10 @@ mod tests {
         assert_eq!((text(&paid, "/status").as_str(), text(&paid, "/payment_intent/status").as_str()), ("complete", "succeeded"));
         assert_eq!(b.stripe_close_page(&id, now).unwrap().0, 400);
 
-        let ask = form(&[("mode", "setup"), ("currency", "usd"), ("client_reference_id", "set1"), ("customer", "S1"), ("success_url", "http://here")]);
-        assert_eq!(b.stripe_page("key", "two", &ask, now).unwrap().0, 200);
+        let store =
+            |customer| form(&[("mode", "setup"), ("currency", "usd"), ("client_reference_id", "set1"), ("customer", customer), ("success_url", "http://here")]);
+        assert_eq!(b.stripe_page("key", "two", &store("S2"), now).unwrap().0, 400, "nobody knows this customer");
+        assert_eq!(b.stripe_page("key", "three", &store("S1"), now).unwrap().0, 200);
         b.happen(Event::StoredOnPage { token: "T2".into(), method: "visa".into(), last_four: "2001".into() }, now).unwrap();
         let letter = b.stripe_letter(b.outbox.last().unwrap());
         assert_eq!(text(&letter, "/type"), "checkout.session.completed");

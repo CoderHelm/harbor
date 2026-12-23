@@ -94,11 +94,14 @@ impl World {
 
     /// Staff charge a member by way of the server that is not updated yet.
     pub async fn charge_at_the_older(&self, n: usize, amount: i64) -> Result<Value> {
+        let from = self.now()?;
         let body = json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored" });
         let ask = self.ask(0, "POST", "/v1/payments")?.header("x-api-key", &self.keys[0]).header("idempotency-key", uuid::Uuid::new_v4().to_string());
         let said = ask.json(&body).send().await?;
         let status = said.status().as_u16();
-        Reply { to: "POST /v1/payments at the older server".into(), status, body: said.json().await.unwrap_or(Value::Null) }.done()
+        let said = Reply { to: "POST /v1/payments at the older server".into(), status, body: said.json().await.unwrap_or(Value::Null) };
+        let asked = self.asked_since(n, from).await?;
+        said.done().with_context(|| format!("the provider was asked {} times: {asked:?}", asked.len()))
     }
 
     /// The last server of the release from before is gone, and nothing was started for it.

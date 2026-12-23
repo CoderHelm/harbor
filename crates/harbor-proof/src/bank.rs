@@ -638,16 +638,20 @@ impl Bank {
         if let Some(refused) = self.refuses_keys() {
             return refused;
         }
+        if text(request, "/returnUrl").is_empty() || text(request, "/shopperReference").len() < 3 {
+            return no(422, "100", "Required field is missing");
+        }
+        self.store_page(key, request, now)
+    }
+
+    /// The same without the rules of one provider about what a request looks like.
+    pub(crate) fn store_page(&mut self, key: &str, request: &Value, now: DateTime<Utc>) -> (u16, Value) {
         if let Some(said) = self.repeat(key, request, now) {
             return said;
         }
-        let shopper = text(request, "/shopperReference");
-        if text(request, "/returnUrl").is_empty() || shopper.len() < 3 {
-            return no(422, "100", "Required field is missing");
-        }
         self.pages.push(Page {
             merchant: text(request, "/merchantAccount"),
-            shopper,
+            shopper: text(request, "/shopperReference"),
             reference: text(request, "/reference"),
             currency: text(request, "/amount/currency"),
         });
