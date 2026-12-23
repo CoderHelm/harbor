@@ -7167,7 +7167,8 @@ export interface components {
         Decide: {
             /**
              * @description `allow` to charge this way to pay again. For a payment the provider could not collect at first,
-             *     `collected` when it did after all, or `not_collected` when it will not try again.
+             *     `collected` when it did after all, or `not_collected` when it will not try again. For one that counts only
+             *     because a person found it at the provider, `not_collected` says that it was not taken after all: it is owed again.
              */
             action: string;
             /** @description For `not_collected` within ten days: the provider said that it will not try again. */
@@ -10392,6 +10393,11 @@ export interface components {
              *     person who finds it there says so, and it counts at once.
              */
             asked_before: boolean;
+            /**
+             * @description Whether it counts only because a person found it at the provider. Until the provider says it too, a person can say
+             *     that it was not taken after all, as `not_collected` to `/v1/billing/failures/{id}`.
+             */
+            by_word: boolean;
             /** @description `run`, `retry`, `staff`, `installment`, `deposit`, `desk`, or `history` for one an old system took. */
             cause: string;
             /** Format: uuid */

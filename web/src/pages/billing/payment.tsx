@@ -86,7 +86,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
   const q = useQuery({ queryKey: ["billing", "payment", id], queryFn: () => ask(api.GET("/v1/payments/{id}", { params: { path: { id } } })), refetchInterval: (it) => (it.state.data?.state === "sent" ? 1500 : false) });
   const again = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/ask", { params: { path: { id } }, headers: key })), (p) => toast(tell(p)));
   const looked = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/looked", { params: { path: { id } }, headers: key })), () => toast("Marked as looked at."));
-  const [lettingGo, setLettingGo] = useState(false);
+  const [lettingGo, setLettingGo] = useState(false), [undoing, setUndoing] = useState(false);
   const p = q.data, can = useCan(p?.club_id ?? ""), writes = can("billing.write"), decides = can("billing.refund");
   if (!p) return <SidePanel title="Payment" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={4} />}</SidePanel>;
   const late = Boolean(p.collects_until) && new Date(p.collects_until!) <= new Date();
@@ -101,6 +101,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
         {open && <Button busy={again.isPending} onClick={() => again.mutate()}>Ask the provider</Button>}
         {decides && open && p.look && <Button onClick={() => setLettingGo(true)}>What became of it</Button>}
         {p.look && !late && !open && <Button busy={looked.isPending} onClick={() => looked.mutate()}>Looked at</Button>}
+        {decides && p.by_word && <Button onClick={() => setUndoing(true)}>It was not taken</Button>}
         {p.state === "paid" && left > 0 && <Button onClick={() => setRefunding(true)}>Refund</Button>}
       </>
     }>
@@ -117,6 +118,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
       {madeOf.length > 0 && p.state === "paid" && <div className="part"><h3>What it paid</h3><Sum lines={madeOf} total={["Total", money(p.taken_minor ?? 0, c)]} /></div>}
       {p.refunds.length > 0 && <div className="part"><h3>Given back</h3><Facts rows={p.refunds.map((r) => [date(dayOf(r.created_at)), <>{money(r.amount_minor, c)}{r.state === "failed" || r.failure ? <small className="problem">{r.failure ?? "It did not go through"}</small> : r.state !== "done" && <small>On its way</small>}<small>{r.reason}{r.by && `, ${r.by}`}</small></>])} /></div>}
       {p.disputes.length > 0 && <div className="part"><h3>{p.collects_until ? "Not collected so far" : "Disputed"}</h3><Facts rows={p.disputes.map((d) => [date(dayOf(d.created_at)), <>{money(d.amount_minor, c)}<small>{{ open: p.collects_until ? "Nobody knows yet" : "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
+      {undoing && p.by_word && <NotTaken payment={p} onClose={() => setUndoing(false)} />}
       {lettingGo && open && <LetGo payment={p} onClose={() => setLettingGo(false)} />}
       {refunding && writes && p.state === "paid" && left > 0 && <Refund payment={p} left={left} first={refund} onClose={() => setRefunding(false)} />}
     </SidePanel>
@@ -145,6 +147,22 @@ function LetGo({ payment: p, onClose }: { payment: Payment; onClose: () => void 
         <Area label={took ? "How it was given back" : p.found_ref ? "How you know" : "What you found there"} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
         <Wrong error={does.error} fields={["reason", "provider_ref", "no_answer"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={does.isPending} disabled={!ready}>{p.found_ref ? "It was another payment" : there ? "Save" : "Let go"}</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Takes back that a payment was found at the provider, while the provider has not said so itself. */
+function NotTaken({ payment: p, onClose }: { payment: Payment; onClose: () => void }) {
+  const [reason, setReason] = useState("");
+  const undo = useDo((_: void, key) => sure(() => api.POST("/v1/billing/failures/{id}", { params: { path: { id: p.id } }, headers: key, body: { action: "not_collected", reason, provider_says_final: false } })), () => { toast("It is owed again."); onClose(); });
+  return (
+    <Dialog title="Was it not taken after all?" onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!undo.isPending) undo.mutate(); }}>
+        <p>This counts as paid because somebody found it at the provider as {p.found_ref}. The provider has not said so itself. If it was not taken, {p.payer ?? "the payer"} owes {money(p.taken_minor ?? p.amount_minor, p.currency)} again, and Harbor charges it with its next daily work. Nothing is sent to the provider now.</p>
+        <Area label="How you know" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(undo.error, "reason")} />
+        <Wrong error={undo.error} fields={["reason"]} />
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={undo.isPending} disabled={!reason.trim()}>It was not taken</Button></footer>
       </form>
     </Dialog>
   );

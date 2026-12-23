@@ -22824,7 +22824,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again."
+            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again. For one that counts only\nbecause a person found it at the provider, `not_collected` says that it was not taken after all: it is owed again."
           },
           "provider_says_final": {
             "type": "boolean",
@@ -32265,6 +32265,7 @@
           "state",
           "cause",
           "asked_before",
+          "by_word",
           "created_at",
           "version"
         ],
@@ -32280,6 +32281,10 @@
           "asked_before": {
             "type": "boolean",
             "description": "Whether it was asked for before the database was put back. The provider told that database what became of it, so a\nperson who finds it there says so, and it counts at once."
+          },
+          "by_word": {
+            "type": "boolean",
+            "description": "Whether it counts only because a person found it at the provider. Until the provider says it too, a person can say\nthat it was not taken after all, as `not_collected` to `/v1/billing/failures/{id}`."
           },
           "cause": {
             "type": "string",

@@ -498,7 +498,8 @@ pub async fn unplaced(State(app): State<App>, caller: Caller, Query(q): Query<No
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct Decide {
     /// `allow` to charge this way to pay again. For a payment the provider could not collect at first,
-    /// `collected` when it did after all, or `not_collected` when it will not try again.
+    /// `collected` when it did after all, or `not_collected` when it will not try again. For one that counts only
+    /// because a person found it at the provider, `not_collected` says that it was not taken after all: it is owed again.
     pub action: String,
     /// For `allow` after the payer had taken the permission back: how and when they agreed again.
     pub reason: String,
@@ -518,6 +519,8 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let tx = &mut change.tx;
     let (payer, pay) = payments::held(tx, id).await?;
     caller.need_of("billing.refund", pay.club_id, "payment")?;
+    // One that counted only by a person's word is owed again, and whoever takes that back allows the next charge with it.
+    let undone = body.action == "not_collected" && payments::not_after_all(tx, &payer, &pay, &caller.actor(), said).await?;
     let row: Option<(String, String, String)> =
         sqlx::query_as("SELECT cause, next, kind FROM billing.payment_failure WHERE payment_id = $1 AND lifted_at IS NULL FOR UPDATE")
             .bind(id)
@@ -525,6 +528,7 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             .await?;
     let (was, next, kind) = row.ok_or_else(|| Error::conflict("Somebody has decided about this payment already."))?;
     match body.action.as_str() {
+        "not_collected" if undone => lift(tx, id, &caller.actor(), said).await?,
         "allow" => {
             if next == "another" {
                 return Err(Error::conflict("This way to pay cannot work again. Ask for another one."));
@@ -535,12 +539,7 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             if capture(tx, id).await?.is_some() {
                 return Err(Error::conflict("Say first whether the provider collected this payment. Until then nobody knows whether it is paid."));
             }
-            sqlx::query("UPDATE billing.payment_failure SET lifted_at = now(), lifted_by = $2, lifted_why = $3, updated_at = now() WHERE payment_id = $1")
-                .bind(id)
-                .bind(caller.actor())
-                .bind(said)
-                .execute(&mut **tx)
-                .await?;
+            lift(tx, id, &caller.actor(), said).await?;
             if next == "stop" {
                 // Only this payer agreed again, and nobody else with the same account.
                 sqlx::query("UPDATE billing.payment_method SET finished = NULL, finished_cause = NULL, version = version + 1, updated_at = now() WHERE id = $1 AND finished = 'stop'")
@@ -574,6 +573,16 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let payment = payments::one(tx, id).await?;
     let answer = Answer::new(StatusCode::OK, payment.row.version, &payment)?;
     change.finish(&app, answer).await
+}
+
+async fn lift(tx: &mut PgConnection, payment: Uuid, by: &serde_json::Value, why: &str) -> Result<()> {
+    sqlx::query("UPDATE billing.payment_failure SET lifted_at = now(), lifted_by = $2, lifted_why = $3, updated_at = now() WHERE payment_id = $1")
+        .bind(payment)
+        .bind(by)
+        .bind(why)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 fn not_said() -> Error {

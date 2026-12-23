@@ -839,3 +839,80 @@ async fn one_that_cannot_be_written_keeps_no_other_off_the_list(pool: PgPool) {
     assert_eq!(m.fake.taken(), taken);
     copies.end(old).await;
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payment_found_under_a_wrong_number_can_be_taken_back_and_is_charged_once(pool: PgPool) {
+    let (m, mut copies) = club(pool).await;
+    let account = m.account(1).await;
+    m.done("POST", "/v1/invoices", json!({ "account_id": account, "lines": [{ "description": "Locker", "amount_minor": 5_000 }] })).await;
+    let (m, old) = copies.take(m, 1).await;
+    for (n, amount) in [(1, 5_000), (2, 1_100)] {
+        assert_eq!(press(&m, n, amount).await.body["state"], "paid");
+    }
+    let taken = m.fake.taken();
+    let (one, two) = (&taken[0], &taken[1]);
+    let back = over(&m, old[0].clone(), m.app.files.clone());
+    billing::daily(&back.app).await;
+    assert_eq!(go_on(&back, &stopped(&back).await).await, StatusCode::OK);
+
+    // The number belongs to the payment of the other member.
+    let found = json!({ "provider_ref": two.psp, "reason": "It is in the list there" });
+    let r = back.ask("POST", &format!("/v1/payments/{}/found", one.reference), found).await;
+    assert_eq!((&r.body["state"], &r.body["by_word"]), (&json!("paid"), &json!(true)), "{}", r.body);
+    let locker = "SELECT s.open_minor FROM billing.invoice_standing s JOIN billing.invoice_line l ON l.invoice_id = s.id WHERE l.description = 'Locker'";
+    assert_eq!(back.number(locker).await, 0);
+    let says =
+        |reference: &str, psp: &str, amount: i64, success: bool| item("AUTHORISATION", psp, "", reference, amount, success, json!({ "reason": "Refused" }));
+    for _ in 0..2 {
+        assert_eq!(back.notice(&[says(&one.reference, "PSPREFUSED", 5_000, false)]).await, StatusCode::OK);
+        assert_eq!(back.notice(&[says(&two.reference, &two.psp, 1_100, true)]).await, StatusCode::OK);
+    }
+    let path = format!("/v1/payments/{}", one.reference);
+    let listed = back.get(&path).await;
+    let look = listed["look"].as_str().unwrap();
+    assert!(look.contains("PSPREFUSED was not taken") && look.contains("is another payment"), "{look}");
+    let other = back.get(&format!("/v1/payments/{}", two.reference)).await;
+    assert_eq!((&other["state"], &other["by_word"], &other["look"]), (&json!("paid"), &json!(false), &Value::Null), "{other}");
+    assert_eq!(back.ask("POST", &format!("{path}/refunds"), json!({ "reason": "They asked" })).await.status, StatusCode::CONFLICT);
+
+    let decide = |id: &str| format!("/v1/billing/failures/{id}");
+    let no = |reason: &str| json!({ "action": "not_collected", "reason": reason });
+    assert_eq!(back.ask("POST", &decide(&one.reference), no(" ")).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(back.ask("POST", &decide(&two.reference), no("A mistake")).await.status, StatusCode::CONFLICT, "the provider has said it");
+    assert_eq!(back.number(locker).await, 0);
+    let r = back.ask("POST", &decide(&one.reference), no("The bank refused it")).await;
+    assert_eq!((r.status, &r.body["look"], &r.body["by_word"]), (StatusCode::OK, &Value::Null, &json!(false)), "{}", r.body);
+    assert_eq!(back.ask("POST", &decide(&one.reference), no("The bank refused it")).await.status, StatusCode::CONFLICT);
+    assert_eq!(back.number(locker).await, 5_000, "owed again, once");
+    assert_eq!(m.fake.taken(), taken, "nothing went to the provider");
+    let first = "SELECT count(*) FROM (SELECT l.ledger_code FROM billing.ledger_line l JOIN billing.ledger_txn t ON t.id = l.txn_id
+         WHERE t.source_id IN (SELECT id FROM billing.payment WHERE amount_minor = 5000 UNION ALL SELECT d.id FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.amount_minor = 5000)
+         GROUP BY l.ledger_code HAVING sum(l.amount_minor) <> 0) x";
+    assert_eq!(back.number(first).await, 0, "the books hold nothing of it");
+
+    // The daily work collects it, and the month is billed a day later.
+    let mine = || m.fake.taken().iter().filter(|t| t.payer == one.payer).map(|t| t.amount).sum::<i64>();
+    for _ in 0..2 {
+        billing::daily(&back.app).await;
+    }
+    assert_eq!((mine(), back.number(locker).await), (5_000 + 5_000, 0), "charged once more");
+    sqlx::query("UPDATE billing.payment SET tried_on = tried_on - 1").execute(&back.pool).await.unwrap();
+    back.first_run().await;
+    for _ in 0..2 {
+        billing::daily(&back.app).await;
+    }
+    assert_eq!(back.number("SELECT count(*) FROM billing.invoice_standing WHERE open_minor <> 0").await, 0);
+    assert_eq!(mine(), 5_000 + 5_000 + 12_900, "the month and the locker, each once");
+
+    // The money was there all along: it counts once, as credit, and a person sees that it came twice.
+    let before = back.number("SELECT sum(amount_minor)::bigint FROM billing.ledger_line WHERE ledger_code = 'clearing'").await;
+    for _ in 0..2 {
+        assert_eq!(back.notice(&[says(&one.reference, &one.psp, 5_000, true)]).await, StatusCode::OK);
+    }
+    assert_eq!(back.number("SELECT sum(amount_minor)::bigint FROM billing.ledger_line WHERE ledger_code = 'clearing'").await, before + 5_000);
+    assert_eq!(back.number("SELECT -sum(amount_minor)::bigint FROM billing.ledger_line WHERE ledger_code = 'credit'").await, 5_000);
+    let late = back.get(&path).await;
+    assert!(late["look"].as_str().unwrap().contains("another payment"), "{late}");
+    assert_eq!(late["provider_ref"], json!(one.psp));
+    copies.end(old).await;
+}

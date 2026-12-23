@@ -833,10 +833,7 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
     let club = settings::club(tx, pay.club_id).await?;
     let actor = provider_said(tx, pay.provider_account_id).await?;
     let open = matches!(pay.state.as_str(), "sent" | "unknown");
-    if let Some(number) = pay.found_ref.as_deref().filter(|_| pay.state == "paid" && pay.found_ref == pay.provider_ref)
-        && put_back::from_before(tx, id).await?
-        && by_word(tx, &pay, number, said).await?
-    {
+    if pay.state == "paid" && put_back::from_before(tx, id).await? && (by_word(tx, &pay, said).await? || not_taken_and_now(tx, &payer, &pay, said).await?) {
         return Ok(());
     }
     if pay.cause == "link" {
@@ -906,6 +903,7 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
     };
     match outcome {
         Outcome::Paid { provider_ref, amount_minor, currency } => {
+            free_number(tx, id, provider_ref).await?;
             if pay.state == "paid" {
                 return paid_already(tx, &payer, &pay, provider_ref, *amount_minor, currency).await;
             }
@@ -1065,9 +1063,73 @@ async fn paid_beside(tx: &mut PgConnection, page: &Pay) -> Result<bool> {
     .await?)
 }
 
-/// What the provider says about a payment that so far counts only because a person found it there as `number`. Its own
-/// word ends that. When it says something else, the payment goes on counting once and is listed for a person.
-async fn by_word(tx: &mut PgConnection, pay: &Pay, number: &str, said: &Said) -> Result<bool> {
+/// Whether payment `p` counts only because a person found it at the provider, which has said nothing itself so far.
+const BY_WORD: &str = "(p.state = 'paid' AND p.found_ref IS NOT NULL AND coalesce(p.provider_ref = p.found_ref, true) AND EXISTS (SELECT 1 FROM billing.put_back_ask WHERE id = p.id)
+   AND NOT EXISTS (SELECT 1 FROM billing.dispute WHERE payment_id = p.id) AND NOT EXISTS (SELECT 1 FROM billing.refund WHERE payment_id = p.id AND state <> 'failed')
+   AND NOT EXISTS (SELECT 1 FROM billing.payout_line WHERE payment_id = p.id))";
+
+/// The name of a taking back that a person said, and not the provider.
+const TAKEN_BACK: &str = "word:";
+
+/// A person says that a payment was not taken after all, which so far counts only by a person's word. It is owed again, and
+/// nothing goes to the provider. False when the payment is no such one.
+pub(super) async fn not_after_all(tx: &mut PgConnection, payer: &Payer, pay: &Pay, by: &Value, why: &str) -> Result<bool> {
+    let counts: bool = sqlx::query_scalar(fixed(format!("SELECT {BY_WORD} FROM billing.payment p WHERE id = $1"))).bind(pay.id).fetch_one(&mut *tx).await?;
+    let (Some(number), Some(amount), true) = (&pay.found_ref, pay.taken_minor, counts) else { return Ok(false) };
+    let why = format!("It was not taken after all: {why}");
+    let back = TakenBack { provider_ref: &format!("{TAKEN_BACK}{number}"), amount, state: "lost", reason: Some(&why), code: CANCELLED, by: Some(by) };
+    dispute_said(tx, payer, pay, back).await?;
+    // The number may belong to another payment.
+    sqlx::query("UPDATE billing.payment SET look = NULL, provider_ref = NULL, found_ref = NULL WHERE id = $1").bind(pay.id).execute(tx).await?;
+    Ok(true)
+}
+
+/// What the provider says about a payment after a person had said that it was not taken. Money that is there counts once.
+async fn not_taken_and_now(tx: &mut PgConnection, payer: &Payer, pay: &Pay, said: &Said) -> Result<bool> {
+    let back: Option<String> =
+        sqlx::query_scalar("SELECT provider_ref FROM billing.dispute WHERE payment_id = $1 AND state = 'lost' AND starts_with(provider_ref, $2)")
+            .bind(pay.id)
+            .bind(TAKEN_BACK)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(back) = back else { return Ok(false) };
+    let Said::Charge(Outcome::Paid { provider_ref, amount_minor, currency }) = said else { return Ok(true) };
+    if *currency != pay.currency || Some(*amount_minor) != pay.taken_minor {
+        let took = harbor_core::money::format(*amount_minor, currency);
+        let note = format!(
+            "Somebody said that this was not taken, and the provider now says that it took {took} {currency}, as {provider_ref}. Look at the provider."
+        );
+        look_again(tx, pay.id, &note).await?;
+        return Ok(true);
+    }
+    free_number(tx, pay.id, provider_ref).await?;
+    sqlx::query("UPDATE billing.payment SET provider_ref = $2 WHERE id = $1").bind(pay.id).bind(provider_ref).execute(&mut *tx).await?;
+    let there = TakenBack { provider_ref: &back, amount: *amount_minor, state: "won", reason: None, code: CANCELLED, by: None };
+    dispute_said(tx, payer, pay, there).await?;
+    if let Some(account) = pay.provider_account_id {
+        matching::learned(tx, account, provider_ref).await?;
+    }
+    Ok(true)
+}
+
+/// A number that the provider gives to this payment cannot be that of another one, which had it only by a person's word.
+async fn free_number(tx: &mut PgConnection, id: Uuid, provider_ref: &str) -> Result<()> {
+    let sql = format!(
+        "UPDATE billing.payment p SET provider_ref = NULL, version = p.version + 1, look = concat_ws(' ', p.look, $3) FROM billing.payment mine
+         WHERE mine.id = $1 AND p.id <> mine.id AND p.provider = mine.provider AND p.provider_ref = $2 AND {BY_WORD}"
+    );
+    let note = format!(
+        "Somebody found this at the provider as {provider_ref}, and the provider says that this number is another payment. Look at the provider again."
+    );
+    sqlx::query(fixed(sql)).bind(id).bind(provider_ref).bind(note).execute(tx).await?;
+    Ok(())
+}
+
+/// What the provider says about a payment that so far counts only because a person found it there. Its own word ends
+/// that. When it says something else, the payment goes on counting once and is listed for a person.
+async fn by_word(tx: &mut PgConnection, pay: &Pay, said: &Said) -> Result<bool> {
+    let counts: bool = sqlx::query_scalar(fixed(format!("SELECT {BY_WORD} FROM billing.payment p WHERE id = $1"))).bind(pay.id).fetch_one(&mut *tx).await?;
+    let Some(number) = pay.found_ref.as_deref().filter(|_| counts) else { return Ok(false) };
     let counts = format!("Harbor counts one payment, which somebody found there as {number}. Look at the provider again.");
     let note = match said {
         Said::Charge(Outcome::Paid { provider_ref, amount_minor, currency }) if provider_ref == number => {
@@ -1489,9 +1551,11 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
     match about {
         About::Charge { reference, provider_ref, outcome } => {
             // Only a payment made through this same account, so one club cannot speak for another.
-            let ours: Option<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM billing.payment WHERE provider_account_id = ANY($2) AND (id = $1 OR provider_ref = $3) ORDER BY coalesce(provider_ref = $3, false) DESC LIMIT 1",
-            )
+            // The number says more than the reference, unless it is there only because a person typed it.
+            let ours: Option<Uuid> = sqlx::query_scalar(fixed(format!(
+                "SELECT id FROM billing.payment p WHERE provider_account_id = ANY($2) AND (id = $1 OR provider_ref = $3)
+                 ORDER BY coalesce(provider_ref = $3, false) AND NOT {BY_WORD} DESC, coalesce(id = $1, false) DESC LIMIT 1"
+            )))
             .bind(reference)
             .bind(&same)
             .bind(provider_ref)
@@ -2118,6 +2182,9 @@ pub struct PaymentRow {
     /// Whether it was asked for before the database was put back. The provider told that database what became of it, so a
     /// person who finds it there says so, and it counts at once.
     pub asked_before: bool,
+    /// Whether it counts only because a person found it at the provider. Until the provider says it too, a person can say
+    /// that it was not taken after all, as `not_collected` to `/v1/billing/failures/{id}`.
+    pub by_word: bool,
     /// Until when the provider can still collect it, after it could not at first. From then on somebody has to
     /// decide, and marking it as looked at is not enough.
     pub collects_until: Option<DateTime<Utc>>,
@@ -2152,7 +2219,7 @@ fn rows() -> String {
     format!(
         "SELECT p.id, p.club_id, p.account_id, a.person_id, {PAYER} AS payer, p.how, m.label, p.amount_minor, p.taken_minor,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state <> 'failed') AS refunded_minor,
-           p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, p.found_ref, EXISTS (SELECT 1 FROM billing.put_back_ask WHERE id = p.id) AS asked_before, {COLLECTS_UNTIL} AS collects_until, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
+           p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, p.found_ref, EXISTS (SELECT 1 FROM billing.put_back_ask WHERE id = p.id) AS asked_before, {BY_WORD} AS by_word, {COLLECTS_UNTIL} AS collects_until, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
            (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone
          FROM billing.payment p JOIN billing.account a ON a.id = p.account_id LEFT JOIN billing.payment_method m ON m.id = p.method_id"
     )
@@ -2659,6 +2726,9 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .bind(id)
         .fetch_one(&mut **tx)
         .await?;
+    if pay.provider_account_id.is_some() && pay.provider_ref.is_none() && pay.found_ref.is_some() {
+        return Err(Error::conflict("The provider says that the number somebody found for this is another payment. See there first what became of this one."));
+    }
     if put_back::refund_waits(tx, id).await? {
         return Err(Error::conflict("This was given back before the database was put back. See at the provider what became of that first."));
     }
