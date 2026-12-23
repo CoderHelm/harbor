@@ -8,11 +8,11 @@ also: parent child guardian custody pick up partner spouse kids relationship con
 
 # Families and permissions
 
-Two things are kept apart. A **household** says who belongs together. **Who may do what** says what one person may do for another.
+Harbor keeps two things apart. A **household** says who belongs together. **Who may do what** says what one person may do for another.
 
 ![A household of three with the role of each](../images/household-light.webp)
 
-## Put people in one household
+## Set up a household
 
 1. Open one of them and choose **Household**.
 2. Press **Start a household**, or **Add a person** if there is one.
@@ -21,7 +21,7 @@ Two things are kept apart. A **household** says who belongs together. **Who may 
 
 If they are in another household, tick **Leaves the household they are in now**.
 
-## Say who may do what
+## Set permissions
 
 1. Under **Who may do what**, press **Add**.
 2. Choose the other person and what they are to each other.
@@ -31,7 +31,7 @@ If they are in another household, tick **Leaves the household they are in now**.
 
 A child whose parents live apart can be in one household, with both parents allowed to book and to pick up.
 
-## What can go wrong
+## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |

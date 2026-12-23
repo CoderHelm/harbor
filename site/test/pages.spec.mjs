@@ -99,7 +99,7 @@ test("the menu stands at the left edge under the logo, and the text has the midd
 });
 
 test("a link to the reference as it was finds the route, and so does an address that is gone", async ({ page }) => {
-  for (const [old, now] of [["/docs/api/people/#addPerson", "/docs/api/people/create-a-person/"], ["/docs/api/coaches/", "/docs/api/instructors/"], ["/docs/developers/keys-and-rules/#permissions", "/docs/api/authentication/#permissions"], ["/docs/developers/keys-and-rules/", "/docs/api/authentication/"], ["/docs/developers/errors/#409", "/docs/api/errors/#409"]]) {
+  for (const [old, now] of [["/docs/api/people/#addPerson", "/docs/api/people/create-a-person/"], ["/docs/api/coaches/", "/docs/api/instructors/"], ["/docs/developers/keys-and-rules/#permissions", "/docs/api/authentication/#permissions"], ["/docs/developers/keys-and-rules/#change-only-what-you-have-read", "/docs/api/repeating-a-request/#avoid-overwriting-changes"], ["/docs/developers/keys-and-rules/", "/docs/api/authentication/"], ["/docs/developers/errors/#409", "/docs/api/errors/#409"]]) {
     await page.goto("about:blank");
     await page.goto(old);
     await expect(page, old).toHaveURL(now);

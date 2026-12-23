@@ -488,5 +488,124 @@ export const FIELDS = {
 export const PLACES = {
   "path.id": "The id of the {thing}.", "path.turn": "The id of the switch.", "path.change": "The id of the change.", "path.gate": "The key of the gate, from the move.", "path.part": "The id of the part.", "path.kind": "The key of what is requested.", "path.day": "The day, such as `2030-01-15`.", "path.person": "The id of the person.", "path.line": "The id of the line.", "path.other": "The id of the other person.", "path.rule": "The id of the group's rule.", "path.source": "The name of the source.", "path.width": "The width you need, in pixels.",
   "query.club_id": "Only this club. `GET /v1/clubs` lists them.", "query.limit": "How many to return at a time.", "query.after": "The `next` of the page before.", "query.offset": "How many to skip.", "query.from": "The first day.", "query.to": "The last day.", "query.until": "The last day.", "query.search": "Words to look for.", "query.person_id": "Only this person.", "query.company_id": "Only this company.", "query.account_id": "Only this account.",
-  "header.If-Match": "The `version` you read, in double quotes. If the record has changed since, the response is `412`. See [Repeating a request safely](/docs/api/repeating-a-request/#change-only-what-you-have-read).",
+  "header.If-Match": "The `version` you read, in double quotes. If the record has changed since, the response is `412`. See [Repeating a request safely](/docs/api/repeating-a-request/#avoid-overwriting-changes).",
+};
+
+/**
+ * Invented values for the examples that are not recorded, by the name of the field, or of its shape and the field.
+ * The same club, people and amounts everywhere: Tidewater, June Harrow and 129.00 dollars.
+ */
+export const SAMPLES = {
+  // People
+  first_name: "June", last_name: "Harrow", preferred_name: "June", email: "june.harrow@example.com", "NewStaff.email": "lena.marsh@tidewater.example.com", "OwnWay.email": "lena.marsh@tidewater.example.com", "StaffWay.email": "lena.marsh@tidewater.example.com", phone: "+12125550134", birth_date: "1991-04-12",
+  person: "June Harrow", payer: "June Harrow", member: "June Harrow", instructor: "Rafael Moss",
+  by: "Lena Marsh", approved_by: "Lena Marsh", started_by: "Lena Marsh", lead: "Lena Marsh", owner: "Lena Marsh",
+  "PayerReady.name": "June Harrow", "SampleMember.name": "June Harrow", "Player.name": "June Harrow", "Coming.name": "June Harrow", "OffPayer.name": "June Harrow", "PaidFor.name": "June Harrow",
+  ".name": "Lena Marsh", "InstructorForm.name": "Rafael Moss", "DeskStaff.name": "Lena Marsh", "DeskStaffChoice.name": "Lena Marsh", "NewStaff.name": "Lena Marsh", "StaffProfile.name": "Lena Marsh", "Turn.name": "Tidewater Harbour",
+  "Side.live_memberships": 1, "Side.memberships": 2, "Side.notes": 2, "Side.old_ids": 1, "Side.ties": 2, "Merge.other_version": 3, "Side.version": 3, rights: "book_for",
+  "MergeStop.text": "One Family membership covers both records. Take one of them off it first.", settles: "Both are in Junior Sailing. It becomes one enrollment.", doubts: "The birth dates differ.",
+  reason: "Moving away", why: "Moving away", note: "Called on Monday",
+
+  // Clubs, classes and rooms
+  club: "Tidewater Harbour", home_club: "Tidewater Harbour", clubs: "Tidewater Harbour", company: "Saltmarsh Boats", currency: "USD", country: "US", time_zone: "America/New_York",
+  "NewClub.name": "Tidewater Harbour", "MoveChoice.name": "Tidewater Harbour", "Move.name": "Tidewater Harbour",
+  activity: "Mat Pilates", space: "Studio 1", "ActivityForm.name": "Mat Pilates", "ActivityForm.kind": "class", "GroupForm.name": "Pilates", "SpaceForm.name": "Studio 1", "SpaceForm.kind": "studio", "BookingFee.what": "Mat Pilates",
+  "SpotPlace.label": "A1", col_no: 1, row_no: 1, weekday: 1, "Hours.from": "09:00", "Hours.to": "17:00", minutes: 45, capacity: 12, turnover_minutes: 15, waitlist_size: 5, planned_sessions: 8,
+  "SeasonForm.name": "Winter 2030", "SeasonForm.kind": "term", "RollSeason.name": "Spring 2030", "OfferingForm.name": "Junior Sailing", "PartForm.name": "Tuesday group", programs: "Junior Sailing", "RuleForm.name": "Standard classes",
+  "LevelForm.name": "Level 2", "QualificationForm.name": "Pilates instructor", qualification_level: 2, "NewTeam.name": "Harbour Gulls", "Team.name": "Harbour Gulls",
+  "Team.played": 6, "Team.won": 4, "Team.drawn": 1, "Team.lost": 1, "Team.points": 13, "Team.scored": 17, "Team.conceded": 9, home: 3, away: 1, win_points: 3, draw_points: 1,
+  "ClassKind.name": "Weekly classes", "ClassKind.series": 42, "ClassKind.incoming": 3, "ClassKind.without_coach": 2, "ClassKind.without_room": 1, "ClassPart.part": "Coach", "ClassPart.before": "Lena Marsh", "ClassPart.after": "Rafael Moss",
+
+  // Plans, bills and payments: amounts are in cents
+  plan: "One Club", plans: "One Club", cadence: "monthly", amount_minor: 12900, total_minor: 12900, price_minor: 12900, net_minor: 12900, tax_minor: 0, fee_minor: 1500,
+  balance_minor: 12900, debit_minor: 12900, whole_minor: 12900, "SharedBill.amount_minor": 6450, here_minor: 12900, there_minor: 11900, "Sums.here_minor": 4216400, "Sums.there_minor": 4214400, "Sums.same": 183, "Cause.here_minor": 25800, "Cause.there_minor": 23800, "Compared.here_minor": 4216400, "Compared.there_minor": 4215400, "Compared.same": 182,
+  ledger_code: "income", default_ledger_code: "income", fee_ledger_code: "other_income", "LedgerAccount.code": "income", "LedgerAccount.name": "Membership income", "JournalRow.code": "receivable", "JournalRow.name": "Owed by members",
+  tax_category: "sales", default_tax: "sales", "TaxCategory.code": "sales", "TaxCategory.name": "Sales", "TaxRate.name": "Sales tax",
+  invoice_prefix: "INV-", credit_prefix: "CR-", grace_days: 3, terms_days: 14, refund_limit_minor: 10000, "DebtStep.after_days": 7, "UseGiftCard.code": "GIFT-7K2M-94QD",
+  "SettingsPart.code": "merchant", "SettingsPart.name": "Merchant account", "ProviderKind.code": "pretend", "ProviderKind.name": "Demo, with no real money", "ProviderAccount.key_name": "harbour", "ProviderAccount.state": "on", "DebtStep.action": "message",
+  "SharedBill.pays": "50 percent", "SharedBills.mark": "9f2c41d07ab35e8816c4f0aa",
+  "OpenPart.because": "The bill of 1 January from the previous system.",
+
+  // Content
+  "ContentKind.code": "plan", "ContentKind.name": "Plan", "ContentKind.plural": "Plans", "ContentKind.about": "What a member can join.", "ContentKind.section": "Memberships", "ContentKind.title_from": "name", "ContentKind.summary_from": "cadence",
+  "Content.kind": "plan", "ContentFound.kind": "plan", "ContentPreview.kind": "plan", "ContentRelated.kind": "plan", "ContentReleaseItem.kind": "plan", "ContentRow.kind": "plan", "ContentWaiting.kind": "plan", "NewContent.kind": "plan", "Published.kind": "plan",
+  "Content.title": "One Club", "ContentFound.title": "One Club", "ContentPreview.title": "One Club", "ContentRelated.title": "One Club", "ContentReleaseItem.title": "One Club", "ContentRow.title": "One Club", "ContentWaiting.title": "One Club", "ContentVersion.title": "One Club", "ContentComing.title": "One Club", "Published.title": "One Club",
+  summary: "Monthly, 129.00 USD", "ContentFact.label": "Billed", "ContentFact.value": "Monthly", "ContentField.name": "cadence", "ContentField.label": "Billed", "ContentChange.field": "cadence", "ContentChange.label": "Billed", "ContentRelated.field": "plans",
+  "ContentWrong.field": "name", "ContentWrong.message": "This is needed.", "ContentFound.message": "This is needed.", "ContentVersion.number": 3, "Published.number": 3, "ContentVersion.origin": "harbor", held_by: 184,
+  "ContentNewRelease.name": "Prices for January", "ContentRelease.name": "Prices for January", "ContentReleaseRow.name": "Prices for January", "ContentReleaseRow.items": 4, to_fix: 1,
+  alt: "Two people on a sailing boat", "ContentImageRow.name": "boat.jpg", "ContentNewImage.name": "boat.jpg", "ContentNewImage.size": 248000, "ContentImageRow.used": 2, largest: 10485760, "ContentSize.type": "image/webp", width: 1200, height: 800,
+
+  // Staff, keys and sign-in
+  "OwnRole.name": "Front desk", "OwnRole.about": "Members, bookings and check-in.", "RoleTerms.name": "Front desk", "RoleChange.role": "Front desk", "GroupRule.role": "Front desk", "GroupRule.label": "Front desk", group_value: "harbor-front-desk", permissions: "people.read",
+  "ApiKey.name": "Website", "MadeKey.name": "Website", "NewKey.name": "Website", key_prefix: "hbr_4fKq", way: "password", "OwnWay.name": "Password", "StaffWay.name": "Password", "StaffMember.name": "Lena Marsh", "StaffMember.email": "lena.marsh@tidewater.example.com",
+  "Provider.name": "Tidewater sign-in", "NewProvider.name": "Tidewater sign-in", "NewProvider.kind": "openid", "NewProvider.address": "https://harbor.tidewater.example.com", "Provider.kind": "openid", "Provider.address": "https://harbor.tidewater.example.com", ".address": "https://harbor.tidewater.example.com", "Trip.url": "https://login.tidewater.example.com/authorize?client_id=harbor-tidewater", "Begin.address": "https://harbor.tidewater.example.com", issuer: "https://login.tidewater.example.com", client_id: "harbor-tidewater", domains: "tidewater.example.com", proof_values: "mfa",
+  return_address: "https://harbor.tidewater.example.com/sign-in", "Return.state": "Yq7dV2mB0x", "LinkSignIn.token": "c0ZkN3pWb1R4", device: "Firefox on Windows", idle_minutes: 15, session_hours: 12, "HostedHelpFor.hours": 24, "UpdateTo.version": "0.9.0",
+
+  // Moving from another system
+  source_key: "M-10482", billing_day: 1, sample: 25, "Move.size": "small", "Move.notes": "The office is closed on Friday.",
+  "StepNow.key": "collect", "StepNow.who": "Whoever has the contract with your current provider", "SheetLine.starts_at": "06:30:00", "LineChoice.starts_at": "06:30", "ChangeBack.file": "people", "Incoming.file": "people", "ImportProblem.file": "people", "Refused.file": "people",
+  "ChangeBack.before": { phone: "+12125550111" }, "ChangeBack.after": { phone: "+12125550134" }, "Incoming.values": { phone: "+12125550134" }, "StepNow.title": "Collect", "Planned.key": "collect", "StepNow.todo": "Ask your current provider for the files on the list.", "StepNow.proof": "Harbor has received every kind of data you need.", "StepNow.evidence": "9 of 9 kinds of data are here.",
+  "Gate.title": "The data agrees", "Gate.evidence": "The last import is in, and it agrees with Harbor.",
+  "AskNow.key": "people", "AskNow.label": "Everyone you have a record of", "AskNow.called": "Member list", "AskNow.holds": "Member number, name and birth date.", "Asks.letter": "Hello, we are moving to another system and need these exports.",
+  "Need.field": "birth_date", "Need.message": "Say how dates are written.", "Need.table": "members.csv", "Unknown.field": "state", "Unknown.value": "On hold",
+  "TableKind.label": "People", "TableKind.about": "One row for each person.", "TableRecipe.name": "members.csv", "NewImportFile.name": "members.csv", "NewImportFile.size": 482000, "Sketch.name": "Move from the old system", "Example.name": "members.csv",
+  "Refused.key": "people-birth_date-1", "Refused.message": "This is not a date.", "Refused.lines": 212, "ImportProblem.message": "This is not a date.", "ImportProblem.severity": "refused", "ImportProblem.id": 1, "NewReason.key": "people-birth_date-1",
+  held_why: "There are 1210 people. The delivery before had 1840, and you asked to be told when more than 20% are gone.", every_minutes: 1440, full_every_days: 1, shrink_percent: 20,
+  file_name: "bills-january.csv", "NewComparison.csv": "member,amount\nM-10482,129.00", "NewProof.csv": "member,amount\nM-10482,129.00", payer_column: "member", amount_column: "amount", differ: 2, different: 2, not_found: 1, only_here: 1, only_there: 1,
+  "Cause.key": "plan:One Club:-1000", "Cause.title": "Everyone on One Club differs by the same amount", "Cause.advice": "Usually a price that changed in one of the two systems. Compare the price of the plan.",
+  "ChangeLine.field": "Phone", "ChangeLine.was": "+12125550111", "ChangeLine.now": "+12125550134", "Fact.label": "Members", "Fact.value": "1840",
+  "DayNow.changes": 14, "DayNow.incoming": 3, "DayNow.staff": 6, open_changes: 0, "RunBy.area": "people", "RunBy.name": "People", "RunBy.runner": "there",
+  "SheetLine.title": "Print the list of classes", "SheetLine.detail": "One copy for each desk.", "SheetLine.measured": false, "LineChoice.title": "Print the list of classes",
+
+  // One answer must not contradict itself: what is counted, what is left and what is said fit the state beside them.
+  starts_local: "2030-01-15T09:00", "ClassSession.starts_local": "2030-01-15T09:00", "Cover.starts_local": "2030-01-15T09:00", "Rental.starts_local": "2030-01-15T20:00", ends_at: "2030-01-15T14:45:00Z", expires_at: "2030-01-16T02:00:00Z", period_end: "2030-01-31", ends_on: "2030-03-31", "Unbilled.to": "2030-01-31", "OpenPart.to": "2030-01-31", "BilledHere.to": "2030-01-31", "Planned.to": "2030-01-18",
+  "Gap.why": "The room is closed that day.", "Season.name": "Winter 2030", "Rolled.sessions": 84, "ClassKind.sessions": 126,
+  "ClassSession.minutes": 45, "ClassSession.needs_coach": false, "Cover.minutes": 45, "Offering.name": "Junior Sailing", "Offering.activity": "Learn to Sail", "Offering.capacity": 24, "Offering.taken": 21, "Offering.planned_sessions": 10, "Offering.sessions": 10, "Meets.weekdays": [1],
+  "Enrolment.state": "enrolled", "Rental.purpose": "Choir practice",
+  "Company.agreements": 1, "Company.employees": 1, "Company.members": 1, "Agreement.used_by": 1,
+  "IncreaseRow.by": "Lena Marsh", "Increase.by": "Lena Marsh",
+  "Invoice.credit_notes": [], "Invoice.settlements": [], "Installment.amount_minor": 13020, "BillingAccount.entries": [], "BillingAccount.booking_fees": [], "BillingAccount.way_to_pay": "chosen",
+  "BillingRun.kind": "bill", "BillingRun.odd": [], "BillingRun.payers": 185, "BillingRun.total_minor": 4216404, "BillingRun.net_minor": 3900094, "BillingRun.tax_minor": 316310, "BillingRun.previous_minor": 3575658,
+  "Payment.refunds": [], "Payment.disputes": [], "DepositRow.payments": 0,
+  "ContentChecked.ready": false, "ContentRelease.ready": false, "ContentDraft.outdated": false, "ContentDraft.retires": false, "ContentVersion.retires": false, "ContentReleaseItem.retires": false, "ContentChange.long": false, "Content.missing": [], "Content.later": [],
+  "Import.held_why": [], "NewImportFile.name": "members.csv", "SendTo.name": "members.csv", "Feed.full_late": false, "Feed.waiting": 0, "RunBy.waits_to_charge": false, "Refused.rows": 1,
+  "AskNow.why": "Everything else points at a person by member number.", "AskNow.holds": "Member number, name and birth date.", "AskNow.state": "here", "AskNow.later": false, "AskNow.from_payments": false, "Asks.cannot_move": [["Passwords", "No system can read them back. Members choose a new one."]],
+  "SampleMember.changed_since": false, "SampleMember.why": ["Pays for somebody else"], "PassOver.reason": "One company pays by bank transfer and is checked by hand.", "NewReason.reason": "Test account", "ChangeBack.kind": "changed", "Turn.rehearsal": false, "Turn.state": "switched", "MoveRow.state": "switched", "Move.state": "switched",
+  "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.people": 6,
+  "DeskStaff.email": "lena.marsh@tidewater.example.com", "StaffProfile.email": "lena.marsh@tidewater.example.com", "OpenSession.locked": false, "Provider.people": 14, "Provider.state": "checked", "Arrived.purpose": "sign_in",
+};
+
+/**
+ * What a route leaves behind, where the answer of another route with the same shape says something else: after
+ * `commitPriceIncrease` the increase is no draft any more. Only for answers that are not recorded.
+ */
+export const AFTER = {
+  commitPriceIncrease: { state: "scheduling" },
+  answerRental: { state: "approved" },
+  takeCover: { state: "taken", taken_by: "Maya Lindqvist", taken_at: "2030-01-15T14:00:00Z", candidates: [] },
+  addGame: { kind: "game", name: "Harbour League", staff: [] },
+  setScore: { kind: "game", name: "Harbour League", staff: [], home_score: 3, away_score: 1 },
+  changeBillingRun: { state: "running" },
+  useGiftCard: { credit_minor: 5000 },
+  settlePayoutLine: { unmatched_minor: 0 },
+  publishRelease: { found: [], ready: true, published_at: "2030-01-15T14:00:00Z", items: [{ id: "01a2a01b-365b-7524-9e54-4ee67f35a849", kind: "plan", title: "One Club", summary: ["Monthly, 129.00 USD"], changes: [], retires: false, to_fix: 0 }] },
+  checkImport: { state: "checking", rows_done: 2410 },
+  loadImport: { state: "loading", rows_done: 2410 },
+  startMove: {
+    state: "preparing", turns: [],
+    gates: [{ key: "data", title: "The data agrees", passed: false, evidence: "Harbor and the files do not agree yet." }],
+    steps: [{ key: "collect", title: "Collect", who: "Whoever has the contract with your current provider", todo: "Ask your current provider for the files on the list.", proof: "Harbor has received every kind of data you need.", state: "doing", evidence: "Nothing has come in yet.", in_the_way: [{ step: "collect", message: "Still needed: Everyone you have a record of." }] }],
+  },
+  closeMove: { state: "closed" },
+  dropMove: { state: "dropped", turns: [] },
+  markSample: { state: "right" },
+  switchToHarbor: { state: "switching" },
+  stopSwitch: { state: "stopped" },
+  confirmOffBilling: { confirmed_at: "2030-01-15T14:00:00Z", confirmed_by: "Lena Marsh" },
+  switchBack: { state: "returning" },
+  waiveOpenPart: { state: "waived", reason: "Paid at the desk before the switch." },
+  settleChangeBack: { state: "harbor" },
+  inviteStaff: { state: "invited" },
+  revokeKey: { revoked_at: "2030-01-15T14:00:00Z" },
+  switchProviderOn: { state: "on" },
 };

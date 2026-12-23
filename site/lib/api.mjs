@@ -7,7 +7,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FIELDS, PLACES, REFERENCE } from "../reference.mjs";
+import { AFTER, FIELDS, PLACES, REFERENCE, SAMPLES } from "../reference.mjs";
 import { esc, noTags, slug } from "./html.mjs";
 import { codeBlock } from "./code.mjs";
 import { samples } from "./samples.mjs";
@@ -122,33 +122,56 @@ function fields(s, { sends = false, above = [], skip = [], like } = {}) {
   return own + (several ? `<div class="variants"><p>${own ? "And one of these forms:" : "One of these forms:"}</p>${several}</div>` : "");
 }
 
-/** Values for an answer nobody has recorded yet. */
-const SAMPLE = {
-  first_name: "June", last_name: "Harrow", preferred_name: "June", person: "June Harrow", payer: "June Harrow", holder: "June Harrow", member: "June Harrow", instructor: "Rafael Moss", by: "Lena Marsh", approved_by: "Lena Marsh", started_by: "Lena Marsh", reason_by: "Lena Marsh", email: "june.harrow@example.com", phone: "+12125550134",
-  club: "Tidewater Harbour", home_club: "Tidewater Harbour", clubs: "Tidewater Harbour", plan: "One Club", company: "Saltmarsh Boats", activity: "Mat Pilates", space: "Studio 1", currency: "USD", country: "US", time_zone: "America/New_York", cadence: "monthly", starts_local: "2030-01-15T09:30", reason: "Moving away", note: "Called on Monday", why: "Moving away", version: 3, minutes: 45, capacity: 12, amount_minor: 12900, total_minor: 12900, price_minor: 12900, net_minor: 12900, tax_minor: 0, fee_minor: 1500, birth_date: "1991-04-12", status: "active",
-};
-function madeUp(s = {}, { deep = 0, name = "", asks = true } = {}) {
-  const it = told(s), next = (n) => ({ deep: deep + 1, name: n, asks });
-  if (it.enum) return it.enum[0];
+const bodyOf = (op) => { const [type, content] = Object.entries(op.requestBody?.content ?? {})[0] ?? []; return { type, schema: content?.schema }; };
+const answerOf = (op) => { const [status, a] = Object.entries(op.responses).find(([s]) => s < 300) ?? Object.entries(op.responses)[0], [type, c] = Object.entries(a.content ?? {})[0] ?? []; return { status: Number(status), type, schema: c?.schema }; };
+/** What Harbor sent in the recorded answers for each field of a shape, and for each name of a field. Another answer is shown with the same values. */
+const SEEN = new Map();
+function look(s, value, shape = "") {
+  if (value === null || value === undefined || !s) return;
+  const it = told(s), at = it.name ?? shape;
+  if (Array.isArray(value)) { const items = (s.$ref ? SHAPES[nameOf(s.$ref)] : (s.oneOf?.find((x) => x.type !== "null") ?? s)).items; for (const v of value) look(items, v); return; }
+  if (typeof value !== "object" || !it.inside) return;
+  const m = merged(it.inside);
+  for (const [k, v] of Object.entries(value)) {
+    if (!m.properties[k]) continue;
+    if (v !== "" && v !== null && typeof v !== "object") for (const name of [`${at}.${k}`, k]) if (!SEEN.has(name)) SEEN.set(name, v);
+    look(m.properties[k], v);
+  }
+}
+for (const { id, op } of BY_ID.values()) if (EXAMPLES[id]) look(answerOf(op).schema, EXAMPLES[id].answer);
+
+const GENERAL = new Set(["name", "kind", "state", "title", "code", "label", "key", "value", "text", "about", "what", "type", "status", "role"]);
+/** An invented value for a field: the one from reference.mjs, one that Harbor sent, or the first that the code names, such as `open`. */
+function sample(shape, name, it) {
+  const fits = (v) => v !== undefined && (it.type === "any" || typeof v === ({ integer: "number", number: "number", boolean: "boolean" }[it.type] ?? "string")), full = `${shape}.${name}`;
+  const words = it.type === "string" ? [...(it.says ?? "").matchAll(/`([a-z][a-z_]*)`/g)].map((m) => m[1]) : [], named = words[0];
+  return [SAMPLES[full], SEEN.get(full), GENERAL.has(name) || /^(kind|state)$|_kind$|_state$/.test(name) || words.length > 1 ? named : undefined, SAMPLES[name], GENERAL.has(name) ? undefined : SEEN.get(name)].find(fits);
+}
+function madeUp(s = {}, { deep = 0, name = "", asks = true, shape = "" } = {}) {
+  const it = told(s), own = it.name ?? shape, next = (n) => ({ deep: deep + 1, name: n, asks, shape: own });
+  if (it.enum) return it.enum.includes(SAMPLES[`${shape}.${name}`]) ? SAMPLES[`${shape}.${name}`] : it.enum[0];
   if (/^array/.test(it.type) || it.type === "file") {
+    if (Array.isArray(SAMPLES[`${shape}.${name}`])) return SAMPLES[`${shape}.${name}`];
     const items = (s.$ref ? SHAPES[nameOf(s.$ref)] : (s.oneOf?.find((x) => x.type !== "null") ?? s)).items;
-    return deep > 2 || !items ? [] : [madeUp(items, next(name.replace(/ies$/, "y").replace(/s$/, "")))];
+    return deep > 2 || !items ? [] : [madeUp(items, { ...next(name), shape })];
   }
   if (it.inside && /^object/.test(it.type)) {
     const m = merged(it.inside), first = m.variants[0] ? merged(m.variants[0]) : { properties: {}, required: [] };
     const all = { ...m.properties, ...first.properties }, must = [...m.required, ...first.required];
     return deep > 3 ? {} : Object.fromEntries(Object.entries(all).filter(([k]) => must.includes(k)).map(([k, v]) => [k, madeUp(v, next(k))]));
   }
-  if (it.type === "uuid") return asks ? `{${name.replace(/_id$/, "") || "id"}}` : "01a2a01b-365b-7524-9e54-4ee67f35a849";
-  if (SAMPLE[name] !== undefined && typeof SAMPLE[name] === (it.type === "integer" ? "number" : it.type === "boolean" ? "boolean" : "string")) return SAMPLE[name];
-  return { date: "2030-01-15", "date and time": "2030-01-15T14:00:00Z", integer: 1, number: 1, boolean: true, object: {} }[it.type] ?? (/^map/.test(it.type) ? {} : "string");
+  if (it.type === "uuid") return asks ? `{${name.replace(/_id$/, "").replace(/ies$/, "y").replace(/([^s])s$/, "$1") || "id"}}` : "01a2a01b-365b-7524-9e54-4ee67f35a849";
+  const known = /^date/.test(it.type) ? SAMPLES[`${shape}.${name}`] ?? SAMPLES[name] : sample(shape, name, it);
+  if (known !== undefined) return known;
+  if (/^(string|integer)/.test(it.type)) MISSING.add(`${shape}.${name}`);
+  return { date: "2030-01-15", "date and time": "2030-01-15T14:00:00Z", integer: /_minor$/.test(name) ? 12900 : 1, number: 1, boolean: true, object: {}, any: {} }[it.type] ?? (/^map/.test(it.type) ? {} : name.replaceAll("_", " "));
 }
+/** Fields that show their own name, because reference.mjs has no value for them. `node lib/api.mjs` lists them. */
+const MISSING = new Set();
 
 /** A request in each language, under a tab. */
 const tabs = (all) => `<div class="tabs panel">${all.map(([name, code, lang]) => `<section data-tab="${name}"><p class="tab-name">${name}</p>${codeBlock(code, lang)}</section>`).join("")}</div>`;
 
-const bodyOf = (op) => { const [type, content] = Object.entries(op.requestBody?.content ?? {})[0] ?? []; return { type, schema: content?.schema }; };
-const answerOf = (op) => { const [status, a] = Object.entries(op.responses).find(([s]) => s < 300) ?? Object.entries(op.responses)[0], [type, c] = Object.entries(a.content ?? {})[0] ?? []; return { status: Number(status), type, schema: c?.schema }; };
 const isJson = (type) => /json/.test(type ?? "");
 
 /** A body in which something may be sent and nothing must is shown with its first field. */
@@ -156,19 +179,25 @@ function something(schema) {
   const body = madeUp(schema), [first] = Object.entries(merged(schema).properties);
   return first && !Array.isArray(body) && !Object.keys(body).length ? { [first[0]]: madeUp(first[1], { deep: 1, name: first[0] }) } : body;
 }
-function request({ path: address, method: verb, op, id }) {
+export function request({ path: address, method: verb, op, id }) {
   const asks = ASKS.get(id), by = asks?.person ? "person" : asks?.open ? "none" : "key";
   if (EXAMPLES[id]) return { by, ...EXAMPLES[id] };
   const path = address.replace("{id}", `{${(thingOf(address) ?? "id").replace("person's place in the", "place in").replace(/\W+/g, "_")}}`);
   const { type, schema } = bodyOf(op), back = answerOf(op);
   const query = (op.parameters ?? []).filter((p) => p.in === "query" && p.required).map((p) => `${p.name}=${madeUp(p.schema, { name: p.name })}`).join("&");
-  return { by, method: verb, path: path + (query && `?${query}`), body: isJson(type) ? something(schema) : undefined, key: verb !== "GET", version: (op.parameters ?? []).some((p) => p.name === "If-Match") ? 3 : null, file: back.type && !isJson(back.type) ? { "text/csv": "file.csv", "application/zip": "file.zip", "image/jpeg": "image.jpg" }[back.type] ?? "file" : undefined };
+  return { by, method: verb, path: path + (query && `?${query}`), body: isJson(type) ? something(schema) : undefined, key: verb !== "GET", version: takesVersion(op) ? SENT : null, file: back.type && !isJson(back.type) ? { "text/csv": "file.csv", "application/zip": "file.zip", "image/jpeg": "image.jpg" }[back.type] ?? "file" : undefined };
 }
+/** The version that a made request says it has read. */
+const SENT = 3;
+const takesVersion = (op) => (op.parameters ?? []).some((p) => p.name === "If-Match");
+/** A change makes the version one higher than the one that was sent, on the record and on the part of it that was changed. */
+const raised = (v) => (Array.isArray(v) ? v.map(raised) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "version" && typeof x === "number" ? SENT + 1 : raised(x)])) : v);
 /** What was answered when it was recorded, or else values that fit the description. */
-function response(r) {
+export function response(r) {
   const e = EXAMPLES[r.id], { status, type, schema } = answerOf(r.op);
   if (e) return { status: e.status, value: e.answer, recorded: true };
-  return { status, value: isJson(type) && schema ? madeUp(schema, { asks: false }) : undefined, type };
+  const made = isJson(type) && schema ? madeUp(schema, { asks: false }) : undefined, value = AFTER[r.id] ? { ...made, ...AFTER[r.id] } : made;
+  return { status, value: takesVersion(r.op) ? raised(value) : value, type };
 }
 const NAMES = { 200: "OK", 201: "Created", 202: "Accepted", 204: "No content", 303: "See other", 304: "Not modified", 400: "Bad request", 401: "Unauthorized", 403: "Forbidden", 404: "Not found", 409: "Conflict", 412: "Precondition failed", 422: "Unprocessable", 428: "Precondition required" };
 const show = (v) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
@@ -281,4 +310,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const all = unexplained(), none = all.filter((f) => !f.site), by = Map.groupBy(none, (f) => f.shape);
   console.log(`${all.length} fields have no explanation in the code. ${all.length - none.length} of them have a general one from reference.mjs. These ${none.length} have none:\n`);
   for (const [shape, list] of [...by].sort(([a], [b]) => a.localeCompare(b))) console.log(`${shape}: ${list.map((f) => f.field).join(", ")}`);
+  for (const r of RESOURCES) { resourcePage(r); r.routes.forEach(routePage); }
+  console.log(`\n${MISSING.size} fields have no example value in reference.mjs: ${[...MISSING].join(", ") || "none"}`);
 }

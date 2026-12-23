@@ -1575,6 +1575,34 @@ async fn a_team_closes_itself_and_is_gone_after_a_month(pool: PgPool) {
     s.end().await;
 }
 
+/// How many hold a lock of their own in the main database.
+async fn locks(s: &Server) -> i64 {
+    let sql = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+    sqlx::query_scalar(sql).fetch_one(&s.main.pool).await.unwrap()
+}
+
+/// A round that finds the lock held does nothing, so the lock has to be free as soon as the round before is over.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_next_round_can_begin_at_once(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut held = (0, 0, 0);
+    for _ in 0..40 {
+        s.teams.keep().await.unwrap();
+        held.0 += locks(&s).await;
+        s.teams.copy_all(None).await.unwrap();
+        held.1 += locks(&s).await;
+    }
+    // Also after a round that failed.
+    sqlx::query("ALTER TABLE platform.team_database RENAME TO away").execute(&s.main.pool).await.unwrap();
+    for _ in 0..40 {
+        assert!(s.teams.keep().await.is_err());
+        held.2 += locks(&s).await;
+    }
+    sqlx::query("ALTER TABLE platform.away RENAME TO team_database").execute(&s.main.pool).await.unwrap();
+    assert_eq!(held, (0, 0, 0), "after keeping, after copying, after failing");
+    s.end().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_team_nobody_uses_is_told_and_then_closed(pool: PgPool) {
     let s = Server::new(pool).await;

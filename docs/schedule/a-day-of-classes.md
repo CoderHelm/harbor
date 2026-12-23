@@ -38,6 +38,6 @@ In the week you can also drag a class to another time. If people are booked, Har
 
 Everybody loses their place, and sessions used from a pack come back. **Harbor sends no message.** Call or write to the people yourself.
 
-## What can go wrong
+## Troubleshooting
 
 A room cannot hold two classes at one time, and a coach cannot be in two places. If you try, Harbor names the other class and saves nothing. Choose another time, room or coach.

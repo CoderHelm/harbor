@@ -4,7 +4,7 @@ also: restore snapshot recover disaster lost point in time
 
 # Back up and restore
 
-You have nothing to switch on. AWS backs the database up all the time, and one copy is kept when you delete Harbor. This page says how to get it back.
+Backups need no setup. AWS backs the database up all the time, and one copy is kept when you delete Harbor. This page says how to restore it.
 
 | Copy | Made | Kept |
 | --- | --- | --- |
@@ -15,14 +15,14 @@ You have nothing to switch on. AWS backs the database up all the time, and one c
 
 Within the 35 days, Aurora can go back to [any moment](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Managing.Backups.html), not only to a nightly copy.
 
-## Starting from a snapshot
+## Restore from a snapshot
 
 Install again with `RestoreFromSnapshot` set to the name of the snapshot. In the browser it is under **Database** when you create the stack. Harbor comes up with everything the snapshot held.
 
 > [!WARNING]
 > Never change `RestoreFromSnapshot` on a running install. It replaces the database.
 
-## Going back to a moment
+## Restore to a point in time
 
 Aurora always restores into a new database cluster and leaves the running one alone.
 
@@ -31,11 +31,11 @@ Aurora always restores into a new database cluster and leaves the running one al
 3. Install Harbor under a second name with `RestoreFromSnapshot` set to that snapshot.
 4. Look at it, and decide which of the two to keep.
 
-## What is not in a snapshot
+## What a snapshot leaves out
 
 - **Staff sign-in.** Staff are in Amazon Cognito. After installing from a snapshot, the first admin gets a new first password by email and the others are added again.
 - **Files.** Uploaded files are deleted after seven days in any case. The bucket also keeps past events, and it stays when the stack is deleted unless you chose otherwise.
 
-## Rehearse it
+## Test a restore
 
 A backup nobody has restored is a hope. Before you rely on Harbor, install a second copy from a snapshot, sign in, look at a few members, and delete it again.

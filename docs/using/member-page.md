@@ -7,7 +7,7 @@ also: profile account overview balance owed card on file payment method history
 
 # The member page
 
-One page has everything about a person: the membership, the family, how they pay, and what was changed.
+The member page has everything about a person: the membership, the family, how they pay, and what was changed.
 
 ![The page of a member with a family membership: plan, status, who it covers, the next payment and who pays](../images/member-light.webp)
 
@@ -22,7 +22,7 @@ Look at the top first. **If something is wrong, it is there in red**, above the 
 | Numbers | The card number, and the numbers the person had in your current system |
 | Notes | What staff wrote, with the name and the date |
 
-## The views
+## Views
 
 - **Overview** is what you see above.
 - **Household** is where you [change the family](../members/households.md) and who may do what.

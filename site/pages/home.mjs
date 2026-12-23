@@ -5,27 +5,25 @@ import { esc } from "../lib/html.mjs";
 
 const PHOTOS = join(import.meta.dirname, "../photos");
 
-/** A change to a membership and its response, as site/record/examples.json has them. */
-const CALL = `curl -X POST $HARBOR/v1/memberships/$MEMBERSHIP/changes \\
+/** A day of classes and its response, shortened from site/record/examples.json. */
+const CALL = `curl -G "$HARBOR/v1/schedule" \\
   -H "X-Api-Key: $HARBOR_KEY" \\
-  -H "Idempotency-Key: freeze-june-harrow" \\
-  -H 'If-Match: "1"' \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "kind": "freeze",
-    "freeze_kind": "ordinary",
-    "on": "2027-01-01",
-    "until": "2027-01-31",
-    "reason": "Away for work"
-  }'`;
+  -d club_id=$CLUB \\
+  -d from=2026-12-23 \\
+  -d to=2026-12-23`;
 const ANSWER = `{
-  "id": "01a2a01f-e2a0-72af-9b89-567869ae959c",
-  "membership_id": "01a2a01f-e19e-77ee-9712-88fd365e584d",
-  "title": "Freeze",
-  "text": "Ordinary freeze until 2027-01-31, 15.00 USD a month.",
-  "on": "2027-01-01",
-  "state": "scheduled",
-  "version": 2
+  "time_zone": "America/New_York",
+  "sessions": [
+    {
+      "name": "Ride 45",
+      "space": "Ride Room",
+      "starts_local": "2026-12-23T06:00",
+      "minutes": 45,
+      "capacity": 20,
+      "taken": 17,
+      "state": "published"
+    }
+  ]
 }`;
 
 /** The front page. It has one look, for every reader. Its pictures of the product are made by shots/home.mjs. */
@@ -37,17 +35,18 @@ export function home({ file, code }) {
     const one = at(`app/${name}-1x.webp`), two = at(`app/${name}-2x.webp`), path = join(PHOTOS, `app/${phone}-2x.webp`), small = existsSync(path) && file(path);
     return `<picture class="screen">${small ? `<source media="(max-width: 700px)" srcset="${small.url}" ${size(small, 2)}>` : ""}<img src="${one.url}" srcset="${one.url} ${one.size[0]}w, ${two.url} ${two.size[0]}w" sizes="${wide}" ${size(one)} alt="${esc(alt)}" ${first ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"></picture>`;
   };
-  const lanes = [1200, 2400, 3888].map((w) => [at(`lanes-${w}.webp`), w]);
+  const gym = [1200, 2400, 3840].map((w) => [at(`gym-${w}.webp`), w]);
   const go = `<p class="go"><a class="button main" href="${DEMO.live ? DEMO.url : "/docs/try-it/"}">Open the demo</a><a class="button" href="/docs/">Read the docs</a></p>`;
   const facts = (rows) => `<dl class="facts-of">${rows.map(([name, text]) => `<div><dt>${name}</dt><dd>${text}</dd></div>`).join("")}</dl>`;
 
   return `
-<section class="opening"><div class="wrap">
+<section class="opening">
+<img class="photo" src="${gym[1][0].url}" srcset="${gym.map(([f, w]) => `${f.url} ${w}w`).join(", ")}" sizes="(max-width: 700px) 1200px, 100vw" ${size(gym[1][0])} alt="" fetchpriority="high" decoding="async">
+<div class="wrap">
   <h1>Club management software for members, billing and classes</h1>
   <div><p class="lead">One system for every club you run. Harbor is open source and runs in your own AWS account.</p>${go}</div>
 </div></section>
 <div class="stage">
-  <img class="water" src="${lanes[1][0].url}" srcset="${lanes.map(([f, w]) => `${f.url} ${w}w`).join(", ")}" sizes="(max-width: 700px) 1200px, max(100vw, 2400px)" ${size(lanes[1][0])} alt="" fetchpriority="high" decoding="async">
   <div class="wrap">${screen("week", "The schedule of one club for a week, with the time, the coach and the number of people booked for each class", { wide: "(max-width: 1408px) calc(100vw - 64px), 1344px", first: true })}</div>
 </div>
 
@@ -111,10 +110,10 @@ export function home({ file, code }) {
 <section class="part line"><div class="wrap">
   <div class="across">
     <h2>Connect your website and your other systems</h2>
-    <div><p>Look up members, change memberships and book classes from your own software. Each key can do only what you allow, and its changes are in the audit log under its name.</p>
+    <div><p>Show the schedule on your own website, look up members and book classes from your own software. Each key can do only what you allow, at the clubs you choose, and its changes are in the audit log under its name.</p>
     <p class="more"><a href="/docs/api/">API reference</a><a href="${REPO}">Source code on GitHub</a></p></div>
   </div>
-  <div class="calls">${code(CALL, 'sh title="Freeze a membership"')}${code(ANSWER, 'json title="Response"')}</div>
+  <div class="calls">${code(CALL, 'sh title="List the classes of a day"')}${code(ANSWER, 'json title="Response"')}</div>
 </div></section>
 
 <section class="part tint last"><div class="wrap across">
