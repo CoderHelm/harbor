@@ -2,11 +2,8 @@
 //! A new route takes a step in tests/lines, in the file of its area, or a place in `NO_LINE` with the reason.
 #![allow(clippy::unwrap_used)]
 
-#[allow(dead_code)]
 mod billing_help;
-#[allow(dead_code)]
 mod common;
-#[allow(dead_code)]
 mod town;
 #[path = "lines/access.rs"]
 mod walk_access;
