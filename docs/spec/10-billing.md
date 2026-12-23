@@ -139,7 +139,7 @@ A run made to compare works out a month as if Harbor had billed all along, and c
 | `pending` | On its way, as a bank payment is for some days |
 | `paid` | Taken, and in the ledger |
 | `declined` | The bank said no |
-| `missed` | The provider never had it, and nothing was taken |
+| `missed` | The provider never had it, or somebody looked there and did not find it. Nothing was taken |
 
 A provider remembers a charge's key only for some days. A charge or refund older than 20 hours is therefore only ever looked up, and never sent again.
 
@@ -283,6 +283,8 @@ Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Who
 - To give a page up, Harbor asks the provider to close it and then asks how it stands. The provider has to say that it is closed, and to say so again at least 30 minutes later. The wait is there for a payment that was begun just before the closing and is still being confirmed with the bank, which takes minutes. The length is Harbor's own choice.
 - A provider that says the page was paid counts, also before its notice. The payment is on its way and holds everything else back until the notice brings the provider's reference. Whatever the provider says of the page afterwards does not undo that.
 - What is still open after a day, because the notice is missing or the provider does not answer, is listed for a person every day. Whoever may give refunds can then let go of it (`POST /v1/payments/{id}/let-go`), after saying that they looked in the provider's own records and what they found. That is audited. It is refused while the provider says that the page was paid.
+- A card reader is asked what became of a payment it gave no answer for. When it does not know the payment, that counts as "not taken" only from 5 minutes to 36 hours after it was asked for, because a reader may have forgotten an older one that was paid. After that the provider's notice decides.
+- Any payment without an answer is listed for a person after two days, and can be let go in the same way. Until then nothing else is charged, whether by a run, a step of a debt, a page, the desk or another reader. If the money is reported after all, it is recorded and listed again.
 - A bank that says no on the page changes nothing. The payer can try another card there.
 - A run bills a payer who has a page open like everybody else, and does not charge them. That is no debt. Once the page has ended, Harbor charges that bill by itself, once. A try to collect a debt that meets an open page waits in the same way and is not used up.
 - Harbor tries one card or account by itself once on a club's day. What follows a try, such as a message or no more access, waits until the try was made and answered. When a bill that had to wait and a step of a debt meet, the first takes that day and the other the next, and neither is lost. On a day a run is at work it charges first. Two runs on one day both charge, unless the first charge did not go through. A person who presses the button is not held to this.

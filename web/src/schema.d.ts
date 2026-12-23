@@ -3435,7 +3435,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop waiting for a page, after looking in the provider's own records. Until then nothing else is charged. It is possible once the payment is listed, which is after a day. */
+        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. A page to pay on can be let go once the payment is listed, which is after a day, and any other payment after two days without an answer. */
         post: operations["letGoOfPayment"];
         delete?: never;
         options?: never;

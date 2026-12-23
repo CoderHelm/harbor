@@ -359,6 +359,9 @@ pub(super) async fn pretend_notice(app: &App, account: Uuid, notice: &Notice) ->
     Ok(())
 }
 
+/// After this long without an answer a person looks for a charge at the provider.
+pub(super) const NO_ANSWER: chrono::TimeDelta = chrono::TimeDelta::days(2);
+
 /// Whether something was asked for so long ago that it must not be asked for again.
 fn old(asked_at: DateTime<Utc>) -> bool {
     Utc::now() - asked_at > provider::KEYS_LAST
@@ -733,17 +736,21 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
             if pay.state != "unknown" && !(pay.state == "sent" && (old(pay.created_at) || pay.terminal_id.is_some())) {
                 return Ok(());
             }
-            let text = "It never reached the provider, and nothing was taken.";
-            sqlx::query("UPDATE billing.payment SET state = 'missed', decline_text = $2, settled_at = now(), version = version + 1 WHERE id = $1")
-                .bind(id)
-                .bind(text)
-                .execute(&mut *tx)
-                .await?;
-            item_said(tx, &pay, "declined", Some(text)).await?;
-            failures::note(tx, &pay, failures::Heard { kind: "declined", code: "provider", answer_by: None }).await?;
-            debts::look(tx, &club, payer.id).await
+            not_taken(tx, &club, &pay, "It never reached the provider, and nothing was taken.").await
         }
     }
+}
+
+/// Ends the wait for a charge that is known not to have been taken. The payer must be held.
+pub(super) async fn not_taken(tx: &mut PgConnection, club: &Club, pay: &Pay, text: &str) -> Result<()> {
+    sqlx::query("UPDATE billing.payment SET state = 'missed', decline_text = $2, look = NULL, settled_at = now(), version = version + 1 WHERE id = $1")
+        .bind(pay.id)
+        .bind(text)
+        .execute(&mut *tx)
+        .await?;
+    item_said(tx, pay, "declined", Some(text)).await?;
+    failures::note(tx, pay, failures::Heard { kind: "declined", code: "provider", answer_by: None }).await?;
+    debts::look(tx, club, pay.account_id).await
 }
 
 /// Posts money that was taken, and puts it against what the payer owes.

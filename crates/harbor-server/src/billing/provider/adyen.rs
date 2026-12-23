@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use chrono::{Months, NaiveDate, SecondsFormat, Utc};
+use chrono::{Months, NaiveDate, SecondsFormat, TimeDelta, Utc};
 use harbor_core::money;
 use harbor_core::paying::Listed;
 use serde_json::{Value, json};
@@ -20,6 +20,11 @@ const VERSION: &str = "v72";
 const DEBITS: &[&str] = &["ach", "sepadirectdebit", "directdebit_GB", "eft_directdebit_CA", "eftpad"];
 /// Waiting for somebody to hold a card to a terminal.
 const AT_DESK: Duration = Duration::from_secs(170);
+/// For this long a request can still be on its way to a terminal.
+const TERMINAL_HEARS: TimeDelta = TimeDelta::minutes(5);
+/// A terminal tells requests of the last 48 hours apart. One it does not know after that may have
+/// been paid all the same, so its word is only taken well within that time.
+const TERMINAL_REMEMBERS: TimeDelta = TimeDelta::hours(36);
 
 /// Where a club's account is. Kept with the account, since none of it is secret.
 pub struct Place {
@@ -802,11 +807,17 @@ impl Provider for Adyen {
         if let Some(said) = status.pointer("/RepeatedMessageResponse/RepeatedResponseMessageBody/PaymentResponse") {
             return at_terminal(said, &desk.charge.currency);
         }
-        match text(status, "/Response/ErrorCondition").as_deref() {
-            // The terminal never began it. Soon after asking, the request may still be on its way.
-            Some("NotFound") if Utc::now() - desk.charge.asked_at > chrono::TimeDelta::minutes(5) => Answer::Charge(Outcome::Never),
-            _ => Answer::Unknown { why: "The terminal has not finished.".into() },
+        if text(status, "/Response/ErrorCondition").as_deref() != Some("NotFound") {
+            return Answer::Unknown { why: "The terminal has not finished.".into() };
         }
+        let ago = Utc::now() - desk.charge.asked_at;
+        if ago > TERMINAL_REMEMBERS {
+            return Answer::Unknown { why: "Too much time has passed for the terminal to know. Look for the payment in Adyen's own pages.".into() };
+        }
+        if ago > TERMINAL_HEARS {
+            return Answer::Charge(Outcome::Never);
+        }
+        Answer::Unknown { why: "The request may still reach the terminal.".into() }
     }
 }
 

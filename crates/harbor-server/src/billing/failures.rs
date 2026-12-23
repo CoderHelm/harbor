@@ -227,16 +227,19 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
 /// How long a payment is usually on its way at most.
 const ON_ITS_WAY: &str = "10 days";
 
-/// Lists payments that have been on their way for far longer than usual. They stay what they are:
+/// Lists payments that have been on their way for far longer than usual, or that nobody has an answer for. They stay what they are:
 /// not paid, not owed again, and not charged a second time.
 pub(crate) async fn daily(app: &App, club: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let late: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
-        "UPDATE billing.payment SET look = $3, version = version + 1 WHERE club_id = $1 AND state = 'pending' AND cause <> 'link' AND look IS NULL AND created_at < now() - $2::interval RETURNING id, account_id, version",
+        "UPDATE billing.payment SET look = CASE state WHEN 'pending' THEN $3 ELSE $4 END, version = version + 1
+         WHERE club_id = $1 AND cause <> 'link' AND look IS NULL AND ((state = 'pending' AND created_at < now() - $2::interval) OR (state = 'unknown' AND created_at < $5)) RETURNING id, account_id, version",
     )
     .bind(club)
     .bind(ON_ITS_WAY)
     .bind("This has been on its way for much longer than usual. Look at the provider what became of it. Until it is known, nothing else is charged.")
+    .bind("Nobody knows whether this was taken. Look for it at the provider, and let go of it if it is not there. Until then, nothing else is charged.")
+    .bind(Utc::now() - payments::NO_ANSWER)
     .fetch_all(&mut *tx)
     .await?;
     for (id, account, version) in late {

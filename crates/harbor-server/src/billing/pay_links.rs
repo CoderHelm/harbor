@@ -479,7 +479,25 @@ pub struct LetGo {
     pub reason: String,
 }
 
-/// Stop waiting for a page, after looking in the provider's own records. Until then nothing else is charged. It is possible once the payment is listed, which is after a day.
+const LET_GO: &str = "Somebody looked at the provider and let go of it.";
+
+async fn may_let_go(tx: &mut PgConnection, pay: &Pay) -> Result<()> {
+    let page: Option<(Option<String>, Option<DateTime<Utc>>)> =
+        sqlx::query_as("SELECT page_state, listed_at FROM billing.method_link WHERE payment_id = $1").bind(pay.id).fetch_optional(&mut *tx).await?;
+    let Some((page_state, listed_at)) = page.filter(|_| matches!(pay.state.as_str(), "sent" | "unknown" | "pending")) else {
+        return Err(Error::conflict("Nothing waits for this payment."));
+    };
+    // One that is unknown was paid in another currency, and is given back at the provider.
+    if pay.state != "unknown" && page_state.as_deref() == Some("done") {
+        return Err(Error::conflict("The provider says that this was paid. Have it send its notice again."));
+    }
+    if pay.state != "unknown" && listed_at.is_none() {
+        return Err(Error::conflict("Harbor still asks the provider about this. A person can let go of it after a day."));
+    }
+    Ok(())
+}
+
+/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. A page to pay on can be let go once the payment is listed, which is after a day, and any other payment after two days without an answer.
 #[utoipa::path(post, path = "/v1/payments/{id}/let-go", operation_id = "letGoOfPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = LetGo,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LetGo>) -> Result<Json<Payment>> {
@@ -493,19 +511,19 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::invalid("looked_there", "Look for this payment at the provider first. If it was paid there, letting go could charge them twice."));
     }
     let found = super::invoices::reason(&body.reason)?;
-    let page: Option<(Option<String>, Option<DateTime<Utc>>)> =
-        sqlx::query_as("SELECT page_state, listed_at FROM billing.method_link WHERE payment_id = $1").bind(id).fetch_optional(&mut *tx).await?;
-    let Some((page_state, listed_at)) = page.filter(|_| pay.cause == "link" && matches!(pay.state.as_str(), "sent" | "unknown" | "pending")) else {
-        return Err(Error::conflict("Nothing waits for this payment."));
-    };
-    // One that is unknown was paid in another currency, and is given back at the provider.
-    if pay.state != "unknown" && page_state.as_deref() == Some("done") {
-        return Err(Error::conflict("The provider says that this was paid. Have it send its notice again."));
+    if pay.cause == "link" {
+        may_let_go(&mut tx, &pay).await?;
+        over(&mut tx, id, LET_GO).await?;
+    } else {
+        if pay.state != "unknown" {
+            return Err(Error::conflict("Nothing waits for this payment."));
+        }
+        if Utc::now() - pay.created_at < payments::NO_ANSWER {
+            return Err(Error::conflict("Harbor still asks the provider about this. A person can let go of it after two days."));
+        }
+        let club = settings::club(&mut tx, pay.club_id).await?;
+        payments::not_taken(&mut tx, &club, &pay, LET_GO).await?;
     }
-    if pay.state != "unknown" && listed_at.is_none() {
-        return Err(Error::conflict("Harbor still asks the provider about this. A person can let go of it after a day."));
-    }
-    over(&mut tx, id, "Somebody looked at the provider and let go of it.").await?;
     let what = json!({ "looked_there": true, "reason": found, "amount_minor": pay.amount_minor, "currency": pay.currency });
     audit(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), payer.person_id, None, Some(what)).await?;
     event(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
