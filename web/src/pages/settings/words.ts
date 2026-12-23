@@ -57,7 +57,7 @@ export function detail(e: Entry): string[] {
   const [before, after] = [(e.before ?? {}) as Record<string, unknown>, (e.after ?? {}) as Record<string, unknown>];
   if (e.action === "staff.invited") return [roles(after.roles)];
   if (e.action === "staff.changed" && "roles" in after) return [`${roles(before.roles)}, now ${roles(after.roles)}`];
-  if (e.action === "person.email_changed") return [`${before.email ?? "No email"}, now ${after.email ?? "none"}`];
+  if (e.action === "person.email_changed" && (before.email || after.email)) return [`${before.email ?? "No email"}, now ${after.email ?? "none"}`];
   if (e.action === "role.changed") {
     const [was, now] = [(before.permissions ?? []) as string[], (after.permissions ?? []) as string[]];
     const [more, less] = [now.filter((p) => !was.includes(p)), was.filter((p) => !now.includes(p))];

@@ -10,7 +10,7 @@ REVOKE UPDATE ON billing.ledger_entry, platform.audit_log, catalog.version, cata
 GRANT USAGE ON SCHEMA members TO harbor_app;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA members TO harbor_app;
 GRANT DELETE ON members.attempt, members.session, members.token, members.rate, members.proof_used, members.passkey, members.password, members.identity, members.visit, members.trip, members.consent, members.own_sign_in, members.handle, members.old_password TO harbor_app;
-GRANT DELETE ON people.email_decision TO harbor_app;
+GRANT DELETE ON people.email_decision, people.emergency_contact TO harbor_app;
 -- These rows are worked out from a membership's changes, which are never removed.
 GRANT DELETE ON memberships.membership_price_line, memberships.membership_person, memberships.membership_freeze, memberships.membership_addon, memberships.membership_share, memberships.brought_price TO harbor_app;
 REVOKE UPDATE ON memberships.membership_start, people.person_merge FROM harbor_app;

@@ -327,7 +327,7 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
            preferred_name = CASE WHEN $5 THEN g.preferred_name ELSE coalesce(k.preferred_name, g.preferred_name) END,
            birth_date = CASE WHEN $6 THEN g.birth_date ELSE coalesce(k.birth_date, g.birth_date) END, adult_said = coalesce(k.adult_said, g.adult_said), category = CASE WHEN $7 THEN g.category ELSE coalesce(k.category, g.category) END,
            home_club_id = CASE WHEN $8 THEN g.home_club_id ELSE coalesce(k.home_club_id, g.home_club_id) END,
-           joined_on = least(k.joined_on, g.joined_on), version = greatest(k.version, g.version) + 1, updated_at = now()
+           joined_on = least(k.joined_on, g.joined_on), contact_by = coalesce(k.contact_by, g.contact_by), version = greatest(k.version, g.version) + 1, updated_at = now()
          FROM people.person g WHERE k.id = $1 AND g.id = $2 RETURNING k.version",
     )
     .bind(id)
@@ -461,6 +461,12 @@ async fn contacts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, id: 
         .execute(&mut *db)
         .await?;
     }
+    // Whom to call moves with everything else that names the person. The same one twice is one.
+    sqlx::query("DELETE FROM people.emergency_contact g USING people.emergency_contact k WHERE g.person_id = $2 AND k.person_id = $1 AND k.phone = g.phone AND lower(k.name) = lower(g.name)")
+        .bind(id)
+        .bind(gone)
+        .execute(&mut *db)
+        .await?;
     point(db, moved, "people.person_contact", "person_id", gone, id).await
 }
 

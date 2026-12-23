@@ -1,8 +1,8 @@
 ---
-description: Add a new person, put a name, a birth date or an email right, and write a note.
+description: Add a new person, put a name, a birth date, an email, a phone or an address right, and write a note.
 order: 30
 who: Any role that can edit members, such as Front desk
-also: new member create edit change address email birthday name note comment register
+also: new member create edit change address email phone emergency contact birthday name note comment register duplicate already here
 ---
 
 # Add or edit a member
@@ -14,7 +14,8 @@ A first and a last name are enough to add a member. Everything else can wait.
 1. Search for them first, so that nobody is in Harbor twice.
 2. Open **Members** and press **Add a member**.
 3. Fill in the name, and what else you know.
-4. Press **Add member**.
+4. If **Already here?** appears, look at who it names before you go on. It goes by the email, the phone, or the name with the birth date, and knows only the members of your own clubs.
+5. Press **Add member**.
 
 This makes a record and sells nothing. To sell, see [Sell a membership](../memberships/sell.md).
 
@@ -39,7 +40,26 @@ Harbor writes to the old email, and whoever reads it can say that it was not the
 
 When the person is known at a club you do not work at, that club has to agree, because the email signs them in there too. Harbor names the clubs you may see. Ask somebody who can edit members at all of them.
 
-A phone number is given when somebody is added.
+## Change a phone or an address
+
+1. Open the person. Beside the phone or the address under **Contact**, press **Change**. To write a new one, press **Add or change**.
+2. Write the right one. Empty takes it away.
+3. For an address, tick who else in the household moved too. Harbor changes nobody's address by itself.
+4. Press **Save**.
+
+You can do this when the person is known at one of your clubs. Every club that knows them sees the new one.
+
+A phone is only what somebody wrote down. Harbor never lets anybody sign in with it.
+
+**Put an old one back:** press **Add or change**, **Earlier contacts**. It lists what is over, who changed it, when and at which club. Press **Put back** beside it. An email is changed as above, since it signs them in.
+
+## Write down whom to call in an emergency
+
+1. On the person's page, press **Add somebody to call** under **In an emergency**.
+2. Write the name, the phone, and who they are to the member. Two people at most.
+3. Press **Save**.
+
+They are somebody else, and may not know that you wrote them down, so write no more than you need to call. Harbor never writes to them. When you change them, the ones before are deleted.
 
 ## Confirm emails and rights
 

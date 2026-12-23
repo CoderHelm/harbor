@@ -491,6 +491,18 @@ impl FileCheck<'_> {
                     }
                 }
             }
+            "emergency_contacts" => {
+                match phone(&get("phone")) {
+                    Some(v) => {
+                        row.values.insert("phone".into(), json!(v));
+                    }
+                    None => wrong.push(("phone", "is not a phone number".into())),
+                }
+                let person = get("person_id");
+                if first(format!("{person}\n1")) != line && first(format!("{person}\n2")) != line {
+                    wrong.push(("person_id", "has two people to call already".into()));
+                }
+            }
             "household_members" => {
                 if row.text("left_on").is_none() {
                     let earlier = first(format!("{}\n{}", get("household_id"), get("person_id")));

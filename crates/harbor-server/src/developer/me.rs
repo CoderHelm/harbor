@@ -84,7 +84,7 @@ pub struct Me {
     pub scopes: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq, FromRow, ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, FromRow, ToSchema)]
 pub struct HomeAddress {
     #[schema(example = "12 Quay Road")]
     pub line1: Option<String>,
@@ -160,15 +160,18 @@ pub async fn update(State(app): State<App>, me: Member, headers: HeaderMap, Json
         return Err(Error::stale());
     }
     let mut changed = Vec::new();
+    // Which phone or address it was stays with the contacts, and goes with the person.
+    let mut contacts: Vec<Value> = Vec::new();
     if let Some(name) = preferred.map(|p| Some(p).filter(|p| !p.is_empty())).filter(|p| *p != before.preferred_name) {
         sqlx::query("UPDATE people.person SET preferred_name = $2 WHERE id = $1").bind(me.id).bind(name).execute(&mut **tx).await?;
         changed.push("preferred_name");
     }
     if let Some(phone) = phone.filter(|p| Some(p.as_str()) != before.phone.as_deref().or(Some(""))) {
-        replace(tx, me.id, "phone").await?;
+        let (old, new) = (replace(tx, me.id, "phone").await?, Uuid::now_v7());
+        contacts.push(json!({ "kind": "phone", "did": if phone.is_empty() { "taken_away" } else { "changed" }, "contact_id": (!phone.is_empty()).then_some(new), "instead_of": old }));
         if !phone.is_empty() {
             sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) VALUES ($1, $2, 'phone', $3, true)")
-                .bind(Uuid::now_v7())
+                .bind(new)
                 .bind(me.id)
                 .bind(phone)
                 .execute(&mut **tx)
@@ -177,11 +180,12 @@ pub async fn update(State(app): State<App>, me: Member, headers: HeaderMap, Json
         changed.push("phone");
     }
     if let Some(a) = address.filter(|a| Some(a) != before.address.as_ref()) {
-        replace(tx, me.id, "address").await?;
+        let (old, new) = (replace(tx, me.id, "address").await?, Uuid::now_v7());
+        contacts.push(json!({ "kind": "address", "did": "changed", "contact_id": new, "instead_of": old }));
         sqlx::query(
             "INSERT INTO people.person_contact (id, person_id, kind, line1, line2, city, region, postal_code, country, is_primary) VALUES ($1, $2, 'address', $3, $4, $5, $6, $7, $8, true)",
         )
-        .bind(Uuid::now_v7())
+        .bind(new)
         .bind(me.id)
         .bind(a.line1)
         .bind(a.line2)
@@ -198,29 +202,30 @@ pub async fn update(State(app): State<App>, me: Member, headers: HeaderMap, Json
     }
     sqlx::query("UPDATE people.person SET version = version + 1, updated_at = now() WHERE id = $1").bind(me.id).execute(&mut **tx).await?;
     let (after, actor) = (profile(tx, &me).await?, me.actor());
-    let only = |m: &Me| -> Result<Value> {
-        let all = serde_json::to_value(m)?;
-        Ok(changed.iter().map(|k| (k.to_string(), all[*k].clone())).collect::<serde_json::Map<_, _>>().into())
-    };
-    audit(tx, &actor, "person.updated", ("person", me.id), Some(me.id), Some(only(&before)?), Some(only(&after)?)).await?;
+    if changed.contains(&"preferred_name") {
+        let name = |m: &Me| Some(json!({ "preferred_name": m.preferred_name }));
+        audit(tx, &actor, "person.updated", ("person", me.id), Some(me.id), name(&before), name(&after)).await?;
+    }
+    for line in contacts {
+        audit(tx, &actor, "person.contact_changed", ("person", me.id), Some(me.id), None, Some(line)).await?;
+    }
     event(tx, &actor, "person.updated", ("person", me.id), after.version, json!({ "changed": changed })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, after.version, &after)?).await
 }
 
 /// Ends the main contact of this kind. The old one is kept, as everywhere.
-async fn replace(tx: &mut PgConnection, person: Uuid, kind: &str) -> Result<()> {
-    sqlx::query(
+async fn replace(tx: &mut PgConnection, person: Uuid, kind: &str) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
         "UPDATE people.person_contact SET ended_at = now(), is_primary = false, version = version + 1, updated_at = now()
-         WHERE id = (SELECT id FROM people.person_contact WHERE person_id = $1 AND kind = $2 AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1)",
+         WHERE id = (SELECT id FROM people.person_contact WHERE person_id = $1 AND kind = $2 AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) RETURNING id",
     )
     .bind(person)
     .bind(kind)
-    .execute(tx)
-    .await?;
-    Ok(())
+    .fetch_optional(tx)
+    .await?)
 }
 
-fn tidy(a: &HomeAddress) -> Result<HomeAddress> {
+pub(crate) fn tidy(a: &HomeAddress) -> Result<HomeAddress> {
     let clean = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(String::from);
     let a = HomeAddress {
         line1: clean(&a.line1),

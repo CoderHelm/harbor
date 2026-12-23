@@ -78,12 +78,11 @@ struct Ask {
     wants: Value,
 }
 
-/// An email that somebody gets, and those they had.
+/// An email that somebody gets.
 struct NewEmail {
     contact: Uuid,
     person: Uuid,
     email: String,
-    before: Vec<String>,
     /// They were here before this import began.
     known: bool,
 }
@@ -300,7 +299,6 @@ async fn hold_emails(db: &mut PgConnection, batch: Uuid, rows: &mut [(Uuid, &mut
         id: Uuid,
         person: Uuid,
         email: String,
-        before: Vec<String>,
         holds: bool,
         known: bool,
         now: Option<Value>,
@@ -313,7 +311,7 @@ async fn hold_emails(db: &mut PgConnection, batch: Uuid, rows: &mut [(Uuid, &mut
         .filter_map(|(id, v)| Some((*id, v["person_id"].as_str()?.parse().ok()?, v["value"].as_str()?.to_lowercase())))
         .collect();
     let found: Vec<Found> = sqlx::query_as(
-        "SELECT x.id, x.person, x.email, ARRAY(SELECT lower(c.value) FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL ORDER BY c.is_primary DESC, c.id) AS before,
+        "SELECT x.id, x.person, x.email,
            people.acts_for(p.id) <> '{}' OR EXISTS (SELECT 1 FROM platform.import_ask a WHERE a.file = 'relationships' AND a.settled_at IS NULL AND a.wants ->> 'from_person_id' = p.id::text)
              OR EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND lower(c.value) = x.email AND c.ended_at = c.created_at) AS holds,
            NOT EXISTS (SELECT 1 FROM platform.import_record r WHERE r.target_id = p.id AND r.file = 'people' AND r.batch_id = $1 AND r.target_version = 1) AS known, to_jsonb(t) AS now, coalesce(t.ended_at = t.created_at, false) AS waits
@@ -333,7 +331,7 @@ async fn hold_emails(db: &mut PgConnection, batch: Uuid, rows: &mut [(Uuid, &mut
     for (id, values) in rows {
         let Some(f) = found.remove(id) else { continue };
         if !f.holds {
-            new.push(NewEmail { contact: *id, person: f.person, email: f.email, before: f.before, known: f.known });
+            new.push(NewEmail { contact: *id, person: f.person, email: f.email, known: f.known });
             continue;
         }
         let wants = values.clone();
@@ -438,10 +436,7 @@ impl Held {
             .emails
             .iter()
             .filter(|e| e.known && ids.contains(&e.contact))
-            .map(|e| {
-                let before = (!e.before.is_empty()).then(|| json!({ "email": e.before.join(", ") }));
-                line(e.person, before, json!({ "email": e.email, "reason": CAME, "with_id": batch }))
-            })
+            .map(|e| line(e.person, None, json!({ "kind": "email", "contact_id": e.contact, "reason": CAME, "with_id": batch })))
             .collect();
         log(db, actor, "person.email_changed", batch, came).await?;
         for (target, ask) in self.asks.iter().filter(|a| ids.contains(a.0)) {
@@ -992,9 +987,8 @@ async fn allow_email(tx: &mut PgConnection, caller: &Caller, mine: &Option<Vec<U
         .await?;
     still_loaded(tx, "people", ask.person_id, person.version, version).await?;
     let actor = caller.actor();
-    let before = (!ask.person_emails.is_empty()).then(|| json!({ "email": listed(&ask.person_emails) }));
-    let after = json!({ "email": ask.wants["value"], "reason": CAME });
-    audit(tx, &actor, "person.email_changed", ("person", ask.person_id), Some(ask.person_id), before, Some(after)).await?;
+    let after = json!({ "kind": "email", "contact_id": ask.target_id, "reason": CAME });
+    audit(tx, &actor, "person.email_changed", ("person", ask.person_id), Some(ask.person_id), None, Some(after)).await?;
     event(tx, &actor, "person.updated", ("person", ask.person_id), version, json!({ "changed": ["email"] })).await
 }
 

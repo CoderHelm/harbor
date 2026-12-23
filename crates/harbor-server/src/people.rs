@@ -14,7 +14,9 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
+use crate::contacts::{self, EmergencyContact};
 use crate::db::fixed;
+use crate::developer::me::{HomeAddress, tidy};
 use crate::emails;
 use crate::error::{Error, Problem, Result};
 
@@ -193,6 +195,11 @@ pub struct Contact {
     /// Whether a person at the club decided that this email is theirs. Until then they act for nobody new with it, and for
     /// nobody at all when a key, a feed or the member brought it. Null for what is no email.
     pub decided: Option<bool>,
+    /// False for every phone, since nobody has shown that it is theirs, and for an email that took the place of another until
+    /// somebody signs in with it. Null where there is nothing to say.
+    pub proven: Option<bool>,
+    /// A program wrote it with an API key, and no person looked at it since.
+    pub by_key: bool,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -315,6 +322,8 @@ pub struct Profile {
     pub home_club: Option<String>,
     pub status: String,
     pub joined_on: Option<NaiveDate>,
+    /// How they like to be reached: `email`, `phone` or `text`. Null when nobody asked them.
+    pub contact_by: Option<String>,
     pub version: i32,
 }
 
@@ -324,6 +333,8 @@ pub struct Person {
     pub profile: Profile,
     pub flags: Vec<Flag>,
     pub contacts: Vec<Contact>,
+    /// Whom to call when something happens to them, first the one to call first. Null for a key, since they are somebody else.
+    pub emergency_contacts: Option<Vec<EmergencyContact>>,
     pub household: Vec<HouseholdPerson>,
     pub relationships: Vec<Relation>,
     pub memberships: Vec<Membership>,
@@ -341,7 +352,7 @@ pub async fn now(db: &mut PgConnection, id: Uuid) -> Result<Uuid> {
 pub(crate) async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile> {
     let sql = format!(
         "SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.adult_said, people.is_adult(p) AS adult, p.category, p.home_club_id,
-           (SELECT name FROM platform.club WHERE id = p.home_club_id) AS home_club, p.status, p.joined_on, p.version
+           (SELECT name FROM platform.club WHERE id = p.home_club_id) AS home_club, p.status, p.joined_on, p.contact_by, p.version
          FROM people.person p WHERE p.id = $1 {}",
         if lock { "FOR UPDATE" } else { "" }
     );
@@ -378,8 +389,11 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let profile = profile(&mut db, id, false).await?;
     let contacts: Vec<Contact> = sqlx::query_as(
         "SELECT id, kind, value, label, line1, line2, city, region, postal_code, country::text AS country, is_primary,
-           CASE WHEN kind = 'email' THEN lower(value) <> ALL(people.undecided_emails($1)) END AS decided
-         FROM people.person_contact WHERE person_id = $1 AND ended_at IS NULL
+           CASE WHEN kind = 'email' THEN lower(value) <> ALL(people.undecided_emails($1)) END AS decided,
+           CASE WHEN kind = 'phone' OR EXISTS (SELECT 1 FROM members.email_change e WHERE e.person_id = $1 AND e.email = lower(c.value) AND e.proved_at IS NULL AND e.settled_at IS NULL) THEN false END AS proven,
+           coalesce((SELECT l.actor ->> 'kind' = 'key' FROM platform.audit_log l WHERE l.person_id = $1 AND l.action IN ('person.created', 'person.contact_changed', 'person.email_changed')
+             AND (l.after ->> 'contact_id' = c.id::text OR l.action = 'person.created' AND l.occurred_at = c.created_at) ORDER BY l.occurred_at DESC LIMIT 1), false) AS by_key
+         FROM people.person_contact c WHERE person_id = $1 AND ended_at IS NULL
          ORDER BY array_position(ARRAY['email', 'phone', 'address'], kind), is_primary DESC, id",
     )
     .bind(id)
@@ -451,7 +465,9 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
         sqlx::query_as("SELECT system, value FROM people.person_external_ref WHERE person_id = $1 ORDER BY system, value").bind(id).fetch_all(&mut *db).await?;
     let flags = flags(&profile, &memberships, &accounts, &relationships, crate::db::today(&mut db, profile.home_club_id).await?);
     let version = profile.version;
-    let person = Person { profile, flags, contacts, household, relationships, memberships, accounts, notes, old_ids };
+    // They gave Harbor nothing themselves, so only a person at the club sees them.
+    let emergency_contacts = if caller.person().is_ok() { Some(contacts::emergency(&mut db, id).await?) } else { None };
+    let person = Person { profile, flags, contacts, emergency_contacts, household, relationships, memberships, accounts, notes, old_ids };
     Ok(([(header::ETAG, change::etag(version)?)], Json(person)).into_response())
 }
 
@@ -530,6 +546,7 @@ pub struct NewPerson {
     pub home_club_id: Option<Uuid>,
     pub email: Option<String>,
     pub phone: Option<String>,
+    pub address: Option<HomeAddress>,
 }
 
 fn name(field: &str, value: &str) -> Result<String> {
@@ -577,6 +594,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let email =
         clean(&body.email).map(|v| harbor_core::check::email(&v).ok_or_else(|| Error::invalid("email", "This is not an email address."))).transpose()?;
     let phone = clean(&body.phone).map(|v| harbor_core::check::phone(&v).ok_or_else(|| Error::invalid("phone", "This is not a phone number."))).transpose()?;
+    let address = body.address.as_ref().map(tidy).transpose()?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/people").await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -606,6 +624,9 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
                 .execute(&mut **tx)
                 .await?;
         }
+    }
+    if let Some(address) = &address {
+        contacts::first_address(tx, id, address).await?;
     }
     let made = profile(tx, id, false).await?;
     let actor = caller.actor();

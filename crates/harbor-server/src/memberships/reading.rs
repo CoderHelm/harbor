@@ -535,6 +535,8 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
                 (title, after["reason"].as_str().unwrap_or_default().to_string())
             }
             "member.signed_out" => ("Signed out everywhere", String::new()),
+            // Which one it was is under their contacts.
+            "person.contact_changed" | "person.email_changed" => ("Contacts changed", crate::contacts::in_words(&after)),
             _ => (after["title"].as_str().unwrap_or("Changed"), after["says"].as_str().unwrap_or_default().to_string()),
         };
         past.push(MembershipEntry {

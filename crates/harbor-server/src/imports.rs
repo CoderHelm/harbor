@@ -150,6 +150,7 @@ pub(crate) fn table(file: &str) -> &'static str {
         "people" => "people.person",
         "old_ids" => "people.person_external_ref",
         "contacts" => "people.person_contact",
+        "emergency_contacts" => "people.emergency_contact",
         "households" => "people.household",
         "household_members" => "people.household_member",
         "relationships" => "people.relationship",
@@ -323,10 +324,25 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
         .bind(source)
         .bind(file)
         .bind(keys)
-        .fetch_all(db)
+        .fetch_all(&mut *db)
         .await?;
         for (key, target, fingerprint) in away {
             found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false, stray: false, ended: None });
+        }
+    }
+    if file == "emergency_contacts" {
+        // Whoever was taken out in Harbor stays out, since nothing else is left to tell that they were.
+        let out: Vec<(String, Uuid, Option<String>)> = sqlx::query_as(
+            "SELECT r.source_key, r.target_id, r.fingerprint FROM platform.import_record r WHERE r.source = $1 AND r.file = $2 AND r.source_key = ANY($3::text[])
+               AND r.gone_at IS NULL AND NOT EXISTS (SELECT 1 FROM people.emergency_contact e WHERE e.id = r.target_id)",
+        )
+        .bind(source)
+        .bind(file)
+        .bind(keys)
+        .fetch_all(db)
+        .await?;
+        for (key, target, fingerprint) in out {
+            found.entry(key).or_insert(Here { target, fingerprint, edited: true, gone: false, settled: false, stray: false, ended: None });
         }
     }
     Ok(found)
@@ -440,7 +456,7 @@ async fn mark_stray(db: &mut PgConnection, file: &str, here: &mut HashMap<String
         "households" => {
             "SELECT t.id FROM people.household t JOIN people.person p ON p.id = t.primary_person_id WHERE t.id = ANY($1) AND p.merged_into IS NOT NULL".into()
         }
-        "old_ids" | "contacts" | "household_members" | "membership_people" | "notes" | "class_bookings" => {
+        "old_ids" | "contacts" | "emergency_contacts" | "household_members" | "membership_people" | "notes" | "class_bookings" => {
             format!("SELECT t.id FROM {} t JOIN people.person p ON p.id = t.person_id WHERE t.id = ANY($1) AND p.merged_into IS NOT NULL", table(file))
         }
         _ => return Ok(()),
@@ -534,12 +550,13 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             SELECT id, name, time_zone, currency, country FROM jsonb_to_recordset($1) r(id uuid, name text, time_zone text, currency text, country text)
             ON CONFLICT (id) DO UPDATE SET name = excluded.name, time_zone = excluded.time_zone, currency = excluded.currency, country = excluded.country,
               version = t.version + 1, updated_at = now() RETURNING id, version"],
-        "people" => &["INSERT INTO people.person AS t (id, first_name, last_name, preferred_name, birth_date, adult_said, category, home_club_id, status, joined_on)
-            SELECT id, first_name, last_name, preferred_name, birth_date, adult_said, category, home_club_id, coalesce(status, 'active'), joined_on
-            FROM jsonb_to_recordset($1) r(id uuid, first_name text, last_name text, preferred_name text, birth_date date, adult_said boolean, category text, home_club_id uuid, status text, joined_on date)
+        "people" => &["INSERT INTO people.person AS t (id, first_name, last_name, preferred_name, birth_date, adult_said, category, home_club_id, status, joined_on, contact_by)
+            SELECT id, first_name, last_name, preferred_name, birth_date, adult_said, category, home_club_id, coalesce(status, 'active'), joined_on, contact_by
+            FROM jsonb_to_recordset($1) r(id uuid, first_name text, last_name text, preferred_name text, birth_date date, adult_said boolean, category text, home_club_id uuid, status text, joined_on date, contact_by text)
             ON CONFLICT (id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, preferred_name = excluded.preferred_name,
               -- files that do not have it take nothing back
               birth_date = excluded.birth_date, adult_said = coalesce(excluded.adult_said, t.adult_said), category = excluded.category, home_club_id = excluded.home_club_id, status = excluded.status, joined_on = excluded.joined_on,
+              contact_by = coalesce(excluded.contact_by, t.contact_by),
               version = t.version + 1, updated_at = now() RETURNING id, version"],
         "old_ids" => &["INSERT INTO people.person_external_ref AS t (id, person_id, system, value)
             SELECT id, person_id, system, value FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, system text, value text)
@@ -565,6 +582,10 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
                is_primary = excluded.is_primary, ended_at = CASE WHEN t.ended_at > t.created_at OR excluded.ended_at IS NOT NULL THEN t.ended_at END,
                version = t.version + 1, updated_at = now() RETURNING id, version",
         ],
+        "emergency_contacts" => &["INSERT INTO people.emergency_contact AS t (id, person_id, name, relation, phone)
+            SELECT id, person_id, name, relation, phone FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, name text, relation text, phone text)
+            ON CONFLICT (id) DO UPDATE SET person_id = excluded.person_id, name = excluded.name, relation = excluded.relation, phone = excluded.phone,
+              version = t.version + 1, updated_at = now() RETURNING id, version"],
         "households" => &["INSERT INTO people.household AS t (id, name, primary_person_id)
             SELECT id, name, primary_person_id FROM jsonb_to_recordset($1) r(id uuid, name text, primary_person_id uuid)
             ON CONFLICT (id) DO UPDATE SET name = excluded.name, primary_person_id = excluded.primary_person_id,

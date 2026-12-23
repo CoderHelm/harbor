@@ -7,6 +7,7 @@ import { everywhere, may, useSession } from "../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, Problem, TextButton, toast, Views } from "../ui";
 import { AdultOrNot } from "./adult";
 import { MemberPayments } from "./billing/account";
+import { AddressChange, Earlier, EmergencyChange, linesOf, PhoneChange, WayChange, wayOf } from "./contact-changes";
 import { EmailChange } from "./email-change";
 import { BlockDialog, Blocked } from "./memberships/blocks";
 import { History } from "./memberships/history";
@@ -86,8 +87,9 @@ function rightsOf(p: Person): { says: string; doubt?: string }[] {
 
 function Beside({ person: p }: { person: Person }) {
   const [writing, setWriting] = useState(false);
-  // The email that is being put right, or a first one.
-  const [email, setEmail] = useState<Person["contacts"][number] | "new">();
+  // What is being changed about how to reach them, and which one. Without one it is a new one.
+  const [doing, setDoing] = useState<{ what: "email" | "phone" | "address" | "way" | "emergency" | "earlier"; old?: Person["contacts"][number] }>();
+  const close = () => setDoing(undefined);
   const writes = may(useSession().data, ["people.write"]);
   // Everyone in the household, and whoever may do something for them.
   const family = new Map(p.household.filter((h) => h.person_id !== p.id).map((h) => [h.person_id, { name: `${h.first_name} ${h.last_name}`, age: h.birth_date ? age(h.birth_date) : undefined }]));
@@ -101,15 +103,32 @@ function Beside({ person: p }: { person: Person }) {
           {p.contacts.map((c) => (
             <li key={c.id}>
               {c.kind === "email" ? <a href={`mailto:${c.value}`}>{c.value}</a> : c.kind === "phone" ? <a href={`tel:${c.value}`}>{phone(c.value ?? "")}</a>
-                : <address>{[c.line1, c.line2, [c.city, c.region, c.postal_code].filter(Boolean).join(" ")].filter(Boolean).map((l) => <span key={l}>{l}</span>)}</address>}
+                : <address>{linesOf(c).map((l) => <span key={l}>{l}</span>)}</address>}
               {c.label && <small>{c.label}</small>}
               {c.decided === false && <small>Nobody has confirmed that it is theirs</small>}
-              {writes && c.kind === "email" && <div><TextButton aria-label={`Change the email ${c.value}`} onClick={() => setEmail(c)}>Change</TextButton></div>}
+              {c.kind === "email" && c.proven === false && <small>New, and nobody has signed in with it yet</small>}
+              {c.by_key && <small>Written by a program</small>}
+              {writes && p.status !== "closed" && <div><TextButton aria-label={`Change the ${c.kind} ${c.value ?? c.line1}`} onClick={() => setDoing({ what: c.kind as "email" | "phone" | "address", old: c })}>Change</TextButton></div>}
             </li>
           ))}
         </ul>
-        {writes && p.status !== "closed" && !p.contacts.some((c) => c.kind === "email") && <TextButton onClick={() => setEmail("new")}>Add an email</TextButton>}
+        {p.contact_by && <p>Likes to be reached by {wayOf(p.contact_by).toLowerCase()}</p>}
+        <Menu words={writes && p.status !== "closed" ? "Add or change" : "More"} items={[
+          ...(writes && p.status !== "closed" ? [
+            ...(p.contacts.some((c) => c.kind === "email") ? [] : [{ name: "Add an email", do: () => setDoing({ what: "email" }) }]),
+            { name: "Add a phone", do: () => setDoing({ what: "phone" }) },
+            { name: "Add an address", do: () => setDoing({ what: "address" }) },
+            { name: "How they like to be reached", do: () => setDoing({ what: "way" }) },
+          ] : []),
+          { name: "Earlier contacts", do: () => setDoing({ what: "earlier" }) },
+        ]} />
       </Aside>
+      {(p.emergency_contacts?.length || (writes && p.status !== "closed")) && (
+        <Aside title="In an emergency">
+          {p.emergency_contacts?.length ? <ul>{p.emergency_contacts.map((c) => <li key={c.name + c.phone}>{c.name}{c.relation && <small>{c.relation}</small>}<div><a href={`tel:${c.phone}`}>{phone(c.phone)}</a></div></li>)}</ul> : <p className="quiet">Nobody to call yet</p>}
+          {writes && p.status !== "closed" && <TextButton onClick={() => setDoing({ what: "emergency" })}>{p.emergency_contacts?.length ? "Change" : "Add somebody to call"}</TextButton>}
+        </Aside>
+      )}
       <Aside title="Details">
         <ul>
           {p.preferred_name && <li>Goes by {p.preferred_name}</li>}
@@ -137,7 +156,12 @@ function Beside({ person: p }: { person: Person }) {
         <ul className="notes">{p.notes.map((n) => <li key={n.id}><p>{n.body}</p><small>{n.author ?? "Unknown"}, {date(n.written_at.slice(0, 10))}</small></li>)}</ul>
         {writes && <TextButton onClick={() => setWriting(true)}>Add a note</TextButton>}
       </Aside>
-      {email && <EmailChange person={p} old={email === "new" ? undefined : email} onClose={() => setEmail(undefined)} />}
+      {doing?.what === "email" && <EmailChange person={p} old={doing.old} onClose={close} />}
+      {doing?.what === "phone" && <PhoneChange person={p} old={doing.old} onClose={close} />}
+      {doing?.what === "address" && <AddressChange person={p} old={doing.old} onClose={close} />}
+      {doing?.what === "way" && <WayChange person={p} onClose={close} />}
+      {doing?.what === "emergency" && <EmergencyChange person={p} onClose={close} />}
+      {doing?.what === "earlier" && <Earlier person={p} writes={writes && p.status !== "closed"} onClose={close} />}
       {writing && <Note person={p} onClose={() => setWriting(false)} />}
     </>
   );

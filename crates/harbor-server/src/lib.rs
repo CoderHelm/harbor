@@ -17,6 +17,7 @@ pub mod blocks;
 pub mod catalog;
 pub mod change;
 pub mod companies;
+pub mod contacts;
 pub mod content;
 pub mod copy;
 pub mod db;

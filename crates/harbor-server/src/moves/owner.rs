@@ -104,6 +104,7 @@ pub async fn ids(db: &mut PgConnection, source: &str, file: &str) -> Result<Hash
 /// The files whose rows are somebody's, and where that is kept.
 const WHOSE: &[(&str, &str, &str)] = &[
     ("contacts", "people.person_contact", "person_id"),
+    ("emergency_contacts", "people.emergency_contact", "person_id"),
     ("household_members", "people.household_member", "person_id"),
     ("relationships", "people.relationship", "to_person_id"),
 ];

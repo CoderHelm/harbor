@@ -7,6 +7,7 @@ import { age, count, money, phone } from "../format";
 import { useMay } from "../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Problem, Search, stateWord, Views } from "../ui";
 import { howMany, useCount, useOverview } from "./people";
+import { Alike, type Typed } from "./alike";
 
 const views = [["", "All"], ["owes", "Owing"], ["frozen", "Frozen"], ["ending_soon", "Leaving soon"]] as const;
 const statuses = [["", "Any status"], ["active", "Active"], ["frozen", "Frozen"], ["endless_freeze", "Frozen with no last day"], ["pending", "Starts soon"], ["ended", "Ended"], ["none", "No membership"], ["owes", "Owing"], ["ending_soon", "Leaving soon"], ["no_payment_method", "No way to pay"], ["no_guardian", "Child without a guardian"], ["nobody_covered", "Membership without people"]];
@@ -75,9 +76,12 @@ export function AddPerson({ onClose, clubs, club, typed = "", onAdded }: { onClo
   const go = useNavigate();
   const client = useQueryClient();
   const [key] = useState(once);
+  const [seen, setSeen] = useState<Typed>({});
+  const read = (form: FormData) => (name: string) => String(form.get(name) ?? "").trim() || null;
+  const look = (form: HTMLFormElement) => { const get = read(new FormData(form)); setSeen({ first_name: get("first_name"), last_name: get("last_name"), birth_date: get("birth_date"), email: get("email"), phone: get("phone") }); };
   const add = useMutation({
     mutationFn: (form: FormData) => {
-      const get = (name: string) => String(form.get(name) ?? "").trim() || null;
+      const get = read(form);
       return ask(api.POST("/v1/people", { headers: key, body: { first_name: get("first_name") ?? "", last_name: get("last_name") ?? "", birth_date: get("birth_date"), email: get("email"), phone: get("phone"), home_club_id: get("home_club_id") } }));
     },
     onSuccess: (p) => { client.invalidateQueries({ queryKey: ["people"] }); client.invalidateQueries({ queryKey: ["overview"] }); if (onAdded) onAdded({ id: p.id, name: `${p.first_name} ${p.last_name}` }); else go(`/members/${p.id}`); },
@@ -89,7 +93,7 @@ export function AddPerson({ onClose, clubs, club, typed = "", onAdded }: { onClo
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); if (!add.isPending) add.mutate(new FormData(e.currentTarget)); };
   return (
     <Dialog title="Add a member" onClose={onClose}>
-      <form onSubmit={submit} noValidate>
+      <form onSubmit={submit} onChange={(e) => look(e.currentTarget)} onBlur={(e) => look(e.currentTarget)} noValidate>
         {add.error && !placed && <Failed error={add.error} />}
         <div className="two"><Field label="First name" name="first_name" defaultValue={first} error={wrong("first_name")} autoComplete="off" /><Field label="Last name" name="last_name" defaultValue={last.join(" ")} error={wrong("last_name")} autoComplete="off" /></div>
         <div className="two">
@@ -98,6 +102,7 @@ export function AddPerson({ onClose, clubs, club, typed = "", onAdded }: { onClo
         </div>
         <Field label="Email" optional name="email" type="email" error={wrong("email")} autoComplete="off" />
         <Field label="Phone" optional name="phone" type="tel" error={wrong("phone")} autoComplete="off" />
+        <Alike typed={seen} onPick={onAdded} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={add.isPending}>Add member</Button></footer>
       </form>
     </Dialog>

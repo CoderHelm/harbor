@@ -312,7 +312,8 @@ async fn a_first_email_that_a_file_brings_leaves_a_trace(pool: PgPool) {
     bring(&w, &key, &[("people", THREE)]).await;
     let (id, done) = bring(&w, &key, &[("people", THREE), ("contacts", &(MAIL.to_string() + "E3,P3,email,cal@example.com,true\n"))]).await;
     assert_eq!((emails(&w, "Cal").await, done["waiting"].as_i64()), (vec!["cal@example.com".to_string()], Some(0)));
-    let after = json!({ "email": "cal@example.com", "reason": "It came with an import", "with_id": id });
+    let contact: Uuid = sqlx::query_scalar("SELECT id FROM people.person_contact WHERE value = 'cal@example.com'").fetch_one(&w.app.pool).await.unwrap();
+    let after = json!({ "kind": "email", "contact_id": contact, "reason": "It came with an import", "with_id": id });
     assert_eq!(log(&w, "person.email_changed").await, vec![("Cal key".to_string(), Value::Null, after)]);
 }
 
@@ -2215,7 +2216,8 @@ async fn a_right_of_the_files_that_harbor_changed_too_names_its_line(pool: PgPoo
     assert_eq!(held(&w, ada).await, [("pick_up view".to_string(), true)]);
     let (tie, _) = tie_of(&w, ada).await;
     kept_beside(&w, "relationships", "R1", json!({ "rights": "view" }), json!({ "rights": "pick_up view" })).await;
-    let path: String = sqlx::query_scalar("SELECT '/v1/moves/' || move_id || '/changes/' || id FROM platform.move_change").fetch_one(&w.app.pool).await.unwrap();
+    let path: String =
+        sqlx::query_scalar("SELECT '/v1/moves/' || move_id || '/changes/' || id FROM platform.move_change").fetch_one(&w.app.pool).await.unwrap();
     members_run(&w, "there").await;
     bring(&w, &me, &[("people", THREE), ("relationships", &files("2020-01-01"))]).await;
     let refused = end(&w, &staff, ada).await;

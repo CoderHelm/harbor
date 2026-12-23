@@ -24,9 +24,10 @@ use crate::imports::zip_up;
 pub(crate) fn query(file: &str) -> &'static str {
     match file {
         "clubs" => "SELECT id::text, name, time_zone, currency::text, country::text FROM platform.club ORDER BY platform.club.id",
-        "people" => "SELECT id::text, first_name, last_name, preferred_name, birth_date::text, adult_said::text, category, home_club_id::text, status, joined_on::text FROM people.person ORDER BY person.id",
+        "people" => "SELECT id::text, first_name, last_name, preferred_name, birth_date::text, adult_said::text, category, home_club_id::text, status, joined_on::text, contact_by FROM people.person ORDER BY person.id",
         "old_ids" => "SELECT id::text, person_id::text, system, value FROM people.person_external_ref ORDER BY person_external_ref.id",
         "contacts" => "SELECT id::text, person_id::text, kind, value, label, line1, line2, city, region, postal_code, country::text, is_primary::text FROM people.person_contact WHERE ended_at IS NULL ORDER BY person_contact.id",
+        "emergency_contacts" => "SELECT id::text, person_id::text, name, relation, phone FROM people.emergency_contact ORDER BY emergency_contact.id",
         "households" => "SELECT id::text, name, primary_person_id::text FROM people.household ORDER BY household.id",
         "household_members" => "SELECT id::text, household_id::text, person_id::text, role, joined_on::text, left_on::text FROM people.household_member ORDER BY household_member.id",
         "relationships" => "SELECT id::text, from_person_id::text, to_person_id::text, kind, array_to_string(rights, ' ') AS rights, starts_on::text, ends_on::text FROM people.relationship ORDER BY relationship.id",

@@ -341,3 +341,45 @@ for (const colorScheme of ["light", "dark"] as const) {
     });
   }
 }
+
+test("a phone, an address and whom to call are changed on the member's page, and an old phone is put back", async ({ page }) => {
+  const last = `Reef${Date.now()}`, digits = `+121255501${10 + (Date.now() % 80)}`;
+  const made = await add<{ id: string }>(page, "/v1/people", { first_name: "Orla", last_name: last, birth_date: "1984-05-06", phone: digits });
+  await page.goto(`/members/${made.id}`);
+  const contact = page.locator(".aside").filter({ has: page.getByRole("heading", { name: "Contact", exact: true }) }), dialog = page.getByRole("dialog");
+  await contact.getByRole("button", { name: /^Change the phone/ }).click();
+  await dialog.getByLabel("Phone").fill("+1 212 555 0199");
+  await dialog.getByLabel("Reason").fill("New number");
+  await accessible(page);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(contact.locator('a[href="tel:+12125550199"]')).toBeVisible();
+
+  await contact.getByRole("button", { name: "Add or change" }).click();
+  await page.getByRole("menuitem", { name: "Add an address" }).click();
+  await dialog.getByLabel("Street and number").fill("2 Quay Road");
+  await dialog.getByLabel("Town").fill("Tidewater");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(contact.getByText("2 Quay Road")).toBeVisible();
+
+  await page.getByRole("button", { name: "Add somebody to call" }).click();
+  await dialog.getByLabel("Name").fill("Mira Reef");
+  await dialog.getByLabel("Phone").fill("+1 212 555 0198");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Mira Reef")).toBeVisible();
+
+  await contact.getByRole("button", { name: "Add or change" }).click();
+  await page.getByRole("menuitem", { name: "Earlier contacts" }).click();
+  await expect(dialog.getByText("New number")).toBeVisible();
+  await accessible(page);
+  await dialog.getByRole("button", { name: /^Put back/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(contact.locator(`a[href="tel:${digits}"]`)).toBeVisible();
+
+  // Adding the same person again names her.
+  await page.goto("/members");
+  await page.getByRole("button", { name: "Add a member" }).click();
+  await dialog.getByLabel("Phone").fill(digits);
+  await expect(dialog.getByRole("heading", { name: "Already here?" })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: `Orla ${last}` })).toBeVisible();
+});

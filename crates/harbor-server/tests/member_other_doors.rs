@@ -174,8 +174,8 @@ async fn staff_put_an_email_right_by_hand(pool: PgPool) {
     // The old one is told, what stood on it ends, and it is in the log with how they know.
     assert_eq!(told(&w).await, vec![("new@example.com".into(), vec![ADA.into()])]);
     assert_eq!((w.me("Bearer", &old, None).await.status, w.count(LIVE).await), (401, 0));
-    let line: Value = sqlx::query_scalar("SELECT jsonb_build_array(actor ->> 'kind', before ->> 'email', after ->> 'email', after ->> 'reason') FROM platform.audit_log WHERE action = 'person.email_changed'").fetch_one(&w.app.pool).await.unwrap();
-    assert_eq!(line, json!(["staff", ADA, "new@example.com", "Came with a passport"]));
+    let line: Value = sqlx::query_scalar("SELECT jsonb_build_array(actor ->> 'kind', before, after ->> 'kind', after ->> 'reason') FROM platform.audit_log WHERE action = 'person.email_changed'").fetch_one(&w.app.pool).await.unwrap();
+    assert_eq!(line, json!(["staff", null, "email", "Came with a passport"]));
     let contacts = staff.get(&format!("/v1/people/{ada}")).await.body["contacts"].clone();
     let emails: Vec<_> = contacts.as_array().unwrap().iter().filter(|c| c["kind"] == "email").collect();
     assert_eq!((emails.len(), &emails[0]["value"], &emails[0]["is_primary"]), (1, &json!("new@example.com"), &json!(true)));

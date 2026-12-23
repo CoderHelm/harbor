@@ -86,6 +86,7 @@ pub const FILES: &[File] = &[
             may("home_club_id", Kind::Ref("clubs"), "The club they mostly use"),
             may("status", Kind::OneOf(&["active", "closed"]), "`active` when left empty"),
             may("joined_on", Kind::Date, "When they first joined"),
+            may("contact_by", Kind::OneOf(&["email", "phone", "text"]), "How they like to be reached"),
         ],
     },
     File {
@@ -114,6 +115,17 @@ pub const FILES: &[File] = &[
             may("postal_code", Kind::Text(40), "Postal code"),
             may("country", Kind::Country, "Two letters"),
             may("is_primary", Kind::Bool, "The one to use first. At most one of each kind for a person"),
+        ],
+    },
+    File {
+        name: "emergency_contacts",
+        about: "Whom to call when something happens to a person, first the one to call first. Two for each at most. They are somebody else, so send no more than this.",
+        columns: &[
+            ID,
+            must("person_id", Kind::Ref("people"), "The member they are called for"),
+            must("name", Kind::Text(200), "Who they are"),
+            may("relation", Kind::Text(100), "What they are to the member, such as `mother` or `neighbor`"),
+            must("phone", Kind::Text(100), "Their phone"),
         ],
     },
     File {

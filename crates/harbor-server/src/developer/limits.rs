@@ -30,6 +30,10 @@ pub const CODES_EMAIL: Limit = Limit { name: "codes-email", most: 20, seconds: 3
 pub const PASSWORDS: Limit = Limit { name: "passwords", most: 30, seconds: 3600 };
 pub const PASSWORDS_HERE: Limit = Limit { name: "passwords-here", most: 5, seconds: 900 };
 pub const PASSWORDS_EMAIL: Limit = Limit { name: "passwords-email", most: 20, seconds: 3600 };
+/// Changes to the contacts of members by one caller. Over it nobody is stopped, and administrators are told.
+pub const CONTACTS: Limit = Limit { name: "contacts", most: 30, seconds: 3600 };
+/// Looks for somebody who may be here already, by one caller, so that nobody tries out a list of emails or phones.
+pub const ALIKE: Limit = Limit { name: "alike", most: 120, seconds: 3600 };
 
 /// Where a caller stands.
 #[derive(Clone, Copy)]
@@ -68,11 +72,11 @@ impl Slot {
     }
 }
 
-/// Counts one request, and refuses it when it is over the limit.
-pub async fn count(pool: &PgPool, slot: Option<&Slot>, limit: &Limit, who: &str) -> Result<()> {
+/// Counts one more, and says how many there are and in how many seconds the count begins again.
+async fn another(pool: &PgPool, limit: &Limit, who: &str) -> Result<(i32, i32)> {
     // Hashed, so no address or email is kept.
     let bucket = format!("{}:{}", limit.name, auth::hash(who));
-    let (n, resets): (i32, i32) = sqlx::query_as(
+    Ok(sqlx::query_as(
         "INSERT INTO members.rate AS r (bucket, starts_at, n) VALUES ($1, to_timestamp(floor(extract(epoch FROM now()) / $2) * $2), 1)
          ON CONFLICT (bucket, starts_at) DO UPDATE SET n = r.n + 1
          RETURNING n, greatest(1, ceil(extract(epoch FROM r.starts_at) + $2 - extract(epoch FROM now())))::int",
@@ -80,7 +84,17 @@ pub async fn count(pool: &PgPool, slot: Option<&Slot>, limit: &Limit, who: &str)
     .bind(&bucket)
     .bind(limit.seconds)
     .fetch_one(pool)
-    .await?;
+    .await?)
+}
+
+/// Counts one more without refusing anything.
+pub async fn add(pool: &PgPool, limit: &Limit, who: &str) -> Result<i32> {
+    Ok(another(pool, limit, who).await?.0)
+}
+
+/// Counts one request, and refuses it when it is over the limit.
+pub async fn count(pool: &PgPool, slot: Option<&Slot>, limit: &Limit, who: &str) -> Result<()> {
+    let (n, resets) = another(pool, limit, who).await?;
     if let Some(slot) = slot {
         slot.set(Standing { name: limit.name, most: limit.most, seconds: limit.seconds, left: (limit.most - n).max(0), resets });
     }

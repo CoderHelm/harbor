@@ -36,7 +36,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "member.app_refused": return own ? `Did not let ${after.app} in` : `Did not let ${after.app} in:`;
     case "member.app_ended": return own ? "Stopped another company's app" : "Stopped another company's app:";
     case "person.email_objected": return own ? "Said the new email is not theirs" : "Said the new email is not theirs:";
-    case "person.email_changed": return `${after.email ? "Changed the email" : "Took the email away"}. ${after.reason}${own ? "" : ":"}`;
+    case "person.email_changed": return `${after.email || after.contact_id ? "Changed the email" : "Took the email away"}. ${after.reason}${own ? "" : ":"}`;
+    case "person.contact_changed": return `${contactWords[String(after.did)] ?? "Changed"} ${contactKinds[String(after.kind)] ?? "a contact"}${after.reason ? `. ${after.reason}` : ""}${own ? "" : after.reason ? ":" : " of"}`;
     case "person.email_settled": return `${after.theirs ? `Settled that ${after.email} is theirs` : "Settled which email is right"}. ${after.reason}${own ? "" : ":"}`;
     case "person.email_decided": return `Confirmed the email. ${after.says} ${after.reason}${own ? "" : ":"}`;
     case "import.started": return "Sent files to move in";
@@ -76,6 +77,9 @@ function sentence(e: AuditEntry, own?: boolean) {
     }
   }
 }
+
+const contactWords: Record<string, string> = { added: "Added", taken_away: "Took away", main: "Put first" };
+const contactKinds: Record<string, string> = { phone: "the phone", address: "the address", contact_by: "how to reach them", emergency: "the emergency contacts" };
 
 /** What a change to a membership said it would do. */
 const says = (after: unknown) => (after && typeof after === "object" && "says" in after && typeof after.says === "string" ? after.says : undefined);

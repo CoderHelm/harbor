@@ -406,6 +406,7 @@ fn natural(file: &str) -> &'static [&'static str] {
         "people" => &["first_name", "last_name", "birth_date"],
         "old_ids" => &["system", "value"],
         "contacts" => &["person_id", "kind", "value", "line1"],
+        "emergency_contacts" => &["person_id", "phone"],
         "households" => &["primary_person_id"],
         "household_members" => &["household_id", "person_id"],
         "relationships" => &["from_person_id", "to_person_id", "kind"],
@@ -583,6 +584,7 @@ pub async fn take_out(db: &mut PgConnection, turn: Uuid, club: Uuid, file: &str,
             "UPDATE memberships.membership SET state = 'ended', ends_on = starts_on, void_from = starts_on, next_on = NULL, version = version + 1, updated_at = now() WHERE id = $1"
         }
         "membership_people" => "DELETE FROM memberships.membership_person WHERE id = $1",
+        "emergency_contacts" => "DELETE FROM people.emergency_contact WHERE id = $1",
         "contacts" => "UPDATE people.person_contact SET ended_at = now(), version = version + 1, updated_at = now() WHERE id = $1 AND ended_at IS NULL",
         "household_members" => {
             "UPDATE people.household_member SET left_on = greatest(joined_on, platform.today(NULL)), version = version + 1, updated_at = now() WHERE id = $1 AND left_on IS NULL"

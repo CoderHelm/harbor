@@ -53,6 +53,7 @@ Everyone: members, children, parents who only pay. No email is needed.
 | `home_club_id` |  | The club they mostly use | An `id` in `clubs.csv` |
 | `status` |  | `active` when left empty | One of `active`, `closed` |
 | `joined_on` |  | When they first joined | Date, `YYYY-MM-DD` |
+| `contact_by` |  | How they like to be reached | One of `email`, `phone`, `text` |
 
 ## old_ids.csv
 
@@ -83,6 +84,18 @@ Emails, phones and addresses. A person can have several, and two people can shar
 | `postal_code` |  | Postal code | Text, up to 40 characters |
 | `country` |  | Two letters | Two letters |
 | `is_primary` |  | The one to use first. At most one of each kind for a person | `true` or `false` |
+
+## emergency_contacts.csv
+
+Whom to call when something happens to a person, first the one to call first. Two for each at most. They are somebody else, so send no more than this.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `person_id` | Yes | The member they are called for | An `id` in `people.csv` |
+| `name` | Yes | Who they are | Text, up to 200 characters |
+| `relation` |  | What they are to the member, such as `mother` or `neighbor` | Text, up to 100 characters |
+| `phone` | Yes | Their phone | Text, up to 100 characters |
 
 ## households.csv
 

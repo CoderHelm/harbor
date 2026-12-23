@@ -171,9 +171,10 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             .execute(&mut **tx)
             .await?;
     }
-    if let Some(new) = &email {
+    let made = email.as_ref().map(|_| Uuid::now_v7());
+    if let (Some(new), Some(made)) = (&email, made) {
         sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) VALUES ($1, $2, 'email', $3, $4)")
-            .bind(Uuid::now_v7())
+            .bind(made)
             .bind(id)
             .bind(new)
             .bind(old.is_none_or(|o| o.2))
@@ -183,8 +184,9 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     }
     sqlx::query("UPDATE people.person SET version = version + 1, updated_at = now() WHERE id = $1").bind(id).execute(&mut **tx).await?;
     let (after, actor) = (people::profile(tx, id, false).await?, caller.actor());
-    let was = old.map(|o| json!({ "email": o.1 }));
-    audit(tx, &actor, "person.email_changed", ("person", id), Some(id), was, Some(json!({ "email": email, "reason": how }))).await?;
+    // Which ones they were stays with the contacts, and goes with the person.
+    let line = json!({ "kind": "email", "contact_id": made, "instead_of": old.map(|o| o.0), "reason": how });
+    audit(tx, &actor, "person.email_changed", ("person", id), Some(id), None, Some(line)).await?;
     event(tx, &actor, "person.updated", ("person", id), after.version, json!({ "changed": ["email"] })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, after.version, &after)?).await
 }

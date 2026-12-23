@@ -16,7 +16,8 @@ Look at the top first. **If something is wrong, it is there in red**, above the 
 | Part | What it says |
 | --- | --- |
 | Membership | The plan and its price, since when, who it covers, the next payment, the commitment and the club |
-| Contact | Emails, phones and addresses |
+| Contact | Emails, phones and addresses, how they like to be reached, and what these were before |
+| In an emergency | Whom to call |
 | Household | The family, and who may do what for whom |
 | Pays with | The card or bank account, by its last digits, and what is owed or in credit |
 | Numbers | The card number, and the numbers the person had in your current system |

@@ -276,6 +276,8 @@ fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) 
         }
         let street = format!("{} {}", 1 + d.roll(240), d.pick(STREETS));
         f.add("contacts", "K", &[&payer.id, "address", "", "home", &street, "", "Tidewater", "", &format!("{:05}", 10_000 + d.roll(900)), "US", "true"]);
+        let friend = format!("{} {}", FIRST[homes % FIRST.len()], LAST[(homes + 7) % LAST.len()]);
+        f.add("emergency_contacts", "E", &[&payer.id, &friend, "friend", &format!("+1{}55501{:02}", 200 + homes % 700, homes % 100)]);
         if d.chance(70) {
             f.add("old_ids", "X", &[&payer.id, "card", &format!("TW{:07}", 1_000_000 + homes * 7)]);
         }
