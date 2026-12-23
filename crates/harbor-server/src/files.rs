@@ -22,7 +22,7 @@ pub enum Files {
 }
 
 /// What a place may keep. Everything that leaves Harbor leaves as a file of another kind,
-/// such as `events/` or `payments/asks/`, so nothing can leave a place. The last is where the
+/// such as `events/`, `outgoing/` or `payments/asks/`, so nothing can leave a place. The last is where the
 /// pretend payment provider keeps its books.
 pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos", "documents", "payments/demo"];
 

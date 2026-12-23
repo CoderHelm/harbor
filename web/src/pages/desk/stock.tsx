@@ -2,10 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useDeferredValue, useState } from "react";
 import { useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { moment, money } from "../../format";
+import { money } from "../../format";
 import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Effect, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Search, Section, SidePanel, TextButton, Tick, toast, Views } from "../../ui";
-import { Sure, useChange, useOneClub } from "./common";
+import { Sure, useChange, useOneClub, when } from "./common";
 
 type Item = Schemas["Shelf"];
 type Club = Schemas["Club"];
@@ -56,7 +56,7 @@ function ItemPanel({ item: i, club, clubs, onClose }: { item: Item; club: Club; 
       {i.counted && (
         <Section title="What changed it">
           {moves.error ? <Failed error={moves.error} again={() => moves.refetch()} /> : !moves.data ? <Loading rows={3} /> : !moves.data.length ? <p className="quiet">Nothing yet.</p> : (
-            <ul className="lines">{moves.data.map((m) => <li key={m.id}><span><strong>{said[m.kind] ?? m.kind}{m.other_club && ` ${m.quantity < 0 ? "to" : "from"} ${m.other_club}`}</strong><small>{[moment(m.created_at), m.by, m.reason].filter(Boolean).join(", ")}</small></span><b>{m.quantity > 0 ? `+${m.quantity}` : m.quantity}</b></li>)}</ul>
+            <ul className="lines">{moves.data.map((m) => <li key={m.id}><span><strong>{said[m.kind] ?? m.kind}{m.other_club && ` ${m.quantity < 0 ? "to" : "from"} ${m.other_club}`}</strong><small>{[when(m.created_at, club.time_zone), m.by, m.reason].filter(Boolean).join(", ")}</small></span><b>{m.quantity > 0 ? `+${m.quantity}` : m.quantity}</b></li>)}</ul>
           )}
         </Section>
       )}

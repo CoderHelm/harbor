@@ -43,7 +43,7 @@ export function MemberPapers({ person: p }: { person: Person }) {
       {error && <Failed error={error} />}
       {needed.length > 0 && (
         <Section title="To sign" aside={writes && <><TextButton disabled={send.busy} onClick={() => send.go(true)}>Send a link</TextButton>{links_by_hand && <TextButton disabled={send.busy} onClick={() => send.go(false)}>Copy a link</TextButton>}</>}>
-          <ul className="lines">{needed.map((n) => <li key={n.requirement_id}><span><strong>{n.title}</strong><small>{whyWords(n)}</small></span>{n.stops_entry && <Problem>Not let in without it</Problem>}</li>)}</ul>
+          <ul className="lines">{needed.map((n) => <li key={n.requirement_id}><span><strong>{n.title}</strong><small>{whyWords(n)}</small></span>{n.stops_entry && <Problem>Asked for at the door</Problem>}</li>)}</ul>
         </Section>
       )}
       <Section title="Signed and written">
@@ -79,7 +79,7 @@ export function MemberPapers({ person: p }: { person: Person }) {
       {link && (
         <Dialog title={link.sent ? "The link is on its way" : "A link to sign"} onClose={() => setLink(undefined)}>
           <p>{link.sent ? `${link.signer} gets it by email.` : `For ${link.signer} only.`} It works until {moment(link.expires_at)}.</p>
-          {link.url ? <><p>The paper will say that you passed this link on by hand.</p><p><code className="command">{link.url}</code></p></> : link.shown_before && !link.sent && <p>It was shown once already. Make a new one if you lost it.</p>}
+          {link.url ? <><p>The paper will say that you passed this link on by hand.</p><p><code className="command">{link.url}</code></p></> : !link.sent && <p>It was shown once already. Make a new one if you lost it.</p>}
           <footer>{link.url && <Button onClick={() => navigator.clipboard.writeText(link.url!).then(() => toast("Copied."))}>Copy</Button>}<Button kind="main" onClick={() => setLink(undefined)}>Done</Button></footer>
         </Dialog>
       )}
@@ -165,22 +165,27 @@ function Code({ person: p, onClose }: { person: Person; onClose: () => void }) {
 export function MemberMessages({ person: p }: { person: Person }) {
   const all = useQuery({ queryKey: ["consents", p.id], queryFn: () => ask(api.GET("/v1/people/{id}/consents", { params: { path: { id: p.id } } })) });
   const writes = useMay("people.write"), reads = useMay("messages.send");
-  const set = useChange((c: Schemas["Consent"], key) => ask(api.POST("/v1/people/{id}/consents", { params: { path: { id: p.id } }, headers: key, body: { channel: c.channel, purpose: c.purpose, agreed: !c.agreed, how: "Said so to staff" } })), { fresh: ["consents"], done: () => toast("Written down.") });
+  const set = useChange(({ c, agreed }: { c: Schemas["Consent"]; agreed: boolean }, key) => ask(api.POST("/v1/people/{id}/consents", { params: { path: { id: p.id } }, headers: key, body: { channel: c.channel, purpose: c.purpose, agreed, how: "Said so to staff" } })), { fresh: ["consents"], done: () => toast("Written down.") });
   const spoken = useQuery({ queryKey: ["language", p.id], queryFn: () => ask(api.GET("/v1/people/{id}/language", { params: { path: { id: p.id } } })) });
   const speak = useChange((language: string, key) => ask(api.PUT("/v1/people/{id}/language", { params: { path: { id: p.id } }, headers: key, body: { language: language || undefined } })), { fresh: ["language"], done: () => toast("Saved.") });
   const channel: Record<string, string> = { email: "Email", sms: "Text message" };
   return (
     <>
-      <Section title="May be sent">
+      <Section title="Allowed">
         {set.error && <Failed error={set.error} />}
         {all.error ? <Failed error={all.error} again={() => all.refetch()} /> : !all.data ? <Loading rows={4} /> : (
-          <ul className="lines">{all.data.map((c) => <li key={c.channel + c.purpose}><span><strong>{c.purpose === "news" ? "News" : "About the membership"}, {(channel[c.channel] ?? c.channel).toLowerCase()}</strong><small>{c.agreed ? "Yes" : "No"}. {c.how ? `${c.how}${c.noted_at ? `, ${date(dayOf(c.noted_at))}` : ""}` : "Never asked"}</small></span>{writes && <Button small busy={set.busy} onClick={() => set.go(c)}>{c.agreed ? "Said no" : "Said yes"}</Button>}</li>)}</ul>
+          <ul className="lines">{all.data.map((c) => <li key={c.channel + c.purpose}><span><strong>{c.purpose === "news" ? "News" : "About the membership"}, {(channel[c.channel] ?? c.channel).toLowerCase()}</strong><small>{c.how ? `${c.how}${c.noted_at ? `, ${date(dayOf(c.noted_at))}` : ""}` : c.agreed ? "Until they say no" : "Not asked yet"}</small></span>{writes ? <Answer consent={c} busy={set.busy} onSay={(agreed) => set.go({ c, agreed })} /> : c.agreed ? "Yes" : "No"}</li>)}</ul>
         )}
       </Section>
       {spoken.data && writes && <Section title="Written to in">{speak.error && <Failed error={speak.error} />}<div className="whose"><Language empty="The language of the club" value={spoken.data.language ?? ""} onChange={(l) => speak.go(l)} /></div></Section>}
       {reads && <Sent person={p.id} />}
     </>
   );
+}
+
+/** Yes and No side by side, with what holds now pressed in. The first answer is written down also when it changes nothing. */
+function Answer({ consent: c, busy, onSay }: { consent: Schemas["Consent"]; busy: boolean; onSay: (agreed: boolean) => void }) {
+  return <span className="pair" role="group" aria-label={`${c.purpose === "news" ? "News" : "About the membership"}, ${c.channel === "email" ? "email" : "text message"}`}>{[true, false].map((yes) => <Button key={String(yes)} small disabled={busy} aria-pressed={c.agreed === yes} onClick={() => { if (c.agreed !== yes || !c.how) onSay(yes); }}>{yes ? "Yes" : "No"}</Button>)}</span>;
 }
 
 function Sent({ person }: { person: string }) {

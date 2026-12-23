@@ -13,13 +13,14 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::facts::tame;
 use super::records::{SenderRecord, look};
 use super::text::put;
 use super::{CLUB_RULE, ClubRule, club_rule, prepare};
 use crate::access::{AtClub, Club};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
-use crate::change::{Answer, audit, begun, event};
+use crate::change::{Answer, audit, begin_change, event};
 use crate::error::{Error, Problem, Result};
 use crate::outside::{check_url, signed_by};
 use crate::people;
@@ -74,7 +75,7 @@ pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         *to = to.trim().to_string();
         check_url(to).map_err(|why| Error::invalid(name, why))?;
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "PUT /v1/message-setup");
+    let mut change = begin_change!(app, caller, headers, body, "PUT /v1/message-setup");
     let tx = &mut change.tx;
     let before: MessageSetup = sqlx::query_as(crate::db::fixed(format!("{SETUP} FOR UPDATE"))).fetch_one(&mut **tx).await?;
     if before.version != body.version {
@@ -88,7 +89,7 @@ pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             .fetch_one(&mut **tx)
             .await?;
     let (actor, id) = (caller.actor(), Uuid::nil());
-    audit(tx, &actor, "message_setup.changed", ("message_setup", id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
+    audit(tx, &actor, "message_setup.set", ("message_setup", id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
     event(tx, &actor, "message_setup.changed", ("message_setup", id), saved.version, json!({})).await?;
     change.finish(&app, Answer::new(StatusCode::OK, saved.version, &saved)?).await
 }
@@ -119,7 +120,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     }
     let short = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(|v| v.chars().take(300).collect::<String>());
     let (postal, phone) = (short(&body.postal), short(&body.phone));
-    let mut change = begun!(&app, &caller, &headers, &body, "PUT /v1/message-rules");
+    let mut change = begin_change!(app, caller, headers, body, "PUT /v1/message-rules");
     let tx = &mut change.tx;
     Club::read(tx, body.club_id).await?;
     let before = club_rule(tx, body.club_id).await?;
@@ -166,7 +167,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
             .await?;
     }
     let (actor, at) = (caller.actor(), ("club", body.club_id));
-    audit(tx, &actor, "message_rules.changed", at, None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
+    audit(tx, &actor, "message_rules.set", at, None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
     event(tx, &actor, "message_rules.changed", at, saved.version, json!({})).await?;
     change.finish(&app, Answer::new(StatusCode::OK, saved.version, &saved)?).await
 }
@@ -202,7 +203,7 @@ pub async fn save_person_language(
     if let Some(l) = &body.language {
         language("language", l)?;
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/people/{id}/language"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/people/{id}/language"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
     sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
@@ -212,7 +213,7 @@ pub async fn save_person_language(
         .execute(&mut **tx)
         .await?;
     let actor = caller.actor();
-    audit(tx, &actor, "person.updated", ("person", id), Some(id), None, Some(serde_json::to_value(&body)?)).await?;
+    audit(tx, &actor, "language.set", ("person", id), Some(id), None, Some(serde_json::to_value(&body)?)).await?;
     event(tx, &actor, "person.updated", ("person", id), 1, json!({ "changed": ["language"] })).await?;
     change.finish(&app, Answer::unversioned(StatusCode::OK, &body)?).await
 }
@@ -279,7 +280,7 @@ pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     if body.how.trim().is_empty() {
         return Err(Error::invalid("how", "Say how you know."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/message-stops/{id}/lift"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-stops/{id}/lift"));
     let tx = &mut change.tx;
     let had: Option<(String,)> =
         sqlx::query_as("SELECT why FROM messages.address_stop s WHERE id = $1 AND lifted_at IS NULL AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM people.person_contact c WHERE lower(c.value) = lower(s.address) AND c.ended_at IS NULL AND people.at_clubs(c.person_id, $2))) FOR UPDATE").bind(id).bind(clubs).fetch_optional(&mut **tx).await?;
@@ -401,10 +402,12 @@ async fn help(db: &mut PgConnection, address: &str) -> Result<Option<String>> {
     .fetch_optional(&mut *db)
     .await?;
     let around = prepare::around(db, last.and_then(|l| l.0)).await?;
-    let mut values = around.common();
-    values.entry("club").or_insert_with(|| "Your club".into());
     let text = prepare::text_for(db, "sms_help", around.club.as_ref().map(|c| c.id), &[around.setup.language.as_str(), "en"]).await?;
-    Ok(text.and_then(|t| put(&t.0.sms, &values)))
+    // HELP is always answered, also when nobody wrote down a phone or no club ever wrote.
+    Ok(Some(text.and_then(|t| put(&t.0.sms, &around.common())).unwrap_or_else(|| {
+        let who = around.club.as_ref().map(|c| format!("This is {}. ", tame(&c.name))).unwrap_or_default();
+        format!("{who}Ask at the desk for help. Reply STOP to end.")
+    })))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -451,7 +454,7 @@ pub async fn stop_news(State(app): State<App>, Path(code): Path<String>) -> Resu
             .execute(&mut *tx)
             .await?;
         sqlx::query("UPDATE messages.stop_link SET used_at = now() WHERE code_hash = $1").bind(auth::hash(&code)).execute(&mut *tx).await?;
-        audit(&mut tx, &actor, "consent.noted", ("consent", id), Some(person), None, Some(json!({ "channel": channel, "purpose": "news", "agreed": false })))
+        audit(&mut tx, &actor, "consent.refused", ("consent", id), Some(person), None, Some(json!({ "channel": channel, "purpose": "news", "agreed": false })))
             .await?;
         event(&mut tx, &actor, "person.consent_noted", ("person", person), 1, json!({ "consent_id": id })).await?;
     }

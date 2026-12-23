@@ -5,6 +5,7 @@ import api, { ask, type Schemas } from "../../api";
 import { ago, date, dayOf, money } from "../../format";
 import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, SidePanel, TextButton, Tick, toast, Views } from "../../ui";
+import { sayTime } from "../schedule/plan";
 import { useChange, useOneClub, usePoints } from "./common";
 
 type Club = Schemas["Club"];
@@ -32,7 +33,7 @@ function Rules({ club }: { club: Club }) {
     <Section title={club.name} aside={r && <TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
       {rules.error ? <Failed error={rules.error} again={() => rules.refetch()} /> : !r ? <Loading rows={4} /> : (
         <Facts rows={[
-          ["Owing money", r.owes_limit_minor == null ? "Never stops anyone" : r.owes_limit_minor === 0 ? "Stops anyone who owes this club" : `Stops anyone who owes this club more than ${money(r.owes_limit_minor, club.currency)}`],
+          ["Owing money", r.owes_limit_minor == null ? "Asked about at the door only when a bill stays unpaid" : r.owes_limit_minor === 0 ? "The desk asks first when anything is owed to this club" : `The desk asks first when more than ${money(r.owes_limit_minor, club.currency)} is owed to this club`],
           ["Guests", r.guest_passes_month ? `${r.guest_passes_month} a month for each member` : "None"],
           ["Code on a phone", `Changes every ${r.code_seconds} seconds`],
           ["Without a connection", `Doors keep working for ${r.allow_list_hours} hours by the list they have`],
@@ -56,7 +57,7 @@ function RulesDialog({ rule, club, onClose }: { rule: Schemas["EntryRule"]; club
   return (
     <Dialog title={`Rules at ${club.name}`} onClose={onClose}>
       <form onSubmit={submit} noValidate>
-        <Tick label="Owing money to this club stops people at the door" checked={stops} onChange={(e) => setStops(e.target.checked)} />
+        <Tick label="Ask at the door as soon as money is owed to this club" checked={stops} onChange={(e) => setStops(e.target.checked)} />
         {stops && <MoneyField label="When they owe more than" currency={club.currency} value={limit} onChange={setLimit} />}
         <Field label="Guests a month for each member" name="guest_passes_month" inputMode="numeric" defaultValue={rule.guest_passes_month} error={save.wrong("guest_passes_month")} />
         <div className="two"><Field label="Seconds a code lasts" name="code_seconds" inputMode="numeric" defaultValue={rule.code_seconds} error={save.wrong("code_seconds")} hint="10 to 300" /><Field label="Hours doors work without a connection" name="allow_list_hours" inputMode="numeric" defaultValue={rule.allow_list_hours} error={save.wrong("allow_list_hours")} hint="1 to 24" /></div>
@@ -70,7 +71,7 @@ function RulesDialog({ rule, club, onClose }: { rule: Schemas["EntryRule"]; club
 
 function stretchWords(s: Schemas["Stretch"]) {
   const run = s.days.length === 7 ? "Every day" : s.days.join() === "1,2,3,4,5" ? "Monday to Friday" : s.days.join() === "6,7" ? "Weekends" : s.days.map((d) => days[d - 1]).join(", ");
-  return `${run}${s.opens === 0 && s.closes === 1440 ? "" : `, ${clockOf(s.opens)} to ${clockOf(s.closes)}`}`;
+  return `${run}${s.opens === 0 && s.closes === 1440 ? "" : `, ${sayTime(clockOf(s.opens % 1440))} to ${s.closes === 1440 ? "midnight" : sayTime(clockOf(s.closes))}`}`;
 }
 
 function Plans() {

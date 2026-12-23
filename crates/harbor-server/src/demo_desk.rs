@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::access::Club;
 use crate::app::App;
+use crate::billing::ledger::{Post, post};
 use crate::documents::{Question, fill, print_of, values};
 use crate::messages::facts::{Happened, gather};
 use crate::messages::prepare;
@@ -252,15 +253,21 @@ async fn sign(app: &App, home: &Club, version: Uuid) -> anyhow::Result<()> {
     let clubs: Vec<Club> = sqlx::query_as("SELECT id, name, time_zone, currency::text AS currency FROM platform.club").fetch_all(db).await?;
     let (title, body): (String, String) =
         sqlx::query_as("SELECT title, body FROM documents.template_version WHERE id = $1").bind(version).fetch_one(db).await?;
-    let children: Vec<(Uuid, Uuid, Uuid, String)> = sqlx::query_as(
-        "SELECT DISTINCT ON (p.id) p.id, g.id, coalesce(p.home_club_id, $1), g.first_name || ' ' || g.last_name FROM people.person p JOIN people.relationship r ON r.to_person_id = p.id AND 'sign_for' = ANY(r.rights)
+    let children: Vec<(Uuid, Uuid, Uuid, String, Vec<Uuid>)> = sqlx::query_as(
+        "SELECT DISTINCT ON (p.id) p.id, g.id, coalesce(p.home_club_id, $1), g.first_name || ' ' || g.last_name,
+           ARRAY(SELECT m.club_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+             WHERE mp.person_id = p.id AND m.state = 'active' AND people.is_adult(g))
+         FROM people.person p JOIN people.relationship r ON r.to_person_id = p.id AND 'sign_for' = ANY(r.rights)
          JOIN people.person g ON g.id = r.from_person_id WHERE p.birth_date > current_date - interval '18 years' ORDER BY p.id, g.id",
     )
     .bind(home.id)
     .fetch_all(db)
     .await?;
     let mut conn = db.acquire().await?;
-    for (n, (child, parent, club, name)) in children.into_iter().enumerate().filter(|(n, _)| n % 9 != 4) {
+    // Whoever shows the demo can have a parent sign for a child at each club. Two, as one of them may also owe something.
+    let at = |club: Uuid| children.iter().enumerate().filter(move |(_, c)| c.4.contains(&club)).map(|(n, _)| n).take(2);
+    let to_show: Vec<usize> = clubs.iter().flat_map(|c| at(c.id)).collect();
+    for (n, (child, parent, club, name, _)) in children.into_iter().enumerate().filter(|(n, _)| n % 9 != 4 && !to_show.contains(n)) {
         let club = clubs.iter().find(|c| c.id == club);
         // One in thirty was signed so long ago that it has run out.
         let at = Utc::now() - Duration::days(if n % 30 == 7 { 380 } else { 5 + (n as i64 * 37) % 320 }) - Duration::minutes(n as i64 * 13 % 600);
@@ -381,10 +388,10 @@ async fn sales(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
     let actor = staff();
     for n in 0..9usize {
         let Some((item, name, price, rate, counted)) = items.get(n * 5 % items.len().max(1)) else { break };
-        let (sale, txn, at) = (Uuid::now_v7(), Uuid::now_v7(), Utc::now() - Duration::minutes(170 - n as i64 * 19));
+        let (sale, at) = (Uuid::now_v7(), Utc::now() - Duration::minutes(170 - n as i64 * 19));
         let tax = (price * i64::from(*rate) + 5_000) / 10_000;
         let mut tx = db.begin().await?;
-        sqlx::query("INSERT INTO desk.sale (id, club_id, point_id, kind, currency, net_minor, tax_minor, total_minor, ledger_txn, sold_on, actor, created_at) VALUES ($1, $2, $3, 'sale', $4, $5, $6, $7, $8, $9, $10, $11)")
+        sqlx::query("INSERT INTO desk.sale (id, club_id, point_id, kind, currency, net_minor, tax_minor, total_minor, sold_on, actor, created_at) VALUES ($1, $2, $3, 'sale', $4, $5, $6, $7, $8, $9, $10)")
             .bind(sale)
             .bind(club.id)
             .bind(desk)
@@ -392,7 +399,6 @@ async fn sales(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
             .bind(price)
             .bind(tax)
             .bind(price + tax)
-            .bind(txn)
             .bind(club.clock(at).date())
             .bind(&actor)
             .bind(at)
@@ -417,20 +423,9 @@ async fn sales(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
         if *counted {
             sqlx::query("INSERT INTO desk.stock_movement (id, item_id, club_id, kind, quantity, sale_id, actor, created_at) VALUES ($1, $2, $3, 'sale', -1, $4, $5, $6)").bind(Uuid::now_v7()).bind(item).bind(club.id).bind(sale).bind(&actor).bind(at).execute(&mut *tx).await?;
         }
-        for (code, amount) in [("desk_cash", price + tax), ("desk_sales", -price), ("sales_tax", -tax)] {
-            if amount != 0 {
-                sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, amount_minor, currency, memo, actor) VALUES ($1, $2, $3, $4, $5, $6, 'Desk sale', $7)")
-                    .bind(Uuid::now_v7())
-                    .bind(txn)
-                    .bind(club.clock(at).date())
-                    .bind(code)
-                    .bind(amount)
-                    .bind(&club.currency)
-                    .bind(&actor)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        }
+        let on = club.clock(at).date();
+        let p = Post { club: club.id, kind: "desk_sale", source: sale, on, currency: &club.currency, memo: "Desk sale", actor: &actor };
+        post(&mut tx, p, &[("undeposited", None, price + tax), ("desk_sales", None, -price), ("sales_tax", None, -tax)]).await?;
         tx.commit().await?;
     }
     Ok(())
@@ -442,7 +437,7 @@ async fn sending(db: &PgPool) -> anyhow::Result<()> {
         .execute(db)
         .await?;
     sqlx::query(
-        "INSERT INTO messages.club_rule (club_id, sends_from, postal, phone) SELECT id, now() - interval '200 days', name || ', ' || (12 + 30 * row_number() OVER (ORDER BY id)) || ' Harbor Street, New York, NY 10004', '+1 212 555 0134' FROM platform.club",
+        "INSERT INTO messages.club_rule (club_id, sends_from, postal, phone) SELECT id, now() - interval '200 days', (12 + 30 * row_number() OVER (ORDER BY id)) || ' Harbor Street, New York, NY 10004', '+1 212 555 0134' FROM platform.club",
     )
     .execute(db)
     .await?;

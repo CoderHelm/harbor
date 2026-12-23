@@ -278,13 +278,13 @@ pub async fn prepare(tx: &mut PgConnection, e: &Happened) -> Result<usize> {
         if !kinds::find(&kind.key).is_none_or(|k| (k.only)(&e.data)) {
             continue;
         }
-        let Some(facts) = facts::gather(tx, kind.about, e).await? else { continue };
+        let Some(facts) = Box::pin(facts::gather(tx, kind.about, e)).await? else { continue };
         let around = around(tx, facts.club).await?;
         // Nothing goes out for a club that has not begun to send, nor for what happened before it did.
         if !kind.staff && !around.rule.as_ref().and_then(|r| r.sends_from).is_some_and(|from| from <= e.occurred_at) {
             continue;
         }
-        made += send(tx, &kind, &facts, &around, Some(e)).await?;
+        made += Box::pin(send(tx, &kind, &facts, &around, Some(e))).await?;
     }
     Ok(made)
 }
@@ -453,7 +453,7 @@ impl Around {
     /// How to stop belongs under news, and under the first text message in a while.
     async fn sms_end(&self, db: &mut PgConnection, address: Option<&str>, news: bool, language: &str) -> Result<String> {
         let (seen,): (bool,) =
-            sqlx::query_as("SELECT EXISTS (SELECT 1 FROM messages.message WHERE channel = 'sms' AND address = $1 AND state IN ('sent', 'sending', 'waiting') AND created_at > now() - interval '30 days')")
+            sqlx::query_as("SELECT EXISTS (SELECT 1 FROM messages.message WHERE channel = 'sms' AND address = $1 AND state IN ('sent', 'sending', 'waiting', 'would_send') AND created_at > now() - interval '30 days')")
                 .bind(address)
                 .fetch_one(&mut *db)
                 .await?;
@@ -465,13 +465,18 @@ impl Around {
     }
 }
 
+async fn one_at_a_time(db: &mut PgConnection, person: Option<Uuid>) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("messages {person:?}"))).execute(db).await?;
+    Ok(())
+}
+
 /// Whether what can wait has reached the club's limit for this person today.
 async fn over_the_limit(db: &mut PgConnection, person: Option<Uuid>, club: &Club, rule: &ClubRule, now: DateTime<Utc>) -> Result<bool> {
     let urgent: Vec<&str> = KINDS.iter().filter(|k| k.urgent).map(|k| k.key).collect();
-    // One after the other for each person, so two events at once do not both take the last place.
-    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("messages {person:?}"))).execute(&mut *db).await?;
+    // Two events at once do not both take the last place.
+    one_at_a_time(db, person).await?;
     let (sent,): (i64,) = sqlx::query_as(
-        "SELECT count(*) FROM messages.message WHERE person_id = $1 AND channel = 'email' AND NOT test AND state IN ('waiting', 'sending', 'sent', 'unsure', 'kept') AND NOT kind = ANY($2)
+        "SELECT count(*) FROM messages.message WHERE person_id = $1 AND channel = 'email' AND NOT test AND state IN ('waiting', 'sending', 'sent', 'unsure', 'kept', 'would_send') AND NOT kind = ANY($2)
            AND (created_at AT TIME ZONE $3)::date = ($4 AT TIME ZONE $3)::date",
     )
     .bind(person)
@@ -492,12 +497,13 @@ fn next_morning(rule: &ClubRule, club: &Club, now: DateTime<Utc>) -> DateTime<Ut
 
 /// Puts what was kept for a person into one message, once its morning has come.
 pub async fn gather_kept(tx: &mut PgConnection) -> Result<bool> {
-    let first: Option<(Uuid, Option<Uuid>, String)> = sqlx::query_as(
-        "SELECT person_id, club_id, address FROM messages.message WHERE state = 'kept' AND due_at <= now() ORDER BY due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED",
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
+    let first: Option<(Uuid, Option<Uuid>, String)> =
+        sqlx::query_as("SELECT person_id, club_id, address FROM messages.message WHERE state = 'kept' AND due_at <= now() ORDER BY due_at, id LIMIT 1")
+            .fetch_optional(&mut *tx)
+            .await?;
     let Some((person, club, address)) = first else { return Ok(false) };
+    // One after the other for each person. Two that each held some of the messages would wait for each other.
+    one_at_a_time(tx, Some(person)).await?;
     #[derive(FromRow)]
     struct Kept {
         id: Uuid,
@@ -570,6 +576,34 @@ pub async fn still(db: &mut PgConnection, holds: Option<&Value>) -> Result<bool>
             .bind(enrolment)
             .fetch_one(db)
             .await?);
+    }
+    // The run was dropped or has begun.
+    if let Some(item) = id("run_item") {
+        return Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE i.id = $1 AND i.state = 'new' AND r.state = 'ready')",
+        )
+        .bind(item)
+        .fetch_one(db)
+        .await?);
+    }
+    // Paid in the meantime, so nobody is asked for it again.
+    if let Some(payment) = id("declined") {
+        return Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM billing.payment p WHERE p.id = $1 AND p.state = 'declined'
+               AND (SELECT coalesce(sum(amount_minor), 0) FROM billing.ledger_entry WHERE account_id = p.account_id AND ledger_code = 'receivable') > 0)",
+        )
+        .bind(payment)
+        .fetch_one(db)
+        .await?);
+    }
+    if let Some(account) = id("owing") {
+        let late: i64 = sqlx::query_scalar(
+            "SELECT billing.overdue(a.id, (now() AT TIME ZONE c.time_zone)::date + 1) FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1",
+        )
+        .bind(account)
+        .fetch_one(db)
+        .await?;
+        return Ok(Some(late) == h["minor"].as_i64());
     }
     Ok(true)
 }

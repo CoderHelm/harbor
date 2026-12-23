@@ -8397,7 +8397,8 @@
           {
             "secret_key": []
           }
-        ]
+        ],
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
       }
     },
     "/v1/desk/entries": {
@@ -9194,7 +9195,8 @@
           {
             "secret_key": []
           }
-        ]
+        ],
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
       }
     },
     "/v1/desk/people/{id}": {
@@ -9441,7 +9443,8 @@
           {
             "secret_key": []
           }
-        ]
+        ],
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
       }
     },
     "/v1/desk/sales/{id}": {
@@ -9601,7 +9604,8 @@
           {
             "secret_key": []
           }
-        ]
+        ],
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
       }
     },
     "/v1/desk/scan": {
@@ -10306,7 +10310,7 @@
         "tags": [
           "Documents"
         ],
-        "summary": "Save the draft of a template. Send `If-Match` with the draft's version, or 0 when there is no draft yet.",
+        "summary": "Save the draft of a template. Send `If-Match` with the draft's version, or 0 for the first draft.",
         "operationId": "saveDraft",
         "parameters": [
           {
@@ -24478,25 +24482,6 @@
               "type": "string"
             },
             "example": "profile bookings"
-          },
-          {
-            "name": "prompt",
-            "in": "query",
-            "description": "`login` to have the member prove who they are once more.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "example": "login"
-          },
-          {
-            "name": "dpop_jkt",
-            "in": "query",
-            "description": "The thumbprint of the key the tokens will be tied to (RFC 9449). A code that is caught is then of no use with another key.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -37563,6 +37548,7 @@
           "person_id",
           "name",
           "allowed",
+          "reason",
           "inside"
         ],
         "properties": {
@@ -37594,6 +37580,10 @@
               "null"
             ],
             "format": "int32"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, as in `decision`."
           }
         }
       },
@@ -42128,11 +42118,11 @@
               "string",
               "null"
             ],
-            "description": "The plan that opened the door."
+            "description": "The plan the answer rests on, when there is one."
           },
           "reason": {
             "type": "string",
-            "description": "`ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `code_used`, `clock_wrong`, `pass_ended`, `card_ended`, `not_on_list`.\nWhere another system decides also `refused_there`, `ask_desk`, `copy_old`, `two_people` and `not_here_yet`."
+            "description": "`ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`."
           },
           "until": {
             "type": [
@@ -42188,7 +42178,8 @@
           "words",
           "overruled",
           "offline",
-          "undone"
+          "undone",
+          "time_zone"
         ],
         "properties": {
           "happened_at": {
@@ -42256,6 +42247,10 @@
           },
           "words": {
             "type": "string"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Of the club, so the time can be read as its clock shows it."
           }
         }
       },
@@ -46182,8 +46177,7 @@
       "MadeAdapter": {
         "type": "object",
         "required": [
-          "adapter",
-          "shown_before"
+          "adapter"
         ],
         "properties": {
           "adapter": {
@@ -46194,7 +46188,16 @@
               "string",
               "null"
             ],
-            "description": "Signs what a webhook is sent. Shown once."
+            "description": "Signs what a webhook is sent. Shown once.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret",
+                "description": "Signs what a webhook is sent. Shown once."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "shown_before": {
             "type": "boolean",
@@ -46313,7 +46316,8 @@
           "problems",
           "late",
           "by_hand",
-          "deposits"
+          "deposits",
+          "desk"
         ],
         "properties": {
           "billed_elsewhere": {
@@ -46325,7 +46329,7 @@
             "items": {
               "$ref": "#/components/schemas/Waiting"
             },
-            "description": "Cash, checks and wires that are in no deposit."
+            "description": "Cash, checks and wires that are in no deposit. Cash taken at a desk is with its drawer."
           },
           "deposits": {
             "type": "array",
@@ -46351,6 +46355,13 @@
             "items": {
               "$ref": "#/components/schemas/PayoutLine"
             }
+          },
+          "desk": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeskMoney"
+            },
+            "description": "Money from the desk that is in no deposit: the cash of each counted drawer, and checks and wires from sales."
           }
         }
       },
@@ -47612,7 +47623,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`waiting`, `sending`, `sent`, `failed`, `not_sent`, `unsure` when nobody can say whether it left, `came_back`,\n`kept` for the next morning, or `gathered` when it went in one message with others."
+            "description": "`waiting`, `sending`, `sent`, `failed`, `not_sent`, `unsure` when nobody can say whether it left, `came_back`,\n`kept` for the next morning, `gathered` when it went in one message with others, or `would_send` in a copy of\nthe demo, where nothing goes out."
           },
           "subject": {
             "type": "string"
@@ -49105,6 +49116,14 @@
           "club_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "desk_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The money from the desk that is in it."
           },
           "difference_reason": {
             "type": [
@@ -52045,7 +52064,6 @@
         "description": "The code to type into a machine, once.",
         "required": [
           "machine_id",
-          "shown_before",
           "expires_at"
         ],
         "properties": {
@@ -52054,7 +52072,16 @@
               "string",
               "null"
             ],
-            "description": "Shown once."
+            "description": "Shown once.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret",
+                "description": "Shown once."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "expires_at": {
             "type": "string",
@@ -59405,7 +59432,6 @@
       "SigningLink": {
         "type": "object",
         "required": [
-          "shown_before",
           "signer_person_id",
           "signer",
           "papers",
@@ -59444,7 +59470,16 @@
               "string",
               "null"
             ],
-            "description": "Shown once, and never when Harbor sends it. It opens the papers for whoever holds it."
+            "description": "Shown once, and never when Harbor sends it. It opens the papers for whoever holds it.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret",
+                "description": "Shown once, and never when Harbor sends it. It opens the papers for whoever holds it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -61078,7 +61113,7 @@
               "string",
               "null"
             ],
-            "description": "`authorization_code`, `refresh_token` or `urn:ietf:params:oauth:grant-type:token-exchange`.",
+            "description": "`authorization_code` or `refresh_token`.",
             "example": "authorization_code"
           },
           "redirect_uri": {
@@ -61132,7 +61167,7 @@
             "properties": {
               "error": {
                 "type": "string",
-                "description": "`invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type`, `invalid_dpop_proof` or `use_dpop_nonce`.",
+                "description": "`invalid_request`, `invalid_client`, `invalid_grant` or `unsupported_grant_type`.",
                 "example": "invalid_grant"
               },
               "error_description": {
@@ -61155,7 +61190,7 @@
         "properties": {
           "access_token": {
             "type": "string",
-            "description": "Send it as `Authorization`, after the `token_type` and a space."
+            "description": "Send it as `Authorization: Bearer`."
           },
           "expires_in": {
             "type": "integer",
@@ -61180,7 +61215,7 @@
           },
           "token_type": {
             "type": "string",
-            "description": "`DPoP` when it is tied to a key, and `Bearer` when not.",
+            "description": "Always `Bearer`.",
             "example": "Bearer"
           }
         }
@@ -62566,8 +62601,7 @@
       "WithSecret": {
         "type": "object",
         "required": [
-          "endpoint",
-          "shown_before"
+          "endpoint"
         ],
         "properties": {
           "endpoint": {
@@ -62578,7 +62612,16 @@
               "string",
               "null"
             ],
-            "description": "Proves a call came from this Harbor. Shown once."
+            "description": "Proves a call came from this Harbor. Shown once.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret",
+                "description": "Proves a call came from this Harbor. Shown once."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "shown_before": {
             "type": "boolean",
@@ -63077,6 +63120,65 @@
           "postgres",
           "mysql"
         ]
+      },
+      "DeskMoney": {
+        "type": "object",
+        "description": "Money taken at the desk and not in the bank yet.",
+        "required": [
+          "id",
+          "how",
+          "amount_minor",
+          "currency",
+          "taken_on",
+          "days"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "For a drawer, what was counted less what it began with. Below zero when more was given back than taken."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "desk": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The desk it was taken at."
+          },
+          "how": {
+            "type": "string",
+            "description": "`cash`, `check` or `wire`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The number on the receipt. None for the cash of a whole drawer."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taken_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
       }
     },
     "securitySchemes": {

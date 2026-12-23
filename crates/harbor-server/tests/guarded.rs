@@ -327,7 +327,9 @@ async fn sold(p: &Place, racket: Uuid, n: i32, pay: Value) -> Value {
 /// One racket of this sale back, and what the answer was.
 async fn back(p: &Place, who: &Client, sale: &Value, pay: Value) -> u16 {
     let body = json!({ "point_id": p.desk, "reason": "Wrong size", "lines": [{ "line_id": sale["lines"][0]["id"], "quantity": 1, "to_shelf": true }], "payments": pay });
-    who.send("POST", &format!("/v1/desk/sales/{}/returns", id(sale)), Some(body)).await.status.as_u16()
+    let mut c = Client::new(&p.app).with("idempotency-key", &Uuid::now_v7().to_string());
+    c.headers.extend(who.headers.clone());
+    c.send("POST", &format!("/v1/desk/sales/{}/returns", id(sale)), Some(body)).await.status.as_u16()
 }
 
 fn cash() -> Value {
@@ -370,7 +372,10 @@ async fn no_more_goes_back_one_way_than_came_in_by_it(pool: PgPool) {
     assert_eq!(back(&p, &clerk, &sale, cash()).await, 201);
     assert_eq!(back(&p, &clerk, &sale, cash()).await, 403);
     let now = p.staff.get(&format!("/v1/desk/sales/{}", id(&sale))).await.body;
-    assert_eq!(now["payments"].as_array().unwrap().iter().map(|x| x["left_minor"].clone()).collect::<Vec<_>>(), [json!(0), json!(1_000)]);
+    assert_eq!(
+        now["payments"].as_array().unwrap().iter().map(|x| (x["method"].clone(), x["left_minor"].clone())).collect::<Vec<_>>(),
+        [(json!("on_account"), json!(1_000)), (json!("cash"), json!(0))]
+    );
     assert_eq!(back(&p, &clerk, &sale, owed(&p)).await, 201);
 }
 
@@ -422,8 +427,8 @@ async fn what_is_shown_once_is_not_kept_for_a_repeat(pool: PgPool) {
         if again.body.to_string().contains(secret) {
             wrong.push(format!("{what}: shown again"));
         }
-        if (made.status, &made.body["shown_before"], &again.body["shown_before"]) != (again.status, &json!(false), &json!(true)) {
-            wrong.push(format!("{what}: does not say that it was shown before"));
+        if (made.status, &made.body["shown_once"], &again.body["shown_once"]) != (again.status, &Value::Null, &json!(true)) {
+            wrong.push(format!("{what}: does not say that it was shown once"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");

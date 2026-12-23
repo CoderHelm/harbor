@@ -223,6 +223,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id, state) in left {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
+            tokio::spawn(app.clone().keep_sending());
             let turns: Vec<uuid::Uuid> =
                 sqlx::query_scalar("SELECT id FROM platform.move_turn WHERE state IN ('switching', 'returning')").fetch_all(&app.pool).await?;
             for id in turns {
@@ -242,7 +243,6 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 }
             });
             harbor::billing::runs::carry_on(&app).await?;
-            tokio::spawn(app.clone().keep_sending());
             app.ask(uuid::Uuid::now_v7(), Question::Ready).await?;
             // Changes to memberships take effect soon after midnight in each club. A day that was missed is caught up.
             let clock = app.clone();

@@ -24,5 +24,5 @@ export function Mail({ html, label }: { html: string; label: string }) {
     for (const a of page.querySelectorAll("a")) a.removeAttribute("href");
     root.replaceChildren(page);
   }, [html]);
-  return <div className="mail" role="img" aria-label={label} ref={box} />;
+  return <div className="mail" role="img" tabIndex={0} aria-label={label} ref={box} />;
 }

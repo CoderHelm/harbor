@@ -39,6 +39,12 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `schedule.read` | See the schedule |
 | `schedule.write` | Change the schedule |
 | `bookings.write` | Book, cancel and check in |
+| `desk.use` | Work at the front desk: entries, guests, sales and drawers |
+| `access.manage` | Change who may come in, doors and machines |
+| `documents.read` | See signed papers |
+| `documents.write` | Ask for signatures, and add or take off files |
+| `messages.send` | Write and send messages |
+| `webhooks.manage` | Choose the addresses that hear events |
 | `imports.run` | Move data in |
 | `export.read` | Take a copy of everything |
 | `audit.read` | See activity |

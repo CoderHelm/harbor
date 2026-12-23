@@ -412,4 +412,18 @@ async fn the_front_desk_takes_no_cash_for_a_debt_of_the_other_system(pool: PgPoo
     assert_eq!(take("cash", 701).await.status, 409);
     let paid = take("check", 700).await;
     assert_eq!(paid.status, 201, "{}", paid.body);
+
+    // A bill of Harbor's own is what the money pays, and not what is owed there.
+    let card = json!({ "account_id": c.account, "amount_minor": 2500, "how": "bill" });
+    let sold = c.person.send("POST", "/v1/billing/gift-cards", Some(card)).await;
+    assert_eq!(sold.status, 201, "{}", sold.body);
+    owe(300, false).await;
+    let both = take("check", 2800).await;
+    assert_eq!(both.status, 409, "{}", both.body);
+    assert!(both.body["detail"].as_str().unwrap().contains("25.00, 3.00 USD"), "{}", both.body);
+    assert_eq!(take("check", 2500).await.status, 201);
+    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.invoice_standing WHERE open_minor > 0").fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(open, 0);
+    assert_eq!(take("check", 300).await.status, 201);
+    assert_eq!(take("check", 1).await.status, 409, "the rest is owed there");
 }

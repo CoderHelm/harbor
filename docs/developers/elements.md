@@ -1,3 +1,10 @@
+---
+menu: Elements
+description: Each ready element for your site, its options, and how to make it look like yours.
+order: 60
+also: react components widget css style theme color custom element
+---
+
 # Elements
 
 The schedule, plans, joining, booking, receipts and paying show the invented club that `./dev` starts. In a club's own Harbor these parts answer `not_ready`, and an element then says so.

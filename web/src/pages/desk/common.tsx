@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, Failure, once } from "../../api";
 import { useClub } from "../../club";
+import { moment } from "../../format";
 import { Button, Dialog, lettersOf } from "../../ui";
 
 export type Once = ReturnType<typeof once>;
@@ -34,6 +35,14 @@ export function Face({ id, name, photo, large }: { id: string; name: string; pho
   const look = large ? "face large" : "face";
   return photo ? <img className={look} src={`/v1/people/${id}/photo?v=${photo}`} alt="" /> : <span className={look} aria-hidden="true">{lettersOf(name)}</span>;
 }
+
+const inZone = (zone: string | undefined, how: Intl.DateTimeFormatOptions, language?: string) => new Intl.DateTimeFormat(language, { ...how, timeZone: zone });
+/** The day of a moment where the club is, as 2030-01-31. Without a zone it is the day of this device. */
+export const dayThere = (text: string, zone?: string) => inZone(zone, { dateStyle: "short" }, "sv-SE").format(new Date(text));
+export const todayThere = (zone?: string) => dayThere(new Date().toISOString(), zone);
+export const clockThere = (text: string, zone?: string) => inZone(zone, { timeStyle: "short" }).format(new Date(text));
+/** A time of today is a time, and any other has its day. */
+export const when = (text: string, zone?: string) => (dayThere(text, zone) === todayThere(zone) ? clockThere(text, zone) : moment(text, zone));
 
 /** A question before something that cannot be taken back. */
 export function Sure({ title, children, does, busy, onDo, onClose }: { title: string; children: React.ReactNode; does: string; busy?: boolean; onDo: () => void; onClose: () => void }) {

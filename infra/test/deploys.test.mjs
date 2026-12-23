@@ -202,7 +202,8 @@ test("the service role can make each kind of thing a new stack holds, and change
       "AWS::Logs::LogGroup": { make: [["logs:CreateLogGroup", at("logs", `log-group:/aws/lambda/${n}-api`)], ["logs:CreateLogGroup", at("logs", `log-group:/aws/apigateway/${n}`)]], change: [["logs:PutRetentionPolicy", at("logs", `log-group:/aws/lambda/${n}-api:log-stream:`)]] },
       "AWS::RDS::DBCluster": { first: true, make: [["rds:CreateDBCluster", at("rds", `cluster:${n}`)], ["rds:CreateDBCluster", at("rds", "cluster-pg:default.aurora-postgresql16")], ["rds:CreateDBCluster", at("rds", `subgrp:${n}-databasesubnets-x`)], ["secretsmanager:CreateSecret", at("secretsmanager", "secret:rds!cluster-x")], ["kms:DescribeKey", at("kms", "key/x"), { "kms:ViaService": "rds.us-east-1.amazonaws.com" }]], change: [["rds:ModifyDBCluster", at("rds", `cluster:${n}`)]] },
       "AWS::RDS::DBInstance": { make: [["rds:CreateDBInstance", at("rds", `db:${n}-1`)]] }, "AWS::RDS::DBSubnetGroup": { make: [["rds:CreateDBSubnetGroup", at("rds", `subgrp:${n}-databasesubnets-x`)]] },
-      "AWS::Route53::RecordSet": { make: [record, ["route53:GetChange", "arn:aws:route53:::change/C1"]] }, "AWS::S3::Bucket": { make: [["s3:CreateBucket", bucket], ["s3:PutBucketNotification", bucket], ["s3:PutLifecycleConfiguration", bucket], ["s3:PutEncryptionConfiguration", bucket]] }, "AWS::S3::BucketPolicy": { make: [["s3:PutBucketPolicy", bucket]] },
+      "AWS::Route53::RecordSet": { make: [record, ["route53:GetChange", "arn:aws:route53:::change/C1"]] }, "AWS::S3::Bucket": { make: [["s3:CreateBucket", bucket], ["s3:PutBucketNotification", bucket], ["s3:PutLifecycleConfiguration", bucket], ["s3:PutEncryptionConfiguration", bucket], ...["CreateBucket", "PutBucketVersioning", "PutBucketObjectLockConfiguration"].map((a) => [`s3:${a}`, `arn:aws:s3:::${n}-kept-x`])] }, "AWS::S3::BucketPolicy": { make: [["s3:PutBucketPolicy", bucket]] },
+      "AWS::SES::ConfigurationSet": { make: [["ses:CreateConfigurationSet", at("ses", `configuration-set/${n}`)]] }, "AWS::SES::ConfigurationSetEventDestination": { make: [["ses:CreateConfigurationSetEventDestination", at("ses", `configuration-set/${n}`)]] },
       "AWS::SNS::Topic": { make: [["sns:CreateTopic", at("sns", `${n}-alerts`)], ["sns:Subscribe", at("sns", `${n}-alerts`)]] }, "AWS::SQS::Queue": { make: [["sqs:CreateQueue", queue], ["sqs:TagQueue", queue]] }, "AWS::SQS::QueuePolicy": { make: [["sqs:SetQueueAttributes", queue]] },
       "AWS::WAFv2::WebACL": { make: [["wafv2:CreateWebACL", at("wafv2", `global/webacl/${n}/x`)], ["wafv2:CreateWebACL", at("wafv2", "global/managedruleset/AWS/x")]], change: [["wafv2:UpdateWebACL", at("wafv2", `global/webacl/${n}/x`)]] },
       // The product's own limit and update role, which a stack with RolesBoundary does not make.
@@ -222,13 +223,14 @@ test("the service role can make each kind of thing a new stack holds, and change
   }
 });
 
-test("whatever a function of the product is given, its limit allows", () => {
+test("whatever a function of the product is given, its limit allows, but for email", () => {
   for (const s of services(filled({ Making: "none" }))) {
     for (const [id, role] of kinds("AWS::IAM::Role")) {
       if (id === "DeployRole" || role.Condition === "IsForAClub") continue;
       const given = role.Properties.Policies.filter((p) => p["Fn::If"]?.[0] !== "UpdatesItself").flatMap((p) => (p["Fn::If"]?.[1] ?? p).PolicyDocument.Statement).filter((x) => x.Effect === "Allow");
       for (const g of given) for (const action of list(g.Action)) for (const resource of list(g.Resource)) {
         // Names as this stack fills them in. An id is replaced by one of the same kind.
+        if (action === "ses:SendEmail") continue;
         const text = JSON.stringify(resource), word = resource["Fn::Sub"] ? [resource["Fn::Sub"]].flat()[0] : "";
         const on = text.includes("MasterUserSecret") ? usual[`${s.id}Secret`] : resource === "*" ? "*" : text.includes('"People"') ? at("cognito-idp", "userpool/x")
           : text.includes('"Bus"') ? at("events", `event-bus/${s.name}`) : resource["Fn::GetAtt"] ? at("sqs", `${s.name}-jobs`)
@@ -237,6 +239,19 @@ test("whatever a function of the product is given, its limit allows", () => {
         assert.ok(may(s.parts, action, on, { ...tag(s.name), "kms:ViaService": "ssm.us-east-1.amazonaws.com" }), `${s.name} ${id}: ${action} ${on}`);
       }
     }
+  }
+});
+
+test("the demo sends no email, and hosted sends from its own address only", () => {
+  for (const s of services(filled())) for (const [from, sends] of [[usual.HostedHost, s.stage === "hosted"], [usual.DemoHost, false], ["example.org", false]]) {
+    assert.equal(may(s.parts, "ses:SendEmail", at("ses", `identity/${from}`)), sends, `${s.name}: ${from}`);
+  }
+  // How it is sent is set up by the role that changes the stack, for that stack alone, and by nothing that runs in it.
+  for (const s of services(filled())) for (const action of ["ses:CreateConfigurationSet", "ses:PutConfigurationSetDeliveryOptions", "ses:UpdateConfigurationSetEventDestination", "ses:DeleteConfigurationSet", "ses:TagResource", "ses:ListTagsForResource"]) {
+    const set = (name) => at("ses", `configuration-set/${name}`);
+    assert.ok(s.can(action, set(s.name)), `${s.name}: ${action}`);
+    assert.ok(!s.can(action, set("other")) && !s.can(action, set(`${s.name}-other`)) && !may(s.parts, action, set(s.name)), `${s.name}: ${action}`);
+    assert.ok(!s.can("ses:SendEmail", set(s.name)), s.name);
   }
 });
 

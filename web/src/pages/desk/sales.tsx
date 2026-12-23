@@ -2,10 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { count, many, moment, money } from "../../format";
+import { count, many, money } from "../../format";
 import { useMay } from "../../session";
 import { Area, Button, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Page, Problem, Search, Section, SidePanel, Sum, TextButton, Tick, toast, Views } from "../../ui";
-import { useChange, useOneClub, usePoints } from "./common";
+import { useChange, useOneClub, usePoints, when } from "./common";
 import { DrawerDialog, useDrawers } from "./drawer";
 import { useMethods, useWay, WayFields } from "./pay";
 
@@ -27,8 +27,8 @@ export function Sales() {
         <>
           <Search label="Find a receipt" hint="Receipt number" value={text} onChange={setText} />
           {sales.error ? <Failed error={sales.error} again={() => sales.refetch()} /> : !sales.data ? <Loading /> : !sales.data.length ? <Empty title={number ? "No such receipt" : "Nothing sold yet"} /> : (
-            <List label="Sales" first="Receipt" rows={sales.data} id={(s) => s.id} name={(s) => count(s.number)} sub={(s) => kinds[s.kind]} open={(s) => go(s.id)} current={open} columns={[
-              { name: "When", cell: (s) => moment(s.created_at) }, { name: "Member", cell: (s) => s.person ?? <span className="quiet">Walk in</span> }, { name: "By", cell: (s) => s.by },
+            <List label="Sales" first="Receipt" rows={sales.data} id={(s) => s.id} name={(s) => count(s.number)} sub={(s) => s.kind !== "sale" && kinds[s.kind]} open={(s) => go(s.id)} current={open} columns={[
+              { name: "When", cell: (s) => when(s.created_at, club.time_zone) }, { name: "Member", cell: (s) => s.person ?? <span className="quiet">Walk in</span> }, { name: "By", cell: (s) => s.by },
               { name: "Total", right: true, phone: true, cell: (s) => (s.kind === "return" ? `-${money(Math.abs(s.total_minor), s.currency)}` : money(s.total_minor, s.currency)) },
             ]} />
           )}
@@ -58,7 +58,7 @@ function SalePanel({ id, club, onClose }: { id: string; club: Schemas["Club"]; o
   const s = sale.data, h: Head | undefined = s;
   const left = s?.lines.some((l) => l.returned < l.quantity);
   return (
-    <SidePanel title={h ? `${kinds[h.kind]} ${h.number}` : "Receipt"} about={h && moment(h.created_at)} onClose={onClose} foot={h?.kind === "sale" && left && <Button onClick={() => setReturning(true)}>Take something back</Button>}>
+    <SidePanel title={h ? `${kinds[h.kind]} ${h.number}` : "Receipt"} about={h && when(h.created_at, club.time_zone)} onClose={onClose} foot={h?.kind === "sale" && left && <Button onClick={() => setReturning(true)}>Take something back</Button>}>
       {sale.error ? <Failed error={sale.error} again={() => sale.refetch()} /> : !s || !h ? <Loading rows={3} /> : (
         <>
           <Sum lines={[...s.lines.map((l): [React.ReactNode, string] => [<>{l.quantity > 1 && `${l.quantity} `}{l.name}{l.off_reason && <small>{money(l.off_minor, h.currency)} off. {l.off_reason}</small>}{l.returned > 0 && <small>{many(l.returned, "came back", "came back")}</small>}</>, money(l.unit_minor * l.quantity - l.off_minor, h.currency)]), ...(h.tax_minor ? [["Tax", money(h.tax_minor, h.currency)] as [string, string]] : [])]} total={["Total", money(h.total_minor, h.currency)]} />
@@ -124,12 +124,12 @@ function Drawers({ club }: { club: Schemas["Club"] }) {
     <>
       <Section title="Now">
         <ul className="lines">
-          {desks.map((p) => { const d = open.find((o) => o.point_id === p.id); return <li key={p.id}><span><strong>{p.name}</strong><small>{d ? `Open since ${moment(d.opened_at)}` : "Closed"}</small></span><Button small onClick={() => setAt(p)}>{d ? "Count and close" : "Open"}</Button></li>; })}
+          {desks.map((p) => { const d = open.find((o) => o.point_id === p.id); return <li key={p.id}><span><strong>{p.name}</strong><small>{d ? `Open since ${when(d.opened_at, club.time_zone)}` : "Closed"}</small></span><Button small onClick={() => setAt(p)}>{d ? "Count and close" : "Open"}</Button></li>; })}
         </ul>
       </Section>
       {closed.length > 0 && (
         <Section title="Counted">
-          <List label="Counted drawers" first="Closed" rows={closed} id={(d) => d.id} name={(d) => moment(d.closed_at!)} sub={(d) => d.point} columns={[
+          <List label="Counted drawers" first="Closed" rows={closed} id={(d) => d.id} name={(d) => when(d.closed_at!, club.time_zone)} sub={(d) => d.point} columns={[
             { name: "By", cell: (d) => d.closed_by }, { name: "Note", cell: (d) => d.note },
             { name: "Counted", right: true, phone: true, cell: (d) => { const off = (d.counted_minor ?? 0) - (d.expected_minor ?? 0); return <>{money(d.counted_minor ?? 0, d.currency)}<small>{off ? <Problem>{money(Math.abs(off), d.currency)} {off < 0 ? "missing" : "too much"}</Problem> : "Right"}</small></>; } },
           ]} />

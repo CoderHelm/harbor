@@ -289,9 +289,10 @@ CREATE FUNCTION platform.takes_at_most(account uuid) RETURNS bigint LANGUAGE sql
   FROM platform.owes_here(account) here
 $$;
 
--- A bill that Harbor made itself, such as for the shop or a gift card, takes money as always.
+-- A bill that Harbor made itself, such as for the shop or a gift card, takes money as always. A desk that takes money for
+-- what was put on an account there, which has no bill, says so for its transaction.
 CREATE FUNCTION platform.may_take(account uuid, amount bigint, bill uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT most IS NULL OR amount <= CASE WHEN bill IS NULL THEN most
+  SELECT most IS NULL OR amount <= CASE WHEN bill IS NULL AND current_setting('harbor.at_desk', true) = 'on' THEN platform.owes_here(account) WHEN bill IS NULL THEN most
     ELSE coalesce((SELECT open_minor FROM billing.invoice_standing WHERE id = bill AND account_id = account), 0) END
   FROM platform.takes_at_most(account) most
 $$;

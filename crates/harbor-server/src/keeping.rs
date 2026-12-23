@@ -15,9 +15,9 @@ use uuid::Uuid;
 use crate::access::need_for;
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begun, event};
-use crate::db::{fixed, lock_key};
-use crate::documents::{self, of_person, paper_of};
+use crate::change::{Answer, and, audit, begin_change, event};
+use crate::db::{fixed, lock_key, today};
+use crate::documents::{self, club_of, of_person, paper_of};
 use crate::error::{Error, Problem, Result};
 use crate::export::Export;
 use crate::merge::pointing_at;
@@ -48,7 +48,7 @@ pub async fn signers(db: &mut PgConnection, person: Uuid) -> Result<Vec<Signer>>
     Ok(sqlx::query_as(
         "SELECT r.id AS relationship_id, p.id AS person_id, p.first_name || ' ' || p.last_name AS name, x.how AS proof, x.noted_by->>'name' AS noted_by, x.noted_at
          FROM people.relationship r JOIN people.person p ON p.id = r.from_person_id LEFT JOIN documents.right_proof x ON x.relationship_id = r.id
-         WHERE r.to_person_id = $1 AND 'sign_for' = ANY(r.rights) AND p.status = 'active' AND (r.starts_on IS NULL OR r.starts_on <= current_date) AND (r.ends_on IS NULL OR r.ends_on >= current_date)
+         WHERE r.to_person_id = $1 AND 'sign_for' = ANY(r.rights) AND p.status = 'active' AND (r.starts_on IS NULL OR r.starts_on <= platform.today(NULL)) AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))
          ORDER BY r.created_at, r.id",
     )
     .bind(person)
@@ -68,13 +68,14 @@ pub struct RightProof {
 pub async fn prove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RightProof>) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
     let how = words("how", &body.how, "Say in a few words how you know.")?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/relationships/{id}/proof"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/relationships/{id}/proof"));
     let tx = &mut change.tx;
-    let tie: Option<(Uuid, bool)> = sqlx::query_as("SELECT to_person_id, 'sign_for' = ANY(rights) FROM people.relationship WHERE id = $1 FOR UPDATE")
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await?;
-    let (child, may) = tie.ok_or_else(|| Error::not_found("relationship"))?;
+    let tie: Option<(Uuid, Uuid, bool)> =
+        sqlx::query_as("SELECT from_person_id, to_person_id, 'sign_for' = ANY(rights) FROM people.relationship WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let (guardian, child, may) = tie.ok_or_else(|| Error::not_found("relationship"))?;
     of_person(tx, &caller, "documents.write", child, "relationship").await?;
     if !may {
         return Err(Error::conflict("They have no right to sign for this person."));
@@ -86,7 +87,7 @@ pub async fn prove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    audit(tx, &actor, "right_proof.noted", ("relationship", id), Some(child), None, Some(json!({ "how": how }))).await?;
+    audit(tx, &actor, "right_proof.noted", ("relationship", id), Some(child), None, Some(json!({ "how": how, "with_id": guardian }))).await?;
     event(tx, &actor, "right_proof.noted", ("relationship", id), 1, json!({ "person_id": child })).await?;
     change.finish(&app, Answer::unversioned(StatusCode::OK, &json!({ "how": how }))?).await
 }
@@ -104,7 +105,7 @@ pub struct TakeBack {
 pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TakeBack>) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
     let why = words("why", &body.why, "Say why it no longer counts.")?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/documents/{id}/take-back"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/documents/{id}/take-back"));
     let tx = &mut change.tx;
     let person = paper_of(tx, &caller, "documents.write", id).await?;
     let signed: bool = sqlx::query_scalar("SELECT signed_name IS NOT NULL FROM documents.document WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
@@ -125,7 +126,8 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     if done.rows_affected() == 0 {
         return Err(Error::conflict("It was taken back already."));
     }
-    audit(tx, &actor, "document.taken_back", ("document", id), Some(person), None, Some(json!({ "why": why, "said_by": body.said_by }))).await?;
+    let line = json!({ "reason": why, "with_id": body.said_by, "club_id": club_of(tx, id).await? });
+    audit(tx, &actor, "document.taken_back", ("document", id), Some(person), None, Some(line)).await?;
     event(tx, &actor, "document.taken_back", ("document", id), 2, json!({ "person_id": person })).await?;
     change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
@@ -176,7 +178,7 @@ enum Before {
     Wrong(String),
 }
 
-async fn write_before(tx: &mut PgConnection, caller: &Caller, club: Option<Uuid>, signed_in: &str, p: &PaperBefore) -> Result<Before> {
+async fn write_before(tx: &mut PgConnection, caller: &Caller, club: Option<Uuid>, signed_in: &str, all: Uuid, p: &PaperBefore) -> Result<Before> {
     let wrong = |detail: &str| Ok(Before::Wrong(detail.into()));
     let person: Option<Uuid> = match (p.person_id, &p.system, &p.old_id) {
         (Some(id), _, _) => Some(id),
@@ -211,7 +213,7 @@ async fn write_before(tx: &mut PgConnection, caller: &Caller, club: Option<Uuid>
     if name.is_empty() || name.chars().count() > 200 {
         return wrong("Say who signed it.");
     }
-    if p.signed_on > Utc::now().date_naive() || p.good_until.is_some_and(|d| d < p.signed_on) {
+    if p.signed_on > today(&mut *tx, club).await? || p.good_until.is_some_and(|d| d < p.signed_on) {
         return wrong("The dates do not fit: it was signed in the past, and it is good until a later day.");
     }
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(lock_key(&format!("paper before {person}"))).execute(&mut *tx).await?;
@@ -245,7 +247,7 @@ async fn write_before(tx: &mut PgConnection, caller: &Caller, club: Option<Uuid>
         ("document", id),
         Some(person),
         None,
-        Some(json!({ "title": title, "signed_on": p.signed_on, "signed_in": signed_in })),
+        Some(json!({ "title": title, "signed_on": p.signed_on, "signed_in": signed_in, "club_id": club, "part_of": all })),
     )
     .await?;
     event(&mut *tx, actor, "document.recorded", ("document", id), 1, json!({ "person_id": person, "club_id": club })).await?;
@@ -262,14 +264,19 @@ pub async fn before(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         return Err(Error::invalid("papers", "Send between 1 and 500 papers at once."));
     }
     let signed_in = words("signed_in", &body.signed_in, "Say in which system they were signed.")?;
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/documents/signed-before");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/documents/signed-before");
+    let all = Uuid::now_v7();
     let mut said = PapersBeforeResult { written: 0, known: 0, problems: vec![] };
     for (row, paper) in body.papers.iter().enumerate() {
-        match write_before(&mut change.tx, &caller, body.club_id, &signed_in, paper).await? {
+        match write_before(&mut change.tx, &caller, body.club_id, &signed_in, all, paper).await? {
             Before::Written => said.written += 1,
             Before::Known => said.known += 1,
             Before::Wrong(detail) => said.problems.push(PaperBeforeProblem { row, detail }),
         }
+    }
+    if said.written > 0 {
+        let line = json!({ "signed_in": signed_in, "club_id": body.club_id, "part_of": all, "count": said.written });
+        audit(&mut change.tx, &caller.actor(), "documents.recorded", ("papers_before", all), None, None, Some(line)).await?;
     }
     change.finish(&app, Answer::unversioned(StatusCode::OK, &said)?).await
 }
@@ -304,7 +311,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     if !(1..=100).contains(&body.years) {
         return Err(Error::invalid("years", "Choose between 1 and 100 years."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "PUT /v1/document-keeping");
+    let mut change = begin_change!(app, caller, headers, body, "PUT /v1/document-keeping");
     let tx = &mut change.tx;
     let was: Option<KeepRule> = sqlx::query_as(fixed(format!("{RULES} WHERE kind = $1 FOR UPDATE"))).bind(&body.kind).fetch_optional(&mut **tx).await?;
     let was = was.ok_or_else(|| Error::not_found("kind"))?;
@@ -321,7 +328,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     .await?;
     // A rule has no id of its own. Its kind stands in what is written down.
     let actor = caller.actor();
-    audit(tx, &actor, "keep_rule.changed", ("keep_rule", Uuid::nil()), None, Some(serde_json::to_value(&was)?), Some(serde_json::to_value(&now)?)).await?;
+    audit(tx, &actor, "keep_rule.set", ("keep_rule", Uuid::nil()), None, Some(serde_json::to_value(&was)?), Some(serde_json::to_value(&now)?)).await?;
     event(tx, &actor, "keep_rule.changed", ("keep_rule", Uuid::nil()), now.version, json!({ "kind": now.kind })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, now.version, &now)?).await
 }
@@ -356,7 +363,7 @@ pub struct NewPaperHold {
 pub async fn place_hold(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewPaperHold>) -> Result<Answer> {
     let clubs = caller.clubs("settings.manage")?;
     let why = words("why", &body.why, "Say why it is kept.")?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/hold"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/hold"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
     sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
@@ -371,7 +378,7 @@ pub async fn place_hold(State(app): State<App>, caller: Caller, Path(id): Path<U
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    audit(tx, &actor, "hold.placed", ("hold", hold), Some(id), None, Some(json!({ "why": why }))).await?;
+    audit(tx, &actor, "hold.placed", ("hold", hold), Some(id), None, Some(json!({ "reason": why }))).await?;
     event(tx, &actor, "hold.placed", ("hold", hold), 1, json!({ "person_id": id })).await?;
     let made = hold_of(tx, id).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
@@ -382,7 +389,7 @@ pub async fn place_hold(State(app): State<App>, caller: Caller, Path(id): Path<U
     responses((status = 204), (status = 404, body = Problem)))]
 pub async fn end_hold(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("settings.manage")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/people/{id}/hold/end"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/hold/end"));
     let tx = &mut change.tx;
     let actor = caller.actor();
     let ended: Vec<Uuid> =
@@ -500,13 +507,13 @@ pub struct AskToForget {
 }
 
 /// Every paper and file, with the first day it may go.
-const DAYS: &str = "SELECT d.id, d.title, documents.kept_until(d.person_id, d.kind, greatest(d.created_at::date, d.good_until)) AS until FROM documents.document d WHERE d.person_id = $1
-  UNION ALL SELECT a.id, a.name, documents.kept_until(a.person_id, 'attachment', a.created_at::date) FROM documents.attachment a WHERE a.person_id = $1 AND a.cleared_at IS NULL";
+const DAYS: &str = "SELECT d.id, d.title, documents.kept_until(d.person_id, d.kind, greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) AS until FROM documents.document d WHERE d.person_id = $1
+  UNION ALL SELECT a.id, a.name, documents.kept_until(a.person_id, 'attachment', documents.day_of(a.created_at, a.club_id)) FROM documents.attachment a WHERE a.person_id = $1 AND a.cleared_at IS NULL";
 
 async fn forgetting(db: &mut PgConnection, person: Uuid) -> Result<Forgetting> {
     let all: Vec<StillKept> = sqlx::query_as(DAYS).bind(person).fetch_all(&mut *db).await?;
     let request = forget_request(&mut *db, person).await?.ok_or_else(|| Error::not_found("request"))?;
-    let today = Utc::now().date_naive();
+    let today = today(&mut *db, None).await?;
     let (stays, goes): (Vec<_>, Vec<_>) = all.into_iter().partition(|p| p.until.is_none_or(|d| d > today));
     Ok(Forgetting { goes: goes.len() as i64, stays, request })
 }
@@ -520,7 +527,7 @@ pub async fn forget(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need("documents.write")?;
     caller.need("settings.manage")?;
     let why = words("why", &body.why, "Say who asked for it, and when.")?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/papers/forget"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/papers/forget"));
     let tx = &mut change.tx;
     let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     known.ok_or_else(|| Error::not_found("person"))?;
@@ -535,7 +542,8 @@ pub async fn forget(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::conflict("Somebody asked for this already."));
     }
     let said = forgetting(tx, id).await?;
-    audit(tx, &actor, "papers.forget_asked", ("person", id), Some(id), None, Some(json!({ "why": why, "goes": said.goes, "stays": said.stays.len() }))).await?;
+    audit(tx, &actor, "papers.forget_asked", ("person", id), Some(id), None, Some(json!({ "reason": why, "goes": said.goes, "stays": said.stays.len() })))
+        .await?;
     event(tx, &actor, "papers.forget_asked", ("person", id), 1, json!({ "person_id": id })).await?;
     change.finish(&app, Answer::unversioned(StatusCode::ACCEPTED, &said)?).await
 }
@@ -550,7 +558,7 @@ pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let Caller::Staff { id: staff, .. } = &caller else {
         return Err(Error::conflict("A program can ask for this. A member of staff who is signed in has to agree."));
     };
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/people/{id}/papers/forget/agree"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/papers/forget/agree"));
     let tx = &mut change.tx;
     let asked: Option<(Option<String>, bool)> =
         sqlx::query_as("SELECT asked_by->>'id', approved_at IS NOT NULL FROM documents.forget_request WHERE person_id = $1 FOR UPDATE")
@@ -574,16 +582,8 @@ pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .execute(&mut **tx)
         .await?;
     let said = forgetting(tx, id).await?;
-    audit(
-        tx,
-        &actor,
-        "papers.forget_agreed",
-        ("person", id),
-        Some(id),
-        None,
-        Some(json!({ "why": said.request.why, "goes": said.goes, "stays": said.stays.len() })),
-    )
-    .await?;
+    let line = json!({ "reason": said.request.why, "count": said.goes, "stays": said.stays.len(), "part_of": part_of(tx, id).await? });
+    audit(tx, &actor, "papers.forget_agreed", ("person", id), Some(id), None, Some(line)).await?;
     event(tx, &actor, "papers.forget_agreed", ("person", id), 2, json!({ "person_id": id })).await?;
     let answer = change.finish(&app, Answer::unversioned(StatusCode::ACCEPTED, &said)?).await?;
     app.start(Job::Keep).await?;
@@ -596,7 +596,7 @@ pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
 pub async fn stop(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("documents.write")?;
     caller.need("settings.manage")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/people/{id}/papers/forget/stop"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/papers/forget/stop"));
     let tx = &mut change.tx;
     let had = sqlx::query("DELETE FROM documents.forget_request WHERE person_id = $1").bind(id).execute(&mut **tx).await?;
     if had.rows_affected() == 0 {
@@ -608,26 +608,31 @@ pub async fn stop(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
+/// What every line about the papers of one request has in common.
+async fn part_of(db: &mut PgConnection, person: Uuid) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar("SELECT part_of FROM documents.forget_request WHERE person_id = $1").bind(person).fetch_optional(db).await?)
+}
+
 /// Why something may go and who said so, for the line that stays in the audit log when it is gone.
 async fn because(db: &mut PgConnection, person: Uuid, kind: &str) -> Result<Value> {
     let request = forget_request(&mut *db, person).await?.filter(|r| r.approved_at.is_some());
     let years: i32 = sqlx::query_scalar("SELECT years FROM documents.keep_rule WHERE kind = $1").bind(kind).fetch_one(&mut *db).await?;
     Ok(match request {
-        Some(r) => json!({ "why": r.why, "asked_by": r.asked_by, "agreed_by": r.approved_by, "years_kept": years }),
-        None => json!({ "why": "Its time was up", "years_kept": years }),
+        Some(r) => json!({ "reason": r.why, "asked_by": r.asked_by, "agreed_by": r.approved_by, "years_kept": years, "part_of": part_of(db, person).await? }),
+        None => json!({ "reason": "Its time was up", "years_kept": years }),
     })
 }
 
 /// Deletes what is past its time, where a rule or the person asked for it. The database and the storage each refuse
-/// anything before its day, so a mistake here deletes nothing early.
+/// anything before its day, so a mistake here deletes nothing early. The day has to have come at every club.
 pub async fn sweep(app: &App) -> Result<()> {
     let actor = json!({ "kind": "clock", "name": "Harbor" });
     let due: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT d.id, d.person_id FROM documents.document d JOIN documents.keep_rule k ON k.kind = d.kind
          WHERE (k.by_itself OR EXISTS (SELECT 1 FROM documents.forget_request f WHERE f.person_id = d.person_id AND f.approved_at IS NOT NULL))
-           AND documents.kept_until(d.person_id, d.kind, greatest(d.created_at::date, d.good_until)) <= current_date
+           AND documents.kept_until(d.person_id, d.kind, greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) <= platform.today(NULL)
            AND (NOT EXISTS (SELECT 1 FROM documents.answer a WHERE a.document_id = d.id AND a.health)
-             OR documents.kept_until(d.person_id, 'health', greatest(d.created_at::date, d.good_until)) <= current_date)
+             OR documents.kept_until(d.person_id, 'health', greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) <= platform.today(NULL))
          ORDER BY d.created_at LIMIT 500",
     )
     .fetch_all(&app.pool)
@@ -637,15 +642,15 @@ pub async fn sweep(app: &App) -> Result<()> {
         // A hold takes the same lock, so it is either there already or comes after this paper is gone.
         sqlx::query("SELECT id FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;
         let still: Option<(Option<String>, String, Value)> = sqlx::query_as(
-            "SELECT d.object_key, d.kind, jsonb_build_object('kind', d.kind, 'title', d.title, 'dated', d.created_at::date, 'file_sha256', d.file_sha256, 'signed_in', d.signed_in)
-             FROM documents.document d WHERE d.id = $1 AND d.person_id = $2 AND documents.kept_until(d.person_id, d.kind, greatest(d.created_at::date, d.good_until)) <= current_date",
+            "SELECT d.object_key, d.kind, jsonb_build_object('kind', d.kind, 'title', d.title, 'dated', documents.day_of(d.created_at, d.club_id), 'file_sha256', d.file_sha256, 'signed_in', d.signed_in)
+             FROM documents.document d WHERE d.id = $1 AND d.person_id = $2 AND documents.kept_until(d.person_id, d.kind, greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) <= platform.today(NULL)",
         )
         .bind(id)
         .bind(person)
         .fetch_optional(&mut *tx)
         .await?;
         let Some((key, kind, what)) = still else { continue };
-        let because = because(&mut tx, person, &kind).await?;
+        let because = and(because(&mut tx, person, &kind).await?, json!({ "club_id": club_of(&mut tx, id).await? }))?;
         sqlx::query("DELETE FROM documents.answer WHERE document_id = $1").bind(id).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM documents.document WHERE id = $1").bind(id).execute(&mut *tx).await?;
         audit(&mut tx, &actor, "document.cleared", ("document", id), Some(person), Some(what), Some(because)).await?;
@@ -663,7 +668,7 @@ pub async fn sweep(app: &App) -> Result<()> {
     let answers: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT DISTINCT d.id, d.person_id FROM documents.answer a JOIN documents.document d ON d.id = a.document_id WHERE a.health
            AND ((SELECT by_itself FROM documents.keep_rule WHERE kind = 'health') OR EXISTS (SELECT 1 FROM documents.forget_request f WHERE f.person_id = d.person_id AND f.approved_at IS NOT NULL))
-           AND documents.kept_until(d.person_id, 'health', greatest(d.created_at::date, d.good_until)) <= current_date LIMIT 500",
+           AND documents.kept_until(d.person_id, 'health', greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) <= platform.today(NULL) LIMIT 500",
     )
     .fetch_all(&app.pool)
     .await?;
@@ -672,13 +677,13 @@ pub async fn sweep(app: &App) -> Result<()> {
         sqlx::query("SELECT id FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;
         let gone = sqlx::query(
             "DELETE FROM documents.answer a USING documents.document d WHERE d.id = a.document_id AND a.health AND d.id = $1
-               AND documents.kept_until(d.person_id, 'health', greatest(d.created_at::date, d.good_until)) <= current_date",
+               AND documents.kept_until(d.person_id, 'health', greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) <= platform.today(NULL)",
         )
         .bind(id)
         .execute(&mut *tx)
         .await?;
         if gone.rows_affected() > 0 {
-            let because = because(&mut tx, person, "health").await?;
+            let because = and(because(&mut tx, person, "health").await?, json!({ "club_id": club_of(&mut tx, id).await? }))?;
             audit(&mut tx, &actor, "health_answers.cleared", ("document", id), Some(person), None, Some(because)).await?;
             event(&mut tx, &actor, "health_answers.cleared", ("document", id), 3, json!({ "person_id": person })).await?;
         }
@@ -687,7 +692,7 @@ pub async fn sweep(app: &App) -> Result<()> {
     // A file staff took off is there for a month, in case it was a mistake.
     let files: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT a.id, a.person_id FROM documents.attachment a WHERE a.cleared_at IS NULL AND NOT documents.held(a.person_id)
-           AND (a.removed_at < now() - interval '30 days' OR (documents.kept_until(a.person_id, 'attachment', a.created_at::date) <= current_date
+           AND (a.removed_at < now() - interval '30 days' OR (documents.kept_until(a.person_id, 'attachment', documents.day_of(a.created_at, a.club_id)) <= platform.today(NULL)
              AND ((SELECT by_itself FROM documents.keep_rule WHERE kind = 'attachment')
                OR EXISTS (SELECT 1 FROM documents.forget_request f WHERE f.person_id = a.person_id AND f.approved_at IS NOT NULL))))
          ORDER BY a.id LIMIT 500",
@@ -698,8 +703,8 @@ pub async fn sweep(app: &App) -> Result<()> {
         let mut tx = app.pool.begin().await?;
         sqlx::query("SELECT id FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;
         let file: Option<(String, Value, Option<Value>)> = sqlx::query_as(
-            "SELECT object_key, jsonb_build_object('kind', content_type, 'dated', created_at::date, 'file_sha256', file_sha256),
-               CASE WHEN removed_at IS NOT NULL THEN jsonb_build_object('why', removed_why, 'taken_off_by', removed_by->>'name', 'taken_off_on', removed_at::date) END
+            "SELECT object_key, jsonb_build_object('kind', content_type, 'dated', documents.day_of(created_at, club_id), 'file_sha256', file_sha256),
+               CASE WHEN removed_at IS NOT NULL THEN jsonb_build_object('reason', removed_why, 'taken_off_by', removed_by->>'name', 'taken_off_on', removed_at::date) END
              FROM documents.attachment WHERE id = $1 AND NOT documents.held(person_id)",
         )
         .bind(id)
@@ -735,7 +740,7 @@ pub async fn sweep(app: &App) -> Result<()> {
 pub async fn export(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("export.read")?;
     caller.need("health.read")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/people/{id}/export"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/export"));
     let tx = &mut change.tx;
     let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     known.ok_or_else(|| Error::not_found("person"))?;

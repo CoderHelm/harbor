@@ -31,7 +31,7 @@ async fn ask(p: &Place, who: Uuid) -> Reply {
 /// Somebody signed in to the back office.
 async fn staff(p: &Place, name: &str) -> Client {
     let (token, _) = harbor::auth::sign_in_link(&p.app.pool, &format!("{name}@example.com").to_lowercase(), name).await.unwrap();
-    let r = Client::new(&p.app).send("POST", "/v1/session", Some(json!({ "token": token }))).await;
+    let r = Client::new(&p.app).with("x-harbor-request", "1").send("POST", "/v1/session", Some(json!({ "token": token }))).await;
     sqlx::query("INSERT INTO platform.role_grant (staff_user_id, role_id) SELECT u.id, r.id FROM platform.staff_user u, platform.role r WHERE u.name = $1 AND r.everything ON CONFLICT DO NOTHING")
         .bind(name)
         .execute(&p.app.pool)
@@ -59,9 +59,11 @@ async fn opened(p: &Place, who: Uuid) -> Client {
     Client::new(&p.app).with("x-harbor-link", r.body["url"].as_str().unwrap().split_once('#').unwrap().1)
 }
 
-async fn signs(phone: &Client, name: &str, answers: Value) -> Reply {
+/// Signs the paper of this person.
+async fn signs(phone: &Client, who: Uuid, name: &str, answers: Value) -> Reply {
     agrees(phone).await;
-    let paper = phone.get("/v1/sign").await.body["papers"][0].clone();
+    let page = phone.get("/v1/sign").await.body;
+    let paper = page["papers"].as_array().unwrap().iter().find(|x| x["person_id"] == json!(who)).unwrap_or_else(|| panic!("{page}")).clone();
     let body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": name, "agreed": true, "may_sign": true, "answers": answers });
     phone.send("POST", "/v1/sign", Some(body)).await
 }
@@ -103,6 +105,9 @@ async fn a_forwarded_link_is_worth_nothing_without_the_code(pool: PgPool) {
         assert_eq!(check(wrong.clone()).await.status, 422);
     }
     assert_eq!(check(first).await.status, 422, "after five tries the right one is too late");
+    let tried: Vec<(Uuid, Value)> =
+        sqlx::query_as("SELECT person_id, after FROM platform.audit_log WHERE action = 'sign_code.refused'").fetch_all(&p.app.pool).await.unwrap();
+    assert_eq!(tried, [(p.ada, json!({}))], "one line, and never the code");
     phone.send("POST", "/v1/sign/code", None).await;
     let second = code(&p).await;
     let pass = check(format!("{} {}", &second[..3], &second[3..])).await;
@@ -114,7 +119,7 @@ async fn a_forwarded_link_is_worth_nothing_without_the_code(pool: PgPool) {
     let mut mine = Client::new(&p.app);
     mine.headers.clone_from(&phone.headers);
     let mine = mine.with("x-harbor-pass", pass.body["pass"].as_str().unwrap());
-    assert_eq!(signs(&mine, "Ada Moss", json!({})).await.status, 200);
+    assert_eq!(signs(&mine, p.ada, "Ada Moss", json!({})).await.status, 200);
     let doc = papers(&p, p.ada).await["documents"][0].clone();
     assert_eq!(doc["proven_by"], "ada@example.com");
     assert_eq!(phone.get(&format!("/v1/sign/copies/{}", id(&doc))).await.status, 401);
@@ -148,10 +153,11 @@ async fn two_links_at_once_make_one_paper(pool: PgPool) {
     let (a, b) = (opened(&p, p.ada).await, opened(&p, p.ada).await);
     agrees(&a).await;
     agrees(&b).await;
-    let (x, y) = tokio::join!(signs(&a, "Ada Moss", json!({})), signs(&b, "Ada Moss", json!({})));
+    let (x, y) = tokio::join!(signs(&a, p.ada, "Ada Moss", json!({})), signs(&b, p.ada, "Ada Moss", json!({})));
     assert_eq!((x.status.as_u16(), y.status.as_u16()), (200, 200), "{} {}", x.body, y.body);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM documents.document").await, 1);
-    assert_eq!(p.one::<i64>("SELECT count(*) FROM documents.link_item WHERE document_id IS NULL").await, 0);
+    let open = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM documents.link_item WHERE document_id IS NULL AND person_id = $1");
+    assert_eq!(open.bind(p.ada).fetch_one(&p.app.pool).await.unwrap(), 0, "both links know that it is signed");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -170,9 +176,9 @@ async fn a_guardian_is_proven_can_be_doubted_and_ends_at_eighteen(pool: PgPool) 
     let phone = opened(&p, p.leo).await;
     // The proof is looked at once more when they sign.
     sqlx::query("DELETE FROM documents.right_proof").execute(db).await.unwrap();
-    assert_eq!(signs(&phone, "Ada Moss", json!({})).await.status, 409);
+    assert_eq!(signs(&phone, p.leo, "Ada Moss", json!({})).await.status, 409);
     assert_eq!(p.staff.send("PUT", &path, Some(json!({ "how": "Birth certificate seen at the desk" }))).await.status, 200);
-    assert_eq!(signs(&phone, "Ada Moss", json!({})).await.status, 200);
+    assert_eq!(signs(&phone, p.leo, "Ada Moss", json!({})).await.status, 200);
     assert_eq!(papers(&p, p.leo).await["needed"], json!([]));
 
     // Another guardian does not agree. The paper stays, and no longer counts.
@@ -183,13 +189,17 @@ async fn a_guardian_is_proven_can_be_doubted_and_ends_at_eighteen(pool: PgPool) 
     assert_eq!(p.post(&back, json!({ "why": "Again" })).await.status, 409);
     let now = papers(&p, p.leo).await;
     assert_eq!((&now["needed"][0]["why"], &now["documents"][0]["taken_back_why"]), (&json!("taken_back"), &json!("The other parent does not agree")));
-    assert_eq!(signs(&opened(&p, p.leo).await, "Ada Moss", json!({})).await.status, 200);
+    assert_eq!(signs(&opened(&p, p.leo).await, p.leo, "Ada Moss", json!({})).await.status, 200);
     assert_eq!(papers(&p, p.leo).await["needed"], json!([]));
 
     // On the 18th birthday the guardian's signature stops counting, and they sign for themselves.
-    sqlx::query("UPDATE people.person SET birth_date = (current_date - interval '18 years')::date WHERE id = $1").bind(p.leo).execute(db).await.unwrap();
+    sqlx::query("UPDATE people.person SET birth_date = ((now() AT TIME ZONE 'America/New_York')::date - interval '18 years')::date WHERE id = $1")
+        .bind(p.leo)
+        .execute(db)
+        .await
+        .unwrap();
     assert_eq!(papers(&p, p.leo).await["needed"][0]["why"], "grown_up");
-    assert_eq!(signs(&opened(&p, p.leo).await, "Leo Moss", json!({})).await.status, 200);
+    assert_eq!(signs(&opened(&p, p.leo).await, p.leo, "Leo Moss", json!({})).await.status, 200);
     assert_eq!(papers(&p, p.leo).await["needed"], json!([]));
 }
 
@@ -245,7 +255,7 @@ async fn papers_are_kept_as_long_as_they_must_be_and_no_longer(pool: PgPool) {
     let p = place(pool).await;
     let db = &p.app.pool;
     let t = waiver(&p, json!([{ "key": "asthma", "label": "Anything about breathing?", "type": "text", "health": true }])).await;
-    assert_eq!(signs(&opened(&p, p.ada).await, "Ada Moss", json!({ "asthma": "An inhaler" })).await.status, 200);
+    assert_eq!(signs(&opened(&p, p.ada).await, p.ada, "Ada Moss", json!({ "asthma": "An inhaler" })).await.status, 200);
     p.post(
         "/v1/documents/signed-before",
         json!({ "signed_in": "Old Desk", "papers": [{ "person_id": p.ada, "template_id": t, "signed_on": "2001-03-05", "signed_name": "Ada Moss" }] }),
@@ -297,7 +307,7 @@ async fn papers_are_kept_as_long_as_they_must_be_and_no_longer(pool: PgPool) {
     assert_eq!(lines.len(), 2);
     for (what, because) in &lines {
         assert_eq!((&what["kind"], &what["title"], what["dated"].is_string()), (&json!("waiver"), &json!("Waiver"), true));
-        assert_eq!((&because["asked_by"], &because["agreed_by"], &because["why"]), (&json!("Ben"), &json!("Eva"), &json!("Asked by email")));
+        assert_eq!((&because["asked_by"], &because["agreed_by"], &because["reason"]), (&json!("Ben"), &json!("Eva"), &json!("Asked by email")));
     }
     assert!(!p.one::<String>("SELECT string_agg(a::text, ' ') FROM platform.audit_log a").await.contains("inhaler"));
     // The log was only added to, so its seals still fit.
@@ -322,24 +332,25 @@ async fn an_open_dispute_keeps_the_papers_of_everybody_it_is_about(pool: PgPool)
     let p = place(pool).await;
     let db = &p.app.pool;
     let membership = member(db, p.ada, &[p.ada, p.leo], p.club, p.plan, "ended").await;
-    sqlx::query("UPDATE memberships.membership SET ends_on = '2002-01-01' WHERE id = $1").bind(membership).execute(db).await.unwrap();
+    sqlx::query("UPDATE memberships.membership SET starts_on = '2001-01-01', ends_on = '2002-01-01' WHERE id = $1").bind(membership).execute(db).await.unwrap();
     sqlx::query("UPDATE people.person SET birth_date = '1980-01-01' WHERE id = $1").bind(p.leo).execute(db).await.unwrap();
     let t = waiver(&p, json!([])).await;
     let old = |who: Uuid| json!({ "person_id": who, "template_id": t, "signed_on": "2001-03-05", "signed_name": "Ada Moss" });
     p.post("/v1/documents/signed-before", json!({ "signed_in": "Old Desk", "papers": [old(p.ada), old(p.leo)] })).await;
-    // The two columns a dispute is found by, where payments are not part of this database yet.
-    let there: bool = p.one("SELECT to_regclass('billing.dispute') IS NOT NULL").await;
-    if !there {
-        for sql in [
-            "CREATE TABLE billing.payment (id uuid PRIMARY KEY, account_id uuid)",
-            "CREATE TABLE billing.dispute (id uuid PRIMARY KEY, payment_id uuid, state text)",
-        ] {
-            sqlx::query(sql).execute(db).await.unwrap();
-        }
-    }
     let payment = Uuid::now_v7();
-    sqlx::query("INSERT INTO billing.payment (id, account_id) SELECT $1, account_id FROM memberships.membership").bind(payment).execute(db).await.unwrap();
-    sqlx::query("INSERT INTO billing.dispute (id, payment_id, state) VALUES (gen_random_uuid(), $1, 'open')").bind(payment).execute(db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO billing.payment (id, club_id, account_id, how, amount_minor, taken_minor, currency, state, cause, actor)
+         SELECT $1, club_id, account_id, 'card', 5000, 5000, 'USD', 'paid', 'staff', '{}' FROM memberships.membership",
+    )
+    .bind(payment)
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO billing.dispute (id, payment_id, provider_ref, amount_minor, state) VALUES (gen_random_uuid(), $1, 'one', 5000, 'open')")
+        .bind(payment)
+        .execute(db)
+        .await
+        .unwrap();
     let (ben, eva) = (staff(&p, "Ben").await, staff(&p, "Eva").await);
     for who in [p.ada, p.leo] {
         let forget = format!("/v1/people/{who}/papers/forget");
@@ -402,6 +413,25 @@ async fn no_file_somebody_added_can_run_at_harbors_address(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_line_says_what_happened_and_holds_no_key(pool: PgPool) {
+    let p = place(pool).await;
+    let owner = common::with_key(&p.app, &["webhooks.manage"]).await;
+    let mut hook = json!({ "name": "Books", "url": "https://books.example.com/in/4f9a7?key=9c1e", "events": [] });
+    let made = owner.send("POST", "/v1/webhooks", Some(hook.clone())).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let path = format!("/v1/webhooks/{}", id(&made.body["endpoint"]));
+    hook["on"] = json!(false);
+    let off = owner.with("if-match", "\"1\"").send("PUT", &path, Some(hook)).await;
+    assert_eq!(off.status, 200, "{}", off.body);
+    let lines: Vec<(String, Value)> =
+        sqlx::query_as("SELECT action, after FROM platform.audit_log WHERE subject_type = 'webhook' ORDER BY id").fetch_all(&p.app.pool).await.unwrap();
+    assert_eq!(lines.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["webhook.added", "webhook.switched_off"]);
+    assert!(lines.iter().all(|l| l.1["url"] == "https://books.example.com"), "{lines:?}");
+    let all = p.one::<String>("SELECT string_agg(a::text, ' ') FROM platform.audit_log a").await;
+    assert!(!all.contains("4f9a7") && !all.contains("9c1e") && !all.contains("hbs_"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_changed_audit_log_is_noticed(pool: PgPool) {
     let p = place(pool).await;
     let db = &p.app.pool;
@@ -447,7 +477,7 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
     let db = &p.app.pool;
     member(db, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
     waiver(&p, json!([{ "key": "asthma", "label": "Anything about breathing?", "type": "text", "health": true }])).await;
-    assert_eq!(signs(&opened(&p, p.ada).await, "Ada Moss", json!({ "asthma": "An inhaler" })).await.status, 200);
+    assert_eq!(signs(&opened(&p, p.ada).await, p.ada, "Ada Moss", json!({ "asthma": "An inhaler" })).await.status, 200);
     let stranger = person(db, p.club, "Zoltan", "1990-01-01").await;
     email(db, stranger, "zoltan@example.com").await;
     let mut r = axum::http::Request::builder().method("POST").uri(format!("/v1/people/{}/attachments?name=passport.pdf&private=true", p.ada));
@@ -464,7 +494,8 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
 
     sqlx::query("UPDATE platform.api_key SET permissions = permissions || ARRAY['health.read', 'export.read']").execute(db).await.unwrap();
     assert_eq!(p.staff.get(&file).await.status, 200);
-    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.read'").await, 1);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.opened'").await, 1);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.refused'").await, 1);
     let r = p.post(&export, json!({})).await;
     assert_eq!(r.status, 202, "{}", r.body);
     p.app.run(Job::Export(id(&r.body)), None).await.unwrap();
@@ -489,4 +520,60 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
     }
     assert_eq!((names.iter().filter(|n| n.starts_with("papers/")).count(), names.iter().filter(|n| n.starts_with("files/")).count()), (1, 1));
     assert!(all.contains("An inhaler") && !all.contains("Zoltan") && !all.contains("token_hash"));
+}
+
+const AHEAD: &str = "Pacific/Kiritimati";
+const BEHIND: &str = "Pacific/Pago_Pago";
+
+async fn in_zone(p: &Place, club: Uuid, zone: &str) {
+    sqlx::query("UPDATE platform.club SET time_zone = $2 WHERE id = $1").bind(club).bind(zone).execute(&p.app.pool).await.unwrap();
+}
+
+/// The two zones are more than a day apart, so it is never the same day in both.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_paper_stays_until_its_day_has_come_at_every_club(pool: PgPool) {
+    let p = place(pool).await;
+    waiver(&p, json!([])).await;
+    in_zone(&p, p.club, AHEAD).await;
+    in_zone(&p, p.other_club, BEHIND).await;
+    let phone = opened(&p, p.ada).await;
+    assert_eq!(signs(&phone, p.ada, "Ada Moss", json!({})).await.status, 200);
+    // Signed at noon on the day that makes its seven years end today at the club where it was signed.
+    for sql in [
+        "UPDATE documents.keep_rule SET by_itself = true",
+        "ALTER TABLE documents.document DISABLE TRIGGER USER",
+        "UPDATE documents.document SET good_until = NULL, created_at = ((now() AT TIME ZONE 'Pacific/Kiritimati')::date - interval '7 years' + interval '12 hours') AT TIME ZONE 'Pacific/Kiritimati'",
+        "ALTER TABLE documents.document ENABLE TRIGGER USER",
+    ] {
+        sqlx::query(sql).execute(&p.app.pool).await.unwrap();
+    }
+    let count = async || p.one::<i64>("SELECT count(*) FROM documents.document").await;
+    p.app.run(Job::Keep, None).await.unwrap();
+    assert_eq!(count().await, 1, "it is still the day before at the other club");
+    assert!(sqlx::query("DELETE FROM documents.document").execute(&p.app.pool).await.is_err());
+    in_zone(&p, p.other_club, AHEAD).await;
+    p.app.run(Job::Keep, None).await.unwrap();
+    assert_eq!(count().await, 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_guardian_signs_from_the_first_day_at_the_club_to_the_last(pool: PgPool) {
+    let p = place(pool).await;
+    waiver(&p, json!([])).await;
+    for zone in [BEHIND, AHEAD] {
+        in_zone(&p, p.club, zone).await;
+        in_zone(&p, p.other_club, if zone == AHEAD { BEHIND } else { AHEAD }).await;
+        for (from, to, may) in [(0, 0, true), (-9, -1, false), (1, 9, false)] {
+            sqlx::query("UPDATE people.relationship SET starts_on = (now() AT TIME ZONE $1)::date + $2, ends_on = (now() AT TIME ZONE $1)::date + $3 WHERE to_person_id = $4")
+                .bind(zone)
+                .bind(from)
+                .bind(to)
+                .bind(p.leo)
+                .execute(&p.app.pool)
+                .await
+                .unwrap();
+            let r = ask(&p, p.leo).await;
+            assert_eq!(r.status.as_u16(), if may { 201 } else { 409 }, "{zone} from {from} to {to}: {}", r.body);
+        }
+    }
 }

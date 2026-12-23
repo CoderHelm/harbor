@@ -354,6 +354,7 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/billing/provider/stripe.rs", &["DateTime::from_timestamp("]),
     ("src/companies.rs", &[") AS shares", ") AS agreements", ") AS used_by", "JOIN memberships.membership_share s ON s.membership_id = ms.id"]),
     ("src/demo.rs", &[]),
+    ("src/demo_desk.rs", &[]),
     ("src/demo_memberships.rs", &[]),
     ("src/hosted/front.rs", &["demo::old_system("]),
     ("src/hosted/keeper.rs", &[]),

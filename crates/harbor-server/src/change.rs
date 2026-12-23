@@ -44,6 +44,10 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("PUT", "/v1/companies/{id}/billing"),
     ("PATCH", "/v1/company-agreements/{id}"),
     ("POST", "/v1/company-people/{id}/leave"),
+    ("POST", "/v1/desk/drawers/{id}/count"),
+    ("POST", "/v1/desk/payments"),
+    ("POST", "/v1/desk/sales"),
+    ("POST", "/v1/desk/sales/{id}/returns"),
     ("POST", "/v1/invoices"),
     ("POST", "/v1/invoices/{id}/credit"),
     ("POST", "/v1/invoices/{id}/installments"),
@@ -226,16 +230,6 @@ macro_rules! begin_change {
 pub(crate) use begin_change;
 
 impl Change {
-    /// The same as `finish`, for an answer with something that is shown once. What is kept for a
-    /// repeat has these fields empty and says that it was shown before.
-    pub async fn finish_once(self, app: &App, mut answer: Answer, once: &[&str]) -> Result<Answer> {
-        for field in once {
-            answer.kept[field] = Value::Null;
-        }
-        answer.kept["shown_before"] = true.into();
-        self.finish(app, answer).await
-    }
-
     /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.
     pub async fn finish(mut self, app: &App, answer: Answer) -> Result<Answer> {
         self.keep(&answer).await?;
@@ -285,6 +279,35 @@ pub async fn audit(
     Ok(())
 }
 
+/// Somebody looked at something that is not for everybody, or was refused. The same again within the hour adds no line.
+/// Call it inside a transaction.
+pub async fn looked(tx: &mut PgConnection, actor: &Value, action: &str, subject: (&str, Uuid), person: Uuid, after: Value) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(crate::db::lock_key(&format!("looked {action} {} {}", subject.1, actor["id"])))
+        .execute(&mut *tx)
+        .await?;
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM platform.audit_log WHERE person_id = $1 AND occurred_at > now() - interval '1 hour' AND action = $2 AND subject_id = $3
+           AND actor->>'kind' = $4->>'kind' AND actor->>'id' IS NOT DISTINCT FROM $4->>'id')",
+    )
+    .bind(person)
+    .bind(action)
+    .bind(subject.1)
+    .bind(actor)
+    .fetch_one(&mut *tx)
+    .await?;
+    if known { Ok(()) } else { audit(tx, actor, action, subject, Some(person), None, Some(after)).await }
+}
+
+/// A line's fields, with these beside them.
+pub fn and(line: impl serde::Serialize, more: Value) -> Result<Value> {
+    let mut line = serde_json::to_value(line)?;
+    if let (Some(line), Value::Object(more)) = (line.as_object_mut(), more) {
+        line.extend(more);
+    }
+    Ok(line)
+}
+
 pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&str, Uuid), sequence: i32, data: Value) -> Result<()> {
     // The actor's name stays in the audit log. An event carries ids only.
     let mut actor = actor.clone();
@@ -306,17 +329,6 @@ pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&
     .await?;
     Ok(())
 }
-
-/// Begins a change, or answers with what the same request was told before.
-macro_rules! begun {
-    ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
-        match $crate::change::begin($app, $caller, $headers, $body, $route).await? {
-            $crate::change::Begin::New(change) => change,
-            $crate::change::Begin::Repeat(answer) => return Ok(answer),
-        }
-    };
-}
-pub(crate) use begun;
 
 /// Turns a refusal by one of the database's own rules into words.
 pub fn refused(constraint: &str, detail: &str) -> impl FnOnce(sqlx::Error) -> Error {

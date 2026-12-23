@@ -1,3 +1,10 @@
+---
+menu: Hooks
+description: Draw the page yourself, with the data and the actions the elements are made of.
+order: 70
+also: react hook usebook useschedule custom ui headless
+---
+
 # Hooks
 
 Like the [elements](elements.md), those about classes, plans, bookings and paying have answers only in the Harbor that `./dev` starts.

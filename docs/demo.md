@@ -47,10 +47,10 @@ They come in as the invented general manager, and can become a club manager, som
 - Change who comes in. Users, roles, sign-in, API keys, websites and apps, and updates can be looked at. Harbor refuses every change to them, and so does the database of the copy.
 - Sign in as anyone who is not invented.
 - Use a copy from another website or app. The publishable key a visitor sees there opens nothing, no member can sign in, and no code is sent.
-- Send anything out. No event, email, text message, webhook or call leaves a copy, and Harbor says so where a visitor tries. A link to sign opens only in the browser that has the copy.
+- Send anything out. No event, email, text message, webhook or call leaves a copy, and Harbor says so where a visitor tries. What a visitor does still writes its messages: book a class, and the confirmation is under Messages as "Would be sent", with its text and who it is for. Reminders and letters are not made in a copy. A link to sign opens only in the browser that has the copy.
+- Move real money. The next section says what billing does.
 - Change how messages are sent or how long papers are kept, or delete a person's papers.
 - Add photos of members or files of their own. A paper signed in a copy is kept with it and deleted with it.
-- Move real money. The next section says what billing does.
 - Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, and a copy takes 10 imports, 10 exports and 10 files to compare a billing run with.
 
 An address is kept only as a hash, until its copy ends. The firewall limits how often one address may call. Visitors are told on every page that it is a demo, and at the upload box never to send real members.

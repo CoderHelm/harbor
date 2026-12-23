@@ -12,7 +12,6 @@ pub mod app;
 pub mod auth;
 #[cfg(feature = "aws")]
 pub mod aws;
-pub mod balance;
 pub mod billing;
 pub mod blocks;
 pub mod change;
@@ -59,6 +58,7 @@ pub mod signing;
 pub mod staff;
 pub mod stock;
 pub mod tender;
+pub mod till;
 pub mod updates;
 pub mod web;
 pub mod webhooks;

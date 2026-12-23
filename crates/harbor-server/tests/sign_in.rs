@@ -444,15 +444,23 @@ async fn another_site_cannot_do_anything_with_a_session(pool: PgPool) {
         if path.starts_with("/v1/oauth/") {
             continue;
         }
+        // Whoever has a link to sign, a code to stop news or the key of a machine needs no session, so one adds nothing.
+        let no_session = ["/v1/machine/", "/v1/sign/", "/v1/unsubscribe/"].iter().any(|p| path.starts_with(p)) || path == "/v1/sign" || path.ends_with("/word");
         // A member's own routes do not look at a session at all.
         let refused = if path == "/v1/me" || path.starts_with("/v1/me/") { 401 } else { 403 };
         let path = path.replace("{id}", &id).replace("{rule}", &id);
         for method in methods.as_object().unwrap().keys().filter(|m| *m != "get") {
-            let r = Client::new(&app)
-                .with("cookie", &cookie)
-                .send(&method.to_uppercase(), &path, Some(json!({ "token": "x", "state": "x", "purpose": "sign_in", "address": HOME })))
-                .await;
-            assert_eq!(r.status, refused, "{method} {path}");
+            let ask = async |c: Client| {
+                c.send(&method.to_uppercase(), &path, Some(json!({ "token": "x", "state": "x", "purpose": "sign_in", "address": HOME }))).await
+            };
+            let r = ask(Client::new(&app).with("cookie", &cookie)).await;
+            if no_session {
+                let without = ask(Client::new(&app)).await;
+                assert_eq!((r.status, &r.body), (without.status, &without.body), "{method} {path} looks at a session");
+                assert!(r.status.is_client_error(), "{method} {path}: {}", r.status);
+            } else {
+                assert_eq!(r.status, refused, "{method} {path}");
+            }
             asked += 1;
         }
     }

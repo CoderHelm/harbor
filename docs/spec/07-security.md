@@ -55,6 +55,8 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Two links open at once make one paper. A shared screen goes back to the desk by itself after signing or five minutes of nothing, and keeps nothing of the signer.
 - Links nobody made are counted for each address and refused after a few.
 
+**Who did what.** Every change leaves a line in the audit log, saved with the change itself. Its action names what happened, such as `pass.given`, `document.sent` or `block.lifted`, and the line says why where a reason was asked for, at which club, how much money, and what else it was about. When a parent signs, the parent is the one who did it and the child is the one it is about. Opening a signed paper, an attached file or an answer about health leaves a line too, and so does being refused one, once an hour for the same person and the same thing. No line holds an answer about health, a code or a key.
+
 **That nothing changed.** On AWS signed files lie in a bucket of their own, where the storage refuses to change one or delete it before its day. Each file is checked against its fingerprint whenever it is opened. The audit log holds both fingerprints, and is sealed every hour. Each seal covers the one before, with a copy in the same bucket. Harbor looks at old seals again every hour and tells you when a row was changed, added late or removed. `harbor check-audit` looks at all of them. The newest hour is not sealed yet.
 
 **How long.** Each kind of paper has its number of years, counted from the last of these: the day of the paper, the day it runs out, the end of the last membership, and the 18th birthday. The numbers Harbor starts with are not legal advice.
@@ -73,11 +75,11 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 
 **From the system before.** Papers signed there can be written down with their dates. They count, and each says for good in which system it was signed and who brought it in. The database refuses one that looks as though it was signed here: it has no text, no file, no signer known to Harbor and no agreement to sign on a screen. A club that has just moved in can choose a day until which a missing paper only reminds.
 
-**What is not done yet.**
+**The limits.**
 
 - Uploaded files are not checked for viruses, and staff see that beside each one. A club can add a check: listen for `attachment.added` with a webhook, read the file with `GET /v1/attachments/{id}/file`, and take it off with `POST /v1/attachments/{id}/remove` and a reason when something is found. Somebody can open the file before the answer is there. The key for it needs the rights to read and change documents, and cannot read files marked as private. On AWS, Amazon GuardDuty can look at each new file under `documents/attachments/` in the bucket. Harbor does not read what it finds.
 - Files come from the same address as the back office, as a download that no browser runs, and not from an address of their own.
-- The lock on the storage can be lifted by an administrator of the AWS account who sets out to. Harbor itself has no right to. It has not been run in a real account.
+- The lock on the storage can be lifted by an administrator of the AWS account who sets out to. Harbor itself has no right to.
 - A code goes by email only. There is no check of an identity paper and no qualified signature.
 - Papers written down from before have no scan of the old paper beside them. Add it as a file.
 
@@ -95,7 +97,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - **Off unless asked for**, and refused where the database holds a real club or person. None of its routes exist in a normal install.
 - **A database for each visitor.** Which one a request or a job belongs to is decided in one place, from a secret cookie or a file name only the program writes. A session or API key of one copy is unknown in every other, and files are kept apart too.
 - **Who comes in cannot be changed.** Users, roles, sign-in, API keys and updates can be looked at. The program refuses every change to them, and the database of each copy does too.
-- **Nothing goes out.** A copy sends no events, email, text messages or webhooks, takes no updates and calls nobody. How messages leave cannot be changed there. A link to sign works only together with the cookie of the copy it was made in.
+- **Nothing goes out.** A copy sends no events, email, text messages or webhooks, takes no updates and calls nobody. The messages it would send are written down to be read there, in a state that no sender looks at and without their links. How messages leave cannot be changed there. A link to sign works only together with the cookie of the copy it was made in.
 - **Papers stay in the copy.** One that is signed there is not locked and goes with the copy. Photos of members and files from outside are refused.
 - **The program that answers visitors cannot make or remove databases.** Another one does, and it alone may.
 - **Limits** on copies, addresses, uploads and requests. An address is stored as a hash until its copy ends.

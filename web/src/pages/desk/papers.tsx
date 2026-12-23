@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
+import { useToday } from "../../club";
 import { date, dayOf, moment } from "../../format";
 import { useEverywhere, useMay } from "../../session";
 import { Area, Button, DateField, Dialog, Facts, Failed, Field, LinkButton, Loading, Section, TextButton, Tick, toast } from "../../ui";
@@ -135,7 +136,7 @@ export function SigningRules({ club }: { club: { id: string; name: string } }) {
   const [open, setOpen] = useState(false);
   const rule = useQuery({ queryKey: ["signing-rule", club.id], queryFn: () => ask(api.GET("/v1/document-rules", { params: { query: { club_id: club.id } } })) });
   const change = useChange((form: FormData, key) => ask(api.PUT("/v1/document-rules", { headers: key, body: { club_id: club.id, version: rule.data!.version, links_by_hand: form.has("links_by_hand"), asks_code: form.has("asks_code"), needs_proof: form.has("needs_proof"), electronic: String(form.get("electronic") ?? "").trim() || undefined, lets_in_until: String(form.get("lets_in_until") ?? "") || undefined } })), { fresh: ["signing-rule", "papers", "unsigned"], done: () => { setOpen(false); toast("Saved."); } });
-  const r = rule.data, sets = useMay("settings.manage");
+  const r = rule.data, sets = useMay("settings.manage"), today = useToday(club.id);
   return (
     <Section title={`Signing at ${club.name}`} aside={r && sets && <TextButton onClick={() => { change.clear(); setOpen(true); }}>Change</TextButton>}>
       {rule.error ? <Failed error={rule.error} again={() => rule.refetch()} /> : !r ? <Loading rows={3} /> : (
@@ -144,7 +145,7 @@ export function SigningRules({ club }: { club: { id: string; name: string } }) {
           ["Code", r.asks_code ? "Needed with every link" : "Not asked for"],
           ["Signing for a child", r.needs_proof ? "Only once staff wrote down how they know" : "By whoever is a guardian in Harbor"],
           ["Before they sign", r.electronic ? "They read your own words" : "They read Harbor's words"],
-          ["At the door", r.lets_in_until && dayOf(new Date().toISOString()) <= r.lets_in_until ? `A missing paper only reminds until ${date(r.lets_in_until)}` : "As each paper says"],
+          ["At the door", r.lets_in_until && today <= r.lets_in_until ? `A missing paper only reminds until ${date(r.lets_in_until)}` : "As each paper says"],
         ]} />
       )}
       {open && r && (
@@ -153,7 +154,7 @@ export function SigningRules({ club }: { club: { id: string; name: string } }) {
             <Tick label={<Told says="Staff may copy a link and pass it on" more="The paper then says who did" />} name="links_by_hand" defaultChecked={r.links_by_hand} />
             <Tick label={<Told says="Ask for a code with every link" more="Harbor emails six digits to the signer. A link somebody passed on opens nothing" />} name="asks_code" defaultChecked={r.asks_code} />
             <Tick label={<Told says="A guardian signs only after you checked their right to" more="Staff write down what they saw" />} name="needs_proof" defaultChecked={r.needs_proof} />
-            <DateField label="Let people in without their papers until" optional name="lets_in_until" start={r.lets_in_until} hint="For a club that has just moved to Harbor. Until then they are only reminded" error={change.wrong("lets_in_until")} />
+            <DateField label="Let people in without their papers until" optional name="lets_in_until" start={r.lets_in_until} from={today} hint="For a club that has just moved to Harbor. Until then they are only reminded" error={change.wrong("lets_in_until")} />
             <Words error={change.wrong("electronic")} start={r.electronic ?? ""} />
             {change.error && !change.wrong("electronic") && <Failed error={change.error} />}
             <footer><Button onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" kind="main" busy={change.busy}>Save</Button></footer>

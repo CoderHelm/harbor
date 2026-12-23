@@ -11,6 +11,13 @@ use sqlx::PgPool;
 
 const ALL: &[&str] = auth::PERMISSIONS;
 
+/// A thread has 2 MB. Whoever asks for the routes needs some of it too.
+#[test]
+fn the_routes_leave_most_of_the_stack_alone() {
+    let small = std::thread::Builder::new().stack_size(1 << 20);
+    assert!(small.spawn(|| harbor::app::openapi().paths.paths.len()).unwrap().join().unwrap() > 200);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_is_open_without_signing_in(pool: PgPool) {
     let app = app(pool);

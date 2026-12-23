@@ -2,10 +2,10 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { type KeyboardEvent as Press, useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, once, type Schemas } from "../../api";
-import { age, clock, count, date, dayOf, money } from "../../format";
+import { age, count, date, money, weekdayDate } from "../../format";
 import { applyTheme, theme } from "../../theme";
 import { Button, Failed, LinkButton, Loading, Logo, Menu, TextButton } from "../../ui";
-import { type Once, useChange, useOneClub, usePoints } from "./common";
+import { clockThere, dayThere, type Once, todayThere, useChange, useOneClub, usePoints } from "./common";
 import { DrawerDialog } from "./drawer";
 import { GuestDialog, PersonNow } from "./person-now";
 import { type Cart, Sell } from "./sell";
@@ -132,7 +132,7 @@ function Desk({ club }: { club: Schemas["Club"] }) {
         {points.length > 1
           ? <Menu label={`Desk: ${point?.name}. Change`} words={`${club.name}, ${point?.name}`} look="quiet" end={false} items={points.map((p) => ({ name: p.name, on: p === point, do: () => { localStorage.setItem(POINT, p.id); setKept(p.id); } }))} />
           : <span className="quiet">{club.name}</span>}
-        <Clock />
+        <Clock zone={club.time_zone} />
         <Menu words="More" items={[
           { name: "Cash drawer", do: () => setOpen("drawer") }, { name: "Sales and returns", to: "/sales" },
           { name: dark ? "Light screen" : "Dark screen", line: true, do: () => { applyTheme(dark ? "light" : "dark"); setDark(!dark); } },
@@ -161,7 +161,7 @@ function Desk({ club }: { club: Schemas["Club"] }) {
             : now && now.kind !== "unknown" ? <PersonNow answer={now} club={club} point={point?.id} onRead={read} onSell={(person) => setCart({ person, lines: [] })} onDone={(answer) => { setNow(answer); refresh(); field.current?.focus(); }} onClear={clear} />
               : <Waiting club={club.id} onGuest={(guest) => setNow({ kind: "guest", guest, again: false })} />}
         </div>
-        <Recent club={club.id} onRead={read} />
+        <Recent club={club} onRead={read} />
       </div>
       {open === "guest" && <GuestDialog club={club} host={now?.card ? { id: now.card.person_id, name: `${now.card.first_name} ${now.card.last_name}` } : null} onClose={() => setOpen(undefined)} onDone={(guest) => { setOpen(undefined); refresh(); setNow({ kind: "guest", guest, again: false }); }} />}
       {open === "drawer" && <DrawerDialog club={club} point={point} onClose={() => setOpen(undefined)} />}
@@ -169,10 +169,10 @@ function Desk({ club }: { club: Schemas["Club"] }) {
   );
 }
 
-function Clock() {
+function Clock({ zone }: { zone: string }) {
   const [now, setNow] = useState(() => new Date().toISOString());
   useEffect(() => { const t = setInterval(() => setNow(new Date().toISOString()), 5_000); return () => clearInterval(t); }, []);
-  return <time className="desk-clock">{clock(now)}</time>;
+  return <time className="desk-clock">{clockThere(now, zone)}</time>;
 }
 
 /** Between two people: who is expected. */
@@ -191,30 +191,31 @@ function Waiting({ club, onGuest }: { club: string; onGuest: (g: Schemas["Guest"
   );
 }
 
-function Recent({ club, onRead }: { club: string; onRead: (id: string) => void }) {
-  const entries = useQuery({ queryKey: ["entries", "desk", club], refetchInterval: 15_000, queryFn: () => ask(api.GET("/v1/desk/entries", { params: { query: { club_id: club, limit: 12 } } })) });
+function Recent({ club, onRead }: { club: Schemas["Club"]; onRead: (id: string) => void }) {
+  const entries = useQuery({ queryKey: ["entries", "desk", club.id], refetchInterval: 15_000, queryFn: () => ask(api.GET("/v1/desk/entries", { params: { query: { club_id: club.id, limit: 12 } } })) });
   const undo = useChange((id: string, key) => ask(api.POST("/v1/desk/entries/{id}/undo", { params: { path: { id } }, headers: key })), { fresh: ["entries", "guests"] });
-  const day = new Date().toDateString();
+  const dayOf = (e?: Schemas["EntryRow"]) => (e ? dayThere(e.happened_at, club.time_zone) : todayThere(club.time_zone));
   const fresh = (e: Schemas["EntryRow"]) => !e.undone && !e.offline && Date.now() - new Date(e.happened_at).getTime() < 9 * 60_000;
   return (
     <aside className="desk-recent" aria-label="Latest">
-      <header><h2>Latest</h2>{entries.data?.in_today != null && <span className="quiet">{count(entries.data.in_today)} in today</span>}</header>
+      <header><h2>Latest</h2>{entries.data?.in_today != null && <span className="quiet">{entries.data.in_today ? `${count(entries.data.in_today)} in today` : "Nobody in today"}</span>}</header>
       {entries.error && <Failed error={entries.error} again={() => entries.refetch()} />}
       {undo.error && <Failed error={undo.error} />}
       <ul>
-        {entries.data?.entries.map((e) => (
+        {entries.data?.entries.flatMap((e, n, all) => [
+          // Rows of another day stand under that day.
+          dayOf(e) !== dayOf(all[n - 1]) && <li key={dayOf(e)} className="of-day">{weekdayDate(dayOf(e))}</li>,
           <li key={e.id}>
-            <time>{new Date(e.happened_at).toDateString() === day ? clock(e.happened_at) : date(dayOf(e.happened_at))}</time>
+            <time>{clockThere(e.happened_at, club.time_zone)}</time>
             <div>
               {e.person_id ? <button type="button" onClick={() => onRead(e.person_id!)}>{e.name}</button> : <strong>{e.name ?? "Unknown card"}</strong>}
               {e.undone ? <small>Taken back</small> : !e.let_in ? <small className="problem">Not let in</small> : e.overruled ? <small>Let in: {e.note}</small> : e.how === "guest" && <small>Guest</small>}
             </div>
             {fresh(e) && <TextButton aria-label={`Undo ${e.name ?? "this entry"}`} disabled={undo.busy} onClick={() => undo.go(e.id)}>Undo</TextButton>}
-          </li>
-        ))}
+          </li>,
+        ])}
       </ul>
-      {entries.data && !entries.data.entries.length && <p className="quiet">Nobody yet.</p>}
-      <LinkButton small to="/entries">See all</LinkButton>
+      {entries.data && entries.data.entries.length > 0 && <LinkButton small to="/entries">See all</LinkButton>}
     </aside>
   );
 }

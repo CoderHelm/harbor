@@ -4,6 +4,7 @@
 mod common;
 mod town;
 
+use common::with_key;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -33,6 +34,8 @@ async fn rush(pool: &PgPool, t: &mut Town, options: PgConnectOptions, asks: Vec<
     wide.close().await;
     answers
 }
+
+const BLOCK: &str = "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES";
 
 fn counted(answers: &[(u16, Value)], status: u16) -> usize {
     answers.iter().filter(|a| a.0 == status).count()
@@ -124,7 +127,7 @@ async fn each_reason_to_refuse_is_said_and_staff_may_give_one_to_allow(pool: PgP
     assert_eq!((made["covered_by"].clone(), made["reason"].clone()), (json!("staff"), json!("Trial visit")));
 
     let member = t.members(1).await[0];
-    t.sql(&format!("INSERT INTO bookings.booking_block (id, person_id, reason) VALUES (gen_random_uuid(), '{member}', 'Three classes missed')")).await.unwrap();
+    t.sql(&format!("{BLOCK} (gen_random_uuid(), '{member}', '{{book}}', 'Three classes missed', current_date, '{{}}')")).await.unwrap();
     assert_eq!(why_not(&t, &s, member).await, "Ada may not book: Three classes missed");
     let check = t.get(&format!("/v1/bookings/check?session_id={}&person_id={member}", id(&s))).await;
     assert_eq!(
@@ -208,7 +211,7 @@ async fn the_next_in_line_moves_up_until_the_waitlist_closes(pool: PgPool) {
         assert_eq!(book(&t, &s, *x).await["state"], "waiting");
     }
     // The first in line may not book any more, so the second moves up and the first keeps their place.
-    t.sql(&format!("INSERT INTO bookings.booking_block (id, person_id, reason) VALUES (gen_random_uuid(), '{}', 'Owes a towel')", p[1])).await.unwrap();
+    t.sql(&format!("{BLOCK} (gen_random_uuid(), '{}', '{{book}}', 'Owes a towel', current_date, '{{}}')", p[1])).await.unwrap();
     cancel(&t, &first, json!({})).await;
     let now = t.read(&s).await;
     assert_eq!(now["roster"][0]["person_id"], json!(p[2]));
@@ -395,4 +398,39 @@ async fn an_appointment_is_offered_only_where_it_can_be_kept(pool: PgPool) {
     let mine = t.get(&format!("/v1/people/{}/bookings", p[0])).await;
     let other = t.get(&format!("/v1/people/{}/bookings", p[1])).await;
     assert_eq!(mine["upcoming"].as_array().unwrap().len() + other["upcoming"].as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_block_stops_booking_only_when_it_says_so_and_only_where_it_holds(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let desk = with_key(&t.app, &["people.read", "people.write"]).await;
+    let (soon, later) = (t.add(&at(2, "18:00"), json!({ "capacity": 9 })).await, t.add(&at(9, "18:00"), json!({ "capacity": 9 })).await);
+    let p = t.members(1).await[0];
+    let block = async |scope: Value, club: Option<Uuid>, ends: Option<i64>| {
+        let ends = ends.map(|d| today() + chrono::Duration::days(d));
+        let r = desk
+            .send("POST", &format!("/v1/people/{p}/blocks"), Some(json!({ "scope": scope, "reason": "Took a towel", "club_id": club, "ends_on": ends })))
+            .await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        r.body
+    };
+    let codes = async |s: &Value| {
+        let check = t.get(&format!("/v1/bookings/check?session_id={}&person_id={p}", id(s))).await;
+        check["refusals"].as_array().unwrap().iter().map(|r| r["code"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    block(json!(["enter", "buy", "sign_in"]), None, None).await;
+    block(json!(["book"]), Some(t.other), None).await;
+    assert_eq!(codes(&soon).await, [""; 0]);
+
+    let stop = block(json!(["book"]), Some(t.club), Some(4)).await;
+    assert_eq!(codes(&soon).await, ["blocked"]);
+    assert_eq!(codes(&later).await, [""; 0], "it ends before that day");
+    assert_eq!(why_not(&t, &soon, p).await, "Ada may not book: Took a towel");
+    // A reason does not lift it, just as at the door.
+    let anyway = json!({ "session_id": soon["id"], "person_id": p, "reason": "Only for today" });
+    assert_eq!(t.refused("/v1/bookings", anyway, 422).await, "Ada may not book: Took a towel");
+
+    let lifted = desk.with("if-match", "\"1\"").send("POST", &format!("/v1/blocks/{}/lift", id(&stop)), Some(json!({}))).await;
+    assert_eq!(lifted.status, 200, "{}", lifted.body);
+    book(&t, &soon, p).await;
 }

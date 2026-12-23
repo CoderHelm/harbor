@@ -94,7 +94,6 @@ export const weekdayDate = (text: string) => `${weekday.format(day(text))}, ${da
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 export const clock = (text: string) => time.format(new Date(text));
 
-/** Today as 2030-01-31, in a club's time zone, or without one where this device is. */
 /** The day it is in a time zone, or on this device. What a club writes or decides goes by `useToday`. */
 export const today = (timeZone?: string) => (timeZone ? new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone }).format(new Date()) : dayOf(new Date().toISOString()));
 /** The day a moment falls on, on this device. */

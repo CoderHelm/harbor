@@ -44,6 +44,16 @@ Look a word up here when a page or a screen uses it in a way you do not know.
 | Season | The time programs run in, such as a winter term |
 | Closure | Time a room is kept for something else: upkeep, a rental or your own use |
 
+## At the desk
+
+| Word | What it means |
+| --- | --- |
+| Ask first | Something has to be settled before somebody comes in. Staff may let them in with a reason |
+| Entry | One time that somebody came in or was turned away |
+| Guest | Somebody a member brings, on a pass for one day |
+| Drawer | The cash of one desk, from opening it to counting it |
+| Hold | Nothing of somebody's papers is deleted until it ends |
+
 ## Staff and data
 
 | Word | What it means |

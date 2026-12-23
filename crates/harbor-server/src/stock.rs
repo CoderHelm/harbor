@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::access::Club;
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begun, event, expected_version, refused};
+use crate::change::{Answer, and, audit, begin_change, event, expected_version, refused};
 use crate::error::{Error, Problem, Result};
 use crate::people::like;
 
@@ -184,7 +184,7 @@ async fn set_barcodes(tx: &mut PgConnection, item: Uuid, barcodes: &[String]) ->
 pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<ItemTerms>) -> Result<Answer> {
     caller.need_at("desk.use", body.club_id)?;
     let (name, category, barcodes) = check(&body)?;
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/stock");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/stock");
     let tx = &mut change.tx;
     let club = Club::read(tx, body.club_id).await?;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
@@ -230,7 +230,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need_at("desk.use", body.club_id)?;
     let version = expected_version(&headers)?;
     let (name, category, barcodes) = check(&body)?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/stock/{id} {version}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/stock/{id} {version}"));
     let tx = &mut change.tx;
     let club = Club::read(tx, body.club_id).await?;
     sqlx::query("SELECT 1 FROM desk.item WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
@@ -262,7 +262,9 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     put_on_shelf(tx, id, &club, &body).await?;
     let after = shelf(tx, id, club.id).await?;
     let actor = caller.actor();
-    audit(tx, &actor, "item.changed", ("item", id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&after)?)).await?;
+    let (action, price) =
+        if before.price_minor == after.price_minor { ("item.edited", json!({})) } else { ("item.price_set", json!({ "amount_minor": after.price_minor })) };
+    audit(tx, &actor, action, ("item", id), None, Some(serde_json::to_value(&before)?), Some(and(&after, price)?)).await?;
     event(tx, &actor, "item.changed", ("item", id), after.version, json!({ "club_id": club.id })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, after.version, &after)?).await
 }
@@ -271,7 +273,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 #[utoipa::path(post, path = "/v1/stock/{id}/retire", operation_id = "retireItem", tag = "Stock", params(("id" = Uuid, Path)), responses((status = 204), (status = 404, body = Problem)))]
 pub async fn retire(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("desk.use")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/stock/{id}/retire"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/stock/{id}/retire"));
     let tx = &mut change.tx;
     let done: Option<(i32,)> =
         sqlx::query_as("UPDATE desk.item SET retired_at = now(), version = version + 1 WHERE id = $1 AND retired_at IS NULL RETURNING version")
@@ -339,7 +341,7 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
         caller.need_at("desk.use", to)?;
     }
     let why = body.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/stock/{id}/movements"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/stock/{id}/movements"));
     let tx = &mut change.tx;
     // A recount is a difference from what is there now, so the row is held while it is worked out.
     // Both shelves of a transfer are taken in one order, so two transfers never wait for each other.
@@ -401,8 +403,16 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
     }
     let after = shelf(tx, id, body.club_id).await?;
     let action = format!("stock.{}", body.kind);
-    audit(tx, &actor, &action, ("item", id), None, Some(json!({ "on_hand": before.on_hand })), Some(json!({ "on_hand": after.on_hand, "reason": why })))
-        .await?;
+    audit(
+        tx,
+        &actor,
+        &action,
+        ("item", id),
+        None,
+        Some(json!({ "on_hand": before.on_hand })),
+        Some(json!({ "on_hand": after.on_hand, "reason": why, "club_id": body.club_id, "with_id": body.to_club_id })),
+    )
+    .await?;
     event(tx, &actor, &action, ("item", id), after.version, json!({ "club_id": body.club_id, "quantity": quantity })).await?;
     change.finish(&app, Answer::new(StatusCode::CREATED, after.version, &after)?).await
 }

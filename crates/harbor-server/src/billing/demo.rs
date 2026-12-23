@@ -49,9 +49,9 @@ pub async fn fill(app: &App) -> Result<()> {
                 .bind(staff())
                 .execute(&app.pool)
                 .await?;
-            runs::bill(app, run, None).await?;
+            Box::pin(runs::bill(app, run, None)).await?;
             app.publish().await;
-            after(app, &club).await?;
+            Box::pin(after(app, &club)).await?;
         }
         a_run(app, id, this + Months::new(1)).await?;
     }

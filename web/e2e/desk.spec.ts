@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
-import { link } from "./sign-in";
+import { signIn } from "./sign-in";
 
 type Card = { person_id: string; first_name: string; last_name: string; age: number; decision: { allowed: boolean; reason: string } };
 let context: BrowserContext;
@@ -45,7 +45,7 @@ async function start(browser: Browser) {
   page = await context.newPage();
   page.on("pageerror", (e) => trouble.push(e.message));
   page.on("console", (m) => { if (m.text().includes("Content Security Policy")) trouble.push(m.text()); });
-  await page.goto(link());
+  await signIn(page);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 }
 
@@ -63,7 +63,8 @@ test.beforeAll(async ({ browser }) => {
   }
   for (const p of (await get<{ people: { person_id: string }[] }>(`/v1/documents/unsigned?club_id=${club}`)).people) {
     const card = await get<Card>(`/v1/desk/people/${p.person_id}?club_id=${club}`);
-    if (card.decision.reason === "unsigned") { child = card; break; }
+    const { relationships } = await get<{ relationships: { rights: string[]; holds: boolean }[] }>(`/v1/people/${p.person_id}`);
+    if (card.decision.reason === "unsigned" && relationships.some((r) => !r.holds && r.rights.includes("sign_for"))) { child = card; break; }
   }
   expect(member, "the demo has a member who may come in").toBeTruthy();
 });
@@ -84,12 +85,13 @@ test("a scan shows the person at once, wherever the focus is", async () => {
   await openDesk();
   const { code } = await get<{ code: string }>(`/v1/people/${member.person_id}/entry-code`);
   await page.getByRole("button", { name: "Sell" }).focus();
+  await page.keyboard.type(code);
   const before = Date.now();
-  await scan(code);
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: nameOf(member) })).toBeVisible();
   const took = Date.now() - before;
-  test.info().annotations.push({ type: "scan to name", description: `${took} ms with the typing` });
-  expect(took).toBeLessThan(2_000);
+  test.info().annotations.push({ type: "scan to name", description: `${took} ms` });
+  expect(took).toBeLessThan(1_000);
   await expect(page.getByText("Come in", { exact: true })).toBeVisible();
   await expect(page.getByText(/Checked in at/)).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Latest" }).getByRole("button", { name: nameOf(member), exact: true }).first()).toBeVisible();
@@ -98,6 +100,23 @@ test("a scan shows the person at once, wherever the focus is", async () => {
   // The same person again a moment later is one visit.
   await scan((await get<{ code: string }>(`/v1/people/${member.person_id}/entry-code`)).code);
   await expect(page.getByText(/Already checked in at/)).toBeVisible();
+});
+
+test("the desk keeps the clock and the day of its club, wherever the device is", async ({ browser }) => {
+  const away = await browser.newContext({ storageState: await context.storageState(), timezoneId: "Pacific/Auckland", viewport: { width: 1440, height: 900 } });
+  const desk = await away.newPage();
+  await desk.goto("/desk");
+  const zone = (await get<{ id: string; time_zone: string }[]>("/v1/clubs")).find((c) => c.id === club)!.time_zone;
+  const inside = async (how: Intl.DateTimeFormatOptions, at?: string) => desk.evaluate(([options, moment]) => new Intl.DateTimeFormat(undefined, options).format(moment ? new Date(moment) : new Date()), [{ ...how, timeZone: zone }, at] as const);
+  const latest = desk.getByRole("complementary", { name: "Latest" });
+  await expect(latest.locator("time").first()).toBeVisible();
+  const [first] = (await get<{ entries: { happened_at: string }[] }>(`/v1/desk/entries?club_id=${club}&limit=1`)).entries;
+  await expect(latest.locator("time").first()).toHaveText(await inside({ timeStyle: "short" }, first!.happened_at));
+  // Somebody just came in, so the list opens with today and says no day above it.
+  expect(await inside({ dateStyle: "short" }, first!.happened_at)).toBe(await inside({ dateStyle: "short" }));
+  await expect(latest.getByRole("listitem").first().locator("time")).toHaveCount(1);
+  await expect(latest.getByText(/^[1-9]\d* in today$/)).toBeVisible();
+  await away.close();
 });
 
 test("a visit written by mistake is taken back", async () => {
@@ -196,6 +215,7 @@ test("a drawer that does not add up asks what happened", async () => {
 test("a parent signs for a child on a phone, with nobody to help", async ({ browser }) => {
   expect(child, "the demo has a child without a waiver").toBeTruthy();
   const made = await page.request.post(`/v1/people/${child.person_id}/sign-links`, { headers: { "x-harbor-request": "1", "Idempotency-Key": crypto.randomUUID() }, data: { address: new URL(page.url()).origin, club_id: club } });
+  expect(made.status(), await made.text()).toBe(201);
   const { url } = (await made.json()) as { url: string };
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: "reduce" });
   const phone = await mobile.newPage();
@@ -331,7 +351,7 @@ test("eight finished emails, on a phone and a computer, light and dark", async (
   const shown = await context.newPage();
   for (const kind of ["welcome", "membership_started", "price_will_change", "receipt", "payment_method_finished", "booking_made", "course_starts_soon", "guardian_asked"]) {
     for (const dark of [false, true]) {
-      const answer = await page.request.post(`/v1/message-kinds/${kind}/preview`, { data: { language: "en", dark }, headers: { "Harbor-Request": "1" } });
+      const answer = await page.request.post(`/v1/message-kinds/${kind}/preview`, { data: { language: "en", dark }, headers: { "x-harbor-request": "1" } });
       expect(answer.ok(), `${kind}: ${answer.status()}`).toBe(true);
       const { mail, wrongs } = await answer.json() as { mail: { html: string; text: string }; wrongs: unknown[] };
       expect(wrongs).toEqual([]);
@@ -400,7 +420,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     for (const path of [...pages, "/desk", `/members/${member.person_id}/visits`, `/members/${member.person_id}/documents`, `/members/${member.person_id}/messages`]) {
       await page.goto(path);
       await expect(page.locator(".loading")).toHaveCount(0);
-      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+      // The picture of an email has a heading of its own.
+      await expect.poll(() => page.evaluate(() => document.querySelectorAll("h1").length)).toBe(1);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
         expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${path} moves sideways at ${width}`).toBeLessThanOrEqual(0);

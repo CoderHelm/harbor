@@ -41,7 +41,7 @@ pub struct Facts {
     pub closed: bool,
     /// Why somebody at the club stopped them from coming in.
     pub blocked: Option<String>,
-    /// Owes more than the club allows, in words.
+    /// What is owed, in words, when the club wants the desk to speak about it first.
     pub owes: Option<String>,
     /// Papers that must be signed before coming in.
     pub unsigned: Vec<String>,
@@ -56,7 +56,7 @@ pub struct EntryDecision {
     pub reason: String,
     /// The same in a sentence for the person at the desk.
     pub words: String,
-    /// The plan that opened the door.
+    /// The plan the answer rests on, when there is one.
     pub plan: Option<String>,
     /// The last day of that plan, when it has one.
     pub until: Option<NaiveDate>,
@@ -65,6 +65,10 @@ pub struct EntryDecision {
 impl EntryDecision {
     pub fn no(reason: &str, words: impl Into<String>) -> Self {
         Self { allowed: false, reason: reason.into(), words: words.into(), plan: None, until: None }
+    }
+
+    fn of(self, hold: &Hold) -> Self {
+        Self { plan: Some(hold.plan.clone()), ..self }
     }
 }
 
@@ -112,16 +116,17 @@ pub fn decide(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
             (5, EntryDecision::no("outside_hours", words))
         };
         if no.0 > best.0 {
-            best = no;
+            // What has ended is no plan any more.
+            best = if no.0 == 1 { no } else { (no.0, no.1.of(h)) };
         }
     }
     let Some(hold) = open else { return best.1 };
     if let Some(owes) = &facts.owes {
-        return EntryDecision::no("owes", owes);
+        return EntryDecision::no("owes", owes).of(hold);
     }
     if let Some(first) = facts.unsigned.first() {
         let more = if facts.unsigned.len() > 1 { format!(" and {} more", facts.unsigned.len() - 1) } else { String::new() };
-        return EntryDecision::no("unsigned", format!("{first}{more} must be signed first."));
+        return EntryDecision::no("unsigned", format!("{first}{more} must be signed first.")).of(hold);
     }
     EntryDecision { allowed: true, reason: "ok".into(), words: hold.plan.clone(), plan: Some(hold.plan.clone()), until: hold.to }
 }
@@ -409,7 +414,7 @@ mod tests {
         // One good plan is enough, whatever the others say.
         assert_eq!(says(vec![off_peak, hold("2020-01-01", Some("2021-01-01")), good.clone()]), "ok");
         let owes = Facts { owes: Some("Owes 129.00 USD.".into()), unsigned: vec!["Waiver".into()], holds: vec![good], ..Default::default() };
-        assert_eq!(decide(&owes, noon).reason, "owes");
+        assert_eq!((decide(&owes, noon).reason.as_str(), decide(&owes, noon).plan.as_deref()), ("owes", Some("One Club")));
         assert_eq!(decide(&Facts { owes: None, ..owes.clone() }, noon).reason, "unsigned");
         assert_eq!(decide(&Facts { blocked: Some("Took a towel.".into()), ..owes.clone() }, noon).reason, "blocked");
         assert_eq!(decide(&Facts { closed: true, ..owes }, noon).reason, "closed");

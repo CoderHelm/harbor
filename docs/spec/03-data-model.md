@@ -28,7 +28,7 @@ Tables marked **built** exist. The others are the agreed shape for whoever build
 | `company`, `company_agreement`, `company_employee` | A company and where its bills go, what it agreed to pay, and a person on its list | built |
 | `person_field`, `person_field_value` | A field the club adds, and its values | |
 | `person_photo` | The photo the front desk sees | built |
-| `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built. Coming in, buying and signing in are checked today, booking is not yet |
+| `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built |
 
 Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
 
@@ -98,7 +98,6 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `debt_step`, `debt_case`, `debt_step_done`, `write_off` | A club's steps, an unpaid balance, each step taken, and a debt given up | built |
 | `provider_account`, `provider_ask`, `provider_notice`, `method_setup` | A payment provider, what it was asked, what it sent, and a page to store a card | built |
 | `payout`, `payout_line`, `deposit`, `deposit_payment` | What reached the bank | built |
-| `order`, `order_line`, `terminal`, `drawer_count`, `stock_item`, `stock_movement` | Sales at the front desk | |
 
 ### Bookings
 
@@ -112,7 +111,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `session`, `session_staff` | One date with its time, room and places, and who leads, assists or covers it with the pay agreed that day | built |
 | `hold_kind`, `space_hold`, `rental_request` | A room kept for upkeep, own use or a rental, and somebody asking to rent one | built |
 | `booking` | One person's place or wait in one session, how it is covered, and whether they came | built |
-| `pack`, `booking_block`, `document_on_file` | Sessions paid for ahead, a stop on booking, a paper handed in. These stand in until the catalog and documents modules own them | built |
+| `pack`, `document_on_file` | Sessions paid for ahead, a paper handed in. These stand in until the catalog and documents modules own them | built |
 | `entitlement`, `plan_entitlement` | What a plan lets a person book. Stands in until the catalog owns it | built |
 | `instructor`, `instructor_club`, `instructor_hours`, `instructor_away` | Who teaches, at which clubs, when they can be booked and when they are away | built |
 | `qualification_kind`, `instructor_qualification` | A qualification, and who holds it at which level, for which club and until when | built |
@@ -146,6 +145,9 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `item`, `item_barcode`, `item_club` | Something sold at a desk, its barcodes, and its price and count at a club | built |
 | `stock_movement` | Why a count changed: a sale, a return, a delivery, a recount, a transfer, an adjustment or a write off | built |
 | `sale`, `sale_line`, `sale_payment` | A sale or a return, what was in it and how it was paid | built |
+| `balance_payment` | The payment that money toward a balance became | built |
+| `drawer_refund` | Cash given back for a payment, and the drawer it came out of | built |
+| `deposit_part` | A counted drawer, or a check or wire from a sale, and the deposit it went into | built |
 | `club_pay_method`, `drawer` | How a club lets people pay, and a cash drawer from opening to its count | built |
 
 ### Documents
@@ -187,13 +189,13 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `outbox_event` | An event, saved with its change | built |
 | `request_key` | A change request already seen, with its answer | built |
 | `import_batch`, `import_file`, `import_record`, `import_problem` | A load, its files, what each row became, and each refused row | built |
+| `webhook_endpoint`, `webhook_delivery`, `webhook_try` | An address that is told about events, one event for it, and each time it was sent | built |
 | `run_by`, `person_here` | Who runs one kind of data at a club, and a member who moved before the club. The only record of who may charge | built |
 | `move`, `move_turn` | A club's move, and each time Harbor took something over or gave it back | built |
 | `move_ask`, `move_reason`, `move_look`, `move_proof`, `move_staff`, `move_pass`, `move_line`, `move_day` | What is asked for, reasons with a name, members compared by eye, billing compared, desk staff, gates passed over, the run sheet, and the daily checks | built |
 | `feed` | A system Harbor follows, how often it delivers and what makes a delivery odd | built |
 | `move_change`, `incoming_change` | A change made in Harbor that the old system has to get, and one from the old system that was not applied | built |
 | `move_membership` | How a membership stood with its changes when it was given back. Its files count again from there. `membership.given_back_at` is that moment. What Harbor billed before it keeps its payer, its price and its parts, and is never corrected | built |
-| `webhook_endpoint`, `webhook_delivery`, `webhook_try` | An address that is told about events, one event for it, and each time it was sent | built |
 | `legal_entity`, `role`, `role_grant`, `setting` | The rest of running an organization | |
 
 ## What the database itself refuses
@@ -210,16 +212,16 @@ These hold even if the program has a bug.
 - Changing what a membership change says, or removing one.
 - One price increase reaching a membership twice.
 - The same row from the same old system loaded as two records.
+- Changing a signed copy, or deleting one before its time.
+- Changing or deleting an entry, a sale, a stock movement, a yes or no to messages, or a published template. Only when two records of one person become one do they follow to the record that is kept, and a no on either record stays a no. While the papers of one of them are being deleted, the two cannot be made one.
+- A return of more than was sold.
+- The same entry from a machine, or the same message for one event and person, twice.
 - A change in Harbor to something the old system runs, and a change by an import to something Harbor runs.
 - A charge or a bill for a payer before somebody confirmed that the old system stopped billing them.
 - Billing any day of a membership twice, also one another system billed, or a gap in the invoice numbers of a club.
 - An invoice that does not add up, or one settled for more than it comes to.
 - Giving back more than was taken, or spending more credit than there is.
 - Two charges on their way for the same payer.
-- Changing a signed copy, or deleting one before its time.
-- Changing or deleting an entry, a sale, a stock movement, a yes or no to messages, or a published template. Only when two records of one person become one do they follow to the record that is kept, and a no on either record stays a no. While the papers of one of them are being deleted, the two cannot be made one.
-- A return of more than was sold.
-- The same entry from a machine, or the same message for one event and person, twice.
 - Two things in one room at one time, counting the minutes kept free after a session.
 - An instructor in two places at one time, at any club, or teaching while away.
 - One place, one waitlist place or one spot more than there is.

@@ -4,7 +4,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { ago, count, many, moment } from "../../format";
 import { Button, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, SidePanel, TextButton, Tick, toast, Views } from "../../ui";
-import { eventWords, Sure, useChange, useEvents } from "./common";
+import { eventWords, Sure, useChange, useEvents, when } from "./common";
 import { SecretDialog } from "./messages";
 
 type Endpoint = Schemas["Endpoint"];
@@ -89,7 +89,7 @@ export function Webhook() {
         <Views label="Deliveries" items={[{ to: at(""), name: "All", on: !show }, { to: at("failed"), name: "Given up", on: show === "failed" }, { to: at("waiting"), name: "Waiting", count: e.waiting ? count(e.waiting) : undefined, on: show === "waiting" }]} />
         {sent.error ? <Failed error={sent.error} again={() => sent.refetch()} /> : !sent.data ? <Loading /> : !rows.length ? <Empty title={show ? "None" : "Nothing sent yet"} /> : (
           <List label="Deliveries" first="Event" rows={rows} old={sent.isPlaceholderData} id={(d) => d.id} name={(d) => (d.event_type === "webhook.test" ? "Test" : eventWords(d.event_type))} sub={(d) => d.event_type} open={(d) => go(d.id)} current={one} columns={[
-            { name: "When", cell: (d) => moment(d.created_at) }, { name: "Tries", right: true, cell: (d) => d.tries }, { name: "Status", phone: true, cell: (d) => <>{stateOf(d)}{d.last_problem && d.state !== "delivered" && <small>{d.last_problem}</small>}</> },
+            { name: "When", cell: (d) => when(d.created_at) }, { name: "Tries", right: true, cell: (d) => d.tries }, { name: "Status", phone: true, cell: (d) => <>{stateOf(d)}{d.last_problem && d.state !== "delivered" && <small>{d.last_problem}</small>}</> },
           ]} more={sent.hasNextPage ? { busy: sent.isFetchingNextPage, load: () => sent.fetchNextPage() } : undefined} />
         )}
       </Section>
@@ -107,12 +107,12 @@ function DeliveryPanel({ id, off, onAgain, onClose }: { id: string; off: boolean
   const d = q.data;
   const body = (text: string) => { try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; } };
   return (
-    <SidePanel title={d ? (d.delivery.event_type === "webhook.test" ? "Test" : eventWords(d.delivery.event_type)) : "Delivery"} about={d && moment(d.delivery.created_at)} onClose={onClose} foot={<Button disabled={!d || off} busy={again.busy} onClick={() => again.go(null)}>Send again</Button>}>
+    <SidePanel title={d ? (d.delivery.event_type === "webhook.test" ? "Test" : eventWords(d.delivery.event_type)) : "Delivery"} about={d && when(d.delivery.created_at)} onClose={onClose} foot={<Button disabled={!d || off} busy={again.busy} onClick={() => again.go(null)}>Send again</Button>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !d ? <Loading rows={3} /> : (
         <>
-          <Facts rows={[["Status", stateOf(d.delivery)], ["Next try", d.delivery.state === "waiting" && d.delivery.tries > 0 && moment(d.delivery.due_at)], ["Event id", <code key="id">{d.delivery.event_id}</code>]]} />
+          <Facts rows={[["Status", stateOf(d.delivery)], ["Next try", d.delivery.state === "waiting" && d.delivery.tries > 0 && when(d.delivery.due_at)], ["Event id", <code key="id">{d.delivery.event_id}</code>]]} />
           {again.error && <Failed error={again.error} />}
-          <Section title="Tries">{d.attempts.length ? <ul className="lines">{d.attempts.map((t) => <li key={t.number}><span><strong>{t.problem ?? `Answered ${t.status}`}</strong><small>{moment(t.tried_at)}, after {count(t.took_ms)} ms</small></span></li>)}</ul> : <p className="quiet">On its way.</p>}</Section>
+          <Section title="Tries">{d.attempts.length ? <ul className="lines">{d.attempts.map((t) => <li key={t.number}><span><strong>{t.problem ?? `Answered ${t.status}`}</strong><small>{when(t.tried_at)}, after {count(t.took_ms)} ms</small></span></li>)}</ul> : <p className="quiet">On its way.</p>}</Section>
           <Section title="What was sent"><pre className="body" tabIndex={0}>{body(d.body)}</pre></Section>
         </>
       )}

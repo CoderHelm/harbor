@@ -78,9 +78,6 @@ impl Kind {
     }
     /// Whether this Harbor makes the event, and knows the facts that go with it.
     pub fn missing(&self) -> Option<&'static str> {
-        if self.about == About::Payment {
-            return Some("Payments through a provider are not part of this Harbor yet.");
-        }
         if !self.event.is_empty() && !events::MADE.contains(&self.event) {
             return Some("Nothing in this Harbor sets it off yet.");
         }
@@ -88,13 +85,12 @@ impl Kind {
     }
 }
 
-/// Why a payment did not go through, in the four ways a member can do something about, and the rest.
+/// Why a payment did not go through, in the three ways a member can do something about, and the rest.
 pub fn cause(code: &str) -> &'static str {
     match code {
         "insufficient_funds" | "withdrawal_count_limit_exceeded" | "card_velocity_exceeded" => "short",
         "expired_card" | "lost_card" | "stolen_card" | "invalid_account" | "account_closed" | "pickup_card" | "incorrect_number" => "finished",
         "authentication_required" | "approve_with_id" | "call_issuer" => "needs_you",
-        "debit_not_authorized" | "payment_returned" | "charged_back" | "refer_to_customer" => "taken_back",
         _ => "other",
     }
 }
@@ -155,12 +151,19 @@ pub static KINDS: &[Kind] = &[
     kind("desk_return", PAYMENTS, "Money back at the desk", "When something is brought back", "sale.returned", About::Sale)
         .needs(&["amount"])
         .only(|d| !d["person_id"].is_null()),
-    kind("payment_coming", PAYMENTS, "Payment coming", "Some days before the next payment", "payment.coming", About::Payment)
+    kind("payment_coming", PAYMENTS, "Payment coming", "Some days before, once the billing run is worked out and approved", "payment.coming", About::Payment)
         .needs(&["amount", "pays_on", "method"])
         .ahead(5),
-    kind("payment_differs", PAYMENTS, "Payment will differ", "Some days before a payment that is not the usual sum", "payment.differs", About::Payment)
-        .needs(&["amount", "usual_amount", "pays_on"])
-        .ahead(10),
+    kind(
+        "payment_differs",
+        PAYMENTS,
+        "Payment will differ",
+        "Some days before a payment that is not what the last run took",
+        "payment.differs",
+        About::Payment,
+    )
+    .needs(&["amount", "usual_amount", "pays_on"])
+    .ahead(10),
     kind("payment_short", PAYMENTS, "Not enough money", "When the bank says so", "payment.declined", About::Payment)
         .needs(&["amount"])
         .only(|d| because(d, "short")),
@@ -170,9 +173,7 @@ pub static KINDS: &[Kind] = &[
     kind("payment_needs_you", PAYMENTS, "Payment needs their yes", "When the bank wants to ask them", "payment.declined", About::Payment)
         .needs(&["amount", "link:pay"])
         .only(|d| because(d, "needs_you")),
-    kind("payment_taken_back", PAYMENTS, "Bank took it back", "When a payment is returned", "payment.declined", About::Payment)
-        .needs(&["amount"])
-        .only(|d| because(d, "taken_back")),
+    kind("payment_taken_back", PAYMENTS, "Bank took it back", "When a payment that had arrived is returned", "dispute.lost", About::Payment).needs(&["amount"]),
     kind("payment_failed", PAYMENTS, "Payment did not work", "For any other reason", "payment.declined", About::Payment)
         .needs(&["amount"])
         .only(|d| because(d, "other")),
@@ -225,7 +226,7 @@ pub static KINDS: &[Kind] = &[
     kind("staff_invited", STAFF, "Invitation", "When somebody gets access", "staff.invited", About::Staff).needs(&["link:office"]).urgent(),
     kind("staff_role_changed", STAFF, "Access changed", "When a role is given or taken", "staff.changed", About::Staff).urgent(),
     kind("staff_day", STAFF, "What needs somebody", "Every morning there is something", "staff.day_began", About::Day).needs(&["to_do"]).off(),
-    kind("staff_dispute", STAFF, "Payment disputed", "When a bank asks about a payment", "dispute.opened", About::Payment).needs(&["amount"]),
+    kind("staff_dispute", STAFF, "Payment disputed", "When a bank asks about a payment", "dispute.open", About::Payment).needs(&["amount"]),
     kind("gathered", AROUND, "Several in one", "The morning after a day with many messages", "", About::Frame).needs(&["messages"]),
     kind("footer", AROUND, "Under every message", "Always", "", About::Frame).needs(&["link:stop"]),
     kind("sms_help", AROUND, "Answer to HELP", "When somebody texts HELP", "", About::Frame).needs(&["club"]).off(),
@@ -275,6 +276,7 @@ const COURSE: &[Word] = &[
     w("starts_on", "First day", "July 5, 2027"),
     w("ends_on", "Last day", "July 9, 2027"),
     w("about_course", "Its description", "Bring a hat, a towel and lunch"),
+    w("reason", "Why the club called it off", "Too few signed up"),
 ];
 const SALE: &[Word] = &[
     w("number", "Number of the receipt", "1042"),
@@ -301,7 +303,7 @@ const PAYMENT: &[Word] = &[
     w("items", "What it is for", "Family plan, March 2027"),
     w("number", "Number of the bill", "INV-2041"),
     w("next_try", "Day it is tried again", "March 6, 2027"),
-    w("owes", "Everything still to pay", "$189.00"),
+    w("owes", "What is late", "$189.00"),
     w("parts", "The parts and their days", "$63.00 on April 1, May 1 and June 1"),
     w("who_paid", "Whose payment it is", "Ada Moss"),
 ];

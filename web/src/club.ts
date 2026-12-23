@@ -15,10 +15,10 @@ function choose(id: string) {
   for (const f of hearing) f();
 }
 
-/** The club somebody works in, chosen at the top and kept on this device. `id` is empty for all clubs. Every page shows that club only. `last` is the one chosen before. */
-export function useClub() {
+/** The club somebody works in, chosen at the top and kept on this device. `id` is empty for all clubs. Every page shows that club only. `last` is the one chosen before. With `asks` off nothing is fetched, for a page without a sign-in. */
+export function useClub(asks = true) {
   const kept = useSyncExternalStore(listen, () => localStorage.getItem(KEY) ?? "");
-  const clubs = useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
+  const clubs = useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000, enabled: asks });
   const club = clubs.data?.find((c) => c.id === kept);
   // One that is gone, or was never this person's, counts as none.
   const last = clubs.data?.find((c) => c.id === localStorage.getItem(LAST));
@@ -29,7 +29,7 @@ export function useClub() {
 export const todayAt = (clubs: Schemas["Club"][], club?: Schemas["Club"]) => today(club ? club.time_zone : clubs.toSorted((a, b) => today(a.time_zone).localeCompare(today(b.time_zone)))[0]?.time_zone);
 
 /** The day it is at the club chosen at the top, or at the one that is named. Empty is every club. */
-export function useToday(id?: string) {
-  const { clubs, club } = useClub();
+export function useToday(id?: string, asks = true) {
+  const { clubs, club } = useClub(asks);
   return todayAt(clubs, id === undefined ? club : clubs.find((c) => c.id === id));
 }

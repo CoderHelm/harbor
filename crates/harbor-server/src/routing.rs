@@ -51,8 +51,21 @@ struct Happened {
     data: Value,
 }
 
-/// Looks at every new event once.
+/// Looks at every new event once, and sends what came of them.
 pub async fn route(app: &App) -> Result<()> {
+    each(app).await?;
+    send(app).await
+}
+
+/// In a copy of the demo events become messages too, to be read there. None of them ever waits to go out.
+pub async fn stay(app: &App) -> Result<()> {
+    if anything_wanted(app).await? {
+        each(app).await?;
+    }
+    would_send(&mut *app.pool.acquire().await?).await
+}
+
+async fn each(app: &App) -> Result<()> {
     loop {
         let mut tx = app.pool.begin().await?;
         let event: Option<Happened> = sqlx::query_as(
@@ -63,14 +76,17 @@ pub async fn route(app: &App) -> Result<()> {
         let Some(e) = event else { break };
         // One event that cannot be handled must not hold up all that follow.
         sqlx::query("SAVEPOINT one").execute(&mut *tx).await?;
-        if let Err(problem) = sets_off(&mut tx, app, &e).await {
+        if let Err(problem) = Box::pin(sets_off(&mut tx, app, &e)).await {
             tracing::error!(event = %e.id, kind = e.kind, error = %problem, "an event set nothing off");
             sqlx::query("ROLLBACK TO SAVEPOINT one").execute(&mut *tx).await?;
         }
         sqlx::query("UPDATE platform.outbox_event SET routed_at = now() WHERE id = $1").bind(e.id).execute(&mut *tx).await?;
+        if app.place.is_some() {
+            would_send(&mut tx).await?;
+        }
         tx.commit().await?;
     }
-    send(app).await
+    Ok(())
 }
 
 async fn sets_off(tx: &mut PgConnection, app: &App, e: &Happened) -> Result<()> {
@@ -78,7 +94,10 @@ async fn sets_off(tx: &mut PgConnection, app: &App, e: &Happened) -> Result<()> 
         "id": e.id, "type": e.kind, "version": e.version, "occurred_at": e.occurred_at, "subject": { "type": e.subject_type, "id": e.subject_id },
         "sequence": e.sequence, "actor": e.actor, "data": e.data,
     });
-    webhooks::line_up(tx, e.id, &e.kind, &body).await?;
+    let copy = app.place.is_some();
+    if !copy {
+        webhooks::line_up(tx, e.id, &e.kind, &body).await?;
+    }
     let happened = facts::Happened {
         id: e.id,
         kind: e.kind.clone(),
@@ -88,8 +107,8 @@ async fn sets_off(tx: &mut PgConnection, app: &App, e: &Happened) -> Result<()> 
         data: e.data.clone(),
     };
     prepare::prepare(tx, &happened).await?;
-    // A letter about a letter would never end.
-    if e.kind == "letter.filed" {
+    // A letter about a letter would never end. A copy of the demo files none.
+    if copy || e.kind == "letter.filed" {
         return Ok(());
     }
     let id_in = |name: &str| e.data[name].as_str().and_then(|v| Uuid::try_parse(v).ok());
@@ -151,10 +170,11 @@ pub async fn send(app: &App) -> Result<()> {
     Ok(())
 }
 
-/// What a copy of the demo would have sent, marked as staying there.
-pub async fn stay(db: &sqlx::PgPool) -> Result<()> {
+/// Marks what a copy of the demo would have sent. No sender looks at this state.
+async fn would_send(db: &mut PgConnection) -> Result<()> {
     sqlx::query(crate::db::fixed(format!(
-        "UPDATE messages.message SET state = 'not_sent', why = 'Nothing is sent from the demo.', {CLEARED} WHERE state IN ('waiting', 'kept')"
+        "UPDATE messages.message SET state = 'would_send', why = CASE state WHEN 'kept' THEN 'Nothing is sent from the demo. This one would go with others in the morning.' ELSE 'Nothing is sent from the demo.' END, {CLEARED}
+         WHERE state IN ('waiting', 'kept')"
     )))
     .execute(db)
     .await?;

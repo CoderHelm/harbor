@@ -1,5 +1,5 @@
 ---
-description: Signing in, finding a member, booking a class and checking people in, for somebody who has never used Harbor.
+description: Signing in, finding a member, letting people in and booking a class, for somebody who has never used Harbor.
 order: 20
 who: Everybody with the role Front desk
 needs: The invitation your administrator sent
@@ -8,7 +8,7 @@ also: new staff begin training reception front desk
 
 # Your first day at the desk
 
-After this page you can sign in, find anybody, book a class and check people in. You can practice in [the demo](look-around.md), where nothing is real.
+After this page you can sign in, find anybody, let people in, book a class and check people in to it. You can practice in [the demo](look-around.md), where nothing is real.
 
 ## Sign in
 
@@ -22,6 +22,14 @@ Press **Search** at the top, or `Ctrl K` (`Cmd K` on a Mac), anywhere in Harbor.
 
 Read the top of the page first. If something needs you, such as money that is owed, it is there in red. [Find somebody](../using/find-somebody.md) has more.
 
+## Let people in
+
+1. Open **Today**, **Front desk**, and choose your club the first time.
+2. Scan a card or the code on a phone, or type a name and press Enter.
+3. If it says **Come in**, you are done. **Ask first** has the reason below it, and the button that settles it.
+
+[Let somebody in](../desk/let-somebody-in.md) has the rest.
+
 ## Book a class
 
 1. Open **Schedule** and press **View** beside the class.
@@ -30,7 +38,7 @@ Read the top of the page first. If something needs you, such as money that is ow
 
 If the class is full, the button is **Add to waitlist**. [Book somebody into a class](../schedule/book-somebody.md) says what the other answers mean.
 
-## Check people in
+## Check people in to a class
 
 Open the class and press **Check in** beside each name as they come. If you pressed the wrong one, press **Undo** beside it.
 

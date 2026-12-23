@@ -141,7 +141,7 @@ function Write({ data: d, scope }: { data: Loaded; scope: Scope }) {
           <Field label="Subject" type="text" value={text.subject} onChange={(e) => setText({ ...text, subject: e.target.value })} error={wrong("subject")} autoComplete="off" />
           <Field label="Preview line" type="text" optional hint="A mailbox shows it beside the subject" value={text.preview ?? ""} onChange={(e) => setText({ ...text, preview: e.target.value })} error={wrong("preview")} autoComplete="off" />
           {text.blocks.map((b, n) => (
-            <fieldset key={n} className="block">
+            <fieldset key={n} className="piece">
               <legend>{blockWords[b.type]}</legend>
               <Menu label={`Move or take out ${blockWords[b.type].toLowerCase()} ${n + 1}`} words="Move" look="link" items={[...(n > 0 ? [{ name: "Up", do: () => move(n, n - 1) }] : []), ...(n < text.blocks.length - 1 ? [{ name: "Down", do: () => move(n, n + 1) }] : []), { name: "Take it out", line: true, do: () => drop(n) }]} />
               {b.type === "text" ? <Area label={`Text ${n + 1}`} rows={Math.min(14, Math.max(3, b.text.split("\n").length + Math.floor(b.text.length / 70)))} value={b.text} onChange={(e) => set(n, { ...b, text: e.target.value })} error={wrong(`blocks.${n}`)} />

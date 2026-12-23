@@ -45,10 +45,11 @@ enum Answered {
 
 fn read(message: &[u8], id: u16) -> Option<Answered> {
     let two = |at: usize| Some(u16::from_be_bytes([*message.get(at)?, *message.get(at + 1)?]));
-    if two(0)? != id || message[2] & 0x80 == 0 {
+    let flags = *message.get(2)?;
+    if two(0)? != id || flags & 0x80 == 0 {
         return None;
     }
-    if message[2] & 2 != 0 {
+    if flags & 2 != 0 {
         return Some(Answered::Cut);
     }
     match message.get(3)? & 15 {
@@ -212,6 +213,14 @@ mod tests {
         assert!(read(&m, 8).is_none(), "it answers another question");
         for n in 0..m.len() {
             assert!(!matches!(read(&m[..n], 7), Some(Answered::Texts(t)) if t.len() == 2), "cut at {n}");
+        }
+        // Whatever a byte is changed to, there is an answer or none, and never a stop.
+        for n in 0..m.len() {
+            for byte in 0..=u8::MAX {
+                let mut bad = m.clone();
+                bad[n] = byte;
+                let _ = read(&bad, 7);
+            }
         }
         assert!(question(1, "a..b").is_none() && question(1, &"a".repeat(64)).is_none());
     }

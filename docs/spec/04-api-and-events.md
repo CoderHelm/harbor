@@ -6,7 +6,7 @@
 | --- | --- |
 | Address | Every route starts with `/v1`. JSON in and out. The description is served at `/v1/openapi.json` and generated from the code |
 | Who is calling | A staff session cookie, a secret key in `X-Api-Key`, a publishable key in `X-Harbor-Key` for `/v1/public`, or a member's token for `/v1/me`. See [developers](11-developers.md) |
-| Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer. Whatever moves money or changes what somebody owes is refused with `400` and `key_needed` when it has no key. The answer is kept for a day without its secrets: a gift card's code or an address to store a card is in the first answer only, and a repeat has `null` there and `shown_once` |
+| Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer. Whatever moves money or changes what somebody owes is refused with `400` and `key_needed` when it has no key. The answer is kept for a day without its secrets: a gift card's code, an address to store a card or a link to sign is in the first answer only, and a repeat says so |
 | Record versions | A read returns `ETag`. A change sends it back in `If-Match`. A stale version gets `412` |
 | Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault |
 | Lists | `limit` and `after`. The answer carries `next` when there is more |
@@ -122,7 +122,7 @@ A reader that keeps its own copy of members needs `person.merged`.
 
 ### Messages
 
-Every message Harbor can send is a **kind**, such as `booking_made`. `GET /v1/message-kinds` lists all of them, on or off, with the event that sets each one off. Where that event does not exist yet, `missing` says so, and the kind cannot be switched on.
+Every message Harbor can send is a **kind**, such as `booking_made`. `GET /v1/message-kinds` lists all of them, on or off, with the event that sets each one off. Where no part of Harbor writes that event, `missing` says so, and the kind cannot be switched on.
 
 - **A club sends nothing until it begins.** `sends_from` in `/v1/message-rules` is the moment it began. What happened before sets nothing off, and an import sets nothing off either.
 - **One event makes one message** for each kind, person and way, also after a restart. Before it leaves, Harbor asks again whether it is still true, still wanted and still allowed. A reminder for a class that moved is not sent.

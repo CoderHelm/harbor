@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begun, event, expected_version, refused};
+use crate::change::{Answer, audit, begin_change, event, expected_version, refused};
 use crate::connected::pass;
 use crate::documents;
 use crate::error::{Error, Problem, Result};
@@ -148,25 +148,30 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
         }
     }
 
-    if let Some(limit) = rule(&mut *db, club.id).await?.owes_limit_minor {
-        // Their own account at this club, and the one that pays for a plan that covers them. What is owed elsewhere is not said here.
-        let rows: Vec<(Uuid, i64, String)> = sqlx::query_as(
-            "SELECT who.person_id, sum(l.amount_minor)::bigint, min(l.currency)::text FROM (
-               SELECT person_id, id AS account_id FROM billing.account WHERE person_id = ANY($1)
-               UNION SELECT mp.person_id, m.account_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
-                 WHERE mp.person_id = ANY($1) AND m.state <> 'ended') who
-             JOIN billing.account a ON a.id = who.account_id AND a.club_id = $3 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
-             GROUP BY who.person_id, who.account_id HAVING sum(l.amount_minor) > $2 ORDER BY 2",
-        )
-        .bind(people)
-        .bind(limit)
-        .bind(club.id)
-        .fetch_all(&mut *db)
-        .await?;
-        for (person, owed, currency) in rows {
-            if let Some(f) = out.get_mut(&person) {
-                f.owes = Some(format!("{} {currency} is owed.", harbor_core::money::format(owed, &currency)));
-            }
+    // Their own account at this club, and the one that pays for a plan that covers them. What is owed elsewhere is not said here.
+    // It counts over the club's limit, or once the steps for a debt came to the door, for as long as the club has that step.
+    let limit = rule(&mut *db, club.id).await?.owes_limit_minor;
+    let rows: Vec<(Uuid, i64, String, bool)> = sqlx::query_as(
+        "SELECT person_id, owed, currency, asked FROM (
+           SELECT who.person_id, sum(l.amount_minor)::bigint AS owed, min(l.currency)::text AS currency,
+             bool_or(a.blocked_since IS NOT NULL) AND EXISTS (SELECT 1 FROM billing.debt_step WHERE club_id = $3 AND action = 'block' AND ended_at IS NULL) AS asked
+           FROM (
+             SELECT person_id, id AS account_id FROM billing.account WHERE person_id = ANY($1)
+             UNION SELECT mp.person_id, m.account_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+               WHERE mp.person_id = ANY($1) AND m.state <> 'ended') who
+           JOIN billing.account a ON a.id = who.account_id AND a.club_id = $3 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
+           GROUP BY who.person_id, who.account_id) o
+         WHERE owed > 0 AND (asked OR owed > $2::bigint) ORDER BY owed",
+    )
+    .bind(people)
+    .bind(limit)
+    .bind(club.id)
+    .fetch_all(&mut *db)
+    .await?;
+    for (person, owed, currency, asked) in rows {
+        if let Some(f) = out.get_mut(&person) {
+            let why = if asked { "A bill has not been paid. " } else { "" };
+            f.owes = Some(format!("{why}{} {currency} is owed.", harbor_core::money::format(owed, &currency)));
         }
     }
     for (person, papers) in documents::needed(&mut *db, club, people, None, today).await? {
@@ -375,7 +380,7 @@ pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     if !["card", "band", "barcode"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Use card, band or barcode."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/cards"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/cards"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
     match who(tx, value, Uuid::nil(), None, Utc::now()).await? {
@@ -395,7 +400,7 @@ pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     .map_err(refused("entry_credential_live", "Someone else has this card. Switch it off on their page first."))?;
     let actor = caller.actor();
     let card = made.id.unwrap_or_default();
-    audit(tx, &actor, "card.added", ("card", card), Some(id), None, Some(json!({ "kind": made.kind }))).await?;
+    audit(tx, &actor, "pass.given", ("card", card), Some(id), None, Some(json!({ "kind": made.kind }))).await?;
     event(tx, &actor, "card.added", ("card", card), 1, json!({ "person_id": id })).await?;
     change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await
 }
@@ -416,7 +421,7 @@ pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     if why.is_empty() {
         return Err(Error::invalid("reason", "Say why, such as lost."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/cards/end"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/cards/end"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
     if !matches!(who(tx, &body.value, Uuid::nil(), None, Utc::now()).await?, Some(Found::Person(p, "card")) if p == id) {
@@ -438,7 +443,7 @@ pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     .await?;
     let actor = caller.actor();
     let card = ended.id.unwrap_or_default();
-    audit(tx, &actor, "card.ended", ("card", card), Some(id), None, Some(json!({ "reason": why }))).await?;
+    audit(tx, &actor, "pass.taken_back", ("card", card), Some(id), None, Some(json!({ "reason": why }))).await?;
     event(tx, &actor, "card.ended", ("card", card), 2, json!({ "person_id": id })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, 2, &ended)?).await
 }
@@ -472,7 +477,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     if let Some((field, _, words)) = bounds.iter().find(|b| !b.1) {
         return Err(Error::invalid(field, *words));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "PUT /v1/access/rules");
+    let mut change = begin_change!(app, caller, headers, body, "PUT /v1/access/rules");
     let tx = &mut change.tx;
     Club::read(tx, body.club_id).await?;
     let before = rule(tx, body.club_id).await?;
@@ -494,7 +499,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     .await?;
     let saved = saved.ok_or_else(Error::stale)?;
     let actor = caller.actor();
-    audit(tx, &actor, "entry_rules.changed", ("club", body.club_id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
+    audit(tx, &actor, "entry_rules.set", ("club", body.club_id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
     event(tx, &actor, "entry_rules.changed", ("club", body.club_id), saved.version, json!({})).await?;
     change.finish(&app, Answer::new(StatusCode::OK, saved.version, &saved)?).await
 }
@@ -560,7 +565,7 @@ pub async fn save_plan_access(
             return Err(Error::invalid("closes", "This must be later than when it opens."));
         }
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/access/plans/{id}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/access/plans/{id}"));
     let tx = &mut change.tx;
     // The lock keeps two changes to one plan from mixing.
     let plan: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM catalog.plan WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
@@ -583,7 +588,7 @@ pub async fn save_plan_access(
     }
     let actor = caller.actor();
     let before = before.into_iter().map(|b| b.0).collect::<Vec<_>>();
-    audit(tx, &actor, "plan_access.changed", ("plan", id), None, Some(json!({ "stretches": before })), Some(serde_json::to_value(&body)?)).await?;
+    audit(tx, &actor, "plan_access.set", ("plan", id), None, Some(json!({ "stretches": before })), Some(serde_json::to_value(&body)?)).await?;
     event(tx, &actor, "plan_access.changed", ("plan", id), 1, json!({})).await?;
     let answer = Answer::unversioned(StatusCode::OK, &body)?;
     change.finish(&app, answer).await
@@ -641,7 +646,7 @@ pub async fn add_point(State(app): State<App>, caller: Caller, headers: HeaderMa
     if !["desk", "door"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Use desk or door."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/access/points");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/access/points");
     let tx = &mut change.tx;
     Club::read(tx, body.club_id).await?;
     let made: Point = sqlx::query_as("INSERT INTO access.point (id, club_id, name, kind) VALUES ($1, $2, $3, $4) RETURNING id, club_id, name, kind, version")
@@ -664,7 +669,7 @@ pub async fn add_point(State(app): State<App>, caller: Caller, headers: HeaderMa
 pub async fn close_point(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["access.manage"])?;
     let version = expected_version(&headers)?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/access/points/{id}/close {version}"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/access/points/{id}/close {version}"));
     let tx = &mut change.tx;
     let point: Option<Point> = sqlx::query_as("SELECT id, club_id, name, kind, version FROM access.point WHERE id = $1 AND closed_at IS NULL FOR UPDATE")
         .bind(id)
@@ -687,7 +692,7 @@ pub async fn close_point(State(app): State<App>, caller: Caller, Path(id): Path<
     sqlx::query("UPDATE access.point SET closed_at = now(), version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
     point.version += 1;
     let actor = caller.actor();
-    audit(tx, &actor, "point.closed", ("point", id), None, None, None).await?;
+    audit(tx, &actor, "point.closed", ("point", id), None, None, Some(json!({ "name": point.name, "club_id": point.club_id }))).await?;
     event(tx, &actor, "point.closed", ("point", id), point.version, json!({ "club_id": point.club_id })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, point.version, &point)?).await
 }

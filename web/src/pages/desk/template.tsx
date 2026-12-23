@@ -48,7 +48,7 @@ function Write({ template: t }: { template: Schemas["Template"] }) {
   const questions = text.questions ?? [];
   const setQ = (n: number, part: Partial<Question>) => setText({ ...text, questions: questions.map((q, i) => (i === n ? { ...q, ...part } : q)) });
   return (
-    <Page title={t.name} about={`${kindWords[t.kind] ?? t.kind}. ${live ? `Version ${live.number} is in use since ${date(dayOf(live.published_at!))}.` : "Not published yet."}`} actions={<Button onClick={() => setRetiring(true)}>Stop using it</Button>}>
+    <Page title={t.name} about={`${kindWords[t.kind] ?? t.kind}. ${live ? `Version ${live.number} is in use since ${date(dayOf(live.published_at!))}.` : "Not published yet."}`} actions={<Menu words="More" items={[{ name: "Stop using it", do: () => setRetiring(true) }]} />}>
       <div className="writing">
         <form onSubmit={(e) => { e.preventDefault(); save.go(text); }} noValidate>
           <Field label="Title" value={text.title} onChange={(e) => setText({ ...text, title: e.target.value })} error={save.wrong("title")} autoComplete="off" />

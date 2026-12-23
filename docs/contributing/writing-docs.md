@@ -70,7 +70,7 @@ All of it is optional.
 
 ## Where a file goes
 
-A file in one of these folders is in the menu by itself: `start`, `using`, `members`, `memberships`, `payments`, `schedule`, `staff`, `moving`, `running`, `sign-in`, `developers`, `contributing`. `README.md` is the first page of its section. Everything else about the order is in `site/config.mjs`.
+A file in one of these folders is in the menu by itself: `start`, `using`, `desk`, `members`, `memberships`, `payments`, `schedule`, `papers`, `messages`, `staff`, `moving`, `running`, `sign-in`, `developers`, `contributing`. `README.md` is the first page of its section. Everything else about the order is in `site/config.mjs`.
 
 If you move or split a page, add its old address to `MOVED` in that file. The old address then sends people on.
 

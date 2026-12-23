@@ -25,6 +25,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::till::{self, DeskMoney};
 
 /// Asks each provider of a club for the payouts since the last time.
 pub async fn ask_payouts(app: &App, club: Uuid) -> Result<()> {
@@ -306,8 +307,10 @@ pub struct Matching {
     pub problems: Vec<PayoutLine>,
     /// Card and bank payments that no payout has held after a week.
     pub late: Vec<Waiting>,
-    /// Cash, checks and wires that are in no deposit.
+    /// Cash, checks and wires that are in no deposit. Cash taken at a desk is with its drawer.
     pub by_hand: Vec<Waiting>,
+    /// Money from the desk that is in no deposit: the cash of each counted drawer, and checks and wires from sales.
+    pub desk: Vec<DeskMoney>,
     pub deposits: Vec<DepositRow>,
 }
 
@@ -354,7 +357,8 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
     .fetch_all(&app.pool)
     .await?;
     let by_hand = sqlx::query_as(fixed(waiting(
-        "p.how IN ('cash', 'check', 'wire') AND p.cause <> 'deposit' AND NOT EXISTS (SELECT 1 FROM billing.deposit_payment WHERE payment_id = p.id)",
+        "p.how IN ('cash', 'check', 'wire') AND p.cause <> 'deposit' AND NOT EXISTS (SELECT 1 FROM billing.deposit_payment WHERE payment_id = p.id)
+         AND NOT EXISTS (SELECT 1 FROM desk.balance_payment b JOIN desk.sale_payment s ON s.id = b.sale_payment_id WHERE b.payment_id = p.id AND s.drawer_id IS NOT NULL)",
     )))
     .bind(q.club_id)
     .fetch_all(&app.pool)
@@ -362,12 +366,13 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
     let sql = format!("{DEPOSITS} WHERE d.club_id = $1 ORDER BY d.state DESC, d.received_on DESC, d.id DESC LIMIT 60");
     let deposits = sqlx::query_as(fixed(sql)).bind(q.club_id).fetch_all(&app.pool).await?;
     let billed_elsewhere = sqlx::query_scalar("SELECT coalesce(platform.runner($1, 'payments') = 'there', false)").bind(q.club_id).fetch_one(&app.pool).await?;
-    Ok(Json(Matching { billed_elsewhere, payouts, problems, late, by_hand, deposits }))
+    let desk = till::waiting(&mut *app.pool.acquire().await?, q.club_id).await?;
+    Ok(Json(Matching { billed_elsewhere, payouts, problems, late, by_hand, desk, deposits }))
 }
 
 const DEPOSITS: &str =
     "SELECT d.id, d.kind, d.amount_minor, d.currency::text AS currency, d.received_on, d.reference, d.state, d.difference_minor, d.difference_reason,
-    (SELECT count(*) FROM billing.deposit_payment WHERE deposit_id = d.id) AS payments, d.actor ->> 'name' AS by, d.version FROM billing.deposit d";
+    (SELECT count(*) FROM billing.deposit_payment WHERE deposit_id = d.id) + (SELECT count(*) FROM desk.deposit_part WHERE deposit_id = d.id AND sale_payment_id IS NOT NULL) AS payments, d.actor ->> 'name' AS by, d.version FROM billing.deposit d";
 
 /// Every line of a payout.
 #[utoipa::path(get, path = "/v1/billing/payouts/{id}", operation_id = "readPayout", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = [PayoutLine]), (status = 404, body = Problem)))]
@@ -436,6 +441,9 @@ pub struct NewDeposit {
     pub reference: Option<String>,
     /// The payments it is made of. Leave empty for money nobody has been found for yet.
     pub payment_ids: Vec<Uuid>,
+    /// The money from the desk that is in it.
+    #[serde(default)]
+    pub desk_ids: Vec<Uuid>,
     /// Needed when it is not what the payments come to.
     pub difference_reason: Option<String>,
 }
@@ -470,7 +478,8 @@ pub async fn deposit(State(app): State<App>, caller: Caller, headers: HeaderMap,
     let rows: Vec<(Uuid, i64)> = sqlx::query_as(
         "SELECT p.id, p.taken_minor - (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state = 'done') FROM billing.payment p
          WHERE p.id = ANY($1) AND p.club_id = $2 AND p.currency = $3 AND p.state = 'paid' AND p.how IN ('cash', 'check', 'wire') AND p.cause <> 'deposit'
-           AND NOT EXISTS (SELECT 1 FROM billing.deposit_payment WHERE payment_id = p.id) ORDER BY p.id",
+           AND NOT EXISTS (SELECT 1 FROM billing.deposit_payment WHERE payment_id = p.id)
+           AND NOT EXISTS (SELECT 1 FROM desk.balance_payment b JOIN desk.sale_payment s ON s.id = b.sale_payment_id WHERE b.payment_id = p.id AND s.drawer_id IS NOT NULL) ORDER BY p.id",
     )
     .bind(&ids)
     .bind(club.id)
@@ -480,8 +489,12 @@ pub async fn deposit(State(app): State<App>, caller: Caller, headers: HeaderMap,
     if rows.len() != ids.len() {
         return Err(Error::conflict("One of these payments is in another deposit already. Load the list again."));
     }
-    let sum: i64 = rows.iter().map(|r| r.1).sum();
-    let difference = if ids.is_empty() { 0 } else { body.amount_minor - sum };
+    let mut desk = body.desk_ids.clone();
+    desk.sort_unstable();
+    desk.dedup();
+    let sum = rows.iter().map(|r| r.1).sum::<i64>() + till::hold(tx, club.id, &club.currency, &desk).await?;
+    let nobodys = ids.is_empty() && desk.is_empty();
+    let difference = if nobodys { 0 } else { body.amount_minor - sum };
     let why = body.difference_reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
     if difference != 0 && why.is_none() {
         let (more, by) = (if difference > 0 { "more" } else { "less" }, harbor_core::money::format(difference.abs(), &club.currency));
@@ -500,7 +513,7 @@ pub async fn deposit(State(app): State<App>, caller: Caller, headers: HeaderMap,
     .bind(&club.currency)
     .bind(body.received_on)
     .bind(&body.reference)
-    .bind(if ids.is_empty() { "waiting" } else { "matched" })
+    .bind(if nobodys { "waiting" } else { "matched" })
     .bind(difference)
     .bind(why.filter(|_| difference != 0))
     .bind(&actor)
@@ -509,8 +522,9 @@ pub async fn deposit(State(app): State<App>, caller: Caller, headers: HeaderMap,
     for payment in &ids {
         sqlx::query("INSERT INTO billing.deposit_payment (payment_id, deposit_id) VALUES ($1, $2)").bind(payment).bind(id).execute(&mut **tx).await?;
     }
+    till::banked(tx, id, &desk).await?;
     let p = Post { club: club.id, kind: "deposit", source: id, on: club.today, currency: &club.currency, memo: "Deposit at the bank", actor: &actor };
-    if ids.is_empty() {
+    if nobodys {
         post(tx, p, &[("bank", None, body.amount_minor), ("unmatched", None, -body.amount_minor)]).await?;
     } else {
         post(tx, p, &[("bank", None, body.amount_minor), ("undeposited", None, -sum), ("differences", None, -difference)]).await?;
@@ -522,7 +536,7 @@ pub async fn deposit(State(app): State<App>, caller: Caller, headers: HeaderMap,
         ("deposit", id),
         None,
         None,
-        Some(json!({ "amount_minor": body.amount_minor, "payments": ids.len(), "difference_minor": difference, "reason": why })),
+        Some(json!({ "amount_minor": body.amount_minor, "currency": club.currency, "count": ids.len() + desk.len(), "difference_minor": difference, "reason": why, "club_id": club.id })),
     )
     .await?;
     event(tx, &actor, "deposit.recorded", ("deposit", id), 1, json!({})).await?;

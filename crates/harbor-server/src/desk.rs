@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, rule, who};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{self, Answer, audit, begun, event};
+use crate::change::{self, Answer, audit, begin_change, event};
 use crate::connected::command;
 use crate::connected::door::{self, Asked, EntrySaid, Visit};
 use crate::documents;
@@ -46,6 +46,8 @@ pub struct AtHome {
     pub age: Option<u32>,
     pub photo: Option<i32>,
     pub allowed: bool,
+    /// Why, as in `decision`.
+    pub reason: String,
     /// Came in today.
     pub inside: bool,
 }
@@ -104,14 +106,17 @@ pub struct EntryRow {
     pub offline: bool,
     /// Written by mistake, and no longer counted.
     pub undone: bool,
+    /// Of the club, so the time can be read as its clock shows it.
+    pub time_zone: String,
 }
 
 const ENTRY: &str =
     "SELECT e.id, e.happened_at, e.person_id, coalesce(p.first_name || ' ' || p.last_name, g.name) AS name, ph.version AS photo, pt.name AS point,
     e.let_in, e.how, e.reason, e.words, e.overruled, e.note, e.offline,
-    EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) AS undone
+    EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) AS undone, c.time_zone
   FROM access.entry e LEFT JOIN people.person p ON p.id = e.person_id LEFT JOIN access.guest_pass g ON g.id = e.guest_pass_id
-  LEFT JOIN people.person_photo ph ON ph.person_id = e.person_id LEFT JOIN access.point pt ON pt.id = e.point_id";
+  LEFT JOIN people.person_photo ph ON ph.person_id = e.person_id LEFT JOIN access.point pt ON pt.id = e.point_id
+  JOIN platform.club c ON c.id = e.club_id";
 
 async fn entry(db: &mut PgConnection, id: Uuid) -> Result<EntryRow> {
     Ok(sqlx::query_as(crate::db::fixed(format!("{ENTRY} WHERE e.id = $1"))).bind(id).fetch_one(db).await?)
@@ -140,7 +145,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
 
     type Home = (Uuid, String, Option<NaiveDate>, Option<i32>, bool);
     let home: Vec<Home> = sqlx::query_as(
-        "SELECT DISTINCT ON (p.birth_date, p.id) p.id, p.first_name || CASE WHEN p.last_name = $4 THEN '' ELSE ' ' || p.last_name END, p.birth_date, ph.version,
+        "SELECT DISTINCT ON (p.birth_date, p.id) p.id, p.first_name || ' ' || p.last_name, p.birth_date, ph.version,
            EXISTS (SELECT 1 FROM access.entry e WHERE e.person_id = p.id AND e.let_in AND e.club_id = $2 AND e.happened_at >= $3 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id))
          FROM people.household_member me JOIN people.household_member o ON o.household_id = me.household_id AND o.left_on IS NULL AND o.person_id <> me.person_id
          JOIN people.person p ON p.id = o.person_id LEFT JOIN people.person_photo ph ON ph.person_id = p.id
@@ -149,7 +154,6 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     .bind(person)
     .bind(club.id)
     .bind(day_start(club, today))
-    .bind(&who.last_name)
     .fetch_all(&mut *db)
     .await?;
     let mut everyone: Vec<Uuid> = home.iter().map(|h| h.0).collect();
@@ -159,13 +163,9 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     let decide = |id: Uuid| facts.get(&id).map_or(EntryDecision::no("unknown", "Nobody we know."), |f| harbor_core::access::decide(f, clock));
     let household = home
         .into_iter()
-        .map(|(person_id, name, born, photo, inside)| AtHome {
-            person_id,
-            name,
-            age: born.and_then(|b| age(b, today)),
-            photo,
-            allowed: decide(person_id).allowed,
-            inside,
+        .map(|(person_id, name, born, photo, inside)| {
+            let d = decide(person_id);
+            AtHome { person_id, name, age: born.and_then(|b| age(b, today)), photo, allowed: d.allowed, reason: d.reason, inside }
         })
         .collect();
     let decision = decide(person);
@@ -174,11 +174,12 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         "SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, coalesce((SELECT sum(l.amount_minor) FROM billing.account a
              JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE a.person_id = p.id AND a.club_id = $2 AND a.currency = $3), 0)::bigint AS owes_minor,
            (SELECT platform.owes_here(a.id) FROM billing.account a WHERE a.person_id = p.id AND a.club_id = $2 AND a.currency = $3) AS takes_at_most_minor
-         FROM people.person p WHERE p.id IN (SELECT unnest(ids) FROM (SELECT desk.payers($1) AS ids) x) ORDER BY (p.id = $1) DESC, p.id",
+         FROM people.person p WHERE p.id IN (SELECT unnest(ids) FROM (SELECT desk.payers($1, $4) AS ids) x) ORDER BY (p.id = $1) DESC, p.id",
     )
     .bind(person)
     .bind(club.id)
     .bind(&club.currency)
+    .bind(today)
     .fetch_all(&mut *db)
     .await?;
 
@@ -351,11 +352,11 @@ async fn record(tx: &mut PgConnection, actor: &Value, e: NewEntry<'_>) -> Result
         audit(
             tx,
             actor,
-            if e.let_in { "entry.overruled" } else { "entry.turned_away" },
+            if e.let_in { "door.opened_by_hand" } else { "entry.turned_away" },
             ("entry", id),
             e.person,
             None,
-            Some(json!({ "reason": e.note, "was": e.decision.reason })),
+            Some(json!({ "reason": e.note, "was": e.decision.reason, "club_id": e.club })),
         )
         .await?;
     }
@@ -403,7 +404,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let reader = body.point_id.unwrap_or(club.id);
     // Another system may take a second to answer, so it is asked before anything here is held.
     let asked = door::scan(&app, &club, (reader, &place), text).await?;
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/desk/scan");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/scan");
     let tx = &mut change.tx;
     let (now, actor, mut visit) = (Utc::now(), caller.actor(), None);
     let Asked { found, decision, said } = asked;
@@ -682,7 +683,7 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
         Some(person) => door::person(&app, &club, &place, person).await?,
         None => Asked::default(),
     };
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/desk/entries");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/entries");
     let tx = &mut change.tx;
     let (decision, how) = match (body.person_id, body.guest_pass_id) {
         (Some(person), None) => {
@@ -737,7 +738,7 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
     responses((status = 200, body = EntryRow), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn undo_entry(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/desk/entries/{id}/undo"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/desk/entries/{id}/undo"));
     let tx = &mut change.tx;
     let row: Option<(Uuid, Option<Uuid>, Option<Uuid>, bool)> = sqlx::query_as(
         "SELECT club_id, person_id, guest_pass_id, machine_id IS NULL AND happened_at > now() - interval '10 minutes' FROM access.entry WHERE id = $1",
@@ -760,7 +761,7 @@ pub async fn undo_entry(State(app): State<App>, caller: Caller, Path(id): Path<U
     if let Some(guest) = guest {
         sqlx::query("UPDATE access.guest_pass SET used_at = NULL WHERE id = $1").bind(guest).execute(&mut **tx).await?;
     }
-    audit(tx, &actor, "entry.undone", ("entry", id), person, None, None).await?;
+    audit(tx, &actor, "entry.undone", ("entry", id), person, None, Some(json!({ "club_id": club }))).await?;
     event(tx, &actor, "entry.undone", ("entry", id), 2, json!({ "club_id": club, "person_id": person })).await?;
     let now = entry(tx, id).await?;
     change.finish(&app, Answer::unversioned(StatusCode::OK, &now)?).await
@@ -860,7 +861,7 @@ pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMa
     if name.is_empty() || name.chars().count() > 200 {
         return Err(Error::invalid("name", "Write the guest's name."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/desk/guests");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/guests");
     let tx = &mut change.tx;
     let club = Club::read(tx, body.club_id).await?;
     let day = body.valid_on.unwrap_or_else(|| club.today());
@@ -894,7 +895,8 @@ pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMa
     .bind(&actor)
     .execute(&mut **tx)
     .await?;
-    audit(tx, &actor, "guest.added", ("guest_pass", id), body.host_person_id, None, Some(json!({ "valid_on": day, "reason": extra }))).await?;
+    audit(tx, &actor, "guest.added", ("guest_pass", id), body.host_person_id, None, Some(json!({ "valid_on": day, "reason": extra, "club_id": club.id })))
+        .await?;
     event(tx, &actor, "guest.added", ("guest_pass", id), 1, json!({ "club_id": club.id, "host_id": body.host_person_id })).await?;
     let made = guest(tx, id).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
@@ -905,7 +907,7 @@ pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMa
     responses((status = 200, body = Guest), (status = 409, body = Problem)))]
 pub async fn cancel_guest(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/desk/guests/{id}/cancel"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/desk/guests/{id}/cancel"));
     let tx = &mut change.tx;
     let had = guest(tx, id).await?.ok_or_else(|| Error::not_found("guest pass"))?;
     caller.need_of("desk.use", had.club_id, "guest pass")?;
@@ -917,7 +919,7 @@ pub async fn cancel_guest(State(app): State<App>, caller: Caller, Path(id): Path
         return Err(Error::conflict("This guest pass was used or cancelled already."));
     }
     let actor = caller.actor();
-    audit(tx, &actor, "guest.cancelled", ("guest_pass", id), had.host_id, None, None).await?;
+    audit(tx, &actor, "guest.cancelled", ("guest_pass", id), had.host_id, None, Some(json!({ "club_id": had.club_id }))).await?;
     event(tx, &actor, "guest.cancelled", ("guest_pass", id), 2, json!({ "club_id": had.club_id })).await?;
     let now = guest(tx, id).await?;
     change.finish(&app, Answer::unversioned(StatusCode::OK, &now)?).await
@@ -928,7 +930,7 @@ pub async fn cancel_guest(State(app): State<App>, caller: Caller, Path(id): Path
     responses((status = 204), (status = 404, body = Problem)))]
 pub async fn note_done(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     let clubs = caller.clubs("desk.use")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/desk/notes/{id}/done"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/desk/notes/{id}/done"));
     let tx = &mut change.tx;
     let note: Option<(Uuid, i32)> = sqlx::query_as(
         "UPDATE people.person_note SET at_desk = false, version = version + 1, updated_at = now()
@@ -973,7 +975,7 @@ pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     .fetch_one(&mut *tx)
     .await?;
     let actor = caller.actor();
-    audit(&mut tx, &actor, "photo.changed", ("person", id), Some(id), None, None).await?;
+    audit(&mut tx, &actor, "photo.set", ("person", id), Some(id), None, None).await?;
     event(&mut tx, &actor, "person.photo_changed", ("person", id), version, json!({})).await?;
     tx.commit().await?;
     app.publish().await;

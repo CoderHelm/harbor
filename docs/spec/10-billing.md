@@ -27,6 +27,8 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 | An invoice is issued | `receivable` | `income`, or the account of the line, and `tax` |
 | A card or bank payment is taken | `clearing` | `receivable`, and `credit` for what is paid ahead |
 | Cash or a check is taken | `undeposited` | `receivable`, `credit` |
+| Something is sold at the desk | `undeposited`, or `receivable` when it goes on an account | `desk_sales`, `sales_tax` |
+| A drawer is counted and does not agree | `undeposited`, `drawer_difference` | the same two, by which way it is off |
 | A payout reaches the bank | `bank`, `fees` | `clearing` |
 | Cash and checks are deposited | `bank` | `undeposited` |
 | A refund is given | `receivable`, `credit` | `clearing`, `undeposited` or `bank` |
@@ -36,6 +38,8 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 | A gift card is used | `gift_cards` | `receivable`, `credit` |
 | A debt is given up | `write_offs` | `receivable` |
 | A payment is disputed | `disputes` | `clearing` |
+
+Cash taken at a desk stays with its drawer. Once the drawer is counted, **Matching** lists it as one sum to bring to the bank, with checks and wires from sales beside it. Cash given back for a payment, also from the billing screens, comes out of the drawer that is open at the desk that took it. Without an open drawer there the refund is refused.
 
 **Billing** then **Settings** shows each account with its balance. The journal by account and day can be taken out as CSV, from the screen or `GET /v1/billing/journal.csv`.
 
@@ -169,21 +173,22 @@ An adapter is one file in `crates/harbor-server/src/billing/provider` that answe
 
 ## When somebody owes
 
-A payment that is turned down opens a debt at once. Any other bill opens one after the club's days of grace. The steps that follow are rows the club can change: after how many days to try again, to say that a message is due, to block, or to hand it to a person. A new club starts with these:
+A payment that is turned down opens a debt at once. Any other bill opens one after the club's days of grace. The steps that follow are rows the club can change: after how many days to try again, to say that a message is due, to ask at the door, or to hand it to a person. A new club starts with these:
 
 | Days | Step |
 | --- | --- |
 | 0 | Message `payment_failed` |
 | 3, 7 | Try again |
 | 8 | Message `still_owed` |
-| 14 | Block |
+| 14 | Ask first at the door |
 | 21 | Hand it to a person |
 
 - Each step is taken once. A card that was reported stolen is not tried again.
 - A promise to pay holds the steps back until its day has passed.
-- Paying ends the debt and lifts the block at once.
+- From the step `block` on, the door answers `owes` and the desk says "Ask first" with the sum. Staff let the person in with a reason, which is logged as `door.opened_by_hand`. A door without staff stays closed and sends the person to the desk. A club without that step does not ask, also for debts that reached it before.
+- Paying ends the debt and what the door asks at once.
 - A debt is written off only when somebody other than the person who asked approves it.
-- Harbor sends no message itself. It writes the event `debt.message_due`, for a rule on the event bus to act on.
+- On the days for a message Harbor writes the event `debt.message_due`. The message Still owed starts from it, once the club sends messages.
 
 ## Refunds
 
@@ -206,7 +211,7 @@ Approving, starting or resuming a run, a write off, the provider, who pays which
 
 ## Events
 
-`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived` and others by the same pattern. They carry ids and no names or amounts.
+`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.coming`, `payment.differs`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived` and others by the same pattern. They carry ids and no names or amounts.
 
 ## Limits
 

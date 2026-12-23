@@ -1547,7 +1547,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Count the drawer and close it. A difference is posted to the ledger with its note. */
+        /**
+         * Count the drawer and close it. A difference is posted to the ledger with its note.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["countDrawer"];
         delete?: never;
         options?: never;
@@ -1686,7 +1689,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take money toward what someone owes. Never more than they owe. */
+        /**
+         * Take money toward what someone owes. Never more than they owe.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["takeDeskPayment"];
         delete?: never;
         options?: never;
@@ -1721,7 +1727,10 @@ export interface paths {
         /** Desk sales, returns and payments, newest first. */
         get: operations["listSales"];
         put?: never;
-        /** Sell what is in the cart. */
+        /**
+         * Sell what is in the cart.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["sell"];
         delete?: never;
         options?: never;
@@ -1755,7 +1764,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take items back and give the money back. Never more than was sold. */
+        /**
+         * Take items back and give the money back. Never more than was sold.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["returnSale"];
         delete?: never;
         options?: never;
@@ -1897,7 +1909,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Save the draft of a template. Send `If-Match` with the draft's version, or 0 when there is no draft yet. */
+        /** Save the draft of a template. Send `If-Match` with the draft's version, or 0 for the first draft. */
         put: operations["saveDraft"];
         post?: never;
         delete?: never;
@@ -7330,6 +7342,8 @@ export interface components {
             person_id: string;
             /** Format: int32 */
             photo?: number | null;
+            /** @description Why, as in `decision`. */
+            reason: string;
         };
         Attachment: {
             added_by?: string | null;
@@ -8921,12 +8935,9 @@ export interface components {
         };
         EntryDecision: {
             allowed: boolean;
-            /** @description The plan that opened the door. */
+            /** @description The plan the answer rests on, when there is one. */
             plan?: string | null;
-            /**
-             * @description `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `code_used`, `clock_wrong`, `pass_ended`, `card_ended`, `not_on_list`.
-             *     Where another system decides also `refused_there`, `ask_desk`, `copy_old`, `two_people` and `not_here_yet`.
-             */
+            /** @description `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. */
             reason: string;
             /**
              * Format: date
@@ -8970,6 +8981,8 @@ export interface components {
             /** @description Written by mistake, and no longer counted. */
             undone: boolean;
             words: string;
+            /** @description Of the club, so the time can be read as its clock shows it. */
+            time_zone: string;
         };
         EntryRule: {
             /**
@@ -10305,9 +10318,9 @@ export interface components {
         MadeAdapter: {
             adapter: components["schemas"]["Adapter"];
             /** @description Signs what a webhook is sent. Shown once. */
-            secret?: string | null;
+            secret?: string & (components["schemas"]["Secret"] | null);
             /** @description This is the answer to a repeat. What is shown once is no longer in it. */
-            shown_before: boolean;
+            shown_before?: boolean;
         };
         MadeKey: components["schemas"]["ApiKey"] & {
             key?: components["schemas"]["Secret"] | null;
@@ -10337,13 +10350,15 @@ export interface components {
         Matching: {
             /** @description Another system still bills at this club. Money for what it bills is taken there and not put on an account here. */
             billed_elsewhere: boolean;
-            /** @description Cash, checks and wires that are in no deposit. */
+            /** @description Cash, checks and wires that are in no deposit. Cash taken at a desk is with its drawer. */
             by_hand: components["schemas"]["Waiting"][];
             deposits: components["schemas"]["DepositRow"][];
             /** @description Card and bank payments that no payout has held after a week. */
             late: components["schemas"]["Waiting"][];
             payouts: components["schemas"]["PayoutRow"][];
             problems: components["schemas"]["PayoutLine"][];
+            /** @description Money from the desk that is in no deposit: the cash of each counted drawer, and checks and wires from sales. */
+            desk: components["schemas"]["DeskMoney"][];
         };
         Me: {
             address?: components["schemas"]["HomeAddress"] | null;
@@ -10772,7 +10787,8 @@ export interface components {
             sent_at?: string | null;
             /**
              * @description `waiting`, `sending`, `sent`, `failed`, `not_sent`, `unsure` when nobody can say whether it left, `came_back`,
-             *     `kept` for the next morning, or `gathered` when it went in one message with others.
+             *     `kept` for the next morning, `gathered` when it went in one message with others, or `would_send` in a copy of
+             *     the demo, where nothing goes out.
              */
             state: string;
             subject: string;
@@ -11283,6 +11299,8 @@ export interface components {
             amount_minor: number;
             /** Format: uuid */
             club_id: string;
+            /** @description The money from the desk that is in it. */
+            desk_ids?: string[];
             /** @description Needed when it is not what the payments come to. */
             difference_reason?: string | null;
             /** @description `cash`, `check` or `wire`. */
@@ -12303,13 +12321,13 @@ export interface components {
         /** @description The code to type into a machine, once. */
         PairCode: {
             /** @description Shown once. */
-            code?: string | null;
+            code?: string & (components["schemas"]["Secret"] | null);
             /** Format: date-time */
             expires_at: string;
             /** Format: uuid */
             machine_id: string;
             /** @description This is the answer to a repeat. What is shown once is no longer in it. */
-            shown_before: boolean;
+            shown_before?: boolean;
         };
         /** @description What a machine is given once, when it is paired. */
         Paired: {
@@ -14683,12 +14701,12 @@ export interface components {
             /** @description Whether a message with it is on its way. */
             sent: boolean;
             /** @description This is the answer to a repeat. What is shown once is no longer in it. */
-            shown_before: boolean;
+            shown_before?: boolean;
             signer: string;
             /** Format: uuid */
             signer_person_id: string;
             /** @description Shown once, and never when Harbor sends it. It opens the papers for whoever holds it. */
-            url?: string | null;
+            url?: string & (components["schemas"]["Secret"] | null);
         };
         /** @description What a club chose about links to sign. */
         SigningRule: {
@@ -15217,7 +15235,7 @@ export interface components {
             /** @description For `authorization_code`: what the challenge was made from. */
             code_verifier?: string | null;
             /**
-             * @description `authorization_code`, `refresh_token` or `urn:ietf:params:oauth:grant-type:token-exchange`.
+             * @description `authorization_code` or `refresh_token`.
              * @example authorization_code
              */
             grant_type?: string | null;
@@ -15235,14 +15253,14 @@ export interface components {
         /** @description A problem that also has the fields OAuth libraries look for. */
         TokenProblem: components["schemas"]["Problem"] & {
             /**
-             * @description `invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type`, `invalid_dpop_proof` or `use_dpop_nonce`.
+             * @description `invalid_request`, `invalid_client`, `invalid_grant` or `unsupported_grant_type`.
              * @example invalid_grant
              */
             error: string;
             error_description: string;
         };
         Tokens: {
-            /** @description Send it as `Authorization`, after the `token_type` and a space. */
+            /** @description Send it as `Authorization: Bearer`. */
             access_token: string;
             /**
              * Format: int64
@@ -15257,7 +15275,7 @@ export interface components {
             /** @example profile bookings */
             scope: string;
             /**
-             * @description `DPoP` when it is tied to a key, and `Bearer` when not.
+             * @description Always `Bearer`.
              * @example Bearer
              */
             token_type: string;
@@ -15726,9 +15744,9 @@ export interface components {
         WithSecret: {
             endpoint: components["schemas"]["Endpoint"];
             /** @description Proves a call came from this Harbor. Shown once. */
-            secret?: string | null;
+            secret?: string & (components["schemas"]["Secret"] | null);
             /** @description This is the answer to a repeat. What is shown once is no longer in it. */
-            shown_before: boolean;
+            shown_before?: boolean;
         };
         WordChoice: {
             label: string;
@@ -15887,6 +15905,31 @@ export interface components {
         };
         /** @enum {string} */
         SourceEngine: "postgres" | "mysql";
+        /** @description Money taken at the desk and not in the bank yet. */
+        DeskMoney: {
+            /**
+             * Format: int64
+             * @description For a drawer, what was counted less what it began with. Below zero when more was given back than taken.
+             */
+            amount_minor: number;
+            currency: string;
+            /** Format: int32 */
+            days: number;
+            /** @description The desk it was taken at. */
+            desk?: string | null;
+            /** @description `cash`, `check` or `wire`. */
+            how: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int64
+             * @description The number on the receipt. None for the cash of a whole drawer.
+             */
+            number?: number | null;
+            reference?: string | null;
+            /** Format: date */
+            taken_on: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -32480,13 +32523,6 @@ export interface operations {
                  * @example profile bookings
                  */
                 scope?: string;
-                /**
-                 * @description `login` to have the member prove who they are once more.
-                 * @example login
-                 */
-                prompt?: string;
-                /** @description The thumbprint of the key the tokens will be tied to (RFC 9449). A code that is caught is then of no use with another key. */
-                dpop_jkt?: string;
             };
             header?: never;
             path?: never;

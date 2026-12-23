@@ -17,7 +17,7 @@ export function DateField({ label, hint, error, optional, name, value, start, on
   label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; name?: string; value?: string | null; /** What it holds at first, in a form that keeps its own values. */ start?: string | null;
   onChange?: (day: string | null) => void; known?: boolean; quick?: { name: string; day: string }[]; /** Today at the club it is about, when that is another than the one chosen at the top. */ from?: string;
 }) {
-  const here = useToday(), from = given ?? here;
+  const here = useToday(undefined, given === undefined), from = given ?? here;
   const [own, setOwn] = useState<string | null>(start ?? null);
   const day = value === undefined ? own : value;
   const [text, setText] = useState(day ? date(day) : "");

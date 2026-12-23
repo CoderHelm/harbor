@@ -67,7 +67,7 @@ pub async fn account(db: &PgPool, person: Uuid, club: Uuid) -> Uuid {
 /// A membership the payer pays for, that covers these people.
 pub async fn member(db: &PgPool, payer: Uuid, people: &[Uuid], club: Uuid, plan: Uuid, state: &str) -> Uuid {
     let (id, account) = (Uuid::now_v7(), account(db, payer, club).await);
-    sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, ends_on) VALUES ($1, $2, $3, $4, $5, '2020-01-01', CASE WHEN $5 = 'ended' THEN current_date - 1 END)")
+    sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, ends_on) VALUES ($1, $2, $3, $4, $5, '2020-01-01', CASE WHEN $5 = 'ended' THEN current_date - 2 END)")
         .bind(id)
         .bind(account)
         .bind(plan)
@@ -141,7 +141,9 @@ pub async fn agrees(phone: &Client) {
 
 impl Place {
     pub async fn post(&self, path: &str, body: Value) -> super::Reply {
-        self.staff.send("POST", path, Some(body)).await
+        let mut c = Client::new(&self.app);
+        c.headers.clone_from(&self.staff.headers);
+        c.with("idempotency-key", &Uuid::now_v7().to_string()).send("POST", path, Some(body)).await
     }
     pub async fn made(&self, path: &str, body: Value) -> Value {
         let r = self.post(path, body).await;
@@ -186,4 +188,30 @@ impl Place {
         let c = c.with("if-match", &format!("\"{version}\"")).with("idempotency-key", &Uuid::now_v7().to_string());
         c.send(method, path, Some(body)).await
     }
+}
+
+pub async fn owe(db: &PgPool, account: Uuid, amount: i64) {
+    let mut tx = db.begin().await.unwrap();
+    let txn = Uuid::now_v7();
+    for (code, a, n) in [("receivable", Some(account), amount), ("opening", None, -amount)] {
+        sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor) VALUES ($1, $2, current_date, $3, $4, $5, 'USD', '{}')")
+            .bind(Uuid::now_v7())
+            .bind(txn)
+            .bind(code)
+            .bind(a)
+            .bind(n)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+/// Asks as somebody in a browser, with a key of its own for each time, and with the version they saw.
+pub async fn keyed(who: &Client, path: &str, version: Option<i64>, body: Value) -> super::Reply {
+    let mut c = Client::new(&who.app);
+    c.headers.clone_from(&who.headers);
+    let c = c.with("idempotency-key", &Uuid::now_v7().to_string());
+    let c = if let Some(v) = version { c.with("if-match", &format!("\"{v}\"")) } else { c };
+    c.send("POST", path, Some(body)).await
 }

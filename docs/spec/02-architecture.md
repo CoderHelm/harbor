@@ -37,12 +37,12 @@ flowchart TD
   files -- events --> q2[Queue]
   q2 --> relay[Relay function]
   relay --> bus[EventBridge]
-  files -- charges --> q3[Queue]
-  q3 --> payments[Payments function]
+  files -- charges --> q5[Queue]
+  q5 --> payments[Payments function]
   payments --> provider[Payment provider]
   payments -- answers --> files
-  files -- messages --> q4[Queue]
-  q4 --> courier[Courier function]
+  files -- messages --> q6[Queue]
+  q6 --> courier[Courier function]
   courier --> out[Email and webhooks]
 ```
 
