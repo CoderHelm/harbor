@@ -82,6 +82,7 @@ test("every picture and photograph is used, and every photograph says where it c
     assert.ok(all.includes(`/assets/${f.replace(".webp", ".")}`), `${f} is on no page`);
     assert.ok(from.includes(`\`${f.replace(/-\d+\.webp$/, "")}\``), `${f} is not in photos/README.md`);
   }
+  for (const f of readdirSync(join(import.meta.dirname, "../photos/app"))) assert.ok(all.includes(`/assets/${f.replace(".webp", ".")}`), `app/${f} is on no page`);
 });
 
 test("every page of the docs has a Markdown twin, and llms.txt lists them all", () => {
@@ -193,4 +194,11 @@ test("the check of the live pages finds one that is old, and one that is missing
   const get = async (url) => (there[url] ? Buffer.from(there[url]) : undefined);
   assert.deepEqual(await different("https://x", folder, get), { looked: 3, wrong: ["/docs/", "/robots.txt"] });
   await assert.rejects(different("https://x", mkdtempSync(join(tmpdir(), "harbor-live-")), get), /Build the site first/);
+});
+
+test("the styles of the front page touch no other page", () => {
+  const css = readFileSync(join(import.meta.dirname, "../styles/home.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const all = [...css.matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim()).filter((s) => !s.startsWith("@")).flatMap((s) => s.split(/,\s*(?![^(]*\))/));
+  assert.ok(all.length > 20);
+  assert.deepEqual(all.filter((s) => !s.startsWith(".home-page")), []);
 });
