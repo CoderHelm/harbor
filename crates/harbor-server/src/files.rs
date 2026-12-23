@@ -22,7 +22,7 @@ pub enum Files {
 /// What a place may keep. Everything that leaves Harbor leaves as a file of another kind,
 /// such as `events/` or `payments/asks/`, so nothing can leave a place. The last is where the
 /// pretend payment provider keeps its books.
-pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "photos", "payments/demo"];
+pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos", "payments/demo"];
 
 /// Where a browser sends a file.
 pub enum Upload {
@@ -85,7 +85,7 @@ impl Files {
         }
     }
 
-    /// The keys in a folder.
+    /// The keys of all files in a folder and in the folders inside it.
     pub async fn list(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
         match self {
             Files::Within { files, place } => {
@@ -95,23 +95,29 @@ impl Files {
             }
             Files::Folder(folder) => {
                 let mut out = Vec::new();
-                let mut entries = match tokio::fs::read_dir(Self::path(folder, prefix)?).await {
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
-                    other => other?,
-                };
-                while let Some(entry) = entries.next_entry().await? {
-                    out.push(format!("{prefix}/{}", entry.file_name().to_string_lossy()));
+                let mut open = vec![prefix.trim_end_matches('/').to_string()];
+                while let Some(at) = open.pop() {
+                    let mut entries = match tokio::fs::read_dir(Self::path(folder, &at)?).await {
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        entries => entries.context("could not list files")?,
+                    };
+                    while let Some(entry) = entries.next_entry().await? {
+                        let key = format!("{at}/{}", entry.file_name().to_string_lossy());
+                        if entry.file_type().await?.is_dir() { open.push(key) } else { out.push(key) }
+                    }
                 }
                 out.sort();
                 Ok(out)
             }
             #[cfg(feature = "aws")]
             Files::Bucket { client, bucket } => {
+                let mut pages = client.list_objects_v2().bucket(bucket).prefix(format!("{}/", prefix.trim_end_matches('/'))).into_paginator().send();
                 let mut out = Vec::new();
-                let mut pages = client.list_objects_v2().bucket(bucket).prefix(format!("{prefix}/")).into_paginator().send();
                 while let Some(page) = pages.next().await {
-                    out.extend(page.context("could not list files")?.contents().iter().filter_map(|o| o.key().map(Into::into)));
+                    out.extend(page.context("could not list files")?.contents().iter().filter_map(|o| o.key().map(String::from)));
                 }
+                // Some programs make an empty file for a folder.
+                out.retain(|k| !k.ends_with('/'));
                 Ok(out)
             }
         }
