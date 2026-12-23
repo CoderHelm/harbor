@@ -49,7 +49,6 @@ async fn paid_and_never_again(mut w: World, locker: &str, lesson: Option<&str>) 
     w.proven().await
 }
 
-/// Red until a payment for a bill is held against that bill.
 #[tokio::test]
 async fn many_presses_at_once_pay_one_bill_once() -> Result<()> {
     for beside in [false, true] {
@@ -87,7 +86,6 @@ async fn together<T>(does: Vec<impl Future<Output = Result<T>>>) -> Result<Vec<T
 }
 
 /// The payer has a page open for the locker, and buys something else before they pay on it.
-/// Red until a payment for a bill is held against that bill.
 #[tokio::test]
 async fn a_page_and_the_desk_pay_one_bill_once() -> Result<()> {
     for beside in [false, true] {
@@ -106,7 +104,6 @@ async fn a_page_and_the_desk_pay_one_bill_once() -> Result<()> {
 }
 
 /// Somebody still has the paid bill on their screen, and the next one is open. No way to pay may take it.
-/// Red until a payment for a bill is held against that bill.
 #[tokio::test]
 async fn a_paid_bill_takes_nothing_more_in_any_way() -> Result<()> {
     let mut w = a_member().await?;
@@ -116,14 +113,14 @@ async fn a_paid_bill_takes_nothing_more_in_any_way() -> Result<()> {
     w.deliver().await?;
     w.minutes(11)?;
     for how in ["cash", "check", "wire"] {
-        let said = w.press(0, LOCKER, &key(), json!({ "how": how, "reference": "1044", "invoice_id": locker })).await?;
+        let said = w.charge_also(0, LOCKER, &key(), json!({ "how": how, "reference": "1044", "invoice_id": locker })).await?;
         ensure!(!said.went()?, "a paid bill was paid again by {how}, and the money went to another");
     }
     paid_and_never_again(w, &locker, Some(&lesson)).await
 }
 
 /// A charge was saved and its request got lost, so Harbor sends it again later. Until then the bill is
-/// paid in cash, and something else is owed. Red until a charge looks at its bill again before it leaves.
+/// paid in cash, and something else is owed.
 #[tokio::test]
 async fn a_bill_paid_in_cash_before_its_charge_leaves_is_not_charged() -> Result<()> {
     let mut w = a_member().await?;
@@ -157,11 +154,11 @@ async fn a_part_is_charged_once(says_what_it_saw: bool, at_once: bool) -> Result
     let saw = if says_what_it_saw { json!({ "owed_minor": LOCKER + LESSON }) } else { json!({}) };
     let (one, other) = (key(), key());
     if at_once {
-        let (a, b) = tokio::join!(w.press(0, LOCKER, &one, saw.clone()), w.press(0, LOCKER, &other, saw));
+        let (a, b) = tokio::join!(w.charge_also(0, LOCKER, &one, saw.clone()), w.charge_also(0, LOCKER, &other, saw));
         ensure!(went(&[a?, b?])? == 1, "two pressed at once, and it was not taken once");
     } else {
-        w.press(0, LOCKER, &one, saw.clone()).await?.done()?;
-        let said = w.press(0, LOCKER, &other, saw).await?;
+        w.charge_also(0, LOCKER, &one, saw.clone()).await?.done()?;
+        let said = w.charge_also(0, LOCKER, &other, saw).await?;
         let right = if says_what_it_saw { said.status == 409 } else { said.status == 422 && said.body["field"] == "again" };
         ensure!(right, "the second was answered {}: {}", said.status, said.body);
     }
@@ -174,7 +171,6 @@ async fn a_part_is_charged_once(says_what_it_saw: bool, at_once: bool) -> Result
     w.proven().await
 }
 
-/// Red until Harbor compares what is owed with what was on the screen.
 #[tokio::test]
 async fn two_people_who_say_what_they_saw_charge_once() -> Result<()> {
     for at_once in [false, true] {
@@ -183,7 +179,6 @@ async fn two_people_who_say_what_they_saw_charge_once() -> Result<()> {
     Ok(())
 }
 
-/// Red until Harbor asks before it takes the same amount again within ten minutes.
 #[tokio::test]
 async fn two_people_who_do_not_say_what_they_saw_charge_once() -> Result<()> {
     for at_once in [false, true] {
@@ -202,7 +197,7 @@ async fn on_purpose_and_under_one_key_is_once() -> Result<()> {
     }
     w.charge(0, LOCKER, None).await?.done()?;
     let one = key();
-    let press = || w.press(0, LOCKER, &one, json!({ "again": true }));
+    let press = || w.charge_also(0, LOCKER, &one, json!({ "again": true }));
     let (a, b) = tokio::join!(press(), press());
     let said = [a?, b?];
     ensure!(went(&said)? > 0, "it was not taken on purpose either");
@@ -226,10 +221,37 @@ async fn on_purpose_under_two_keys_takes_no_more_than_is_owed() -> Result<()> {
     w.charge(0, LOCKER, None).await?.done()?;
     let (one, other) = (key(), key());
     let again = json!({ "again": true });
-    let (a, b) = tokio::join!(w.press(0, LOCKER, &one, again.clone()), w.press(0, LOCKER, &other, again));
+    let (a, b) = tokio::join!(w.charge_also(0, LOCKER, &one, again.clone()), w.charge_also(0, LOCKER, &other, again));
     ensure!(went(&[a?, b?])? == 1, "two took it on purpose at once, and it was owed once");
     w.deliver().await?;
     ensure!(w.times_taken().await? == 3, "it was not taken once more");
+    w.days(2).await?;
+    w.proven().await
+}
+
+/// Enough is owed for two more, and both people say what they saw. One of them is told that another
+/// payment is on its way, or that less is owed by now, whichever comes first. Once the first is paid,
+/// whoever still has the old amount on the screen is told both amounts.
+#[tokio::test]
+async fn on_purpose_from_two_screens_is_once_for_what_was_seen() -> Result<()> {
+    let mut w = a_member().await?;
+    for _ in 0..3 {
+        w.rents_a_locker(0, LOCKER).await?;
+    }
+    w.charge(0, LOCKER, None).await?.done()?;
+    let (one, other) = (key(), key());
+    let saw = json!({ "again": true, "owed_minor": 2 * LOCKER });
+    let (a, b) = tokio::join!(w.charge_also(0, LOCKER, &one, saw.clone()), w.charge_also(0, LOCKER, &other, saw.clone()));
+    let said = [a?, b?];
+    ensure!(went(&said)? == 1 && said.iter().any(|r| r.status == 409), "two pressed on purpose at once and heard {said:?}");
+    w.deliver().await?;
+    ensure!(w.times_taken().await? == 3, "it was not taken once more");
+    let late = w.charge_also(0, LOCKER, &key(), saw).await?;
+    let why = late.body["detail"].as_str().unwrap_or_default();
+    ensure!(late.status == 409 && why.contains("50.00") && why.contains("100.00"), "an old screen was answered {}: {}", late.status, late.body);
+    w.charge_also(0, LOCKER, &key(), json!({ "again": true, "owed_minor": LOCKER })).await?.done()?;
+    w.deliver().await?;
+    ensure!(w.times_taken().await? == 4, "the last one was not taken once");
     w.days(2).await?;
     w.proven().await
 }

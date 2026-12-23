@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, PAYER, Post, post};
-use super::payments::{Began, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, send};
+use super::payments::{Began, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send};
 use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
@@ -509,6 +509,7 @@ pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/billing/debts/{id}/charge"));
     let tx = &mut change.tx;
     let (payer, club) = held(tx, &caller, id, "billing.write", "debt").await?;
+    none_just_taken(tx, &payer).await?;
     let actor = caller.actor();
     let used = use_credit(tx, &club, &payer, &actor).await?;
     let amount = overdue(tx, payer.id, club.today + Days::new(1)).await?;

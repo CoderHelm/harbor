@@ -43,7 +43,7 @@ async fn a_club_goes_back_after_the_charge_of_a_company_has_an_answer() -> Resul
 }
 
 /// Only this list tells whoever runs the old system whose month is paid already. When it names the company
-/// and nobody else, they bill the member again. Red until the list says for whom a company paid.
+/// and nobody else, they bill the member again.
 #[tokio::test]
 async fn the_list_for_going_back_says_for_whom_a_company_paid() -> Result<()> {
     let mut w = World::open_beside(vec![Member::card(); 2]).await?;

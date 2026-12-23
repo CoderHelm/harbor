@@ -800,7 +800,7 @@ impl World {
     }
 
     /// The same under this key, with more in the request or something else than usual.
-    pub async fn press(&self, n: usize, amount: i64, key: &str, also: Value) -> Result<Reply> {
+    pub async fn charge_also(&self, n: usize, amount: i64, key: &str, also: Value) -> Result<Reply> {
         let mut body = json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored" });
         body.as_object_mut().context("no request")?.extend(also.as_object().context("nothing to add")?.clone());
         let said = self.send(0, "POST", "/v1/payments", &[("idempotency-key", key.into())], Some(body)).await?;
@@ -811,7 +811,7 @@ impl World {
     /// Staff take cash for one bill, and say that they know of a charge without an answer.
     pub async fn cash_all_the_same(&mut self, n: usize, amount: i64, bill: &str) -> Result<()> {
         let also = json!({ "how": "cash", "invoice_id": bill, "even_if_open": true });
-        self.press(n, amount, &Self::fresh_key().1, also).await?.done()?;
+        self.charge_also(n, amount, &Self::fresh_key().1, also).await?.done()?;
         self.told[n].hand_in += amount;
         Ok(())
     }

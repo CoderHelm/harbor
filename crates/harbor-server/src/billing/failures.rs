@@ -27,6 +27,9 @@ use crate::error::{Error, Problem, Result};
 /// then, so that it never says something that is over.
 pub(super) const NOT_COLLECTED: &str = "The provider could not collect this payment.";
 
+/// The code of a payment that somebody let go of. It may have been taken after all.
+pub(super) const LET_GO: &str = "let_go";
+
 /// Until when the provider can still collect payment `p`, while nobody knows whether it did.
 pub(super) const COLLECTS_UNTIL: &str =
     "(SELECT d.created_at + interval '10 days' FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.provider_ref LIKE 'capture:%')";
@@ -66,7 +69,7 @@ fn next(cause: Cause) -> &'static str {
 pub(crate) async fn note(tx: &mut PgConnection, pay: &Pay, heard: Heard<'_>) -> Result<Cause> {
     let mut now = why(heard.kind, &pay.how, heard.code);
     // At a card reader the payer is there and sees it. Nothing is charged later because of it.
-    if heard.kind == "declined" && pay.method_id.is_none() {
+    if heard.kind == "declined" && pay.method_id.is_none() && heard.code != LET_GO {
         return Ok(now);
     }
     let before: Option<(String, String, bool)> =
@@ -219,7 +222,11 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
     let mut rows: Vec<Failure> =
         sqlx::query_as(fixed(sql)).bind(clubs).bind(q.club_id).bind(q.account_id).bind(q.held).bind(q.payment_id).fetch_all(&app.pool).await?;
     for f in &mut rows {
-        f.to_say = Cause::named(&f.cause).unwrap_or(Cause::Unknown).told(f.how == "bank").into();
+        f.to_say = if f.code == LET_GO {
+            "We could not find out whether this payment was taken. Please see whether it is on your statement before you pay again.".into()
+        } else {
+            Cause::named(&f.cause).unwrap_or(Cause::Unknown).told(f.how == "bank").into()
+        };
     }
     Ok(Json(rows))
 }
@@ -235,7 +242,7 @@ pub(crate) async fn daily(app: &App, club: Uuid) -> Result<()> {
     .bind(club)
     .bind(Utc::now() - payments::ON_ITS_WAY_AT_MOST)
     .bind("This has been on its way for much longer than usual. Look at the provider what became of it, and let go of it if it was not collected. Until it is known, nothing else is charged.")
-    .bind("Nobody knows whether this was taken. Look for it at the provider, and let go of it if it is not there. Until then, nothing else is charged.")
+    .bind(payments::NOBODY_KNOWS)
     .bind(Utc::now() - payments::NO_ANSWER)
     .fetch_all(&mut *tx)
     .await?;
@@ -360,7 +367,7 @@ pub struct Decide {
     pub provider_says_final: bool,
 }
 
-/// Decide about a payment that waits for a person.
+/// Decide about a payment that waits for a person. After somebody let go of a payment, `allow` lets Harbor charge the payer by itself again.
 #[utoipa::path(post, path = "/v1/billing/failures/{id}", operation_id = "decideOnFailure", tag = "Billing", params(("id" = Uuid, Path)), request_body = Decide,
     responses((status = 200, body = super::payments::Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Decide>) -> Result<Answer> {

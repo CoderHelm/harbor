@@ -74,7 +74,6 @@ async fn the_word_comes(mut w: World, paid: &str) -> Result<()> {
 }
 
 /// Both days go by on which a step tries the card again.
-/// Red until letting go holds back the payer and not only a stored card.
 #[tokio::test]
 async fn no_step_charges_a_card_after_a_wrong_let_go() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
@@ -86,7 +85,6 @@ async fn no_step_charges_a_card_after_a_wrong_let_go() -> Result<()> {
 }
 
 /// The next month is billed before the word comes. That bill is on a list and waits as well.
-/// Red until letting go holds back the payer and not only a stored card.
 #[tokio::test]
 async fn no_run_charges_a_card_after_a_wrong_let_go() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
@@ -104,7 +102,6 @@ async fn no_run_charges_a_card_after_a_wrong_let_go() -> Result<()> {
 }
 
 /// The first of three parts is paid at the reader a day early.
-/// Red until letting go holds back the payer and not only a stored card.
 #[tokio::test]
 async fn no_part_of_a_bill_is_charged_after_a_wrong_let_go() -> Result<()> {
     const PART: i64 = 4_300;
@@ -123,7 +120,6 @@ async fn no_part_of_a_bill_is_charged_after_a_wrong_let_go() -> Result<()> {
 }
 
 /// Nothing Harbor can do prevents the second payment here. A person has to see it on the day the word comes.
-/// Red until letting go holds back the payer, so that there is something to allow.
 #[tokio::test]
 async fn a_word_that_comes_after_somebody_allowed_charges_is_seen_the_same_day() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
@@ -180,7 +176,6 @@ async fn reaches_the_reader_late(w: &World, reader: &str) -> Result<String> {
     Ok(paid)
 }
 
-/// Red until Harbor asks the reader once more when somebody lets go.
 #[tokio::test]
 async fn nobody_lets_go_of_what_reached_the_reader_late() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
@@ -192,7 +187,6 @@ async fn nobody_lets_go_of_what_reached_the_reader_late() -> Result<()> {
 }
 
 /// The member has paid by then. The reader knows it, and the notice is still on its way.
-/// Red until Harbor asks the reader once more when somebody lets go.
 #[tokio::test]
 async fn letting_go_of_what_the_reader_took_finds_it_paid() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
@@ -204,6 +198,43 @@ async fn letting_go_of_what_the_reader_took_finds_it_paid() -> Result<()> {
     let now = payment(&w, &paid).await?;
     ensure!(now["state"] == "paid", "the reader says that it was paid, and somebody could let go of it: {now}");
     w.nights_without_word(9).await?;
+    the_word_comes(w, &paid).await
+}
+
+fn let_go_without_an_answer(payment: &str) -> Press {
+    let body = json!({ "looked_there": true, "no_answer": true, "reason": "It is not in the provider's records" });
+    Press::new(format!("/v1/payments/{payment}/let-go"), body)
+}
+
+/// The reader is off the network when somebody lets go of a payment it took. They are told so, and
+/// have to say that they know. They are wrong, so nothing else may be taken until the word comes.
+#[tokio::test]
+async fn a_silent_reader_is_no_proof_that_nobody_paid() -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    let reader = owes(&mut w).await?;
+    let paid = pays_unnoticed(&w, &reader, PRICE).await?;
+    w.bank(Event::ReaderSilent { device: DESK.into(), silent: true }).await?;
+    let who = w.sign_in().await?;
+    let said = w.press(&who, &let_go(&paid)).await?;
+    ensure!(said.status == 422 && said.body["field"] == "no_answer", "nobody was told that the reader gives no answer: {}, {}", said.status, said.body);
+    ensure!(payment(&w, &paid).await?["state"] == "unknown", "Harbor let go of it all the same");
+    w.press(&who, &let_go_without_an_answer(&paid)).await?.done()?;
+    ensure!(!w.to_decide(0).await?.is_empty(), "nobody is shown that this member is not charged by itself any more");
+    w.nights_without_word(9).await?;
+    assert_eq!(taken(&w).await?, PRICE, "the card was charged for what was paid at the reader");
+    the_word_comes(w, &paid).await
+}
+
+/// Saying in advance that the reader gives no answer does not help when it does give one.
+#[tokio::test]
+async fn nobody_talks_over_a_reader_that_answers() -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    let reader = owes(&mut w).await?;
+    let paid = reaches_the_reader_late(&w, &reader).await?;
+    let who = w.sign_in().await?;
+    ensure!(!w.press(&who, &let_go_without_an_answer(&paid)).await?.went()?, "somebody let go of a payment while the reader waits for the card");
+    still_waits(&w, &reader, &paid).await?;
+    holds_the_card_to_it(&w).await?;
     the_word_comes(w, &paid).await
 }
 
@@ -251,7 +282,6 @@ fn found(payment: &str, number: Option<&str>) -> Press {
 
 /// Somebody found it at the provider and says its number, right or with a slip in it. Then nobody lets
 /// go of it, nothing else is taken, and the provider's own word decides.
-/// Red until somebody can say that they found it.
 #[tokio::test]
 async fn what_somebody_found_at_the_provider_is_paid_once() -> Result<()> {
     for slip in [false, true] {
@@ -279,7 +309,6 @@ async fn what_somebody_found_at_the_provider_is_paid_once() -> Result<()> {
     Ok(())
 }
 
-/// Red until somebody can say that they found it.
 #[tokio::test]
 async fn a_number_that_was_a_mistake_is_taken_back() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
@@ -322,7 +351,6 @@ async fn taken_twice(mut w: World, paid: String) -> Result<()> {
     w.proven().await
 }
 
-/// Red until a second report of a paid payment is written down.
 #[tokio::test]
 async fn a_card_the_provider_charged_twice_is_seen_the_same_day() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
@@ -332,7 +360,6 @@ async fn a_card_the_provider_charged_twice_is_seen_the_same_day() -> Result<()> 
     taken_twice(w, paid).await
 }
 
-/// Red until a second report of a paid payment is written down.
 #[tokio::test]
 async fn a_card_charged_twice_at_a_reader_is_seen_the_same_day() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;

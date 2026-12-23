@@ -1463,7 +1463,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Decide about a payment that waits for a person.",
+        "summary": "Decide about a payment that waits for a person. After somebody let go of a payment, `allow` lets Harbor charge the payer by itself again.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "decideOnFailure",
         "parameters": [
@@ -10946,12 +10946,71 @@
         }
       }
     },
+    "/v1/payments/{id}/found": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Say that a payment without an answer is there at the provider, with the provider's number for it. Harbor goes on waiting for the notice, keeps the payment on the list, and charges nothing else meanwhile. Without a number, take that back.",
+        "operationId": "foundPaymentAtProvider",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FoundThere"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/payments/{id}/let-go": {
       "post": {
         "tags": [
           "Billing"
         ],
-        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A stored way to pay is then not charged by itself until somebody allows it.",
+        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.",
         "operationId": "letGoOfPayment",
         "parameters": [
           {
@@ -16731,6 +16790,7 @@
         "type": "object",
         "description": "Days of a membership Harbor billed to one payer. With several payers there is a row for each.",
         "required": [
+          "members",
           "payer",
           "plan",
           "from",
@@ -16752,11 +16812,26 @@
             "type": "string",
             "format": "date"
           },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaidFor"
+            },
+            "description": "Whose membership it is, which may be somebody else than the payer: everybody it covered on these days."
+          },
+          "membership_old_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The number of the membership in the current system. Nothing for one that was sold in Harbor."
+          },
           "old_id": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The number of the payer in the current system."
           },
           "payer": {
             "type": "string"
@@ -19112,6 +19187,10 @@
             "type": "string",
             "format": "uuid"
           },
+          "again": {
+            "type": "boolean",
+            "description": "Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice."
+          },
           "amount_minor": {
             "type": "integer",
             "format": "int64"
@@ -19127,6 +19206,14 @@
           "more_than_owed": {
             "type": "boolean",
             "description": "Take more than they owe. The rest becomes account credit."
+          },
+          "owed_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice."
           }
         }
       },
@@ -20414,6 +20501,25 @@
           },
           "text": {
             "type": "string"
+          }
+        }
+      },
+      "FoundThere": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "provider_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's own number for the payment. None when it turned out to be another one."
+          },
+          "reason": {
+            "type": "string",
+            "description": "How they know."
           }
         }
       },
@@ -22892,6 +22998,10 @@
           "looked_there": {
             "type": "boolean",
             "description": "Whoever lets go has looked in the provider's own records and found no payment."
+          },
+          "no_answer": {
+            "type": "boolean",
+            "description": "The card reader was asked again just now and gave no answer, and they let go all the same."
           },
           "reason": {
             "type": "string",
@@ -25623,6 +25733,10 @@
             "type": "string",
             "format": "uuid"
           },
+          "again": {
+            "type": "boolean",
+            "description": "Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice."
+          },
           "amount_minor": {
             "type": "integer",
             "format": "int64"
@@ -25641,7 +25755,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The invoice to pay first."
+            "description": "The invoice it is for. No more is taken than it has open. The oldest ones are paid when it is left out."
           },
           "method_id": {
             "type": [
@@ -25654,6 +25768,14 @@
           "more_than_owed": {
             "type": "boolean",
             "description": "Take more than they owe. The rest becomes account credit."
+          },
+          "owed_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice."
           },
           "received_on": {
             "type": [
@@ -27536,6 +27658,25 @@
           }
         }
       },
+      "PaidFor": {
+        "type": "object",
+        "description": "Somebody a membership covers.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "old_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their number in the current system. Nothing for somebody who joined in Harbor."
+          }
+        }
+      },
       "PaidThere": {
         "type": "object",
         "description": "A payment the old system took although Harbor charges its payer. Until somebody says what it\nwas for, or it is given back, Harbor charges this payer nothing by itself.",
@@ -28283,6 +28424,13 @@
               "string",
               "null"
             ]
+          },
+          "found_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's number for it, from somebody who found it there while Harbor waits for the notice."
           },
           "how": {
             "type": "string",
@@ -35339,6 +35487,10 @@
           "code"
         ],
         "properties": {
+          "again": {
+            "type": "boolean",
+            "description": "Use the same amount although it was used for them in the last ten minutes."
+          },
           "amount_minor": {
             "type": [
               "integer",

@@ -42,20 +42,4 @@ The database tests need `DATABASE_URL`, such as `postgres://harbor:harbor@127.0.
 
 ## Writing docs
 
-[harborforclubs.com/docs](https://harborforclubs.com/docs/) is made from the files in `docs`, so each text exists once. `npm ci && npm run dev` in `site` shows it at `http://127.0.0.1:4720` and builds again when a file is saved.
-
-A Markdown file in `docs/start`, `docs/moving`, `docs/using`, `docs/payments`, `docs/developers` or `docs/running` appears in that section by itself. `README.md` is the section's first page. Others follow by a number at the front of the file's name, which is not shown. The rest of the order is in `site/config.mjs`.
-
-Say only what Harbor does today. Add a page when the thing it describes is in Harbor. No list of what is missing or planned.
-
-| To get | Write |
-| --- | --- |
-| A shorter name in the menu, a sentence for search, a print button | `menu:`, `description:` and `print: true` between two lines of `---` at the top. All are optional |
-| A note or a warning | `> [!NOTE]` or `> [!WARNING]`, and the text on the next lines, each starting with `>` |
-| Steps | A numbered list |
-| Boxes to tick on a run sheet | `- [ ] Reconcile passes` |
-| Languages side by side | Blocks in a row that start with `` ```sh tab="curl" `` and `` ```js tab="Node.js" `` |
-| A file's name on its code | `` ```js title="join.jsx" `` |
-| A picture | `![What it shows](pictures/match-light.webp)`, taken at twice the size it is shown at. `match-dark.webp` beside it is used in the dark, and `match-phone-light.webp` beside `match-wide-light.webp` on a phone |
-
-A link to a file that does not exist, a heading that is gone or a picture without words stops the build. A folder with `waits: true` in `site/config.mjs` is left out until every link and picture in it is there, and the build says what it waits for. Take `waits` away once the folder is out.
+[harborforclubs.com/docs](https://harborforclubs.com/docs/) is made from the files in `docs`, so each text exists once. [How we write docs](docs/contributing/writing-docs.md) has the kinds of page, the words, the pictures and the examples.

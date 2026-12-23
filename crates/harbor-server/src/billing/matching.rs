@@ -626,6 +626,9 @@ pub async fn whose(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     }
     let club = settings::club(tx, club).await?;
     let actor = caller.actor();
+    if let Some(bill) = body.invoice_id {
+        payments::within_bill(tx, &payer, bill, amount).await?;
+    }
     let hand = ByHand { how: &kind, amount, invoice: body.invoice_id, reference: reference.as_deref(), received_on: Some(on), cause: "deposit" };
     let payment = by_hand(tx, &club, &payer, &hand, &actor).await?;
     sqlx::query("INSERT INTO billing.deposit_payment (payment_id, deposit_id) VALUES ($1, $2)").bind(payment).bind(id).execute(&mut **tx).await?;

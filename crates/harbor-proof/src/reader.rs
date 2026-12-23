@@ -1,6 +1,6 @@
 //! The card readers of the stand-in provider, as its pages about in-person payments describe them.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,7 @@ pub struct Readers {
     /// By the reader, and by the number and sender of the request.
     asked: HashMap<(String, String), Asked>,
     under_way: Vec<((String, String), Asked)>,
+    silent: HashSet<String>,
 }
 
 fn minor(v: Option<&Value>) -> Option<i64> {
@@ -101,6 +102,14 @@ impl Bank {
 
     pub(crate) fn reader_forgets(&mut self, device: &str) {
         self.readers.asked.retain(|(d, _), _| d != device);
+    }
+
+    pub(crate) fn reader_silent(&mut self, device: String, silent: bool) {
+        if silent {
+            self.readers.silent.insert(device);
+        } else {
+            self.readers.silent.remove(&device);
+        }
     }
 
     /// The requests that were slow are at the reader now, which waits for a card.
@@ -157,6 +166,9 @@ impl Bank {
         if service.is_empty() || service.len() > 10 || !service.bytes().all(|b| b.is_ascii_alphanumeric()) || text(request, "/MessageHeader/POIID") != device {
             self.book.misuse.push(format!("a message to {device} has the number {service:?} and is addressed to {}", text(request, "/MessageHeader/POIID")));
             return Some((400, json!({ "errorCode": "invalid header" })));
+        }
+        if self.readers.silent.contains(device) {
+            return None;
         }
         let mut header = request["MessageHeader"].clone();
         header["MessageType"] = json!("Response");
@@ -292,6 +304,17 @@ mod tests {
         assert!(b.book.charges.is_empty());
         b.reader_forgets("R1");
         assert_eq!(status(&mut b, "P1")["Response"]["ErrorCondition"], "NotFound");
+    }
+
+    #[test]
+    fn a_silent_reader_says_nothing_and_forgets_nothing() {
+        let mut b = Bank::default();
+        b.at_reader("R1".into(), vec![AtReader::Waits]);
+        pay(&mut b, "P1", json!(12));
+        b.reader_silent("R1".into(), true);
+        assert_eq!(status(&mut b, "P1"), Value::Null);
+        b.reader_silent("R1".into(), false);
+        assert_eq!(status(&mut b, "P1")["Response"]["ErrorCondition"], "InProgress");
     }
 
     #[test]

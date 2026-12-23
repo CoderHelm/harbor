@@ -258,6 +258,15 @@ CREATE FUNCTION billing.first_try(payer uuid, method uuid) RETURNS uuid LANGUAGE
   ORDER BY r.created_at LIMIT 1
 $$;
 
+-- The provider's number for a payment that somebody found there, while its notice has not come.
+ALTER TABLE billing.payment ADD COLUMN found_ref text;
+
+-- Whether nothing is charged by itself until a person allows it. A payment that somebody let go of may
+-- have been taken after all, so it holds back every way its payer has to pay.
+CREATE FUNCTION billing.waits_for_person(payer uuid, method uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.next = 'person' AND f.lifted_at IS NULL AND (f.method_id = method OR (f.account_id = payer AND f.code = 'let_go')))
+$$;
+
 -- Why a way to pay may not be charged now, or nothing. A person may charge what is only held for
 -- a person to look at. Nobody may go over the limits: a card fails at most 6 times in 30 days,
 -- where networks fine more than 15, and a returned bank debit is sent again at most twice and
@@ -269,7 +278,7 @@ BEGIN
   IF m.finished IS NOT NULL THEN
     RETURN m.finished;
   END IF;
-  IF asked_for IN ('run', 'retry', 'installment') AND EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.method_id = method AND f.next = 'person' AND f.lifted_at IS NULL) THEN
+  IF asked_for IN ('run', 'retry', 'installment') AND billing.waits_for_person(payer, method) THEN
     RETURN 'person';
   END IF;
   IF asked_for IN ('run', 'retry', 'installment') AND billing.paid_there(payer) THEN

@@ -215,3 +215,59 @@ says = "the switch did not happen"
 file = "crates/harbor-server/src/main.rs"
 line = 'app.start(Job::Turn(id)).await?;'
 instead = 'let _ = id;'
+
+[[break]]
+name = "a payment for a bill is held against everything that is owed"
+on = "server"
+stories = ["many_presses_at_once_pay_one_bill_once", "a_page_and_the_desk_pay_one_bill_once"]
+says = "rule 1: .* for the bill"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "        within_bill(tx, &payer, bill, body.amount_minor).await?;"
+instead = "        let _ = bill;"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "(p.invoice_id IS NULL OR (SELECT open_minor FROM billing.invoice_standing WHERE id = p.invoice_id) >= p.amount_minor)"
+instead = "(true)"
+
+[[break]]
+name = "a charge that leaves late does not look at its bill again"
+on = "server"
+stories = ["a_bill_paid_in_cash_before_its_charge_leaves_is_not_charged"]
+says = "rule 1: .* for the bill"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "(p.invoice_id IS NULL OR (SELECT open_minor FROM billing.invoice_standing WHERE id = p.invoice_id) >= p.amount_minor)"
+instead = "(true)"
+
+[[break]]
+name = "nobody is asked before the same amount is taken again"
+on = "server"
+stories = ["two_people_who_do_not_say_what_they_saw_charge_once"]
+says = "the second was answered 201"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = """    if m.again {
+        return Ok(());"""
+instead = """    if m.again || m.amount > 0 {
+        return Ok(());"""
+
+[[break]]
+name = "letting go holds back the card it was asked of and not the payer"
+on = "server"
+stories = ["no_step_charges_a_card_after_a_wrong_let_go", "no_run_charges_a_card_after_a_wrong_let_go", "a_silent_reader_is_no_proof_that_nobody_paid"]
+says = "charged the card|the card was charged"
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = "(f.method_id = method OR (f.account_id = payer AND f.code = 'let_go'))"
+instead = "f.method_id = method"
+
+[[break]]
+name = "a reader that gives no answer is taken for one that knows nothing"
+on = "server"
+stories = ["a_silent_reader_is_no_proof_that_nobody_paid"]
+says = "nobody was told that the reader gives no answer"
+[[break.change]]
+file = "crates/harbor-server/src/billing/pay_links.rs"
+line = "if at_reader && reader.is_none() && !body.no_answer {"
+instead = "if at_reader && reader.is_none() && !body.no_answer && false {"

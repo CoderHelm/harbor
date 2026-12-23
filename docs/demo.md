@@ -1,3 +1,7 @@
+---
+also: demo sandbox trial public visitors
+---
+
 # Run a public demo
 
 A demo is a whole Harbor that anyone can walk into without an account. Each visitor gets a copy of Tidewater, an invented club with members, companies and a week of classes, in a database of their own. It is thrown away after three hours with everything they typed.
@@ -74,17 +78,12 @@ AWS prices for `us-east-1`, read in December 2026. Taxes and free tiers are left
 | [Route 53 zone](https://aws.amazon.com/route53/pricing/), which you may already have | $0.50 |
 | [The database's password](https://aws.amazon.com/secrets-manager/pricing/) in Secrets Manager | $0.40 |
 | [Seven alarms](https://aws.amazon.com/cloudwatch/pricing/). The first ten in an account are free | $0.70 |
-| [The database](https://aws.amazon.com/rds/aurora/pricing/), awake about 15 minutes a night to make the day's invented data, at one unit | about $0.90 |
-| Its storage, at $0.10 a GB | about $0.10 |
-| **Together** | **about $11.60** |
 
-A visit costs the time the database is awake: $0.12 for each unit and hour, at half a unit to two units. It falls asleep ten minutes after the last visitor. Half an hour's visit is then 4 to 16 cents, and a demo that somebody is always in comes to about $44 a month at half a unit. Requests, functions and traffic of a small demo stay within what AWS gives free each month for [Lambda](https://aws.amazon.com/lambda/pricing/) and [CloudFront](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/).
-
-These are sums from the price pages. No bill has been compared with them yet.
+On top come the database, at [$0.12 for each unit and hour](https://aws.amazon.com/rds/aurora/pricing/) it is awake and $0.10 for each GB it stores, and what visitors use of [Lambda](https://aws.amazon.com/lambda/pricing/) and [CloudFront](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/). Set a budget with an alert.
 
 ## Waking up
 
-A database that sleeps [takes about 15 seconds to wake](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html), and 30 or more after a whole day. The first page does not touch the database. When a visitor asks to come in, a page says what is happening and for how long. To have no wait, set `DatabaseMin` to `0.5`, for about $44 a month. Set it again after each deploy, because the script puts it back to `0`.
+A database that sleeps [takes about 15 seconds to wake](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html), and 30 or more after a whole day. The first page does not touch the database. When a visitor asks to come in, a page says what is happening and for how long. To have no wait, set `DatabaseMin` to `0.5`, for $43.80 a month. Set it again after each deploy, because the script puts it back to `0`.
 
 ## Removing it
 

@@ -486,7 +486,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Decide about a payment that waits for a person.
+         * Decide about a payment that waits for a person. After somebody let go of a payment, `allow` lets Harbor charge the payer by itself again.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["decideOnFailure"];
@@ -3480,6 +3480,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/{id}/found": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say that a payment without an answer is there at the provider, with the provider's number for it. Harbor goes on waiting for the notice, keeps the payment on the list, and charges nothing else meanwhile. Without a number, take that back. */
+        post: operations["foundPaymentAtProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payments/{id}/let-go": {
         parameters: {
             query?: never;
@@ -3489,7 +3506,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A stored way to pay is then not charged by itself until somebody allows it. */
+        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it. */
         post: operations["letGoOfPayment"];
         delete?: never;
         options?: never;
@@ -5305,6 +5322,11 @@ export interface components {
             currency: string;
             /** Format: date */
             from: string;
+            /** @description Whose membership it is, which may be somebody else than the payer: everybody it covered on these days. */
+            members: components["schemas"]["PaidFor"][];
+            /** @description The number of the membership in the current system. Nothing for one that was sold in Harbor. */
+            membership_old_id?: string | null;
+            /** @description The number of the payer in the current system. */
             old_id?: string | null;
             payer: string;
             plan: string;
@@ -6108,6 +6130,8 @@ export interface components {
         DeskPayment: {
             /** Format: uuid */
             account_id: string;
+            /** @description Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice. */
+            again?: boolean;
             /** Format: int64 */
             amount_minor: number;
             /**
@@ -6117,6 +6141,11 @@ export interface components {
             invoice_id?: string | null;
             /** @description Take more than they owe. The rest becomes account credit. */
             more_than_owed?: boolean;
+            /**
+             * Format: int64
+             * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice.
+             */
+            owed_minor?: number | null;
         };
         DeskStaff: {
             email: string;
@@ -6589,6 +6618,12 @@ export interface components {
             /** @description `stop`, `warn` or `info`. */
             level: string;
             text: string;
+        };
+        FoundThere: {
+            /** @description The provider's own number for the payment. None when it turned out to be another one. */
+            provider_ref?: string | null;
+            /** @description How they know. */
+            reason: string;
         };
         Freeze: {
             /** Format: date */
@@ -7381,6 +7416,8 @@ export interface components {
             given_back?: boolean;
             /** @description Whoever lets go has looked in the provider's own records and found no payment. */
             looked_there: boolean;
+            /** @description The card reader was asked again just now and gave no answer, and they let go all the same. */
+            no_answer?: boolean;
             /** @description What they found there. */
             reason: string;
         };
@@ -8291,6 +8328,8 @@ export interface components {
         NewPayment: {
             /** Format: uuid */
             account_id: string;
+            /** @description Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice. */
+            again?: boolean;
             /** Format: int64 */
             amount_minor: number;
             /** @description Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken. */
@@ -8299,7 +8338,7 @@ export interface components {
             how: string;
             /**
              * Format: uuid
-             * @description The invoice to pay first.
+             * @description The invoice it is for. No more is taken than it has open. The oldest ones are paid when it is left out.
              */
             invoice_id?: string | null;
             /**
@@ -8309,6 +8348,11 @@ export interface components {
             method_id?: string | null;
             /** @description Take more than they owe. The rest becomes account credit. */
             more_than_owed?: boolean;
+            /**
+             * Format: int64
+             * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice.
+             */
+            owed_minor?: number | null;
             /** Format: date */
             received_on?: string | null;
             /** @description A check number or bank reference. */
@@ -8954,6 +8998,12 @@ export interface components {
             /** Format: date */
             to: string;
         };
+        /** @description Somebody a membership covers. */
+        PaidFor: {
+            name: string;
+            /** @description Their number in the current system. Nothing for somebody who joined in Harbor. */
+            old_id?: string | null;
+        };
         /**
          * @description A payment the old system took although Harbor charges its payer. Until somebody says what it
          *     was for, or it is given back, Harbor charges this payer nothing by itself.
@@ -9208,6 +9258,8 @@ export interface components {
             created_at: string;
             currency: string;
             decline_text?: string | null;
+            /** @description The provider's number for it, from somebody who found it there while Harbor waits for the notice. */
+            found_ref?: string | null;
             /** @description `card`, `bank`, `cash`, `check` or `wire`. */
             how: string;
             /** Format: uuid */
@@ -11431,6 +11483,8 @@ export interface components {
             target?: string | null;
         };
         UseGiftCard: {
+            /** @description Use the same amount although it was used for them in the last ten minutes. */
+            again?: boolean;
             /**
              * Format: int64
              * @description All that is on it when empty. What is more than they owe becomes account credit.
@@ -18818,6 +18872,47 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    foundPaymentAtProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FoundThere"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payment"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

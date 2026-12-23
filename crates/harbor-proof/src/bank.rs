@@ -196,6 +196,11 @@ pub enum Event {
     ReaderForgets {
         device: String,
     },
+    /// A reader is off the network and answers nothing, or is back. What it knows stays.
+    ReaderSilent {
+        device: String,
+        silent: bool,
+    },
     /// A request that was slow reaches the reader.
     ArrivesAtReader {
         device: String,
@@ -653,6 +658,7 @@ impl Bank {
             Event::AtReader { device, what } => self.at_reader(device, what),
             Event::NobodyAtReader { device } => self.nobody_at_reader(&device, now),
             Event::ReaderForgets { device } => self.reader_forgets(&device),
+            Event::ReaderSilent { device, silent } => self.reader_silent(device, silent),
             Event::ArrivesAtReader { device } => self.arrives_at_reader(&device)?,
             Event::FinishAtReader { device, shopper } => self.finish_at_reader(&device, &shopper, now)?,
             Event::Settle { payment } => {

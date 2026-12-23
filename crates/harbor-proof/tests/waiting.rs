@@ -68,10 +68,16 @@ async fn at_the_reader_when_a_step_is_due(company: bool, pays: bool) -> Result<(
     w.bill().await?;
     w.days(2).await?;
     w.at_reader(DESK, vec![AtReader::Waits]).await?;
-    ensure!(w.pay_at_reader(&reader, n, PRICE).await?.went()?, "the reader was not asked");
+    let asked = w.pay_at_reader(&reader, n, PRICE).await?.done()?;
     w.days(1).await?;
     let then = if pays { Event::FinishAtReader { device: DESK.into(), shopper: w.shopper(n) } } else { Event::NobodyAtReader { device: DESK.into() } };
     w.bank(then).await?;
+    if !pays {
+        // Harbor asks every few minutes, and a reader says for two days what became of a payment. These
+        // days go by at once, so without this the first question would come after it has forgotten.
+        w.minutes(6)?;
+        w.ask_again(asked["id"].as_str().unwrap_or_default()).await?;
+    }
     w.days(ALL_STEPS).await?;
     w.rest().await?;
     assert_eq!(taken(&w, n).await?, PRICE);

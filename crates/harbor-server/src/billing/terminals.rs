@@ -125,6 +125,11 @@ pub struct DeskPayment {
     pub amount_minor: i64,
     /// The bill it is for. The oldest ones when left out.
     pub invoice_id: Option<Uuid>,
+    /// What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice.
+    pub owed_minor: Option<i64>,
+    /// Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice.
+    #[serde(default)]
+    pub again: bool,
     /// Take more than they owe. The rest becomes account credit.
     #[serde(default)]
     pub more_than_owed: bool,
@@ -157,16 +162,12 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     let actor = caller.actor();
     let at = settings::club(tx, club).await?;
+    if body.invoice_id.is_none() {
+        payments::as_seen(tx, &payer, &payments::Meant { amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again }).await?;
+    }
     payments::not_too_much(tx, &at, &payer, body.amount_minor, body.more_than_owed, &actor).await?;
     if let Some(invoice) = body.invoice_id {
-        let open: Option<i64> = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1 AND account_id = $2")
-            .bind(invoice)
-            .bind(payer.id)
-            .fetch_optional(&mut **tx)
-            .await?;
-        if open.ok_or_else(|| Error::not_found("invoice"))? < body.amount_minor {
-            return Err(Error::invalid("amount_minor", "This is more than the bill has open."));
-        }
+        payments::within_bill(tx, &payer, invoice, body.amount_minor).await?;
     }
     let account = provider_account(tx, account).await?;
     let payment = Uuid::now_v7();

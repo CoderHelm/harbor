@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use axum::Json;
 use axum::body::Bytes;
+use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use harbor_core::paying::{Joined, Match, Payer, join, read_output};
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,9 @@ pub struct Reading {
     pub save: bool,
 }
 
+/// Read only after the caller is known to have the right.
+type Asked = std::result::Result<Query<Reading>, QueryRejection>;
+
 #[derive(Serialize, ToSchema)]
 pub struct FileRow {
     pub line: u64,
@@ -80,8 +84,9 @@ pub struct FileRead {
 /// Read the file a provider gave back after moving cards, or a report of its stored cards, and join it to the payers.
 #[utoipa::path(post, path = "/v1/clubs/{id}/moving/stored-file", operation_id = "readStoredFile", tag = "Moving payments", params(("id" = Uuid, Path), Reading), request_body(content = String, content_type = "text/csv"),
     responses((status = 200, body = FileRead), (status = 422, body = Problem)))]
-pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<Reading>, body: Bytes) -> Result<Json<FileRead>> {
+pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, q: Asked, body: Bytes) -> Result<Json<FileRead>> {
     caller.need_at("billing.write", id)?;
+    let Query(q) = q.map_err(|e| Error::invalid("provider", e.body_text()))?;
     if q.save {
         caller.proved_person()?;
     }

@@ -2,8 +2,6 @@
 
 How Harbor bills members, takes payments and proves that the money adds up.
 
-> **The Stripe adapter has not been tried with a real Stripe account.** It is written from Stripe's public documentation and tested against replies made up from it. Do not charge a member with it before you have tried it with a test account of your own. The same is true of [Adyen](../payments/adyen.md). The pretend provider is what the demo uses.
-
 ## What always holds
 
 | Promise | What keeps it |
@@ -283,8 +281,10 @@ Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Who
 - To give a page up, Harbor asks the provider to close it and then asks how it stands. The provider has to say that it is closed, and to say so again at least 30 minutes later. The wait is there for a payment that was begun just before the closing and is still being confirmed with the bank, which takes minutes. The length is Harbor's own choice.
 - A provider that says the page was paid counts, also before its notice. The payment is on its way and holds everything else back until the notice brings the provider's reference. Whatever the provider says of the page afterwards does not undo that.
 - What is still open after a day, because the notice is missing or the provider does not answer, is listed for a person every day. Whoever may give refunds can then let go of it (`POST /v1/payments/{id}/let-go`), after saying that they looked in the provider's own records and what they found. That is audited. It is refused while the provider says that the page was paid.
-- A card reader is asked what became of a payment it gave no answer for. When it does not know the payment, that is never read as "not taken", because a reader may have been reset or exchanged since, and may have begun before Harbor heard of it. The payment is listed for a person, who can let go of it at once. The provider's notice or that person decides.
-- Any payment without an answer is listed for a person after two days, and a bank payment that is still on its way after ten. Both can then be let go in the same way. The way to pay it was asked from is not charged by itself after that until somebody allows it on the page Owed. Until it is let go, nothing else is charged, whether by a run, a step of a debt, a page, the desk or another reader. If the money is reported after all, it is recorded and listed again.
+- A card reader is asked what became of a payment it gave no answer for. When it does not know the payment, that is never read as "not taken", because a reader may have been reset or exchanged since, and may have begun before Harbor heard of it. The payment is listed for a person, who can let go of it at once. The provider's notice or that person decides. The reader is asked once more at the moment somebody lets go. "In progress" and "paid" refuse it, and "paid" is recorded. When the reader gives no answer, the person is told so and has to confirm that they let go all the same.
+- Any payment without an answer is listed for a person after two days, and a bank payment that is still on its way after ten. Both can then be let go in the same way. No run, step of a debt or part of a plan charges the payer by itself after any payment was let go, whichever way it was asked for, until somebody allows it on the page Owed. The desk, a card reader, cash and a link stay open to them. If the provider's notice comes late, the money counts and the hold ends. Until it is let go, nothing else is charged, whether by a run, a step of a debt, a page, the desk or another reader. If the money is reported after all, it is recorded and listed again.
+- Somebody who finds the payment at the provider says so with the provider's number for it (`POST /v1/payments/{id}/found`). Harbor goes on waiting for the notice, keeps the payment on the list and charges nothing else. It cannot be let go or marked as looked at until the number is taken back.
+- A payment counts once. When the provider reports it paid a second time under another number, or with another amount, that is written on the payment and listed for a person the same day.
 - A provider that took another currency than it was asked for has moved money, so nothing ends that payment by itself and the note about it cannot be marked as looked at. Somebody gives the money back at the provider and says so, and the note stays with the payment.
 - A bank that says no on the page changes nothing. The payer can try another card there.
 - A run bills a payer who has a page open like everybody else, and does not charge them. That is no debt. Once the page has ended, Harbor charges that bill by itself, once. A try to collect a debt that meets an open page waits in the same way and is not used up.
@@ -292,12 +292,15 @@ Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Who
 - Before a club or some of its payers go to another system, every page is closed and none is opened for two hours. They cannot go while one is not certain to have ended.
 - Staff who take cash or a gift card while a page is open are told so, and Harbor closes the page first. They can say that the money is taken as well.
 - Should a notice still come after the page was given up, it counts. The part that is not owed any more becomes credit, and it is listed that day. The same is true when one page is paid twice: the second payment is recorded on its own and listed to be given back.
+- When something else was taken from the payer since the page was opened, a page that is paid after all is listed as well, however much they owe otherwise.
+- A payment that names a bill never takes more than that bill has open, and nothing once it is paid. When several people press at once, the first is charged and the others are told so, also when the payer owes something else.
+- A payment that names no bill can say what was owed on the screen of whoever takes it (`owed_minor`), and nothing is taken when that has changed. The same amount within ten minutes is refused until they say that it is meant once more (`again`). The button that charges a debt takes nothing within ten minutes of another payment.
+- A charge that was saved and leaves later is not sent any more when the bill it is for was paid meanwhile, whatever else is owed.
 - A link opened after everything is paid says so and starts nothing.
 - No link is made for a payer whom another system still charges.
 
-## Not here yet
+## Limits
 
 - The price of leaving early is not a day. When it was billed and is called off afterwards, a person gives it back.
 - The import and export files hold balances and stored ways to pay. Invoices and payments from before come in to be looked at and change no balance. The files do not hold shared bills, companies, gift cards or credit given in Harbor.
 - Tax is worked out from the club's own rates. There is no link to a tax service.
-- Nobody has run a real club's month on it.

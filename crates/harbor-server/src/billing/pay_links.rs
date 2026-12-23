@@ -15,7 +15,7 @@ use super::accounts::{origin, provider_for};
 use super::invoices::{Payer, hold};
 use super::payments::{self, NOT_OURS, Pay, Payment, question, send};
 use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What};
-use super::{harbor, provider_said, settings};
+use super::{failures, harbor, provider_said, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
@@ -347,7 +347,7 @@ pub async fn follow(app: &App) -> Result<()> {
         "WITH late AS (
            UPDATE billing.method_link l SET listed_at = now() FROM billing.payment p WHERE p.id = l.payment_id AND p.cause = 'link' AND p.state IN ('sent', 'pending')
              AND p.created_at < now() - interval '1 day' AND (l.listed_at IS NULL OR l.listed_at < now() - interval '1 day') RETURNING p.id, l.page_state)
-         UPDATE billing.payment p SET version = p.version + 1, look = CASE WHEN late.page_state = 'done'
+         UPDATE billing.payment p SET version = p.version + 1, look = CASE WHEN p.found_ref IS NOT NULL THEN p.look WHEN late.page_state = 'done'
              THEN 'The provider says that this was paid on its page, and its notice has not come. Nothing else is charged. Look why at the provider, and have it send the notice again.'
              ELSE 'The provider has not said for a day how its page ended, so this may still be paid. Nothing else is charged. Look for it at the provider.' END
          FROM late WHERE p.id = late.id RETURNING p.id, p.account_id, p.version",
@@ -424,10 +424,10 @@ pub(super) async fn heard(tx: &mut PgConnection, payment: Uuid, said: &Said) -> 
     }
 }
 
-/// Lets go of a payer nobody took money from.
+/// Lets go of a payer nobody took money from. One that somebody found at the provider goes on waiting.
 async fn over(tx: &mut PgConnection, payment: Uuid, why: &str) -> Result<()> {
     sqlx::query(
-        "UPDATE billing.payment SET state = 'missed', decline_text = $2, look = NULL, settled_at = now(), version = version + 1 WHERE id = $1 AND state IN ('sent', 'unknown', 'pending')",
+        "UPDATE billing.payment SET state = 'missed', decline_text = $2, look = NULL, settled_at = now(), version = version + 1 WHERE id = $1 AND state IN ('sent', 'unknown', 'pending') AND found_ref IS NULL",
     )
     .bind(payment)
     .bind(why)
@@ -480,6 +480,17 @@ pub struct LetGo {
     /// When the provider took something else than it was asked for, such as another currency: it was given back there.
     #[serde(default)]
     pub given_back: bool,
+    /// The card reader was asked again just now and gave no answer, and they let go all the same.
+    #[serde(default)]
+    pub no_answer: bool,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct FoundThere {
+    /// The provider's own number for the payment. None when it turned out to be another one.
+    pub provider_ref: Option<String>,
+    /// How they know.
+    pub reason: String,
 }
 
 const LET_GO: &str = "Somebody looked at the provider and let go of it.";
@@ -500,20 +511,43 @@ async fn may_let_go(tx: &mut PgConnection, pay: &Pay) -> Result<()> {
     Ok(())
 }
 
-/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A stored way to pay is then not charged by itself until somebody allows it.
+/// Asks the card reader what became of a payment, and says why that is no payment to let go of.
+async fn ask_reader(app: &App, id: Uuid) -> Result<Option<String>> {
+    let said = payments::reader_says(app, id).await?;
+    match said.as_deref() {
+        Some("begun") => Err(Error::conflict("Somebody is still at the card reader. Wait until it is done.")),
+        Some("paid" | "pending") => Err(Error::conflict("The card reader says that this was paid. Open the payment again to see what it took.")),
+        Some("declined") => Err(Error::conflict("The card reader says that this was refused. Nothing waits for it any more.")),
+        _ => Ok(said),
+    }
+}
+
+/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.
 #[utoipa::path(post, path = "/v1/payments/{id}/let-go", operation_id = "letGoOfPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = LetGo,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LetGo>) -> Result<Json<Payment>> {
     caller.need_any(&["billing.refund"])?;
     caller.proved_person()?;
     let mut tx = app.pool.begin().await?;
-    not_long(&mut tx).await?;
-    let (payer, pay) = payments::held(&mut tx, id).await?;
+    let (_, pay) = payments::held(&mut tx, id).await?;
+    tx.commit().await?;
     caller.need_of("billing.refund", pay.club_id, "payment")?;
     if !body.looked_there {
         return Err(Error::invalid("looked_there", "Look for this payment at the provider first. If it was paid there, letting go could charge them twice."));
     }
     let found = super::invoices::reason(&body.reason)?;
+    if let Some(number) = pay.found_ref.as_ref().filter(|_| waits(&pay)) {
+        return Err(Error::conflict(format!("Somebody found this at the provider as {number}. Say first that it was another payment.")));
+    }
+    let at_reader = pay.terminal_id.is_some() && matches!(pay.state.as_str(), "sent" | "unknown") && !pay.took_other();
+    let reader = if at_reader { ask_reader(&app, id).await? } else { None };
+
+    let mut tx = app.pool.begin().await?;
+    not_long(&mut tx).await?;
+    let (payer, pay) = payments::held(&mut tx, id).await?;
+    if pay.found_ref.is_some() && waits(&pay) {
+        return Err(Error::conflict("Somebody else has found this payment at the provider meanwhile."));
+    }
     let look: Option<String> = sqlx::query_scalar("SELECT look FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
     if pay.took_other() && !body.given_back {
         return Err(Error::conflict("The provider took money for this. Give it back there first, and then say so here."));
@@ -522,6 +556,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if pay.cause == "link" {
         may_let_go(&mut tx, &pay).await?;
         over(&mut tx, id, &why).await?;
+        failures::note(&mut tx, &pay, failures::Heard { kind: "declined", code: failures::LET_GO, answer_by: None }).await?;
     } else {
         let ago = Utc::now() - pay.created_at;
         let still = match pay.state.as_str() {
@@ -534,12 +569,77 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         if let Some(still) = still {
             return Err(Error::conflict(still));
         }
+        if at_reader && reader.is_none() && !body.no_answer {
+            return Err(Error::invalid(
+                "no_answer",
+                "The card reader gives no answer at the moment, so only the provider's own records can say whether this was paid. Ask again later, or confirm that you looked there.",
+            ));
+        }
         let club = settings::club(&mut tx, pay.club_id).await?;
-        payments::not_taken(&mut tx, &club, &pay, &why, "let_go").await?;
+        payments::not_taken(&mut tx, &club, &pay, &why, failures::LET_GO).await?;
     }
-    let what = json!({ "looked_there": true, "given_back": pay.took_other(), "club_id": pay.club_id, "reason": found, "amount_minor": pay.amount_minor, "currency": pay.currency });
+    let reader = at_reader.then(|| reader.unwrap_or_else(|| "no_answer".into()));
+    let what = json!({ "looked_there": true, "reader": reader, "given_back": pay.took_other(), "club_id": pay.club_id, "reason": found, "amount_minor": pay.amount_minor, "currency": pay.currency });
     audit(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), payer.person_id, None, Some(what)).await?;
     event(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
+    let payment = payments::one(&mut tx, id).await?;
+    tx.commit().await?;
+    app.publish().await;
+    Ok(Json(payment))
+}
+
+fn waits(pay: &Pay) -> bool {
+    matches!(pay.state.as_str(), "sent" | "unknown" | "pending")
+}
+
+/// Say that a payment without an answer is there at the provider, with the provider's number for it. Harbor goes on waiting for the notice, keeps the payment on the list, and charges nothing else meanwhile. Without a number, take that back.
+#[utoipa::path(post, path = "/v1/payments/{id}/found", operation_id = "foundPaymentAtProvider", tag = "Billing", params(("id" = Uuid, Path)), request_body = FoundThere,
+    responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn found(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<FoundThere>) -> Result<Json<Payment>> {
+    caller.need_any(&["billing.refund"])?;
+    caller.proved_person()?;
+    let mut tx = app.pool.begin().await?;
+    not_long(&mut tx).await?;
+    let (payer, pay) = payments::held(&mut tx, id).await?;
+    caller.need_of("billing.refund", pay.club_id, "payment")?;
+    let reason = super::invoices::reason(&body.reason)?;
+    if !waits(&pay) {
+        return Err(Error::conflict("Nothing waits for this payment."));
+    }
+    if pay.took_other() {
+        return Err(Error::conflict("The provider has said already what it took for this."));
+    }
+    let number = body.provider_ref.as_deref().map(str::trim);
+    if number.is_some_and(|n| n.is_empty() || n.len() > 100 || n.contains(char::is_whitespace)) {
+        return Err(Error::invalid("provider_ref", "Copy the number of the payment from the provider."));
+    }
+    let of_another: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.payment o JOIN billing.payment p ON p.id = $1 AND o.provider = p.provider WHERE o.id <> p.id AND $2 IN (o.provider_ref, o.found_ref))
+           OR EXISTS (SELECT 1 FROM billing.old_payment o JOIN billing.payment p ON p.id = $1 AND o.provider = p.provider WHERE o.payment_ref = $2)",
+    )
+    .bind(id)
+    .bind(number)
+    .fetch_one(&mut *tx)
+    .await?;
+    if of_another {
+        return Err(Error::invalid("provider_ref", "Harbor knows this number from another payment. Look again which one belongs to this."));
+    }
+    if pay.found_ref.as_deref() != number {
+        let look = number.map_or_else(
+            || payments::NOBODY_KNOWS.to_string(),
+            |n| format!("Somebody found this at the provider as {n}. Harbor waits for the provider's notice, and charges nothing else until then. Have the provider send the notice again."),
+        );
+        sqlx::query("UPDATE billing.payment SET found_ref = $2, look = $3, version = version + 1 WHERE id = $1")
+            .bind(id)
+            .bind(number)
+            .bind(look)
+            .execute(&mut *tx)
+            .await?;
+        let action = if number.is_some() { "payment.found_there" } else { "payment.not_found_there" };
+        let what = json!({ "provider_ref": number.or(pay.found_ref.as_deref()), "club_id": pay.club_id, "reason": reason, "amount_minor": pay.amount_minor, "currency": pay.currency });
+        audit(&mut tx, &caller.actor(), action, ("payment", id), payer.person_id, None, Some(what)).await?;
+        event(&mut tx, &caller.actor(), action, ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
+    }
     let payment = payments::one(&mut tx, id).await?;
     tx.commit().await?;
     app.publish().await;
