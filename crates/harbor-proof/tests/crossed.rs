@@ -385,6 +385,13 @@ async fn a_change_of_payer_does_not_hide_a_charge_without_an_answer() -> Result<
     w.proven().await
 }
 
+/// Whether a payment without its money is on the list of a person, or is owed again.
+async fn a_person_sees(w: &World, payment: &str) -> Result<bool> {
+    let page = w.get("/v1/payments?state=look&limit=200").await?;
+    let listed = page["payments"].as_array().is_some_and(|all| all.iter().any(|p| p["id"] == payment));
+    Ok(listed || w.owes(0).await? == PRICE)
+}
+
 /// The answer to a charge was lost. Then the provider says that it was taken and that the money is gone again, and both
 /// notices arrive in the same moment. Whichever Harbor saves first, a person hears of it that same day.
 async fn taken_and_gone(first: &str, second: &str, dies: bool, disputed: bool) -> Result<()> {
@@ -399,11 +406,22 @@ async fn taken_and_gone(first: &str, second: &str, dies: bool, disputed: bool) -
     let gone = if disputed { Event::Chargeback { payment: taken, reason: "10.4 Other fraud".into() } } else { Event::CaptureFailed { payment: taken } };
     w.bank(gone).await?;
     w.notices_cross(first, second, dies).await?;
+    let seen = "the provider has not got the 129.00, and Harbor says they were paid and lists them for nobody";
+    if !dies {
+        // Nothing else has to come by for that.
+        let mut right = false;
+        for _ in 0..50 {
+            right = a_person_sees(&w, &payment).await?;
+            if right {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        ensure!(right, "both notices are through. {seen}");
+    }
     w.speaks(0).await?;
     regular_work_twice(&mut w).await?;
-    let page = w.get("/v1/payments?state=look&limit=200").await?;
-    let listed = page["payments"].as_array().is_some_and(|all| all.iter().any(|p| p["id"] == payment.as_str()));
-    ensure!(listed || w.owes(0).await? == PRICE, "the provider has not got the 129.00, and Harbor says they were paid and lists them for nobody");
+    ensure!(a_person_sees(&w, &payment).await?, "the regular work came by. {seen}");
     w.proven().await
 }
 
