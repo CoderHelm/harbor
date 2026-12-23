@@ -177,6 +177,7 @@ impl App {
                 Box::pin(billing::daily(self)).await;
                 Box::pin(moving_payments::proving::carry_on(self)).await?;
                 Box::pin(self.keep_schedule(deadline)).await?;
+                Box::pin(watch::look(self)).await;
             }
             Job::Schedule => Box::pin(self.keep_schedule(deadline)).await?,
             Job::Preview(id) => Box::pin(billing::runs::preview(self, id)).await?,

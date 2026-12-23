@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "../build.mjs";
 import { where } from "./where.mjs";
@@ -279,7 +280,7 @@ test("the demo is off unless asked for, and leaves nothing of itself in a club's
   assert.equal(t.Parameters.DatabaseMin.Default, "0.5");
   const only = Object.entries(t.Resources).filter(([, r]) => ["IsDemo", "MakesDatabases"].includes(r.Condition)).map(([id]) => id).toSorted();
   assert.deepEqual(t.Conditions.MakesDatabases, { "Fn::Or": [{ "Fn::Equals": [{ Ref: "Demo" }, "on"] }, { "Fn::Equals": [{ Ref: "Hosting" }, "many"] }] });
-  assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFeed", "KeeperLog", "KeeperRole", "SayAddress"]);
+  assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedLate", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFailing", "KeeperFeed", "KeeperLog", "KeeperRole", "SayAddress"]);
   assert.deepEqual(named(["HoldsOne", "IsForAClub"], only), []);
   // Turning it on goes through the migration, which refuses a real club before anything else changes.
   assert.deepEqual(t.Resources.Migration.Properties.Demo, { Ref: "Demo" });
@@ -384,4 +385,79 @@ test("a server with many teams has a database that allows its connections", () =
   const small = t.Rules.ManyTeamsNeed.Assertions.find((a) => JSON.stringify(a.Assert).includes("DatabaseMax")).Assert["Fn::Not"][0]["Fn::Contains"];
   assert.deepEqual(small, [["1", "2", "3", "4", "5", "6", "7"], { Ref: "DatabaseMax" }]);
   assert.ok(t.Parameters.DatabaseMax.Default >= 8);
+});
+
+/** The alarms about one metric of one thing. */
+const watching = (name, of) => Object.entries(t.Resources).filter(([, r]) => r.Type === "AWS::CloudWatch::Alarm" && r.Properties.MetricName === name && JSON.stringify(r.Properties.Dimensions[0].Value) === JSON.stringify(of));
+
+test("every function and every queue has its alarms, wherever it is installed", () => {
+  for (const [id, f] of of("AWS::Lambda::Function")) {
+    const [found, ...more] = watching("Errors", { Ref: id });
+    assert.ok(found && !more.length, `${id} has no alarm. Give it a line in FUNCTIONS in infra/lib/alarms.mjs, and one in docs/alarms.md.`);
+    assert.equal(found[1].Condition, f.Condition, id);
+    assert.ok(found[1].Properties.Threshold > 1, `${id} calls for one failure`);
+  }
+  const holding = new Set(of("AWS::SQS::Queue").map(([, q]) => q.Properties.RedrivePolicy?.deadLetterTargetArn["Fn::GetAtt"][0]).filter(Boolean));
+  for (const [id, q] of of("AWS::SQS::Queue")) {
+    const name = { "Fn::GetAtt": [id, "QueueName"] };
+    const [found] = watching(holding.has(id) ? "ApproximateNumberOfMessagesVisible" : "ApproximateAgeOfOldestMessage", name);
+    assert.ok(found, `${id} has no alarm. Give it a line in QUEUES in infra/lib/alarms.mjs.`);
+    assert.equal(found[1].Condition, q.Condition, id);
+    // Work that is still being done is not late.
+    if (!holding.has(id)) assert.ok(found[1].Properties.Threshold > q.Properties.VisibilityTimeout, id);
+  }
+});
+
+test("an alarm says what to do and leads to its place in the docs, and an install that sleeps sends none", () => {
+  const page = readFileSync(new URL("../../docs/alarms.md", import.meta.url), "utf8");
+  const places = new Set([...page.matchAll(/^#+ (.+)$/gm)].map(([, h]) => h.toLowerCase().replace(/[^a-z0-9 -]/g, "").replaceAll(" ", "-")));
+  const linked = new Set();
+  for (const [id, a] of of("AWS::CloudWatch::Alarm")) {
+    const { AlarmDescription: says, TreatMissingData, AlarmActions } = a.Properties;
+    const at = says.match(/^[A-Z].+\. https:\/\/harborforclubs\.com\/docs\/alarms\/#([a-z-]+)$/)?.[1];
+    assert.ok(places.has(at), `${id}: ${says}`);
+    linked.add(at);
+    assert.ok(says.length <= 1024, id);
+    assert.equal(TreatMissingData, "notBreaching", id);
+    assert.deepEqual(AlarmActions, [{ Ref: "Alerts" }], id);
+    // AWS looks back a day at most, or seven when a period is an hour or more.
+    const each = a.Properties.Period ?? a.Properties.Metrics.find((m) => m.MetricStat).MetricStat.Period;
+    assert.ok(each * a.Properties.EvaluationPeriods <= (each < 3600 ? 86_400 : 604_800), id);
+  }
+  // What the docs explain is there, apart from the parts about the emails themselves.
+  const explained = [...page.split("## The alarms")[1].split(/^## /m)[0].matchAll(/^### (.+)$/gm)].map(([, h]) => h.toLowerCase().replaceAll(" ", "-"));
+  assert.deepEqual(explained.toSorted(), [...linked].toSorted());
+});
+
+test("only failing requests take an update back", () => {
+  assert.deepEqual(t.Outputs.FailingAlarm.Value, { "Fn::GetAtt": ["Failing", "Arn"] });
+  assert.equal(t.Resources.Failing.Properties.MetricName, "5xx");
+});
+
+test("one mail says that an alarm is over, and an update sends none about the others", () => {
+  const { FineAgain, AlertsPolicy } = t.Resources;
+  assert.ok(of("AWS::CloudWatch::Alarm").every(([, a]) => !a.Properties.OKActions));
+  assert.deepEqual(FineAgain.Properties.EventPattern.detail, { state: { value: ["OK"] }, previousState: { value: ["ALARM"] } });
+  assert.deepEqual(AlertsPolicy.Properties.PolicyDocument.Statement.map((s) => s.Principal.Service), ["cloudwatch.amazonaws.com", "events.amazonaws.com"]);
+  assert.ok(AlertsPolicy.Properties.PolicyDocument.Statement.every((s) => s.Condition && s.Action === "sns:Publish"));
+});
+
+test("a failure of the billing work calls for itself, and not a second time with the rest", () => {
+  const filters = of("AWS::Logs::MetricFilter").map(([, f]) => [f.Properties.MetricTransformations[0].MetricName, f.Properties.FilterPattern]);
+  assert.ok(filters.some(([name, says]) => name === "billing_work" && says === '{ $.fields.alarm = "billing_work" }'));
+  for (const [, says] of filters.filter(([name]) => name === "alarms")) assert.ok(says.includes('$.fields.alarm != "billing_work"'));
+  assert.equal(t.Resources.BillingWork.Properties.MetricName, "billing_work");
+  assert.equal(t.Resources.BillingWork.Condition, undefined);
+});
+
+test("the docs name the number of alarms, and what AWS charges for them", () => {
+  const read = (file) => readFileSync(new URL(`../../docs/${file}`, import.meta.url), "utf8");
+  const count = (...kinds) => {
+    const all = of("AWS::CloudWatch::Alarm").filter(([, a]) => !a.Condition || kinds.includes(a.Condition));
+    return [all.length, all.reduce((n, [, a]) => n + (a.Properties.Metrics?.filter((m) => m.MetricStat).length ?? 1), 0)];
+  };
+  const [alarms, numbers] = count("IsForAClub", "RunsByTheClock"), costs = read("costs.md");
+  assert.ok(costs.includes(`| ${alarms} alarms, Amazon CloudWatch |`) && costs.includes(`They look at ${numbers}, so $${(numbers / 10).toFixed(2)}.`), `${alarms} alarms on ${numbers} numbers`);
+  const [inDemo, seen] = count("MakesDatabases"), demo = read("demo.md");
+  assert.ok(demo.includes(`[${inDemo} alarms]`) && demo.includes(`look at ${seen} numbers`) && demo.includes(`| $${(seen / 10).toFixed(2)} |`), `${inDemo} alarms on ${seen} numbers`);
 });

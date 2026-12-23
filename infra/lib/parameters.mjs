@@ -110,6 +110,7 @@ export const conditions = {
   PointsItself: { "Fn::And": [{ Condition: "HasHostname" }, is("HostedZone", "")] },
   AccountInNames: is("AccountInNames", "on"),
   IsDemo: is("Demo", "on"),
+  RunsByTheClock: is("Demo", "off"),
   UpdatesItself: is("RolesBoundary", ""),
   HoldsMany: is("Hosting", "many"),
   HoldsOne: is("Hosting", "one"),

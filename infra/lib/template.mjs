@@ -15,6 +15,7 @@
  */
 import { allow, arn, assumedBy, att, bucketName, iam, NAME, policy, ref, s3, signInName, sub, tags, when } from "./names.mjs";
 import { conditions, metadata, parameters, rules } from "./parameters.mjs";
+import { alarms, GATEWAY } from "./alarms.mjs";
 import { access, ifMany, makesPools, PEOPLE } from "./access.mjs";
 
 const POSTGRES = "16.8";
@@ -100,11 +101,6 @@ export function template({ version, files, source, helper, updater, mailer }) {
         Effect: "Allow", Principal: { Service: "s3.amazonaws.com" }, Action: "sqs:SendMessage", Resource: att(id),
         Condition: { ArnEquals: { "aws:SourceArn": sub(s3("files")) }, StringEquals: { "aws:SourceAccount": ref("AWS::AccountId") } },
       }),
-    }, rest);
-    add(`${id}Stuck`, "AWS::CloudWatch::Alarm", {
-      AlarmName: sub(`${NAME}-${name}-stuck`), AlarmDescription: `Harbor gave up on work in ${name}. It is kept for 14 days in the holding queue.`,
-      Namespace: "AWS/SQS", MetricName: "ApproximateNumberOfMessagesVisible", Dimensions: [{ Name: "QueueName", Value: att(`${id}Holding`, "QueueName") }],
-      Statistic: "Maximum", Period: 300, EvaluationPeriods: 1, Threshold: 0, ComparisonOperator: "GreaterThanThreshold", TreatMissingData: "notBreaching", AlarmActions: [ref("Alerts")],
     }, rest);
   };
   queue("Jobs", "jobs", 960, 3);
@@ -203,7 +199,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   const rust = (role, environment = {}) => ({
     Runtime: "provided.al2023", Handler: "bootstrap", Code: { S3Bucket: sub(bucketName("release")), S3Key: programKey },
     Environment: { Variables: { HARBOR_ROLE: role, HARBOR_LOG: "info,sqlx=warn", HARBOR_BUCKET: sub(bucketName("files")), HARBOR_DEMO: ref("Demo"),
-      HARBOR_HOSTING: ref("Hosting"), HARBOR_HOSTNAME: when("HoldsMany", ref("Hostname")), HARBOR_INSTALL: when("HoldsMany", sub(NAME)), HARBOR_TEAM_FILES: when("HoldsMany", sub(TEAM_FILES)), ...environment } },
+      HARBOR_HOSTING: ref("Hosting"), HARBOR_HOSTNAME: when("HoldsMany", ref("Hostname")), HARBOR_INSTALL: when("HoldsMany", sub(NAME)), HARBOR_ALARMS: when("HoldsOne", sub(NAME)), HARBOR_TEAM_FILES: when("HoldsMany", sub(TEAM_FILES)), ...environment } },
   });
   // The door's own name, which AWS gives behind the id of a zone.
   const doorName = { "Fn::Select": [1, { "Fn::Split": [":", { "Fn::Select": [0, att("TeamDoor", "DnsEntries")] }] }] };
@@ -442,7 +438,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   add("Gateway", "AWS::ApiGatewayV2::Api", { Name: sub(NAME), ProtocolType: "HTTP", Tags: { "harbor:install": sub(NAME) } });
   add("GatewayLog", "AWS::Logs::LogGroup", { LogGroupName: sub(`/aws/apigateway/${NAME}`), RetentionInDays: 90, Tags: tags }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete" });
   add("GatewayStage", "AWS::ApiGatewayV2::Stage", {
-    ApiId: ref("Gateway"), StageName: "$default", AutoDeploy: true, DefaultRouteSettings: { ThrottlingBurstLimit: when("IsDemo", 100, 1000), ThrottlingRateLimit: when("IsDemo", 50, 500), DetailedMetricsEnabled: false },
+    ApiId: ref("Gateway"), StageName: "$default", AutoDeploy: true, DefaultRouteSettings: { ThrottlingBurstLimit: when("IsDemo", GATEWAY.demo.burst, GATEWAY.usual.burst), ThrottlingRateLimit: when("IsDemo", GATEWAY.demo.rate, GATEWAY.usual.rate), DetailedMetricsEnabled: false },
     AccessLogSettings: { DestinationArn: att("GatewayLog"), Format: '{"at":"$context.requestTime","id":"$context.requestId","method":"$context.httpMethod","status":"$context.status","ms":"$context.responseLatency","error":"$context.integrationErrorMessage"}' },
   });
   add("Integration", "AWS::ApiGatewayV2::Integration", { ApiId: ref("Gateway"), IntegrationType: "AWS_PROXY", IntegrationUri: att("Api"), PayloadFormatVersion: "2.0", TimeoutInMillis: 29500 });
@@ -513,21 +509,13 @@ export function template({ version, files, source, helper, updater, mailer }) {
   });
 
   // ------------------------------------------------------------------- alarms
-  const errors = (id, name, title, metric, periods, rest = {}) => add(id, "AWS::CloudWatch::Alarm", {
-    AlarmName: sub(`${NAME}-${name}`), AlarmDescription: title, ...metric, Statistic: "Sum", Period: 60, EvaluationPeriods: periods, DatapointsToAlarm: periods,
-    ComparisonOperator: "GreaterThanOrEqualToThreshold", TreatMissingData: "notBreaching", AlarmActions: [ref("Alerts")],
-  }, rest);
-  // An update that sets this off within ten minutes is taken back.
-  errors("Failing", "failing", "Harbor is failing requests.", { Namespace: "AWS/ApiGateway", MetricName: "5xx", Dimensions: [{ Name: "ApiId", Value: ref("Gateway") }], Threshold: 5 }, 2);
-  errors("WorkerFailing", "worker-failing", "Harbor's background work is failing.", { Namespace: "AWS/Lambda", MetricName: "Errors", Dimensions: [{ Name: "FunctionName", Value: ref("Worker") }], Threshold: 1 }, 1);
-
-  // What the program writes down as an alarm: a team whose update failed, a connection to the wrong database, no room for another team.
-  for (const id of ["Api", "Worker", "Keeper", "Directory", "Migrate"]) {
-    add(`${id}Alarms`, "AWS::Logs::MetricFilter", {
-      LogGroupName: ref(`${id}Log`), FilterPattern: '{ $.fields.alarm = "*" }', MetricTransformations: [{ MetricNamespace: sub(NAME), MetricName: "alarms", MetricValue: "1" }],
-    }, manyOnly);
-  }
-  errors("TeamTrouble", "team-trouble", "Something is wrong with a team. The logs of the functions say what, under alarm.", { Namespace: sub(NAME), MetricName: "alarms", Threshold: 1 }, 1, manyOnly);
+  alarms(add, out);
+  // What the program writes down as an alarm. For one organization it hands the number over itself (watch.rs).
+  const counted = (id, log, MetricName, FilterPattern) => add(id, "AWS::Logs::MetricFilter", {
+    LogGroupName: ref(log), FilterPattern, MetricTransformations: [{ MetricNamespace: sub(NAME), MetricName, MetricValue: "1" }],
+  }, manyOnly);
+  for (const id of ["Api", "Worker", "Keeper", "Directory", "Migrate"]) counted(`${id}Alarms`, `${id}Log`, "alarms", '{ ($.fields.alarm = "*") && ($.fields.alarm != "billing_work") }');
+  counted("BillingAlarms", "WorkerLog", "billing_work", '{ $.fields.alarm = "billing_work" }');
 
   Object.assign(out, access());
 

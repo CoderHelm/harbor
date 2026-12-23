@@ -45,4 +45,5 @@ pub mod sealed;
 pub mod signin;
 pub mod staff;
 pub mod updates;
+pub mod watch;
 pub mod web;
