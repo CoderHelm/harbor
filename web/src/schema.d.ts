@@ -2411,6 +2411,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/imports/{id}/balances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The balances that did not come in from the system of this import, and what was decided about each. One that a later import had right is not among them. */
+        get: operations["listBalancesOut"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/imports/{id}/balances/{balance}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide what becomes of a balance that did not come in. It is kept with your name and the reason. A key cannot decide it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["decideBalanceOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/imports/{id}/check": {
         parameters: {
             query?: never;
@@ -2491,6 +2528,26 @@ export interface paths {
         put?: never;
         /** Try answers without saving them. Shows people as they will be in Harbor. */
         post: operations["tryMapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/imports/{id}/never-billed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that nobody was ever billed for these memberships, although they began long ago.
+         * @description Files that wait to be loaded are checked again. Files that were loaded have to be sent again for these to come in.
+         */
+        post: operations["sayNeverBilled"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3751,6 +3808,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/moves/{id}/turns/{turn}/off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that the previous system bills none of these payers any more. Harbor charges nobody yet: first it compares an export made after this.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["sayBillingIsOff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/moves/{id}/turns/{turn}/payers": {
         parameters: {
             query?: never;
@@ -4337,6 +4414,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plans-for-sale": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The plans of a club on a day, with their published prices. */
+        get: operations["listPlansForSale"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/price-increases": {
         parameters: {
             query?: never;
@@ -4425,6 +4519,60 @@ export interface paths {
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["leaveOutOfPriceIncrease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/prices-for-new-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The draft prices for new members, with where each number comes from. */
+        get: operations["listPricesForNewMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/prices-for-new-members/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish these draft prices together, all of them or none. They count at once, for new members only.
+         *     It is your approval of each one that nobody has approved yet, so it is refused for one you changed yourself.
+         */
+        post: operations["publishPricesForNewMembers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/prices-for-new-members/step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How many plans have a price for new members, in words and numbers, and which have none. */
+        get: operations["readPricesForNewMembersStep"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5499,154 +5647,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/imports/{id}/balances": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The balances that did not come in from the system of this import, and what was decided about each. One that a later import had right is not among them. */
-        get: operations["listBalancesOut"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/imports/{id}/balances/{balance}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Decide what becomes of a balance that did not come in. It is kept with your name and the reason. A key cannot decide it.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["decideBalanceOut"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/imports/{id}/never-billed": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Say that nobody was ever billed for these memberships, although they began long ago.
-         * @description Files that wait to be loaded are checked again. Files that were loaded have to be sent again for these to come in.
-         */
-        post: operations["sayNeverBilled"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/moves/{id}/turns/{turn}/off": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Say that the previous system bills none of these payers any more. Harbor charges nobody yet: first it compares an export made after this.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["sayBillingIsOff"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/plans-for-sale": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The plans of a club on a day, with their published prices. */
-        get: operations["listPlansForSale"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/prices-for-new-members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The draft prices for new members, with where each number comes from. */
-        get: operations["listPricesForNewMembers"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/prices-for-new-members/publish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Publish these draft prices together, all of them or none. They count at once, for new members only.
-         *     It is your approval of each one that nobody has approved yet, so it is refused for one you changed yourself.
-         */
-        post: operations["publishPricesForNewMembers"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/prices-for-new-members/step": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** How many plans have a price for new members, in words and numbers, and which have none. */
-        get: operations["readPricesForNewMembersStep"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5862,6 +5862,13 @@ export interface components {
         AllHours: {
             hours: components["schemas"]["Hours"][];
         };
+        AllOff: {
+            /**
+             * Format: int64
+             * @description How many payers are on the list you worked through. Harbor refuses when its list has another number.
+             */
+            payers: number;
+        };
         /** @description Where Harbor and the last complete import do not agree. */
         Apart: {
             compared_with?: components["schemas"]["ComparedImport"] | null;
@@ -5956,6 +5963,16 @@ export interface components {
             /** @description `lead`, `assistant` or `cover`. Lead when it is left out. */
             role?: string | null;
         };
+        /** @description A lower price at the beginning. */
+        AtFirst: {
+            /** Format: int64 */
+            price_minor: number;
+            /**
+             * Format: date
+             * @description Its last day.
+             */
+            until: string;
+        };
         Attention: {
             code: string;
             /** Format: int64 */
@@ -5998,6 +6015,55 @@ export interface components {
          * @enum {string}
          */
         BalanceMeans: "owed" | "credit";
+        /** @description A balance that did not come in. */
+        BalanceOut: {
+            /**
+             * Format: int64
+             * @description Below zero is credit. Nothing when it cannot be read.
+             */
+            amount_minor?: number | null;
+            /** @description The amount as it is in the file. */
+            amount_text: string;
+            /** @description What several have in common. */
+            cause: string;
+            club?: string | null;
+            /** @description In what Harbor bills at that club. */
+            club_currency?: string | null;
+            /**
+             * Format: uuid
+             * @description Nothing when it cannot be told.
+             */
+            club_id?: string | null;
+            /** Format: uuid */
+            company_id?: string | null;
+            /** @description As the row says it. Empty when it does not. */
+            currency: string;
+            decided_by?: string | null;
+            /** @description `again` when it is to be loaded again corrected, `by_hand` when somebody entered it, and `left_out`. */
+            decision?: string | null;
+            /** Format: int64 */
+            entered_minor?: number | null;
+            file: string;
+            /**
+             * Format: int64
+             * @description What Harbor has as the opening balance of this payer there.
+             */
+            harbor_minor?: number | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            line: number;
+            /** @description The number of the row in the current system. Empty when it has none. */
+            old_id: string;
+            /** @description It holds the switch, and nobody charges its payer when it may be credit. */
+            open: boolean;
+            /** @description Whoever the row names, by name when Harbor has them. */
+            payer: string;
+            /** Format: uuid */
+            person_id?: string | null;
+            reason?: string | null;
+            why: string;
+        };
         Begin: {
             /** @description The address Harbor is open at, such as https://harbor.example.com */
             address: string;
@@ -7440,6 +7506,19 @@ export interface components {
             /** @description For `allow` after the payer had taken the permission back: how and when they agreed again. */
             reason: string;
         };
+        DecideBalance: {
+            /**
+             * Format: int64
+             * @description Only with `by_hand`: all this payer owes at this club. Below zero is credit. It takes the place of an opening balance Harbor has.
+             */
+            amount_minor?: number | null;
+            /**
+             * @description `again`: it is corrected in the current system and loaded again. The switch waits for that. `by_hand`: enter it now.
+             *     `left_out`: nobody is asked for it, and nobody gets it as credit.
+             */
+            decision: string;
+            reason: string;
+        };
         /** @description What the files do not say. */
         Defaults: {
             /** @default null */
@@ -7560,6 +7639,15 @@ export interface components {
         };
         DoConnection: {
             do: components["schemas"]["ConnectionAct"];
+        };
+        DraftLookedAt: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int32
+             * @description The version you looked at. A draft that changed since is not published.
+             */
+            version: number;
         };
         /** @description Exactly what a change would do. */
         Effect: {
@@ -9239,6 +9327,47 @@ export interface components {
             plan: string;
             state: string;
         };
+        /** @description What did not come in, and so is in no sum of `money`. */
+        MoneyOut: {
+            /**
+             * Format: int64
+             * @description Memberships that did not come in this time and that Harbor goes on billing as an earlier import left them.
+             */
+            as_before: number;
+            /**
+             * Format: int64
+             * @description Balances that did not come in, whoever owes them.
+             */
+            balances: number;
+            balances_sum: components["schemas"]["OwedOut"][];
+            /**
+             * Format: int64
+             * @description How many of those have no amount that can be read. They are not in the sum.
+             */
+            balances_unknown: number;
+            /** @description The clubs they are at, as far as that can be told. */
+            club_ids: string[];
+            /** @description For some of them it cannot be told. */
+            club_unknown: boolean;
+            /**
+             * Format: int64
+             * @description Memberships somebody pays for that did not come in. Harbor bills nobody for them.
+             */
+            memberships: number;
+            /** @description What whoever pays for them owes at that club by the balances that did come in. */
+            owed: components["schemas"]["OwedOut"][];
+            /**
+             * Format: int64
+             * @description How many of them name nobody who pays, or are of a load without balances. What is owed for them is not known.
+             */
+            owed_unknown: number;
+            /**
+             * Format: int64
+             * @description How many of them have no price that can be read, or more than one. They are in none of `prices`.
+             */
+            price_unknown: number;
+            prices: components["schemas"]["PriceOut"][];
+        };
         MoneyProof: {
             club: string;
             currency: string;
@@ -9366,6 +9495,18 @@ export interface components {
             must: boolean;
             /** @description The table it is about. Empty for the whole move. */
             table: string;
+        };
+        /** @description A membership that nobody was ever billed for, by the files. */
+        NeverBilled: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            /** @description Its number in the other system. */
+            id: string;
+            /** @description Who pays, by name. */
+            payer: string;
+            /** Format: date */
+            starts_on: string;
         };
         NewAccount: {
             /** Format: uuid */
@@ -9715,6 +9856,68 @@ export interface components {
             account_ids?: string[];
             /** @description `card` or `bank`. */
             kind: string;
+        };
+        /** @description A draft price that nobody can buy at yet. */
+        NewMemberPrice: {
+            /** Format: int64 */
+            amount_minor: number;
+            billing_cadence: string;
+            /** @description Who changed it last, when somebody has. */
+            changed_by?: string | null;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            may_change: boolean;
+            /** Format: int64 */
+            members: number;
+            /** @description Why you cannot publish it, in words. Missing when you can. */
+            not_publish?: string | null;
+            /** @description What the members who do not pay this amount pay, the most common first. Ten at most. */
+            others: components["schemas"]["PaidByOthers"][];
+            /**
+             * Format: int64
+             * @description How many do not pay this amount.
+             */
+            pay_else: number;
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+            source?: components["schemas"]["PriceSource"] | null;
+            status: components["schemas"]["ContentStatus"];
+            /**
+             * Format: int32
+             * @description The version of the draft, to send back when you change or publish it.
+             */
+            version: number;
+        };
+        NewMemberPrices: {
+            no_draft: components["schemas"]["NoPriceYet"][];
+            /** @description Plans for sale that have neither members nor a price, so there was no number to take. */
+            no_members: string[];
+            prices: components["schemas"]["NewMemberPrice"][];
+            step: components["schemas"]["NewMemberPricesStep"];
+        };
+        /** @description How far the prices for new members are, for a page that lists the steps of a move. */
+        NewMemberPricesStep: {
+            /** @description Whether each of them has a price, or had its draft thrown away on purpose. */
+            done: boolean;
+            /** @description The page to do it on. */
+            page: string;
+            /** Format: int64 */
+            published: number;
+            /** @description Such as "Prices for new members: 14 of 16 published." */
+            text: string;
+            /**
+             * Format: int64
+             * @description Plans with members, counted once for each club.
+             */
+            total: number;
+            /** @description What to say before a switch. Missing when every plan has its price. It is no reason to stop. */
+            warning?: string | null;
+            without: components["schemas"]["PlanWithoutPrice"][];
         };
         NewMembership: (components["schemas"]["SetPrice"] | null) & {
             /** Format: uuid */
@@ -10077,6 +10280,18 @@ export interface components {
             since?: string | null;
             /** @description The next delivery has to hold everything. */
             whole: boolean;
+        };
+        /** @description A plan with members at a club, and no price and no draft for it. */
+        NoPriceYet: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: int64 */
+            members: number;
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+            why: string;
         };
         NobodyCharges: {
             club: string;
@@ -10453,6 +10668,14 @@ export interface components {
             stands_still: components["schemas"]["StandsStill"][];
             totals: components["schemas"]["Totals"];
         };
+        /** @description Money that is owed, and credit apart from it, by currency. */
+        OwedOut: {
+            /** Format: int64 */
+            credit_minor: number;
+            currency: string;
+            /** Format: int64 */
+            owed_minor: number;
+        };
         OwnRole: {
             about: string;
             /** @description Null is every club. */
@@ -10490,6 +10713,13 @@ export interface components {
             /** Format: uuid */
             invoice_id: string;
             number: string;
+        };
+        PaidByOthers: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            /** Format: int64 */
+            members: number;
         };
         PaidDays: {
             /** Format: date */
@@ -11129,6 +11359,49 @@ export interface components {
             plan_id: string;
             tax_category: string;
         };
+        /** @description A plan somebody can join on, or why they cannot. */
+        PlanForSale: {
+            billing_cadence: string;
+            /** Format: int32 */
+            commitment_months?: number | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: int32 */
+            people_covered: number;
+            price?: components["schemas"]["PlanPrice"] | null;
+            /** @description Why it cannot be sold, when it has no price. */
+            why?: string | null;
+        };
+        /**
+         * @description What a plan costs somebody at a club from a day on, as it was published. The preview shows it, and
+         *     saving sends it back, so that nobody is charged a price that was not on the screen.
+         */
+        PlanPrice: {
+            /** @description One after another, from `on`. */
+            at_first: components["schemas"]["AtFirst"][];
+            currency: string;
+            /** @description Whether one of them stays. */
+            lasting: boolean;
+            /** @description The offers it is lower for. */
+            offers: string[];
+            /** Format: date */
+            on: string;
+            /**
+             * Format: int64
+             * @description The price of a period, once it is no longer lower for a while.
+             */
+            price_minor: number;
+            /** @description The published versions it was taken from, the plan's own price first. */
+            versions: string[];
+        };
+        PlanWithoutPrice: {
+            /** @description The names of the clubs where it has members and no published price. */
+            clubs: string[];
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+        };
         Planned: {
             /** Format: date */
             from: string;
@@ -11154,11 +11427,35 @@ export interface components {
             /** @description Whether the pretend bank says yes. */
             paid: boolean;
         };
+        /** @description The price of memberships that did not come in, by how often it is billed and by currency. */
+        PriceOut: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description `once`, `monthly` or `yearly`. Nothing when their plan is not known. */
+            cadence?: string | null;
+            currency: string;
+            /** Format: int64 */
+            memberships: number;
+        };
         PriceReason: {
             code: string;
             /** @description A membership at no cost, which someone has to approve. */
             is_free: boolean;
             name: string;
+        };
+        /** @description Where the number of a draft comes from. */
+        PriceSource: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description `newest` is what most of the last members to join pay, and `most` what most members pay. */
+            from: string;
+            /**
+             * Format: int64
+             * @description How many of them pay it.
+             */
+            members: number;
+            /** Format: int64 */
+            of: number;
         };
         PriceStep: {
             /** Format: int64 */
@@ -11329,6 +11626,9 @@ export interface components {
             next_run?: string | null;
             /** @description With `start`: only the ones that were not found to be right the last time. */
             only_open?: boolean;
+        };
+        PublishNewMemberPrices: {
+            prices: components["schemas"]["DraftLookedAt"][];
         };
         PublishReview: {
             items: components["schemas"]["Item"][];
@@ -12012,6 +12312,12 @@ export interface components {
             version: number;
             /** @description Why this member was picked. */
             why: string[];
+        };
+        SayNeverBilled: {
+            /** @description The memberships it is about, by their numbers in the other system. */
+            memberships: string[];
+            /** @description The name of whoever says it, as a signature. */
+            name: string;
         };
         SayNobodyShares: {
             /** @description The name of whoever says it, as a signature. */
@@ -13039,6 +13345,13 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** Format: date-time */
+            off_at?: string | null;
+            /**
+             * @description Who said that the previous system bills none of them any more. The export that is compared before the first charge
+             *     has to be made after that.
+             */
+            off_by?: string | null;
             /**
              * Format: int64
              * @description Changes made in Harbor that the other system does not have yet.
@@ -13064,13 +13377,6 @@ export interface components {
             /** @description `club`, `people` or `classes`. */
             what: string;
             why_back?: string | null;
-            /** Format: date-time */
-            off_at?: string | null;
-            /**
-             * @description Who said that the previous system bills none of them any more. The export that is compared before the first charge
-             *     has to be made after that.
-             */
-            off_by?: string | null;
         };
         /** @description A bill that has fallen due and that neither system is known to have made, or one that the last import says was made there. */
         Unbilled: {
@@ -13502,312 +13808,6 @@ export interface components {
             text: string;
             /** @description Sent back to say that the payer agreed to these words and no others. */
             version: string;
-        };
-        AllOff: {
-            /**
-             * Format: int64
-             * @description How many payers are on the list you worked through. Harbor refuses when its list has another number.
-             */
-            payers: number;
-        };
-        /** @description A lower price at the beginning. */
-        AtFirst: {
-            /** Format: int64 */
-            price_minor: number;
-            /**
-             * Format: date
-             * @description Its last day.
-             */
-            until: string;
-        };
-        /** @description A balance that did not come in. */
-        BalanceOut: {
-            /**
-             * Format: int64
-             * @description Below zero is credit. Nothing when it cannot be read.
-             */
-            amount_minor?: number | null;
-            /** @description The amount as it is in the file. */
-            amount_text: string;
-            /** @description What several have in common. */
-            cause: string;
-            club?: string | null;
-            /** @description In what Harbor bills at that club. */
-            club_currency?: string | null;
-            /**
-             * Format: uuid
-             * @description Nothing when it cannot be told.
-             */
-            club_id?: string | null;
-            /** Format: uuid */
-            company_id?: string | null;
-            /** @description As the row says it. Empty when it does not. */
-            currency: string;
-            decided_by?: string | null;
-            /** @description `again` when it is to be loaded again corrected, `by_hand` when somebody entered it, and `left_out`. */
-            decision?: string | null;
-            /** Format: int64 */
-            entered_minor?: number | null;
-            file: string;
-            /**
-             * Format: int64
-             * @description What Harbor has as the opening balance of this payer there.
-             */
-            harbor_minor?: number | null;
-            /** Format: uuid */
-            id: string;
-            /** Format: int64 */
-            line: number;
-            /** @description The number of the row in the current system. Empty when it has none. */
-            old_id: string;
-            /** @description It holds the switch, and nobody charges its payer when it may be credit. */
-            open: boolean;
-            /** @description Whoever the row names, by name when Harbor has them. */
-            payer: string;
-            /** Format: uuid */
-            person_id?: string | null;
-            reason?: string | null;
-            why: string;
-        };
-        DecideBalance: {
-            /**
-             * Format: int64
-             * @description Only with `by_hand`: all this payer owes at this club. Below zero is credit. It takes the place of an opening balance Harbor has.
-             */
-            amount_minor?: number | null;
-            /**
-             * @description `again`: it is corrected in the current system and loaded again. The switch waits for that. `by_hand`: enter it now.
-             *     `left_out`: nobody is asked for it, and nobody gets it as credit.
-             */
-            decision: string;
-            reason: string;
-        };
-        DraftLookedAt: {
-            /** Format: uuid */
-            id: string;
-            /**
-             * Format: int32
-             * @description The version you looked at. A draft that changed since is not published.
-             */
-            version: number;
-        };
-        /** @description What did not come in, and so is in no sum of `money`. */
-        MoneyOut: {
-            /**
-             * Format: int64
-             * @description Memberships that did not come in this time and that Harbor goes on billing as an earlier import left them.
-             */
-            as_before: number;
-            /**
-             * Format: int64
-             * @description Balances that did not come in, whoever owes them.
-             */
-            balances: number;
-            balances_sum: components["schemas"]["OwedOut"][];
-            /**
-             * Format: int64
-             * @description How many of those have no amount that can be read. They are not in the sum.
-             */
-            balances_unknown: number;
-            /** @description The clubs they are at, as far as that can be told. */
-            club_ids: string[];
-            /** @description For some of them it cannot be told. */
-            club_unknown: boolean;
-            /**
-             * Format: int64
-             * @description Memberships somebody pays for that did not come in. Harbor bills nobody for them.
-             */
-            memberships: number;
-            /** @description What whoever pays for them owes at that club by the balances that did come in. */
-            owed: components["schemas"]["OwedOut"][];
-            /**
-             * Format: int64
-             * @description How many of them name nobody who pays, or are of a load without balances. What is owed for them is not known.
-             */
-            owed_unknown: number;
-            /**
-             * Format: int64
-             * @description How many of them have no price that can be read, or more than one. They are in none of `prices`.
-             */
-            price_unknown: number;
-            prices: components["schemas"]["PriceOut"][];
-        };
-        /** @description A membership that nobody was ever billed for, by the files. */
-        NeverBilled: {
-            /** Format: int64 */
-            amount_minor: number;
-            currency: string;
-            /** @description Its number in the other system. */
-            id: string;
-            /** @description Who pays, by name. */
-            payer: string;
-            /** Format: date */
-            starts_on: string;
-        };
-        /** @description A draft price that nobody can buy at yet. */
-        NewMemberPrice: {
-            /** Format: int64 */
-            amount_minor: number;
-            billing_cadence: string;
-            /** @description Who changed it last, when somebody has. */
-            changed_by?: string | null;
-            club: string;
-            /** Format: uuid */
-            club_id: string;
-            currency: string;
-            /** Format: uuid */
-            id: string;
-            may_change: boolean;
-            /** Format: int64 */
-            members: number;
-            /** @description Why you cannot publish it, in words. Missing when you can. */
-            not_publish?: string | null;
-            /** @description What the members who do not pay this amount pay, the most common first. Ten at most. */
-            others: components["schemas"]["PaidByOthers"][];
-            /**
-             * Format: int64
-             * @description How many do not pay this amount.
-             */
-            pay_else: number;
-            plan: string;
-            /** Format: uuid */
-            plan_id: string;
-            source?: components["schemas"]["PriceSource"] | null;
-            status: components["schemas"]["ContentStatus"];
-            /**
-             * Format: int32
-             * @description The version of the draft, to send back when you change or publish it.
-             */
-            version: number;
-        };
-        NewMemberPrices: {
-            no_draft: components["schemas"]["NoPriceYet"][];
-            /** @description Plans for sale that have neither members nor a price, so there was no number to take. */
-            no_members: string[];
-            prices: components["schemas"]["NewMemberPrice"][];
-            step: components["schemas"]["NewMemberPricesStep"];
-        };
-        /** @description How far the prices for new members are, for a page that lists the steps of a move. */
-        NewMemberPricesStep: {
-            /** @description Whether each of them has a price, or had its draft thrown away on purpose. */
-            done: boolean;
-            /** @description The page to do it on. */
-            page: string;
-            /** Format: int64 */
-            published: number;
-            /** @description Such as "Prices for new members: 14 of 16 published." */
-            text: string;
-            /**
-             * Format: int64
-             * @description Plans with members, counted once for each club.
-             */
-            total: number;
-            /** @description What to say before a switch. Missing when every plan has its price. It is no reason to stop. */
-            warning?: string | null;
-            without: components["schemas"]["PlanWithoutPrice"][];
-        };
-        /** @description A plan with members at a club, and no price and no draft for it. */
-        NoPriceYet: {
-            club: string;
-            /** Format: uuid */
-            club_id: string;
-            /** Format: int64 */
-            members: number;
-            plan: string;
-            /** Format: uuid */
-            plan_id: string;
-            why: string;
-        };
-        /** @description Money that is owed, and credit apart from it, by currency. */
-        OwedOut: {
-            /** Format: int64 */
-            credit_minor: number;
-            currency: string;
-            /** Format: int64 */
-            owed_minor: number;
-        };
-        PaidByOthers: {
-            /** Format: int64 */
-            amount_minor: number;
-            currency: string;
-            /** Format: int64 */
-            members: number;
-        };
-        /** @description A plan somebody can join on, or why they cannot. */
-        PlanForSale: {
-            billing_cadence: string;
-            /** Format: int32 */
-            commitment_months?: number | null;
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /** Format: int32 */
-            people_covered: number;
-            price?: components["schemas"]["PlanPrice"] | null;
-            /** @description Why it cannot be sold, when it has no price. */
-            why?: string | null;
-        };
-        /**
-         * @description What a plan costs somebody at a club from a day on, as it was published. The preview shows it, and
-         *     saving sends it back, so that nobody is charged a price that was not on the screen.
-         */
-        PlanPrice: {
-            /** @description One after another, from `on`. */
-            at_first: components["schemas"]["AtFirst"][];
-            currency: string;
-            /** @description Whether one of them stays. */
-            lasting: boolean;
-            /** @description The offers it is lower for. */
-            offers: string[];
-            /** Format: date */
-            on: string;
-            /**
-             * Format: int64
-             * @description The price of a period, once it is no longer lower for a while.
-             */
-            price_minor: number;
-            /** @description The published versions it was taken from, the plan's own price first. */
-            versions: string[];
-        };
-        PlanWithoutPrice: {
-            /** @description The names of the clubs where it has members and no published price. */
-            clubs: string[];
-            plan: string;
-            /** Format: uuid */
-            plan_id: string;
-        };
-        /** @description The price of memberships that did not come in, by how often it is billed and by currency. */
-        PriceOut: {
-            /** Format: int64 */
-            amount_minor: number;
-            /** @description `once`, `monthly` or `yearly`. Nothing when their plan is not known. */
-            cadence?: string | null;
-            currency: string;
-            /** Format: int64 */
-            memberships: number;
-        };
-        /** @description Where the number of a draft comes from. */
-        PriceSource: {
-            /** Format: int64 */
-            amount_minor: number;
-            /** @description `newest` is what most of the last members to join pay, and `most` what most members pay. */
-            from: string;
-            /**
-             * Format: int64
-             * @description How many of them pay it.
-             */
-            members: number;
-            /** Format: int64 */
-            of: number;
-        };
-        PublishNewMemberPrices: {
-            prices: components["schemas"]["DraftLookedAt"][];
-        };
-        SayNeverBilled: {
-            /** @description The memberships it is about, by their numbers in the other system. */
-            memberships: string[];
-            /** @description The name of whoever says it, as a signature. */
-            name: string;
         };
     };
     responses: never;
@@ -19053,6 +19053,77 @@ export interface operations {
             };
         };
     };
+    listBalancesOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BalanceOut"][];
+                };
+            };
+        };
+    };
+    decideBalanceOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                balance: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideBalance"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BalanceOut"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     checkImport: {
         parameters: {
             query?: never;
@@ -19227,6 +19298,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Review"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sayNeverBilled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SayNeverBilled"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             422: {
@@ -21830,6 +21942,48 @@ export interface operations {
             };
         };
     };
+    sayBillingIsOff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AllOff"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Turn"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPayersToTakeOff: {
         parameters: {
             query?: never;
@@ -23021,6 +23175,37 @@ export interface operations {
             };
         };
     };
+    listPlansForSale: {
+        parameters: {
+            query: {
+                club_id: string;
+                /** @description The day it begins. Leave out for today. */
+                on?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanForSale"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPriceIncreases: {
         parameters: {
             query?: never;
@@ -23249,6 +23434,113 @@ export interface operations {
                 };
             };
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPricesForNewMembers: {
+        parameters: {
+            query?: {
+                /** @description Leave out for every club you look after. */
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewMemberPrices"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publishPricesForNewMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishNewMemberPrices"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewMemberPrices"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readPricesForNewMembersStep: {
+        parameters: {
+            query?: {
+                /** @description Leave out for every club you look after. */
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewMemberPricesStep"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25777,298 +26069,6 @@ export interface operations {
                 };
             };
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listBalancesOut: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BalanceOut"][];
-                };
-            };
-        };
-    };
-    decideBalanceOut: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                balance: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DecideBalance"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BalanceOut"][];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    sayNeverBilled: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SayNeverBilled"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Import"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    sayBillingIsOff: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                turn: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AllOff"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Turn"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listPlansForSale: {
-        parameters: {
-            query: {
-                club_id: string;
-                /** @description The day it begins. Leave out for today. */
-                on?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlanForSale"][];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listPricesForNewMembers: {
-        parameters: {
-            query?: {
-                /** @description Leave out for every club you look after. */
-                club_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NewMemberPrices"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    publishPricesForNewMembers: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PublishNewMemberPrices"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NewMemberPrices"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readPricesForNewMembersStep: {
-        parameters: {
-            query?: {
-                /** @description Leave out for every club you look after. */
-                club_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NewMemberPricesStep"];
-                };
-            };
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
