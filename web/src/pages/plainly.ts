@@ -85,6 +85,8 @@ const ofColumns: [string, Say][] = [
   ["is not a percent. Write it like 33.3333, with no sign", (c) => `${capital(the(c!))} is not a percent Harbor can read. Write it like 33.3333, without a percent sign.`],
   ["has more than 4 decimals", (c) => `${capital(the(c!))} can have four digits after the point at most.`],
   ["should be above 0 and up to 100", (c) => `${capital(the(c!))} should be more than 0 and not more than 100.`],
+  ["is not an amount. Write it like 129.00, with no symbol and no commas", (c) => `${capital(the(c!))} is not one Harbor can read. Write it like 129.00, without commas.`],
+  ["has more decimal places than {} allows ({})", (c, currency, places) => `${capital(the(c!))} has too many digits after the point. ${currency} has ${places === "0" ? "none" : places}.`],
   ["is not a date like 2030-01-31", (c) => `${capital(the(c!))} is not a date Harbor can read. Write it with the year first, like 2030-01-31.`],
 ];
 

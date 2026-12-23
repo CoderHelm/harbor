@@ -44,6 +44,13 @@ test("every reason the check gives has a sentence for people", () => {
   }
 });
 
+test("an amount that cannot be read has a sentence for people", () => {
+  const path = "harbor-core/src/money.rs";
+  const reasons = texts(read(path)).filter((t) => /Err\((?:format!\()?$/.test(t.before)).map(({ text, line }) => ({ line, text: `amount ${filled(text)}.` }));
+  expect(reasons.length).toBe(2);
+  expect(without(path, reasons)).toEqual([]);
+});
+
 test("a reason found while loading is a sentence, or has one", () => {
   const path = "harbor-server/src/imports.rs", source = read(path);
   const from = source.indexOf("fn refusal("), to = source.indexOf("fn save_problems(");
