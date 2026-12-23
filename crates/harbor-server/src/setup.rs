@@ -539,14 +539,14 @@ async fn look(app: &App, caller: &Caller, me: Uuid) -> Result<Setup> {
 }
 
 /// Every step of setting Harbor up, and how each one stands now.
-#[utoipa::path(get, path = "/v1/setup", operation_id = "readSetup", tag = "Setup", responses((status = 200, body = Setup)))]
+#[utoipa::path(get, path = "/v1/setup", operation_id = "readSetupSteps", tag = "Setup", responses((status = 200, body = Setup)))]
 pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Setup>> {
     let me = staff_only(&caller)?;
     Ok(Json(look(&app, &caller, me).await?))
 }
 
 /// Look at the address, the alarms and the backups again. The answer is there within a minute, under a later `checked_at`.
-#[utoipa::path(post, path = "/v1/setup/look", operation_id = "checkSetup", tag = "Setup", responses((status = 202), (status = 409, body = Problem)))]
+#[utoipa::path(post, path = "/v1/setup/look", operation_id = "checkSetupSteps", tag = "Setup", responses((status = 202), (status = 409, body = Problem)))]
 pub async fn ask(State(app): State<App>, caller: Caller) -> Result<StatusCode> {
     staff_only(&caller)?;
     if !here(&app, "address") {

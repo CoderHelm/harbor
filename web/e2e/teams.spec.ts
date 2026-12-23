@@ -195,7 +195,10 @@ test("a team is made, and whoever made it is in it", async () => {
 });
 
 test("the first club is added", async () => {
-  await page.getByRole("link", { name: /^Add a club/ }).click();
+  // What the people who run the server look after is no step here.
+  await expect(page.getByRole("table", { name: "Steps" })).not.toContainText("Backups");
+  await page.getByRole("table", { name: "Steps" }).getByRole("link", { name: "Your first club" }).click();
+  await page.getByRole("link", { name: "Add a club" }).click();
   await expect(page.getByLabel("Time zone")).toHaveValue("Europe/Amsterdam");
   await page.getByLabel("Name").fill("Tidewater North");
   await page.getByLabel("Country").selectOption("NL");

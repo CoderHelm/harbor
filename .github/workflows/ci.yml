@@ -123,6 +123,10 @@ jobs:
           export HARBOR_TEAMS_FILES="$RUNNER_TEMP/teams-files"
           DATABASE_URL="${DATABASE_URL%/*}/harbor_teams" HARBOR_FILES="$HARBOR_TEAMS_FILES" ./target/debug/harbor serve --teams teams.localhost:4627 --sign-up https://example.com/terms --listen 127.0.0.1:4627 > "$RUNNER_TEMP/teams.log" 2>&1 &
           curl --retry 90 --retry-delay 1 --retry-connrefused -fsS -H "Host: teams.localhost:4627" http://127.0.0.1:4627/v1/health
+          psql "$DATABASE_URL" -qc "CREATE DATABASE harbor_new"
+          export HARBOR_NEW_DATABASE="${DATABASE_URL%/*}/harbor_new"
+          DATABASE_URL="$HARBOR_NEW_DATABASE" HARBOR_FILES="$RUNNER_TEMP/new-files" ./target/debug/harbor serve --listen 127.0.0.1:4637 > "$RUNNER_TEMP/new.log" 2>&1 &
+          curl --retry 90 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4637/v1/health
           npm --prefix web test
       - name: Every page as a picture
         if: ${{ !cancelled() }}

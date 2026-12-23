@@ -15,6 +15,7 @@ import { Needs, NoRole } from "./pages/settings/entry";
 import { Profile } from "./pages/settings/profile";
 import { SignIn, signOut } from "./pages/sign-in";
 import { TeamBar } from "./pages/team";
+import { SettingUp } from "./pages/set-up";
 import { type Session, useSession } from "./session";
 import { applyTheme, type Theme, theme } from "./theme";
 import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Menu, Offline, Options, Page, Toasts, useLine } from "./ui";
@@ -77,6 +78,7 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
     <>
       <a className="skip" href="#main">Skip to content</a>
       {above}
+      <SettingUp />
       {!here?.alone && <Bars session={session} onFind={() => setFinding(true)} />}
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />

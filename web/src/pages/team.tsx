@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import api, { ask, sure } from "../api";
+import { ask, type Schemas, sure } from "../api";
 import { date } from "../format";
 import { frontDoor, HOSTED } from "../hosting";
 import { may, useSession } from "../session";
-import { Aside, Button, Columns, Dialog, Effect, Facts, Failed, Field, LinkButton, List, Loading, Page, Section, TextButton } from "../ui";
-import { useOptions } from "./settings/parts";
+import { Aside, Button, Dialog, Effect, Facts, Failed, Field, LinkButton, Loading, Page, Section, TextButton } from "../ui";
+import { FirstDay } from "./set-up";
 import "./demo.css";
 import "./team.css";
 
@@ -65,48 +65,21 @@ export function TeamBar() {
   );
 }
 
-/** What a new team does first. Shown until there is anybody in it. */
-export function FirstSteps({ clubs }: { clubs: number }) {
-  const session = useSession().data;
+/** What there is to do first. A new team can also look around among invented people. */
+export function FirstDayOf({ setup, clubs }: { setup: Schemas["Setup"]; clubs: number }) {
   const team = useTeam();
   const look = useInvented(true);
-  const invites = may(session, ["staff.manage"]);
-  const ways = useOptions().data?.ways ?? [];
-  const staff = useQuery({ queryKey: ["staff"], queryFn: () => ask(api.GET("/v1/staff")), enabled: invites });
-  const me = useQuery({ queryKey: ["profile"], queryFn: () => ask(api.GET("/v1/session/profile")) });
-  const set = me.data?.ways.some((w) => !w.provider_id);
-  const steps = [
-    { to: "/settings/clubs/new", name: "Add a club", about: "Its name, country and currency", needs: ["settings.manage"], done: clubs > 0 },
-    { to: "/move", name: "Bring your files", about: "Clubs, people and memberships from your old system", needs: ["imports.run"], done: false },
-    { to: "/settings/staff/invite", name: "Invite staff", about: "Everybody gets a sign in of their own", needs: ["staff.manage"], done: (staff.data?.length ?? 0) > 1 },
-    { to: "/account", name: "Set your password", about: set ? "You have signed in with it" : "An email with a first password is on its way to you", needs: [], off: !ways.some((w) => w.kind === "password"), done: set },
-    { to: "/settings/sign-in", name: "Sign in with Microsoft or Google", about: "Connect the accounts your staff already have", needs: ["settings.manage"], done: ways.some((w) => w.kind !== "password") },
-  ].filter((s) => !s.off && (!s.needs.length || may(session, s.needs)));
-  const list = (
-    <div className="first-steps">
-      <h2 className="hidden">First steps</h2>
-      <List
-        label="First steps" rows={steps} id={(s) => s.to} to={(s) => s.to} first="Step" name={(s) => s.name} sub={(s) => s.about}
-        columns={[{ name: "State", quiet: true, right: true, phone: true, cell: (s) => (s.done ? "Done" : <span className="link" aria-hidden="true">Start</span>) }]}
-      />
-    </div>
-  );
   return (
-    <Page title={`Welcome to ${team.data?.name ?? "Harbor"}`} about="Do these in any order. Nothing you bring in is saved until you have checked it.">
-      {clubs > 0 || team.data?.doing || !may(session, ["settings.manage"]) ? list : (
-        <Columns
-          aside={
-            <Aside title="Or look around first">
-              <p>Fill Harbor with invented clubs and members. One press takes them out again.</p>
-              {look.error && <Failed error={look.error} />}
-              <Button busy={look.isPending} onClick={() => look.mutate()}>Add invented people</Button>
-            </Aside>
-          }
-        >
-          {list}
-        </Columns>
+    <FirstDay
+      name={team.data?.name ?? "Harbor"} setup={setup}
+      beside={HOSTED && !clubs && !team.data?.doing && (
+        <Aside title="Or look around first">
+          <p>Fill Harbor with invented clubs and members. One press takes them out again.</p>
+          {look.error && <Failed error={look.error} />}
+          <Button busy={look.isPending} onClick={() => look.mutate()}>Add invented people</Button>
+        </Aside>
       )}
-    </Page>
+    />
   );
 }
 

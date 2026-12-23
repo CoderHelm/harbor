@@ -24,6 +24,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "export.started": return "Took a copy of everything";
     case "update.asked": return `Asked for the update to ${after.version}`;
+    case "setup.left": return "Left a step of the setup for later";
+    case "setup.taken_up": return "Took up a step of the setup again";
     case "content.started": return "Began a draft of";
     case "content.draft_started": return "Began a change to";
     case "content.draft_changed": return "Went on writing";
