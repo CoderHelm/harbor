@@ -311,10 +311,23 @@ CREATE FUNCTION billing.last_failure(payer uuid, since timestamptz) RETURNS bill
   ORDER BY f.lifted_at IS NULL AND f.next IN ('person', 'stop') DESC, f.updated_at DESC, f.id DESC LIMIT 1
 $$;
 
--- Whether the steps of a debt have come to one that a person has to take.
+-- Whether a person allowed charges again and none was tried since. The next one does not wait for a step.
+CREATE FUNCTION billing.try_allowed(payer uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.account_id = payer AND f.next IN ('person', 'stop') AND f.lifted_by ->> 'kind' <> 'harbor'
+      AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = payer AND p.tried_on IS NOT NULL AND p.created_at > f.lifted_at))
+    AND EXISTS (SELECT 1 FROM billing.account a JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL
+      JOIN billing.provider_account o ON o.club_id = a.club_id AND o.provider = m.provider AND o.state = 'on' AND m.kind = ANY (o.kinds)
+      WHERE a.id = payer AND a.collect = 'charge' AND billing.why_not(a.id, m.id, 'retry') IS NULL)
+$$;
+
+-- Whether a person has to do something about a debt, because its steps say so or because none is left.
 CREATE FUNCTION billing.needs_person(d billing.debt_case) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT d.promises_broken > 0 OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step s ON s.id = x.step_id WHERE x.case_id = d.id AND s.action = 'person')
-    OR EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.account_id = d.account_id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop'))
+  SELECT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.account_id = d.account_id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop'))
+    OR (NOT billing.try_allowed(d.account_id) AND (d.promises_broken > 0
+      OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step s ON s.id = x.step_id WHERE x.case_id = d.id AND s.action = 'person')
+      OR (d.promised_on IS NULL AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = d.account_id AND p.state IN ('sent', 'unknown', 'pending'))
+        AND NOT EXISTS (SELECT 1 FROM billing.debt_step s WHERE s.club_id = d.club_id AND s.ended_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done x WHERE x.case_id = d.id AND x.step_id = s.id)))))
 $$;
 
 CREATE FUNCTION billing.within_the_limits() RETURNS trigger LANGUAGE plpgsql AS $$

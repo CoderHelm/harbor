@@ -11,6 +11,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::failures::PERSON_LOOKS;
 use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{Began, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send};
@@ -166,7 +167,7 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
         None => {}
     }
     let days = (club.today - opened_on).num_days() as i32;
-    let due: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+    let mut due: Vec<(Option<Uuid>, String, Option<String>)> = sqlx::query_as(
         "SELECT id, action, message FROM billing.debt_step s WHERE club_id = $1 AND ended_at IS NULL AND after_days <= $2
            AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done WHERE case_id = $3 AND step_id = s.id) ORDER BY after_days, id",
     )
@@ -187,6 +188,10 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
         tx.commit().await?;
         return Ok(());
     }
+    let allowed: bool = sqlx::query_scalar("SELECT billing.try_allowed($1)").bind(account).fetch_one(&mut *tx).await?;
+    if allowed && !due.iter().any(|(_, action, _)| action == "retry") {
+        due.insert(0, (None, "retry".into(), None));
+    }
     let mut ask = None;
     for (step, action, message) in &due {
         let mut payment = None;
@@ -202,6 +207,8 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
                         }
                         // Nothing was tried, so this step and all that follow it stay due.
                         Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE) => break,
+                        // Due again once somebody has looked. The other steps go on.
+                        Began::No(PERSON_LOOKS) => continue,
                         Began::No(_) => {}
                     }
                 }
@@ -231,6 +238,7 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
             "person" => event(&mut tx, &actor, "debt.needs_a_person", ("account", account), 1, json!({ "debt_id": case })).await?,
             _ => {}
         }
+        let Some(step) = step else { continue };
         sqlx::query("INSERT INTO billing.debt_step_done (case_id, step_id, payment_id, done_on) VALUES ($1, $2, $3, $4)")
             .bind(case)
             .bind(step)
@@ -352,7 +360,7 @@ fn rows() -> String {
            l.state AS last_state, l.decline_text AS last_text, l.created_at AS last_at, coalesce(l.state IN ('sent', 'unknown', 'pending'), false) AS in_flight,
            (SELECT count(*) FROM billing.payment WHERE account_id = a.id AND created_at >= d.created_at - interval '1 minute' AND how IN ('card', 'bank')) AS tries,
            billing.needs_person(d) AS needs_person, w.cause, coalesce(m.kind, 'card') AS kind,
-           n.action AS next_action, greatest(d.opened_on + n.after_days, d.promised_on + 1) AS next_on,
+           CASE WHEN w.allowed THEN 'retry' ELSE n.action END AS next_action, greatest(d.promised_on + 1, CASE WHEN w.allowed THEN t.today ELSE d.opened_on + n.after_days END) AS next_on,
            (SELECT jsonb_build_object('id', w.id, 'amount_minor', w.amount_minor, 'reason', w.reason, 'by', w.asked_by ->> 'name', 'by_id', coalesce(w.asked_by -> 'made_by' ->> 'id', w.asked_by ->> 'id'))
               FROM billing.write_off w WHERE w.case_id = d.id AND w.state = 'asked') AS write_off,
            d.version
@@ -360,7 +368,7 @@ fn rows() -> String {
          CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
          LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL
          LEFT JOIN LATERAL (SELECT state, decline_text, created_at FROM billing.payment WHERE account_id = a.id AND how IN ('card', 'bank') AND cause <> 'history' ORDER BY id DESC LIMIT 1) l ON true
-         LEFT JOIN LATERAL billing.last_failure(a.id, d.created_at) w ON true
+         LEFT JOIN LATERAL (SELECT (billing.last_failure(a.id, d.created_at)).cause, billing.try_allowed(a.id) AS allowed) w ON true
          LEFT JOIN LATERAL (SELECT action, after_days FROM billing.debt_step s WHERE s.club_id = d.club_id AND s.ended_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done WHERE case_id = d.id AND step_id = s.id) ORDER BY after_days, id LIMIT 1) n ON true
          WHERE d.state = 'open'"

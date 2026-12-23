@@ -1190,7 +1190,6 @@ impl AtReader {
         let before = self.charged();
         for _ in 0..3 {
             sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 3").execute(&self.m.pool).await.unwrap();
-            sqlx::query("DELETE FROM billing.debt_step_done").execute(&self.m.pool).await.unwrap();
             self.nights(1).await;
         }
         assert_eq!(self.charged(), before);
@@ -1207,11 +1206,8 @@ impl AtReader {
         let held = self.m.get("/v1/billing/failures?held=true").await;
         assert_eq!((held.as_array().unwrap().len(), &held[0]["payment_id"]), (1, &json!(payment)));
         self.m.done("POST", &format!("/v1/billing/failures/{payment}"), json!({ "action": "allow", "reason": "It was never taken" })).await;
-        sqlx::query("DELETE FROM billing.debt_step_done").execute(&self.m.pool).await.unwrap();
-        self.nights(2).await;
-        let charged = self.charged();
-        assert!(charged > 0);
-        assert_eq!(charged + self.owes().await, LOCKER + PRICE);
+        self.nights(3).await;
+        assert_eq!((self.charged(), self.owes().await), (LOCKER + PRICE, 0));
     }
 
     /// What the payer owes, less their credit.
@@ -1498,7 +1494,6 @@ async fn a_person_lets_go_of_a_payment_nobody_answers_for(pool: PgPool) {
     let (_, state, look) = r.at_reader().await;
     assert_eq!((state.as_str(), look.is_some()), ("paid", true));
     assert_eq!(r.m.get("/v1/billing/failures?held=true").await, json!([]));
-    sqlx::query("DELETE FROM billing.debt_step_done").execute(&r.m.pool).await.unwrap();
     r.nights(3).await;
     assert_eq!((r.charged(), r.owes().await), (PRICE, 0));
 }
@@ -1601,7 +1596,6 @@ async fn a_charge_that_hangs(pool: PgPool, state: &str, days: i32, waits_for: &s
     }
     assert_eq!(m.fake.taken().len(), 0, "nothing is charged until somebody allows it");
     m.done("POST", &format!("/v1/billing/failures/{payment}"), json!({ "action": "allow", "reason": "It failed for certain" })).await;
-    sqlx::query("DELETE FROM billing.debt_step_done").execute(&m.pool).await.unwrap();
     for _ in 0..3 {
         harbor::billing::daily(&m.app).await;
         sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 3").execute(&m.pool).await.unwrap();
@@ -1617,6 +1611,88 @@ async fn a_charge_that_was_never_answered_can_be_let_go(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_charge_the_bank_never_ends_can_be_let_go(pool: PgPool) {
     a_charge_that_hangs(pool, "pending", 11, "ten days").await;
+}
+
+/// Two bills are owed. The club has no step that asks for a person, and all of its steps were over
+/// before somebody let go of a payment. Then somebody allows charges again.
+async fn after_the_last_step(pool: PgPool) -> (adyen_help::Mover, String) {
+    let (m, account) = owes_a_locker(pool).await;
+    m.done("POST", "/v1/invoices", json!({ "account_id": account, "lines": [{ "description": "Towels", "amount_minor": 500 }] })).await;
+    sqlx::query("UPDATE billing.debt_step SET ended_at = now() WHERE action = 'person'").execute(&m.pool).await.unwrap();
+    m.fake.books.lock().unwrap().mute = true;
+    let asked = m.done("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": LOCKER, "how": "stored" })).await;
+    let payment = asked["id"].as_str().unwrap();
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '3 days'").execute(&m.pool).await.unwrap();
+    m.done("POST", &format!("/v1/payments/{payment}/let-go"), json!({ "looked_there": true, "reason": "Not in their list" })).await;
+    m.fake.books.lock().unwrap().mute = false;
+    common::age_bills(&m.pool, m.club, 30).await;
+    harbor::billing::daily(&m.app).await;
+    let over = "INSERT INTO billing.debt_step_done (case_id, step_id, done_on) SELECT d.id, s.id, d.opened_on FROM billing.debt_case d JOIN billing.debt_step s ON s.club_id = d.club_id ON CONFLICT DO NOTHING";
+    assert!(sqlx::query(over).execute(&m.pool).await.unwrap().rows_affected() > 0);
+    harbor::billing::daily(&m.app).await;
+    assert_eq!(m.fake.taken().len(), 0, "nothing is charged until somebody allows it");
+    assert_eq!(m.get("/v1/billing/debts?filter=person").await["count"], 1);
+    (m, format!("/v1/billing/failures/{payment}"))
+}
+
+async fn days_go_by(m: &adyen_help::Mover) {
+    for _ in 0..4 {
+        harbor::billing::daily(&m.app).await;
+        sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 1").execute(&m.pool).await.unwrap();
+        sqlx::query("UPDATE billing.payment SET tried_on = tried_on - 1").execute(&m.pool).await.unwrap();
+    }
+}
+
+fn allow() -> Value {
+    json!({ "action": "allow", "reason": "It failed for certain" })
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_owed_is_charged_once_after_somebody_allows_it(pool: PgPool) {
+    let (m, path) = after_the_last_step(pool).await;
+    m.done("POST", &path, allow()).await;
+    assert_eq!(m.ask("POST", &path, allow()).await.status, StatusCode::CONFLICT);
+    let debt = m.get("/v1/billing/debts").await["debts"][0].clone();
+    assert_eq!((&debt["needs_person"], debt["next_action"].as_str()), (&json!(false), Some("retry")), "{debt}");
+    days_go_by(&m).await;
+    assert_eq!(m.fake.taken().iter().map(|t| t.amount).collect::<Vec<_>>(), [LOCKER + 500]);
+    assert_eq!(m.get("/v1/billing/debts").await["count"], 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn allowed_twice_while_harbor_charges_is_one_try(pool: PgPool) {
+    let (m, path) = after_the_last_step(pool).await;
+    let (one, two, ..) = tokio::join!(
+        m.ask("POST", &path, allow()),
+        m.ask("POST", &path, allow()),
+        harbor::billing::daily(&m.app),
+        harbor::billing::daily(&m.app),
+        harbor::billing::daily(&m.app),
+    );
+    let mut said = [one.status, two.status];
+    said.sort();
+    assert_eq!(said, [StatusCode::OK, StatusCode::CONFLICT]);
+    days_go_by(&m).await;
+    assert_eq!(m.fake.taken().iter().map(|t| t.amount).collect::<Vec<_>>(), [LOCKER + 500]);
+    assert_eq!(m.number("SELECT count(*) FROM billing.payment WHERE cause = 'retry'").await, 1);
+}
+
+/// Harbor has no try left for them, so somebody has to call.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_cannot_pay_after_somebody_allowed_it_is_on_a_list(pool: PgPool) {
+    let (m, path) = after_the_last_step(pool).await;
+    for stored in m.fake.books.lock().unwrap().stored.values_mut().flatten() {
+        stored["id"] = json!(format!("{}poor", stored["id"].as_str().unwrap()));
+    }
+    sqlx::query("UPDATE billing.payment_method SET token_ref = token_ref || 'poor'").execute(&m.pool).await.unwrap();
+    m.done("POST", &path, allow()).await;
+    days_go_by(&m).await;
+    assert_eq!(
+        (m.fake.taken().len(), m.number("SELECT count(*) FROM billing.payment WHERE cause = 'retry'").await),
+        (0, 1),
+        "one try, and not one every night"
+    );
+    assert_eq!(m.get("/v1/billing/debts?filter=person").await["count"], 1);
 }
 
 /// What payer `n` owes.
