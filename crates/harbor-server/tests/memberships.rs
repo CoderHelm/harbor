@@ -57,6 +57,37 @@ async fn joining_shows_the_price_first_and_then_sells_it(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn whoever_may_sign_counts_once_somebody_confirmed_it(pool: PgPool) {
+    let c = open(pool).await;
+    sqlx::query("INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'guardian', '{sign_for,view}')")
+        .bind(ADA)
+        .bind(DOT)
+        .execute(&c.pool)
+        .await
+        .unwrap();
+    let ask =
+        json!({ "plan_id": FAMILY, "club_id": NORTH, "holder_id": ADA, "covers": [DOT], "payer_id": ADA, "starts_on": day(0), "reason": "Moved to the area" });
+    let asked_for = async || {
+        let list = c.desk.get("/v1/people?standing=no_guardian").await.body;
+        let first = c.desk.get("/v1/overview").await.body;
+        let quote = c.desk.send("POST", "/v1/memberships/preview", Some(ask.clone())).await.body;
+        assert!(list.is_object() && first["attention"].is_array() && quote["warnings"].is_array(), "{list} {first} {quote}");
+        (
+            list.to_string().contains(DOT),
+            first["attention"].as_array().unwrap().iter().any(|a| a["code"] == "no_guardian" && a["count"] == 1),
+            quote["warnings"].to_string().contains("Dot Moss is under 18 and nobody is confirmed who can sign for them"),
+        )
+    };
+    assert_eq!(asked_for().await, (true, true, true));
+    let (tie,): (uuid::Uuid,) = sqlx::query_as("SELECT id FROM people.relationship").fetch_one(&c.pool).await.unwrap();
+    let less = c.send("PATCH", &format!("/v1/relationships/{tie}"), Some(1), json!({ "rights": ["sign_for"] })).await;
+    assert_eq!((less.status.as_u16(), &less.body["unconfirmed"]), (200, &json!(true)), "{}", less.body);
+    assert_eq!(asked_for().await, (true, true, true));
+    sqlx::query("UPDATE people.relationship SET confirmed = true").execute(&c.pool).await.unwrap();
+    assert_eq!(asked_for().await, (false, false, false));
+}
+
+#[sqlx::test]
 async fn joining_is_refused_with_the_reason(pool: PgPool) {
     let c = open(pool).await;
     let ask = |over: Value| {

@@ -338,6 +338,17 @@ ALTER TABLE people.relationship ADD COLUMN confirmed boolean NOT NULL DEFAULT fa
 DROP TRIGGER relationship_run_by ON people.relationship;
 CREATE TRIGGER relationship_run_by BEFORE INSERT OR UPDATE OF from_person_id, to_person_id, kind, rights, starts_on, ends_on ON people.relationship
   FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people', 'to_person_id');
+-- A program from before this can run over the same database and gives more rights without a word about them. So a tie that
+-- becomes more than what somebody confirmed waits again, until a statement of its own says that a person stands behind it.
+CREATE FUNCTION people.waits_again() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.confirmed := false;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER relationship_grows BEFORE UPDATE ON people.relationship FOR EACH ROW
+  WHEN (OLD.confirmed AND NEW.confirmed AND (NOT NEW.rights <@ OLD.rights OR NEW.from_person_id <> OLD.from_person_id OR NEW.to_person_id <> OLD.to_person_id
+    OR coalesce(NEW.starts_on, '-infinity') < coalesce(OLD.starts_on, '-infinity') OR coalesce(NEW.ends_on, 'infinity') > coalesce(OLD.ends_on, 'infinity')))
+  EXECUTE FUNCTION people.waits_again();
 -- Of those that are here already, only what somebody at the club gave and that is as it was then.
 UPDATE people.relationship t SET confirmed = true WHERE rights <> '{}' AND version = 1 AND EXISTS (SELECT 1 FROM platform.audit_log l
   WHERE l.person_id = t.to_person_id AND l.action = 'relationship.added' AND l.subject_id = t.id AND l.occurred_at = t.created_at AND l.actor ->> 'kind' = 'staff');

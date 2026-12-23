@@ -613,6 +613,13 @@ pub(crate) async fn hold_tie(db: &mut PgConnection, id: Uuid) -> Result<TieMade>
     tie(db, id).await
 }
 
+/// Writes that a person stands behind these rights as they are. The database takes that back whenever they become more, so it
+/// is written after them.
+pub(crate) async fn sure(db: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
+    sqlx::query("UPDATE people.relationship SET confirmed = true WHERE id = ANY($1) AND NOT confirmed").bind(ids).execute(db).await?;
+    Ok(())
+}
+
 /// From now on their holders can use these rights. It is no other version of the tie, so that an import does not take it for
 /// a change of what the files said. `how` says how it is known, for the record of both.
 pub(crate) async fn confirm_ties(db: &mut PgConnection, by: &Value, ids: &[Uuid], how: &Value) -> Result<()> {
@@ -752,8 +759,12 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    // Both, so that neither record is made one with another meanwhile.
+    people::lock(tx, &[body.from_person_id, body.to_person_id]).await?;
     for (field, person) in [("from_person_id", body.from_person_id), ("to_person_id", body.to_person_id)] {
-        people::known_at(tx, person, &clubs).await.map_err(people::no_such(field))?;
+        if people::known_at(tx, person, &clubs).await.map_err(people::no_such(field))? != person {
+            return Err(Error::invalid(field, "Their record was made one with another. Look for them again."));
+        }
     }
     let (from, to) = (full_name(tx, body.from_person_id).await?, full_name(tx, body.to_person_id).await?);
     let kind: Option<(String, Vec<String>)> =
@@ -829,13 +840,15 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
     }
     let (from, to) = (full_name(tx, before.from_person_id).await?, full_name(tx, before.to_person_id).await?);
     old_enough(tx, before.from_person_id, &from, &given).await?;
-    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = CASE WHEN $3::date IS NOT NULL THEN greatest($3, starts_on) END, confirmed = confirmed OR $4, version = version + 1, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = CASE WHEN $3::date IS NOT NULL THEN greatest($3, starts_on) END, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(&given)
         .bind(body.ends_on)
-        .bind(more)
         .execute(&mut **tx)
         .await?;
+    if more {
+        sure(tx, &[id]).await?;
+    }
     let made = tie(tx, id).await?;
     let until = made.ends_on.map_or(String::new(), |d| format!(", until {d}"));
     let was = json!({ "rights": before.rights, "ends_on": before.ends_on });

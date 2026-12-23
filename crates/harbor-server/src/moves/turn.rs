@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::handback::{self, Scope, Snapshot};
 use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, one, shares, steps};
 use crate::app::{App, Job};
+use crate::asks;
 use crate::auth::Caller;
 use crate::billing::{debts, invoices, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
@@ -1128,6 +1129,17 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path((id, at)): Path
     let about = hold(tx, &caller, "people.write", id).await?;
     let source = about.source()?;
     no_load(tx, source).await?;
+    if body.state == "theirs" {
+        // People before the change that names them, as when two records are made one.
+        let row: Option<(String, Uuid)> = sqlx::query_as("SELECT file, harbor_id FROM platform.move_change WHERE move_id = $1 AND id = $2")
+            .bind(id)
+            .bind(at)
+            .fetch_optional(&mut **tx)
+            .await?;
+        if let Some((file, row)) = row {
+            asks::hold_people_of(tx, &file, &[], &[row]).await?;
+        }
+    }
     let sql = format!("{CHANGES} AND c.id = $2 FOR UPDATE OF c");
     let read = || sqlx::query_as::<_, ChangeBack>(crate::db::fixed(sql.clone())).bind(id).bind(at);
     let before = read().fetch_optional(&mut **tx).await?.ok_or_else(|| Error::not_found("change"))?;

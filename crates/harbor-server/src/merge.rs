@@ -1,7 +1,7 @@
 //! Making two records of one person one. The old record stays, closed, and points at the one that
 //! was kept, so its id goes on working everywhere.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -19,7 +19,7 @@ use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::schedule::{By, joining};
-use crate::{emails, memberships};
+use crate::{emails, family, memberships, people};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Side {
@@ -261,7 +261,7 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let tx = &mut change.tx;
     let gone = body.other_id;
     joining::hold(tx, id, gone).await?;
-    // Always locked in one order, so two merges of the same people wait and never lock up.
+    hold_family(tx, id, gone).await?;
     let locked: Vec<(Uuid, i32)> =
         sqlx::query_as("SELECT id, version FROM people.person WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(vec![id, gone]).fetch_all(&mut **tx).await?;
     let both = pair(tx, id, gone).await?;
@@ -367,6 +367,26 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     change.finish(&app, answer).await
 }
 
+/// Takes both records and everybody they have a tie with, in the order everybody takes people. Whoever changes one of these
+/// ties holds both of its ends.
+async fn hold_family(db: &mut PgConnection, id: Uuid, gone: Uuid) -> Result<()> {
+    let mut held = HashSet::new();
+    loop {
+        let who: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT unnest(ARRAY[$1, $2]::uuid[]) UNION SELECT unnest(ARRAY[from_person_id, to_person_id]) FROM people.relationship WHERE from_person_id IN ($1, $2) OR to_person_id IN ($1, $2)",
+        )
+        .bind(id)
+        .bind(gone)
+        .fetch_all(&mut *db)
+        .await?;
+        if who.iter().all(|p| held.contains(p)) {
+            return Ok(());
+        }
+        people::lock(db, &who).await?;
+        held.extend(who);
+    }
+}
+
 /// Nobody stays signed in, since the record they are signed in to becomes more than it was. What they had set up
 /// stood on one of the two alone, so they do that again.
 async fn sign_ins(db: &mut PgConnection, id: Uuid, gone: Uuid) -> Result<()> {
@@ -467,20 +487,28 @@ async fn ties(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, id: Uuid
         .execute(&mut *db)
         .await?;
     for (mine, theirs) in [("from_person_id", "to_person_id"), ("to_person_id", "from_person_id")] {
-        // The same tie to the same person twice becomes one with the rights of both.
+        // The same tie to the same person twice becomes one with the rights of both, and is confirmed when both were.
         let join = format!(
-            "UPDATE people.relationship k SET rights = (SELECT array_agg(DISTINCT x) FROM unnest(k.rights || g.rights) x), ends_on = CASE WHEN k.ends_on IS NULL OR g.ends_on IS NULL THEN NULL ELSE greatest(k.ends_on, g.ends_on) END,
-               confirmed = (k.confirmed OR k.rights = '{{}}') AND (g.confirmed OR g.rights = '{{}}'), version = k.version + 1, updated_at = now() FROM people.relationship g
+            "WITH pairs AS (SELECT k.id, g.id AS gone, (k.confirmed OR k.rights = '{{}}') AND (g.confirmed OR g.rights = '{{}}') AS sure FROM people.relationship k
+               JOIN people.relationship g ON g.{theirs} = k.{theirs} AND g.kind = k.kind WHERE k.{mine} = $1 AND g.{mine} = $2),
+             made AS (UPDATE people.relationship k SET rights = (SELECT array_agg(DISTINCT x) FROM unnest(k.rights || g.rights) x), ends_on = CASE WHEN k.ends_on IS NULL OR g.ends_on IS NULL THEN NULL ELSE greatest(k.ends_on, g.ends_on) END,
+               confirmed = false, version = k.version + 1, updated_at = now() FROM people.relationship g
              WHERE k.{mine} = $1 AND g.{mine} = $2 AND g.{theirs} = k.{theirs} AND g.kind = k.kind AND g.{theirs} <> $1
-               AND (k.ends_on IS NULL OR k.ends_on >= platform.today(NULL)) AND (g.ends_on IS NULL OR g.ends_on >= platform.today(NULL)) RETURNING g.id"
+               AND (k.ends_on IS NULL OR k.ends_on >= platform.today(NULL)) AND (g.ends_on IS NULL OR g.ends_on >= platform.today(NULL)) RETURNING k.id, g.id AS gone)
+             SELECT gone, id, sure FROM made JOIN pairs USING (id, gone)"
         );
-        let double: Vec<(Uuid,)> = sqlx::query_as(fixed(join)).bind(id).bind(gone).fetch_all(&mut *db).await?;
+        let double: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(fixed(join)).bind(id).bind(gone).fetch_all(&mut *db).await?;
         sqlx::query("UPDATE people.relationship SET rights = '{}', ends_on = greatest(platform.today(NULL) - 1, starts_on), version = version + 1, updated_at = now() WHERE id = ANY($1)")
-            .bind(double.into_iter().map(|d| d.0).collect::<Vec<_>>())
+            .bind(double.iter().map(|d| d.0).collect::<Vec<_>>())
             .execute(&mut *db)
             .await?;
+        let mut sure: Vec<Uuid> = double.iter().filter(|d| d.2).map(|d| d.1).collect();
+        // The others go on under the kept record as they were.
+        let others = format!("SELECT id FROM people.relationship WHERE {mine} = $2 AND {theirs} <> $1 AND confirmed");
+        sure.extend(sqlx::query_scalar::<_, Uuid>(fixed(others)).bind(id).bind(gone).fetch_all(&mut *db).await?);
         let sql = format!("UPDATE people.relationship SET {mine} = $1, version = version + 1, updated_at = now() WHERE {mine} = $2 AND {theirs} <> $1");
         let n = sqlx::query(fixed(sql)).bind(id).bind(gone).execute(&mut *db).await?.rows_affected();
+        family::sure(db, &sure).await?;
         *moved.entry("people.relationship".into()).or_default() += n;
     }
     Ok(())

@@ -1219,6 +1219,9 @@ async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
         assert!(stands(&token).await, "{sql}");
     }
 
+    // More rights than somebody confirmed wait, so somebody does that again here and below.
+    let sure = "UPDATE people.relationship SET confirmed = true";
+    run(sure).await;
     // Their email ended above, so somebody has to say again whose it is.
     run(&format!("INSERT INTO people.email_decision (person_id, email, decided_by) VALUES ('{ada}', 'ada@example.com', '{{}}')")).await;
     // Losing a right over a child ends that at once, and leaves the adult signed in for the others.
@@ -1250,6 +1253,7 @@ async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
         run(&sql).await;
         assert_eq!(children().await, one, "{sql}");
         run(&undo).await;
+        run(sure).await;
     }
 }
 

@@ -60,10 +60,13 @@ pub(crate) async fn all_agree(db: &mut PgConnection, caller: &Caller, person: Uu
     ))
 }
 
-/// Writes down who decided that these emails are theirs.
+/// Writes down who decided that these emails are theirs. Whoever ends one of them at this moment is waited for, since what
+/// was decided ends with it.
 pub(crate) async fn keep(db: &mut PgConnection, person: Uuid, emails: &[String], by: &Value) -> Result<()> {
     sqlx::query(
-        "INSERT INTO people.email_decision (person_id, email, decided_by) SELECT DISTINCT $1::uuid, lower(e), $3::jsonb FROM unnest($2::text[]) e
+        "WITH live AS (SELECT lower(value) AS email FROM people.person_contact
+           WHERE person_id = $1 AND kind = 'email' AND ended_at IS NULL AND lower(value) = ANY(SELECT lower(e) FROM unnest($2::text[]) e) ORDER BY id FOR SHARE)
+         INSERT INTO people.email_decision (person_id, email, decided_by) SELECT DISTINCT $1::uuid, email, $3::jsonb FROM live
          ON CONFLICT (person_id, email) DO NOTHING",
     )
     .bind(person)

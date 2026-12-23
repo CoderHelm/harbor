@@ -140,8 +140,8 @@ impl Said {
 
 /// Rows that give more than the files say, since a change made in Harbor was set beside them. Nobody has said that, so
 /// they wait like those of a key.
-async fn more_than_said(db: &mut PgConnection, rows: &[(Uuid, &mut Value)], said: &Said) -> Result<HashSet<Uuid>> {
-    if said.ties.is_empty() {
+async fn more_than_said(db: &mut PgConnection, file: &str, rows: &[(Uuid, &mut Value)], said: &Said) -> Result<HashSet<Uuid>> {
+    if file != "relationships" || rows.is_empty() {
         return Ok(HashSet::new());
     }
     let (usual, today) = (usual_rights(db).await?, crate::db::today(db, None).await?);
@@ -163,11 +163,19 @@ async fn more_than_said(db: &mut PgConnection, rows: &[(Uuid, &mut Value)], said
 /// and make an adult together. People come before their emails, places, ties and waiting rows everywhere, so that two who
 /// want the same ones never wait for each other. `named` are those in the rows, and `rows` those that are here already.
 pub(crate) async fn hold_people_of(db: &mut PgConnection, file: &str, named: &[Uuid], rows: &[Uuid]) -> Result<()> {
-    if ASKED.contains(&file) {
-        let who = people_of(db, file, named, rows).await?;
-        people::lock(db, &who).await?;
+    if !ASKED.contains(&file) {
+        return Ok(());
     }
-    Ok(())
+    let mut held = HashSet::new();
+    loop {
+        // Two records can be made one while this waits, and then a row is somebody else's.
+        let who = people_of(db, file, named, rows).await?;
+        if who.iter().all(|p| held.contains(p)) {
+            return Ok(());
+        }
+        people::lock(db, &who).await?;
+        held.extend(who);
+    }
 }
 
 async fn people_of(db: &mut PgConnection, file: &str, named: &[Uuid], rows: &[Uuid]) -> Result<Vec<Uuid>> {
@@ -222,7 +230,7 @@ pub(crate) async fn hold_back(
         .fetch_all(&mut *db)
         .await?;
     let holder = |row: &Value| row["from_person_id"].as_str().and_then(|p| p.parse().ok()).is_some_and(|p| unsure.contains(&p));
-    let more = more_than_said(db, &rows, &said).await?;
+    let more = if decided_by.is_some() { more_than_said(db, file, &rows, &said).await? } else { HashSet::new() };
     said.only_new(db).await?;
     let (mut wait, decided): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(id, row)| decided_by.is_none() || holder(row) || more.contains(id));
     let mut copies: Vec<(Uuid, Value)> = decided.into_iter().map(|(id, row)| (id, row.clone())).collect();
@@ -308,8 +316,8 @@ async fn hold_emails(db: &mut PgConnection, batch: Uuid, rows: &mut [(Uuid, &mut
         "SELECT x.id, x.person, x.email, ARRAY(SELECT lower(c.value) FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL ORDER BY c.is_primary DESC, c.id) AS before,
            people.acts_for(p.id) <> '{}' OR EXISTS (SELECT 1 FROM platform.import_ask a WHERE a.file = 'relationships' AND a.settled_at IS NULL AND a.wants ->> 'from_person_id' = p.id::text)
              OR EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND lower(c.value) = x.email AND c.ended_at = c.created_at) AS holds,
-           p.created_at < b.created_at AS known, to_jsonb(t) AS now, coalesce(t.ended_at = t.created_at, false) AS waits
-         FROM unnest($2::uuid[], $3::uuid[], $4::text[]) x(id, person, email) JOIN people.person p ON p.id = x.person JOIN platform.import_batch b ON b.id = $1
+           NOT EXISTS (SELECT 1 FROM platform.import_record r WHERE r.target_id = p.id AND r.file = 'people' AND r.batch_id = $1 AND r.target_version = 1) AS known, to_jsonb(t) AS now, coalesce(t.ended_at = t.created_at, false) AS waits
+         FROM unnest($2::uuid[], $3::uuid[], $4::text[]) x(id, person, email) JOIN people.person p ON p.id = x.person
          LEFT JOIN people.person_contact t ON t.id = x.id
          WHERE (t.ended_at IS NULL OR t.ended_at = t.created_at)
            AND NOT EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = x.email)",
@@ -443,7 +451,9 @@ impl Held {
         let turned = |adult: bool| Ask { stands: json!({ "adult_said": !adult }), wants: json!({ "adult_said": adult }) };
         if let Some(by) = decided_by {
             decide_emails(db, batch, by, self.said.emails, &self.emails).await?;
-            decide_ties(db, batch, by, self.said.ties).await?;
+            // The line about what was allowed tells of these already.
+            let told = self.allowed.iter().filter(|a| a.file == "relationships" && ids.contains(&a.target_id)).map(|a| a.target_id).collect();
+            decide_ties(db, batch, by, self.said.ties, &told).await?;
             let now: Vec<(Uuid, bool)> = sqlx::query_as(
                 "SELECT p.id, people.is_adult(p) FROM people.person p WHERE p.id = ANY($1::uuid[] || $2::uuid[]) AND people.is_adult(p) = (p.id = ANY($1)) AND p.birth_date IS NULL AND p.adult_said IS NULL",
             )
@@ -497,11 +507,13 @@ async fn decide_emails(db: &mut PgConnection, batch: Uuid, by: &Value, rows: Vec
         return Ok(());
     }
     let decided: Vec<(Uuid, String, bool)> = sqlx::query_as(
-        "WITH made AS (INSERT INTO people.email_decision (person_id, email, decided_by)
-           SELECT DISTINCT c.person_id, x.email, $5::jsonb FROM unnest($2::uuid[], $3::uuid[], $4::text[]) x(id, person, email)
+        "WITH live AS (SELECT c.person_id, x.email FROM unnest($2::uuid[], $3::uuid[], $4::text[]) x(id, person, email)
              JOIN people.person_contact c ON c.id = x.id AND c.person_id = x.person AND c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = x.email
-           ON CONFLICT (person_id, email) DO NOTHING RETURNING person_id, email)
-         SELECT m.person_id, m.email, p.created_at < b.created_at FROM made m JOIN people.person p ON p.id = m.person_id JOIN platform.import_batch b ON b.id = $1",
+             ORDER BY c.id FOR SHARE OF c),
+           made AS (INSERT INTO people.email_decision (person_id, email, decided_by) SELECT DISTINCT person_id, email, $5::jsonb FROM live
+             ON CONFLICT (person_id, email) DO NOTHING RETURNING person_id, email)
+         SELECT m.person_id, m.email, NOT EXISTS (SELECT 1 FROM platform.import_record r WHERE r.target_id = m.person_id AND r.file = 'people' AND r.batch_id = $1 AND r.target_version = 1)
+         FROM made m",
     )
     .bind(batch)
     .bind(rows.iter().map(|r| r.0).collect::<Vec<_>>())
@@ -519,36 +531,30 @@ async fn decide_emails(db: &mut PgConnection, batch: Uuid, by: &Value, rows: Vec
 
 const CAME: &str = "It came with an import";
 
-/// Whoever decides about files confirms the rights in them, where those that stand are no more than the files give.
-async fn decide_ties(db: &mut PgConnection, batch: Uuid, by: &Value, rows: Vec<(Uuid, Value)>) -> Result<()> {
+/// Whoever decides about files confirms the rights in them, where those that stand are no more than the files give. Those
+/// that were `told` of already are not told again.
+async fn decide_ties(db: &mut PgConnection, batch: Uuid, by: &Value, rows: Vec<(Uuid, Value)>, told: &HashSet<Uuid>) -> Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
-    #[derive(FromRow)]
-    struct Open {
-        #[sqlx(flatten)]
-        now: Standing,
-        known: bool,
-    }
-    let sql = "SELECT id, from_person_id, to_person_id, kind, rights, starts_on, ends_on, created_at < (SELECT b.created_at FROM platform.import_batch b WHERE b.id = $2) AS known FROM people.relationship
+    let sql = "SELECT id, from_person_id, to_person_id, kind, rights, starts_on, ends_on FROM people.relationship
        WHERE id = ANY($1) AND NOT confirmed AND rights <> '{}' AND (ends_on IS NULL OR ends_on >= platform.today(NULL)) FOR UPDATE";
-    let open: Vec<Open> = sqlx::query_as(sql).bind(rows.iter().map(|r| r.0).collect::<Vec<_>>()).bind(batch).fetch_all(&mut *db).await?;
+    let open: Vec<Standing> = sqlx::query_as(sql).bind(rows.iter().map(|r| r.0).collect::<Vec<_>>()).fetch_all(&mut *db).await?;
     if open.is_empty() {
         return Ok(());
     }
-    let open: HashMap<Uuid, Open> = open.into_iter().map(|o| (o.now.id, o)).collect();
+    let open: HashMap<Uuid, Tie> = open.into_iter().map(|o| (o.id, o.tie)).collect();
     let (usual, today) = (usual_rights(db).await?, crate::db::today(db, None).await?);
-    let (mut known, mut new) = (Vec::new(), Vec::new());
+    let (mut quiet, mut told_now) = (Vec::new(), Vec::new());
     for (id, values) in rows {
-        if let Some(o) = open.get(&id)
-            && Tie::of(values, &usual)?.covers(&o.now.tie, today)
+        if let Some(now) = open.get(&id)
+            && Tie::of(values, &usual)?.covers(now, today)
         {
-            if o.known { known.push(id) } else { new.push(id) }
+            if told.contains(&id) { quiet.push(id) } else { told_now.push(id) }
         }
     }
-    // The import itself tells of those that it brought.
-    sqlx::query("UPDATE people.relationship SET confirmed = true WHERE id = ANY($1)").bind(new).execute(&mut *db).await?;
-    family::confirm_ties(db, by, &known, &json!({ "reason": CAME, "with_id": batch })).await
+    family::sure(db, &quiet).await?;
+    family::confirm_ties(db, by, &told_now, &json!({ "reason": CAME, "with_id": batch })).await
 }
 
 /// One line of the log, for `log`.
@@ -947,15 +953,14 @@ async fn allow_tie(tx: &mut PgConnection, caller: &Caller, mine: &Option<Vec<Uui
     }
     let holder = ask.holder.as_deref().unwrap_or_default();
     family::old_enough(tx, wants.from_person_id, holder, &wants.rights).await?;
-    sqlx::query(
-        "UPDATE people.relationship SET rights = $2, starts_on = $3, ends_on = $4, confirmed = true, version = version + 1, updated_at = now() WHERE id = $1",
-    )
-    .bind(ask.target_id)
-    .bind(&wants.rights)
-    .bind(wants.starts_on)
-    .bind(wants.ends_on)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("UPDATE people.relationship SET rights = $2, starts_on = $3, ends_on = $4, version = version + 1, updated_at = now() WHERE id = $1")
+        .bind(ask.target_id)
+        .bind(&wants.rights)
+        .bind(wants.starts_on)
+        .bind(wants.ends_on)
+        .execute(&mut *tx)
+        .await?;
+    family::sure(tx, &[ask.target_id]).await?;
     let made = family::tie(tx, ask.target_id).await?;
     still_loaded(tx, &ask.file, ask.target_id, before.version, made.version).await?;
     let was = (!before.rights.is_empty()).then(|| json!({ "rights": before.rights, "ends_on": before.ends_on }));

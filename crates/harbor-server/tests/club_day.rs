@@ -167,6 +167,7 @@ async fn a_right_holds_from_its_first_day_to_its_last(pool: PgPool, zone: &str) 
     assert_eq!(began, day);
     let may = async |from: NaiveDate, to: NaiveDate| {
         sqlx::query("UPDATE people.relationship SET starts_on = $1, ends_on = $2").bind(from).bind(to).execute(&c.pool).await.unwrap();
+        sqlx::query("UPDATE people.relationship SET confirmed = true").execute(&c.pool).await.unwrap();
         let mut db = c.pool.acquire().await.unwrap();
         harbor::schedule::rules::books_for(&mut db, ADA.parse::<Uuid>().unwrap(), DOT.parse::<Uuid>().unwrap()).await.unwrap()
     };

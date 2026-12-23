@@ -221,6 +221,23 @@ impl Links {
         Ok(Self(out))
     }
 
+    /// Whoever was made one with somebody else is that person from now on, for every row that names them. Says whether
+    /// anybody was.
+    async fn follow_people(&mut self, db: &mut PgConnection, named: &[Uuid]) -> Result<bool> {
+        let gone: Vec<(Uuid, Uuid)> =
+            sqlx::query_as("SELECT id, merged_into FROM people.person WHERE id = ANY($1) AND merged_into IS NOT NULL").bind(named).fetch_all(db).await?;
+        if gone.is_empty() {
+            return Ok(false);
+        }
+        let gone: HashMap<Uuid, Uuid> = gone.into_iter().collect();
+        for id in self.0.get_mut("people").into_iter().flat_map(HashMap::values_mut) {
+            if let Some(kept) = gone.get(id) {
+                *id = *kept;
+            }
+        }
+        Ok(true)
+    }
+
     fn add(&mut self, file: &str, key: String, id: Uuid) {
         if let Some(m) = self.0.get_mut(file) {
             m.insert(key, id);
@@ -706,6 +723,13 @@ struct Refused {
     message: String,
 }
 
+/// The rows here that these keys became, in one order.
+async fn targets(db: &mut PgConnection, w: &Writing<'_>, keys: &[&str]) -> Result<Vec<Uuid>> {
+    let mut all: Vec<Uuid> = here(db, w.source, w.spec.name, keys, false).await?.into_values().map(|h| h.target).collect();
+    all.sort_unstable();
+    Ok(all)
+}
+
 /// Loads one chunk in one transaction, together with the count of what was done.
 async fn load_chunk(
     db: &mut PgConnection,
@@ -718,10 +742,18 @@ async fn load_chunk(
 ) -> Result<(Vec<Refused>, Vec<Told>)> {
     use sqlx::Connection;
     let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
-    if asks::ASKED.contains(&w.spec.name) {
-        let there: Vec<Uuid> = here(db, w.source, w.spec.name, &keys, false).await?.values().map(|h| h.target).collect();
-        let named = |row: &Row| w.spec.columns.iter().filter_map(|c| links.person(c, row)).collect::<Vec<_>>();
-        asks::hold_people_of(db, w.spec.name, &chunk.iter().flat_map(named).collect::<Vec<_>>(), &there).await?;
+    // Two records can be made one while this waits for them. Then the rows are about the one that was kept.
+    loop {
+        let named: Vec<Uuid> = chunk.iter().flat_map(|row| w.spec.columns.iter().filter_map(|c| links.person(c, row))).collect();
+        let mut same = true;
+        if asks::ASKED.contains(&w.spec.name) {
+            let there = targets(db, w, &keys).await?;
+            asks::hold_people_of(db, w.spec.name, &named, &there).await?;
+            same = targets(db, w, &keys).await? == there;
+        }
+        if !links.follow_people(db, &named).await? && same {
+            break;
+        }
     }
     let mut here = here(db, w.source, w.spec.name, &keys, true).await?;
     mark_settled(db, w.spec.name, &mut here).await?;

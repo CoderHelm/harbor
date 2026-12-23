@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, once, type Schemas, sure } from "../api";
 import { count, date, many } from "../format";
@@ -14,6 +14,7 @@ import "./move.css";
 
 type One = Schemas["EmailToConfirm"];
 type Right = Schemas["RightToConfirm"];
+type Refused = Schemas["EmailProblem"] & { name: string };
 const here = "/emails-to-confirm";
 const lookAt = (after?: string) => ask(api.GET("/v1/emails-to-confirm", { params: { query: { after } } }));
 
@@ -40,6 +41,7 @@ export function EmailsToConfirm() {
   // Each as it was on the screen when it was ticked. That is what is sent, whatever has come since.
   const [on, setOn] = useState<Record<string, One>>({});
   const [asking, setAsking] = useState(false), [how, setHow] = useState("");
+  const [refused, setRefused] = useState<Refused[]>([]);
   const [change, setChange] = useState<string>(), [end, setEnd] = useState<{ of: One; right: Right }>();
   const q = useInfiniteQuery({
     queryKey: ["emails-to-confirm", "all"], initialPageParam: undefined as string | undefined, refetchOnMount: "always",
@@ -51,19 +53,20 @@ export function EmailsToConfirm() {
   const again = () => { for (const key of ["emails-to-confirm", "person", "people", "family", "audit"]) client.invalidateQueries({ queryKey: [key] }); };
   const confirm = useMutation({
     mutationFn: async () => {
-      const all = { confirmed: 0, refused: [] as Schemas["EmailProblem"][] };
+      const all = { confirmed: 0, refused: 0 }, names = new Map(chosen.map((r) => [r.person_id, r.name]));
+      setRefused([]);
       for (let at = 0; at < chosen.length; at += 100) {
         const key = once(), people = chosen.slice(at, at + 100).map(({ person_id, emails, rights }) => ({ person_id, emails, rights: rights.map(({ id, version }) => ({ id, version })) }));
         const done = await sure(() => api.POST("/v1/emails-to-confirm", { headers: key, body: { people, how } }));
         all.confirmed += done.confirmed;
-        all.refused.push(...done.refused);
+        all.refused += done.refused.length;
+        setRefused((before) => [...before, ...done.refused.map((r) => ({ ...r, name: names.get(r.person_id) ?? "" }))]);
       }
       return all;
     },
-    onSuccess: (done) => { setAsking(false); setHow(""); if (done.confirmed) toast(`${many(done.confirmed, "person", "people")} confirmed.`); },
+    onSuccess: (done) => { setAsking(false); setHow(""); if (done.confirmed) toast(`${many(done.confirmed, "person", "people")} confirmed${done.refused ? `, ${count(done.refused)} not` : ""}.`); },
     onSettled: again,
   });
-  const why = (id: string) => confirm.data?.refused.find((r) => r.person_id === id)?.detail;
   const tick = (r: One, yes: boolean) => setOn((all) => { const { [r.person_id]: _, ...rest } = all; return yes ? { ...rest, [r.person_id]: r } : rest; });
   const table = (title: string, some: One[]) => some.length > 0 && (
     <Section title={title}>
@@ -76,7 +79,6 @@ export function EmailsToConfirm() {
                 <small><Link className="link" to={`/members/${r.person_id}`}>{r.name}</Link>, {r.birth_date ? `born ${date(r.birth_date)}` : "no birth date"}. {does(r)}</small>
                 {r.rights.map((x) => <small key={x.id}>Nobody has confirmed that {may(r, x)} <TextButton aria-label={`End what ${r.name} may do for ${x.name}`} onClick={() => setEnd({ of: r, right: x })}>End it</TextButton></small>)}
                 {on[r.person_id] && !still(r) && <small className="problem" role="status">This changed since you ticked it. Look at it again.</small>}
-                {why(r.person_id) && <small className="problem">{why(r.person_id)}</small>}
               </th>
               <td>{r.emails.length > 0 && <TextButton aria-label={`Change the email of ${r.name}`} onClick={() => setChange(r.person_id)}>Change</TextButton>}</td>
             </tr>
@@ -87,7 +89,8 @@ export function EmailsToConfirm() {
   );
   return (
     <Page title="Emails and rights" about="These members act or pay for others, with an email or a right that nobody here has confirmed. Until somebody does, they sign in and do nothing for the others.">
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={5} /> : !rows.length ? <Empty title="Everything is confirmed" /> : (
+      {refused.length > 0 && !asking && <NotConfirmed all={refused} />}
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={5} /> : !rows.length ? !refused.length && <Empty title="Everything is confirmed" /> : (
         <>
           {table("Look at these first. A key, a feed or a script brought them", rows.filter((r) => r.from_a_program))}
           {table(rows.some((r) => r.from_a_program) ? "The others" : "Members", rows.filter((r) => !r.from_a_program))}
@@ -105,6 +108,21 @@ export function EmailsToConfirm() {
       {change && <Change id={change} onClose={() => { setChange(undefined); again(); }} />}
       {end && <End {...end} onClose={() => { setEnd(undefined); again(); }} />}
     </Page>
+  );
+}
+
+/** Whoever was refused, also when they are no longer on the list, so that nobody takes them for confirmed. */
+function NotConfirmed({ all }: { all: Refused[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.focus(), [all]);
+  return (
+    <div ref={box} tabIndex={-1} role="group" aria-label="Not confirmed">
+      <Section title={`${many(all.length, "person was", "people were")} not confirmed`}>
+        <ul className="plain-rows">
+          {all.map((r) => <li key={r.person_id}><Link className="link" to={`/members/${r.person_id}`}>{r.name}</Link><small className="problem">{r.detail}</small></li>)}
+        </ul>
+      </Section>
+    </div>
   );
 }
 

@@ -563,7 +563,8 @@ pub async fn entered(db: &mut PgConnection, changes: &[Uuid]) -> Result<()> {
     Ok(())
 }
 
-/// Takes out something that was added in Harbor, because the current system counts and does not have it.
+/// Takes out something that was added in Harbor, because the current system counts and does not have it. Whom it is about is
+/// held already.
 pub async fn take_out(db: &mut PgConnection, turn: Uuid, club: Uuid, file: &str, id: Uuid, actor: &Value) -> Result<()> {
     imports::follow(db).await?;
     let sql = match file {
@@ -586,7 +587,10 @@ pub async fn take_out(db: &mut PgConnection, turn: Uuid, club: Uuid, file: &str,
             "UPDATE people.household_member SET left_on = greatest(joined_on, platform.today(NULL)), version = version + 1, updated_at = now() WHERE id = $1 AND left_on IS NULL"
         }
         "relationships" => {
-            "UPDATE people.relationship SET ends_on = greatest(starts_on, platform.today(NULL)), version = version + 1, updated_at = now() WHERE id = $1 AND ends_on IS NULL"
+            still_apart(db, id).await?;
+            // No rights from this moment, whatever the day says.
+            "UPDATE people.relationship SET rights = '{}', ends_on = greatest(platform.today(NULL) - 1, starts_on), version = version + 1, updated_at = now()
+             WHERE id = $1 AND rights <> '{}' AND (ends_on IS NULL OR ends_on >= platform.today(NULL))"
         }
         "payment_methods" => {
             "UPDATE billing.payment_method SET ended_at = now(), is_default = false, version = version + 1, updated_at = now() WHERE id = $1 AND ended_at IS NULL"
@@ -615,6 +619,26 @@ pub async fn take_out(db: &mut PgConnection, turn: Uuid, club: Uuid, file: &str,
     };
     sqlx::query(sql).bind(id).execute(db).await?;
     Ok(())
+}
+
+/// Two records made one also made one of their ties to the same person, and nobody can tell any more which rights came from
+/// which. So these are looked at before they end.
+async fn still_apart(db: &mut PgConnection, id: Uuid) -> Result<()> {
+    let joined: Option<(String, String)> = sqlx::query_as(
+        "SELECT f.first_name || ' ' || f.last_name, t.first_name || ' ' || t.last_name FROM people.relationship g
+         JOIN people.relationship k ON k.from_person_id = g.from_person_id AND k.to_person_id = g.to_person_id AND k.kind = g.kind AND k.id <> g.id AND k.rights <> '{}'
+           AND (k.ends_on IS NULL OR k.ends_on >= platform.today(NULL))
+         JOIN people.person f ON f.id = g.from_person_id JOIN people.person t ON t.id = g.to_person_id
+         WHERE g.id = $1 AND g.rights = '{}' AND EXISTS (SELECT 1 FROM people.person_merge m, jsonb_array_elements(m.before -> 'gone' -> 'relationships') was
+           WHERE m.kept_id IN (g.from_person_id, g.to_person_id) AND was ->> 'id' = g.id::text AND was -> 'rights' <> '[]') LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let Some((from, to)) = joined else { return Ok(()) };
+    Err(Error::conflict(format!(
+        "Two records were made one since, and with them what {from} may do for {to}. Change or end that under Household on the page of either, then say here that it is only in Harbor."
+    )))
 }
 
 /// Without the freeze the membership is active, unless another one holds it.
