@@ -52,7 +52,7 @@ a:hover, .link:hover { text-decoration: underline; }
 .ref summary::-webkit-details-marker { display: none; }
 .ref summary b { color: var(--ink); font-weight: 600; }
 .ref summary .m { color: var(--quiet); font-weight: 600; font-size: 14px; }
-.ref summary code { grid-column: 2; color: var(--quiet); }
+.ref summary > code { grid-column: 2; color: var(--quiet); }
 .ref details > div { padding: 0 0 28px 88px; }
 .ref h3 { font-size: 15px; font-weight: 600; color: var(--ink); margin: 20px 0 6px; }
 .ref code, .ref pre { font: 14px/20px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }

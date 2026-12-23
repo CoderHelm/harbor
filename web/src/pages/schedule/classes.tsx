@@ -44,6 +44,7 @@ export function Classes() {
   const booked = inView.reduce((n, s) => n + s.taken, 0);
   const planned = span.data?.planned ?? 0;
   const about = shown && <>{inView.length ? `${many(inView.length, "class", "classes")}, ${many(booked, "person", "people")} booked` : "No classes"}{chosen || clubs.length < 2 ? "." : ` at ${club.name}.`}{planned > 0 && ` ${many(planned, "planned class", "planned classes")} ahead ${planned === 1 ? "is" : "are"} not public yet.`}</>;
+  const alone = (d: string) => `?${new URLSearchParams({ ...Object.fromEntries([...query].filter(([name]) => name !== "view")), day: d })}`;
   const back = <IconButton icon="back" label="Week before" onClick={() => set("day", shift(day, -7))} />, next = <IconButton icon="next" label="Next week" onClick={() => set("day", shift(day, 7))} />;
   return (
     <Page title={view === "week" ? daySpan(from, to) : longDay(day)} beside={view === "week" && <nav className="weeks" aria-label="Weeks">{back}{next}</nav>} about={about} actions={<>
@@ -57,7 +58,7 @@ export function Classes() {
         {back}
         <ol>{days.map((d) => (
           <li key={d}>
-            <Link to={`?${new URLSearchParams({ ...Object.fromEntries(query), day: d, view: "" })}`} replace aria-current={view === "day" && d === day ? "date" : undefined} className={d === span.data?.now_local.slice(0, 10) ? "now-day" : undefined}>
+            <Link to={alone(d)} replace aria-current={view === "day" && d === day ? "date" : undefined} className={d === span.data?.now_local.slice(0, 10) ? "now-day" : undefined}>
               <span><span className="long">{dayName(d)}</span><span className="short" aria-hidden="true">{dayName(d, true)}</span></span><b>{Number(d.slice(8))}</b>
             </Link>
           </li>
@@ -70,9 +71,9 @@ export function Classes() {
       </p>
       {span.error || lists.error ? <Failed error={span.error ?? lists.error} again={() => { void span.refetch(); lists.again(); }} />
         : !shown || !lists.ready ? <Loading rows={8} />
-          : view === "week" && phone && shown.sessions.length ? days.map((d) => shown.sessions.some((s) => dayOf(s.starts_local) === d) && <Section key={d} title={longDay(d)}><Day table={shown} day={d} groups={lists.groups} open={open} onOpen={(s) => set("class", s.id)} filtered /></Section>)
+          : view === "week" && phone ? (!shown.sessions.length ? <Empty title={coach || room ? "Nothing here matches this week" : "Nothing in this week yet"} action={writes && <LinkButton to="/weekly">Set up weekly classes</LinkButton>} /> : days.map((d) => shown.sessions.some((s) => dayOf(s.starts_local) === d) && <Section key={d} title={longDay(d)}><Day table={shown} day={d} groups={lists.groups} open={open} onOpen={(s) => set("class", s.id)} filtered /></Section>))
           : view === "day" ? <Day table={shown} day={day} groups={lists.groups} open={open} onOpen={(s) => set("class", s.id)} filtered={Boolean(coach || room)} onAdd={writes ? () => setAdding({ local: `${day}T09:00` }) : undefined} />
-            : <Week table={span.data!} shown={shown} queryKey={spanKey(id, from, to)} days={days} rooms={lists.rooms} coach={coach} room={room} open={open} onOpen={(s) => set("class", s.id)} onAdd={writes ? setAdding : undefined} />}
+            : <Week table={span.data!} shown={shown} queryKey={spanKey(id, from, to)} days={days} rooms={lists.rooms} coach={coach} room={room} open={open} alone={alone} onOpen={(s) => set("class", s.id)} onAdd={writes ? setAdding : undefined} />}
       {open && <SessionPanel key={open} id={open} onClose={() => set("class")} />}
       {adding && <ClassForm club={id} start={adding} onClose={() => setAdding(undefined)} />}
       {publishing && <Publish club={club} from={dayOf(span.data!.now_local)} onClose={() => setPublishing(false)} />}
@@ -106,8 +107,8 @@ function Day({ table: t, day, groups, open, filtered, onOpen, onAdd }: { table: 
 
 type Move = { session: Session; to: Place };
 
-function Week({ table, shown, queryKey, days, rooms, coach, room, open, onOpen, onAdd }: {
-  table: Timetable; shown: Timetable; queryKey: unknown[]; days: string[]; rooms: Map<string, string>; coach: string; room: string; open?: string; onOpen: (s: Session) => void; /** Left out for someone who may only look. */ onAdd?: (s: Start) => void;
+function Week({ table, shown, queryKey, days, rooms, coach, room, open, alone, onOpen, onAdd }: {
+  table: Timetable; shown: Timetable; queryKey: unknown[]; days: string[]; rooms: Map<string, string>; coach: string; room: string; open?: string; alone: (day: string) => string; onOpen: (s: Session) => void; /** Left out for someone who may only look. */ onAdd?: (s: Start) => void;
 }) {
   const client = useQueryClient();
   const [asking, setAsking] = useState<Move>();
@@ -129,14 +130,14 @@ function Week({ table, shown, queryKey, days, rooms, coach, room, open, onOpen, 
   // Nobody is told of a move they are not part of, so only a class with people in it asks first.
   const drop = (session: Session, to: Place) => (session.taken + session.waiting > 0 && session.state === "published" ? setAsking({ session, to }) : void move({ session, to }));
   const shared = { rooms, may, open, onOpen, onMove: drop, say: longDay };
-  const head = (d: string) => <><span>{dayName(d, true)}</span> <b>{Number(d.slice(8))}</b></>;
-  const columns = useMemo(() => days.map((d) => ({ key: d, day: d, label: longDay(d), head: head(d), ...(room ? { space: room } : {}), ...(coach ? { coach } : {}) })), [days.join(), room, coach]);
+  const head = (d: string) => <Link to={alone(d)}><span>{dayName(d, true)}</span> <b>{Number(d.slice(8))}</b></Link>;
+  const columns = useMemo(() => days.map((d) => ({ key: d, day: d, label: longDay(d), head: head(d), ...(room ? { space: room } : {}), ...(coach ? { coach } : {}) })), [alone(days.join())]);
   return (
     <>
       {!shown.sessions.length && <p className="quiet week-empty">{coach || room ? "Nothing here matches this week." : "Nothing in this week yet."} {onAdd && <LinkButton small to="/weekly">Set up weekly classes</LinkButton>}</p>}
       {coach || room
-        ? <Grid {...shared} columns={columns} timetable={table} onHold={setHold} onEmpty={onAdd && ((at) => onAdd({ local: at.local, space: room || undefined, coach: coach || undefined }))} />
-        : <Hours {...shared} days={days} timetable={table} onEmpty={onAdd && ((local) => onAdd({ local }))} />}
+        ? <Grid {...shared} linked columns={columns} timetable={table} onHold={setHold} onEmpty={onAdd && ((at) => onAdd({ local: at.local, space: room || undefined, coach: coach || undefined }))} />
+        : <Hours {...shared} alone={alone} days={days} timetable={table} onEmpty={onAdd && ((local) => onAdd({ local }))} />}
       {onAdd && <p className="hint week-hint">Drag a class to move it, or press M on one and use the arrow keys.{!coach && !room && " Choose a room or a coach above to see the week to scale."}</p>}
       {asking && <Moving {...asking} onClose={() => setAsking(undefined)} onMove={() => { const m = asking; setAsking(undefined); void move(m); }} />}
       {hold && <HoldForm hold={hold} onClose={() => setHold(undefined)} />}

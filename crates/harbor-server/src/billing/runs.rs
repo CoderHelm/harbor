@@ -1366,6 +1366,9 @@ pub struct RunRow {
     /// Somebody else has to approve it before it can start.
     pub needs_approval: bool,
     pub approved_by: Option<String>,
+    /// Whoever worked it out, or made the key that did. They cannot approve it.
+    pub worked_out_by: Option<String>,
+    pub worked_out_by_id: Option<Uuid>,
     pub started_by: Option<String>,
     /// It is billing the first group, and pauses after them.
     pub first_only: bool,
@@ -1379,9 +1382,10 @@ pub struct RunRow {
 }
 
 const ROWS: &str = "SELECT r.id, r.club_id, c.name AS club, r.kind, r.period_start, r.period_end, r.state, r.failure, c.currency::text AS currency,
-    coalesce(t.total, 0)::bigint AS total_minor, coalesce(t.payers, 0) AS payers, r.needs_approval, r.approved_by ->> 'name' AS approved_by, r.started_by ->> 'name' AS started_by, r.first_only, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
+    coalesce(t.total, 0)::bigint AS total_minor, coalesce(t.payers, 0) AS payers, r.needs_approval, r.approved_by ->> 'name' AS approved_by, w.who ->> 'name' AS worked_out_by, (w.who ->> 'id')::uuid AS worked_out_by_id, r.started_by ->> 'name' AS started_by, r.first_only, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
   FROM billing.run r JOIN platform.club c ON c.id = r.club_id
-  LEFT JOIN LATERAL (SELECT sum(total_minor) AS total, count(*) FILTER (WHERE total_minor > 0) AS payers FROM billing.run_item WHERE run_id = r.id) t ON true";
+  LEFT JOIN LATERAL (SELECT sum(total_minor) AS total, count(*) FILTER (WHERE total_minor > 0) AS payers FROM billing.run_item WHERE run_id = r.id) t ON true
+  CROSS JOIN LATERAL (SELECT CASE WHEN r.created_by ->> 'kind' = 'key' THEN r.created_by -> 'made_by' ELSE r.created_by END AS who) w";
 
 /// How many payers there are of a kind, and what they come to.
 #[derive(Serialize, FromRow, ToSchema)]

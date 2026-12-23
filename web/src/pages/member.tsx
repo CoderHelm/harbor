@@ -10,7 +10,7 @@ import { MemberPayments } from "./billing/account";
 import { MemberMessages, MemberPapers, MemberVisits } from "./desk/member-parts";
 import { BlockDialog, Blocked } from "./memberships/blocks";
 import { History } from "./memberships/history";
-import { Household } from "./memberships/household";
+import { Household, rights } from "./memberships/household";
 import { Memberships } from "./memberships/membership";
 import { Merge } from "./memberships/merge";
 import { RunBy } from "./moving/run-by";
@@ -18,7 +18,6 @@ import { MemberBookings } from "./schedule/member";
 import { SignedIn } from "./signed-in";
 
 type Person = Schemas["Person"];
-const rights: Record<string, string> = { book_for: "book", pay_for: "pay", sign_for: "sign", pick_up: "pick up", view: "see the details" };
 const list = new Intl.ListFormat(undefined, { type: "conjunction" });
 
 export function Member() {
@@ -44,7 +43,7 @@ export function Member() {
   ];
   if (view === "merge") return <Merge person={p.id} name={name} />;
   return (
-    <Page title={name} initials={name} about={about} actions={<>{more.length > 0 && <Menu words="More" items={more} />}{writes && <Button kind="main" onClick={() => setDoing("edit")}>Edit details</Button>}</>}>
+    <Page title={name} initials={name} about={about} actions={<>{more.length > 0 && <Menu words="More" items={more} />}{writes && <Button onClick={() => setDoing("edit")}>Edit details</Button>}</>}>
       <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, ...(may(session, ["desk.use"]) ? [{ to: `/members/${id}/visits`, name: "Visits" }] : []), ...(may(session, ["schedule.read"]) ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(may(session, ["billing.read"]) ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(may(session, ["documents.read"]) ? [{ to: `/members/${id}/documents`, name: "Documents" }] : []), { to: `/members/${id}/messages`, name: "Messages" }, ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
       {!view && may(session, ["imports.run"]) && <RunBy person={id} club={p.home_club_id} />}
       {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view === "visits" ? <MemberVisits person={p} /> : view === "documents" ? <MemberPapers person={p} /> : view === "messages" ? <MemberMessages person={p} /> : view ? <Empty title="There is nothing at this address" /> : (
@@ -73,7 +72,7 @@ function rightsWith(p: Person, other: string) {
   return p.relationships.filter((r) => r.person_id === other).map((r) => {
     if (!r.rights.length) return `${r.reads} ${r.first_name}`;
     const all = Object.keys(rights).every((x) => r.rights.includes(x));
-    const does = all ? "do everything" : list.format(Object.entries(rights).filter(([x]) => r.rights.includes(x)).map(([, word]) => word));
+    const does = all ? "do everything" : list.format(Object.entries(rights).filter(([x]) => r.rights.includes(x)).map(([, word]) => word.toLowerCase()));
     return r.holds ? `${p.first_name} may ${does}` : `May ${does}`;
   });
 }

@@ -2,6 +2,7 @@
 export * from "./ui/icon";
 export * from "./ui/button";
 export * from "./ui/state";
+export * from "./ui/words";
 export * from "./ui/page";
 export * from "./ui/list";
 export * from "./ui/field";

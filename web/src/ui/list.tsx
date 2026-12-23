@@ -2,6 +2,7 @@ import { type ReactNode, useRef } from "react";
 import { Link } from "react-router";
 import { Button } from "./button";
 import { useKeys } from "./keys";
+import { parted } from "./words";
 
 export type Column<T> = {
   name: string; cell: (row: T) => ReactNode;
@@ -39,8 +40,8 @@ export function List<T>({ label, rows, id, name, sub, to, open, current, first =
         <tbody>
           {rows.map((r) => (
             <tr key={id(r)} aria-current={current === id(r) || undefined}>
-              <th scope="row">{to ? <Link to={to(r)} className="opens">{name(r)}</Link> : open ? <button type="button" className="opens" onClick={() => open(r)}>{name(r)}</button> : name(r)}{sub && <small>{sub(r)}</small>}</th>
-              {columns.map((c) => <td key={c.name} className={at(c)}><div className="cell">{c.cell(r)}</div></td>)}
+              <th scope="row">{to ? <Link to={to(r)} className="opens">{parted(name(r))}</Link> : open ? <button type="button" className="opens" onClick={() => open(r)}>{parted(name(r))}</button> : parted(name(r))}{sub && <small>{parted(sub(r))}</small>}</th>
+              {columns.map((c) => <td key={c.name} className={at(c)}><div className="cell">{parted(c.cell(r))}</div></td>)}
             </tr>
           ))}
         </tbody>

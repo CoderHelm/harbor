@@ -12,7 +12,7 @@ type Home = Schemas["Home"];
 type HomePerson = Schemas["HomePerson"];
 type Tie = Schemas["PersonTie"];
 const roles: Record<string, string> = { primary: "Main contact", partner: "Partner", child: "Child", other: "Other" };
-export const rights: Record<string, string> = { book_for: "Book", pay_for: "Pay", view: "See everything", sign_for: "Sign", pick_up: "Pick up" };
+export const rights: Record<string, string> = { book_for: "Book", pay_for: "Pay", view: "See the details", sign_for: "Sign", pick_up: "Pick up" };
 const can = (all: string[]) => (all.length ? list.format(all.map((r) => (rights[r] ?? r).toLowerCase())) : "nothing");
 
 /** Who somebody lives with, and who may do what for whom. */

@@ -5,7 +5,7 @@ import api, { Failure, once, sure } from "../../api";
 import { useClub } from "../../club";
 import { many } from "../../format";
 import { type Session, useSession } from "../../session";
-import { Button, Choose, Dialog, Failed, Field, LinkButton, List, Loading, Page, Section, Empty, toast, useLine } from "../../ui";
+import { Button, Choose, Dialog, Failed, Field, LinkButton, List, Loading, Page, Section, Empty, toast, useFirstWrong, useLine } from "../../ui";
 import { canGive, Changes, RightsPicker, type Role, useClubs, useRoles, useStaff } from "./parts";
 import { clubNames, grouped, why } from "./rights";
 
@@ -94,6 +94,7 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
     mutationFn: () => { const key = once(); return sure(() => api.DELETE("/v1/roles/{id}", { params: { path: { id: role!.id } }, headers: key })); },
     onSuccess: () => settle(`${role!.name} is deleted.`),
   });
+  const top = useFirstWrong(save.error);
   const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
   const diff = (a: string[], b: string[]) => every.filter((p) => a.includes(p) && !b.includes(p)).map((permission) => ({ permission, at: null }));
   const changed = JSON.stringify(form) !== JSON.stringify(start);
@@ -101,12 +102,12 @@ function Edit({ role, from, every, session }: { role?: Role; from?: Role; every:
   const submit = (e: FormEvent) => { e.preventDefault(); if (role && !changed) go("/settings/roles"); else if (!save.isPending) save.mutate(); };
   return (
     <Page title={role ? role.name : "Add a role"} about={role && (holders ? `${holders} ${role.people + role.groups === 1 ? "has" : "have"} this role.` : "Nobody has this role.")} actions={role && copy(role, session)}>
-      <form className="narrow" noValidate onSubmit={submit}>
+      <form className="narrow" noValidate ref={top} onSubmit={submit}>
         <Field label="Name" value={form.name} error={wrong("name")} maxLength={80} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <Field label="What it is for" optional value={form.about} error={wrong("about")} onChange={(e) => setForm({ ...form, about: e.target.value })} />
-        <Section title="Can do"><RightsPicker every={every} chosen={form.permissions} session={session} onChange={(permissions) => setForm({ ...form, permissions })} /></Section>
+        <Section title="Can do">{wrong("permissions") && <p className="wrong" role="alert">{wrong("permissions")}</p>}<RightsPicker every={every} chosen={form.permissions} session={session} onChange={(permissions) => setForm({ ...form, permissions })} /></Section>
         {holders && <Changes name={`Everyone with ${role!.name}`} gains={diff(form.permissions, start.permissions)} loses={diff(start.permissions, form.permissions)} clubs={clubs.data ?? []} />}
-        {save.error && !wrong("name") && !wrong("about") && <Failed error={save.error} />}
+        {save.error && !wrong("name") && !wrong("about") && !wrong("permissions") && <Failed error={save.error} />}
         <div className="actions end"><LinkButton to="/settings/roles">Cancel</LinkButton><Button type="submit" kind="main" busy={save.isPending}>{role ? "Save role" : "Add role"}</Button></div>
       </form>
       {role && <div className="narrow last"><Section title="Delete this role">{holders ? <p>First give {role.people + role.groups === 1 ? "whoever has it" : "everyone who has it"} another role.</p> : <p><Button onClick={() => { remove.reset(); setRemoving(true); }}>Delete role</Button></p>}</Section></div>}

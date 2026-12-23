@@ -57,6 +57,16 @@ test("the day leads to a class, and the panel to its people", async ({ page }) =
   await expect(page.locator(".drawer")).toHaveCount(0);
 });
 
+test("the heading of a day in the week opens that day", async ({ page }) => {
+  const from = mondayIn(1), day = shift(from, 3), space = (await weekOf(page, from)).sessions.find((s) => s.space_id)!.space_id;
+  for (const more of ["", `&room=${space}`]) {
+    await page.goto(`/schedule?view=week&day=${from}${more}`);
+    await page.getByRole("main").getByRole("link", { name: `Thu ${Number(day.slice(8))}`, exact: true }).click();
+    await expect(page.getByRole("navigation", { name: "Days" }).locator("[aria-current=date]")).toContainText(String(Number(day.slice(8))));
+    expect(new URL(page.url()).searchParams.get("room")).toBe(more ? space : null);
+  }
+});
+
 test("a class moves with the pointer, a clash is named, and undo puts it back", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 2200 });
   const { from, first, second } = await pair(page, 60);

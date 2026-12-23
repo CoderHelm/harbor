@@ -137,6 +137,8 @@ pub struct AuditFind {
     pub person_id: Option<Uuid>,
     /// The id of the last entry you have.
     pub after: Option<Uuid>,
+    /// `false` leaves out who signed in and out.
+    pub sign_ins: Option<bool>,
     pub limit: Option<i64>,
 }
 
@@ -161,12 +163,14 @@ pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<A
          FROM platform.audit_log a
          WHERE ($1::uuid IS NULL OR a.person_id = $1) AND ($4::uuid[] IS NULL OR people.at_clubs(a.person_id, $4))
            AND ($2::uuid IS NULL OR (a.occurred_at, a.id) < (SELECT occurred_at, id FROM platform.audit_log WHERE id = $2))
+           AND ($5 OR a.action <> ALL(ARRAY['session.started', 'session.ended', 'session.proved_again', 'member.signed_in', 'member.signed_out']))
          ORDER BY a.occurred_at DESC, a.id DESC LIMIT $3",
     )
     .bind(q.person_id)
     .bind(q.after)
     .bind(limit + 1)
     .bind(mine)
+    .bind(q.sign_ins.unwrap_or(true))
     .fetch_all(&app.pool)
     .await?;
     let more = entries.len() as i64 > limit;

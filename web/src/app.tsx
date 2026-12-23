@@ -84,7 +84,7 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
       {!here?.alone && <Bars session={session} onFind={() => setFinding(true)} />}
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
-        {here?.area === "Billing" && <WhoCharges />}
+        {pathname === "/billing" && <WhoCharges />}
         <Routes>
           {places.flatMap((p) => [
             <Route key={p.to} path={p.to} element={p.to === "/" && !areas.some((a) => a.pages.includes(p)) && areas[0] ? <Navigate to={areas[0].pages[0]!.to} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
@@ -150,6 +150,7 @@ function Bars({ session, onFind }: { session: Session; onFind: () => void }) {
 function Pages({ area, here }: { area: ReturnType<typeof areasFor>[number]; here?: string }) {
   const nav = useRef<HTMLElement>(null);
   const [out, setOut] = useState("");
+  const { clubs, id } = useClub();
   useLine(nav);
   useLayoutEffect(() => {
     const el = nav.current!, row = el.parentElement!, links = [...el.querySelectorAll<HTMLElement>(":scope > a")];
@@ -169,7 +170,7 @@ function Pages({ area, here }: { area: ReturnType<typeof areasFor>[number]; here
     for (const e of [row, row.lastElementChild!, ...links]) sized.observe(e);
     measure();
     return () => sized.disconnect();
-  }, [area.pages.map((p) => p.to).join(" "), here]);
+  }, [area.pages.map((p) => p.to).join(" "), here, clubs.length, id]);
   const rest = out.split(" ");
   return (
     <nav aria-label={area.name} ref={nav}>

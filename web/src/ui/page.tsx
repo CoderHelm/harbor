@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation } from "react-router";
 import { Failure } from "../api";
 import { clock } from "../format";
 import { Button } from "./button";
+import { parted } from "./words";
 
 /** The head of a page: its name, one plain fact, and at most one black button. `initials` is for the page of a person. */
 export function Page({ title, beside, about, actions, initials, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; about?: ReactNode; actions?: ReactNode; initials?: string; children: ReactNode }) {
@@ -11,7 +12,7 @@ export function Page({ title, beside, about, actions, initials, children }: { ti
     <>
       <header className={initials ? "top person" : "top"}>
         {initials && <span className="initials" aria-hidden="true">{lettersOf(initials)}</span>}
-        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && <p>{about}</p>}</div>
+        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && <p>{parted(about)}</p>}</div>
         {actions && <div className="actions">{actions}</div>}
       </header>
       {children}
@@ -76,7 +77,7 @@ export const Columns = ({ aside, children }: { aside: ReactNode; children: React
 export const Aside = ({ title, children }: { title: string; children: ReactNode }) => <div className="aside"><h3>{title}</h3>{children}</div>;
 
 /** Label and value rows. An empty value leaves its row out. */
-export const Facts = ({ rows }: { rows: [name: string, value: ReactNode][] }) => <dl className="facts">{rows.filter(([, v]) => v !== null && v !== undefined && v !== false && v !== "").map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>;
+export const Facts = ({ rows }: { rows: [name: string, value: ReactNode][] }) => <dl className="facts">{rows.filter(([, v]) => v !== null && v !== undefined && v !== false && v !== "").map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{parted(value)}</dd></div>)}</dl>;
 
 /** The only box on a page, for the one thing that needs doing now. */
 export const Now = ({ title, problem, action, label, children }: { title: ReactNode; problem?: boolean; action?: ReactNode; label?: string; children?: ReactNode }) =>

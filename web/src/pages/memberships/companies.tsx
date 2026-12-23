@@ -12,7 +12,7 @@ import { Ask, useSave, wrongIn } from "./saving";
 
 type Company = Schemas["Company"];
 type Agreement = Schemas["Agreement"];
-const pays = (e: Schemas["Employee"]) => e.plan ?? <span className="quiet">{e.person_id ? "Nothing" : "Not in Harbor yet"}</span>;
+const pays = (e: Schemas["Employee"]) => e.plan ?? <span className="quiet">{e.person_id ? "No plan" : "Not in Harbor yet"}</span>;
 
 export function Companies() {
   const [text, setText] = useState("");
@@ -83,7 +83,7 @@ export function CompanyPage() {
           {c.people.length ? (
             <List label="People on the list" rows={c.people} id={(e) => e.id} name={(e) => (e.person_id ? <Link className="link" to={`/members/${e.person_id}`}>{e.name}</Link> : e.name)} sub={(e) => e.email ?? (e.number ? `Number ${e.number}` : undefined)} columns={[
               { name: "Company pays for", cell: pays },
-              { name: "Take off", right: true, quiet: true, phone: true, cell: (e) => <>{writes && <TextButton disabled={leave.isPending} aria-label={`Take off ${e.name}`} onClick={() => leave.mutate(e, { onSuccess: () => toast(`${e.name} is off the list.${e.plan ? " The company's part ends tomorrow." : ""}`) })}>Take off</TextButton>}<small className="only-small">{pays(e)}</small></> },
+              { name: "Remove", right: true, quiet: true, phone: true, cell: (e) => <>{writes && <TextButton disabled={leave.isPending} aria-label={`Remove ${e.name}`} onClick={() => leave.mutate(e, { onSuccess: () => toast(`${e.name} is off the list.${e.plan ? " The company's part ends tomorrow." : ""}`) })}>Remove</TextButton>}<small className="only-small">{pays(e)}</small></> },
             ]} />
           ) : <p className="quiet">Nobody yet.</p>}
           {leave.error && <Failed error={leave.error} />}

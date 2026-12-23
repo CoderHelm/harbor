@@ -84,7 +84,7 @@ test("the page from the first five minutes of the docs shows the classes, in its
   body = html.replace("</style>", `${css}\n</style>`);
   await page.reload();
   await page.getByRole("button", { name: "Later" }).click();
-  await expect(book).toHaveCSS("border-radius", "6px");
+  await expect(book).toHaveCSS("border-radius", "20px");
   await look(page, "five-minutes-colors");
   // Members come back to the same page, as the docs say.
   await book.click();

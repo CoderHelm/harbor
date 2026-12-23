@@ -15773,6 +15773,10 @@ export interface components {
             total_minor: number;
             /** Format: int32 */
             version: number;
+            /** @description Whoever worked it out, or made the key that did. They cannot approve it. */
+            worked_out_by?: string | null;
+            /** Format: uuid */
+            worked_out_by_id?: string | null;
         };
         Sale: components["schemas"]["SaleHead"] & {
             lines: components["schemas"]["SaleLine"][];
@@ -18905,6 +18909,8 @@ export interface operations {
                 person_id?: string;
                 /** @description The id of the last entry you have. */
                 after?: string;
+                /** @description `false` leaves out who signed in and out. */
+                sign_ins?: boolean;
                 limit?: number;
             };
             header?: never;

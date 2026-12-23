@@ -27,6 +27,14 @@ const places: Record<string, string | ((get: Get) => Promise<string>)> = {
   "an import": async (get) => `/move/${((await get("/v1/imports")) as Row[]).at(-1)!.id}`,
 };
 
+test("the pages of an area fit when the clubs come late", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.route("**/v1/clubs", async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+  await page.goto("/activity");
+  await expect(page.getByRole("button", { name: /^Club: / })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+});
+
 /** What opens on top of a page. */
 const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> = {
   "a new price rule": ["/prices/offer", (page) => page.getByRole("button", { name: "New price rule or offer" }).click()],

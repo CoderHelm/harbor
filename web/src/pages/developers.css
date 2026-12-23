@@ -4,4 +4,4 @@
 .developer fieldset { border: 0; padding: 0; min-width: 0; }
 .developer legend { padding: 0; margin-bottom: 6px; color: var(--ink); font-weight: 600; }
 .developer textarea { font-variant-ligatures: none; }
-.developer > .actions { gap: 20px; }
+.developer form > .actions { gap: 20px; }

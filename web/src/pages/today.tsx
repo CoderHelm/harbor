@@ -77,7 +77,7 @@ function Months({ months }: { months: Schemas["Month"][] }) {
 }
 
 function Latest() {
-  const q = useQuery({ queryKey: ["audit", "latest"], queryFn: () => ask(api.GET("/v1/audit-log", { params: { query: { limit: 5 } } })) });
+  const q = useQuery({ queryKey: ["audit", "latest"], queryFn: () => ask(api.GET("/v1/audit-log", { params: { query: { limit: 5, sign_ins: false } } })) });
   return (
     <Section title="Latest changes" aside={<Link to="/activity">All activity</Link>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.entries.length ? <p className="quiet">None yet.</p> : <Entries entries={q.data.entries} />}
