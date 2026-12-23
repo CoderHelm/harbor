@@ -1,11 +1,18 @@
 //! Who is at a billing run, and how often it was tried. A run that did not reach its end is taken up
 //! again by the regular work, and waits for a person after a few tries that came no further.
 
+use std::collections::HashSet;
+
+use chrono::NaiveDate;
+use serde::Serialize;
 use serde_json::json;
 use sqlx::{Connection, PgConnection};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::fees::{self, Which};
 use super::harbor;
+use super::owed::{Since, owed};
 use crate::app::App;
 use crate::change::event;
 use crate::db::lock_key;
@@ -166,4 +173,46 @@ impl Mine {
             tracing::warn!(run = %self.run, error = %e, "the connection that held a billing run did not close");
         }
     }
+}
+
+/// Payers a run left out because something went wrong at them each time, and who are not billed since.
+#[derive(Serialize, ToSchema)]
+pub struct LeftOutOfRun {
+    pub run_id: Uuid,
+    /// The first day of the month that is not billed.
+    pub month: NaiveDate,
+    pub payers: i64,
+}
+
+/// Each membership is with the newest run that left it out. Whoever was billed since, or owes nothing for these days any more, is not here.
+pub(super) async fn left_out(db: &mut PgConnection, club: Uuid) -> Result<Vec<LeftOutOfRun>> {
+    let runs: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
+        "SELECT r.id, r.period_start FROM billing.run r WHERE r.club_id = $1 AND r.kind = 'bill' AND r.state = 'done'
+           AND EXISTS (SELECT 1 FROM billing.run_item i WHERE i.run_id = r.id AND i.state = 'held' AND i.tries > 0) ORDER BY r.period_start DESC, r.finished_at DESC, r.id",
+    )
+    .bind(club)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut out = Vec::new();
+    let mut seen: HashSet<Uuid> = HashSet::new();
+    for (run_id, month) in runs {
+        let items: Vec<(Uuid, Vec<Uuid>, Vec<Uuid>)> = sqlx::query_as(
+            "SELECT account_id, memberships, ARRAY(SELECT (l ->> 'booking_id')::uuid FROM jsonb_array_elements(lines) l WHERE l ->> 'booking_id' IS NOT NULL)
+             FROM billing.run_item WHERE run_id = $1 AND state = 'held' AND tries > 0",
+        )
+        .bind(run_id)
+        .fetch_all(&mut *db)
+        .await?;
+        let memberships: Vec<Uuid> = items.iter().flat_map(|i| &i.1).copied().filter(|m| !seen.contains(m)).collect();
+        let bookings: Vec<Uuid> = items.iter().flat_map(|i| &i.2).copied().filter(|b| !seen.contains(b)).collect();
+        seen.extend(memberships.iter().chain(&bookings));
+        let owes = owed(db, club, month, Since::LastBilled, Some(&memberships)).await?;
+        let mut open: HashSet<Uuid> = owes.iter().filter(|o| o.amount() != 0).map(|o| o.membership_id).collect();
+        open.extend(fees::open(db, club, Which { bookings: Some(&bookings), ..Which::default() }).await?.iter().map(|f| f.booking_id));
+        let payers: HashSet<Uuid> = items.iter().filter(|i| i.1.iter().chain(&i.2).any(|x| open.contains(x))).map(|i| i.0).collect();
+        if !payers.is_empty() {
+            out.push(LeftOutOfRun { run_id, month, payers: payers.len() as i64 });
+        }
+    }
+    Ok(out)
 }

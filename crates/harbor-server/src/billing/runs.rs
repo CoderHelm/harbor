@@ -1500,7 +1500,10 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let club = settings::club(tx, body.club_id).await?;
     let (first, last) = month_of(body.month);
     let this = month_of(club.today).0;
-    if first > this + Months::new(1) || first < this - Months::new(if body.compare { 12 } else { 1 }) {
+    let older = first < this - Months::new(if body.compare { 12 } else { 1 });
+    // Whoever a run left out can still be billed for their month later on.
+    let left_out = older && !body.compare && tries::left_out(tx, club.id).await?.iter().any(|l| l.month == first);
+    if first > this + Months::new(1) || (older && !left_out) {
         return Err(Error::invalid("month", "Choose this month, the one before or the next one."));
     }
     let actor = caller.actor();

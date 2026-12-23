@@ -5807,6 +5807,8 @@ export interface components {
         BillingOverview: components["schemas"]["Waits"] & {
             currency: string;
             has_provider: boolean;
+            /** @description Whoever a run left out because something went wrong, until they are billed or owe nothing for these days. */
+            left_out: components["schemas"]["LeftOutOfRun"][];
             /**
              * Format: date
              * @description The first day of the month to bill next.
@@ -8361,6 +8363,18 @@ export interface components {
             /** Format: int64 */
             count: number;
             why: string;
+        };
+        /** @description Payers a run left out because something went wrong at them each time, and who are not billed since. */
+        LeftOutOfRun: {
+            /**
+             * Format: date
+             * @description The first day of the month that is not billed.
+             */
+            month: string;
+            /** Format: int64 */
+            payers: number;
+            /** Format: uuid */
+            run_id: string;
         };
         LeftOver: {
             /** Format: uuid */

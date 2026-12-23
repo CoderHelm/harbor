@@ -10,6 +10,7 @@ use utoipa::ToSchema;
 use super::failures::{self, COLLECTS_UNTIL, ReturnRate};
 use super::matching::MatchFind;
 use super::runs::{RunFind, RunRow};
+use super::tries::{self, LeftOutOfRun};
 use super::{owed, runs, settings};
 use crate::app::App;
 use crate::auth::Caller;
@@ -49,6 +50,8 @@ pub struct BillingOverview {
     pub nobody_charges: Option<NobodyCharges>,
     /// Set when bank debits come back too often, or nearly.
     pub returns: Option<ReturnRate>,
+    /// Whoever a run left out because something went wrong, until they are billed or owe nothing for these days.
+    pub left_out: Vec<LeftOutOfRun>,
     #[serde(flatten)]
     pub waits: Waits,
     pub runs: Vec<RunRow>,
@@ -89,8 +92,9 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
         .await?;
     let nobody_charges = nobody::found(&mut db, Some(&[club.id])).await?.pop();
     let returns = failures::rates(&mut db, Some(&[club.id])).await?.into_iter().find(|r| r.warning);
+    let left_out = tries::left_out(&mut db, club.id).await?;
     drop(db);
     let Json(runs) = runs::list(State(app), caller, Query(RunFind { club_id: Some(club.id), kind: Some("bill".into()) })).await?;
     let next_month = last.map_or(first, |l| l + chrono::Months::new(1)).max(first);
-    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, nobody_charges, returns, waits, runs }))
+    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, nobody_charges, returns, left_out, waits, runs }))
 }

@@ -18475,6 +18475,7 @@
               "currency",
               "next_month",
               "has_provider",
+              "left_out",
               "runs"
             ],
             "properties": {
@@ -18483,6 +18484,13 @@
               },
               "has_provider": {
                 "type": "boolean"
+              },
+              "left_out": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LeftOutOfRun"
+                },
+                "description": "Whoever a run left out because something went wrong, until they are billed or owe nothing for these days."
               },
               "next_month": {
                 "type": "string",
@@ -26265,6 +26273,30 @@
           },
           "why": {
             "type": "string"
+          }
+        }
+      },
+      "LeftOutOfRun": {
+        "type": "object",
+        "description": "Payers a run left out because something went wrong at them each time, and who are not billed since.",
+        "required": [
+          "run_id",
+          "month",
+          "payers"
+        ],
+        "properties": {
+          "month": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the month that is not billed."
+          },
+          "payers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
