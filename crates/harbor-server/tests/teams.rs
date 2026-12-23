@@ -994,7 +994,7 @@ async fn a_lost_import_is_taken_up_in_its_own_team(pool: PgPool) {
         async |app: &App| sqlx::query_as::<_, (Uuid, String, i16)>("SELECT id, state, taken_up FROM platform.import_batch").fetch_one(&app.pool).await.unwrap();
     let left = async |app: &App| {
         let told: i32 = sqlx::query_scalar("SELECT cardinality(brought) FROM platform.connection").fetch_one(&app.pool).await.unwrap();
-        (told, app.files.list("incoming/").await.unwrap().len())
+        (told, app.files.list("incoming/old").await.unwrap().len())
     };
     // A switch that was lost at both as well, and somebody is at the first one.
     let turn = Uuid::now_v7();
@@ -1016,6 +1016,7 @@ async fn a_lost_import_is_taken_up_in_its_own_team(pool: PgPool) {
     for (app, tries) in apps.iter().zip([0i16, 1]) {
         assert_eq!(sqlx::query_scalar::<_, i16>("SELECT taken_up FROM platform.move_turn").fetch_one(&app.pool).await.unwrap(), tries);
     }
+    sqlx::query("SELECT pg_advisory_unlock_all()").execute(&mut *switching).await.unwrap();
     drop(switching);
     let stand_still = async || {
         for app in &apps {

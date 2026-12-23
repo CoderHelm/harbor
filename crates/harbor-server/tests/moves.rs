@@ -1985,6 +1985,7 @@ async fn a_payer_who_is_only_in_a_later_file_stops_the_first_charge_until_harbor
     assert_eq!(set.status, 201, "{}", set.body);
 
     assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
+    accept(&boss, &north, path.rsplit('/').next().unwrap()).await;
     let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 3 }))).await;
     assert_eq!(yes.status, 200, "{}", yes.body);
     let run = bill_month(&app, n, month(0)).await;
@@ -2031,6 +2032,7 @@ async fn saying_that_harbor_is_right_counts_until_either_side_changes(pool: PgPo
     assert!(not_confirmed(&boss, &path, 3).await.contains("Harbor has Cy Moss 26.40 and Fay Lund 53.60"));
     sqlx::query("DELETE FROM billing.split").execute(&pool).await.unwrap();
 
+    accept(&boss, &north, path.rsplit('/').next().unwrap()).await;
     let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
     assert_eq!(yes.status, 200, "{}", yes.body);
     bill_month(&app, id(&pool, "clubs", "N").await, month(0)).await;
@@ -2372,6 +2374,7 @@ async fn nobody_is_charged_while_a_later_file_has_a_member_with_two_payers(pool:
     nobody_shares(&boss, &north).await;
     assert!(not_confirmed(&boss, &path, 2).await.contains("Solo of Cy Moss or Fay Lund (m5)"));
     harbor_is_right(&boss, &north, &who_pays(&boss, &north).await[0]).await;
+    accept(&boss, &north, path.rsplit('/').next().unwrap()).await;
     let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
     assert_eq!(yes.status, 200, "{}", yes.body);
 }
@@ -3305,17 +3308,7 @@ async fn waits_for(pool: PgPool, name: &str, of_a_company: bool, by_agreement: b
     let company = if of_a_company { Some(company(&pool, name).await) } else { None };
     if by_agreement {
         let half = half_for_fay(&pool, company.unwrap()).await;
-        // Said before either of them moved, so nobody was asked who charges the company.
-        let what = json!({ "what": "start_share", "agreement_id": half, "company_id": company, "company": name, "basis_points": 5_000, "until": null });
-        sqlx::query(
-            "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by) VALUES (gen_random_uuid(), $1, 1, 'start_share', $2, $3, 'Works there', 'done', '{}')",
-        )
-        .bind(m4)
-        .bind(month(0))
-        .bind(what)
-        .execute(&pool)
-        .await
-        .unwrap();
+        // It came with the files, so nobody was asked who charges the company.
         sqlx::query(
             "INSERT INTO memberships.membership_share (membership_id, agreement_id, company_id, basis_points, starts_on) VALUES ($1, $2, $3, 5000, $4)",
         )
@@ -3593,6 +3586,7 @@ async fn a_price_that_changed_there_since_stops_the_first_charge_until_it_is_rig
 
     this_month_was_billed_there(&boss, &path, m4).await;
     assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
+    accept(&boss, &north, path.rsplit('/').next().unwrap()).await;
     let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
     assert_eq!(yes.status, 200, "{}", yes.body);
     bill_month(&app, id(&pool, "clubs", "N").await, month(1)).await;
