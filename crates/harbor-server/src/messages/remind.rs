@@ -261,10 +261,10 @@ async fn staff_day(app: &App, actor: &Value) -> Result<()> {
 async fn needs_somebody(db: &mut PgConnection) -> Result<Vec<String>> {
     let counts: Vec<(String, i64)> = sqlx::query_as(
         "SELECT what, n FROM (VALUES
-           (1, 'Messages that did not arrive since yesterday', (SELECT count(*) FROM messages.message WHERE state IN ('failed', 'unsure', 'came_back') AND created_at > now() - interval '1 day')),
-           (2, 'Calls to other programs that were given up since yesterday', (SELECT count(*) FROM platform.webhook_delivery WHERE state = 'failed' AND finished_at > now() - interval '1 day')),
+           (1, 'Messages not delivered since yesterday', (SELECT count(*) FROM messages.message WHERE state IN ('failed', 'unsure', 'came_back') AND created_at > now() - interval '1 day')),
+           (2, 'Webhook deliveries that failed since yesterday', (SELECT count(*) FROM platform.webhook_delivery WHERE state = 'failed' AND finished_at > now() - interval '1 day')),
            (3, 'Cash drawers still open from yesterday', (SELECT count(*) FROM desk.drawer WHERE closed_at IS NULL AND opened_at < now() - interval '16 hours')),
-           (4, 'Links to sign that wait longer than three days', (SELECT count(*) FROM documents.sign_link WHERE purpose = 'sign' AND made_by->>'kind' <> 'harbor' AND finished_at IS NULL AND ended_at IS NULL AND created_at BETWEEN now() - interval '7 days' AND now() - interval '3 days'))
+           (4, 'Signing links open for more than three days', (SELECT count(*) FROM documents.sign_link WHERE purpose = 'sign' AND made_by->>'kind' <> 'harbor' AND finished_at IS NULL AND ended_at IS NULL AND created_at BETWEEN now() - interval '7 days' AND now() - interval '3 days'))
          ) x (at, what, n) WHERE n > 0 ORDER BY at",
     )
     .fetch_all(db)

@@ -13,10 +13,10 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::kinds;
 use super::prepare::{self, Live, Look};
 use super::setup::language;
 use super::text::{self, LINKS, Mail, MessageText, Values, Wrong};
+use super::{facts, kinds};
 use crate::access::need_for;
 use crate::app::{App, Job};
 use crate::auth::Caller;

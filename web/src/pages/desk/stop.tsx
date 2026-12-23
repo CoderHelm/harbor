@@ -20,7 +20,7 @@ export function Stop() {
         : news.error ? <Failed error={news.error} again={() => news.refetch()} />
           : !n ? <Loading rows={3} />
             : n.stopped ? <><h1>You are unsubscribed</h1><p>{from.replace(/^t/, "T")} will still contact you about your bookings and payments.</p></>
-              : <><h1>Unsubscribe from {from} news?</h1><p>You will still hear about your bookings and payments.</p>{stop.error && <Failed error={stop.error} />}<div className="actions"><Button kind="main" busy={stop.isPending} onClick={() => stop.mutate()}>Stop news</Button></div></>}
+              : <><h1>Stop getting news from {from}?</h1><p>You will still hear about your bookings and payments.</p>{stop.error && <Failed error={stop.error} />}<div className="actions"><Button kind="main" busy={stop.isPending} onClick={() => stop.mutate()}>Stop news</Button></div></>}
     </main>
   );
 }
