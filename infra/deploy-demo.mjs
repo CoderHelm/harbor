@@ -20,7 +20,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { aws, awsInTerminal } from "../installer/lib/aws.mjs";
-import { missing, output, settle, signedIn, stackOf, why, withTemplate } from "../installer/lib/commands.mjs";
+import { missing, namesOf, output, settle, signedIn, stackOf, why, withTemplate } from "../installer/lib/commands.mjs";
 import { fetchRelease } from "../installer/lib/release.mjs";
 import { answers, sayer, version } from "./lib/quiet.mjs";
 
@@ -67,7 +67,7 @@ export async function deploy(o, io) {
   if (there) io.say("Every copy of the demo that is open now ends.");
   if (!o.yes && !/^y(es)?$/i.test(await io.ask("Deploy (yes/no)"))) { io.say("Nothing was changed."); return 1; }
 
-  const parameters = { ...(o.email && { AdminEmail: o.email }), Stage: o.name, Hostname: o.host, HostedZone: zone, ...(o.certificate && { DomainCertificateArn: o.certificate }), Demo: "on", DatabaseMin: "0", DatabaseMax: "2", KeepFilesOnDelete: "false", ...(o.boundary && { RolesBoundary: o.boundary }) };
+  const parameters = { ...(o.email && { AdminEmail: o.email }), Stage: o.name, Hostname: o.host, HostedZone: zone, ...(o.certificate && { DomainCertificateArn: o.certificate }), Demo: "on", DatabaseMin: "0", DatabaseMax: "2", KeepFilesOnDelete: "false", ...(o.boundary && { RolesBoundary: o.boundary }), ...(!there && namesOf(release.template)) };
   const kept = (there?.Parameters ?? []).map((p) => p.ParameterKey).filter((k) => !(k in parameters)).map((ParameterKey) => ({ ParameterKey, UsePreviousValue: true }));
   const given = Object.entries(parameters).map(([ParameterKey, ParameterValue]) => ({ ParameterKey, ParameterValue }));
   // A program that is not published yet goes into the stack's own bucket, where the stack looks

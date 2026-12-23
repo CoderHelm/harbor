@@ -17,18 +17,21 @@ pub async fn connect(options: PgConnectOptions, connections: u32) -> anyhow::Res
 }
 
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
-    // An update that is taken back puts the program before it over a database that has already gone on.
-    // Changes always work with the release before, so what that program does not know is left alone.
-    let mut known = Migrator::with_migrations(MIGRATIONS.iter().cloned().collect());
-    known.set_ignore_missing(true);
-    known.run(pool).await.context("the database changes could not be applied")
+    apply(&MIGRATIONS, pool).await
+}
+
+/// Each change is applied whole or not at all. One that is there and not known here was made by a
+/// newer program that has been taken back, and works with this one.
+pub(crate) async fn apply(changes: &Migrator, pool: &PgPool) -> anyhow::Result<()> {
+    let mut changes = Migrator::with_migrations(changes.iter().cloned().collect());
+    changes.set_ignore_missing(true).run(pool).await.context("the database changes could not be applied")
 }
 
 /// Lets the program's own user work in this database. On a developer's machine there is no such user.
 pub async fn grant(pool: &PgPool) -> anyhow::Result<()> {
     let known: Option<(i32,)> = sqlx::query_as("SELECT 1 FROM pg_roles WHERE rolname = 'harbor_app'").fetch_optional(pool).await?;
     if known.is_some() {
-        sqlx::raw_sql(include_str!("grants.sql")).execute(pool).await.context("the program's user could not be let in")?;
+        grant_to(pool, "harbor_app").await?;
     }
     Ok(())
 }
@@ -37,6 +40,12 @@ pub async fn grant(pool: &PgPool) -> anyhow::Result<()> {
 /// refuses. A request on AWS ends after half a minute, so without this nobody would hear why.
 pub(crate) async fn not_long(tx: &mut sqlx::PgConnection) -> sqlx::Result<()> {
     sqlx::query("SET LOCAL lock_timeout = '10s'").execute(tx).await.map(drop)
+}
+
+/// The same for another user, such as the one that belongs to one team. The name comes from this program.
+pub(crate) async fn grant_to(pool: &PgPool, user: &str) -> anyhow::Result<()> {
+    sqlx::raw_sql(fixed(include_str!("grants.sql").replace("harbor_app", user))).execute(pool).await.context("the program's user could not be let in")?;
+    Ok(())
 }
 
 /// The day it is at a club, by its own clock. Without one it is the earliest day at any club.
@@ -55,4 +64,16 @@ pub fn lock_key(name: &str) -> i64 {
 /// Never pass anything that came from a person or a file: bind those as values.
 pub(crate) fn fixed(sql: String) -> sqlx::AssertSqlSafe<String> {
     sqlx::AssertSqlSafe(sql)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_change_can_stop_halfway() {
+        for change in MIGRATIONS.iter() {
+            assert!(!change.no_tx, "{} would run outside a transaction", change.description);
+        }
+    }
 }

@@ -13,6 +13,8 @@ It is the same program both ways, with the same screens and the same API. What y
 
 There is nothing to install, and updates and backups are our work. You open Harbor in a browser.
 
+Each club company has a database, a sign-in and folders for its files that no other company's requests can reach. [Hosted Harbor](../spec/09-hosted-clubs.md) says how that is built.
+
 [Look around the demo](look-around.md) to see how that feels. If you want your club on our servers, [tell us on GitHub](https://github.com/CoderHelm/harbor/issues/new?title=Hosting). That page is public, so write no names of members.
 
 ## In your own AWS account

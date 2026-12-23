@@ -1,5 +1,5 @@
-//! A database for each place. Today a place is one visitor's copy of the demo. A hosted
-//! club would be one too.
+//! A database for each place, and a place is one visitor's copy of the demo. `teams` does the
+//! same for customers, and shares nothing with this but the idea.
 //!
 //! `Places::find` and `Places::of_job` are the only code that says which database something
 //! belongs to. They read it from the main database, by the hash of a secret or by the name
@@ -7,6 +7,7 @@
 
 pub mod front;
 pub mod keeper;
+pub mod teams;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -19,7 +20,7 @@ use uuid::Uuid;
 
 use crate::app::{App, Work};
 use crate::error::{Error, Result};
-use crate::files::Files;
+use crate::files::{Files, KINDS};
 use crate::signin::{Install, PasswordPage};
 use crate::{auth, db};
 
@@ -145,7 +146,7 @@ impl Places {
     /// Harbor for one place: its own database, its own folder of files, and no directory to ask.
     pub fn app(&self, place: Place) -> App {
         let pool = self.pool(&place.name);
-        let files = Files::Within { files: Box::new(self.main.files.clone()), place: place.name.clone() };
+        let files = Files::Within { files: Box::new(self.main.files.clone()), place: place.name.clone(), kinds: KINDS };
         App { pool, files, sign_in: Arc::new(shown()), directory: None, place: Some(Arc::new(place)), ..self.main.clone() }
     }
 
