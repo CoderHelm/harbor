@@ -1263,8 +1263,7 @@ async fn take_up_one(app: &App, id: Uuid, state: &str, source: Option<&str>, sti
 }
 
 const CHECK_LOST: &str = "Harbor began to check these files three times and never came to the end. Nothing was changed. Press Check again. If it stops once more, ask whoever runs Harbor to look in its log.";
-const LOAD_LOST: &str =
-    "Harbor began this load three times and never came to the end. What was loaded so far is safe, and nobody is billed from it. Load it again to carry on from there.";
+const LOAD_LOST: &str = "Harbor began this load three times and never came to the end. What was loaded so far is safe, and nobody is billed from it. Load it again to carry on from there.";
 
 fn check_key(batch: Uuid) -> i64 {
     crate::db::lock_key(&format!("check import {batch}"))
