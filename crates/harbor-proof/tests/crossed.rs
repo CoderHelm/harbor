@@ -39,7 +39,10 @@ async fn a_debit_goes_back_twice(refund_first: bool, done: bool) -> Result<()> {
         ensure!(w.refund(0, &payment, false).await?, "the refund was not asked for, so this story shows nothing");
     }
     w.bar(0, "the bank returned a debit as unauthorized")?;
-    ensure!(refunds(&w).await? == usize::from(done), "the first request did not end as this story wants it");
+    // Harbor has asked three times by now and heard nothing.
+    let given = refunds(&w).await?;
+    ensure!((given > 0) == done, "the first request did not end as this story wants it");
+    ensure!(given <= 1, "nobody had heard of the refund, and asking again gave it back {given} times");
     w.deliver().await?;
     regular_work_twice(&mut w).await?;
     w.refund(0, &payment, false).await?;

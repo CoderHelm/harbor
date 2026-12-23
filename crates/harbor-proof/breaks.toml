@@ -659,9 +659,7 @@ name = "guard: a refund is sent again after the bank took the payment back"
 on = "server"
 stories = [
   "a_refund_that_never_arrived_is_not_sent_after_the_bank_took_the_debit_back",
-  "a_refund_nobody_heard_of_is_not_sent_again_after_the_bank_took_the_debit_back",
   "a_refund_that_never_arrived_is_not_sent_when_the_bank_was_first",
-  "a_refund_nobody_heard_of_is_not_sent_again_when_the_bank_was_first",
 ]
 says = "the bank had taken the debit back, and it was refunded"
 [[break.change]]
@@ -672,6 +670,36 @@ instead = "not_given_back(&mut *app.pool.acquire().await?, r.reference).await?.f
 file = "crates/harbor-server/src/billing/provider/adyen.rs"
 line = 'match self.post(url, &body, Some(r.reference.to_string()), None).await {'
 instead = 'match self.post(url, &body, Some(if Utc::now() - r.asked_at > chrono::Duration::minutes(1) { Uuid::now_v7() } else { r.reference }.to_string()), None).await {'
+
+[[break]]
+name = "guard: a refund without an answer is asked for again as a new one"
+on = "server"
+stories = [
+  "a_refund_nobody_heard_of_is_not_sent_again_after_the_bank_took_the_debit_back",
+  "a_refund_nobody_heard_of_is_not_sent_again_when_the_bank_was_first",
+]
+says = "nobody had heard of the refund, and asking again gave it back"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/adyen.rs"
+line = 'match self.post(url, &body, Some(r.reference.to_string()), None).await {'
+instead = 'match self.post(url, &body, Some(Uuid::now_v7().to_string()), None).await {'
+
+[[break]]
+name = "guard: nobody is told that a payer may have the money twice"
+on = "server"
+stories = [
+  "a_refund_nobody_heard_of_is_not_sent_again_after_the_bank_took_the_debit_back",
+  "a_refund_nobody_heard_of_is_not_sent_again_when_the_bank_was_first",
+]
+says = "the payer has the money twice, and no list says so"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "(true, true, _) => Some(IS_TWICE),"
+instead = "(true, true, _) => None,"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "                    Some(IS_TWICE)"
+instead = "                    Some(IS_TWICE).filter(|_| false)"
 
 [[break]]
 name = "guard: going back does not wait for a charge without an answer"
