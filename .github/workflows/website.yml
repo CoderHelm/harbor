@@ -101,4 +101,5 @@ jobs:
           mask-aws-account-id: true
       - run: node infra/quiet.mjs bash site/infra/deploy.sh --yes --built
       - name: The pages people see are the new ones
+        if: ${{ !cancelled() }}
         run: node site/infra/live.mjs --wait
