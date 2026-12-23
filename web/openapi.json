@@ -3647,7 +3647,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Add or replace one part of a club's billing settings. Only a person can change the payment provider.",
+        "summary": "Add or replace one part of a club's billing settings. Only a person can change the payment provider and the debt steps.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "setBillingPart",
         "parameters": [
@@ -18475,6 +18475,7 @@
               "currency",
               "next_month",
               "has_provider",
+              "left_out",
               "runs"
             ],
             "properties": {
@@ -18483,6 +18484,13 @@
               },
               "has_provider": {
                 "type": "boolean"
+              },
+              "left_out": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LeftOutOfRun"
+                },
+                "description": "Whoever a run left out because something went wrong, until they are billed or owe nothing for these days."
               },
               "next_month": {
                 "type": "string",
@@ -22172,6 +22180,13 @@
               "null"
             ],
             "format": "date"
+          },
+          "cannot_charge": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why Harbor does not try again by itself, although nothing is on its way. A person has to do something about it."
           },
           "cause": {
             "type": [
@@ -26265,6 +26280,30 @@
           },
           "why": {
             "type": "string"
+          }
+        }
+      },
+      "LeftOutOfRun": {
+        "type": "object",
+        "description": "Payers a run left out because something went wrong at them each time, and who are not billed since.",
+        "required": [
+          "run_id",
+          "month",
+          "payers"
+        ],
+        "properties": {
+          "month": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the month that is not billed."
+          },
+          "payers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -35347,7 +35386,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "What went wrong. While it is `running`, Harbor tries again by itself."
           },
           "finished_at": {
             "type": [
@@ -36422,7 +36462,7 @@
           },
           {
             "type": "object",
-            "description": "Every debt step, in place of the ones there are.",
+            "description": "Every debt step, in place of the ones there are. What was done about a debt is not done again.",
             "required": [
               "steps"
             ],
@@ -36432,7 +36472,7 @@
                 "items": {
                   "$ref": "#/components/schemas/NewStep"
                 },
-                "description": "Every debt step, in place of the ones there are."
+                "description": "Every debt step, in place of the ones there are. What was done about a debt is not done again."
               }
             }
           },

@@ -92,10 +92,11 @@ impl World {
         Ok(tokio::try_join!(self.ask_to_give_back(), release)?.0)
     }
 
-    /// A run ends, or stands still and says why. When its work was lost, the regular work may take it up again first.
+    /// A run ends, or stands still and says why. When its work was lost, the regular work takes it up again
+    /// first, and that leaves a charge alone for ten minutes, since its answer may be on its way.
     pub async fn ends_or_says_why(&self, run: &str) -> Result<Value> {
         let path = format!("/v1/billing/runs/{run}");
-        for tries in 0..2 {
+        for tries in 0..3 {
             for _ in 0..300 {
                 let now = self.get(&path).await?;
                 match string(&now, "/state").as_str() {
@@ -104,8 +105,9 @@ impl World {
                     _ => tokio::time::sleep(Duration::from_millis(100)).await,
                 }
             }
-            if tries == 0 {
-                self.nightly().await?;
+            if tries < 2 {
+                self.minutes(11)?;
+                self.regular_work().await?;
             }
         }
         bail!("the run neither ends nor says why, and nobody works on it: {}", self.get(&path).await?)

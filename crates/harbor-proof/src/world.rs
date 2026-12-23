@@ -1161,7 +1161,8 @@ impl World {
                 return Ok(());
             }
             waited += 1;
-            ensure!(waited < 600 && state["state"] != "failed", "the run did not finish: {state}");
+            // The regular work looks once a minute for a run that nobody is at.
+            ensure!(waited < 1500 && state["state"] != "failed", "the run did not finish: {state}");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }

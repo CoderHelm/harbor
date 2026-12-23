@@ -151,10 +151,18 @@ pub(crate) async fn over(tx: &mut PgConnection, payment: Uuid, why: &str) -> Res
     Ok(())
 }
 
-/// Why a way to pay is not charged now, in words for staff. None when nothing is in the way.
-pub(crate) async fn why_not(db: &mut PgConnection, payer: Uuid, method: Uuid, cause: &str) -> Result<Option<&'static str>> {
-    let why: Option<String> = sqlx::query_scalar("SELECT billing.why_not($1, $2, $3)").bind(payer).bind(method).bind(cause).fetch_one(db).await?;
-    Ok(why.map(|w| match w.as_str() {
+/// Why a way to pay, or the usual one, is not charged now, in words for staff. None when nothing is in the way.
+pub(crate) async fn cannot_charge(db: &mut PgConnection, payer: Uuid, method: Option<Uuid>, cause: &str) -> Result<Option<&'static str>> {
+    let why: Option<String> = sqlx::query_scalar("SELECT billing.cannot_charge($1, $2, $3)").bind(payer).bind(method).bind(cause).fetch_one(db).await?;
+    Ok(why.as_deref().map(says))
+}
+
+/// What `billing.cannot_charge` answers, in words for staff.
+pub(crate) fn says(why: &str) -> &'static str {
+    match why {
+        "none" => "There is no way to pay on file.",
+        "off" => "The payment provider for this way to pay is not switched on.",
+        "elsewhere" => "This way to pay is kept in another account of the club at the provider. Ask for a new card, or send a link to pay.",
         "another" => "This way to pay cannot be used any more. Ask for another one.",
         "stop" => "The payer took back the permission to charge this way to pay. It can be used again once they agree again.",
         "person" => "Somebody has to look at the last payment first. See what needs a person.",
@@ -162,7 +170,7 @@ pub(crate) async fn why_not(db: &mut PgConnection, payer: Uuid, method: Uuid, ca
         "rest" => "This card was tried too often within 30 days. Ask for another way to pay.",
         "bank_limit" => "This bank debit was sent as often as the rules allow. Ask for another way to pay.",
         _ => "The bank wants the payer to confirm this. Send a link to pay.",
-    }))
+    }
 }
 
 #[derive(Serialize, FromRow, ToSchema)]

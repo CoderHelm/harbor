@@ -1182,7 +1182,7 @@ export interface paths {
         get: operations["readBillingSettings"];
         put?: never;
         /**
-         * Add or replace one part of a club's billing settings. Only a person can change the payment provider.
+         * Add or replace one part of a club's billing settings. Only a person can change the payment provider and the debt steps.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["setBillingPart"];
@@ -5807,6 +5807,8 @@ export interface components {
         BillingOverview: components["schemas"]["Waits"] & {
             currency: string;
             has_provider: boolean;
+            /** @description Whoever a run left out because something went wrong, until they are billed or owe nothing for these days. */
+            left_out: components["schemas"]["LeftOutOfRun"][];
             /**
              * Format: date
              * @description The first day of the month to bill next.
@@ -6988,6 +6990,8 @@ export interface components {
             account_id: string;
             /** Format: date */
             blocked_since?: string | null;
+            /** @description Why Harbor does not try again by itself, although nothing is on its way. A person has to do something about it. */
+            cannot_charge?: string | null;
             /** @description Why the last payment did not work, such as `no_money`, `closed` or `disputed`. */
             cause?: string | null;
             club: string;
@@ -8361,6 +8365,18 @@ export interface components {
             /** Format: int64 */
             count: number;
             why: string;
+        };
+        /** @description Payers a run left out because something went wrong at them each time, and who are not billed since. */
+        LeftOutOfRun: {
+            /**
+             * Format: date
+             * @description The first day of the month that is not billed.
+             */
+            month: string;
+            /** Format: int64 */
+            payers: number;
+            /** Format: uuid */
+            run_id: string;
         };
         LeftOver: {
             /** Format: uuid */
@@ -11382,6 +11398,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             currency: string;
+            /** @description What went wrong. While it is `running`, Harbor tries again by itself. */
             failure?: string | null;
             /** Format: date-time */
             finished_at?: string | null;
@@ -11693,7 +11710,7 @@ export interface components {
                 tax_category: string;
             };
         } | {
-            /** @description Every debt step, in place of the ones there are. */
+            /** @description Every debt step, in place of the ones there are. What was done about a debt is not done again. */
             steps: components["schemas"]["NewStep"][];
         } | {
             /** @description A payment provider account. A club can have one for cards and another for bank debits. */

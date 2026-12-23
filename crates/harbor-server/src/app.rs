@@ -62,7 +62,7 @@ pub enum Job {
     Export(Uuid),
     /// A switch, or the way back.
     Turn(Uuid),
-    /// New deliveries from the systems that are followed, and pages payers have open.
+    /// Billing runs nobody is at, new deliveries from the systems that are followed, and pages payers have open.
     Follow,
     /// Changes to memberships whose day has come.
     Memberships,
@@ -147,6 +147,9 @@ impl App {
             Job::Export(id) => Box::pin(export::run(self, id)).await?,
             Job::Turn(id) => Box::pin(turn::run(self, id)).await?,
             Job::Follow => {
+                if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
+                    tracing::error!(error = %e, "billing runs could not be carried on");
+                }
                 if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
                     tracing::error!(error = %e, "could not follow the pages payers have open");
                 }

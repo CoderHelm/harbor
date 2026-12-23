@@ -30,11 +30,11 @@ use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
 use super::payments::{self, Began, NOT_OURS, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
-use super::{check, debts, harbor, stops};
+use super::{check, debts, harbor, stops, tries};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
-use crate::db::fixed;
+use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result};
 
 const CHANGED: &str = "This changed after the preview, so it was not billed.";
@@ -683,26 +683,70 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
 }
 
 /// Bills and charges whoever is left in a run. False when time ran out before the end.
+/// Only one worker is at a run. Another one leaves it alone.
 pub async fn bill(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool> {
+    let Some(mut mine) = tries::take(app, id).await? else { return Ok(true) };
+    let went = Box::pin(bill_alone(app, id, deadline, &mut mine)).await;
+    mine.let_go().await;
+    went
+}
+
+async fn bill_alone(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut tries::Mine) -> Result<bool> {
+    if !mine.begin(app).await? {
+        return Ok(true);
+    }
+    match Box::pin(go_through(app, id, deadline, mine)).await {
+        Ok(Pass::Through) => {}
+        Ok(Pass::Late) => {
+            mine.late(app).await?;
+            return Ok(false);
+        }
+        Ok(Pass::Missed(missed)) => mine.not_done(app, missed).await?,
+        Err(e) => {
+            tracing::error!(run = %id, error = %e, "a billing run could not go on");
+            mine.not_done(app, tries::Missed { why: tries::words(&e), often: false }).await?;
+        }
+    }
+    Ok(true)
+}
+
+/// How far one try came.
+enum Pass {
+    /// Nobody is left, or the run was paused.
+    Through,
+    Late,
+    Missed(tries::Missed),
+}
+
+async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut tries::Mine) -> Result<Pass> {
     let row: Option<(Uuid, NaiveDate, Value)> = sqlx::query_as("SELECT club_id, period_start, started_by FROM billing.run WHERE id = $1 AND state = 'running'")
         .bind(id)
         .fetch_optional(&app.pool)
         .await?;
-    let Some((club, month, actor)) = row else { return Ok(true) };
+    let Some((club, month, actor)) = row else { return Ok(Pass::Through) };
     let club = {
         let mut db = app.pool.acquire().await?;
         settings::club(&mut db, club).await?
     };
+    let mut missed: Option<tries::Missed> = None;
     // Any charge that was saved before a stop, and never asked for or never heard back.
-    Box::pin(payments::loose_ends(app, club.id, Some(id))).await?;
+    if let Err(e) = Box::pin(payments::loose_ends(app, club.id, Some(id))).await {
+        missed = Some(tries::Missed { why: tries::words(&e), often: false });
+    }
     let run = Run { app, id, club: &club, month, actor: &actor, deadline };
+    // Whoever something went wrong with waits for the next try, so nobody else waits for them.
+    let (mut groups, mut bills): (Vec<i32>, Vec<Uuid>) = Default::default();
+    let mut cut_off = 0;
     loop {
+        mine.still().await?;
         // One that was billed and not charged is on its own. The others go by group.
         let work: Vec<(i32, Option<Uuid>)> = sqlx::query_as(
             "SELECT DISTINCT group_no, CASE WHEN state = 'invoiced' THEN id END FROM billing.run_item WHERE run_id = $1 AND state IN ('new', 'invoiced')
-               AND (first OR NOT (SELECT first_only FROM billing.run WHERE id = $1)) ORDER BY 1 LIMIT 200",
+               AND (first OR NOT (SELECT first_only FROM billing.run WHERE id = $1)) AND NOT (state = 'new' AND group_no = ANY($2)) AND id <> ALL($3) ORDER BY 1 LIMIT 200",
         )
         .bind(id)
+        .bind(&groups)
+        .bind(&bills)
         .fetch_all(&app.pool)
         .await?;
         if work.is_empty() {
@@ -712,24 +756,51 @@ pub async fn bill(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool
         let mut doing: FuturesUnordered<_> = todo.by_ref().take(AT_ONCE).map(|(group, invoiced)| run.one(group, invoiced)).collect();
         let mut end = None;
         while let Some(went) = doing.next().await {
-            if !matches!(went, Ok(Went::On)) {
-                // Nobody new is begun, and the ones being charged are heard out.
-                end.get_or_insert(went);
-            } else if let (None, Some((group, invoiced))) = (&end, todo.next()) {
+            match went {
+                Went::On(misses) if misses.is_empty() => cut_off = 0,
+                Went::On(misses) => {
+                    for m in misses {
+                        cut_off = if tries::is_cut_off(&m.why) { cut_off + 1 } else { 0 };
+                        match m.item {
+                            Some(item) => bills.push(item),
+                            None => groups.push(m.group),
+                        }
+                        if let Some(this) = Box::pin(run.missed(&m)).await {
+                            let often = this.often || missed.is_some_and(|b| b.often);
+                            missed = Some(tries::Missed { often, ..this });
+                        }
+                    }
+                    // Without the database everybody else would only fail as well.
+                    if cut_off >= 3 {
+                        end.get_or_insert(Pass::Through);
+                    }
+                }
+                Went::Paused => _ = end.get_or_insert(Pass::Through),
+                Went::Late => _ = end.get_or_insert(Pass::Late),
+            }
+            // After an end nobody new is begun, and the ones being charged are heard out.
+            if let (None, Some((group, invoiced))) = (&end, todo.next()) {
                 doing.push(run.one(group, invoiced));
             }
         }
-        match end {
-            None | Some(Ok(Went::On)) => {}
-            Some(Ok(Went::Paused)) => return Ok(true),
-            Some(Ok(Went::Late)) => return Ok(false),
-            Some(Err(e)) => return Err(e),
+        match (end, missed) {
+            (None, _) => {}
+            (Some(Pass::Late), _) => return Ok(Pass::Late),
+            (_, Some(missed)) => return Ok(Pass::Missed(missed)),
+            (Some(end), None) => return Ok(end),
         }
     }
+    if let Some(missed) = missed {
+        return Ok(Pass::Missed(missed));
+    }
+    sqlx::query("UPDATE billing.run SET failure = NULL, version = version + 1 WHERE id = $1 AND state = 'running' AND failure IS NOT NULL")
+        .bind(id)
+        .execute(&app.pool)
+        .await?;
     if !first_done(app, id).await? {
         close(app, id).await?;
     }
-    Ok(true)
+    Ok(Pass::Through)
 }
 
 /// Pauses a run once its first group is billed and others are left.
@@ -754,7 +825,7 @@ async fn first_done(app: &App, id: Uuid) -> Result<bool> {
 async fn close(app: &App, id: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let done: Option<i32> = sqlx::query_scalar(
-        "UPDATE billing.run SET state = 'done', finished_at = now(), updated_at = now(), version = version + 1 WHERE id = $1 AND state = 'running'
+        "UPDATE billing.run SET state = 'done', failure = NULL, finished_at = now(), updated_at = now(), version = version + 1 WHERE id = $1 AND state = 'running'
            AND NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = $1 AND state IN ('new', 'invoiced', 'charging')) RETURNING version",
     )
     .bind(id)
@@ -814,19 +885,45 @@ pub async fn close_for(app: &App, payment: Uuid) -> Result<()> {
     if let Some(run) = run { close(app, run).await } else { Ok(()) }
 }
 
-/// Picks up runs that were cut off, such as by a restart.
+/// Goes on with runs nobody is at, because the program stopped or something went wrong. A run that only
+/// waits for a payment is left alone until it is time to ask about it.
 pub async fn carry_on(app: &App) -> Result<()> {
-    let open: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, state FROM billing.run WHERE state IN ('previewing', 'running')").fetch_all(&app.pool).await?;
-    for (id, state) in open {
-        app.start(if state == "running" { Job::Bill(id) } else { Job::Preview(id) }).await?;
+    // Whoever works a month out holds the run until it is done.
+    let previews: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.run WHERE state = 'previewing' FOR UPDATE SKIP LOCKED").fetch_all(&app.pool).await?;
+    for id in previews {
+        app.start(Job::Preview(id)).await?;
+    }
+    let open: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT r.id FROM billing.run r WHERE r.state = 'running' AND (
+           EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
+           OR NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state = 'charging')
+           OR EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.payment p ON p.run_item_id = i.id WHERE i.run_id = r.id AND i.state = 'charging' AND p.state = 'sent'
+             AND p.created_at <= now() - interval '10 minutes'
+             AND NOT EXISTS (SELECT 1 FROM billing.provider_ask k WHERE k.subject_id = p.id AND k.created_at > now() - interval '10 minutes')))
+         ORDER BY r.id",
+    )
+    .fetch_all(&app.pool)
+    .await?;
+    for id in open {
+        if tries::nobody_at(app, id).await? {
+            app.start(Job::Bill(id)).await?;
+        }
     }
     Ok(())
 }
 
 enum Went {
-    On,
+    /// With whatever went wrong.
+    On(Vec<Miss>),
     Paused,
     Late,
+}
+
+/// Something went wrong at a group that is not billed yet, or at one bill.
+struct Miss {
+    group: i32,
+    item: Option<Uuid>,
+    why: Error,
 }
 
 struct Run<'a> {
@@ -869,28 +966,63 @@ fn compared<'a>(lines: impl Iterator<Item = (Key, &'a RunLine)>) -> HashMap<Uuid
 }
 
 impl Run<'_> {
-    async fn one(&self, group: i32, invoiced: Option<Uuid>) -> Result<Went> {
+    async fn one(&self, group: i32, invoiced: Option<Uuid>) -> Went {
         if self.deadline.is_some_and(|d| Instant::now() > d) {
-            return Ok(Went::Late);
+            return Went::Late;
         }
+        let miss = |item, why| Miss { group, item, why };
         let items = match invoiced {
             Some(item) => {
-                let state: String = sqlx::query_scalar("SELECT state FROM billing.run WHERE id = $1").bind(self.id).fetch_one(&self.app.pool).await?;
-                if state != "running" {
-                    return Ok(Went::Paused);
+                let state: sqlx::Result<String> =
+                    sqlx::query_scalar("SELECT state FROM billing.run WHERE id = $1").bind(self.id).fetch_one(&self.app.pool).await;
+                match state {
+                    Ok(state) if state == "running" => vec![item],
+                    Ok(_) => return Went::Paused,
+                    Err(e) => return Went::On(vec![miss(Some(item), e.into())]),
                 }
-                vec![item]
             }
             // Boxed, as is each step below, since together they are more than a thread's stack should hold.
-            None => match Box::pin(self.invoice(group)).await? {
-                Some(items) => items,
-                None => return Ok(Went::Paused),
+            None => match Box::pin(self.invoice(group)).await {
+                Ok(Some(items)) => items,
+                Ok(None) => return Went::Paused,
+                Err(e) => return Went::On(vec![miss(None, e)]),
             },
         };
+        let mut misses = Vec::new();
         for item in items {
-            Box::pin(self.charge(item)).await?;
+            if let Err(e) = Box::pin(self.charge(item)).await {
+                misses.push(miss(Some(item), e));
+            }
         }
-        Ok(Went::On)
+        Went::On(misses)
+    }
+
+    /// Writes down at the payer what went wrong. A payer it goes wrong with again after somebody looked
+    /// at it is left out, so that one payer does not hold up the month. None when they are.
+    /// A charge that may have been sent stays as it is, and only the provider says what became of it.
+    async fn missed(&self, m: &Miss) -> Option<tries::Missed> {
+        tracing::error!(run = %self.id, group = m.group, item = ?m.item, error = %m.why, "something went wrong at a payer of a billing run");
+        let why = tries::words(&m.why);
+        let kept: sqlx::Result<Vec<(i32, String)>> = sqlx::query_as(
+            "UPDATE billing.run_item SET note = $4, tries = tries + 1, updated_at = now(), held_back = held_back OR (state = 'invoiced' AND tries >= $5),
+               state = CASE WHEN tries < $5 OR state = 'charging' THEN state WHEN state = 'new' THEN 'held' ELSE 'declined' END
+             WHERE run_id = $1 AND CASE WHEN $3::uuid IS NULL THEN group_no = $2 AND state = 'new' ELSE id = $3 AND state IN ('invoiced', 'charging') END RETURNING tries, state",
+        )
+        .bind(self.id)
+        .bind(m.group)
+        .bind(m.item)
+        .bind(why)
+        .bind(tries::MOST)
+        .fetch_all(&self.app.pool)
+        .await;
+        match kept {
+            Ok(kept) if !kept.iter().any(|(_, state)| ["new", "invoiced"].contains(&state.as_str())) => None,
+            Ok(kept) => Some(tries::Missed { why, often: kept.iter().any(|(tries, _)| *tries >= tries::MOST) }),
+            Err(e) => {
+                tracing::error!(run = %self.id, error = %e, "what went wrong could not be written down");
+                Some(tries::Missed { why, often: false })
+            }
+        }
     }
 
     /// Sets a group aside with the reason.
@@ -950,6 +1082,7 @@ impl Run<'_> {
     /// Bills everyone in a group in one transaction. None when the run was paused.
     async fn invoice(&self, group: i32) -> Result<Option<Vec<Uuid>>> {
         let mut tx = self.app.pool.begin().await?;
+        not_long(&mut tx).await?;
         // Held shared, so a pause waits for the payers being worked on and stops before the next.
         let state: String = sqlx::query_scalar("SELECT state FROM billing.run WHERE id = $1 FOR SHARE").bind(self.id).fetch_one(&mut *tx).await?;
         if state != "running" {
@@ -967,10 +1100,18 @@ impl Run<'_> {
             return Ok(Some(Vec::new()));
         }
         let mut held = HashMap::new();
+        for i in &items {
+            held.insert(i.account_id, hold(&mut tx, i.account_id).await?);
+        }
+        let memberships: Vec<Uuid> = items.iter().flat_map(|i| i.memberships.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
+        let bookings: Vec<Uuid> = items.iter().flat_map(|i| i.lines.iter().filter_map(|l| l.booking_id)).collect();
+        fees::hold_people(&mut tx, &memberships, &bookings).await?;
+        sqlx::query("SELECT id FROM memberships.membership WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&memberships).execute(&mut *tx).await?;
+        // From here on nobody takes over or goes back until this is saved, so the answer stays true.
+        sqlx::query("SELECT platform.steady()").execute(&mut *tx).await?;
         let mut left_out = LeftOut::new();
         let mut not_ours: HashMap<Uuid, &'static str> = HashMap::new();
         for i in &items {
-            held.insert(i.account_id, hold(&mut tx, i.account_id).await?);
             let why = if !may_charge(&mut tx, i.account_id).await? {
                 NOT_OURS
             } else if payments::paid_there(&mut tx, i.account_id).await? {
@@ -981,10 +1122,6 @@ impl Run<'_> {
             not_ours.insert(i.account_id, why);
             left_out.extend(i.memberships.iter().map(|m| (*m, ("held", why))));
         }
-        let memberships: Vec<Uuid> = items.iter().flat_map(|i| i.memberships.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
-        let bookings: Vec<Uuid> = items.iter().flat_map(|i| i.lines.iter().filter_map(|l| l.booking_id)).collect();
-        fees::hold_people(&mut tx, &memberships, &bookings).await?;
-        sqlx::query("SELECT id FROM memberships.membership WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&memberships).execute(&mut *tx).await?;
         let club = self.club;
         let owed = Box::pin(owed::owed(&mut tx, club.id, self.month, Since::LastBilled, Some(&memberships))).await?;
         let ways = Ways::read(&mut tx, club.id, &memberships).await?;
@@ -1123,6 +1260,7 @@ impl Run<'_> {
     /// Charges one payer for the invoice the run made, or tries again when another payment was in the way.
     async fn charge(&self, item: Uuid) -> Result<()> {
         let mut tx = self.app.pool.begin().await?;
+        not_long(&mut tx).await?;
         let account: Uuid = sqlx::query_scalar("SELECT account_id FROM billing.run_item WHERE id = $1").bind(item).fetch_one(&mut *tx).await?;
         let payer = hold(&mut tx, account).await?;
         let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
@@ -1220,6 +1358,7 @@ pub struct RunRow {
     pub period_end: NaiveDate,
     /// `previewing`, `ready`, `running`, `paused`, `done`, `dropped` or `failed`.
     pub state: String,
+    /// What went wrong. While it is `running`, Harbor tries again by itself.
     pub failure: Option<String>,
     pub currency: String,
     pub total_minor: i64,
@@ -1361,7 +1500,10 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let club = settings::club(tx, body.club_id).await?;
     let (first, last) = month_of(body.month);
     let this = month_of(club.today).0;
-    if first > this + Months::new(1) || first < this - Months::new(if body.compare { 12 } else { 1 }) {
+    let older = first < this - Months::new(if body.compare { 12 } else { 1 });
+    // Whoever a run left out can still be billed for their month later on.
+    let left_out = older && !body.compare && tries::left_out(tx, club.id).await?.iter().any(|l| l.month == first);
+    if first > this + Months::new(1) || (older && !left_out) {
         return Err(Error::invalid("month", "Choose this month, the one before or the next one."));
     }
     let actor = caller.actor();
@@ -1621,6 +1763,9 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     .bind(&actor)
     .execute(&mut **tx)
     .await?;
+    if to == "running" {
+        sqlx::query("UPDATE billing.run_work SET tries = 0, updated_at = now() WHERE run_id = $1").bind(id).execute(&mut **tx).await?;
+    }
     let detail = few.then(|| json!({ "first": body.first, "first_accounts": body.first_accounts }));
     audit(tx, &actor, done, ("billing_run", id), None, None, detail).await?;
     event(tx, &actor, done, ("billing_run", id), version + 1, json!({})).await?;
