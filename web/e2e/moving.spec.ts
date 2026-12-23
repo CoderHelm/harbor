@@ -132,7 +132,7 @@ test("a balance that did not come in waits for a decision", async () => {
   await expect(lost.getByText("Waits for the corrected file.")).toBeVisible();
   await page.goto(`${move}/switch`);
   await expect(page.getByText(/^One balance did not come in\./).first()).toBeVisible();
-  await page.getByRole("link", { name: "Open the last import" }).click();
+  await page.getByRole("link", { name: "Go to the balances" }).click();
   await expect(lost.getByText("Waits for the corrected file.")).toBeVisible();
 });
 
