@@ -51,18 +51,22 @@ jobs:
       fail-fast: false
       matrix:
         path: [server, aws]
-        name: [payments, waiting, beside, links, letting_go, one_bill]
+        name: [payments, readers, waiting, beside, links, crossed, letting_go, one_bill]
         include:
           - name: payments
             parts: functions stories teams
+          - name: readers
+            parts: readers months
           - name: waiting
-            parts: readers months companies waiting worlds people
+            parts: companies waiting worlds people
           - name: beside
             parts: beside companies_beside
           - name: links
             parts: links
+          - name: crossed
+            parts: crossed
           - name: letting_go
-            parts: letting_go left_out changed crossed
+            parts: letting_go left_out changed
           - name: one_bill
             parts: one_bill steps
           # Builds the program from before the update as well, which no function on AWS is here.
