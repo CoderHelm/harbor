@@ -1,0 +1,35 @@
+/* The same look as the website: site/styles/base.css. This page has nothing in common with it at run time. */
+@font-face { font-family: Inter; src: url("/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#fff, #0e0f11); --ink: light-dark(#0c0d10, #f4f5f7); --text: light-dark(#2b2e35, #cfd2d8); --quiet: light-dark(#5c616b, #989ea9);
+  --line: light-dark(#e5e7eb, #24272c); --edge: light-dark(#c9cdd4, #3a3e46);
+  --blue: light-dark(#0058d6, #74a9ff); --red: light-dark(#b42318, #ff8f85); --green: light-dark(#0b7038, #5cc98d); --amber: light-dark(#c77700, #f0b04f);
+}
+*, ::before, ::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--text); font: 400 16px/28px Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow-wrap: break-word; }
+h1, h2, h3, p, dl, dd { margin: 0; } h1, h2, h3, strong { color: var(--ink); font-weight: 600; }
+a { color: var(--blue); text-underline-offset: .2em; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
+.bar { display: flex; align-items: center; justify-content: space-between; height: 64px; padding-inline: 24px; border-bottom: 1px solid var(--line); font-size: 15px; }
+main { max-width: 1120px; margin-inline: auto; padding: 72px 32px 96px; }
+h1 { font-size: 40px; line-height: 48px; letter-spacing: -.02em; text-wrap: balance; }
+h2 { font-size: 20px; line-height: 28px; margin: 64px 0 8px; }
+.quiet, small { color: var(--quiet); font-size: 14px; line-height: 24px; }
+#when { margin-top: 12px; font-size: 16px; }
+.part { padding: 20px 0 22px; border-top: 1px solid var(--line); }
+.part p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 24px; }
+.part b { color: var(--ink); font-weight: 500; } .works { color: var(--green); } .fails { color: var(--red); font-weight: 600; } .unsure { color: var(--quiet); }
+.days { display: grid; grid-template-columns: repeat(90, 1fr); gap: 3px; margin: 10px 0 8px; }
+.day { display: block; height: 32px; border-radius: 2px; }
+.good { background: var(--green); } .some { background: var(--amber); } .bad { background: var(--red); } .none { border: 1px solid var(--edge); }
+.key { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 20px 0 12px; border-top: 1px solid var(--line); font-size: 14px; line-height: 24px; }
+.key span { display: inline-flex; align-items: center; gap: 9px; } .key .day { width: 10px; height: 16px; }
+.incident { padding: 24px 0; border-top: 1px solid var(--line); } h3 { font-size: 17px; line-height: 26px; }
+.incident dl { display: grid; grid-template-columns: 190px 1fr; gap: 10px 24px; margin-top: 14px; } dt { color: var(--quiet); font-size: 14px; }
+@media (max-width: 700px) {
+  main { padding: 44px 20px 64px; } .bar { padding-inline: 20px; } h1 { font-size: 30px; line-height: 38px; } h2 { margin-top: 48px; }
+  .days { gap: 1px; } .day { border-radius: 1px; } .days .none { border-width: 1px 0; }
+  .incident dl { grid-template-columns: 1fr; gap: 2px; } dd { margin-bottom: 14px; }
+}

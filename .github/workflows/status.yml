@@ -1,0 +1,56 @@
+name: Status
+
+# Writes about an incident on the status page of a hosted Harbor. infra/status/README.md says how to turn this on.
+# The role it uses can change that one file and nothing else.
+on:
+  workflow_dispatch:
+    inputs:
+      do:
+        description: What to do
+        type: choice
+        options: [open, update, close]
+        required: true
+      about:
+        description: "A title when you open one, such as: Payments are slow. Otherwise its id"
+        required: true
+      parts:
+        description: "Which parts, with commas between: sign-in, api, database, booking, payments, email"
+        default: ""
+      text:
+        description: What people should know, without names of clubs or people
+        required: true
+
+permissions: {}
+
+jobs:
+  write:
+    name: Write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: status
+    concurrency:
+      group: status
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # the role in AWS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - run: node infra/status/status.mjs "$DO" --bucket "$BUCKET" --parts "$PARTS" --text "$TEXT" -- "$ABOUT"
+        env:
+          DO: ${{ inputs.do }}
+          ABOUT: ${{ inputs.about }}
+          PARTS: ${{ inputs.parts }}
+          TEXT: ${{ inputs.text }}
+          BUCKET: ${{ secrets.STATUS_BUCKET }}

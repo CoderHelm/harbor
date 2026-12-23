@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harbor status</title>
+<meta name="description" content="Which parts of this Harbor work right now, and how the last 90 days were.">
+<link rel="stylesheet" href="/status.css">
+<script src="/status.js" defer></script>
+</head>
+<body>
+<header class="bar"><strong>Harbor status</strong><a id="home" hidden>Open Harbor</a></header>
+<main>
+<h1 id="now" role="status">Looking</h1>
+<p id="when" class="quiet"></p>
+<section id="open" hidden><h2>Going on now</h2><div></div></section>
+<section id="parts" hidden><h2>Last 90 days</h2><div></div>
+<p class="key"><span><i class="day good"></i>Every check worked</span><span><i class="day some"></i>Some failed</span><span><i class="day bad"></i>A tenth or more failed</span><span><i class="day none"></i>Not measured</span></p>
+<p class="quiet">A program that is not part of Harbor checks each part once a minute. Days are in UTC. What nobody measured does not count as working.</p></section>
+<section id="past" hidden><h2>Earlier incidents</h2><div></div></section>
+<noscript><p>This page needs JavaScript to read the checks. They are in <a href="/state.json">state.json</a>, and the incidents in <a href="/incidents.json">incidents.json</a>.</p></noscript>
+</main>
+</body>
+</html>
