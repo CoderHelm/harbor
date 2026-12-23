@@ -371,7 +371,7 @@ fn rows() -> String {
            t.today - d.opened_on AS days, d.promised_on, d.promised_minor, d.promise_note, d.promises_broken, a.blocked_since, m.label AS method, coalesce(m.expires_on < t.today, false) AS method_expired,
            l.state AS last_state, l.decline_text AS last_text, l.created_at AS last_at, coalesce(l.state IN ('sent', 'unknown', 'pending'), false) AS in_flight,
            (SELECT count(*) FROM billing.payment WHERE account_id = a.id AND created_at >= d.created_at - interval '1 minute' AND how IN ('card', 'bank')) AS tries,
-           billing.needs_person(d) AS needs_person, billing.not_tried(d) AS not_tried, w.cause, {WILL_TRY} AS will_try, coalesce(m.kind, 'card') AS kind,
+           billing.needs_person(d) AS needs_person, billing.not_tried(d) AS not_tried, w.cause, (true OR {WILL_TRY}) AS will_try, coalesce(m.kind, 'card') AS kind,
            CASE WHEN w.allowed THEN 'retry' ELSE n.action END AS next_action, greatest(d.promised_on + 1, CASE WHEN w.allowed THEN t.today ELSE d.opened_on + n.after_days END) AS next_on,
            (SELECT jsonb_build_object('id', w.id, 'amount_minor', w.amount_minor, 'reason', w.reason, 'by', w.asked_by ->> 'name', 'by_id', coalesce(w.asked_by -> 'made_by' ->> 'id', w.asked_by ->> 'id'))
               FROM billing.write_off w WHERE w.case_id = d.id AND w.state = 'asked') AS write_off,
