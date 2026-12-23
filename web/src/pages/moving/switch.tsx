@@ -4,8 +4,8 @@ import { Link, useSearchParams } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { ago, date, local, many, weekdayDate } from "../../format";
 import { Button, Dialog, Effect, Failed, Field, LinkButton, List, Loading, Now, PersonField, Problem, Section, type Someone, TextButton, Tick } from "../../ui";
-import { WhoPays } from "./apart";
-import { match, type Move, turnWords, useDo, viewOf } from "./use";
+import { SavedTick } from "./saved-tick";
+import { match, type Move, turnWords, useDo } from "./use";
 import { Why } from "./why";
 
 type Line = Schemas["SheetLine"];
@@ -19,8 +19,6 @@ export function Switch({ move: m }: { move: Move }) {
   const stop = useDo((turn: string, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/stop", { params: { path: { id: m.id, turn } }, headers: key })));
   const live = m.turns.find((t) => t.what === "club" && ["switching", "switched", "returning"].includes(t.state));
   const shut = m.gates.filter((g) => !g.passed && !g.passed_over);
-  // What nobody can pass over, such as not knowing who shares a bill.
-  const first = m.steps.find((s) => s.key === "switch")?.in_the_way.filter((w) => w.step !== "switch") ?? [];
   const failed = m.turns[0]?.state === "stopped" ? m.turns[0] : undefined;
   return (
     <>
@@ -33,14 +31,12 @@ export function Switch({ move: m }: { move: Move }) {
           <p role="status">{live.state === "switched" ? (live.rehearsal ? "Do the desk checks on the sheet, then go back. Your current system goes on billing." : live.confirmed_at ? `Since ${ago(live.switched_at!)}.` : "Somebody has to confirm that your current system stopped billing the people who pay here.") : "This takes a few seconds. You can leave this page."}</p>
         </Now>
       ) : m.state === "preparing" && (
-        <Now label="Where it stands" title={shut.length ? `${many(shut.length, "question")} still ${shut.length === 1 ? "says" : "say"} no` : first.length ? "One thing comes first" : "Ready to switch"} action={<><Button onClick={() => setAsking("rehearse")}>Rehearse</Button><Button kind="blue" disabled={shut.length > 0 || first.length > 0} onClick={() => setAsking("switch")}>Switch</Button></>}>
+        <Now label="Where it stands" title={shut.length ? `${many(shut.length, "question")} still ${shut.length === 1 ? "says" : "say"} no` : "Ready to switch"} action={<><Button onClick={() => setAsking("rehearse")}>Rehearse</Button><Button kind="blue" disabled={shut.length > 0} onClick={() => setAsking("switch")}>Switch</Button></>}>
           <p>Your current system runs this club. The switch is one press, and there is a way back.</p>
-          {first.map((w) => <p key={w.message}><Problem>{local(w.message)}</Problem> {w.step !== "who_pays" && <Link className="link" to={m.last_import_id ? `/move/${m.last_import_id}` : viewOf(m.id, w.step)}>{m.last_import_id ? "Open the last import" : "Go to the files"}</Link>}</p>)}
           {failed && <p><Problem>The last try was stopped, and changed nothing. {failed.failure}</Problem></p>}
         </Now>
       )}
       {stop.error && <Failed error={stop.error} />}
-      {m.state === "preparing" && <WhoPays move={m} />}
       <Gates move={m} />
       {m.state === "preparing" && (
         <Section title="The last import" aside={<TextButton disabled={freeze.isPending} onClick={() => freeze.mutate(!m.frozen_at)}>{m.frozen_at ? "Let regular updates run again" : "Stop the regular updates"}</TextButton>}>
@@ -119,7 +115,7 @@ function Staff({ move: m }: { move: Move }) {
     <Section title="Who works the desk on the first day" aside={<TextButton onClick={() => setAdding(true)}>Add somebody</TextButton>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : !q.data.length ? <p className="quiet">Nobody yet. Add everyone who works the desk, so that you know they are trained and can sign in.</p> : (
         <List label="Who works the desk on the first day" rows={q.data} id={(s) => s.id} name={(s) => s.name} sub={(s) => s.email} columns={[
-          { name: "Trained", cell: (s) => <Tick label={<span className="hidden">{s.name} is trained</span>} checked={s.trained} disabled={save.isPending} onChange={() => save.mutate(all.map((a) => (a.email === s.email ? { ...a, trained: !a.trained } : a)))} /> },
+          { name: "Trained", cell: (s) => <SavedTick label={<span className="hidden">{s.name} is trained</span>} checked={s.trained} busy={save.isPending} save={(trained, failed) => save.mutate(all.map((a) => (a.email === s.email ? { ...a, trained } : a)), { onError: failed })} /> },
           { name: "Signed in", phone: true, cell: (s) => (s.signed_in ? "Yes" : "Not yet") },
           { name: "Take off", quiet: true, right: true, cell: (s) => <TextButton onClick={() => save.mutate(all.filter((a) => a.email !== s.email))}>Take off<span className="hidden"> {s.name}</span></TextButton> },
         ]} />
@@ -168,7 +164,7 @@ function Sheet({ move: m }: { move: Move }) {
           <List label="Run sheet" first="What" rows={q.data} id={(l) => l.id} name={(l) => l.title} sub={(l) => l.detail} open={(l) => setOpen(l)} columns={[
             { name: "When", phone: true, cell: (l) => <>{l.starts_at.slice(0, 5)}<small>{l.day === m.switch_on && !rehearsal ? `${l.minutes} min` : `${date(l.day)}, ${l.minutes} min`}</small></> },
             { name: "Who", cell: (l) => l.owner || <Problem>Nobody</Problem> },
-            { name: "Done", right: true, cell: (l) => (l.measured ? (l.done_at ? <>Yes<small>Harbor saw it</small></> : <span className="quiet">Harbor ticks it</span>) : <Tick label={<span className="hidden">{l.title} is done</span>} checked={Boolean(l.done_at)} disabled={save.isPending} onChange={() => save.mutate({ line: l, body: { ...choice(l), done: !l.done_at } })} />) },
+            { name: "Done", right: true, cell: (l) => (l.measured ? (l.done_at ? <>Yes<small>Harbor saw it</small></> : <span className="quiet">Harbor ticks it</span>) : <SavedTick label={<span className="hidden">{l.title} is done</span>} checked={Boolean(l.done_at)} busy={save.isPending} save={(done, failed) => save.mutate({ line: l, body: { ...choice(l), done } }, { onError: failed })} />) },
           ]} />
         )}
         {save.error && !open && <Failed error={save.error} />}
