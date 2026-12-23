@@ -252,7 +252,12 @@ async fn deliver(State(s): State<Shared>, Json(to): Json<Deliver>) -> Response {
     if key.is_empty() && !to.stripe {
         return (StatusCode::BAD_REQUEST, "the key is not hex").into_response();
     }
-    let mut waiting: Vec<Notice> = std::mem::take(&mut s.bank().outbox);
+    let mut waiting: Vec<Notice> = {
+        let mut bank = s.bank();
+        let (sent, others) = std::mem::take(&mut bank.outbox).into_iter().partition(|n| to.only.as_ref().is_none_or(|only| n.event == *only));
+        bank.outbox = others;
+        sent
+    };
     if to.backwards {
         waiting.reverse();
     }

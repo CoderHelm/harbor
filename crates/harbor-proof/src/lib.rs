@@ -37,6 +37,9 @@ pub struct Deliver {
     pub key: String,
     /// In the shape of Stripe. The key is taken as it is written then, and not as hex.
     pub stripe: bool,
+    /// Only the notices of this event. The others go on waiting.
+    #[serde(default)]
+    pub only: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

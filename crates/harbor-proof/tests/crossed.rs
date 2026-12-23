@@ -379,3 +379,33 @@ async fn a_change_of_payer_does_not_hide_a_charge_without_an_answer() -> Result<
     ensure!(w.times_taken_from(0).await? == before + 1, "April was not taken once");
     w.proven().await
 }
+
+/// The answer to a charge was lost. Then the provider says that it was taken and that the money is gone again, and both
+/// notices arrive in the same moment. Whichever Harbor takes in first, a person hears of it that same day.
+async fn taken_and_gone_in_one_moment(what: &str, gone: impl FnOnce(String) -> Event) -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    w.goes_silent(0, true).await?;
+    let run = w.preview().await?;
+    w.act(&run, json!({ "action": "start" })).await?;
+    w.finished_without_word(&run).await?;
+    let asked = w.payments(0).await?.into_iter().find(|p| p["state"] == "sent" || p["state"] == "unknown");
+    let payment = asked.context("Harbor knows how it ended, so this story shows nothing")?["id"].as_str().unwrap_or_default().to_string();
+    w.bank(gone(w.last_taken(0).await?)).await?;
+    w.notices_cross(what, "AUTHORISATION", &payment).await?;
+    w.speaks(0).await?;
+    regular_work_twice(&mut w).await?;
+    let page = w.get("/v1/payments?state=look&limit=200").await?;
+    let listed = page["payments"].as_array().is_some_and(|all| all.iter().any(|p| p["id"] == payment.as_str()));
+    ensure!(listed || w.owes(0).await? == PRICE, "the provider has not got the 129.00, and Harbor says they were paid and lists them for nobody");
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_payment_that_is_not_collected_in_the_moment_it_is_taken_is_seen() -> Result<()> {
+    taken_and_gone_in_one_moment("CAPTURE_FAILED", |payment| Event::CaptureFailed { payment }).await
+}
+
+#[tokio::test]
+async fn a_payment_that_is_disputed_in_the_moment_it_is_taken_is_seen() -> Result<()> {
+    taken_and_gone_in_one_moment("CHARGEBACK", |payment| Event::Chargeback { payment, reason: "10.4 Other fraud".into() }).await
+}

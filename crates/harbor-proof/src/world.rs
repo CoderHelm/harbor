@@ -1288,17 +1288,74 @@ impl World {
     }
 
     async fn deliver_in_order(&self, backwards: bool) -> Result<Vec<Delivered>> {
+        let sent = self.sends(backwards, None).await?;
+        self.quiet().await?;
+        Ok(sent)
+    }
+
+    async fn sends(&self, backwards: bool, only: Option<&str>) -> Result<Vec<Delivered>> {
         let url = format!("{}/v1/payments/notices/{}", self.doors[0], self.provider_account);
         let said = self
             .http
             .post(format!("{}/bank/deliver", self.provider.url))
-            .json(&Deliver { times: self.notice_times, backwards, url, key: NOTICE_KEY.into(), stripe: self.proxy.is_some() })
+            .json(&Deliver { times: self.notice_times, backwards, url, key: NOTICE_KEY.into(), stripe: self.proxy.is_some(), only: only.map(Into::into) })
             .send()
             .await?;
         ensure!(said.status().is_success(), "the notices could not be sent: {}", said.text().await?);
-        let sent = said.json().await?;
+        Ok(said.json().await?)
+    }
+
+    /// Two notices about one payment arrive in the same moment. Harbor has read how the payment stands for the first, and
+    /// has not written down yet what became of it, when it takes in the second, which says that the payment was taken.
+    pub async fn notices_cross(&self, first: &str, second: &str, payment: &str) -> Result<()> {
+        let mut holds = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(77)").execute(&mut *holds).await?;
+        sqlx::raw_sql(
+            "CREATE FUNCTION public.proof_waits() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(77); RETURN NEW; END $$",
+        )
+        .execute(&self.pool)
+        .await?;
+        let waits_there = format!(
+            "CREATE TRIGGER proof_waits BEFORE UPDATE ON billing.provider_notice FOR EACH ROW WHEN (NEW.kind = '{first}') EXECUTE FUNCTION public.proof_waits()"
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(waits_there)).execute(&self.pool).await?;
+        let both = async {
+            let waits = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND (wait_event = 'advisory') = $1)";
+            let mut here = false;
+            for _ in 0..100 {
+                (here,) = sqlx::query_as(waits).bind(true).fetch_one(&self.pool).await?;
+                if here {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            ensure!(here, "the first notice was never taken in, so this story shows nothing");
+            let second = self.sends(false, Some(second));
+            let let_go = async {
+                // The second is through, or Harbor makes it wait for the first.
+                for _ in 0..100 {
+                    let (paid,): (bool,) =
+                        sqlx::query_as("SELECT state = 'paid' FROM billing.payment WHERE id = $1::uuid").bind(payment).fetch_one(&self.pool).await?;
+                    let (held,): (bool,) = sqlx::query_as(waits).bind(false).fetch_one(&self.pool).await?;
+                    if paid || held {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                holds.commit().await?;
+                anyhow::Ok(())
+            };
+            let (second, let_go) = tokio::join!(second, let_go);
+            let_go?;
+            second
+        };
+        let (one, two) = tokio::join!(self.sends(false, Some(first)), both);
+        for (name, sent) in [(first, one?), (second, two?)] {
+            ensure!(matches!(&sent[..], [d] if (200..300).contains(&d.status)), "{name} was not taken in once: {sent:?}");
+        }
         self.quiet().await?;
-        Ok(sent)
+        sqlx::raw_sql("DROP TRIGGER proof_waits ON billing.provider_notice; DROP FUNCTION public.proof_waits()").execute(&self.pool).await?;
+        Ok(())
     }
 
     /// The provider pays out what has moved, and says that its report is ready.

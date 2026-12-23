@@ -146,6 +146,14 @@ pub(crate) async fn told(database: &str, provider: &str, whose: &[Whose]) -> Res
             if !payments.iter().any(|p| is_of(c, p)) {
                 lines.push((c.at, format!("no payment of Harbor's. Provider: {}", at_the_provider(c))));
             }
+            let notices: Vec<(DateTime<Utc>, String)> = sqlx::query_as(
+                "SELECT received_at, 'Harbor took in the notice ' || notice_id || ': ' || outcome FROM billing.provider_notice
+                 WHERE position($1 IN notice_id) > 0 OR position($1 IN coalesce(about::text, '')) > 0",
+            )
+            .bind(&c.psp)
+            .fetch_all(&mut db)
+            .await?;
+            lines.extend(notices);
             let back = book.refunds.iter().filter(|r| r.payment == c.psp);
             lines.extend(back.clone().map(|r| (r.at, format!("{} of {} given back as {}: {:?}", money(r.amount), r.payment, r.psp, r.state))));
             lines.extend(back.filter_map(|r| Some((r.back_at?, format!("the bank sent the {} of {} back to the club", money(r.amount), r.psp)))));
