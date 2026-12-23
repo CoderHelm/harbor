@@ -352,3 +352,82 @@ says = "each month once|rule 1"
 file = "crates/harbor-server/src/billing/provider/adyen.rs"
 line = '&charge_body(&self.place.merchant_account, c), Some(c.reference.to_string())'
 instead = '&charge_body(&self.place.merchant_account, c), Some(Uuid::now_v7().to_string())'
+
+[[break]]
+name = "a run whose work was lost is not taken up again"
+on = "server"
+stories = ["a_run_that_loses_its_connection_is_taken_up_again", "whoever_a_run_left_out_is_billed_for_the_same_month_once"]
+says = "nobody works on it|nobody made try number 2"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = "        if tries::nobody_at(app, id).await? {"
+instead = "        if tries::nobody_at(app, id).await? && false {"
+
+[[break]]
+name = "nobody is told whom a run left out"
+on = "server"
+stories = ["whoever_a_run_left_out_is_billed_for_the_same_month_once", "whoever_a_run_left_out_can_still_be_billed_two_months_later"]
+says = "the page Billing has to say who is not billed"
+[[break.change]]
+file = "crates/harbor-server/src/billing/tries.rs"
+line = "        if !payers.is_empty() {"
+instead = "        if false && !payers.is_empty() {"
+
+[[break]]
+name = "a charge that could not be saved is not made later"
+on = "server"
+stories = ["whoever_is_billed_and_was_not_charged_pays_once_by_themselves"]
+says = "how many months each of them paid"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = "WHERE r.club_id = $1 AND r.state = 'done' AND i.state = 'declined' AND i.held_back ORDER BY i.id"
+instead = "WHERE r.club_id = $1 AND r.state = 'never' AND i.state = 'declined' AND i.held_back ORDER BY i.id"
+
+[[break]]
+name = "nobody looks in which account of the club a card is kept"
+on = "server"
+stories = ["a_card_in_another_account_of_the_club_is_never_asked_for"]
+says = "the desk was let charge a card|nobody is told why this card is not charged"
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = "WHEN m.merchant_account <> o.settings ->> 'merchant_account' THEN 'elsewhere'"
+instead = "WHEN false THEN 'elsewhere'"
+
+# Every save writes the steps anew, and only the row of a step says that it was done.
+[[break]]
+name = "what was done about a debt is forgotten when the steps are saved"
+on = "server"
+stories = ["steps_that_are_saved_again_every_day_are_taken_once"]
+says = "the days on which the card was charged"
+[[break.change]]
+file = "crates/harbor-server/migrations/0030_steps_once.sql"
+line = "SELECT same.nr, same.id, true FROM same UNION ALL SELECT moved.nr, moved.id, false FROM moved UNION ALL SELECT back.nr, back.id, false FROM back"
+instead = "SELECT same.nr, same.id, true FROM same WHERE false"
+[[break.change]]
+file = "crates/harbor-server/migrations/0030_steps_once.sql"
+line = "AND (d.created_at >= s.set_at OR"
+instead = "AND (true OR"
+[[break.change]]
+file = "crates/harbor-server/migrations/0030_steps_once.sql"
+line = "AND (x.step_id = s.id OR (x.action = s.action"
+instead = "AND (x.step_id = s.id OR (false AND x.action = s.action"
+
+[[break]]
+name = "a step that was done and is put on another day counts as a new one"
+on = "server"
+stories = ["a_step_that_was_done_is_not_taken_again_on_another_day"]
+says = "the days on which the card was charged"
+[[break.change]]
+file = "crates/harbor-server/migrations/0030_steps_once.sql"
+line = "UNION ALL SELECT moved.nr, moved.id, false FROM moved UNION ALL"
+instead = "UNION ALL"
+
+[[break]]
+name = "a step for a day that has gone by is taken late"
+on = "server"
+stories = ["a_step_for_a_day_that_has_gone_by_is_never_taken_late"]
+says = "the days on which the card was charged"
+[[break.change]]
+file = "crates/harbor-server/migrations/0030_steps_once.sql"
+line = "AND (d.created_at >= s.set_at OR"
+instead = "AND (true OR"

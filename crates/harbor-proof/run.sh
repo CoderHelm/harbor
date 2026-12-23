@@ -10,7 +10,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
 story=${1:-}
-parts=${PROOF_PARTS:-functions stories readers months companies waiting worlds beside companies_beside people links letting_go one_bill steps}
+parts=${PROOF_PARTS:-functions stories readers months companies waiting worlds beside companies_beside people links letting_go left_out one_bill steps}
 target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")
@@ -96,6 +96,7 @@ prove companies_beside "$@"
 prove people "$@"
 prove links "$@"
 prove letting_go "$@"
+prove left_out "$@"
 prove one_bill "$@"
 prove steps "$@"
 echo "==$said"

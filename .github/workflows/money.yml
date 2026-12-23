@@ -62,7 +62,7 @@ jobs:
           - name: links
             parts: links
           - name: letting_go
-            parts: letting_go
+            parts: letting_go left_out
           - name: one_bill
             parts: one_bill steps
     steps:

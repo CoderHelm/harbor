@@ -28,6 +28,8 @@ use crate::relay::{Cut, Relay};
 use crate::{Deliver, Delivered, plain};
 
 pub(crate) const MERCHANT: &str = "TidewaterCards";
+/// The other account the club has at the provider. Harbor is not connected to it.
+const ELSEWHERE: &str = "TidewaterSwimming";
 pub const KEY: &str = "harbor-key";
 const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
 pub const PRICE: i64 = 12_900;
@@ -94,11 +96,13 @@ pub struct Member {
     pub method: String,
     /// They have a second card, which is not the usual one.
     pub spare: bool,
+    /// What they pay with is kept in the club's other account at the provider.
+    pub elsewhere: bool,
 }
 
 impl Member {
     pub fn card() -> Self {
-        Self { method: "visa".into(), spare: false }
+        Self { method: "visa".into(), spare: false, elsewhere: false }
     }
 
     pub fn debit() -> Self {
@@ -107,6 +111,14 @@ impl Member {
 
     pub fn with_a_spare_card() -> Self {
         Self { spare: true, ..Self::card() }
+    }
+
+    pub fn with_a_card_elsewhere() -> Self {
+        Self { elsewhere: true, ..Self::card() }
+    }
+
+    fn merchant(&self) -> &'static str {
+        if self.elsewhere { ELSEWHERE } else { MERCHANT }
     }
 }
 
@@ -341,7 +353,7 @@ impl World {
             covered += &format!("MP{n},M{n},P{n}\n");
             if !m.method.is_empty() {
                 let kind = if m.method == "visa" { "card" } else { "bank" };
-                methods += &format!("T{n},P{n},C1,adyen,{},{},{kind},Ending 100{n},100{n},true,{MERCHANT}\n", token(n), shopper(n));
+                methods += &format!("T{n},P{n},C1,adyen,{},{},{kind},Ending 100{n},100{n},true,{}\n", token(n), shopper(n), m.merchant());
             }
             if m.spare {
                 methods += &format!("S{n},P{n},C1,adyen,{},{},card,Ending 200{n},200{n},false,{MERCHANT}\n", spare(n), shopper(n));
@@ -612,8 +624,14 @@ impl World {
 
     async fn connect(&mut self) -> Result<()> {
         for (n, m) in self.members.clone().into_iter().enumerate().filter(|(_, m)| !m.method.is_empty()) {
-            self.bank(Event::Store(Stored { merchant: MERCHANT.into(), shopper: shopper(n), token: token(n), method: m.method, last_four: format!("100{n}") }))
-                .await?;
+            self.bank(Event::Store(Stored {
+                merchant: m.merchant().into(),
+                shopper: shopper(n),
+                token: token(n),
+                method: m.method,
+                last_four: format!("100{n}"),
+            }))
+            .await?;
             if m.spare {
                 self.bank(Event::Store(Stored {
                     merchant: MERCHANT.into(),
@@ -737,6 +755,24 @@ impl World {
 
     pub async fn use_spare_card(&self, n: usize) -> Result<bool> {
         self.change_method(n, &format!("200{n}"), "use").await
+    }
+
+    /// The member types a new card in on Harbor's page, and it becomes the usual one.
+    pub async fn new_card(&self, n: usize) -> Result<()> {
+        self.open_page(self.account(n), "card").await?;
+        self.bank(Event::StoredOnPage { token: spare(n), method: "visa".into(), last_four: format!("200{n}") }).await?;
+        self.deliver().await?;
+        let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
+        let usual = list(&account["methods"]).iter().find(|m| m["is_default"] == true).map(|m| string(m, "/label")).unwrap_or_default();
+        ensure!(usual.ends_with(&format!("200{n}")), "the new card is not what they pay with: {account}");
+        Ok(())
+    }
+
+    /// What the page Owed shows about a member.
+    pub async fn debt(&self, n: usize) -> Result<Value> {
+        let page = self.get(&format!("/v1/billing/debts?club_id={}&limit=200", self.club)).await?;
+        let theirs = list(&page["debts"]).iter().find(|d| d["account_id"] == self.account(n)).cloned();
+        theirs.with_context(|| format!("nobody is told that {} owes anything", self.told[n].name))
     }
 
     /// Another member pays a part of a membership from the first month on that is not billed yet.
@@ -1083,16 +1119,16 @@ impl World {
 
     /// Works this month out and writes down what the preview shows.
     pub async fn preview(&mut self) -> Result<String> {
-        self.work_out(false).await
+        self.work_out(self.today()?, false).await
     }
 
     /// The same, and somebody has to approve it before it starts.
     pub async fn preview_to_approve(&mut self) -> Result<String> {
-        self.work_out(true).await
+        self.work_out(self.today()?, true).await
     }
 
-    async fn work_out(&mut self, approve: bool) -> Result<String> {
-        let mut what = json!({ "club_id": self.club, "month": self.today()? });
+    async fn work_out(&mut self, month: NaiveDate, approve: bool) -> Result<String> {
+        let mut what = json!({ "club_id": self.club, "month": month });
         if approve {
             what["needs_approval"] = true.into();
         }
@@ -1175,7 +1211,12 @@ impl World {
 
     /// Bills this month from the preview to the end.
     pub async fn bill(&mut self) -> Result<String> {
-        let run = self.preview().await?;
+        self.bill_month(self.today()?).await
+    }
+
+    /// The same for the month of another day. The months before this one are to be billed as well by then.
+    pub async fn bill_month(&mut self, day: NaiveDate) -> Result<String> {
+        let run = self.work_out(day, false).await?;
         self.act(&run, json!({ "action": "start" })).await?;
         self.finished(&run).await?;
         Ok(run)

@@ -84,6 +84,8 @@ pub struct Book {
     pub taken_again: Vec<String>,
     /// The pages to pay on that were made.
     pub pages: Vec<String>,
+    /// The methods somebody wanted to charge and the merchant account that was named does not hold.
+    pub not_held: Vec<String>,
     /// Requests nobody who uses a key rightly would send.
     pub misuse: Vec<String>,
 }
@@ -445,6 +447,7 @@ impl Bank {
             return no(422, "100", "No amount specified");
         }
         let Some(method) = self.stored.iter().find(|s| s.merchant == merchant && s.shopper == shopper && s.token == token).map(|s| s.method.clone()) else {
+            self.book.not_held.push(token.into());
             return no(422, "800", "Contract not found");
         };
         let (psp, reference) = (self.number(), text(request, "/reference"));

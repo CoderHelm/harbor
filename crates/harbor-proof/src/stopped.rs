@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
 
@@ -27,6 +27,9 @@ impl Saving {
         }
     }
 }
+
+/// More often than Harbor ever tries by itself.
+const TIRED: i32 = 10;
 
 /// As long as this is there, everybody can read and nobody writes.
 pub struct Held(Transaction<'static, Postgres>);
@@ -121,6 +124,70 @@ impl World {
         let told = !begun.is_empty() && begun.iter().all(|i| i["state"] == "paid" || i["note"].is_string());
         ensure!(now["failure"].is_string() || (told && !left_in_the_middle), "the run is paused and does not say why: {now}, {begun:?}");
         Ok(now)
+    }
+
+    /// From now on the database refuses to save this for one member, and saves it for everybody else.
+    pub async fn refuses(&self, what: Saving, n: usize) -> Result<()> {
+        let sql = format!(
+            "CREATE FUNCTION public.refuses() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+               IF NEW.account_id = '{}' THEN RAISE EXCEPTION 'this story refuses it'; END IF; RETURN NEW; END $$;
+             CREATE TRIGGER refuses BEFORE INSERT ON {} FOR EACH ROW EXECUTE FUNCTION public.refuses()",
+            self.account(n),
+            what.table()
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&self.pool).await.context("making the database refuse something")?;
+        Ok(())
+    }
+
+    pub async fn refuses_nothing(&self) -> Result<()> {
+        sqlx::raw_sql("DROP FUNCTION public.refuses CASCADE").execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Harbor tries a run again by itself until it says that it comes no further and waits for somebody.
+    pub async fn gives_up(&mut self, run: &str) -> Result<Value> {
+        for tries in 1..=TIRED {
+            if self.tried(run, tries).await? {
+                return self.get(&format!("/v1/billing/runs/{run}")).await;
+            }
+            // The regular work goes on with it. A server does that once a minute, and at once when it starts.
+            if self.cloud().is_some() {
+                self.regular_work().await?;
+            } else {
+                self.power_cut().await?;
+                self.start().await?;
+            }
+        }
+        bail!("Harbor tried {TIRED} times, and nobody was ever told that this run comes no further")
+    }
+
+    /// Waits until this try is over for everybody. Gives whether the run waits for somebody now.
+    async fn tried(&self, run: &str, tries: i32) -> Result<bool> {
+        for _ in 0..600 {
+            let (tried, waiting, state): (i32, i64, String) = sqlx::query_as(
+                "SELECT max(i.tries), count(*) FILTER (WHERE i.state IN ('new', 'invoiced', 'charging')), r.state
+                 FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id WHERE r.id = $1::uuid GROUP BY r.state",
+            )
+            .bind(run)
+            .fetch_one(&self.pool)
+            .await?;
+            if state == "paused" {
+                return Ok(true);
+            }
+            if tried >= tries && waiting == 1 {
+                // What became of the try is written down right after it.
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                return Ok(self.get(&format!("/v1/billing/runs/{run}")).await?["state"] == "paused");
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("nobody made try number {tries} in a minute: {}", self.get(&format!("/v1/billing/runs/{run}")).await?)
+    }
+
+    /// The months in which a run left somebody out who is not billed since, with how many they are.
+    pub async fn left_out(&self) -> Result<Vec<(String, i64)>> {
+        let billing = self.get(&format!("/v1/billing?club_id={}", self.club)).await?;
+        Ok(list(&billing["left_out"]).iter().map(|l| (string(l, "/month"), l["payers"].as_i64().unwrap_or(0))).collect())
     }
 
     /// Staff let a run go on until it has ended, or Harbor says that it may not.
