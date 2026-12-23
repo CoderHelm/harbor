@@ -5,7 +5,7 @@ import { MENU, PAGES } from "../lib/pages.mjs";
 
 export const mark = `<svg class="mark" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><path d="M4 23V11a9 9 0 0 1 18 0v12" fill="none" stroke="currentColor" stroke-width="4"/><path d="M11 23v-9h4v9z" fill="currentColor"/></svg>`;
 
-export function shell({ title, about, path, body, kind = "", asset, robots, front = false, markdown }) {
+export function shell({ title, about, path, body, kind = "", asset, robots, front = false, counted = true, markdown }) {
   const inDocs = kind.startsWith("docs-page"), url = SITE + path, full = front ? title : `${title} · Harbor`;
   return `<!doctype html>
 <html lang="en"${inDocs ? "" : ' class="light"'}>
@@ -20,8 +20,7 @@ ${robots ? `<meta name="robots" content="${robots}">` : `<link rel="canonical" h
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.png" sizes="48x48"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="${asset("inter.woff2")}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${asset("site.css")}">
-<script src="${asset("site.js")}" defer></script>
-<script src="${asset("analytics.js")}" type="module"></script>
+<script src="${asset("site.js")}" defer></script>${counted ? `\n<script src="${asset("analytics.js")}" type="module"></script>` : ""}
 </head>
 <body class="${kind}">
 <a class="skip" href="#main">Skip to the text</a>

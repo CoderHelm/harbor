@@ -28,6 +28,8 @@ test("answers become a link that opens AWS with everything filled in, and nothin
   const link = await launch.getAttribute("href");
   for (const part of ["v1.2.3%2Fharbor.json", "stackName=harbor-prod", "param_Hostname=harbor.example.com", "param_HostedZone=Z0EXAMPLE", "param_Standby=on", "param_AutoUpdate=on", "param_UpdateDay=mon"]) expect(link).toContain(part);
   expect(asked.filter((url) => /example|Z0/i.test(url))).toEqual([]);
+  // The link holds what was typed, and Google Analytics would read it.
+  expect(asked.filter((url) => /analytics|googletagmanager/.test(url))).toEqual([]);
   expect(await page.evaluate(() => Object.keys(localStorage).length + document.cookie.length)).toBe(0);
   expect(wrong).toEqual([]);
 });

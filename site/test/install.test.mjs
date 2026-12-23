@@ -73,6 +73,12 @@ test("only a version is taken from the list of releases, and nothing when it doe
   assert.equal(await newest(ADDRESS, () => Promise.reject(new Error("no network"))), undefined);
 });
 
+test("the site may ask the list of releases, and no other bucket", () => {
+  const header = readFileSync(new URL("../infra/template.yaml", import.meta.url), "utf8").match(/connect-src ([^;]+);/)[1].split(" ");
+  assert.deepEqual(header.filter((s) => s.includes("amazonaws")), [ADDRESS]);
+  assert.match(readFileSync(new URL("../pages/privacy.md", import.meta.url), "utf8"), /asks Amazon S3 .+ so S3 sees your network address/);
+});
+
 test("the page offers what the template knows, and holds no email field", () => {
   const offered = (name) => [...page.matchAll(new RegExp(`name="${name}" value="([^"]+)"`, "g"))].map((m) => m[1]);
   assert.ok(offered("size").every((v) => template.DatabaseMin.AllowedValues.includes(v)));

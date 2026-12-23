@@ -37,7 +37,7 @@ export function build(dist = join(HERE, "dist")) {
   const pages = [], index = [], whole = [];
   const add = (path, options) => { pages.push({ path, ...options }); };
   add("/", { title: "Harbor: club management software for members, billing and classes", front: true, kind: "home-page", about: "Members, families, memberships, billing and classes for every club you run, in one system. Open source, in your own AWS account.", body: home({ file: files.file, code: codeBlock }) });
-  add("/install/", { title: "Install Harbor on AWS", about: "Answer a few questions and open AWS CloudFormation with every setting filled in. Harbor runs in your own account.", kind: "install-page", body: install({ asset, code: codeBlock }) });
+  add("/install/", { title: "Install Harbor on AWS", about: "Answer a few questions and open AWS CloudFormation with every setting filled in. Harbor runs in your own account.", kind: "install-page", counted: false, body: install({ asset, code: codeBlock }) });
   add("/docs/", { title: "Docs", about: "How to use Harbor at a club, move to it, run it on AWS and build on its API.", kind: "docs-page docs-front", body: docsHome() });
   for (const p of PAGES) {
     const out = p.route ? routePage(p.route) : p.api ? resourcePage(p.resource) : render(p.body, p.file, { picture });
