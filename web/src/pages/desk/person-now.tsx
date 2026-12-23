@@ -76,7 +76,7 @@ function MemberNow({ card, answer, club, point, onRead, onSell, onDone }: { card
           </ul>
         </section>
       )}
-      <p className="quiet desk-last">{[card.last_in ? `Last here ${dayThere(card.last_in, club.time_zone) === todayThere(club.time_zone) ? "today" : date(dayThere(card.last_in, club.time_zone))}` : "First visit", many(card.visits_this_month, "visit") + " this month", card.guests_left > 0 && `${many(card.guests_left, "guest")} left`, card.joined_on && `Member since ${month(card.joined_on, true)}`].filter(Boolean).join(", ")}</p>
+      <p className="quiet desk-last">{[card.last_in ? `Last here ${dayThere(card.last_in, club.time_zone) === todayThere(club.time_zone) ? "today" : date(dayThere(card.last_in, club.time_zone))}` : "First visit", many(card.visits_this_month, "visit") + " this month", card.guests_left > 0 && `${many(card.guests_left, "guest")} left`, card.joined_on && `member since ${month(card.joined_on, true)}`].filter(Boolean).join(", ")}</p>
       {asking && (
         <Reason title={asking === "in" ? `Let ${card.first_name} in` : `Turn ${card.first_name} away`} does={asking === "in" ? "Let in" : "Turn away"} busy={write.busy} error={write.error} onClose={() => { setAsking(undefined); write.clear(); }} onDo={(note) => write.go({ let_in: asking === "in", note })}>
           {asking === "in" && <p>{inWords(words)}</p>}

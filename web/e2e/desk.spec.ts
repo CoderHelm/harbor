@@ -313,7 +313,21 @@ test("a parent signs for a child on a phone, with nobody to help", async ({ brow
   await expect(page.getByRole("table", { name: "Documents" })).toContainText("Robin Tidewell");
 });
 
-test("a paper says who signed it, stops counting when somebody says so, and a hold keeps it", async () => {
+/** Ada, who may do everything too, and a link that signs them in. Whoever hands out a role has just signed in. */
+async function colleague(browser: Browser) {
+  const email = "ada.brandt@example.com", way = link(email, "Ada Brandt"), fresh = await browser.newContext(), boss = await fresh.newPage();
+  await signIn(boss);
+  const all = async <T>(path: string): Promise<T> => (await boss.request.get(path)).json();
+  const ada = (await all<{ id: string; email: string; version: number }[]>("/v1/staff")).find((s) => s.email === email)!;
+  const role = (await all<{ roles: { id: string; name: string }[] }>("/v1/roles")).roles.find((r) => r.name === "Administrator")!;
+  const given = await boss.request.patch(`/v1/staff/${ada.id}`, { headers: { "x-harbor-request": "1", "Idempotency-Key": crypto.randomUUID(), "If-Match": `"${ada.version}"` }, data: { roles: [{ role_id: role.id }] } });
+  expect(given.ok(), await given.text()).toBe(true);
+  await fresh.close();
+  return way;
+}
+
+test("a paper says who signed it, stops counting when somebody says so, and a hold keeps it", async ({ browser }) => {
+  await colleague(browser);
   await page.goto(`/members/${child.person_id}/documents`);
   await page.getByRole("button", { name: /^Open / }).first().click();
   const dialog = page.getByRole("dialog");
@@ -408,15 +422,7 @@ test("a text begins on a day, is called off before it, and an earlier one is tak
 
 test("where a club wants it, a second person reads a text before it is published", async ({ browser }) => {
   const other = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" }), second = await other.newPage();
-  // Whoever hands out a role has just signed in.
-  const email = "ada.brandt@example.com", way = link(email, "Ada Brandt"), fresh = await browser.newContext(), boss = await fresh.newPage();
-  await signIn(boss);
-  const all = async <T>(path: string): Promise<T> => (await boss.request.get(path)).json();
-  const ada = (await all<{ id: string; email: string; version: number }[]>("/v1/staff")).find((s) => s.email === email)!;
-  const role = (await all<{ id: string; name: string }[]>("/v1/roles")).find((r) => r.name === "Administrator")!;
-  const given = await boss.request.patch(`/v1/staff/${ada.id}`, { headers: { "x-harbor-request": "1", "Idempotency-Key": crypto.randomUUID(), "If-Match": `"${ada.version}"` }, data: { roles: [{ role_id: role.id }] } });
-  expect(given.ok(), await given.text()).toBe(true);
-  await fresh.close();
+  const way = await colleague(browser);
   await second.goto(way);
   await expect(second.getByRole("heading", { level: 1 })).toBeVisible();
   const text = page.url();

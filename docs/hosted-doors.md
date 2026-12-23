@@ -37,8 +37,17 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Plans, prices, pages and images | The records are in the team's own database, and the files under its own name. What anybody may read is given out only at the address of the team that published it | `what_a_team_publishes_is_shown_only_at_its_own_address` |
 | Job | The team is in the name of its file | `links_files_jobs_events_and_exports_stay_in_their_team`, `a_team_has_so_many_jobs_at_once_and_the_others_wait` |
 | Work of the clock | One job for each open team. What a team publishes for a later day begins in its own database | `what_a_team_publishes_is_shown_only_at_its_own_address` |
+| Regular work that fails | What goes wrong with one part, or at one team, is written down, and the rest goes on | `what_goes_wrong_at_one_team_holds_up_nothing_else` |
 | Regular work on payments | Part of that one job for each team, in its own database: pages payers have open, card readers, and cards that are looked up before a switch | `the_regular_work_on_payments_is_done_for_each_team` |
 | Link to pay or to add a card | Its secret is in the team's own database, and it leads to that team's own address, whoever asks for it | `a_link_leads_to_the_address_of_its_own_team` |
+| Link to sign | The same. A code that is asked for with it is in the same database | `papers_messages_doors_and_webhooks_stay_in_their_team` |
+| Link that stops news | Its code is on a message in the team's own database | `no_route_opens_for_the_login_or_the_key_of_another_team` |
+| Machine at a door | Its key is known only in the database of its own team, and so is the code it is paired with | `papers_messages_doors_and_webhooks_stay_in_their_team` |
+| Entry code on a phone | Signed with a key of the team, so a machine of another team does not know it | `papers_messages_doors_and_webhooks_stay_in_their_team` |
+| Signed paper, and the seals of who did what | In the bucket that nobody can change, under the team's own name. A name that already says where it is kept is refused | `papers_messages_doors_and_webhooks_stay_in_their_team`, and in `infra/test/template.test.mjs` "on a server with many teams a function reaches a team's files only by becoming that team" |
+| Message that goes out | Handed over in the team's own files and sent under its name. All teams share one address to send from, and a reply goes to the club. What a mail server says about it goes back to the team it was sent for | `papers_messages_doors_and_webhooks_stay_in_their_team`, and in `crates/harbor-server/src/aws.rs` the tests of the courier |
+| Word from a program that sends for a club | Signed with the secret of that one way to send, in the team's own database | `papers_messages_doors_and_webhooks_stay_in_their_team` |
+| Webhook to another program | Read from the events of the team alone, and signed with a secret of its own | `papers_messages_doors_and_webhooks_stay_in_their_team` |
 | Event | Written to the team's own table, and says the team when it leaves | `links_files_jobs_events_and_exports_stay_in_their_team` |
 | Moving a club here | The move, the files it brings and the picture of the club from before the switch are in that team's database and files. Deliveries come through the API of the team. The folder `incoming` that an install for one organization has is not looked at | `links_files_jobs_events_and_exports_stay_in_their_team` |
 | Export and copy | Made from one database, into that team's files | The same test |
@@ -50,11 +59,11 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | The front door | Shows the teams of a proven email, and says the same whether or not an email is known | `the_front_door_does_not_say_who_has_an_account`, `somebody_in_two_teams_goes_from_one_to_the_other` |
 | Sign up | An email is proven by a code before anything is made. The code works only with the half that the page was given, once, for 20 minutes, and not after five wrong ones. One that was not sent can never be right | `somebody_signs_up_alone_with_a_code`, `while_sign_up_is_closed_only_who_is_invited_makes_a_team` |
 | What a team does about itself, `/v1/team` | It is about the team of the host name, and names no other. Changes are for an administrator with a session, never for a key, and closing needs a fresh sign in | `a_team_closes_itself_and_is_gone_after_a_month` |
-| Invented people | Made in a new database, for a team with nothing of its own, and never put over a club, a person, or a plan, page or image | `invented_people_come_and_go_and_leave_nothing` |
-| Deleting | Everything named by the team's id or its databases, and nothing else. Its files with its own rights. The address is not given out again | `a_team_closes_itself_and_is_gone_after_a_month`, `a_team_that_cannot_be_made_leaves_nothing_and_can_be_tried_again`, `a_team_nobody_uses_is_told_and_then_closed` |
+| Invented people | Made in a new database, for a team with nothing of its own, and never put over a club, a person, or a plan, page or image. Nothing is sent to them | `invented_people_come_and_go_and_leave_nothing` |
+| Deleting | Everything named by the team's id or its databases, and nothing else. Its files with its own rights. Signed papers, also before their day, by the one program that looks after teams. The address is not given out again | `a_team_closes_itself_and_is_gone_after_a_month`, `a_team_that_cannot_be_made_leaves_nothing_and_can_be_tried_again`, `a_team_nobody_uses_is_told_and_then_closed` |
 | Address that looks like another | Reserved and lookalike names are refused | In `hosted/teams/address.rs`, `names_that_look_alike_are_one_name` |
 | Update | A team is changed whole or not at all, and one that fails stops the release | `an_update_that_breaks_leaves_every_team_whole`, `an_updated_team_has_the_database_of_a_new_one` |
-| Copy and restore | A copy is found only under the team it was made of, only one program reaches copies, and a restore opens the databases of that team alone. Staff, roles and keys stay as they are now | `one_team_is_put_back_and_the_others_are_not_touched`, `a_copy_that_is_not_whole_changes_nothing`, and in `infra/test/template.test.mjs` "only the program that looks after teams reaches the copies of them" |
+| Copy and restore | A copy is found only under the team it was made of, only one program reaches copies, and a restore opens the databases of that team alone. Staff, roles and keys stay as they are now, and so do machines that were switched off and people who asked for no more messages. Nothing that waited to be sent then is sent now | `one_team_is_put_back_and_the_others_are_not_touched`, `a_team_that_is_put_back_sends_nothing_twice_and_opens_no_door_again`, `a_copy_that_is_not_whole_changes_nothing`, and in `infra/test/template.test.mjs` "only the program that looks after teams reaches the copies of them" |
 | Support | Only while an administrator lets it in, to read, and every visit is in the team's activity | `support_comes_in_only_when_let_in_and_can_change_nothing` |
 | Whoever runs the server | A command that shows names, versions, sizes and last use | `a_closed_team_is_closed_and_can_be_opened_again` |
 | Payment providers | None can be switched on, a team's files have no place for a question to one, and the function that calls them is not made on such a server. A notice from one is refused before anything is looked up, in the same words for every account | `no_payment_provider_can_be_switched_on_for_a_team`, and in `infra/test/template.test.mjs` "a demo has nothing that could reach a payment provider" for the condition both share |
@@ -84,7 +93,6 @@ Each needs a line above, and a test that crosses over, before it is switched on 
 | --- | --- |
 | Publishable key | Known only in the team that made it, and only at its own host name |
 | Webhook from a payment provider | Comes in at the team's host name, and is checked with that team's own secret |
-| Entry code at a door | Signed with the team's own key, so another team's reader refuses it |
 | Key bound to a device | Made for one session, at one host name |
 | Member sign in | Its own cookie and its own accounts, for one team |
 | A team's own host name | Belongs to one team at a time, and stops being served first when a team leaves |
@@ -99,6 +107,8 @@ Payments and member sign in stay switched off on such a server until each has ha
 - **On a person's own machine** the walls for files are only in the program. `serve --teams` is for trying it out.
 - **The address check** on the sign up page tells anybody whether a team has an address. Going to that address says the same.
 - **Any function that may ask the directory function a question** can ask it to throw a team's accounts away. It is the same right that lets a team sign in, and the program asks only for a team that is being deleted.
+- **One address for the email of all teams.** Somebody can call a club whatever they like, so a message can carry a name that is not theirs. It always comes from the address of this server, and a team sends at most 5,000 in a day.
+- **One line for what is sent.** Messages and webhooks of all teams go out through the same program, 20 at once. A team with many of them can make another one's wait.
 - **Password accounts** of teams are not removed yet when the whole stack is deleted.
 
 ## Trying to break it

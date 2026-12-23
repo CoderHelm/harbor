@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
+import { HOSTED } from "../../hosting";
 import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, Page, Problem, Section, SidePanel, TextButton, toast, Views } from "../../ui";
 import { Sure, useChange, when } from "./common";
@@ -71,7 +72,7 @@ function Log({ state }: { state?: string }) {
 
 const useAdapters = () => useQuery({ queryKey: ["adapters"], queryFn: () => ask(api.GET("/v1/message-adapters")) });
 
-const ways: Record<string, string> = { ses: "Amazon SES", webhook: "Your own program", outbox: "Files on this machine" };
+const ways: Record<string, string> = { ses: HOSTED ? "Email from Harbor" : "Amazon SES", webhook: "Your own program", outbox: "Files on this machine" };
 
 function Adapters() {
   const all = useAdapters();
@@ -86,7 +87,7 @@ function Adapters() {
     <Section title="Ways to send" aside={sets && <TextButton onClick={() => setAdding(true)}>Add one</TextButton>}>
       {turn.error && <Failed error={turn.error} />}
       {all.error ? <Failed error={all.error} again={() => all.refetch()} /> : !all.data ? <Loading rows={2} /> : (
-        <ul className="lines">{all.data.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[ways[a.kind], a.from ?? a.url, !a.switched_on && "Switched off"].filter(Boolean).join(", ")}</small>{a.channel === "email" && <small>{a.links_by ? `May carry links to sign, allowed by ${a.links_by}` : a.kind === "webhook" ? "Never carries links to sign" : "May not carry links to sign yet"}</small>}</span>{a.kind === "ses" && <Button small onClick={() => setChecking(a)}>Check</Button>}{sets && a.kind === "ses" && <Button small onClick={() => setAsking(a)}>{a.links_by ? "Stop links" : "Allow links"}</Button>}{sets && <Button small busy={turn.busy} onClick={() => turn.go(a)}>{a.switched_on ? "Switch off" : "Switch on"}</Button>}</li>)}</ul>
+        <ul className="lines">{all.data.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[ways[a.kind], a.from ?? a.url, !a.switched_on && "Switched off"].filter(Boolean).join(", ")}</small>{a.channel === "email" && <small>{a.links_by ? `May carry links to sign, allowed by ${a.links_by}` : a.kind === "webhook" ? "Never carries links to sign" : "May not carry links to sign yet"}</small>}</span>{a.kind === "ses" && !HOSTED && <Button small onClick={() => setChecking(a)}>Check</Button>}{sets && a.kind === "ses" && <Button small onClick={() => setAsking(a)}>{a.links_by ? "Stop links" : "Allow links"}</Button>}{sets && <Button small busy={turn.busy} onClick={() => turn.go(a)}>{a.switched_on ? "Switch off" : "Switch on"}</Button>}</li>)}</ul>
       )}
       {asking && (
         <Sure title={asking.links_by ? `Send no more links with ${asking.name}?` : `Send links to sign with ${asking.name}?`} does={asking.links_by ? "Stop links" : "Allow links"} busy={links.busy} onDo={() => links.go(asking)} onClose={() => setAsking(undefined)}>
@@ -118,9 +119,9 @@ function NewAdapter({ onClose, onMade }: { onClose: () => void; onMade: (made: S
   return (
     <Dialog title="Add a way to send" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); add.go(new FormData(e.currentTarget)); }} noValidate>
-        <Choose label="Through" value={kind} onChange={(e) => setKind(e.target.value)}><option value="ses">Amazon SES, for email</option><option value="webhook">Your own program, for text messages or email</option></Choose>
+        <Choose label="Through" value={kind} onChange={(e) => setKind(e.target.value)}><option value="ses">{HOSTED ? "Harbor, for email" : "Amazon SES, for email"}</option><option value="webhook">Your own program, for text messages or email</option></Choose>
         <Field label="Name" name="name" error={add.wrong("name")} autoComplete="off" />
-        {kind === "ses" ? <Field label="From" name="from" hint="An address that Amazon SES has checked, such as Tidewater <hello@example.com>" error={add.wrong("from")} autoComplete="off" />
+        {kind === "ses" ? <Field label={HOSTED ? "Club and address for replies" : "From"} name="from" hint={HOSTED ? "Members see the name, and answer to the address: Tidewater <hello@example.com>" : "An address that Amazon SES has checked, such as Tidewater <hello@example.com>"} error={add.wrong("from")} autoComplete="off" />
           : <><Choose label="Sends" name="channel"><option value="sms">Text messages</option><option value="email">Email</option></Choose><Field label="Address" name="url" type="url" hint="Starts with https://" error={add.wrong("url")} autoComplete="off" /></>}
         {add.error && !["name", "from", "url"].some(add.wrong) && <Failed error={add.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={add.busy}>Add</Button></footer>

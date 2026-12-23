@@ -89,7 +89,11 @@ pub async fn member(db: &PgPool, payer: Uuid, people: &[Uuid], club: Uuid, plan:
 }
 
 pub async fn place(pool: PgPool) -> Place {
-    let app = app(pool);
+    place_in(app(pool)).await
+}
+
+/// The same club in a Harbor that is there already.
+pub async fn place_in(app: App) -> Place {
     let db = &app.pool;
     let clubs = [Uuid::now_v7(), Uuid::now_v7()];
     for (id, name) in clubs.iter().zip(["Tidewater North", "Tidewater South"]) {

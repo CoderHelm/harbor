@@ -196,10 +196,12 @@ function Publish({ kind: k, scope, version, onClose }: { kind: Schemas["MessageK
   const publish = useChange((_: null, key) => ask(api.POST("/v1/message-kinds/{kind}/publish", { params: { path: { kind: k.kind } }, headers: key, body: { ...scope, version, starts_on: day } })), { fresh: ["message-text", "message-kinds"], done: () => { toast(day ? `It is sent from ${date(day)}.` : "It is sent from now on."); onClose(); } });
   return (
     <Dialog title={`Publish ${k.name}`} onClose={onClose}>
-      <p>{scope.club_id ? `${clubs.find((c) => c.id === scope.club_id)?.name ?? "This club"} sends` : "Every club without a text of its own sends"} this text from then on. What is already waiting goes as it was. You can go back to any version.</p>
-      <DateField label="First day" optional value={day} onChange={setDay} hint="Empty is now. Any other day begins at midnight at each club." error={publish.wrong("starts_on")} />
-      {publish.error && !publish.wrong("starts_on") && <Failed error={publish.error} />}
-      <footer><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={publish.busy} onClick={() => publish.go(null)}>Publish</Button></footer>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); publish.go(null); }}>
+        <p>{scope.club_id ? `${clubs.find((c) => c.id === scope.club_id)?.name ?? "This club"} sends` : "Every club without a text of its own sends"} this text from then on. What is already waiting goes as it was. You can go back to any version.</p>
+        <DateField label="First day" optional value={day} onChange={(d) => { setDay(d); publish.clear(); }} hint="Empty is now. Any other day begins at midnight at each club." error={publish.wrong("starts_on")} />
+        {publish.error && !publish.wrong("starts_on") && <Failed error={publish.error} />}
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={publish.busy}>Publish</Button></footer>
+      </form>
     </Dialog>
   );
 }

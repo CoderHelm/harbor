@@ -31,6 +31,6 @@
   .people tbody th { display: contents; } .people .opens { overflow-wrap: break-word; } .people th > small { grid-area: 2 / 1 / auto / -1; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .people .problem { white-space: normal; }
   .people .list tbody .phone { grid-area: 1 / 2; padding: 0; border: 0; white-space: normal; }
   .tidy .list button.link { margin-block: -9px; }
-  .matrix.two-wide tbody th { min-width: 0; } .matrix.two-wide thead th { min-width: 56px; }
+  .matrix.two-wide tbody th { min-width: 112px; } .matrix.two-wide thead th { min-width: 56px; }
   .actions.end { flex-flow: column-reverse; align-items: stretch; } .ticks .tick { min-height: 44px; }
 }

@@ -118,7 +118,9 @@ async fn place(pool: PgPool) -> Place {
         sign_in: Arc::default(),
         directory: None,
         may_call: Arc::default(),
+        address: None,
         place: None,
+        team: None,
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let harbor = listener.local_addr().unwrap().to_string();

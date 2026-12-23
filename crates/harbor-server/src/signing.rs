@@ -219,6 +219,8 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     if !(address.starts_with("https://") || address.starts_with("http://")) || address.len() > 300 || address.contains(char::is_whitespace) {
         return Err(Error::invalid("address", "Send Harbor's own address."));
     }
+    // Harbor knows better where it is, when it was told.
+    let address = app.address.as_deref().unwrap_or(address);
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/sign-links"));
     let tx = &mut change.tx;
     // Whoever stands at a desk can sign there for this club, though their record belongs to another.

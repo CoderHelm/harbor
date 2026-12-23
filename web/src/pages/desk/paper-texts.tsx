@@ -73,11 +73,13 @@ export function Publish({ template: t, draft, signs, onClose }: { template: Temp
   const again = effect.data?.sign_again ?? 0;
   return (
     <Dialog title={`Publish version ${draft.number}`} onClose={onClose}>
-      <p>{signs ? "Everyone who signs from then on gets this text." : "Everything written from then on uses this text."} It cannot be changed after, only replaced by a new version.</p>
-      <DateField label="First day" optional value={day} onChange={setDay} hint="Empty is now. Any other day begins at midnight at each club." error={publish.wrong("starts_on")} />
-      {effect.error ? <Failed error={effect.error} /> : again > 0 && <p><strong>{again === 1 ? "1 person has" : `${count(again)} people have`} to sign again at the next visit.</strong></p>}
-      {publish.error && !publish.wrong("starts_on") && <Failed error={publish.error} />}
-      <footer><Button onClick={onClose}>Cancel</Button><Button kind="main" disabled={!effect.data} busy={publish.busy} onClick={() => publish.go(null)}>Publish</Button></footer>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (effect.data) publish.go(null); }}>
+        <p>{signs ? "Everyone who signs from then on gets this text." : "Everything written from then on uses this text."} It cannot be changed after, only replaced by a new version.</p>
+        <DateField label="First day" optional value={day} onChange={(d) => { setDay(d); publish.clear(); }} hint="Empty is now. Any other day begins at midnight at each club." error={publish.wrong("starts_on")} />
+        {effect.error ? <Failed error={effect.error} /> : again > 0 && <p><strong>{again === 1 ? "1 person has" : `${count(again)} people have`} to sign again at the next visit.</strong></p>}
+        {publish.error && !publish.wrong("starts_on") && <Failed error={publish.error} />}
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" disabled={!effect.data} busy={publish.busy}>Publish</Button></footer>
+      </form>
     </Dialog>
   );
 }
