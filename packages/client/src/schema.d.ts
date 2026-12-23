@@ -2020,6 +2020,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/feeds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The systems Harbor follows, how old their data is, and what waits. */
+        get: operations["listFeeds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/feeds/{source}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Follow a system, or change how. Send If-Match once it exists. */
+        put: operations["saveFeed"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/feeds/{source}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The deliveries of a source, newest first, with what each changed. */
+        get: operations["listDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/games/{id}/score": {
         parameters: {
             query?: never;
@@ -3517,6 +3568,777 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every club's move and where it stands. Clubs move on their own dates. */
+        get: operations["listMoves"];
+        put?: never;
+        /** Start a club's move. */
+        post: operations["startMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/example.zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Invented exports of an old system, dated today, to try a whole move with. */
+        get: operations["moveExample"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read move. */
+        get: operations["readMove"];
+        /** Change the dates or who leads. Lines of the run sheet move with the day of the switch. */
+        put: operations["changeMove"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/asks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What to ask the current provider for, what came, and a letter that asks for the rest. */
+        get: operations["readAsks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/asks/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save ask. */
+        put: operations["saveAsk"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/changes/{change}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Deal with a change. Harbor marks it entered by itself once an export from the current system has it. */
+        put: operations["settleChangeBack"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/classes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who runs each type of class, and what comes along when Harbor takes it over. */
+        get: operations["listMoveClasses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close a move once everything after the switch is done. With something left it needs a reason, and there is no going back after it. */
+        post: operations["closeMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The days since the switch, for the daily check. */
+        get: operations["listMoveDays"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/days/{day}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Say that you looked at a day. */
+        put: operations["lookAtDay"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/drop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give up a move that has not switched. What was loaded stays as it is, and the current system goes on running the club. */
+        post: operations["dropMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/freeze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Stop the regular imports from changing this club, so that only its last import can, or let them again. */
+        put: operations["freezeMove"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/gates/{gate}/pass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Let a club switch although this gate is not passed. */
+        put: operations["passGateOver"];
+        post?: never;
+        /** Ask for this gate again after all. */
+        delete: operations["keepGate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/incoming": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Changes that came from the previous system for what Harbor runs. They were not applied. */
+        get: operations["listIncomingChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/incoming/{change}/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say that you read a change and did in Harbor what was needed. */
+        post: operations["settleIncomingChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Parts of bills that the previous system left out. Each stays open until it is billed or somebody lets it go. */
+        get: operations["listOpenParts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/parts/{part}/bill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bill a part that the previous system left out. It is billed once.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["billOpenPart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/parts/{part}/waive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let a part go that nobody has billed. Your name and the reason stay with it. */
+        post: operations["waiveOpenPart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/payers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every active payer of the club, and whether Harbor can charge them after the switch. */
+        get: operations["listMovePayers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Who comes along when these people move, and why. Changes nothing. */
+        post: operations["whoComesAlong"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/plan.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The plan of a move as a spreadsheet: every step with its dates, who does it and what proves it. */
+        get: operations["movePlanFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/proofs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The months compared so far, newest first, with what is behind the differences. */
+        get: operations["listBillingProofs"];
+        put?: never;
+        /** Compare a month the current system billed with what Harbor works out. Nobody is billed. */
+        post: operations["addBillingProof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/reasons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say why something may stay as it is. It counts from then on, with your name under it. */
+        post: operations["addMoveReason"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/refused": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What was refused in the last complete import, grouped by reason. */
+        get: operations["listRefused"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The members staff compare by eye, with what Harbor holds on each. */
+        get: operations["readSample"];
+        put?: never;
+        /**
+         * Pick the members to compare: two of every awkward kind, then others up to the number chosen.
+         *     Asking again fills up the list and never drops anyone.
+         */
+        post: operations["pickSample"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/sample/{person}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Say whether a member is the same here as in the current system. */
+        put: operations["markSample"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/sheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The run sheet. */
+        get: operations["readRunSheet"];
+        put?: never;
+        /** Add a line of your own. */
+        post: operations["addSheetLine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/sheet.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The run sheet as a spreadsheet, to print. */
+        get: operations["runSheetFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/sheet/{line}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Give a line its owner and time, or tick it. */
+        put: operations["changeSheetLine"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who works the desk on the first day, whether they are trained, and whether they have signed in. */
+        get: operations["listDeskStaff"];
+        /** Say who works the desk on the first day. Whoever is not in the list is taken off it. */
+        put: operations["saveDeskStaff"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch, or rehearse it. Read the move again until this is `switched`.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["switchToHarbor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give them back to the current system. Harbor stops changing them at once, and lists all that changed since the switch.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["switchBack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/billed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Days Harbor billed, which the other system must not bill again after going back. */
+        get: operations["listBilledByHarbor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/billed.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The same as a spreadsheet, for whoever bills there. */
+        get: operations["billedByHarborFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What changed in Harbor between the switch and going back. */
+        get: operations["listChangesBack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/changes.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One line for each changed value, to type into the current system by hand. */
+        get: operations["changesBackList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/changes.zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The changed rows in the import format, for a system that can load it. */
+        get: operations["changesBackFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["confirmOffBilling"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/payers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The same list. */
+        get: operations["listPayersToTakeOff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/payers.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everyone the previous system must stop billing, as a spreadsheet for whoever does it there. */
+        get: operations["payersToTakeOffFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Bills that several pay together, which the current system has to know before this goes back to it. */
+        get: operations["listSharedBills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/shares.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The same as a spreadsheet, for whoever types them in there. */
+        get: operations["sharedBillsFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop a switch that has not happened yet. Nothing has changed then. */
+        post: operations["stopSwitch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/unbilled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Bills that fell due around the switch, which neither system is known to have made. */
+        get: operations["listUnbilled"];
+        /** Say who billed days that have fallen due. What the previous system billed, Harbor never bills again. */
+        put: operations["sayWhoBilled"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/my-day": {
         parameters: {
             query?: never;
@@ -4648,6 +5470,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/run-by": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor. */
+        get: operations["listRunBy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/schedule": {
         parameters: {
             query?: never;
@@ -4760,7 +5599,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish planned sessions, or with `dry_run` see which they are. */
+        /** Publish planned sessions, or with `dry_run` see which they are. Classes that another system still runs are never among them. */
         post: operations["publishSchedule"];
         delete?: never;
         options?: never;
@@ -5942,6 +6781,11 @@ export interface components {
             /** @description What the trip was for. */
             purpose: string;
         };
+        AskChoice: {
+            note?: string | null;
+            /** @description `asked`, `here`, or `none` with a note that says why you do without. */
+            state: string;
+        };
         AskCover: {
             /**
              * Format: uuid
@@ -5950,9 +6794,37 @@ export interface components {
             instructor_id: string;
             note?: string | null;
         };
+        AskNow: {
+            /** @description What the report is usually called. */
+            called: string;
+            /** @description Comes from the payment provider, not from the club system. */
+            from_payments: boolean;
+            holds: string;
+            key: string;
+            label: string;
+            /** @description Harbor cannot load this yet. Ask for it while you can, and keep the file. */
+            later: boolean;
+            /** @description Harbor saw it in an import. */
+            measured: boolean;
+            needed: boolean;
+            note?: string | null;
+            /** @description `wanted`, `asked`, `here` or `none`. */
+            state: string;
+            why: string;
+        };
         AskToForget: {
             /** @description Such as "Asked by email on 4 May". It stays in the audit log, so nothing about what is deleted. */
             why: string;
+        };
+        Asks: {
+            asks: components["schemas"]["AskNow"][];
+            /** @description What no provider can hand over, and why. */
+            cannot_move: [
+                string,
+                string
+            ][];
+            /** @description A letter to the current provider with what is still wanted. */
+            letter: string;
         };
         Assign: {
             /** Format: uuid */
@@ -6105,6 +6977,26 @@ export interface components {
             /** @description Yes, the other system has not charged this fee and will not. */
             not_charged_elsewhere: boolean;
         };
+        BillOpenPart: {
+            /** @description Yes, the previous system has not billed this part and will not. */
+            not_billed_elsewhere: boolean;
+        };
+        /** @description What one payer pays of a bill. */
+        BillPart: {
+            /** Format: int64 */
+            amount_minor: number;
+            /**
+             * Format: uuid
+             * @description The person or the company.
+             */
+            id: string;
+            payer: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
+        };
         BillPayer: {
             /** Format: uuid */
             account_id: string;
@@ -6123,6 +7015,29 @@ export interface components {
              * @description Before tax.
              */
             net_minor: number;
+        };
+        /** @description Days of a membership Harbor billed to one payer. With several payers there is a row for each. */
+        BilledHere: {
+            /**
+             * Format: int64
+             * @description Their part, with tax.
+             */
+            amount_minor: number;
+            currency: string;
+            /** Format: date */
+            from: string;
+            /** @description Whose membership it is, which may be somebody else than the payer: everybody it covered on these days. */
+            members: components["schemas"]["PaidFor"][];
+            /** @description The number of the membership in the current system. Nothing for one that was sold in Harbor. */
+            membership_old_id?: string | null;
+            /** @description The number of the payer in the current system. */
+            old_id?: string | null;
+            payer: string;
+            plan: string;
+            /** @description `paid`, `open`, or `on its way` for a bank payment that is not settled. */
+            state: string;
+            /** Format: date */
+            to: string;
         };
         BillingAccount: {
             /** Format: date */
@@ -6173,6 +7088,21 @@ export interface components {
              */
             next_month: string;
             runs: components["schemas"]["RunRow"][];
+        };
+        BillingProof: {
+            by: string;
+            /** @description The few reasons behind the differences, the largest first. */
+            causes: components["schemas"]["Cause"][];
+            /** Format: date-time */
+            created_at: string;
+            /** @description Nothing is left that nobody explained. */
+            explained: boolean;
+            file_name: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            month: string;
+            sums: components["schemas"]["Sums"];
         };
         BillingRun: components["schemas"]["RunRow"] & {
             /** @description Why it is not what it was last month. These come to the whole difference without tax. */
@@ -6332,6 +7262,20 @@ export interface components {
              */
             unit_minor: number;
         };
+        Cause: {
+            /** @description What it usually is, and what to do about it. */
+            advice: string;
+            /** Format: int64 */
+            here_minor: number;
+            key: string;
+            payers: components["schemas"]["Differs"][];
+            /** @description Why this is right as it is, and who said so. */
+            reason?: string | null;
+            reason_by?: string | null;
+            /** Format: int64 */
+            there_minor: number;
+            title: string;
+        };
         /** @description What to change. */
         ChangeAsk: {
             /** Format: date */
@@ -6346,6 +7290,34 @@ export interface components {
             /** Format: date */
             last_day?: string | null;
         };
+        ChangeBack: {
+            after: unknown;
+            /** @description What it was at the switch: the changed columns only. */
+            before: unknown;
+            file: string;
+            /** Format: uuid */
+            harbor_id: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `added`, `changed` or `removed`. */
+            kind: string;
+            /** @description The same in words, one for each value to type in. Empty in the answer to settling it. */
+            lines: components["schemas"]["ChangeLine"][];
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            settled_by?: string | null;
+            /** @description Its number in the current system. Empty while only Harbor has it. */
+            source_key?: string | null;
+            /**
+             * @description `open`, `entered` (an export has it now), `harbor` (that system has no place for it) or `theirs` (its own value counts).
+             *     For `debts`, what a company or somebody outside the group owes on a bill of Harbor: `harbor` stays owed here, and `theirs`
+             *     was given to that system, which takes it off Harbor's books.
+             */
+            state: string;
+            /** Format: int32 */
+            version: number;
+        };
         /** @description What a change does, before or after it is made. */
         ChangeEffect: {
             fee?: components["schemas"]["Money"] | null;
@@ -6359,6 +7331,11 @@ export interface components {
              *     ]
              */
             says: string[];
+        };
+        ChangeLine: {
+            field: string;
+            now: string;
+            was: string;
         };
         /** @description What a member may change about a membership by themselves. */
         ChangeOptions: {
@@ -6387,6 +7364,20 @@ export interface components {
             approvers: components["schemas"]["Approver"][];
             freeze_kinds: components["schemas"]["FreezeKind"][];
             price_reasons: components["schemas"]["PriceReason"][];
+        };
+        /** @description Who to bring, by their keys in the current system. Several kinds add up. */
+        Chosen: {
+            /** @default [] */
+            clubs: string[];
+            /**
+             * @description Family of the ones chosen who stay behind. Never somebody who pays for them.
+             * @default []
+             */
+            leave_out: string[];
+            /** @default [] */
+            people: string[];
+            /** @default [] */
+            plans: string[];
         };
         /** @description A class in the timetable, as everybody may see it. */
         Class: {
@@ -6430,6 +7421,47 @@ export interface components {
              * @example open
              */
             state: string;
+        };
+        /** @description One type of class at a club, and what comes along when Harbor takes it over. */
+        ClassKind: {
+            /** Format: uuid */
+            activity_id: string;
+            /** Format: int64 */
+            booked: number;
+            /**
+             * Format: int64
+             * @description Changes that came from the current system since, and were not applied.
+             */
+            incoming: number;
+            name: string;
+            /** @description `there`, `here`, or empty for a club that never followed another system. */
+            runner?: string | null;
+            /**
+             * Format: int64
+             * @description Weekly times.
+             */
+            series: number;
+            /** Format: int64 */
+            sessions: number;
+            /** Format: date-time */
+            since?: string | null;
+            /** Format: int64 */
+            waiting: number;
+            /**
+             * Format: int64
+             * @description Sessions ahead with nobody to teach them.
+             */
+            without_coach: number;
+            /**
+             * Format: int64
+             * @description Sessions ahead with no room.
+             */
+            without_room: number;
+        };
+        ClassPart: {
+            after: string;
+            before: string;
+            part: string;
         };
         ClassSession: {
             /** Format: uuid */
@@ -6490,6 +7522,12 @@ export interface components {
             /** Format: int32 */
             waitlist_size: number;
         };
+        Classes: {
+            /** @description Every type of class with a time ahead, and who runs it. */
+            kinds: components["schemas"]["ClassKind"][];
+            /** @description Who writes each part of a class, before Harbor takes over and after. */
+            parts: components["schemas"]["ClassPart"][];
+        };
         Club: {
             currency: string;
             /** Format: uuid */
@@ -6532,6 +7570,15 @@ export interface components {
              */
             monthly_minor: number;
             name: string;
+        };
+        Coming: {
+            /** @description They pay, so whoever brings them cannot come without them. */
+            must: boolean;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** @description Why they come along. Empty for the ones that were chosen. */
+            why?: string | null;
         };
         Company: components["schemas"]["CompanyRow"] & {
             agreements_list: components["schemas"]["Agreement"][];
@@ -6607,6 +7654,13 @@ export interface components {
             id: string;
             result: components["schemas"]["Compared"];
         };
+        Confirm: {
+            /**
+             * Format: int64
+             * @description How many payers are on the list you worked through. Harbor refuses when its list has another number.
+             */
+            payers: number;
+        };
         Consent: {
             agreed: boolean;
             /** @description `email` or `sms`. */
@@ -6648,9 +7702,19 @@ export interface components {
             file: string;
             /**
              * Format: int64
+             * @description Harbor runs these now, or the club waits for its last import. Left alone.
+             */
+            held?: number;
+            /**
+             * Format: int64
              * @description Changed in Harbor since, so left alone.
              */
             kept: number;
+            /**
+             * Format: int64
+             * @description Not about anyone who was chosen.
+             */
+            left?: number;
             /**
              * Format: int64
              * @description Loaded before and not in this file. Nothing is done about them.
@@ -6730,6 +7794,31 @@ export interface components {
          * @enum {string}
          */
         DateOrder: "month_first" | "day_first";
+        DayNote: {
+            note?: string;
+        };
+        /** @description What Harbor saw on one day after the switch. */
+        DayNow: {
+            /**
+             * Format: int64
+             * @description Changes made to members of this club.
+             */
+            changes: number;
+            /** Format: date */
+            day: string;
+            /**
+             * Format: int64
+             * @description Changes that still arrived from the previous system and were not applied.
+             */
+            incoming: number;
+            looked_by?: string | null;
+            note?: string | null;
+            /**
+             * Format: int64
+             * @description Staff who signed in at least once.
+             */
+            staff: number;
+        };
         Debt: {
             /** Format: uuid */
             account_id: string;
@@ -6920,6 +8009,21 @@ export interface components {
             /** Format: date */
             taken_on: string;
         };
+        DeskStaff: {
+            email: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Harbor saw them sign in. */
+            signed_in: boolean;
+            trained: boolean;
+            trained_by?: string | null;
+        };
+        DeskStaffChoice: {
+            email: string;
+            name: string;
+            trained: boolean;
+        };
         Detail: {
             label: string;
             value: string;
@@ -6930,6 +8034,20 @@ export interface components {
             kind: string;
             name: string;
             working: boolean;
+        };
+        /** @description A payer whose two bills differ, with what Harbor knows that may explain it. */
+        Differs: {
+            facts: components["schemas"]["Facts"];
+            /** Format: int64 */
+            here_minor: number;
+            /** @description Stays the same from month to month, so that a reason given once is remembered. */
+            key: string;
+            lines: number[];
+            /** @description The payer as the file writes it, or their name in Harbor. */
+            payer: string;
+            person_id?: string | null;
+            /** Format: int64 */
+            there_minor: number;
         };
         DisputeRow: {
             /** Format: int64 */
@@ -7343,6 +8461,29 @@ export interface components {
             /** @description Where to get the zip, once it is done. Good for a day. */
             url?: string | null;
         };
+        Fact: {
+            label: string;
+            value: string;
+        };
+        Facts: {
+            ended: boolean;
+            frozen: boolean;
+            /** Format: int64 */
+            owed_minor: number;
+            /** @description Somebody else pays for this person in Harbor. */
+            paid_by_other: boolean;
+            /**
+             * Format: date
+             * @description A membership starts, ends, or is frozen for part of the month.
+             */
+            part_of_month?: string | null;
+            /** @description The plan, when the payer has only one. */
+            plan?: string | null;
+            /** @description Harbor knows nobody by what the file says. */
+            unknown: boolean;
+            unreadable: boolean;
+            yearly: boolean;
+        };
         Family: {
             blocks: components["schemas"]["Block"][];
             companies: components["schemas"]["Employment"][];
@@ -7351,6 +8492,71 @@ export interface components {
             /** @description Other records that were made one with this. */
             merged: components["schemas"]["MergedRecord"][];
             ties: components["schemas"]["PersonTie"][];
+        };
+        Feed: {
+            chosen?: components["schemas"]["Chosen"] | null;
+            /**
+             * Format: date-time
+             * @description When the newest data in Harbor was taken from the other system.
+             */
+            data_from?: string | null;
+            /** Format: int32 */
+            every_minutes: number;
+            /** Format: int32 */
+            full_every_days: number;
+            /** @description A full comparison is overdue, so a deleted member may still be shown. */
+            full_late: boolean;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description The last delivery that held everything.
+             */
+            last_whole?: string | null;
+            /** @description No delivery was loaded for more than twice the expected time. */
+            late: boolean;
+            /** Format: int32 */
+            shrink_percent: number;
+            source: string;
+            /** Format: date-time */
+            stopped_at?: string | null;
+            /** Format: int32 */
+            version: number;
+            /**
+             * Format: int64
+             * @description Deliveries that wait for a person.
+             */
+            waiting: number;
+        };
+        FeedChoice: {
+            chosen?: components["schemas"]["Chosen"] | null;
+            /**
+             * Format: int32
+             * @description How often a delivery is expected. Harbor warns after twice this time without one.
+             */
+            every_minutes: number;
+            /**
+             * Format: int32
+             * @description How often one of them holds everything, which is the only way to see what was deleted there.
+             */
+            full_every_days: number;
+            /**
+             * Format: int32
+             * @description Hold a delivery when more than this share of any file is gone.
+             */
+            shrink_percent: number;
+            stopped: boolean;
+        };
+        FeedDelivery: {
+            /** @description The short name of the system, as in its earlier imports. */
+            source: string;
+            /**
+             * Format: date-time
+             * @description When the export was made. An older one than the last is never loaded.
+             */
+            taken_at?: string | null;
+            /** @description False when the files hold only what changed since the delivery before. */
+            whole?: boolean;
         };
         FieldChoice: {
             kind: components["schemas"]["FieldKind"];
@@ -7366,6 +8572,11 @@ export interface components {
              * @description In Harbor with a change made there since.
              */
             kept: number;
+            /**
+             * Format: int64
+             * @description Not this import's to write: Harbor runs them, or nobody chose them.
+             */
+            left?: number;
             /**
              * Format: int64
              * @description In Harbor with exactly this content.
@@ -7456,6 +8667,16 @@ export interface components {
             on_date: string;
             why: string;
         };
+        Gate: {
+            evidence: string;
+            /** @description `data`, `billing`, `payments`, `staff` or `back`. */
+            key: string;
+            passed: boolean;
+            /** @description Somebody with the right let the club switch without it, and why. */
+            passed_over?: string | null;
+            passed_over_by?: string | null;
+            title: string;
+        };
         GiftCard: {
             code?: components["schemas"]["Secret"] | null;
             /** Format: date-time */
@@ -7481,6 +8702,11 @@ export interface components {
             reason: string;
             /** @description It is for something else than billed days. When neither is said, Harbor asks before it corrects any. */
             something_else?: boolean;
+        };
+        GoBack: {
+            reason: string;
+            /** @description The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any. */
+            shares?: string | null;
         };
         Grant: {
             /** @description Null for every club. */
@@ -7752,14 +8978,19 @@ export interface components {
             role: string;
         };
         Import: {
+            chosen?: components["schemas"]["Chosen"] | null;
             counts: components["schemas"]["Counts"][];
             /** Format: date-time */
             created_at: string;
             failure?: string | null;
             /** Format: date-time */
             finished_at?: string | null;
+            /** @description Why this delivery waits for a person. Nothing of it was loaded. */
+            held_why: string[];
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
+            last_for?: string | null;
             /** @description The files were in another system's shape, so there is a mapping to look at. */
             mapped: boolean;
             name: string;
@@ -7775,8 +9006,15 @@ export interface components {
             started_by: string;
             /** @description `receiving`, `checking`, `mapping` (say what the files are), `ready`, `loading`, `done` or `failed`. */
             state: string;
+            /**
+             * Format: date-time
+             * @description When the export was made in the other system.
+             */
+            taken_at?: string | null;
             /** Format: int64 */
             warnings: number;
+            /** @description Everything there was, or only what changed since the delivery before. */
+            whole: boolean;
         };
         ImportProblem: {
             column?: string | null;
@@ -7793,6 +9031,23 @@ export interface components {
             their_file?: string | null;
             /** Format: int64 */
             their_line?: number | null;
+        };
+        InTheWay: {
+            message: string;
+            /** @description Where to deal with it: the key of a step. */
+            step: string;
+        };
+        Incoming: {
+            file: string;
+            /** Format: date-time */
+            first_at: string;
+            /** Format: uuid */
+            id: string;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            source_key: string;
+            values: unknown;
         };
         Increase: components["schemas"]["IncreaseRow"] & {
             left_out_because: components["schemas"]["LeftOut"][];
@@ -8263,6 +9518,20 @@ export interface components {
             /** @description Such as "The mailbox works again, Ada told us". */
             how: string;
         };
+        LineChoice: {
+            /** Format: date */
+            day: string;
+            detail?: string;
+            done?: boolean;
+            /** Format: int32 */
+            minutes: number;
+            owner?: string;
+            /** @description Take a line you added off the sheet. */
+            remove?: boolean;
+            /** @description On the club's own clock, such as 06:30. */
+            starts_at: string;
+            title: string;
+        };
         LinkApproval: {
             approved: boolean;
         };
@@ -8279,6 +9548,12 @@ export interface components {
             matched: number;
         };
         LoadChoice: {
+            chosen?: components["schemas"]["Chosen"] | null;
+            /**
+             * Format: uuid
+             * @description The move for which this is the last import before the switch.
+             */
+            last_for?: string | null;
             /** @description Replace records that were changed in Harbor since they were loaded. */
             overwrite?: boolean;
         };
@@ -8961,6 +10236,72 @@ export interface components {
             /** @description The payer as the file writes it. */
             written?: string | null;
         };
+        Move: components["schemas"]["MoveRow"] & {
+            dates: components["schemas"]["Planned"][];
+            gates: components["schemas"]["Gate"][];
+            /** @description The first step that is not done. */
+            next?: string | null;
+            notes: string[];
+            steps: components["schemas"]["StepNow"][];
+            /** @description Every time Harbor took over something of this club, newest first. */
+            turns: components["schemas"]["Turn"][];
+        };
+        MoveChoice: {
+            /**
+             * Format: int32
+             * @description The day of the month on which this club bills.
+             */
+            billing_day: number;
+            /** Format: uuid */
+            club_id?: string | null;
+            /** @description Keep the files of the last import after the move. */
+            keep_files?: boolean;
+            lead?: string;
+            /** @description What the club is called. A club that arrives in an import under this name is tied to it. */
+            name: string;
+            /**
+             * Format: int32
+             * @description How many members staff compare by eye.
+             */
+            sample?: number | null;
+            size: components["schemas"]["Size"];
+            source?: string | null;
+            /** Format: date */
+            switch_on: string;
+        };
+        MoveFreeze: {
+            frozen: boolean;
+        };
+        MoveRow: {
+            /** Format: int32 */
+            billing_day: number;
+            /** Format: date-time */
+            closed_at?: string | null;
+            /** Format: uuid */
+            club_id?: string | null;
+            /** Format: date-time */
+            frozen_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            keep_files: boolean;
+            /** Format: uuid */
+            last_import_id?: string | null;
+            lead: string;
+            name: string;
+            /** Format: int32 */
+            sample: number;
+            size: string;
+            /** @description The short name of the current system, as in its imports. */
+            source?: string | null;
+            /** @description `preparing`, `switched`, `closed` or `dropped`. */
+            state: string;
+            /** Format: date */
+            switch_on: string;
+            /** Format: date-time */
+            switched_at?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
         Movement: {
             by?: string | null;
             /** Format: date-time */
@@ -9370,6 +10711,7 @@ export interface components {
             role: string;
         };
         NewImport: {
+            delivery?: components["schemas"]["FeedDelivery"] | null;
             /** @description Spreadsheets as your old system exports them, files in Harbor's format with harbor.json, or one zip of either. */
             files: components["schemas"]["NewImportFile"][];
         };
@@ -9619,6 +10961,18 @@ export interface components {
              */
             on?: string | null;
         };
+        NewProof: {
+            amount_column?: string | null;
+            /** @description A CSV with one column that names the payer (number in the current system, Harbor id or email) and one with the amount. */
+            csv: string;
+            file_name: string;
+            /**
+             * Format: date
+             * @description Any day of the month that was billed.
+             */
+            month: string;
+            payer_column?: string | null;
+        };
         NewProvider: {
             /** @description The address people open Harbor at. */
             address: string;
@@ -9644,6 +10998,15 @@ export interface components {
             currency: string;
             /** Format: date */
             starts_on: string;
+        };
+        NewReason: {
+            /**
+             * @description `refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who
+             *     needs no payment method, `gone` for a record that is missing from a complete export.
+             */
+            about: string;
+            key: string;
+            reason: string;
         };
         NewRefund: {
             /**
@@ -9837,6 +11200,14 @@ export interface components {
              */
             to_person_id: string;
         };
+        NewTurn: {
+            activities?: string[];
+            /** @description Do everything and then go back. Nobody can be charged. */
+            rehearsal?: boolean;
+            /** @description `club` for all of it, `people` for some members first, `classes` for some types of class. */
+            what: string;
+            who?: components["schemas"]["WhichPeople"];
+        };
         NewWriteOff: {
             /**
              * Format: int64
@@ -9873,6 +11244,25 @@ export interface components {
             visible_to: string;
             /** Format: date-time */
             written_at: string;
+        };
+        /** @description A payer to take out of the billing of the previous system. */
+        OffPayer: {
+            /**
+             * Format: uuid
+             * @description The person or the company.
+             */
+            id: string;
+            name: string;
+            old_id?: string | null;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
+            /** @description What they pay for at this club. */
+            plans: string;
+            /** @description What the previous system must go on billing them, because it is at another club. */
+            stays?: string | null;
         };
         Offering: {
             activity: string;
@@ -9983,6 +11373,38 @@ export interface components {
             /** Format: uuid */
             point_id: string;
         };
+        /** @description The part of a bill that one payer still owes, because the previous system billed only somebody else's part. */
+        OpenPart: {
+            /** Format: uuid */
+            account_id: string;
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description What the answer rested on that somebody else's part was billed there. */
+            because: string;
+            currency: string;
+            /** Format: date */
+            from: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            invoice_id?: string | null;
+            /** Format: uuid */
+            membership_id: string;
+            payer: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
+            plan: string;
+            /** @description Why it was let go. */
+            reason?: string | null;
+            settled_by?: string | null;
+            /** @description `open`, `billed` or `waived`. */
+            state: string;
+            /** Format: date */
+            to: string;
+        };
         OpenSession: {
             /** @description The browser and the kind of machine. */
             device: string;
@@ -10064,6 +11486,12 @@ export interface components {
             /** Format: uuid */
             invoice_id: string;
             number: string;
+        };
+        /** @description Somebody a membership covers. */
+        PaidFor: {
+            name: string;
+            /** @description Their number in the current system. Nothing for somebody who joined in Harbor. */
+            old_id?: string | null;
         };
         Pair: {
             /** @description Worth a second look, such as two different birth dates. */
@@ -10206,6 +11634,10 @@ export interface components {
             /** Format: date */
             starts_on?: string | null;
         };
+        PassOver: {
+            /** @description At least ten letters. It stays in the activity log with your name. */
+            reason: string;
+        };
         Passed: {
             /** Format: uuid */
             level_id: string;
@@ -10336,6 +11768,30 @@ export interface components {
             owes_minor: number;
             /** Format: uuid */
             person_id: string;
+        };
+        /** @description Whether Harbor can collect from one payer after the switch. */
+        PayerReady: {
+            /**
+             * Format: uuid
+             * @description The person or the company. A reason names the payer by it.
+             */
+            id: string;
+            label?: string | null;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
+            /** @description Why this payer needs none, and who said so. */
+            reason?: string | null;
+            reason_by?: string | null;
+            /**
+             * @description `matched`: the payment provider knows this payment method. `unproven`: Harbor holds a reference
+             *     nobody has checked with the provider. `missing`: there is none a run could charge. `invoice`: they get a
+             *     bill and pay it themselves.
+             */
+            state: string;
         };
         /** @description A company as billing sees it. The rest of it is in `readCompany`. */
         PayingCompany: {
@@ -10677,6 +12133,14 @@ export interface components {
             /** Format: uuid */
             plan_id: string;
             tax_category: string;
+        };
+        Planned: {
+            /** Format: date */
+            from: string;
+            /** @description The step, as in the list of steps. */
+            key: string;
+            /** Format: date */
+            to: string;
         };
         Player: {
             /** Format: uuid */
@@ -11101,6 +12565,20 @@ export interface components {
             staff_may: boolean;
             text: string;
         };
+        /** @description Rows refused for the same reason. */
+        Refused: {
+            column?: string | null;
+            file: string;
+            /** @description Stays the same from one import to the next. */
+            key: string;
+            /** @description Some of the lines, to find them in the file. */
+            lines: number[];
+            message: string;
+            reason?: string | null;
+            reason_by?: string | null;
+            /** Format: int64 */
+            rows: number;
+        };
         /** @description A website or phone app the club lets in. */
         RegisteredApp: {
             /** @description The clubs it shows. Null is every club. */
@@ -11344,6 +12822,31 @@ export interface components {
             /** @description With `start`: bill only these payers first, and then pause. */
             first_accounts?: string[];
         };
+        RunBy: {
+            /**
+             * Format: uuid
+             * @description The type of class, when it differs from the club's other classes.
+             */
+            activity_id?: string | null;
+            /** @description `people`, `memberships`, `payments`, `classes`, `documents` or `access`. */
+            area: string;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: date-time
+             * @description When the newest data from the current system was taken.
+             */
+            data_from?: string | null;
+            /** @description The next update is overdue, so what is shown may be old. */
+            late: boolean;
+            name: string;
+            /** @description `there` is the club's current system, which Harbor follows. `here` is Harbor. */
+            runner: string;
+            /** Format: date-time */
+            since: string;
+            /** @description Harbor runs payments, and still waits for the club to confirm that the current system bills nobody. */
+            waits_to_charge: boolean;
+        };
         RunCheck: {
             /** @description Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later. */
             billed: components["schemas"]["Tally"][];
@@ -11583,6 +13086,25 @@ export interface components {
              */
             payer_id?: string | null;
             reference?: string | null;
+        };
+        SampleMember: {
+            /** @description Harbor's data on them changed after they were marked right. */
+            changed_since: boolean;
+            /** @description What to hold beside the current system, in the order a desk screen has it. */
+            facts: components["schemas"]["Fact"][];
+            looked_by?: string | null;
+            name: string;
+            note?: string | null;
+            /** @description Their number in the current system. */
+            old_id?: string | null;
+            /** Format: uuid */
+            person_id: string;
+            /** @description `waiting`, `right` or `wrong`. */
+            state: string;
+            /** Format: int32 */
+            version: number;
+            /** @description Why this member was picked. */
+            why: string[];
         };
         SaveMessageDraft: {
             /** Format: uuid */
@@ -11923,6 +13445,12 @@ export interface components {
             /** @description Where the money belongs: `differences`, `fees` or `other_income`. */
             to: string;
         };
+        SettleBack: {
+            /** @description The number the current system gave to something that was added in Harbor. */
+            source_key?: string | null;
+            /** @description `open`, `harbor`, `theirs`, or `entered` for a class, a booking or a change to a membership, which few systems export. */
+            state: string;
+        };
         /** @description Something put against an invoice. */
         Settlement: {
             /** Format: int64 */
@@ -11976,6 +13504,72 @@ export interface components {
             share_ppm?: number | null;
             /** Format: date */
             starts_on: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @description What one of several payers pays of one membership. */
+        SharedBill: {
+            /**
+             * Format: int64
+             * @description Their part of the plan for one whole period, at the price of today, on the first day of a part that begins later.
+             */
+            amount_minor: number;
+            currency: string;
+            /** Format: date */
+            from?: string | null;
+            /** Format: uuid */
+            membership_id: string;
+            /** @description Their number in the current system. */
+            old_id?: string | null;
+            payer: string;
+            /**
+             * Format: uuid
+             * @description The person or the company.
+             */
+            payer_id: string;
+            /** @description Such as `33 percent`, `13.33 USD` or `the rest`. */
+            pays: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
+            plan: string;
+            /**
+             * Format: date
+             * @description The last day they pay it.
+             */
+            to?: string | null;
+            /** Format: int64 */
+            whole_minor: number;
+        };
+        /** @description The shared bills of a switch, and a mark that is another one as soon as anything on the list is. */
+        SharedBills: {
+            mark: string;
+            shares: components["schemas"]["SharedBill"][];
+        };
+        SheetLine: {
+            /** Format: date */
+            day: string;
+            detail: string;
+            /** Format: date-time */
+            done_at?: string | null;
+            done_by?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description Empty for a line the club added. */
+            key?: string | null;
+            /** @description Harbor ticks this line itself. */
+            measured: boolean;
+            /** Format: int32 */
+            minutes: number;
+            owner: string;
+            /**
+             * @description On the club's own clock.
+             * @example 06:30:00
+             */
+            starts_at: string;
+            title: string;
             /** Format: int32 */
             version: number;
         };
@@ -12170,6 +13764,8 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @enum {string} */
+        Size: "small" | "large";
         /** @description What is kept of a table to show it on screen and to try a recipe on. */
         Sketch: {
             columns: components["schemas"]["SketchColumn"][];
@@ -12354,6 +13950,19 @@ export interface components {
             /** Format: int32 */
             waitlist_left: number;
         };
+        StepNow: {
+            /** @description What Harbor sees now. */
+            evidence: string;
+            in_the_way: components["schemas"]["InTheWay"][];
+            key: string;
+            /** @description What shows that it is done. */
+            proof: string;
+            /** @description `done`, `doing` or `waiting`. */
+            state: string;
+            title: string;
+            todo: string;
+            who: string;
+        };
         /** @description Something that stays, although its deletion was asked for. */
         StillKept: {
             /** Format: uuid */
@@ -12398,6 +14007,22 @@ export interface components {
             /** Format: int64 */
             amount_minor: number;
             currency: string;
+        };
+        Sums: {
+            amount_column: string;
+            currency: string;
+            /** Format: int64 */
+            differ: number;
+            /** Format: int64 */
+            here_minor: number;
+            payer_column: string;
+            /**
+             * Format: int64
+             * @description Payers whose bill is the same to the last cent.
+             */
+            same: number;
+            /** Format: int64 */
+            there_minor: number;
         };
         SwitchOff: {
             /** @description Such as "Stolen" or "Replaced". */
@@ -12716,6 +14341,69 @@ export interface components {
             /** Format: date-time */
             tried_at: string;
         };
+        Turn: {
+            activities: string[];
+            /** Format: date-time */
+            confirmed_at?: string | null;
+            /** @description Who confirmed that the previous system bills none of them any more. Harbor charges nobody before that. */
+            confirmed_by?: string | null;
+            failure?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description Changes made in Harbor that the other system does not have yet.
+             */
+            open_changes: number;
+            /**
+             * Format: int64
+             * @description People moved by name, for a turn of people.
+             */
+            people: number;
+            rehearsal: boolean;
+            /** Format: date-time */
+            returned_at?: string | null;
+            /** Format: date-time */
+            started_at: string;
+            started_by?: string | null;
+            /** @description `switching`, `switched`, `returning`, `back`, `stopped` or `closed`. */
+            state: string;
+            /** Format: date-time */
+            switched_at?: string | null;
+            /** @description `club`, `people` or `classes`. */
+            what: string;
+            why_back?: string | null;
+        };
+        /** @description A bill that has fallen due and that neither system is known to have made. */
+        Unbilled: {
+            /**
+             * Format: int64
+             * @description The whole amount, whoever pays it.
+             */
+            amount_minor: number;
+            currency: string;
+            /**
+             * Format: date
+             * @description The first and last day nobody has billed.
+             */
+            from: string;
+            /** @description It reaches back further than Harbor bills by itself, so somebody has to bill the older days by hand. */
+            gap: boolean;
+            /** Format: uuid */
+            membership_id: string;
+            /** @description Everyone who pays a part of it. The parts come to the whole. */
+            parts: components["schemas"]["BillPart"][];
+            payer: string;
+            /** Format: uuid */
+            person_id?: string | null;
+            plan: string;
+            /** @description Why Harbor bills it, once somebody has said so. */
+            reason?: string | null;
+            reason_by?: string | null;
+            /** Format: date */
+            to: string;
+        };
         /** @description One of their words that Harbor does not know. */
         Unknown: {
             field: string;
@@ -12775,6 +14463,12 @@ export interface components {
              */
             amount_minor?: number | null;
             code: string;
+        };
+        Verdict: {
+            /** @description What is wrong. Needed for `wrong`. */
+            note?: string | null;
+            /** @description `right` or `wrong`. */
+            state: string;
         };
         Version: {
             body: string;
@@ -13020,11 +14714,41 @@ export interface components {
             /** Format: int32 */
             tries: number;
         };
+        /** @description Which people to move before the rest of their club. */
+        WhichPeople: {
+            /**
+             * @description Family who stay behind. Never somebody who pays for one who comes.
+             * @default []
+             */
+            leave_out: string[];
+            /** @default [] */
+            people: string[];
+            /**
+             * @description Everyone who pays for one of these plans at this club.
+             * @default []
+             */
+            plans: string[];
+        };
+        WhoBilled: {
+            memberships: string[];
+            /** @description When several pay one bill and it billed only some of them: their ids. The parts of the others stay open until each is billed or let go. For one membership at a time. */
+            only?: string[] | null;
+            /** @description What this answer rests on, such as the number of a report. */
+            reason: string;
+            /**
+             * Format: date
+             * @description The last day the previous system billed. Left out when it did not bill these days and Harbor should.
+             */
+            through?: string | null;
+        };
         Whose: {
             /** Format: uuid */
             account_id: string;
             /** Format: uuid */
             invoice_id?: string | null;
+        };
+        Why: {
+            reason: string;
         };
         WithSecret: {
             endpoint: components["schemas"]["Endpoint"];
@@ -20120,6 +21844,146 @@ export interface operations {
             };
         };
     };
+    listFeeds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feed"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedChoice"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feed"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listDeliveries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     setScore: {
         parameters: {
             query?: never;
@@ -25495,6 +27359,2567 @@ export interface operations {
             };
         };
     };
+    listMoves: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    startMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveChoice"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    moveExample: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": number[];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveChoice"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readAsks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Asks"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveAsk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskChoice"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskChoice"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    settleChangeBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                change: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettleBack"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeBack"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMoveClasses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Classes"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    closeMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Why"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMoveDays: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DayNow"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lookAtDay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                day: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DayNote"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DayNote"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    dropMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Why"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    freezeMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveFreeze"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveFreeze"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    passGateOver: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                gate: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PassOver"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassOver"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    keepGate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                gate: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done, with nothing to say */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listIncomingChanges: {
+        parameters: {
+            query?: {
+                /** @description Up to 500. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Incoming"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    settleIncomingChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                change: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done, with nothing to say */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listOpenParts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenPart"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    billOpenPart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                part: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillOpenPart"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    waiveOpenPart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                part: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Why"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenPart"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMovePayers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayerReady"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    whoComesAlong: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhichPeople"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Coming"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    movePlanFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBillingProofs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingProof"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addBillingProof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewProof"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingProof"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addMoveReason: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewReason"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewReason"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRefused: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Refused"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSample: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleMember"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pickSample: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleMember"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    markSample: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Verdict"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleMember"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readRunSheet: {
+        parameters: {
+            query?: {
+                /** @description The sheet of the rehearsal instead of the switch. */
+                rehearsal?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetLine"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addSheetLine: {
+        parameters: {
+            query?: {
+                /** @description The sheet of the rehearsal instead of the switch. */
+                rehearsal?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LineChoice"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetLine"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    runSheetFile: {
+        parameters: {
+            query?: {
+                /** @description The sheet of the rehearsal instead of the switch. */
+                rehearsal?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeSheetLine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                line: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LineChoice"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetLine"];
+                };
+            };
+            /** @description Done, with nothing to say */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listDeskStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskStaff"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveDeskStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeskStaffChoice"][];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskStaff"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switchToHarbor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTurn"];
+            };
+        };
+        responses: {
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Turn"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switchBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoBack"];
+            };
+        };
+        responses: {
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Turn"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBilledByHarbor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BilledHere"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    billedByHarborFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listChangesBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeBack"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changesBackList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changesBackFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": number[];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirmOffBilling: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Confirm"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Turn"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPayersToTakeOff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OffPayer"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    payersToTakeOffFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listSharedBills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedBills"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sharedBillsFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    stopSwitch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Turn"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listUnbilled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unbilled"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sayWhoBilled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhoBilled"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unbilled"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readMyDay: {
         parameters: {
             query?: {
@@ -29609,6 +34034,48 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRunBy: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                /** @description Who runs this person, who may have moved before the club. */
+                person_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunBy"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
