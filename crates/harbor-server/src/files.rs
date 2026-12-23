@@ -119,7 +119,9 @@ impl Files {
     pub async fn list(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
         match self {
             Files::Within { files, place, kinds } => {
-                let whole = Self::within(place, kinds, prefix)?;
+                // All files of one kind too, such as `incoming/`.
+                let prefix = prefix.trim_end_matches('/');
+                let whole = if kinds.contains(&prefix) { format!("{prefix}/{place}") } else { Self::within(place, kinds, prefix)? };
                 let found = Box::pin(files.list(&whole)).await?;
                 Ok(found.iter().filter_map(|key| Some(format!("{prefix}{}", key.strip_prefix(&whole)?))).collect())
             }
@@ -241,6 +243,14 @@ mod tests {
         assert_eq!(whole.get("payments/demo/a/charges/1.json").await.unwrap().unwrap(), b"mine");
         assert_eq!(a.list("payments/demo/charges").await.unwrap(), ["payments/demo/charges/1.json"]);
         assert!(b.list("payments/demo/charges").await.unwrap().is_empty());
+        a.put("incoming/old/1/ready.json", b"mine".to_vec()).await.unwrap();
+        for all in ["incoming", "incoming/", "incoming/old"] {
+            assert_eq!(a.list(all).await.unwrap(), ["incoming/old/1/ready.json"], "{all}");
+            assert!(b.list(all).await.unwrap().is_empty(), "{all}");
+        }
+        for not_a_kind in ["reading/", "payments/", "updates/requests/", "incoming/../a", "/", ""] {
+            assert!(a.list(not_a_kind).await.is_err(), "{not_a_kind}");
+        }
         for key in ["payments/asks/1.json", "payments/answers/1.json", "payments/demo", "events/1", "updates/status.json", "hosted/1", "imports", ""] {
             assert!(a.put(key, vec![]).await.is_err() && a.get(key).await.is_err(), "{key}");
         }

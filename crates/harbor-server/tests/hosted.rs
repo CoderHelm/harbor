@@ -532,8 +532,15 @@ async fn a_copy_reads_the_invented_app_and_no_other(pool: PgPool) {
     let shown = a.get("/v1/apps").await.body[0].clone();
     assert!(shown["found"]["files"].as_array().is_some_and(|f| !f.is_empty()) && shown["problem"].is_null(), "{shown}");
 
-    // Not when its database says another one either, by hand or by the clock.
+    // What it brings is taken by the regular work of that copy.
     let place = a.place(&main).await;
+    let said = a.send("POST", there, json!({ "do": "keep" })).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    job(&demo, &place, Job::Follow).await;
+    let came: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.import_batch WHERE source = 'harbour'").fetch_one(&place.pool).await.unwrap();
+    assert_eq!(came, 1);
+
+    // Not when its database says another one either, by hand or by the clock.
     sqlx::query("UPDATE platform.app_connection SET connector = 'other-cloud', keeps = true").execute(&place.pool).await.unwrap();
     for act in ["try", "keep", "read"] {
         assert_eq!(a.send("POST", there, json!({ "do": act })).await.status, 409, "{act}");
