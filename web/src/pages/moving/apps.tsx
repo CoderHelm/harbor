@@ -87,7 +87,11 @@ function Connect({ app: a, club, source, saved, files }: { app: App; club?: stri
   const clubs = useClubs();
   const save = useDo(
     (body: Schemas["ConnectApp"], key) => sure(() => api.PUT("/v1/feeds/{source}/app", { params: { path: { source } }, headers: { ...key, ...(saved && match(saved.version)) }, body })),
-    () => go(`${files}/app`),
+    () => {
+      // The form goes away, so the keyboard goes on from the heading.
+      document.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
+      void go(`${files}/app`);
+    },
   );
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();

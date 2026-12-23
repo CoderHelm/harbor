@@ -111,10 +111,11 @@ test("a key is tried, refused, corrected, and then the app is followed", async (
   await type("harbour-key");
   await page.getByRole("button", { name: "Save and try it" }).click();
   await expect(page.getByRole("table", { name: "What we found" }).getByRole("row", { name: /^People \d/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1 }), "the keyboard goes on from the heading").toBeFocused();
   await works("found");
-  const top = async (name: string) => (await page.getByRole("heading", { name }).boundingBox())!.y;
+  const top = async (name: string) => (await page.getByRole("heading", { name }).boundingBox())?.y ?? NaN;
   await page.setViewportSize({ width: 390, height: 900 });
-  expect(await top("What it cannot bring"), "read before the buttons on a phone").toBeLessThan(await top("Keep current"));
+  await expect.poll(async () => (await top("What it cannot bring")) < (await top("Keep current")), "read before the buttons on a phone").toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
   // Not loaded: this Harbor is shared with the other tests.
   await expect(page.getByRole("button", { name: "Start reading" })).toBeEnabled();

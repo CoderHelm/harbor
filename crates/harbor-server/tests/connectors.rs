@@ -66,7 +66,11 @@ async fn a_trial_keeps_nothing_and_then_harbor_follows_the_app(pool: PgPool) {
     assert_eq!((&there["doing"], &there["problem"], &there["keeps"]), (&json!("quiet"), &Value::Null, &json!(false)), "{there}");
     let people = there["found"]["files"].as_array().unwrap().iter().find(|f| f["file"] == "people").unwrap()["rows"].as_i64().unwrap();
     assert!(people > 0);
-    assert_eq!(there["found"]["problems"][0], "Memberships, A-3: The app does not say until which day this is paid.");
+    let why = json!([
+        "Memberships, A-3: The app does not say until which day this is paid.",
+        "People on memberships, A-3-holder: It needs A-3 from memberships, which would not come."
+    ]);
+    assert_eq!(there["found"]["problems"], why);
     app.run(Job::Follow, None).await.unwrap();
     assert_eq!(count(&app, "SELECT count(*) FROM platform.import_batch").await + count(&app, "SELECT count(*) FROM people.person").await, 0);
     assert!(!kept(&app).await.contains(PRETEND_KEY));
