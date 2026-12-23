@@ -234,9 +234,10 @@ test("a parent signs for a child on a phone, with nobody to help", async ({ brow
   await pictures("sign", phone, onPhone);
   const first = (await phone.getByRole("button", { name: /^Sign for / }).textContent())!.replace("Sign for ", "");
   const sign = phone.getByRole("button", { name: `Sign for ${first}` });
-  // Left empty, it says what is missing and signs nothing.
+  // Left empty, it says all that is missing at once and signs nothing.
   await sign.click();
-  await expect(phone.locator(".wrong").first()).toBeVisible();
+  await expect(phone.locator(".wrong")).toHaveCount(5);
+  await axe(phone);
   await pictures("sign-wrong", phone, onPhone);
   await phone.getByRole("radio", { name: "Several lengths" }).check();
   await phone.getByRole("radio", { name: "Yes" }).check();
@@ -250,6 +251,8 @@ test("a parent signs for a child on a phone, with nobody to help", async ({ brow
   await phone.mouse.up();
   await phone.getByRole("checkbox", { name: `I am ${first}'s parent or guardian` }).check();
   await phone.getByRole("checkbox", { name: "I have read this and I agree" }).check();
+  // What was put right is not called wrong any more.
+  await expect(phone.locator(".wrong")).toHaveCount(0);
   await pictures("sign-filled", phone, onPhone);
   await axe(phone);
   await sign.click();

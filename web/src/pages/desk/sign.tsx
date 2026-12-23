@@ -67,11 +67,25 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
   const form = useRef<HTMLFormElement>(null);
   const child = whose(paper);
   const sign = useChange((body: Schemas["Signature"], key) => ask(api.POST("/v1/sign", { params: { header }, headers: key, body })), { done: onSigned });
+  const [gaps, setGaps] = useState<Record<string, string>>({});
+  const [tried, setTried] = useState(0);
   // What needs fixing is shown to the person, and not left for them to find.
-  useEffect(() => { if (sign.error) form.current?.querySelector("[aria-invalid], [role=alert]")?.scrollIntoView({ block: "center" }); }, [sign.error]);
+  useEffect(() => { if (sign.error || tried) form.current?.querySelector("[aria-invalid], [role=alert]")?.scrollIntoView({ block: "center" }); }, [sign.error, tried]);
+  /** Everything that is still to do, so that nobody has to press once for each. The server looks again. */
+  const missing = (at: HTMLFormElement) => {
+    const data = new FormData(at), out: Record<string, string> = {};
+    for (const q of paper.questions) if (q.needed && !String(data.get(`q-${q.key}`) ?? "").trim()) out[q.key] = "Answer this too.";
+    if (!String(data.get("name") ?? "").trim()) out.name = "Write your full name.";
+    if (child && !data.has("may_sign")) out.may_sign = "Say that you are the parent or guardian.";
+    if (!data.has("agreed")) out.agreed = "Tick that you have read it and agree.";
+    return out;
+  };
+  const wrong = (field: string) => gaps[field] ?? sign.wrong(field);
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const data = new FormData(e.currentTarget);
+    const data = new FormData(e.currentTarget), open = missing(e.currentTarget);
+    setGaps(open);
+    if (Object.keys(open).length) { setTried(tried + 1); return; }
     const answers: Record<string, unknown> = {};
     for (const q of paper.questions) {
       const v = String(data.get(`q-${q.key}`) ?? "").trim();
@@ -86,12 +100,12 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
       <h1 tabIndex={-1}>{paper.title}</h1>
       <p className="sign-for">{child ? `${page.signer}, you sign this for ${paper.person}.` : `For ${paper.person}.`}</p>
       <Words text={paper.body} heading="h2" />
-      <form ref={form} onSubmit={submit} noValidate>
-        {paper.questions.map((q) => <Ask key={q.key} q={q} error={sign.wrong(q.key) ?? sign.wrong(`answers.${q.key}`)} />)}
-        <Field label="Your full name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" autoCapitalize="words" error={sign.wrong("name")} hint={lines ? undefined : "Typing your name counts as your signature."} />
+      <form ref={form} onSubmit={submit} onChange={(e) => { if (Object.keys(gaps).length) setGaps(missing(e.currentTarget)); if (sign.error) sign.clear(); }} noValidate>
+        {paper.questions.map((q) => <Ask key={q.key} q={q} error={wrong(q.key) ?? sign.wrong(`answers.${q.key}`)} />)}
+        <Field label="Your full name" name="name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" autoCapitalize="words" error={wrong("name")} hint={lines ? undefined : "Typing your name counts as your signature."} />
         {lines ? <Draw lines={lines} onChange={setLines} onType={() => setLines(undefined)} /> : <TextButton onClick={() => setLines([])}>Draw it as well</TextButton>}
-        {paper.signed_as === "guardian" && <div className="field"><Tick label={`I am ${child}'s parent or guardian`} checked={may} onChange={(e) => setMay(e.target.checked)} aria-invalid={sign.wrong("may_sign") ? true : undefined} />{sign.wrong("may_sign") && <p className="wrong">{sign.wrong("may_sign")}</p>}</div>}
-        <div className="field"><Tick label="I have read this and I agree" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} aria-invalid={sign.wrong("agreed") ? true : undefined} />{sign.wrong("agreed") && <p className="wrong">{sign.wrong("agreed")}</p>}</div>
+        {paper.signed_as === "guardian" && <div className="field"><Tick label={`I am ${child}'s parent or guardian`} name="may_sign" checked={may} onChange={(e) => setMay(e.target.checked)} aria-invalid={wrong("may_sign") ? true : undefined} />{wrong("may_sign") && <p className="wrong">{wrong("may_sign")}</p>}</div>}
+        <div className="field"><Tick label="I have read this and I agree" name="agreed" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} aria-invalid={wrong("agreed") ? true : undefined} />{wrong("agreed") && <p className="wrong">{wrong("agreed")}</p>}</div>
         {sign.error && !placed && <Failed error={sign.error} again={sign.error instanceof Failure && sign.error.status === 409 ? () => window.location.reload() : undefined} />}
         <Button type="submit" kind="blue" busy={sign.busy}>{child ? `Sign for ${child}` : "Sign"}</Button>
       </form>
