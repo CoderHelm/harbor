@@ -97,7 +97,7 @@ fn is_off(method: &Method, path: &str) -> bool {
             || area == "session" && *method != Method::DELETE)
 }
 
-async fn pass_on(State(demo): State<Arc<Demo>>, request: Request) -> Result<Response> {
+async fn pass_on(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<Response> {
     let path = request.uri().path();
     if !path.starts_with("/v1/") {
         return Ok(web::demo_page(request.uri()));
@@ -112,6 +112,7 @@ async fn pass_on(State(demo): State<Arc<Demo>>, request: Request) -> Result<Resp
         let found = demo.find(request.headers()).await?;
         demo.places.app(found.ok_or_else(Error::signed_out)?)
     };
+    request.extensions_mut().insert(app.clone());
     // The answer is always one, because a router turns every failure into an answer.
     Ok(on(demo.routes.clone(), app).oneshot(request).await.unwrap_or_else(|never| match never {}))
 }

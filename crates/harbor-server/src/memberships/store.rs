@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::membership::{Built, Cadence, Change, Cover, Freeze, Life, Price, State, Term, What, build, within};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::types::Json;
 use sqlx::{FromRow, PgConnection};
@@ -22,6 +23,7 @@ pub struct Row {
     pub state: String,
     pub starts_on: NaiveDate,
     pub ends_on: Option<NaiveDate>,
+    pub void_from: Option<NaiveDate>,
     pub commitment_ends_on: Option<NaiveDate>,
     pub billed_through: Option<NaiveDate>,
     pub next_on: Option<NaiveDate>,
@@ -39,7 +41,7 @@ pub struct Row {
     pub began_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Clone, Debug, FromRow)]
+#[derive(Clone, Debug, FromRow, Deserialize)]
 pub struct Stored {
     pub id: Uuid,
     pub membership_id: Uuid,
@@ -93,7 +95,7 @@ pub async fn open_at(db: &mut PgConnection, id: Uuid, now: DateTime<Utc>) -> Res
 
 pub async fn load(db: &mut PgConnection, ids: &[Uuid], now: DateTime<Utc>) -> Result<Vec<Record>> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT m.id, m.account_id, m.plan_id, m.club_id, m.state, m.starts_on, m.ends_on, m.commitment_ends_on, m.billed_through, m.next_on, m.version,
+        "SELECT m.id, m.account_id, m.plan_id, m.club_id, m.state, m.starts_on, m.ends_on, m.void_from, m.commitment_ends_on, m.billed_through, m.next_on, m.version,
            a.currency::text AS currency, c.time_zone, p.name AS plan, p.billing_cadence, p.people_covered, p.notice_days,
            s.life, s.how, s.reason AS began_reason, s.made_by AS began_by, s.made_at AS began_at
          FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = m.club_id JOIN catalog.plan p ON p.id = m.plan_id
@@ -139,6 +141,32 @@ pub async fn load(db: &mut PgConnection, ids: &[Uuid], now: DateTime<Utc>) -> Re
         .collect())
 }
 
+#[derive(Deserialize)]
+struct Began {
+    how: String,
+    life: Life,
+    reason: Option<String>,
+    made_by: Value,
+    made_at: DateTime<Utc>,
+}
+
+/// These as they stood each time they were given back to another system, with what was done to them until then.
+pub async fn given_back(db: &mut PgConnection, now: &[Record]) -> Result<Vec<Record>> {
+    let ids: Vec<Uuid> = now.iter().map(|r| r.row.id).collect();
+    let rows: Vec<(Uuid, Json<Began>, Json<Vec<Stored>>)> =
+        sqlx::query_as("SELECT membership_id, start, changes FROM platform.move_membership WHERE membership_id = ANY($1) ORDER BY at")
+            .bind(ids)
+            .fetch_all(db)
+            .await?;
+    let old = rows.into_iter().filter_map(|(id, Json(began), Json(changes))| {
+        let mut r = now.iter().find(|r| r.row.id == id)?.clone();
+        (r.start, r.changes, r.undated) = (began.life, changes, None);
+        (r.row.how, r.row.began_reason, r.row.began_by, r.row.began_at) = (Some(began.how), began.reason, Some(began.made_by), Some(began.made_at));
+        Some(r)
+    });
+    Ok(old.collect())
+}
+
 #[derive(Default)]
 struct Brought {
     prices: Vec<Price>,
@@ -165,7 +193,7 @@ async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid,
         return Ok(out);
     }
     type PriceRow = (Uuid, NaiveDate, Option<NaiveDate>, i64, bool);
-    type FreezeRow = (Uuid, NaiveDate, Option<NaiveDate>, Option<String>, bool);
+    type FreezeRow = (Uuid, NaiveDate, Option<NaiveDate>, Option<String>, bool, Option<String>, i64);
     type CoverRow = (Uuid, NaiveDate, Option<NaiveDate>, Uuid, String);
     let prices: Vec<PriceRow> = sqlx::query_as(
         "SELECT membership_id, starts_on, NULL::date, amount_minor, false FROM memberships.membership_price_line WHERE membership_id = ANY($1) AND reason = 'imported'
@@ -181,17 +209,18 @@ async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid,
         if dated { &mut brought.dated } else { &mut brought.prices }.push(price);
     }
     let freezes: Vec<FreezeRow> = sqlx::query_as(
-        "SELECT membership_id, starts_on, ends_on, reason, undated FROM memberships.membership_freeze WHERE membership_id = ANY($1) ORDER BY starts_on",
+        "SELECT membership_id, starts_on, ends_on, reason, undated, code, fee_minor FROM memberships.membership_freeze WHERE membership_id = ANY($1) ORDER BY starts_on",
     )
     .bind(ids)
     .fetch_all(&mut *db)
     .await?;
-    for (id, from, to, note, undated) in freezes {
+    for (id, from, to, note, undated, code, fee_minor) in freezes {
         let brought = out.entry(id).or_default();
         if undated {
             brought.undated = Some(from);
         } else {
-            brought.freezes.push(Freeze { from, to, code: None, fee_minor: 0, extends: false, note });
+            // The end of the commitment that came with it counts its days already.
+            brought.freezes.push(Freeze { from, to, code, fee_minor, extends: false, note });
         }
     }
     let people: Vec<CoverRow> = sqlx::query_as(
@@ -229,7 +258,7 @@ fn first_life(row: &Row, mut b: Brought, harbor_from: Option<NaiveDate>, today: 
     let life = Life {
         starts_on: row.starts_on,
         ends_on: row.ends_on,
-        void_from: None,
+        void_from: row.void_from,
         commitment_ends_on: row.commitment_ends_on,
         terms: vec![Term {
             from: row.starts_on,

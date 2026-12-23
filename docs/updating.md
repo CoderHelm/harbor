@@ -1,7 +1,5 @@
 # Updating
 
-> Updating to a newer version has not been tried on AWS yet. This is how it is built to work. See [what works today](status.md).
-
 Harbor looks for a release every hour and shows it under **Settings**, **Updates**, where one press starts it. An update prepares a CloudFormation change set, refuses it if it would replace or remove your database, your files or the list of staff, applies it, and watches for ten minutes. If requests start to fail, AWS takes the whole update back. Database changes always work with the release before, so going back is safe.
 
 ## By itself
@@ -15,6 +13,10 @@ npx -y github:CoderHelm/harbor update
 ```
 
 It says how many things will change and waits for a yes. Harbor only moves forward: an older release is refused.
+
+## With your own pipeline
+
+If you deploy Harbor with a pipeline of your own, fill in `RolesBoundary` with a policy that limits every role in the stack. Harbor then has no role to update itself with, and leaves it to the pipeline. The one this project uses is in [Deploying from GitHub](running/from-github.md).
 
 ## When a release needs more permission
 

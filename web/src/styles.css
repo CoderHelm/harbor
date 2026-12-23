@@ -78,7 +78,7 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; font-weight: 400; }
 thead th { padding: 0 16px 12px 0; border-bottom: 1px solid var(--ink); font-size: .875rem; font-weight: 500; color: var(--mute); white-space: nowrap; }
 tbody > tr > * { padding: 17px 16px 17px 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; }
-tbody th, .log td { overflow-wrap: anywhere; } .log td:last-child { overflow-wrap: break-word; } .log time { white-space: nowrap; } .log .by { display: none; }
+tbody th, .log td { overflow-wrap: anywhere; } .list tbody th { min-width: 168px; } .log td:last-child { overflow-wrap: break-word; } .log time { white-space: nowrap; } .log .by { display: none; }
 tbody th { color: var(--ink); font-size: 1rem; font-weight: 600; } tr > :last-child { padding-right: 0; }
 .right { text-align: right; } td.right { white-space: nowrap; } td.right small { white-space: normal; }
 .list tbody tr { position: relative; } .opens { color: inherit; font-weight: inherit; text-align: left; } .opens::after { content: ""; position: absolute; inset: 0; } .list tbody tr:hover :is(.opens, span.link), .list tr:has(.opens:focus-visible) span.link, tr[aria-current] .opens { text-decoration: underline; text-underline-offset: 3px; }
@@ -155,7 +155,7 @@ dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
   .facts > div { grid-template-columns: 120px minmax(0, 1fr); } .now { flex-wrap: wrap; padding: 18px; } .now .actions, .now .button { width: 100%; }
   .button.small, .link { min-height: 40px; } .links { align-items: center; } .search > input[type] { width: 100%; } .search select { flex: 1; }
   /* A row is its name, and at the right the one thing most needed */
-  .list :is(td, thead th):not(:first-child, .phone) { display: none; } .list tbody > tr > * { padding-block: 14px; } .list .phone { text-align: right; padding-right: 0; white-space: nowrap; } .list .phone small { white-space: normal; }
+  .list :is(td, thead th):not(:first-child, .phone) { display: none; } .list tbody > tr > * { padding-block: 14px; } .list tbody th { min-width: 0; } .list .phone { text-align: right; padding-right: 0; white-space: nowrap; } .list .phone small { white-space: normal; } .list .phone.wraps { width: 50%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
   .log tr > :last-child { display: none; } .log .by { display: block; }
   dialog, dialog.large { width: 100%; max-width: none; margin: auto 0 0; border-width: 1px 0 0; border-radius: 10px 10px 0 0; } .dialog > header { padding: 20px 12px 0 20px; } .dialog-body { padding: 16px 20px 20px; } .dialog footer { flex-direction: column-reverse; } .palette { width: 100%; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; } .palette ul { max-height: calc(100dvh - 60px); }
   .drawer { width: 100%; border: 0; z-index: 7; } .toast { width: calc(100vw - 32px); } .toast p { flex: 1; } .finish { flex-direction: column; align-items: stretch; gap: 10px; } .finish .button { flex: 1; }

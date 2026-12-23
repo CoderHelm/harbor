@@ -22,7 +22,7 @@ test("the template fits CloudFormation's limits", () => {
 
 test("every role of a function carries the boundary, and every function keeps its own log", () => {
   for (const [id, role] of of("AWS::IAM::Role")) {
-    if (id !== "DeployRole") assert.deepEqual(role.Properties.PermissionsBoundary, { Ref: "Boundary" }, id);
+    if (id !== "DeployRole") assert.deepEqual(role.Properties.PermissionsBoundary, { "Fn::If": ["UpdatesItself", { Ref: "Boundary" }, { Ref: "RolesBoundary" }] }, id);
   }
   for (const [id, f] of of("AWS::Lambda::Function")) assert.deepEqual(f.Properties.LoggingConfig, { LogGroup: { Ref: `${id}Log` } });
 });
@@ -36,6 +36,17 @@ test("a role reaches everything only where AWS allows no narrower choice", () =>
       assert.ok(![s.Action].flat().some((a) => a.includes("*")), `${id}: ${s.Action}`);
     }
   }
+});
+
+test("the web function can put a file in every folder it hands work over in", () => {
+  const may = statements(t.Resources.ApiRole).filter((s) => [s.Action].flat().includes("s3:PutObject")).flatMap((s) => [s.Resource].flat()).map(text);
+  for (const folder of ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"]) assert.ok(may.some((r) => r.includes(`/${folder}/*`)), folder);
+});
+
+test("the worker can send the payments of a monthly run and take in the answers", () => {
+  const may = (action) => statements(t.Resources.WorkerRole).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
+  assert.ok(may("s3:PutObject").includes("/payments/asks/*"));
+  assert.ok(may("s3:GetObject").includes("/payments/answers/*"));
 });
 
 test("photos can be stored, shown and replaced, and go with a copy of the demo", () => {
@@ -121,6 +132,26 @@ test("the sign-in settings are JSON, and hold no secret", () => {
     assert.ok(!JSON.stringify(read).includes("secret"));
     assert.ok((read.password ?? read).authorize_url.endsWith("/oauth2/authorize"));
   }
+});
+
+test("the worker can take deliveries away, and a clock tells it to look for them", () => {
+  const files = statements(t.Resources.WorkerRole).filter((s) => [s.Action].flat().includes("s3:DeleteObject"));
+  assert.ok(files.some((s) => JSON.stringify(s.Resource).includes("/incoming/*")));
+  assert.ok(files.every((s) => !JSON.stringify(s.Resource).includes("/moves/*")));
+  assert.equal(t.Resources.Follow.Properties.Targets[0].Input, '{"job":"follow"}');
+});
+
+test("with a boundary from outside, nothing in the stack can change the stack", () => {
+  assert.equal(t.Parameters.RolesBoundary.Default, "");
+  assert.deepEqual(t.Conditions.UpdatesItself, { "Fn::Equals": [{ Ref: "RolesBoundary" }, ""] });
+  for (const id of ["Boundary", "DeployRole"]) assert.equal(t.Resources[id].Condition, "UpdatesItself", id);
+  for (const [id, role] of of("AWS::IAM::Role")) {
+    if (id === "DeployRole") continue;
+    const always = role.Properties.Policies.filter((p) => p["Fn::If"]?.[0] !== "UpdatesItself").flatMap((p) => (p["Fn::If"]?.[1] ?? p).PolicyDocument.Statement);
+    assert.ok(!always.some((s) => [s.Action].flat().some((a) => /^(cloudformation|iam):/.test(a))), id);
+  }
+  assert.deepEqual(t.Resources.Updater.Properties.Environment.Variables.DEPLOY_ROLE["Fn::If"][2], "");
+  assert.equal(t.Resources.UpdateCheck.Properties.State["Fn::If"][2], "DISABLED");
 });
 
 test("the demo is off unless asked for, and leaves nothing of itself in a club's install", () => {

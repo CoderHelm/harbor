@@ -53,7 +53,7 @@ export const SECTIONS = DOCS.map((s) => {
 }).filter((s) => s.pages.length);
 export const PAGES = SECTIONS.flatMap((s) => s.pages.map((p) => {
   const { meta, body } = read(p.file);
-  return Object.assign(p, { section: s.name, path: `/docs/${p.slug}/`, meta, body, building: meta.building === "true" });
+  return Object.assign(p, { section: s.name, path: `/docs/${p.slug}/`, meta, body });
 }));
 const twice = PAGES.find((p, n) => PAGES.findIndex((q) => q.path === p.path) !== n);
 if (twice) throw new Error(`${twice.file} has the same address as another page: ${twice.path}`);
