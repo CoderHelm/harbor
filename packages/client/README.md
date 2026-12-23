@@ -18,6 +18,6 @@ const me = await ask(harbor.api.GET("/v1/me"));
 
 A change is tried again when the network drops, always with the same `Idempotency-Key`. Anything that does not work throws a `HarborError` with a `type` for your program and a `detail` for the person.
 
-`createHarborServer({ url, secretKey })` is for servers, and `verifyWebhook` from `@harborforclubs/client/webhooks` checks what Harbor sends you.
+`createHarborServer({ url, secretKey })` is for servers.
 
 The whole guide is in [docs/developers](https://github.com/CoderHelm/harbor/tree/main/docs/developers).
