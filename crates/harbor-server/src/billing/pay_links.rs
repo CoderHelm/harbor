@@ -527,7 +527,7 @@ async fn ask_reader(app: &App, id: Uuid) -> Result<Option<String>> {
     }
 }
 
-/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.
+/// Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.
 #[utoipa::path(post, path = "/v1/payments/{id}/let-go", operation_id = "letGoOfPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = LetGo,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LetGo>) -> Result<Json<Payment>> {
@@ -553,7 +553,8 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if pay.found_ref.is_some() && waits(&pay) {
         return Err(Error::conflict("Somebody else has found this payment at the provider meanwhile."));
     }
-    let look: Option<String> = sqlx::query_scalar("SELECT look FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+    let (look, provider): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT look, provider FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
     if pay.took_other() && !body.given_back {
         return Err(Error::conflict("The provider took money for this. Give it back there first, and then say so here."));
     }
@@ -564,8 +565,12 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         failures::note(&mut tx, &pay, failures::Heard { kind: "declined", code: failures::LET_GO, answer_by: None }).await?;
     } else {
         let ago = Utc::now() - pay.created_at;
+        let asks_for = payments::asks_for(provider.as_deref(), pay.terminal_id.is_some());
         let still = match pay.state.as_str() {
-            "sent" | "unknown" if pay.took_other() || look.as_deref() == Some(payments::READER_LOST_IT) || ago >= payments::NO_ANSWER => None,
+            "sent" | "unknown" if pay.took_other() || look.as_deref() == Some(payments::READER_LOST_IT) || ago >= asks_for => None,
+            "sent" | "unknown" if asks_for < payments::NO_ANSWER => {
+                Some("Harbor still asks the provider about this. A person can let go of it after 20 hours.")
+            }
             "sent" | "unknown" => Some("Harbor still asks the provider about this. A person can let go of it after two days."),
             "pending" if ago >= payments::ON_ITS_WAY_AT_MOST => None,
             "pending" => Some("The bank is still working on this, and Harbor waits to hear how it ends. A person can let go of it after ten days."),

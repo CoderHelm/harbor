@@ -2,9 +2,9 @@
 also: delete remove stop leave aws
 ---
 
-# Uninstalling
+# Uninstall Harbor
 
-At the end Harbor is gone from your AWS account, and a last copy of the database is kept, so you can still change your mind.
+These steps remove Harbor from your AWS account. A last copy of the database is kept, so you can still change your mind.
 
 1. [Take a copy of everything](taking-data-out.md) first if you are moving on.
 2. Delete the stack, in the CloudFormation console or from a terminal:
@@ -15,7 +15,7 @@ At the end Harbor is gone from your AWS account, and a last copy of the database
 
 The command asks you to type the name of the install, and does so even with `--yes`.
 
-## What is left
+## What is kept
 
 - **A last snapshot of the database is always kept.**
 - **The files are kept too**, unless `KeepFilesOnDelete` is `false`.
@@ -23,7 +23,7 @@ The command asks you to type the name of the install, and does so even with `--y
 
 AWS charges a little for keeping the snapshot and the files, so delete both by hand when you are sure.
 
-## Coming back
+## Restore Harbor
 
 `uninstall` prints the command for this at the end:
 
@@ -31,4 +31,4 @@ AWS charges a little for keeping the snapshot and the files, so delete both by h
 npx -y github:CoderHelm/harbor install --restore <snapshot>
 ```
 
-In the console, set `RestoreFromSnapshot` to the name of the snapshot instead. Sign-in starts fresh, so staff are invited again. [Backups and restoring](backups.md) says what comes back and what does not.
+In the console, set `RestoreFromSnapshot` to the name of the snapshot instead. Sign-in starts fresh, so staff are invited again. [Back up and restore](backups.md) says what comes back and what does not.

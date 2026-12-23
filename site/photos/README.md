@@ -1,13 +1,19 @@
 # Photographs
 
-All of these are published under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): anybody may use, change and publish them, and nobody has to be named. We name them anyway. The rest of the repository is under Apache 2.0.
-
-The people in them are not Harbor's customers or staff, and a page must not say or suggest that they are.
+The photograph here is published under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): anybody may use, change and publish it, and nobody has to be named. We name the source anyway, and the photographer when the source does. The rest of the repository is under Apache 2.0.
 
 | File | What it shows | Photographer | Source |
 | --- | --- | --- | --- |
-| `pool` | An indoor pool, seen from the water | Artem Verbo | [Wikimedia Commons](https://commons.wikimedia.org/?curid=59695286) |
-| `weights` | Two hands on a rack of dumbbells | Scott Webb | [Wikimedia Commons](https://commons.wikimedia.org/?curid=61744498) |
-| `lockers` | Lockers and a bench | Jan Laugesen | [Wikimedia Commons](https://commons.wikimedia.org/?curid=61744166) |
+| `gym` | Weight plates and kettlebells in a gym | Not named at the source | [ISO Republic](https://isorepublic.com/photo/sports-gym), "Sports Gym" |
 
-Taken in a real club or pool, and never made by a program. `weights` was cropped to the hands. In `pool` the names on the flags and on one banner were painted over. A new photograph needs the same: CC0 or public domain, a line in this table, and no brand, logo or name that can be read in it. No face is what a picture is about.
+It was taken in a real gym. The lower edge was cut off, and nothing else was changed. A new photograph needs the same: CC0 or public domain, a line in this table, no brand, logo or name that can be read in it, and no face that can be recognized. It is taken in a real club or gym and never made by a program.
+
+## Pictures of the product
+
+The pictures in `app` are screens of the public demo, so everybody in them is invented. One command takes them all again, for example after the product has a new look:
+
+```sh
+cd site && node shots/home.mjs
+```
+
+It starts its own copy of the demo and writes over the pictures. Then look at the front page: a screen that was moved or renamed is named by the command, and its old picture stays.

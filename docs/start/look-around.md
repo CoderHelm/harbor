@@ -1,22 +1,22 @@
 ---
-menu: Look around the demo
+menu: Try the demo
 description: A tour of Harbor in the public demo, as the invented manager of an invented club.
 order: 10
 needs: A browser. No account
 also: tour try demo trial example sandbox
 ---
 
-# Look around the demo
+# Try the demo
 
-You find a member, try a freeze and see who is booked into a class. Everybody in the demo is invented, and your copy is yours alone.
+On this tour you find a member, try a freeze and see who is booked into a class. Everyone in the demo is invented, and your copy is yours alone.
 
-## 1. Start a copy
+## 1. Start the demo
 
 Open [demo.harborforclubs.com](https://demo.harborforclubs.com) and press **Start the demo**. You are signed in as Grace Lin, the general manager of Tidewater, a company with four clubs.
 
 Your copy is deleted after three hours. The bar at the top says when. Do not type or upload real people.
 
-## 2. Read the first page
+## 2. Open the Today page
 
 **Today** says what needs somebody, such as people who owe money. Press **View** beside a line to see who is behind it.
 
@@ -43,11 +43,11 @@ Every change to a membership works like this. You see what it does before you sa
 
 Open **Schedule** and press **View** beside a class. The panel shows the coach, the room and everybody who is booked. **Book someone** says at once whether a person may come.
 
-## 6. Be somebody else
+## 6. Switch to another role
 
 Press the name in the bar at the top and choose another member of staff, such as a coach or somebody at the front desk. The menu gets shorter, because each role sees only its own work.
 
-## If you cannot get in
+## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |
@@ -57,8 +57,8 @@ Press the name in the bar at the top and choose another member of staff, such as
 
 Users, roles, keys, sign-in and updates are only for looking at in the demo. They work in your own Harbor.
 
-## Next
+## Next steps
 
-- [Your first day at the desk](first-day.md), if you will work with Harbor
-- [How a move goes](../how-a-move-goes.md), if you are thinking about changing systems
-- [Run it on your machine](../try-it.md), to try it with your own files
+- [Front desk basics](first-day.md), if you will work with Harbor
+- [How migration works](../how-a-move-goes.md), if you are thinking about changing systems
+- [Run Harbor locally](../try-it.md), to try it with your own files

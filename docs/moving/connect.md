@@ -43,7 +43,7 @@ Give it back when you have switched. If you forget, Harbor gives it back two wee
 
 On a server that many teams share, whoever runs the server decides about the address, and it is the same for every team. Harbor reads there once an hour at most.
 
-This part has not been tried in a real AWS account yet.
+This part is untested in a real AWS account.
 
 ## A computer of yours reads
 

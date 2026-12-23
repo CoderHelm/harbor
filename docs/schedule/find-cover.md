@@ -7,7 +7,7 @@ also: substitute sub replacement sick ill coach instructor
 
 # Find cover for a coach
 
-At the end the class has another coach, or you know that nobody is free.
+With these steps the class gets another coach, or you learn that no coach is free.
 
 ## Ask for cover
 
@@ -17,7 +17,7 @@ At the end the class has another coach, or you know that nobody is free.
 
 Harbor offers the class to coaches who are qualified and free. They see it under **My day**, and the first to press **Take it** has it. Harbor sends no message, so tell them to look.
 
-## Choose somebody yourself
+## Assign a coach
 
 1. Open **Schedule**, **Coaches**, **Cover**. Every class that needs a coach is there, with who is free and qualified.
 2. Press **Choose someone**, choose the coach and press **Give them the class**.
@@ -26,10 +26,10 @@ Harbor offers the class to coaches who are qualified and free. They see it under
 
 If the coach can teach after all, press **Not needed**.
 
-## If nobody is free
+## When no coach is available
 
 **Nobody who is qualified is free then.** Open the class and give it to somebody with a reason, or cancel it.
 
-## When a coach is away for longer
+## Longer absences
 
 Open the coach's page and add the days they are away. They are then not offered as free on those days.

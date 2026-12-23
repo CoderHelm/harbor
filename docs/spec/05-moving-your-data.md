@@ -111,7 +111,7 @@ Only a complete delivery can show that something is gone. It is marked then, and
 - **Nothing guessed.** A time without a zone, a day kept as a time, an amount that is not exact, a lost column: each stops the read and says what the recipe has to say.
 - **One system, one key.** The key it uses can hand over files for one source and read how that went. It opens nothing else.
 
-PostgreSQL is read with the simplest part of its protocol, where every value is text, so that older databases that speak the same language should be readable too. **Those have not been tried yet.** The tests read PostgreSQL 16, MariaDB 11.8 and MySQL 8.4, with made up data, and no club has moved with it yet.
+PostgreSQL is read with the simplest part of its protocol, where every value is text, so that older databases that speak the same language should be readable too. **Those are untested.** The tests read PostgreSQL 16, MariaDB 11.8 and MySQL 8.4, with made up data. No club has moved this way so far.
 
 ### Some people first
 
@@ -132,21 +132,17 @@ Payments have [a guide of their own](../moving/payments.md).
 
 ## How a load works
 
-```mermaid
-flowchart TD
-  a[Folder or zip] --> b[Check every row and every link between files]
-  b --> c{Seen before?}
-  c -- no --> d[Create]
-  c -- same content --> e[Leave alone]
-  c -- changed in the file only --> f[Update]
-  c -- changed in Harbor too --> g[Keep Harbor's and report]
-  b -- problem --> h[Refuse with a reason]
-  d --> i[Reconcile]
-  e --> i
-  f --> i
-  g --> i
-  h --> i
-```
+Harbor checks every row, and every link between the files. Then it compares each row with what it loaded before:
+
+| What it finds | What it does |
+| --- | --- |
+| A problem in the row, or in a row it depends on | Refuses it with a reason |
+| A row it has not seen before | Creates it |
+| The same content as last time | Leaves it alone |
+| A change in the file only | Updates it |
+| A change in Harbor too | Keeps Harbor's and reports it |
+
+At the end, reconcile counts every one of them.
 
 - Files load in the order of their links: clubs, people, then everything that points at them.
 - Rows are written in batches. Each batch is one transaction together with the record of what was loaded, so a stopped load carries on from where it was.
