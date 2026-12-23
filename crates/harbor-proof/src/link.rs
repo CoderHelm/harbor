@@ -173,6 +173,12 @@ impl World {
         self.told[n].paid_late += amount;
     }
 
+    /// How often the provider took money from one payer, whoever asked for it.
+    pub async fn times_taken_from(&self, n: usize) -> Result<usize> {
+        let shopper = self.shopper(n);
+        Ok(self.book().await?.charges.iter().filter(|c| c.state == State::Taken && c.shopper == shopper).count())
+    }
+
     /// How often the provider took money in this story.
     pub async fn times_taken(&self) -> Result<usize> {
         Ok(self.book().await?.charges.iter().filter(|c| c.state == State::Taken).count())

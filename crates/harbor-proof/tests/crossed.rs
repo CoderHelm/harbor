@@ -188,47 +188,120 @@ async fn a_charge_without_an_answer_is_not_taken_after_the_bank_questioned_anoth
     at(true, Since::BankQuestioned).await
 }
 
-/// The club wants to go back to its old system while a charge has no answer. Harbor may make it wait. However that
-/// ends, both systems together take the month once.
-async fn the_club_goes_back(arrives: bool) -> Result<()> {
-    let mut w = World::open_beside(vec![Member::card()]).await?;
-    w.hand_over(None, Stop::Really).await?;
-    w.until("2031-04-02", true).await?;
-    let before = taken(&w).await?;
-    w.next(0, silence(arrives, 5)).await?;
+/// Bills April for whoever is with Harbor. The first request to the provider is lost, or its answer is, and so are some
+/// that ask for it. Gives the payment that has no answer.
+async fn april_has_no_answer(w: &mut World, arrives: bool) -> Result<String> {
+    let before = w.times_taken_from(0).await?;
+    w.next(0, silence(arrives, 2)).await?;
     let run = w.approved_preview().await?;
     ensure!(w.starts(&run).await?, "the run did not begin");
     w.go_on_without_word(&run).await?;
-    ensure!(taken(&w).await? == before + usize::from(arrives), "the first request did not end as this story wants it");
-    w.minutes(11)?;
-    w.nightly().await?;
-    let mut back = w.ask_to_give_back().await?;
-    if back {
-        w.they_went_back().await?;
-        w.old_run().await?;
+    ensure!(w.times_taken_from(0).await? == before + usize::from(arrives), "the first request did not end as this story wants it");
+    let asked = w.payments(0).await?.into_iter().find(|p| p["state"] == "sent" || p["state"] == "unknown");
+    Ok(asked.context("Harbor knows how it ended, so this story shows nothing")?["id"].as_str().unwrap_or_default().to_string())
+}
+
+/// Time goes by until Harbor knows how a payment ended. Until then nobody may be given back.
+async fn waits_for_the_answer(w: &mut World, payment: &str) -> Result<()> {
+    for _ in 0..4 {
+        w.may_not_go_back_for(0).await?;
+        w.minutes(11)?;
+        w.nightly().await?;
+        if !w.is_open(payment).await? {
+            return w.deliver().await.map(drop);
+        }
     }
-    w.minutes(11)?;
-    w.nightly().await?;
-    w.days(3).await?;
-    if !back {
-        back = w.ask_to_give_back().await?;
-        ensure!(back, "the charge has its answer, and the club still may not go back");
-        w.they_went_back().await?;
+    anyhow::bail!("the payment has no answer after four nights")
+}
+
+/// The payers want to go back to the old system while a charge has no answer. Harbor makes them wait and names the
+/// payer. Then they go back, and both systems together took the month once.
+async fn they_go_back(stripe: bool, who: Option<&[usize]>, arrives: bool) -> Result<()> {
+    let members = vec![Member::card(); 2];
+    let mut w = if stripe { World::open_beside_with_stripe(members).await? } else { World::open_beside(members).await? };
+    if stripe {
+        w.hand_over_by_name(who.context("at Stripe only a few move by name")?).await?;
+    } else {
+        w.hand_over(who, Stop::Really).await?;
     }
+    w.until("2031-04-02", true).await?;
+    let before = [w.times_taken_from(0).await?, w.times_taken_from(1).await?];
+    w.old_run().await?;
+    let payment = april_has_no_answer(&mut w, arrives).await?;
+    waits_for_the_answer(&mut w, &payment).await?;
+    w.give_back().await?;
     w.old_run().await?;
     w.follow().await?;
     w.days(2).await?;
-    let both = taken(&w).await? - before;
-    ensure!(both == 1, "the two systems together took one month {both} times");
+    for (n, before) in before.into_iter().enumerate() {
+        let both = w.times_taken_from(n).await? - before;
+        ensure!(both == 1, "the two systems together took April from Ada{n} {both} times");
+    }
     w.proven().await
 }
 
-#[tokio::test]
-async fn a_month_is_paid_once_when_the_club_goes_back_before_a_lost_request_is_asked_again() -> Result<()> {
-    the_club_goes_back(false).await
+/// With the first request lost and with only its answer lost.
+async fn they_go_back_both_ways(stripe: bool, who: Option<&[usize]>) -> Result<()> {
+    let mut wrong = Vec::new();
+    for arrives in [false, true] {
+        if let Err(e) = they_go_back(stripe, who, arrives).await {
+            wrong.push(format!("the first request arrived: {arrives}. {e:#}"));
+        }
+    }
+    ensure!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
 }
 
 #[tokio::test]
-async fn a_month_is_paid_once_when_the_club_goes_back_before_a_lost_answer_is_known() -> Result<()> {
-    the_club_goes_back(true).await
+async fn a_club_goes_back_only_when_every_charge_has_its_answer() -> Result<()> {
+    they_go_back_both_ways(false, None).await
+}
+
+#[tokio::test]
+async fn a_few_payers_go_back_only_when_every_charge_has_its_answer() -> Result<()> {
+    they_go_back_both_ways(false, Some(&[0])).await
+}
+
+/// Harbor cannot look cards up at Stripe, so somebody takes on this payer by name.
+#[tokio::test]
+async fn a_few_payers_go_back_only_when_every_charge_has_its_answer_at_stripe() -> Result<()> {
+    they_go_back_both_ways(true, Some(&[0])).await
+}
+
+/// One record belongs to somebody Harbor charges, the other to somebody the old system charges. Made one, one of the
+/// two systems would lose sight of a charge without an answer.
+#[tokio::test]
+async fn a_payer_without_an_answer_is_not_made_one_with_somebody_the_old_system_charges() -> Result<()> {
+    let mut w = World::open_beside(vec![Member::card(); 2]).await?;
+    w.hand_over(Some(&[0]), Stop::Really).await?;
+    w.until("2031-04-02", true).await?;
+    let before = [w.times_taken_from(0).await?, w.times_taken_from(1).await?];
+    w.old_run().await?;
+    let payment = april_has_no_answer(&mut w, true).await?;
+    for (keep, gone) in [(0, 1), (1, 0)] {
+        ensure!(!w.merge(keep, gone).await?, "the record of Ada{gone} went into the one of Ada{keep}, and each is charged by another system");
+    }
+    waits_for_the_answer(&mut w, &payment).await?;
+    for (n, before) in before.into_iter().enumerate() {
+        ensure!(w.times_taken_from(n).await? == before + 1, "April was not taken once from Ada{n}");
+    }
+    w.proven().await
+}
+
+/// Each came to Harbor in a group of their own, and one pays for the other from now on. The charge without an answer
+/// stays with whoever it was asked of, and neither group goes back before it has one.
+#[tokio::test]
+async fn a_change_of_payer_does_not_hide_a_charge_without_an_answer() -> Result<()> {
+    let mut w = World::open_beside(vec![Member::card(); 3]).await?;
+    w.hand_over(Some(&[0]), Stop::Really).await?;
+    w.hand_over(Some(&[1]), Stop::Really).await?;
+    w.until("2031-04-02", true).await?;
+    let before = w.times_taken_from(0).await?;
+    w.old_run().await?;
+    let payment = april_has_no_answer(&mut w, true).await?;
+    ensure!(!w.changes_payer(0, 2).await?, "somebody the old system charges pays for a member of Harbor's now");
+    ensure!(w.changes_payer(0, 1).await?, "the payer could not be changed, so this story shows nothing");
+    waits_for_the_answer(&mut w, &payment).await?;
+    ensure!(w.times_taken_from(0).await? == before + 1, "April was not taken once");
+    w.proven().await
 }

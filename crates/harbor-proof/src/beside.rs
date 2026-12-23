@@ -15,6 +15,8 @@ use crate::world::{FINANCE, KEY, MERCHANT, Member, PRICE, Reply, World, list, nu
 
 pub struct Before {
     pub accounts: Vec<Account>,
+    /// The provider that holds the cards, as its files name it.
+    pub(crate) at: &'static str,
     the_move: String,
     /// Every time some of them changed hands, with who they were.
     turns: Vec<(String, Vec<usize>)>,
@@ -38,11 +40,11 @@ impl Before {
                 charged: Vec::new(),
             })
             .collect();
-        Self { accounts, the_move: String::new(), turns: Vec::new() }
+        Self { accounts, at: "adyen", the_move: String::new(), turns: Vec::new() }
     }
 
     pub(crate) fn files(&self, today: NaiveDate) -> Vec<(&'static str, String)> {
-        export(&self.accounts, MERCHANT, today)
+        export(&self.accounts, self.at, MERCHANT, today)
     }
 }
 
@@ -64,11 +66,16 @@ impl World {
     pub async fn open_beside(members: Vec<Member>) -> Result<Self> {
         let old = Before::of(&members);
         let mut w = Self::begin(members, Some(old)).await?;
-        w.is_charged_there().await?;
-        w.deliver().await.context("the notices of that run")?;
-        w.follow().await.context("bringing the files of that run")?;
-        w.plans_the_move().await?;
+        w.bills_march_there().await?;
         Ok(w)
+    }
+
+    /// The old system bills March, Harbor reads its files, and somebody begins the move.
+    pub(crate) async fn bills_march_there(&mut self) -> Result<()> {
+        self.is_charged_there().await?;
+        self.deliver().await.context("the notices of that run")?;
+        self.follow().await.context("bringing the files of that run")?;
+        self.plans_the_move().await
     }
 
     /// Only the system from before charges anybody here, and it bills March.
@@ -307,9 +314,35 @@ impl World {
     /// Hands some payers over, or the whole club, and can be begun again after it was cut off.
     pub async fn hand_over(&mut self, who: Option<&[usize]>, stop: Stop) -> Result<()> {
         self.cards_are_looked_up().await.context("looking the cards up")?;
-        let the_move = format!("/v1/moves/{}", self.before()?.the_move);
         self.gates_are_passed(who).await?;
         let turn = self.turned(who).await.context("switching")?;
+        self.harbor_charges_them(who, turn, stop, None).await
+    }
+
+    /// Hands a few payers over whose cards the provider does not show Harbor. Somebody who has just signed in takes on
+    /// each of them by name, once to switch and once to confirm. Nothing else may be open.
+    pub async fn hand_over_by_name(&mut self, who: &[usize]) -> Result<()> {
+        let the_move = format!("/v1/moves/{}", self.before()?.the_move);
+        let people: Vec<&String> = who.iter().map(|n| &self.told[*n].person).collect();
+        let switch = json!({ "what": "people", "who": { "people": people } });
+        let said = self.post_as(FINANCE, &format!("{the_move}/turns"), switch).await?;
+        ensure!(
+            said.status == 409 && who.iter().all(|n| said.body.to_string().contains(&self.told[*n].name)),
+            "cards nobody has looked up stop a switch: {} {}",
+            said.status,
+            said.body
+        );
+        for n in who {
+            let why = json!({ "about": "payer", "key": self.told[*n].person, "reason": "Their card was looked up by hand at the provider" });
+            self.post_as(FINANCE, &format!("{the_move}/reasons"), why).await?.done()?;
+        }
+        let turn = self.turned(Some(who)).await.context("switching")?;
+        self.harbor_charges_them(Some(who), turn, Stop::Really, Some("unproven")).await
+    }
+
+    /// The old system stops charging them, somebody confirms that, and from then on Harbor charges.
+    async fn harbor_charges_them(&mut self, who: Option<&[usize]>, turn: String, stop: Stop, by_name: Option<&str>) -> Result<()> {
+        let the_move = format!("/v1/moves/{}", self.before()?.the_move);
         let theirs: Vec<usize> = self.with_companies(who);
         if stop == Stop::Really {
             for n in &theirs {
@@ -319,7 +352,7 @@ impl World {
             }
         }
         self.say_who_billed(&format!("{the_move}/turns/{turn}/unbilled")).await.context("saying who billed the last days")?;
-        self.take_on_what_is_open(who.map(|_| turn.as_str())).await?;
+        self.take_on_what_is_open(who.map(|_| turn.as_str()), by_name, &theirs).await?;
         let off = self.get(&format!("{the_move}/turns/{turn}/payers")).await?;
         let confirm = json!({ "payers": list(&off).len() });
         self.post_as(FINANCE, &format!("{the_move}/turns/{turn}/confirm"), confirm).await?.done()?;
@@ -346,7 +379,7 @@ impl World {
         Ok(())
     }
 
-    async fn take_on_what_is_open(&self, turn: Option<&str>) -> Result<()> {
+    async fn take_on_what_is_open(&self, turn: Option<&str>, by_name: Option<&str>, who: &[usize]) -> Result<()> {
         let club = format!("/v1/clubs/{}/moving", self.club);
         let open = self.get(&format!("{club}/open?limit=200{}", turn.map(|t| format!("&turn={t}")).unwrap_or_default())).await?;
         // The answer is a list, or a page of one.
@@ -356,7 +389,8 @@ impl World {
             return Ok(());
         }
         eprintln!("open before the handover: {left:#?}");
-        let strange: Vec<String> = left.iter().map(|o| string(o, "/problem")).filter(|p| !AGREED.contains(&p.as_str())).collect();
+        let named = |o: &Value| by_name.is_some_and(|p| o["problem"] == p) && who.iter().any(|n| o["account_id"] == self.told[*n].account);
+        let strange: Vec<String> = left.iter().filter(|o| !named(o)).map(|o| string(o, "/problem")).filter(|p| !AGREED.contains(&p.as_str())).collect();
         ensure!(strange.is_empty(), "nobody agreed that these may be open before a handover: {strange:?}");
         let accept: Vec<Value> =
             left.iter().map(|o| json!({ "account_id": o["account_id"], "membership_id": o["membership_id"], "problem": o["problem"] })).collect();
@@ -439,6 +473,31 @@ impl World {
     pub async fn ask_to_give_back(&self) -> Result<bool> {
         let (turn, _) = self.before()?.turns.last().context("nobody was handed over")?;
         self.presses_back(turn).await?.went()
+    }
+
+    /// Every handover that Harbor still runs is asked back while a payment has no answer. Harbor has to refuse, and to
+    /// name whose payment it is.
+    pub async fn may_not_go_back_for(&self, n: usize) -> Result<()> {
+        ensure!(!self.before()?.turns.is_empty(), "nobody was handed over");
+        for (turn, _) in &self.before()?.turns {
+            let said = self.presses_back(turn).await?;
+            ensure!(said.status == 409, "a payment has no answer, and going back was answered {}: {}", said.status, said.body);
+            let text = said.body.to_string();
+            ensure!(text.contains("still on their way") && text.contains(&self.told[n].name), "the refusal does not name {}: {text}", self.told[n].name);
+        }
+        Ok(())
+    }
+
+    /// Somebody else is to pay for a membership from today on. Gives whether Harbor let them.
+    pub async fn changes_payer(&self, n: usize, payer: usize) -> Result<bool> {
+        let sql = "SELECT id::text, version FROM memberships.membership WHERE account_id = $1::uuid";
+        let (id, version): (String, i32) = sqlx::query_as(sql).bind(self.account(n)).fetch_one(&self.pool).await?;
+        let change = json!({ "kind": "change_payer", "payer_id": self.told[payer].person, "reason": "They pay from now on" });
+        let said = self.post_version(FINANCE, "POST", &format!("/v1/memberships/{id}/changes"), version.into(), change).await?;
+        if !said.went()? {
+            eprintln!("the payer was not changed: {} {}", said.status, said.body);
+        }
+        said.went()
     }
 
     /// Gives the ones of the latest handover back. The old system learns what Harbor billed before

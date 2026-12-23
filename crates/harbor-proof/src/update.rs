@@ -37,6 +37,17 @@ impl World {
         Ok(w)
     }
 
+    /// A club beside its old system, whose cards are at Stripe.
+    pub async fn open_beside_with_stripe(members: Vec<Member>) -> Result<Self> {
+        let mut old = Before::of(&members);
+        old.at = "stripe";
+        let mut w = Self::made(members, Some(old)).await?;
+        w.pays_through_stripe().await?;
+        w.settle_in().await?;
+        w.bills_march_there().await?;
+        Ok(w)
+    }
+
     async fn pays_through_stripe(&mut self) -> Result<()> {
         let proxy: Option<String> = self.http.get(format!("{}/bank/proxy", self.provider.url)).send().await?.json().await?;
         self.proxy = Some(proxy.context("the stand-in provider has no proxy. PROOF_STRIPE_CERT and PROOF_STRIPE_KEY are not set")?);

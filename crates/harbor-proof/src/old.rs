@@ -61,7 +61,7 @@ impl Account {
 }
 
 /// The files as it writes them today.
-pub fn export(accounts: &[Account], merchant: &str, today: NaiveDate) -> Vec<(&'static str, String)> {
+pub fn export(accounts: &[Account], at: &str, merchant: &str, today: NaiveDate) -> Vec<(&'static str, String)> {
     let mut people = String::from("id,first_name,last_name,birth_date\n");
     let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n");
     let mut covered = String::from("id,membership_id,person_id\n");
@@ -76,11 +76,11 @@ pub fn export(accounts: &[Account], merchant: &str, today: NaiveDate) -> Vec<(&'
         memberships += &format!("M{n},L1,C1,P{n},active,2030-08-01,{},{},USD\n", a.through, amount(a.price));
         covered += &format!("MP{n},M{n},P{n}\n");
         let four = &a.last_four;
-        methods += &format!("T{n},P{n},C1,adyen,{},{},{kind},Ending {four},{four},true,2030-08-01,{merchant}\n", a.token, a.shopper);
+        methods += &format!("T{n},P{n},C1,{at},{},{},{kind},Ending {four},{four},true,2030-08-01,{merchant}\n", a.token, a.shopper);
         for c in &a.charged {
             let result = if c.paid { "paid" } else { "declined" };
             payments += &format!(
-                "C{n}-{},P{n},C1,M{n},{},{},{},{kind},recurring,{result},{},USD,T{n},adyen,{},{merchant}\n",
+                "C{n}-{},P{n},C1,M{n},{},{},{},{kind},recurring,{result},{},USD,T{n},{at},{},{merchant}\n",
                 c.psp,
                 c.on,
                 c.first,
@@ -146,7 +146,7 @@ mod tests {
     fn its_files_say_what_was_paid_and_every_row_fits_its_heading() {
         let mut a = account();
         a.bill(march(true));
-        for (name, text) in export(&[a], "Shop", day(3, 3)).into_iter().filter(|(name, _)| name.ends_with(".csv")) {
+        for (name, text) in export(&[a], "adyen", "Shop", day(3, 3)).into_iter().filter(|(name, _)| name.ends_with(".csv")) {
             let mut wide = text.lines().map(|l| l.split(',').count());
             let head = wide.next();
             assert!(wide.all(|w| Some(w) == head), "{name}: {text}");
