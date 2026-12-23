@@ -38,6 +38,7 @@ export const REFERENCE = [
   { name: "Plans and memberships", resources: [
     { slug: "plans", name: "Plans", object: "Plan", about: "What a club sells, with its prices.", routes: [
       ["listPlans", "List plans", "Lists every plan with its prices at each club."],
+      ["listPlansForSale", "List plans for sale", "Lists the plans of a club with the price somebody pays who joins on that day. A plan without a price says why it cannot be sold."],
     ] },
     { slug: "memberships", name: "Memberships", object: "HeldMembership", about: "A plan that one person holds and one person pays for, who can be the same.", routes: [
       ["readPersonMemberships", "List a person's memberships", "Lists every membership of a person, with what is planned for each."],
@@ -52,6 +53,11 @@ export const REFERENCE = [
       ["previewMembershipChange", "Preview a change", "Returns exactly what a change would do. Nothing is saved."],
       ["changeMembership", "Change a membership", "Makes a change or schedules it. Send the version its preview gave. Only a person can change who pays."],
       ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, or one made today. Send the version of the membership. Only a person can change who pays."],
+    ] },
+    { slug: "prices-for-new-members", name: "Prices for new members", object: "NewMemberPrice", about: "Draft prices made from what members pay, after an import. Nobody can buy at one before it is published.", routes: [
+      ["listPricesForNewMembers", "List prices for new members", "Lists the draft prices, each with where its number comes from and what other members pay."],
+      ["publishPricesForNewMembers", "Publish prices for new members", "Publishes these drafts together, all of them or none. They count at once, and members keep the price they pay."],
+      ["readPricesForNewMembersStep", "Get the progress of prices for new members", "Returns how many plans with members have a published price, and which have none."],
     ] },
     { slug: "price-increases", name: "Price increases", object: "Increase", about: "A new price for everyone on a plan, drafted first and then scheduled.", routes: [
       ["listPriceIncreases", "List price increases", "Lists the price increases there are."],
