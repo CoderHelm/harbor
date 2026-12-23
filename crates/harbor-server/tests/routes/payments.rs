@@ -42,6 +42,7 @@ pub fn routes() -> Vec<Route> {
         ("payAtTerminal", May("billing.write", Its), json!({ "account_id": NOBODY, "amount_minor": 1 })),
         ("cancelPayment", May("billing.write", Its), none()),
         ("makePayLink", May("billing.write", Its), json!({ "kind": "card" })),
+        ("foundPaymentAtProvider", person(May("billing.refund", Its)), json!({ "provider_ref": "x", "reason": "x" })),
         ("letGoOfPayment", person(May("billing.refund", Its)), json!({ "looked_there": true, "reason": "x" })),
         ("pretendToPay", May("billing.write", Its), json!({ "paid": true })),
         ("listPaymentFailures", May("billing.read", Its), none()),

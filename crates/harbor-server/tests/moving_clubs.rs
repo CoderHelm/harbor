@@ -133,6 +133,7 @@ async fn payments_notices_and_disputes_of_another_club_are_not_there(pool: PgPoo
         ("POST", "/v1/billing/provider-accounts/{}/test", Some(json!({})), theirs.provider),
         ("POST", "/v1/billing/accounts/{}/pay-link", Some(json!({ "kind": "card" })), account),
         ("POST", "/v1/billing/failures/{}", Some(json!({ "action": "allow", "reason": "x" })), theirs.disputed),
+        ("POST", "/v1/payments/{}/found", Some(json!({ "provider_ref": "X1", "reason": "x" })), theirs.page),
         ("POST", "/v1/payments/{}/let-go", Some(json!({ "looked_there": true, "reason": "x" })), theirs.page),
         ("POST", "/v1/payments/{}/pretend", Some(json!({ "paid": true })), theirs.page),
         ("POST", "/v1/payments/{}/cancel", Some(json!({})), theirs.page),
@@ -219,6 +220,7 @@ async fn what_could_charge_somebody_twice_needs_a_person_who_just_signed_in(pool
         (format!("/v1/clubs/{}/proving/fix", w.club), json!({ "fixes": [] })),
         (format!("/v1/switch-exceptions/{}/settle", ours.risk), json!({ "reason": "x" })),
         (format!("/v1/old-payments/{}/what-for", ours.old), json!({ "days": [], "reason": "x" })),
+        (format!("/v1/payments/{}/found", ours.page), json!({ "provider_ref": "X1", "reason": "x" })),
         (format!("/v1/payments/{}/let-go", ours.page), json!({ "looked_there": true, "reason": "x" })),
         (format!("/v1/billing/failures/{}", ours.disputed), json!({ "action": "allow", "reason": "x" })),
     ];

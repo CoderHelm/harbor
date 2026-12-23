@@ -449,7 +449,8 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     .await
     .unwrap();
     a.extra = key();
-    let paid = a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored", "more_than_owed": true })).await;
+    let paid =
+        a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored", "more_than_owed": true, "again": true })).await;
     assert_eq!((paid.status.as_u16(), &paid.body["state"], &paid.body["taken_minor"]), (201, &json!("paid"), &json!(1234)), "{}", paid.body);
     let payment = id(&paid);
     a.extra = key();
@@ -510,7 +511,8 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     sqlx::query(add).bind(stripe).bind(club).execute(&of_a.pool).await.unwrap();
     sqlx::query("UPDATE billing.payment_method SET provider = 'stripe' WHERE account_id = $1 AND is_default").bind(account).execute(&of_a.pool).await.unwrap();
     a.extra = key();
-    let missed = a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored", "more_than_owed": true })).await;
+    let missed =
+        a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored", "more_than_owed": true, "again": true })).await;
     assert_eq!((missed.status.as_u16(), &missed.body["state"], &missed.body["taken_minor"]), (201, &json!("missed"), &Value::Null), "{}", missed.body);
     assert!(missed.body["decline_text"].as_str().unwrap().contains("only the pretend provider"), "{}", missed.body);
     assert_eq!(stored(&main).len(), files.len());

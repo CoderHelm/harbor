@@ -25,6 +25,7 @@ const FREE: &[&str] = &[
     "POST /v1/billing/setups/{id}/pretend",
     "POST /v1/payments/{id}/pretend",
     "POST /v1/payments/{id}/ask",
+    "POST /v1/payments/{id}/found",
     "POST /v1/payments/{id}/let-go",
     "POST /v1/payments/{id}/looked",
     "POST /v1/price-increases",

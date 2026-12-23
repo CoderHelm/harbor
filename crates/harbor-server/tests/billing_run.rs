@@ -5,9 +5,9 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{club, membership, month, send, world};
+use billing_help::{World, club, membership, month, send, world};
 use common::{app, with_key, with_person};
-use harbor::billing::{payments, runs, stops};
+use harbor::billing::{debts, payments, runs, stops};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -32,6 +32,9 @@ async fn killed_at_any_step_a_run_bills_and_charges_everyone_once(pool: PgPool) 
             }
         }
         payments::loose_ends(&app, w.club, None).await.unwrap();
+        // A charge that was saved just before the end leaves only now, and its answer can get lost as well.
+        assert!(nobody_is_charged_beside_an_open_payment(&w).await, "stop {n}: {:?}", stands(&w).await);
+        payments::loose_ends(&app, w.club, None).await.unwrap();
 
         w.sound().await;
         assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1 AND kind = 'invoice'").await, 6, "stop {n}: one invoice each");
@@ -41,7 +44,8 @@ async fn killed_at_any_step_a_run_bills_and_charges_everyone_once(pool: PgPool) 
         assert_eq!(
             w.number("SELECT coalesce(sum(taken_minor), 0)::bigint FROM billing.payment WHERE club_id = $1 AND state = 'paid'").await,
             took,
-            "stop {n}: what Harbor says it took"
+            "stop {n}: what Harbor says it took: {:?}",
+            stands(&w).await
         );
         assert_eq!(
             w.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code = 'clearing'").await,
@@ -64,6 +68,58 @@ async fn killed_at_any_step_a_run_bills_and_charges_everyone_once(pool: PgPool) 
         }
     }
     assert!(steps > 40, "it was killed at only {steps} places");
+}
+
+/// What became of every payment, for whoever reads a failure.
+async fn stands(w: &World) -> Vec<String> {
+    w.text(
+        "SELECT concat_ws(', ', m.token_ref, p.state, p.amount_minor, p.decline_text, p.look, (SELECT string_agg(concat_ws(' ', k.kind, k.answer), ' then ' ORDER BY k.id) FROM billing.provider_ask k WHERE k.subject_id = p.id))
+         FROM billing.payment p JOIN billing.payment_method m ON m.id = p.method_id WHERE p.club_id = $1 ORDER BY p.id",
+    )
+    .await
+}
+
+/// Whatever is taken from a payer waits until it is known what became of the payment before it.
+async fn nobody_is_charged_beside_an_open_payment(w: &World) -> bool {
+    let taken = w.provider_took().await;
+    let open = "SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state IN ('sent', 'unknown')";
+    let (tries, before) = (w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1").await, w.number(open).await);
+    debts::daily(&w.app, w.club).await.unwrap();
+    before == w.number(open).await && taken == w.provider_took().await && tries == w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1").await
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_that_first_leaves_after_the_run_is_taken_once(pool: PgPool) {
+    let app = app(pool);
+    for n in 1.. {
+        let w = club(app.clone(), &format!("s{n}x"), &["timeout"]).await;
+        let run = w.started().await;
+        assert!(stops::run(n, runs::bill(&app, run, None)).await.is_none(), "it is killed between saving a charge and asking for it");
+        if w.text("SELECT state FROM billing.payment WHERE club_id = $1").await != ["sent"] {
+            continue;
+        }
+        assert_eq!(w.provider_took().await, 0);
+
+        // Now it leaves for the first time, and the answer gets lost.
+        payments::loose_ends(&app, w.club, None).await.unwrap();
+        assert_eq!((w.text("SELECT state FROM billing.payment WHERE club_id = $1").await, w.provider_took().await), (vec!["unknown".to_string()], PRICE));
+        // The days on which a debt is tried again go by, and the run is picked up once more.
+        for days in [3, 7, 14] {
+            sqlx::query("UPDATE billing.payment SET tried_on = tried_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
+            sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
+            assert!(nobody_is_charged_beside_an_open_payment(&w).await, "{:?}", stands(&w).await);
+        }
+        assert_eq!((w.owes(0).await, w.provider_took().await), (PRICE, PRICE), "it is held, not owed and tried again");
+
+        payments::loose_ends(&app, w.club, None).await.unwrap();
+        assert!(runs::bill(&app, run, None).await.unwrap());
+        assert_eq!(w.text("SELECT state FROM billing.payment WHERE club_id = $1").await, ["paid"], "{:?}", stands(&w).await);
+        assert_eq!(w.text("SELECT state FROM billing.run WHERE club_id = $1").await, ["done"]);
+        debts::daily(&app, w.club).await.unwrap();
+        assert_eq!((w.owes(0).await, w.provider_took().await), (0, PRICE));
+        w.sound().await;
+        break;
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

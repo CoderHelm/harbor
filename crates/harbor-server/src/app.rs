@@ -402,6 +402,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::pay_links::create))
         .routes(routes!(billing::pay_links::pretend))
         .routes(routes!(billing::pay_links::let_go))
+        .routes(routes!(billing::pay_links::found))
         .routes(routes!(billing::accounts::credit))
         .routes(routes!(billing::corrections::about))
         .routes(routes!(billing::accounts::use_gift_card))
