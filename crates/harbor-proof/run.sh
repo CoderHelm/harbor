@@ -16,7 +16,12 @@ target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")
 name=harbor-proof-$$
-stop() { docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"; }
+begun=
+stop() {
+  [ -n "$begun" ] || echo "== NOTHING STARTED. This says nothing about any story."
+  docker rm -f "$name" > /dev/null 2>&1 || true
+  rm -rf "$work"
+}
 trap stop EXIT
 trap 'exit 130' INT TERM
 
@@ -90,8 +95,12 @@ prove() {
   part=$1
   shift
   case " $parts " in *" $part "*) ;; *) return 0 ;; esac
+  begun=yes
   echo "== $part"
-  if ${PROOF_LIMIT:+timeout -k 30 "$PROOF_LIMIT"} "$cargo" test --locked -p harbor-proof --features stories,beside,people,links,teams,updated --test "$part" -- "$story" "$@"; then
+  # One that does not compile is no story that failed.
+  if ! "$cargo" test --locked -p harbor-proof --features stories,beside,people,links,teams,updated --test "$part" --no-run; then
+    said="$said $part: DID NOT START."
+  elif ${PROOF_LIMIT:+timeout -k 30 "$PROOF_LIMIT"} "$cargo" test --locked -p harbor-proof --features stories,beside,people,links,teams,updated --test "$part" -- "$story" "$@"; then
     said="$said $part: passed."
   else
     said="$said $part: FAILED."
@@ -136,4 +145,4 @@ prove steps "$@"
 deadlocks=$(docker logs "$name" 2>&1 | grep -A 14 'deadlock detected' | head -n 200 || true)
 if [ -n "$deadlocks" ]; then printf '== transactions that waited for each other\n%s\n' "$deadlocks"; fi
 echo "==$said"
-case "$said" in *FAILED*) exit 1 ;; '') echo "There is no such part: $parts"; exit 1 ;; esac
+case "$said" in *FAILED* | *"DID NOT START"*) exit 1 ;; '') echo "There is no such part: $parts"; exit 1 ;; esac

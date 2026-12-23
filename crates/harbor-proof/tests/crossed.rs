@@ -151,17 +151,37 @@ async fn may_not_be_taken_since(mut w: World, since: Since, arrives: bool, reaso
 
 /// Harbor hears nothing from Stripe about a deleted card, so there only staff can take one away. They may once the charge
 /// has its answer, and then nothing more is taken from it.
-async fn removed_after_the_answer(mut w: World, arrives: bool) -> Result<()> {
-    w.next(0, silence(arrives, 2)).await?;
+///
+/// Within the day Harbor asks again under the same key, so a request that was lost is made up for that day. When nobody asked
+/// for a day, it only looks in Stripe's list. A charge that is not there was never taken, and a step about the debt makes a
+/// new one days later.
+async fn removed_after_the_answer(mut w: World, arrives: bool, same_day: bool) -> Result<()> {
+    w.next(0, silence(arrives, if same_day { 2 } else { 0 })).await?;
     let run = w.preview().await?;
     w.act(&run, json!({ "action": "start" })).await?;
     w.finished_without_word(&run).await?;
     let payment = w.payment(0).await?["id"].as_str().unwrap_or_default().to_string();
     ensure!(w.is_open(&payment).await?, "Harbor knows how it ended, so this story shows nothing");
     w.staff_may_not_remove_card(0).await?;
-    w.live_on(2, true).await?;
+    if same_day {
+        for _ in 0..6 {
+            w.minutes(11)?;
+            w.nightly().await?;
+        }
+    } else {
+        w.days(1).await?;
+    }
     ensure!(!w.is_open(&payment).await?, "the charge still has no end");
-    ensure!(taken(&w).await? == 1, "one charge took the money {} times", taken(&w).await?);
+    let now = w.payment(0).await?["state"].as_str().unwrap_or_default().to_string();
+    if arrives || same_day {
+        ensure!(now == "paid" && taken(&w).await? == 1, "one charge took the money {} times, and Harbor says {now}", taken(&w).await?);
+    } else {
+        ensure!(now == "missed" && taken(&w).await? == 0, "it never arrived, the money was taken {} times, and Harbor says {now}", taken(&w).await?);
+        ensure!(w.owes(0).await? == PRICE, "nothing was taken, and Harbor says that {} is owed", w.owes(0).await?);
+        w.days(4).await?;
+        ensure!(taken(&w).await? == 1, "the card is still there, and the bill was paid {} times", taken(&w).await?);
+    }
+    ensure!(w.owes(0).await? == 0, "it was paid, and Harbor says that {} is owed", w.owes(0).await?);
     w.remove_card(0).await?;
     w.days(8).await?;
     ensure!(taken(&w).await? == 1, "the card was removed, and charged again");
@@ -190,10 +210,10 @@ async fn a_charge_without_an_answer_is_not_taken_from_a_removed_card() -> Result
 #[tokio::test]
 async fn a_card_stays_until_its_charge_has_an_answer_at_stripe() -> Result<()> {
     let mut wrong = Vec::new();
-    for arrives in [false, true] {
+    for (arrives, same_day) in [(false, true), (true, true), (false, false), (true, false)] {
         let w = World::open_with_stripe(vec![Member::card()]).await?;
-        if let Err(e) = removed_after_the_answer(w, arrives).await {
-            wrong.push(format!("the first request arrived: {arrives}. {e:#}"));
+        if let Err(e) = removed_after_the_answer(w, arrives, same_day).await {
+            wrong.push(format!("the first request arrived: {arrives}, Harbor asked again the same day: {same_day}. {e:#}"));
         }
     }
     ensure!(wrong.is_empty(), "{}", wrong.join("\n"));
