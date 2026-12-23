@@ -1,0 +1,4 @@
+id,class_type_id,club_id,weekdays,at_time,room_id,coach_id,starts_on,ends_on
+SR-1,CT-1,TN,mon thu,07:00,R-1,C-1,2029-09-03,
+SR-2,CT-2,TN,tue,18:30,R-2,C-2,2029-09-04,
+SR-3,CT-2,TS,wed,18:30,R-3,C-2,2029-09-05,

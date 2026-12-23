@@ -7,6 +7,7 @@ export type Column<T> = {
   name: string; cell: (row: T) => ReactNode;
   /** Money and counts stand at the right. */ right?: boolean;
   /** On a phone a row has the name at the left and one thing at the right: the column that says `phone`. */ phone?: boolean;
+  /** Words that take more than one line on a phone. */ wraps?: boolean;
   /** Said and not shown, for a column of buttons. */ quiet?: boolean;
 };
 
@@ -14,10 +15,10 @@ export type Column<T> = {
  * Plain rows. The first column is what people know a thing by: a bold line, and a quiet second one.
  * Press a row to open it. With the keyboard, j and k or the arrows go through the rows and Enter opens.
  */
-export function List<T>({ label, rows, id, name, sub, to, open, current, first = "Name", columns, more, old }: {
+export function List<T>({ label, rows, id, name, sub, to, open, current, first = "Name", columns, more, old, headed }: {
   label: string; rows: T[]; id: (row: T) => string; name: (row: T) => ReactNode; sub?: (row: T) => ReactNode;
   /** Opens a page, or something beside the list. */ to?: (row: T) => string; open?: (row: T) => void; /** The one that is open beside the list. */ current?: string;
-  first?: string; columns: Column<T>[]; more?: { busy: boolean; load: () => void }; /** Dimmed while newer ones are on their way. */ old?: boolean;
+  first?: string; columns: Column<T>[]; more?: { busy: boolean; load: () => void }; /** Dimmed while newer ones are on their way. */ old?: boolean; /** Shows the names of the columns right under a heading too. */ headed?: boolean;
 }) {
   const table = useRef<HTMLTableElement>(null);
   const step = (by: number) => {
@@ -30,10 +31,10 @@ export function List<T>({ label, rows, id, name, sub, to, open, current, first =
     if (current !== undefined) next?.click();
   };
   useKeys([{ key: "j", says: "Next row", run: () => step(1) }, { key: "k", says: "Row before", run: () => step(-1) }]);
-  const at = (c: Column<T>) => [c.right && "right", c.phone && "phone"].filter(Boolean).join(" ") || undefined;
+  const at = (c: Column<T>) => [c.right && "right", c.phone && "phone", c.wraps && "wraps"].filter(Boolean).join(" ") || undefined;
   return (
     <>
-      <table className={old ? "list old" : "list"} aria-label={label} ref={table} onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by && (e.target as Element).matches(".opens")) { e.preventDefault(); step(by); } }}>
+      <table className={["list", old && "old", headed && "headed"].filter(Boolean).join(" ")} aria-label={label} ref={table} onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by && (e.target as Element).matches(".opens")) { e.preventDefault(); step(by); } }}>
         <thead><tr><th scope="col">{first}</th>{columns.map((c) => <th key={c.name} scope="col" className={at(c)}>{c.quiet ? <span className="hidden">{c.name}</span> : c.name}</th>)}</tr></thead>
         <tbody>
           {rows.map((r) => (
