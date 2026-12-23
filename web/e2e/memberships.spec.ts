@@ -4,7 +4,11 @@ import { test } from "./sign-in";
 
 type Row = { id: string; first_name: string; last_name: string };
 const read = async <T>(page: Page, path: string) => (await page.request.get(path)).json() as Promise<T>;
-const accessible = async (page: Page) => expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+const accessible = async (page: Page) => {
+  await expect(page.locator("main h1").first()).toBeVisible();
+  await expect(page.locator(".old")).toHaveCount(0);
+  expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+};
 
 /** Adds something, or fails with what Harbor answered. */
 async function add<T>(page: Page, path: string, data: object) {

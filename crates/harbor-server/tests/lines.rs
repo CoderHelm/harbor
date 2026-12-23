@@ -9,6 +9,8 @@ mod town;
 mod walk_access;
 #[path = "lines/billing.rs"]
 mod walk_billing;
+#[path = "lines/content.rs"]
+mod walk_content;
 #[path = "lines/data.rs"]
 mod walk_data;
 #[path = "lines/memberships.rs"]
@@ -40,6 +42,9 @@ const NO_LINE: &[(&str, &str)] = &[
     ("previewSplit", "it saves nothing"),
     ("tryMapping", "it saves nothing"),
     ("whoComesAlong", "it only shows who would come along"),
+    ("checkContent", "it saves nothing"),
+    ("previewContent", "it saves nothing"),
+    ("addImage", "it only asks where to send the file, and finishImage writes the line once it is here"),
     ("checkImport", "it reads files that are not moved in yet"),
 ];
 
@@ -184,6 +189,7 @@ async fn every_change_leaves_a_line(pool: PgPool) {
     walk_memberships::walk(&mut w, &club).await;
     walk_schedule::walk(&mut w).await;
     walk_billing::walk(&mut w).await;
+    walk_content::walk(&mut w).await;
     walk_data::walk(&mut w).await;
     walk_moves::walk(&mut w).await;
     walk_access::walk(&mut w).await;

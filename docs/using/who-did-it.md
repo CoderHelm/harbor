@@ -25,6 +25,7 @@ You ask in your own words, and Harbor answers with the name, the day and the rea
 | who froze memberships between Dec 1 and Dec 15 | Each freeze, with its dates |
 | when did Grace Lin change prices at Tidewater North | The time, and what the prices were before |
 | why was Wren Holt's booking cancelled | The reason that was given |
+| who published plans last week | Each plan, price or page that went out, with what is different |
 
 You can name a member, somebody on your staff, an API key, a club, a day, a month, an amount, and what was done. Your question stays in Harbor. It is not sent to anybody else.
 

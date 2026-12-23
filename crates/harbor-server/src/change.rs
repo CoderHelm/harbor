@@ -223,7 +223,7 @@ macro_rules! begin_change {
 pub(crate) use begin_change;
 
 impl Change {
-    /// For a request that turned out to change nothing. Every other one has to leave a line in the audit log.
+    /// For a request that turned out to change nothing, or whose line stands already. Every other one has to leave a line in the audit log.
     pub fn nothing_new(&mut self) {
         self.nothing_new = true;
     }

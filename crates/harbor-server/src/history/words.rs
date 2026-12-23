@@ -2,10 +2,12 @@
 //!
 //! `{name}` is a value of the line, from after the change or else from before it, and `{was.name}` is from before it.
 //! `{person}`, `{with}`, `{subject}` and `{holder}` are names as they are today. A part in square brackets is left out when a value
-//! in it is missing. A filter after a bar says how a value is written.
+//! in it is missing. `{thing}` is a record of the content system with its kind, such as "the price of All Clubs".
+//! A filter after a bar says how a value is written.
 
 mod access;
 mod billing;
+mod content;
 mod data;
 mod memberships;
 mod people;
@@ -20,17 +22,23 @@ pub type Row = (&'static str, &'static str, &'static str, &'static str);
 pub const RESERVED: &[&str] = &["health", "document", "staff", "key", "role", "signin", "look", "refused", "setting", "import", "export"];
 
 pub fn all() -> impl Iterator<Item = &'static Row> {
-    [access::ROWS, people::ROWS, memberships::ROWS, billing::ROWS, schedule::ROWS, data::ROWS].into_iter().flatten()
+    [access::ROWS, people::ROWS, memberships::ROWS, billing::ROWS, schedule::ROWS, content::ROWS, data::ROWS].into_iter().flatten()
 }
 
 /// Which permission opens the lines of each area, for someone who may not read the whole log.
-pub fn areas() -> [(&'static str, Vec<&'static str>); 4] {
+pub fn areas() -> [(&'static str, Vec<&'static str>); 5] {
     let of = |rows: &[Row]| {
         let mut all: Vec<&str> = rows.iter().filter(|r| !r.1.split(' ').any(|t| RESERVED.contains(&t))).map(|r| r.0.split(':').next().unwrap_or(r.0)).collect();
         all.dedup();
         all
     };
-    [("people.read", of(people::ROWS)), ("memberships.read", of(memberships::ROWS)), ("billing.read", of(billing::ROWS)), ("schedule.read", of(schedule::ROWS))]
+    [
+        ("people.read", of(people::ROWS)),
+        ("memberships.read", of(memberships::ROWS)),
+        ("billing.read", of(billing::ROWS)),
+        ("schedule.read", of(schedule::ROWS)),
+        ("content.read", of(content::ROWS)),
+    ]
 }
 
 fn named(row: &Row) -> &'static str {
@@ -80,6 +88,8 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("block", "Blocks"),
     ("note", "Notes"),
     ("company", "Companies"),
+    ("content", "What you sell and say"),
+    ("content publish", "Published"),
     ("access", "Access"),
     ("access give", "Access given"),
     ("access take", "Access taken away"),
@@ -168,6 +178,7 @@ fn value(name: &str, told: &Told) -> Option<String> {
         ("person", "") => told.person.map(Into::into),
         ("with", "") => told.with.map(Into::into),
         ("holder", "") => told.holder.map(Into::into),
+        ("thing", "") => thing(told),
         // Whoever pays is a member or a company.
         ("payer", "") => ["other", "company"].iter().find_map(|k| text(&told.after[k])).or_else(|| told.person.or(told.subject).map(Into::into)),
         (_, "share") => Some(format!("{}%", held.as_i64()? as f64 / 10_000.0)),
@@ -189,6 +200,37 @@ fn value(name: &str, told: &Told) -> Option<String> {
             _ => text(held),
         },
     }
+}
+
+/// "The price of All Clubs", or "a price without a name" for a draft that has none yet.
+fn thing(told: &Told) -> Option<String> {
+    let of = |k: &str| told.after[k].as_str().or(told.before[k].as_str());
+    let title = of("title")?;
+    let kind = of("kind")?.replace('_', " ");
+    let kind = match kind.as_str() {
+        "pack" => "session pack",
+        "retail" => "shop item",
+        "price" => "price of",
+        "offer" => "price rule",
+        "entitlement" => "allowance",
+        "freeze policy" => "freeze rule",
+        "cancel policy" => "cancellation rule",
+        "debt policy" => "rule for unpaid balances",
+        "booking policy" => "booking rule",
+        "requirement" => "signature rule for",
+        "club details" => "details of",
+        other => other,
+    };
+    if title.ends_with(" without a name") {
+        let kind = kind.trim_end_matches(" of").trim_end_matches(" for");
+        return Some(format!("{} {kind} without a name", article(kind)));
+    }
+    Some(format!("the {kind} {title}"))
+}
+
+/// Whether the sentence of an action has a title in it. A title in any other line is a sentence somebody wrote before there were these.
+pub fn has_title(action: &str) -> bool {
+    row(action, None).is_some_and(|r| [r.2, r.3].iter().any(|t| t.contains("{title}") || t.contains("{thing}")))
 }
 
 /// "One" and "unlimited" begin with a vowel, and only one of them sounds like it.
@@ -311,6 +353,26 @@ mod tests {
         let gone = say_it("bill.split_removed", json!({ "amount_minor": 2000 }), json!({ "company": "Quayside Books" }));
         assert_eq!(gone.0, "Quayside Books no longer pays part of the membership of Ada Holt");
         assert_eq!(gone.1, ["Nothing of it was billed"]);
+    }
+
+    #[test]
+    fn a_record_is_named_with_its_kind() {
+        let price = json!({ "kind": "price", "title": "All Clubs", "amount_minor": 12900, "currency": "USD", "starts_on": "2030-02-01", "changed": "Price: 119.00 USD, now 129.00 USD" });
+        let (title, details) = say_it("content.published", Value::Null, price);
+        assert_eq!(title, "Published the price of All Clubs");
+        assert_eq!(details, ["From 2030-02-01, 129.00 USD", "Price: 119.00 USD, now 129.00 USD"]);
+        let say = |action: &str, after: Value| say_it(action, Value::Null, after).0;
+        assert_eq!(
+            say("content.started", json!({ "kind": "offer", "title": "Price rule or offer without a name" })),
+            "Began to write a price rule without a name"
+        );
+        assert_eq!(say("content.in_effect", json!({ "kind": "club_details", "title": "Tidewater Quay" })), "Put the details of Tidewater Quay into effect");
+        assert_eq!(
+            say("content.in_effect", json!({ "kind": "news", "title": "New pool", "state": "gone" })),
+            "Took the news New pool away on the day that was set"
+        );
+        let dropped = say_it("content.draft_dropped", json!({ "kind": "page", "title": "Hours" }), Value::Null);
+        assert_eq!(dropped.0, "Threw away the draft of the page Hours");
     }
 
     #[test]

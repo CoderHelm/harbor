@@ -6,6 +6,7 @@ import { useClub } from "../club";
 import { count, dayIn, dayWord, local, stamp, zoneName } from "../format";
 import { may, type Session, useSession } from "../session";
 import { Failed, Loading, More, TextButton } from "../ui";
+import { useAddress } from "./content/data";
 import { Addresses } from "./settings/email";
 import "./activity.css";
 
@@ -22,6 +23,8 @@ const pages: Record<string, [to: (id: string) => string, needs: string]> = {
   instructor: [(id) => `/coaches/${id}`, "schedule.read"],
   offering: [(id) => `/programs/${id}`, "schedule.read"],
   move: [(id) => `/move/club/${id}`, "imports.run"],
+  release: [(id) => `/changes/releases/${id}`, "content.read"],
+  image: [() => "/images", "content.read"],
 };
 /** These have a page and no name of their own. */
 const views: typeof pages = {
@@ -38,9 +41,11 @@ const address = (all: typeof pages, kind: string, id: string, session?: Session)
 /** The sentence, with the names in it as links. What the page is about is no link. */
 function Title({ entry: e, here }: { entry: AuditEntry; here?: string }) {
   const session = useSession().data;
+  const kind = e.subject_type === "content" ? String((e.after ?? e.before)?.kind ?? "") : "";
+  const reads = !!kind && may(session, ["content.read"]), record = useAddress(reads);
   let parts: ReactNode[] = [e.title];
   for (const l of e.links) {
-    const to = l.id !== here && address(pages, l.kind, l.id, session);
+    const to = l.id !== here && (l.kind === "content" ? reads && record(kind, l.id) : address(pages, l.kind, l.id, session));
     if (!to) continue;
     parts = parts.flatMap((p): ReactNode[] => {
       const at = typeof p === "string" ? p.indexOf(l.text) : -1;

@@ -121,8 +121,17 @@ fn opens(kind: &str) -> &'static str {
     match kind {
         "membership" | "price_increase" => "memberships.read",
         "session" | "booking" | "pattern" | "offering" | "season" | "enrolment" | "team" | "instructor" | "space" | "activity" => "schedule.read",
+        "content" | "release" | "image" => "content.read",
         "account" | "invoice" | "payment" | "gift_card" | "billing_run" | "deposit" => "billing.read",
         _ => "audit.read",
+    }
+}
+
+/// The clubs where the caller has this right. A key that only reads content is for a website, which sees no drafts and none of their history.
+fn clubs_of(caller: &Caller, permission: &str) -> Result<Option<Vec<Uuid>>> {
+    match caller {
+        Caller::Key { .. } if permission == "content.read" => caller.clubs("content.write"),
+        _ => caller.clubs(permission),
     }
 }
 
@@ -137,7 +146,7 @@ async fn sight(db: &mut PgConnection, caller: &Caller, q: &mut AuditFind) -> Res
                 if opens(kind) == "audit.read" {
                     return Err(no);
                 }
-                caller.clubs(opens(kind))?;
+                clubs_of(caller, opens(kind))?;
             }
             _ => {}
         },
@@ -150,7 +159,7 @@ async fn sight(db: &mut PgConnection, caller: &Caller, q: &mut AuditFind) -> Res
     }
     if q.person_id.is_some() || q.subject_id.is_some() {
         for (permission, actions) in words::areas() {
-            if let Ok(clubs) = caller.clubs(permission) {
+            if let Ok(clubs) = clubs_of(caller, permission) {
                 let clubs = if permission == PERSONAL && q.person_id.is_some() { None } else { clubs };
                 parts.push(Part { actions: Some(actions), clubs });
             }
@@ -390,10 +399,14 @@ fn entry(r: Row) -> AuditEntry {
         all.remove("print");
     }
     let (was, now) = (before.clone().unwrap_or_default(), after.clone().unwrap_or_default());
-    let subject = r.subject.or_else(|| now["name"].as_str().or(was["name"].as_str()).map(Into::into));
+    // What a record of the content system was called then, as it stands in the sentence.
+    let title = now["title"].as_str().or(was["title"].as_str()).filter(|_| words::has_title(&r.action));
+    let subject = r.subject.or_else(|| title.or(now["name"].as_str().or(was["name"].as_str())).map(Into::into));
     let said = match (now["title"].as_str(), r.with_id) {
         // An older line that brought its own words.
-        (Some(title), None) => words::Said { title: title.into(), details: now["says"].as_str().map(Into::into).into_iter().collect() },
+        (Some(title), None) if !words::has_title(&r.action) => {
+            words::Said { title: title.into(), details: now["says"].as_str().map(Into::into).into_iter().collect() }
+        }
         _ => words::say(
             &r.action,
             &Told { before: &was, after: &now, person: r.person.as_deref(), with: r.with.as_deref(), subject: subject.as_deref(), holder: r.holder.as_deref() },
