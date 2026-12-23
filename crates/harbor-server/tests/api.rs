@@ -26,7 +26,7 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
                     | ("delete", "/v1/session")
             );
             // Members sign in there, with tests of their own in developers.rs.
-            if open || path.starts_with("/v1/oauth/") {
+            if open || path.starts_with("/v1/oauth/") || path == "/.well-known/oauth-authorization-server" {
                 continue;
             }
             let reply = Client::new(&app).send(&method.to_uppercase(), &path, Some(json!({}))).await;

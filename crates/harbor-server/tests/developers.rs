@@ -305,7 +305,12 @@ async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
 async fn a_publishable_key_opens_only_what_is_public(pool: PgPool) {
     let w = World::new(pool).await;
     for (method, path) in routes() {
-        if path.starts_with("/v1/public/") || path.starts_with("/v1/oauth/") || path.starts_with("/v1/session") || path == "/v1/health" {
+        if path.starts_with("/v1/public/")
+            || path.starts_with("/v1/oauth/")
+            || path.starts_with("/v1/session")
+            || path.starts_with("/.well-known/")
+            || path == "/v1/health"
+        {
             continue;
         }
         for headers in [&[("x-harbor-key", w.key.as_str())][..], &[("x-api-key", w.key.as_str())]] {
@@ -1065,9 +1070,9 @@ async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
     ))
     .await;
     let children = async || {
-        let me = w.me(&token, "GET", "/v1/me", None).await;
+        let me = w.me(&token, "GET", "/v1/me/household", None).await;
         assert_eq!(me.status, 200);
-        me.body["children"].as_array().unwrap().iter().map(|c| c["first_name"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>()
+        me.body.as_array().unwrap().iter().map(|c| c["first_name"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>()
     };
     let names = |all: &[&str]| all.iter().map(|n| n.to_string()).collect::<std::collections::BTreeSet<_>>();
     let (both, one) = (names(&["Ben", "Bo"]), names(&["Bo"]));
@@ -1129,9 +1134,8 @@ async fn a_block_on_signing_in_keeps_a_member_out(pool: PgPool) {
     assert_eq!(w.refresh(&ada).await.status, 400);
     // The app takes new people, and someone who was stopped is not one.
     let (cookie, attempt, _) = w.ask_code("ada@example.com", &[]).await;
-    let code = w.code(&attempt).await.unwrap();
+    assert_eq!(w.code(&attempt).await, None, "nothing is sent to somebody who is kept out");
     let headers = [("cookie", cookie.as_str())];
-    assert_eq!(w.form("/v1/oauth/code", &headers, &[("attempt", &attempt), ("code", &code)]).await.status, 400);
     let new = [("attempt", attempt.as_str()), ("first_name", "Adele"), ("last_name", "Moss"), ("birth_date", "1980-02-03")];
     let no = w.form("/v1/oauth/person", &headers, &new).await;
     assert_eq!((no.status, no.text.contains("SECRET")), (400, false));

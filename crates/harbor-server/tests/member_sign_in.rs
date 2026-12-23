@@ -284,7 +284,8 @@ async fn money_needs_a_sign_in_from_a_moment_ago(pool: PgPool) {
     let ada = w.sign_in("ada@example.com", None).await;
     let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&w.app.pool).await.unwrap();
     let ask = async |token: &Value, path: &str, body: Value| {
-        let client = common::Client::new(&w.app).with("authorization", &format!("Bearer {}", text(token, "access_token")));
+        let client =
+            common::Client::new(&w.app).with("authorization", &format!("Bearer {}", text(token, "access_token"))).with("idempotency-key", common::A_NEW_KEY);
         client.send("POST", path, Some(body)).await
     };
     let pay = json!({ "club_id": club, "purpose": "store_method", "return_url": BACK });
@@ -312,7 +313,8 @@ async fn the_old_email_can_stop_a_new_one(pool: PgPool) {
     let ada = w.sign_in("ada@example.com", None).await;
     w.run("INSERT INTO people.person_contact (id, person_id, kind, value) SELECT gen_random_uuid(), id, 'email', 'New@example.com' FROM people.person WHERE first_name = 'Ada'").await;
     let sure = async |token: &Value| {
-        let client = common::Client::new(&w.app).with("authorization", &format!("Bearer {}", text(token, "access_token")));
+        let client =
+            common::Client::new(&w.app).with("authorization", &format!("Bearer {}", text(token, "access_token"))).with("idempotency-key", common::A_NEW_KEY);
         let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&w.app.pool).await.unwrap();
         client.send("POST", "/v1/me/payment-pages", Some(json!({ "club_id": club, "purpose": "store_method", "return_url": BACK }))).await.body["type"].clone()
     };

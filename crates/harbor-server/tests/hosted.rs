@@ -653,7 +653,9 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {
             read += 1;
-            assert_eq!(reply.status, 200, "{name}: {}", reply.body);
+            // The website of the demo's club has no sign-in of its own.
+            let there = if *name == "readOwnSignIn" { 404 } else { 200 };
+            assert_eq!(reply.status, there, "{name}: {}", reply.body);
         } else {
             refused += 1;
             assert_eq!(reply.status, 403, "{name}: {}", reply.body);

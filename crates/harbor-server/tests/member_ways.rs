@@ -129,7 +129,8 @@ async fn set(w: &World, sql: &'static str) {
 /// What stands in the way of money, if anything.
 async fn money(w: &World, tokens: &Value) -> String {
     let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&w.app.pool).await.unwrap();
-    let client = common::Client::new(&w.app).with("authorization", &format!("Bearer {}", text(tokens, "access_token")));
+    let client =
+        common::Client::new(&w.app).with("authorization", &format!("Bearer {}", text(tokens, "access_token"))).with("idempotency-key", common::A_NEW_KEY);
     let body = json!({ "club_id": club, "purpose": "store_method", "return_url": BACK });
     client.send("POST", "/v1/me/payment-pages", Some(body)).await.body["type"].as_str().unwrap_or_default().into()
 }
@@ -273,7 +274,7 @@ async fn a_question_for_a_passkey_is_answered_once_in_time_and_by_the_browser_th
     let (page, other) = (w.open(&[]).await, w.open(&[]).await);
     page.by_code(ADA).await;
     let late = phone.create(&ask(&page).await, HOME, RP, SEEN);
-    set(&w, "UPDATE members.attempt SET asked = jsonb_set(asked, '{until}', to_jsonb(extract(epoch FROM now())::bigint - 1)) WHERE asked IS NOT NULL").await;
+    set(&w, "UPDATE members.attempt SET asked = jsonb_set(asked, '{until}', to_jsonb(extract(epoch FROM now())::bigint - 10)) WHERE asked IS NOT NULL").await;
     assert!(page.post("/v1/oauth/passkey", &[("credential", &late)]).await.text.contains("That did not work"));
     assert_eq!((count().await, w.count(kept).await), (0, 0), "a late answer uses it up too");
     let good = phone.create(&ask(&page).await, HOME, RP, SEEN);
@@ -293,7 +294,7 @@ async fn a_question_for_a_passkey_is_answered_once_in_time_and_by_the_browser_th
     assert_eq!(phone.add(&page).await.status, 303);
     let (page, other) = (w.open(&[]).await, w.open(&[]).await);
     let late = phone.get(&ask(&page).await, HOME, RP, SEEN);
-    set(&w, "UPDATE members.attempt SET asked = jsonb_set(asked, '{until}', to_jsonb(extract(epoch FROM now())::bigint - 1)) WHERE asked IS NOT NULL").await;
+    set(&w, "UPDATE members.attempt SET asked = jsonb_set(asked, '{until}', to_jsonb(extract(epoch FROM now())::bigint - 10)) WHERE asked IS NOT NULL").await;
     assert_eq!(page.post("/v1/oauth/passkey", &[("credential", &late)]).await.status, 200);
     let good = phone.get(&ask(&page).await, HOME, RP, SEEN);
     let stolen = w.call("POST", "/v1/oauth/passkey", &[("cookie", &other.cookie)], Some(&[("attempt", &page.attempt), ("credential", &good)])).await;
@@ -314,7 +315,7 @@ async fn a_question_for_a_passkey_is_answered_once_in_time_and_by_the_browser_th
     let before = count().await;
     let another = Phone::new();
     let late = another.create(&question(&v).await, HOME, RP, SEEN);
-    set(&w, "UPDATE members.visit SET asked = jsonb_set(asked, '{until}', to_jsonb(extract(epoch FROM now())::bigint - 1)) WHERE asked IS NOT NULL").await;
+    set(&w, "UPDATE members.visit SET asked = jsonb_set(asked, '{until}', to_jsonb(extract(epoch FROM now())::bigint - 10)) WHERE asked IS NOT NULL").await;
     assert!(v.act(&[("act", "passkey_add"), ("credential", &late)]).await.text.contains("That did not work"));
     let good = another.create(&question(&v).await, HOME, RP, SEEN);
     question(&theirs).await;
@@ -425,8 +426,9 @@ async fn a_password_works_only_where_the_club_wants_it(pool: PgPool) {
     assert!(!all_that_is_kept(&w).await.contains(GOOD));
 
     let page = w.open(&[]).await;
+    let asked = "SELECT count(*) FROM members.rate WHERE bucket LIKE 'codes%'";
     assert!(page.post("/v1/oauth/email", &[("email", ADA)]).await.text.contains("Your password"));
-    assert!(page.mailed().await.is_none(), "no code unless somebody asks for one");
+    assert_eq!(w.count(asked).await, 0, "no code unless somebody asks for one");
     let good = page.post("/v1/oauth/password", &[("password", GOOD)]).await;
     assert!(!stopped(&money(&w, &tokens(&w, &good).await).await));
     // Nobody can tell a wrong password from an email nobody has, and trying does not stop a code.
