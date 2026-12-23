@@ -72,8 +72,10 @@ pub const OPEN: &[&str] = &[
     "membership-changes",
     "membership-choices",
     "memberships",
+    "method-links",
     "moves",
     "my-day",
+    "old-payments",
     "openapi.json",
     "overview",
     "pages",
@@ -98,8 +100,10 @@ pub const OPEN: &[&str] = &[
     "sign-in",
     "spaces",
     "staff",
+    "switch-exceptions",
     "team-members",
     "teams",
+    "terminals",
 ];
 /// Whoever runs the server updates it, for all teams at once. Members do not sign in to a team yet.
 pub const CLOSED: &[&str] = &["me", "oauth", "updates"];
