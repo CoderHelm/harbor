@@ -245,7 +245,7 @@ impl Bank {
             ("DISPUTE_DEFENSE_PERIOD_ENDED", _) => ("charge.dispute.closed", dispute("lost")),
             ("CHARGEBACK_REVERSED", _) => ("charge.dispute.closed", dispute("won")),
             ("REFUND", _) => ("refund.updated", self.refund_as_said(&n.psp)),
-            ("REFUND_FAILED", _) => ("refund.failed", self.refund_as_said(&n.psp)),
+            ("REFUND_FAILED" | "REFUNDED_REVERSED", _) => ("refund.failed", self.refund_as_said(&n.psp)),
             _ => ("account.updated", json!({})),
         };
         json!({ "id": format!("evt_{}_{}", n.psp, n.event), "object": "event", "type": kind, "created": n.at.timestamp(), "data": { "object": object } })

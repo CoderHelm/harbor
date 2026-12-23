@@ -121,6 +121,8 @@ prove companies "$@"
 prove waiting "$@"
 prove changed "$@"
 prove crossed "$@"
+# Only told when it is named. tally.py says why.
+prove settlement "$@"
 prove worlds "$@"
 prove beside "$@"
 prove companies_beside "$@"

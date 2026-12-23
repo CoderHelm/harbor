@@ -211,6 +211,20 @@ pub enum Event {
     RefundReturned {
         refund: String,
     },
+    /// The bank or the card scheme refuses a refund that went out.
+    RefundFails {
+        refund: String,
+    },
+    /// Nobody processed a refund within 30 days. A club hears of it by a notice only when it asked for those.
+    RefundNotCleared {
+        refund: String,
+        told: bool,
+    },
+    /// The money of a payment did not come within 30 days, and goes out of the next payout. The same is true of its notice.
+    NotReceived {
+        payment: String,
+        told: bool,
+    },
     /// Whether notices about a dispute name the payment in `originalReference`, which a
     /// merchant has to switch on for some of them.
     NameOriginals(bool),
@@ -750,13 +764,26 @@ impl Bank {
         Ok(())
     }
 
+    /// A refund did not reach the payer, and the club has the money again.
+    fn refund_is_back(&mut self, refund: &str, kind: &str, word: Option<&str>, now: DateTime<Utc>) -> Result<(), String> {
+        let n = self.book.refunds.iter().position(|r| r.psp == refund && r.state == Back::Given).ok_or("this refund was not given")?;
+        self.book.refunds[n].state = Back::Returned;
+        let r = self.book.refunds[n].clone();
+        let c = self.book.charges[self.charge_at(&r.payment)?].clone();
+        self.moved(&c, &r.psp, kind, r.amount, now);
+        if let Some(word) = word {
+            let about = About { original: &r.payment, reference: &r.reference, amount: r.amount, success: true, reason: "The account is closed" };
+            self.tell(&c, word, &r.psp, about, now);
+        }
+        Ok(())
+    }
+
     /// Money that was authorised and not taken is in no payout. What was paid out already goes back in the next payout.
     fn never_came(&mut self, c: &Charge, by: &str, now: DateTime<Utc>) {
-        self.book.moves.retain(|m| m.psp != c.psp || m.batch.is_some() || m.kind == "SettledReversed");
-        let paid_out: i64 =
-            self.book.moves.iter().filter(|m| m.psp == c.psp && matches!(m.kind.as_str(), "Settled" | "SettledReversed")).map(|m| m.amount).sum();
+        self.book.moves.retain(|m| m.psp != c.psp || m.batch.is_some() || m.kind == "CaptureFailed");
+        let paid_out: i64 = self.book.moves.iter().filter(|m| m.psp == c.psp && matches!(m.kind.as_str(), "Settled" | "CaptureFailed")).map(|m| m.amount).sum();
         if paid_out > 0 {
-            self.moved(c, by, "SettledReversed", -paid_out, now);
+            self.moved(c, by, "CaptureFailed", -paid_out, now);
         }
     }
 
@@ -957,20 +984,22 @@ impl Bank {
                     now,
                 );
             }
-            Event::RefundReturned { refund } => {
-                let n = self.book.refunds.iter().position(|r| r.psp == refund && r.state == Back::Given).ok_or("this refund was not given")?;
-                self.book.refunds[n].state = Back::Returned;
-                let r = self.book.refunds[n].clone();
-                let c = self.book.charges[self.charge_at(&r.payment)?].clone();
-                self.moved(&c, &r.psp, "RefundedReversed", r.amount, now);
-                self.tell(
-                    &c,
-                    "REFUND_FAILED",
-                    &r.psp,
-                    About { original: &r.payment, reference: &r.reference, amount: r.amount, success: true, reason: "The account is closed" },
-                    now,
-                );
+            Event::NotReceived { payment, told } => {
+                let n = self.charge_at(&payment)?;
+                if self.book.charges[n].state != State::Taken {
+                    return Err(format!("{payment} was not taken"));
+                }
+                self.book.charges[n].state = State::CaptureFailed;
+                let (c, psp) = (self.book.charges[n].clone(), self.number());
+                self.moved(&c, &psp, "SettledReversed", -c.amount, now);
+                if told {
+                    let about = About { original: &payment, reference: &c.reference, amount: c.amount, success: true, reason: "" };
+                    self.tell(&c, "SETTLED_REVERSED", &psp, about, now);
+                }
             }
+            Event::RefundReturned { refund } => self.refund_is_back(&refund, "RefundedReversed", Some("REFUNDED_REVERSED"), now)?,
+            Event::RefundFails { refund } => self.refund_is_back(&refund, "RefundFailed", Some("REFUND_FAILED"), now)?,
+            Event::RefundNotCleared { refund, told } => self.refund_is_back(&refund, "RefundNotCleared", told.then_some("REFUND_NOT_CLEARED"), now)?,
         }
         Ok(())
     }

@@ -92,6 +92,10 @@ name = "crossed"
 required-features = ["stories"]
 
 [[test]]
+name = "settlement"
+required-features = ["stories"]
+
+[[test]]
 name = "worlds"
 required-features = ["stories"]
 
