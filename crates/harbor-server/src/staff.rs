@@ -400,8 +400,10 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         (true, false) => "staff.on",
         _ => "staff.changed",
     };
+    // Which of name, roles and access, and never what they were.
+    let what: Vec<String> = after.as_object().into_iter().flat_map(|a| a.keys().cloned()).collect();
     audit(&mut c.tx, &caller.actor(), action, ("staff_user", id), None, Some(before), Some(after)).await?;
-    event(&mut c.tx, &caller.actor(), action, ("staff_user", id), expected + 1, json!({})).await?;
+    event(&mut c.tx, &caller.actor(), action, ("staff_user", id), expected + 1, json!({ "changed": what })).await?;
     let now = one(&mut c.tx, id, false).await?;
     let answer = Answer::new(StatusCode::OK, now.version, &now)?;
     let answer = c.finish(&app, answer).await?;

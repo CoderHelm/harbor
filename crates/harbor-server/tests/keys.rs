@@ -267,6 +267,7 @@ const FREE: &[&str] = &[
     "POST /v1/message-kinds/{kind}/publish",
     "POST /v1/message-kinds/{kind}/test",
     "PUT /v1/message-rules",
+    "POST /v1/message-rules/waiting-prices",
     "PUT /v1/message-setup",
     "POST /v1/message-stops/{id}/lift",
     "POST /v1/people/{id}/attachments",

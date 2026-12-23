@@ -517,6 +517,27 @@ async fn an_answer_about_old_prices_counts_for_what_was_known(pool: PgPool) {
     assert_eq!((told().await, waits().await["count"].clone()), (1, json!(1)));
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_user_hears_of_another_role_and_not_of_another_name(pool: PgPool) {
+    let p = place(pool).await;
+    p.sends().await;
+    let admin = Browser::staff(&p.app, "mo@example.com", &[("Administrator", None)]).await;
+    Browser::staff(&p.app, "kai@example.com", &[("Front desk", None)]).await;
+    let change = async |body: Value| {
+        let all = admin.get("/v1/staff").await.body;
+        let kai = all.as_array().unwrap().iter().find(|s| s["email"] == "kai@example.com").unwrap().clone();
+        let r = admin.send("PATCH", &format!("/v1/staff/{}", kai["id"].as_str().unwrap()), kai["version"].as_i64(), Some(body)).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        go(&p).await;
+        log(&p).await
+    };
+    assert_eq!(change(json!({ "name": "Kai Reyes" })).await, []);
+    let role: Uuid = p.one("SELECT id FROM platform.role WHERE name = 'Club manager'").await;
+    let sent = change(json!({ "roles": [{ "role_id": role, "clubs": [p.club] }] })).await;
+    assert_eq!(sent, [("staff_role_changed".into(), "sent".into(), Some("kai@example.com".into()))]);
+    assert!(newest(&p).await["text"].as_str().unwrap().contains("Club manager"));
+}
+
 /// Everybody reads who writes to them and why, and nobody is called a member who is none.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_message_says_truthfully_why_it_comes(pool: PgPool) {

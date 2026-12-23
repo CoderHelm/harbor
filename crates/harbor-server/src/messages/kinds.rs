@@ -257,7 +257,9 @@ pub static KINDS: &[Kind] = &[
     kind("guest_pass", GUESTS, "Guest pass", "When a guest with an email is expected", "guest.added", About::Guest).needs(&["comes_on"]),
     kind("member_referred", GUESTS, "Referral joined", "When someone they referred joins", "referral.joined", About::Person).none_yet(),
     kind("staff_invited", STAFF, "Invitation", "When someone is given access", "staff.invited", About::Staff).needs(&["link:office"]).urgent(),
-    kind("staff_role_changed", STAFF, "Access changed", "When a role is given or taken", "staff.changed", About::Staff).urgent(),
+    kind("staff_role_changed", STAFF, "Access changed", "When a role is given or taken", "staff.changed", About::Staff)
+        .only(|d| d["changed"].as_array().is_some_and(|c| c.iter().any(|w| w == "roles")))
+        .urgent(),
     kind("staff_day", STAFF, "Daily to do list", "Every morning when something needs attention", "staff.day_began", About::Day).needs(&["to_do"]).off(),
     kind("staff_dispute", STAFF, "Payment disputed", "When a payer disputes a payment with their bank", "dispute.open", About::Payment).needs(&["amount"]),
     kind("gathered", AROUND, "Daily summary", "The morning after a day with many messages", "", About::Frame).needs(&["messages"]),
@@ -477,7 +479,8 @@ mod tests {
             let parts = name.split_once('.').map(|(thing, what)| (format!("\"{thing}.{{"), format!("\"{what}\"")));
             files.iter().any(|f| f.contains(&format!("\"{name}\"")) || parts.as_ref().is_some_and(|(thing, what)| f.contains(thing) && f.contains(what)))
         };
-        let never: Vec<_> = KINDS.iter().filter(|k| k.sent && !sends(k)).map(|k| k.key).collect();
+        let listed = |k: &Kind| k.event.is_empty() || crate::events::MADE.contains(&k.event);
+        let never: Vec<_> = KINDS.iter().filter(|k| k.sent && !(sends(k) && listed(k))).map(|k| k.key).collect();
         assert_eq!(never, Vec::<&str>::new(), "shown, and no line sends it: mark it none_yet()");
         let hidden: Vec<_> = KINDS.iter().filter(|k| !k.sent && sends(k)).map(|k| k.key).collect();
         assert_eq!(hidden, Vec::<&str>::new(), "sent, and still marked none_yet()");

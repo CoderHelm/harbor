@@ -1193,7 +1193,7 @@ mod tests {
             electronic: None,
         };
         assert_eq!(link("email", Some("ada@example.com")).how(), "With a link that Harbor sent to ada@example.com, asked for by Marta Quill");
-        assert!(link("by_hand", None).how().contains("Marta Quill passed on by hand"));
+        assert!(link("by_hand", None).how().starts_with("With a link that Marta Quill shared."));
         assert_eq!(link("desk", None).how(), "On a screen at the desk, with Marta Quill");
     }
 }

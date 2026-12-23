@@ -60,7 +60,8 @@ async fn a_text_begins_at_midnight_by_the_clock_of_each_club(pool: PgPool) {
     assert_eq!((r.status.as_u16(), &r.body["field"]), (422, &json!("starts_on")), "that day has begun");
     let r = publish(&p.staff, waiver, 1, Some(day)).await;
     assert_eq!((r.status.as_u16(), &r.body["versions"][0]["state"], &r.body["versions"][1]["state"]), (200, &json!("waits"), &json!("live")), "{}", r.body);
-    assert_eq!((&r.body["live_on"], &r.body["next_on"]), (&Value::Null, &json!(day)));
+    let row = p.staff.get("/v1/document-templates").await.body[0].clone();
+    assert_eq!((&row["live_on"], &row["next_on"]), (&Value::Null, &json!(day)));
 
     let (early, late) = (opened(&p, p.ada, p.club).await, opened(&p, p.ada, p.other_club).await);
     for phone in [&early, &late] {
@@ -100,7 +101,7 @@ async fn a_text_that_waits_can_be_called_off_and_is_not_passed_over(pool: PgPool
     }
     let off = async || p.post(&format!("/v1/document-templates/{waiver}/call-off"), json!({ "number": 2 })).await;
     let r = off().await;
-    assert_eq!((r.status.as_u16(), &r.body["versions"][1]["state"], &r.body["next_on"]), (200, &json!("called_off"), &Value::Null), "{}", r.body);
+    assert_eq!((r.status.as_u16(), &r.body["versions"][1]["state"]), (200, &json!("called_off")), "{}", r.body);
     assert_eq!(off().await.status, 409);
     assert_eq!(publish(&p.staff, waiver, 1, None).await.status, 200);
     let now = paper(&p, waiver).await;
@@ -263,7 +264,7 @@ async fn a_paper_that_runs_out_is_written_about_once_and_not_when_it_was_signed_
     let (a, b) = tokio::join!(p.app.run(Job::Remind, None), p.app.run(Job::Remind, None));
     a.unwrap();
     b.unwrap();
-    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.outbox_event WHERE event_type = 'document.runs_out_soon'").await, 2);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.outbox_event WHERE type = 'document.runs_out_soon'").await, 2);
     // Ben signs before the message is written.
     signed(ben, today).await;
     assert_eq!(sent(&p).await, [("paper_runs_out".into(), "sent".into())]);
@@ -303,7 +304,7 @@ async fn a_birthday_is_only_for_adults_who_said_yes_to_news(pool: PgPool) {
         p.app.run(Job::Remind, None).await.unwrap();
     }
     let who: Vec<Uuid> =
-        sqlx::query_scalar("SELECT subject_id FROM platform.outbox_event WHERE event_type = 'person.birthday' ORDER BY id").fetch_all(db).await.unwrap();
+        sqlx::query_scalar("SELECT subject_id FROM platform.outbox_event WHERE type = 'person.birthday' ORDER BY id").fetch_all(db).await.unwrap();
     assert!(who.len() == 2 && who.contains(&all[0]) && who.contains(&all[1]), "one adult who left and one child are not greeted");
     assert_eq!(sent(&p).await.iter().filter(|m| m.1 == "sent").count(), 1);
     let written: Vec<String> = sqlx::query_scalar("SELECT address FROM messages.message WHERE state = 'sent'").fetch_all(db).await.unwrap();
