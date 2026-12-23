@@ -22,6 +22,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version, looked, refused};
 use crate::error::{Error, Problem, Result};
 use crate::keeping::{self, Signer};
+use crate::memberships::{Priced, prices_of};
 use crate::pdf;
 use crate::people;
 use crate::texts::{self, PaperReview};
@@ -1065,29 +1066,31 @@ pub async fn values(
     }
     #[derive(FromRow)]
     struct Plan {
+        id: Uuid,
         plan: String,
         starts_on: NaiveDate,
         ends_on: Option<NaiveDate>,
         commitment_ends_on: Option<NaiveDate>,
-        amount: i64,
-        currency: String,
         frozen_from: Option<NaiveDate>,
         frozen_until: Option<NaiveDate>,
     }
     let plan: Option<Plan> = sqlx::query_as(
-        "SELECT pl.name AS plan, m.starts_on, m.ends_on, m.commitment_ends_on, a.currency::text AS currency, f.starts_on AS frozen_from, f.ends_on AS frozen_until,
-           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id))), 0)::bigint AS amount
-         FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN billing.account a ON a.id = m.account_id
+        "SELECT m.id, pl.name AS plan, m.starts_on, m.ends_on, m.commitment_ends_on, f.starts_on AS frozen_from, f.ends_on AS frozen_until
+         FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id
          LEFT JOIN LATERAL (SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = m.id ORDER BY starts_on DESC LIMIT 1) f ON true
          WHERE m.id = $2 OR ($2 IS NULL AND m.id IN (SELECT membership_id FROM memberships.membership_person WHERE person_id = $1))
          ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], m.state), m.starts_on DESC LIMIT 1",
     )
     .bind(person)
     .bind(membership)
-    .fetch_optional(db)
+    .fetch_optional(&mut *db)
     .await?;
     if let Some(p) = plan {
-        out.insert("price", format!("{} {}", harbor_core::money::format(p.amount, &p.currency), p.currency));
+        let price =
+            price_in_words(&Box::pin(prices_of(db, p.id)).await?, |minor, currency| format!("{} {currency}", harbor_core::money::format(minor, currency)));
+        if let Some(price) = price {
+            out.insert("price", price);
+        }
         out.insert("plan", p.plan);
         out.insert("starts_on", long(p.starts_on));
         for (word, day) in
@@ -1099,6 +1102,15 @@ pub async fn values(
         }
     }
     Ok(out)
+}
+
+/// A price that will be another one says so itself, so no text can leave that out:
+/// `79.00 USD (89.00 USD from February 1, 2027)`.
+pub fn price_in_words(prices: &[Priced], money: impl Fn(i64, &str) -> String) -> Option<String> {
+    let (now, later) = prices.split_first()?;
+    let now = money(now.amount_minor, &now.currency);
+    let later: Vec<String> = later.iter().map(|p| format!("{} from {}", money(p.amount_minor, &p.currency), long(p.on))).collect();
+    Some(if later.is_empty() { now } else { format!("{now} ({})", later.join(", then ")) })
 }
 
 pub fn long(day: NaiveDate) -> String {

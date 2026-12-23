@@ -4,7 +4,8 @@
 mod common;
 mod town;
 
-use common::desk::{Place, account, agrees, email, id, keyed, member, owe, person, place};
+use common::club::{self, ADA, BEN, CAM, DOT, NORTH, SOLO, SOUTH, day};
+use common::desk::{ALLOWED, Place, account, agrees, email, id, keyed, member, owe, person, place};
 use common::{Browser, Client, with_key};
 use harbor::app::Job;
 use harbor::outside::sign;
@@ -341,6 +342,42 @@ async fn every_question_for_what_comes_up_can_be_asked(pool: PgPool) {
     assert_eq!(kinds, ["method_ends_soon", "renews_soon"]);
     let card: String = p.one("SELECT body FROM messages.message WHERE kind = 'method_ends_soon'").await;
     assert!(!card.contains("4242") && card.contains("card"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_next_price_is_told_ahead_and_once(pool: PgPool) {
+    let c = club::open(pool).await;
+    let of = |id: &str| id.parse::<Uuid>().unwrap();
+    let staff = with_key(&c.app, ALLOWED).await;
+    let p = Place { app: c.app.clone(), staff, club: of(NORTH), other_club: of(SOUTH), desk: Uuid::nil(), plan: of(SOLO), ada: of(ADA), leo: of(DOT) };
+    p.sends().await;
+    for (who, at) in [(ADA, "ada@example.com"), (BEN, "ben@example.com"), (CAM, "cam@example.com")] {
+        email(&c.pool, of(who), at).await;
+    }
+    let price = |minor: i64, on: i64, until: Option<i64>| json!({ "kind": "price", "price_minor": minor, "price_reason": "promotion", "on": day(on), "until": until.map(day) });
+    let (ada, ben, cam) = (c.old(SOLO, ADA, 7900, -40, None).await, c.old(SOLO, BEN, 7900, -40, None).await, c.old(SOLO, CAM, 7900, -40, None).await);
+    c.made(&ada, price(8900, 20, None)).await;
+    c.made(&ben, price(4900, 0, Some(9))).await;
+    // Further ahead than the club writes.
+    c.made(&cam, price(8900, 45, None)).await;
+    let told = async || -> Vec<(String, String)> {
+        p.app.run(Job::Remind, None).await.unwrap();
+        go(&p).await;
+        sqlx::query_as("SELECT address, body FROM messages.message WHERE kind = 'price_will_change' ORDER BY address").fetch_all(&c.pool).await.unwrap()
+    };
+    let first = told().await;
+    assert_eq!(first.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["ada@example.com", "ben@example.com"]);
+    let long = |offset: i64| harbor::documents::long(day(offset).parse().unwrap());
+    for ((_, body), words) in first.iter().zip([["$79.00".to_string(), "$89.00".into(), long(20)], ["$49.00".into(), "$79.00".into(), long(10)]]) {
+        assert!(words.iter().all(|w| body.contains(w)), "{words:?}: {body}");
+    }
+    assert_eq!(told().await.len(), 2, "once for each price");
+
+    // Any other message that names the price names the next one too.
+    happens(&p, "membership.joined", ("membership", of(&ada)), json!({ "club_id": p.club })).await;
+    go(&p).await;
+    let text = newest(&p).await["text"].as_str().unwrap().to_string();
+    assert!(text.contains(&format!("$79.00 ($89.00 from {})", long(20))), "{text}");
 }
 
 /// Everybody reads who writes to them and why, and nobody is called a member who is none.

@@ -12,8 +12,9 @@ use uuid::Uuid;
 use super::kinds::{self, About};
 use super::text::Values;
 use crate::access::Club;
-use crate::documents::{home_club, long};
+use crate::documents::{home_club, long, price_in_words};
 use crate::error::Result;
+use crate::memberships::prices_of;
 
 /// Something that happened, as a message sees it.
 #[derive(Clone)]
@@ -148,25 +149,18 @@ async fn membership(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>
         starts_on: NaiveDate,
         ends_on: Option<NaiveDate>,
         commitment_ends_on: Option<NaiveDate>,
-        currency: String,
-        price: i64,
         frozen_from: Option<NaiveDate>,
         frozen_until: Option<NaiveDate>,
         people: Vec<String>,
-        next_price: Option<i64>,
-        next_on: Option<NaiveDate>,
     }
     let Some(id) = e.subject("membership", "membership_id") else { return Ok(None) };
     let row: Option<Row> = sqlx::query_as(
         "WITH d AS (SELECT (now() AT TIME ZONE c.time_zone)::date AS today, m.id FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id WHERE m.id = $1)
-         SELECT m.club_id, a.person_id AS payer, pl.name AS plan, m.starts_on, m.ends_on, m.commitment_ends_on, a.currency::text AS currency, f.starts_on AS frozen_from, f.ends_on AS frozen_until,
-           coalesce((SELECT sum(amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= d.today AND (l.ends_on IS NULL OR l.ends_on >= d.today)), 0)::bigint AS price,
+         SELECT m.club_id, a.person_id AS payer, pl.name AS plan, m.starts_on, m.ends_on, m.commitment_ends_on, f.starts_on AS frozen_from, f.ends_on AS frozen_until,
            ARRAY(SELECT coalesce(p.preferred_name, p.first_name) FROM memberships.membership_person mp JOIN people.person p ON p.id = mp.person_id
-             WHERE mp.membership_id = m.id AND (mp.ends_on IS NULL OR mp.ends_on >= d.today) ORDER BY (mp.role = 'holder') DESC, p.birth_date, p.id) AS people,
-           n.on_day AS next_on, (SELECT sum(amount_minor)::bigint FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= n.on_day AND (l.ends_on IS NULL OR l.ends_on >= n.on_day)) AS next_price
+             WHERE mp.membership_id = m.id AND (mp.ends_on IS NULL OR mp.ends_on >= d.today) ORDER BY (mp.role = 'holder') DESC, p.birth_date, p.id) AS people
          FROM d JOIN memberships.membership m ON m.id = d.id JOIN catalog.plan pl ON pl.id = m.plan_id JOIN billing.account a ON a.id = m.account_id
-         LEFT JOIN LATERAL (SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = m.id AND (ends_on IS NULL OR ends_on >= d.today) ORDER BY starts_on LIMIT 1) f ON true
-         LEFT JOIN LATERAL (SELECT min(starts_on) AS on_day FROM memberships.membership_price_line WHERE membership_id = m.id AND starts_on > d.today) n ON true",
+         LEFT JOIN LATERAL (SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = m.id AND (ends_on IS NULL OR ends_on >= d.today) ORDER BY starts_on LIMIT 1) f ON true",
     )
     .bind(id)
     .fetch_optional(&mut *db)
@@ -176,15 +170,18 @@ async fn membership(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>
     let mut f = Facts::new(Some(r.club_id), To::Person(payer), Some(payer));
     f.say("for_whom", names(r.people.iter().map(|n| tame(n)).collect()));
     f.say("plan", tame(&r.plan));
-    f.say("price", (r.price > 0).then(|| money(r.price, &r.currency)));
+    let prices = Box::pin(prices_of(&mut *db, id)).await?;
+    if prices.iter().any(|p| p.amount_minor > 0) {
+        f.say("price", price_in_words(&prices, money));
+    }
     f.say("starts_on", long(r.starts_on));
     f.say("ends_on", r.ends_on.map(long));
     f.say("commitment_ends_on", r.commitment_ends_on.map(long));
     f.say("frozen_from", r.frozen_from.map(long));
     f.say("frozen_until", r.frozen_until.map(long));
-    f.say("old_price", money(r.price, &r.currency));
-    f.say("new_price", r.next_price.map(|p| money(p, &r.currency)));
-    f.say("changes_on", r.next_on.map(long));
+    f.say("old_price", prices.first().map(|p| money(p.amount_minor, &p.currency)));
+    f.say("new_price", prices.get(1).map(|p| money(p.amount_minor, &p.currency)));
+    f.say("changes_on", prices.get(1).map(|p| long(p.on)));
     Ok(Some(f))
 }
 

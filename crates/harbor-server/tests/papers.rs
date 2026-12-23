@@ -3,8 +3,9 @@
 
 mod common;
 
-use common::desk::{Place, agrees, id, member, place};
-use common::{Client, Reply};
+use common::club::{self, ADA, BEN, CAM, Club, DOT, EVE, FAMILY, NORTH, SOLO, SOUTH, day};
+use common::desk::{ALLOWED, Place, agrees, id, member, place};
+use common::{Client, Reply, with_key};
 use harbor::app::Job;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -228,4 +229,113 @@ async fn files_are_kept_and_taken_off(pool: PgPool) {
     assert_eq!(p.post(&format!("/v1/attachments/{file}/remove"), json!({ "why": " " })).await.status, 422);
     assert_eq!(p.post(&format!("/v1/attachments/{file}/remove"), json!({ "why": "Added to the wrong person" })).await.status, 204);
     assert_eq!((papers().await, p.staff.get(&format!("/v1/attachments/{file}/file")).await.status.as_u16()), (json!([]), 404));
+}
+
+/// A contract everybody signs, at the club memberships are changed in.
+async fn contracts(c: &Club) -> (Place, Uuid) {
+    let of = |id: &str| id.parse::<Uuid>().unwrap();
+    let staff = with_key(&c.app, ALLOWED).await;
+    let p = Place { app: c.app.clone(), staff, club: of(NORTH), other_club: of(SOUTH), desk: Uuid::nil(), plan: of(SOLO), ada: of(ADA), leo: of(DOT) };
+    let contract = p.template("contract", "{{plan}} at {{price}}", "{{full_name}} pays {{price}} a month from {{starts_on}}.", json!([])).await;
+    asks(&p, contract, json!({})).await;
+    (p, contract)
+}
+
+/// The paper this person is asked to sign, and the page it is on.
+async fn to_sign(p: &Place, person: &str) -> (Client, Value) {
+    let made = link(p, person.parse().unwrap(), json!({ "club_id": NORTH })).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let phone = holder(p, &made.body);
+    let paper = phone.get("/v1/sign").await.body["papers"][0].clone();
+    (phone, paper)
+}
+
+fn long(offset: i64) -> String {
+    harbor::documents::long(day(offset).parse().unwrap())
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_contract_names_the_price_of_today_and_every_one_to_come(pool: PgPool) {
+    let c = club::open(pool).await;
+    let (p, _) = contracts(&c).await;
+    let says = async |who: &str| to_sign(&p, who).await.1["body"].as_str().unwrap().to_string();
+    let price = |minor: i64, more: Value| {
+        let mut change = json!({ "kind": "price", "price_minor": minor, "price_reason": "staff_override" });
+        change.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        change
+    };
+
+    // A price that begins next month is not added to the one of today, and not kept back either.
+    let ada = c.old(SOLO, ADA, 7900, -40, None).await;
+    assert_eq!(says(ADA).await, format!("Ada Moss pays 79.00 USD a month from {}.", long(-40)));
+    c.made(&ada, price(8900, json!({ "on": day(20) }))).await;
+    assert_eq!(says(ADA).await, format!("Ada Moss pays 79.00 USD (89.00 USD from {}) a month from {}.", long(20), long(-40)));
+
+    // A price for a while ends, and then it is the usual one again.
+    let ben = c.old(SOLO, BEN, 7900, -40, None).await;
+    c.made(&ben, price(4900, json!({ "on": day(0), "until": day(9), "price_reason": "promotion" }))).await;
+    assert_eq!(says(BEN).await, format!("Ben Moss pays 49.00 USD (79.00 USD from {}) a month from {}.", long(10), long(-40)));
+
+    // One that begins later costs what it costs from its first day on.
+    c.join(FAMILY, CAM, &[], 12).await;
+    assert_eq!(says(CAM).await, format!("Cam Reed pays 129.00 USD a month from {}.", long(12)));
+
+    // No price is not a price of nothing.
+    sqlx::query("DELETE FROM memberships.membership_price_line WHERE membership_id IN (SELECT membership_id FROM memberships.membership_person WHERE person_id = $1::uuid)")
+        .bind(EVE)
+        .execute(&c.pool)
+        .await
+        .unwrap();
+    assert!(says(EVE).await.starts_with("Eve Lund pays not recorded a month"), "nobody signs a gap");
+
+    // A letter is filled in the same way.
+    let letter = p.template("letter", "Your price", "You pay {{price}}.", json!([])).await;
+    p.made("/v1/letter-rules", json!({ "event_type": "membership.state_changed:active", "template_id": letter })).await;
+    p.app.run(Job::Route, None).await.unwrap();
+    let mut tx = c.pool.begin().await.unwrap();
+    let happened = harbor::change::event(&mut tx, &json!({}), "membership.state_changed", ("membership", ada.parse().unwrap()), 90, json!({ "to": "active" }));
+    happened.await.unwrap();
+    tx.commit().await.unwrap();
+    p.app.run(Job::Route, None).await.unwrap();
+    assert_eq!(p.one::<String>("SELECT body FROM documents.document WHERE kind = 'letter'").await, format!("You pay 79.00 USD (89.00 USD from {}).", long(20)));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_was_signed_stays_what_it_was(pool: PgPool) {
+    let c = club::open(pool).await;
+    let (p, contract) = contracts(&c).await;
+    let ada = c.old(SOLO, ADA, 7900, -40, None).await;
+    let (phone, before) = to_sign(&p, ADA).await;
+    agrees(&phone).await;
+    let price = |minor: i64| json!({ "kind": "price", "price_minor": minor, "price_reason": "staff_override", "on": day(0) });
+
+    // A price changed while the page was open: what is signed is what was read, or nothing is.
+    c.made(&ada, price(8900)).await;
+    assert_eq!(phone.send("POST", "/v1/sign", Some(signature(&before, json!({})))).await.status, 409);
+    let paper = phone.get("/v1/sign").await.body["papers"][0].clone();
+    assert_eq!(paper["title"], "Solo at 89.00 USD");
+    let signed = phone.send("POST", "/v1/sign", Some(signature(&paper, json!({})))).await;
+    assert_eq!(signed.status, 200, "{}", signed.body);
+    let kept = async || -> (String, String, String, String) {
+        sqlx::query_as("SELECT title, body, text_sha256, file_sha256 FROM documents.document WHERE kind = 'contract'").fetch_one(&c.pool).await.unwrap()
+    };
+    let (was, doc) = (kept().await, p.one::<Uuid>("SELECT id FROM documents.document WHERE kind = 'contract'").await);
+    let file = p.staff.get(&format!("/v1/documents/{doc}/file")).await.bytes;
+    assert_eq!((was.0.as_str(), was.1.contains("pays 89.00 USD a month"), &json!(was.2)), ("Solo at 89.00 USD", true, &paper["text_sha256"]));
+
+    // Then the price, the name and the text of the contract all change.
+    c.made(&ada, price(9900)).await;
+    sqlx::query("UPDATE people.person SET first_name = 'Adele' WHERE id = $1::uuid").bind(ADA).execute(&c.pool).await.unwrap();
+    let path = format!("/v1/document-templates/{contract}");
+    let saved = p.if_match(0, "PUT", &format!("{path}/draft"), json!({ "title": "New at {{price}}", "body": "{{price}}, and other words." })).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let out = p.if_match(1, "POST", &format!("{path}/publish"), json!({})).await;
+    assert_eq!(out.status, 200, "{}", out.body);
+    p.app.run(Job::Route, None).await.unwrap();
+    p.app.run(Job::Keep, None).await.unwrap();
+
+    assert_eq!(kept().await, was);
+    assert_eq!(p.staff.get(&format!("/v1/documents/{doc}/file")).await.bytes, file, "the file is the one that was signed");
+    let page = phone.get("/v1/sign").await.body["papers"][0].clone();
+    assert_eq!((&page["title"], &page["body"], &page["text_sha256"]), (&paper["title"], &paper["body"], &paper["text_sha256"]));
 }

@@ -25,6 +25,12 @@ From then on Harbor asks everybody it is meant for, and shows who has not signed
 
 Start a line with `#` for a heading and with `-` for a list. Put two stars around words to make them bold, such as `**at your own risk**`. The page people sign and the signed copy show it the same way.
 
+## Fill in a name or a price
+
+Choose a field from **Insert a field**, such as the name, the plan or the price. It is filled in when the page is opened, and the signed copy keeps what it said then.
+
+If a new price is already planned, the price names it with its day, such as `79.00 USD (89.00 USD from February 1, 2027)`. If something was never recorded, the paper says `not recorded`.
+
 ## Change a text from a day on
 
 When you press **Publish**, write a **Start date**. The new text begins at midnight at each club, and until then people sign the one before. Under **Published versions** you can press **Cancel version** until that day has come at the first club.

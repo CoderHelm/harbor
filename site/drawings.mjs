@@ -41,7 +41,7 @@ const lanes = [
   ["jobs/", { icon: "clock", name: "Worker", says: "Does longer work" }, { icon: "data", name: "Database", says: "What the club has" }],
   ["directory/requests/", { icon: "key", name: "Directory", says: "Looks people up" }, { icon: "people", name: "Your directory", says: "Or Cognito" }],
   ["events/", { icon: "send", name: "Relay", says: "Passes events on" }, { icon: "gateway", name: "EventBridge", says: "For your programs" }],
-  ["outgoing/", { icon: "send", name: "Courier", says: "Sends messages" }, { icon: "people", name: "Email, webhooks", says: "Members, programs" }],
+  ["outgoing/", { icon: "send", name: "Courier", says: "Sends messages" }, { icon: "people", name: "Email", says: "And webhooks" }],
   ["payments/asks/", { icon: "card", name: "Payments", says: "Passes charges on" }, { icon: "bank", name: "Provider", says: "Charges members" }],
 ];
 const bucket = { icon: "files", name: "File bucket", says: "The API and the worker", main: true };

@@ -1,6 +1,6 @@
 //! What is coming up: once for each thing and each time, as an event like any other.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use chrono::{Days, Months, NaiveDate, Timelike, Utc};
 use serde_json::{Value, json};
@@ -13,6 +13,7 @@ use crate::app::App;
 use crate::change::event;
 use crate::documents;
 use crate::error::Result;
+use crate::memberships;
 
 struct Coming {
     kind: &'static str,
@@ -55,19 +56,6 @@ const COMING: &[Coming] = &[
            FROM memberships.membership m JOIN sending s ON s.club_id = m.club_id
            WHERE m.state IN ('active', 'frozen') AND m.ends_on IS NULL AND m.starts_on <= m.commitment_ends_on - $2::int
              AND s.today BETWEEN m.commitment_ends_on - $2::int AND m.commitment_ends_on AND m.commitment_ends_on - $2::int >= s.since",
-    },
-    // A price decided late is written about at once.
-    Coming {
-        kind: "price_will_change",
-        event: "membership.price_changes_soon",
-        subject: "membership",
-        find: "SELECT m.id, n.starts_on::text AS due, jsonb_build_object('club_id', m.club_id) AS data
-           FROM memberships.membership m JOIN sending s ON s.club_id = m.club_id
-           CROSS JOIN LATERAL (SELECT starts_on, max(created_at)::date AS known FROM memberships.membership_price_line WHERE membership_id = m.id AND starts_on > s.today GROUP BY 1 ORDER BY 1 LIMIT 1) n
-           CROSS JOIN LATERAL (SELECT sum(amount_minor) FILTER (WHERE starts_on <= s.today AND (ends_on IS NULL OR ends_on >= s.today)) AS was,
-             sum(amount_minor) FILTER (WHERE starts_on <= n.starts_on AND (ends_on IS NULL OR ends_on >= n.starts_on)) AS will FROM memberships.membership_price_line WHERE membership_id = m.id) p
-           WHERE m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= n.starts_on) AND p.was <> p.will AND s.today >= n.starts_on - s.price_days
-             AND greatest(n.starts_on - s.price_days, n.known) >= s.since AND $2::int IS NOT NULL",
     },
     // A course has its own message before the first day, so its classes are not reminded of one by one.
     Coming {
@@ -170,6 +158,9 @@ pub async fn run(app: &App) -> Result<()> {
         }
         tx.commit().await?;
     }
+    if kinds.iter().any(|k| k.key == "price_will_change" && k.on) {
+        prices_change(app, &actor).await?;
+    }
     if let Some(k) = kinds.iter().find(|k| k.key == "paper_runs_out" && k.on) {
         papers_run_out(app, &actor, k.ahead.unwrap_or(0)).await?;
     }
@@ -177,6 +168,48 @@ pub async fn run(app: &App) -> Result<()> {
         staff_day(app, &actor).await?;
     }
     Ok(())
+}
+
+/// The next price of each membership that will have another one, also when a price for a while ends. A price
+/// decided late is written about at once. A new plan brings its price along and has a message of its own.
+async fn prices_change(app: &App, actor: &Value) -> Result<()> {
+    let mut after = Uuid::nil();
+    loop {
+        let some: Vec<(Uuid, Uuid, i32, NaiveDate, NaiveDate)> = sqlx::query_as(crate::db::fixed(format!(
+            "{SENDING} SELECT m.id, m.club_id, s.price_days, s.today, s.since FROM memberships.membership m JOIN sending s ON s.club_id = m.club_id
+             WHERE m.id > $1 AND m.state <> 'ended' AND (
+               EXISTS (SELECT 1 FROM memberships.membership_change c WHERE c.membership_id = m.id AND c.state = 'scheduled' AND c.effective_on BETWEEN s.today + 1 AND s.today + s.price_days)
+               OR EXISTS (SELECT 1 FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on BETWEEN s.today AND s.today + s.price_days - 1)
+               OR EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.membership_id = m.id
+                 AND (b.starts_on BETWEEN s.today + 1 AND s.today + s.price_days OR b.ends_on BETWEEN s.today AND s.today + s.price_days - 1)))
+             ORDER BY m.id LIMIT 500"
+        )))
+        .bind(after)
+        .fetch_all(&app.pool)
+        .await?;
+        let Some(last) = some.last() else { return Ok(()) };
+        after = last.0;
+        let mut tx = app.pool.begin().await?;
+        let ids: Vec<Uuid> = some.iter().map(|m| m.0).collect();
+        let mut prices: HashMap<Uuid, _> = memberships::prices(&mut tx, &ids).await?.into_iter().collect();
+        for (id, club, ahead, today, since) in some {
+            let prices = match prices.remove(&id) {
+                Some(Ok(prices)) => prices,
+                Some(Err(e)) => {
+                    tracing::error!(error = %e, membership = %id, "nobody was told of its next price");
+                    continue;
+                }
+                None => continue,
+            };
+            let [now, next, ..] = prices.as_slice() else { continue };
+            let due = next.on - Days::new(ahead.unsigned_abs().into());
+            let told_from = next.known_on.map_or(due, |k| k.max(due));
+            if now.plan_id == next.plan_id && today >= due && told_from >= since && first_time(&mut tx, "price_will_change", id, &next.on.to_string()).await? {
+                event(&mut tx, actor, "membership.price_changes_soon", ("membership", id), 1, json!({ "club_id": club })).await?;
+            }
+        }
+        tx.commit().await?;
+    }
 }
 
 /// Once a day at each club: which signed papers have to be signed again soon. Papers of one person that run out on one
