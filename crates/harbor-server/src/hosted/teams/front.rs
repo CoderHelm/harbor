@@ -39,6 +39,7 @@ pub const OPEN: &[&str] = &[
     "activity-groups",
     "appointments",
     "audit-log",
+    "audit-log.csv",
     "billing",
     "blocks",
     "booking-rules",
