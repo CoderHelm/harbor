@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type PointerEvent, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
-import { today } from "../../format";
+import { date, today } from "../../format";
 import { Area, Button, Choose, DateField, Failed, Field, LinkButton, Loading, Logo, TextButton, Tick } from "../../ui";
 import { save, useChange } from "./common";
 import { Words } from "./words";

@@ -44,7 +44,7 @@ function MemberNow({ card, answer, club, point, onRead, onSell, onDone }: { card
         <Face id={card.person_id} name={name} photo={card.photo} large />
         <div>
           <h2 className="desk-name">{name}</h2>
-          <p className="desk-about">{[card.goes_by && `Goes by ${card.goes_by}`, plan ?? (none(reason) && "No membership"), card.age != null && card.age < 18 && `${card.age} years old`, card.home_club !== club.name && card.home_club].filter(Boolean).join(", ")}</p>
+          <p className="desk-about">{[card.goes_by && `Goes by ${card.goes_by}`, plan ?? (reason === "ended" && "No membership"), card.age != null && card.age < 18 && `${card.age} years old`, card.home_club !== club.name && card.home_club].filter(Boolean).join(", ")}</p>
           <p className={`desk-word ${look}`}>{word}</p>
           {said && <p className="desk-why">{said}</p>}
           <div className="actions" ref={main}>

@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
-import { signIn } from "./sign-in";
+import { link, signIn } from "./sign-in";
 
 type Card = { person_id: string; first_name: string; last_name: string; age: number; decision: { allowed: boolean; reason: string } };
 let context: BrowserContext;
@@ -136,6 +136,11 @@ test("somebody without a card is found by name and let in with the keyboard alon
   await pictures("desk-found");
   await page.keyboard.press("Enter");
   await expect(page.locator(".desk-word", { hasText: "Ask first" })).toBeVisible();
+  // Signing is what puts it right, so that is the one black button, and the paper is named once.
+  const now = page.getByRole("article", { name: nameOf(child) });
+  await expect(now.locator(".button.main")).toHaveText(["Sign here"]);
+  await expect(now.getByRole("button", { name: "Send by email" })).toBeVisible();
+  await expect(now.getByText(/is not signed\./)).toHaveCount(1);
   await axe();
   await pictures("desk-ask-first");
   await page.getByRole("button", { name: "Let in anyway" }).press("Enter");
@@ -146,6 +151,34 @@ test("somebody without a card is found by name and let in with the keyboard alon
   await page.keyboard.press("Enter");
   await expect(page.getByText("Let in", { exact: true })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Latest" })).toContainText("A parent is parking the car");
+  // Coming in changes nothing about the paper, so it is still there to do.
+  await expect(page.getByRole("region", { name: "To do" }).getByRole("button", { name: "Sign here" })).toBeVisible();
+});
+
+test("the one black button is what puts it right, and there is none when nothing here does", async () => {
+  const id = member.person_id, card = await get<Card & { todos: unknown[]; payers: { person_id: string; name: string }[] }>(`/v1/desk/people/${id}?club_id=${club}`);
+  const owes = { code: "owes", text: "Owes 129.00 USD.", about_id: id, amount_minor: 12_900, currency: "USD" }, unsigned = { code: "sign", text: "Pool rules is not signed.", about_id: id };
+  const cases = [
+    ["desk-owes", "owes", "A bill has not been paid. 129.00 USD is owed.", [owes, unsigned], ["Take payment"], /\$129\.00/],
+    ["desk-hours", "outside_hours", "Off peak starts at 14:00 today.", [], [], /Off peak/],
+    ["desk-paused", "frozen", "The membership is frozen.", [], [], /is frozen/],
+    ["desk-blocked", "blocked", "Blocked from coming in. Unpaid damage.", [], [], /Unpaid damage/],
+    ["desk-no-plan", "no_membership", "No membership.", [], ["Sell a membership"], /^No membership\.$/],
+  ] as const;
+  for (const [name, reason, words, todos, black, once] of cases) {
+    await page.route(`**/v1/desk/people/${id}*`, (route) => route.fulfill({ json: { ...card, todos, payers: [{ ...card.payers[0], person_id: id, name: nameOf(member), owes_minor: reason === "owes" ? 12_900 : 0 }], decision: { ...card.decision, allowed: false, reason, words } } }));
+    await openDesk();
+    await page.keyboard.type(nameOf(member));
+    await page.getByRole("option", { name: nameOf(member) }).first().click();
+    const now = page.getByRole("article", { name: nameOf(member) });
+    await expect(now.getByRole("button", { name: "Turn away" })).toBeVisible();
+    await expect(now.locator(".button.main")).toHaveText([...black]);
+    await expect(now.getByText(once)).toHaveCount(1);
+    await expect(now.getByRole("button", { name: "Let in anyway" })).toHaveCount(reason === "blocked" ? 0 : 1);
+    await axe();
+    await pictures(name);
+    await page.unroute(`**/v1/desk/people/${id}*`);
+  }
 });
 
 test("a card nobody has is said, and stays in the field", async () => {
@@ -303,7 +336,9 @@ test("a paper says who signed it, stops counting when somebody says so, and a ho
   await dialog.getByRole("button", { name: "Ask for it" }).click();
   await expect(dialog.getByRole("heading", { name: "Nothing can go yet" })).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(page.getByText("Somebody else has to agree")).toBeVisible();
+  await expect(page.getByText("You asked, so another person has to agree")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Agree", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Take it back" })).toBeVisible();
   await axe();
   await pictures("member-papers");
   const [zip] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Prepare" }).click().then(() => page.getByRole("link", { name: "Download", exact: true }).click({ timeout: 30_000 }))]);
@@ -335,6 +370,91 @@ test("a new text says who has to sign again before it is published", async () =>
   await axe();
 });
 
+const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+
+test("a text begins on a day, is called off before it, and an earlier one is taken up again", async () => {
+  const body = page.getByLabel("Text", { exact: true }), was = await body.inputValue();
+  await body.fill(`${was}\n\n# In the pool\n\nJuniors swim **only with an adult** beside them.`);
+  const reads = page.getByRole("region", { name: "How it reads" });
+  await expect(reads.getByRole("strong").filter({ hasText: "only with an adult" })).toBeVisible();
+  await expect(reads.getByRole("heading", { name: "In the pool" })).toBeVisible();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByRole("button", { name: "Publish", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  // A day that has come somewhere is refused, and the dialog says why.
+  await dialog.getByLabel("First day").fill(inDays(-3));
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(dialog.locator(".wrong")).toBeVisible();
+  await dialog.getByLabel("First day").fill(inDays(10));
+  await axe();
+  await pictures("text-publish");
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByText(/Version 2 is in use since .+ Version 3 begins on /)).toBeVisible();
+  await axe();
+  await pictures("text-waits");
+  await page.getByRole("button", { name: "Call off" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Call it off" }).click();
+  await expect(page.getByText(/^Called off before its day/)).toBeVisible();
+  await page.getByRole("button", { name: "Read version 1" }).click();
+  await expect(dialog.getByRole("heading", { name: "Waiver for juniors", exact: true })).toBeVisible();
+  await axe();
+  await pictures("text-earlier");
+  await dialog.getByRole("button", { name: "Start a draft from it" }).click();
+  await expect(page.getByLabel("Title")).toHaveValue("Waiver for juniors");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("This draft is", { exact: false })).toBeVisible();
+});
+
+test("where a club wants it, a second person reads a text before it is published", async ({ browser }) => {
+  const other = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" }), second = await other.newPage();
+  // Whoever hands out a role has just signed in.
+  const email = "ada.brandt@example.com", way = link(email, "Ada Brandt"), fresh = await browser.newContext(), boss = await fresh.newPage();
+  await signIn(boss);
+  const all = async <T>(path: string): Promise<T> => (await boss.request.get(path)).json();
+  const ada = (await all<{ id: string; email: string; version: number }[]>("/v1/staff")).find((s) => s.email === email)!;
+  const role = (await all<{ id: string; name: string }[]>("/v1/roles")).find((r) => r.name === "Administrator")!;
+  const given = await boss.request.patch(`/v1/staff/${ada.id}`, { headers: { "x-harbor-request": "1", "Idempotency-Key": crypto.randomUUID(), "If-Match": `"${ada.version}"` }, data: { roles: [{ role_id: role.id }] } });
+  expect(given.ok(), await given.text()).toBe(true);
+  await fresh.close();
+  await second.goto(way);
+  await expect(second.getByRole("heading", { level: 1 })).toBeVisible();
+  const text = page.url();
+  await page.goto("/documents/texts");
+  const rule = (on: Page) => on.getByRole("heading", { name: "Before a text is published" }).locator("xpath=ancestor::section");
+  await rule(page).getByRole("button", { name: "Change" }).click();
+  await axe();
+  await pictures("second-person");
+  await page.getByRole("dialog").getByRole("button", { name: "Ask for a second person" }).click();
+  await expect(rule(page).getByText("A second person has to approve it.")).toBeVisible();
+  await page.goto(text);
+  await expect(page.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Ask for approval" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/What they should know/).fill("Back to the shorter one");
+  await axe();
+  await dialog.getByRole("button", { name: "Ask", exact: true }).click();
+  await expect(page.getByText("Somebody else has to read this")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  await pictures("text-asked");
+  await second.goto(text);
+  await expect(second.getByText("Grace Lin asks you to read this")).toBeVisible();
+  await axe(second);
+  await pictures("text-review", second);
+  await second.getByRole("button", { name: "Approve" }).click();
+  await expect(second.getByText("Ada Brandt approved this text")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByText("Version 4 is in use.")).toBeVisible();
+  // Switching it off asks for somebody who signed in a moment ago, and Ada just did.
+  await second.goto("/documents/texts");
+  await rule(second).getByRole("button", { name: "Change" }).click();
+  await second.getByRole("dialog").getByRole("button", { name: "Let one person publish" }).click();
+  await expect(rule(second).getByText("Whoever may write texts can publish them alone.")).toBeVisible();
+  await other.close();
+});
+
 test("the words of a message are changed, seen, published and brought back", async () => {
   await page.goto("/messages/texts");
   await page.getByRole("link", { name: "Booking confirmed" }).click();
@@ -362,6 +482,24 @@ test("the words of a message are changed, seen, published and brought back", asy
   await page.getByRole("button", { name: "Go back to the text that comes with Harbor" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Use it" }).click();
   await expect(page.getByText("This is the text that comes with Harbor.")).toBeVisible();
+});
+
+test("a message begins on a day, and is called off before it", async () => {
+  await page.goto("/messages/texts/welcome");
+  await page.getByLabel("Subject").fill("Good to have you with us");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("First day").fill(inDays(10));
+  await axe();
+  await pictures("message-publish");
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByText(/^Begins on /)).toBeVisible();
+  await pictures("message-waits");
+  await page.getByRole("button", { name: "Call off" }).click();
+  await dialog.getByRole("button", { name: "Call it off" }).click();
+  await expect(page.getByText(/^Called off, published /)).toBeVisible();
+  await axe();
 });
 
 test("eight finished emails, on a phone and a computer, light and dark", async () => {

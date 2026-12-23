@@ -2047,6 +2047,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/document-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether a second person has to approve a paper before it is published. */
+        get: operations["readPaperApproval"];
+        /** Ask for a second person before every paper, or stop asking. To stop takes somebody who signed in a moment ago. */
+        put: operations["changePaperApproval"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/document-keeping": {
         parameters: {
             query?: never;
@@ -2156,6 +2174,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/document-templates/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve the draft you read, or send it back. The answer is for exactly that text, and nobody approves their own words. */
+        post: operations["answerPaperApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/document-templates/{id}/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask a second person to read the draft. */
+        post: operations["askPaperApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/document-templates/{id}/call-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Call off a published version before its day. What is in effect stays. */
+        post: operations["callOffPaper"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/document-templates/{id}/draft": {
         parameters: {
             query?: never;
@@ -2183,7 +2252,7 @@ export interface paths {
         /** What publishing the draft would ask of people. */
         get: operations["previewPublish"];
         put?: never;
-        /** Publish the draft. From then on it is fixed, and everybody new signs this text. */
+        /** Publish the draft, now or from a later day. From then on it is fixed, and everybody new signs this text. */
         post: operations["publishTemplate"];
         delete?: never;
         options?: never;
@@ -3754,6 +3823,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/message-kinds/{kind}/call-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Call off a published text before its day. What is sent now stays. */
+        post: operations["callOffMessageText"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/message-kinds/{kind}/draft": {
         parameters: {
             query?: never;
@@ -3814,7 +3900,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send the draft from now on. It is refused while a word is unknown or something it must say is missing. */
+        /** Send the draft from now on, or from a later day. It is refused while a word is unknown or something it must say is missing. */
         post: operations["publishMessageText"];
         delete?: never;
         options?: never;
@@ -7194,6 +7280,11 @@ export interface components {
              */
             scopes?: string[];
         };
+        ApprovalAnswer: {
+            approved: boolean;
+            /** @description What should change. Needed to send it back. */
+            note?: string | null;
+        };
         Approver: {
             /** Format: uuid */
             id: string;
@@ -7221,6 +7312,10 @@ export interface components {
              * @description Who cannot teach it.
              */
             instructor_id: string;
+            note?: string | null;
+        };
+        AskForApproval: {
+            /** @description What the second person should know. */
             note?: string | null;
         };
         AskNow: {
@@ -7634,6 +7729,17 @@ export interface components {
             /** Format: int32 */
             minutes: number;
             starts_local: string;
+        };
+        CallOffMessageText: {
+            /** Format: uuid */
+            club_id?: string | null;
+            language: string;
+            /** Format: int32 */
+            number: number;
+        };
+        CallOffPaper: {
+            /** Format: int32 */
+            number: number;
         };
         CancelBooking: {
             /** @description Why staff let a late cancel go without its cost. */
@@ -8365,6 +8471,8 @@ export interface components {
         ContentKind: {
             about: string;
             code: string;
+            /** @description It is written somewhere else now. What is here can be read and no longer changed. */
+            ended?: boolean;
             fields: components["schemas"]["ContentField"][];
             /** @description One of them, such as "Plan". */
             name: string;
@@ -9073,12 +9181,15 @@ export interface components {
             signed_as?: string | null;
             /** @description A paper from before: the name of the system it was signed in. */
             signed_in?: string | null;
+            /** @description The name as it was typed or drawn. */
             signed_name?: string | null;
             /**
              * @description `email` when Harbor sent the link, `by_hand` when staff passed it on, `desk` on a screen at the desk, `before`
              *     when it was signed in the system the club used before and only written down here.
              */
             signed_through?: string | null;
+            /** @description Whoever the link was made for, by the name on record. */
+            signer?: string | null;
             /**
              * Format: date-time
              * @description Taken back or found wrong: it does not count from then on.
@@ -9605,6 +9716,13 @@ export interface components {
             /** Format: date-time */
             asked_at: string;
             asked_by?: string | null;
+            /**
+             * Format: uuid
+             * @description The member of staff who asked, or who made the key that did.
+             */
+            asked_by_id?: string | null;
+            /** @description Somebody else could agree, so whoever asked cannot. */
+            others_may_agree: boolean;
             why: string;
         };
         Forgetting: {
@@ -11119,6 +11237,13 @@ export interface components {
             /** Format: date-time */
             published_at: string;
             published_by?: string | null;
+            /**
+             * Format: date
+             * @description The first day it is sent, by the clock of each club. Empty is the moment it was published.
+             */
+            starts_on?: string | null;
+            /** @description `waits` for its day, `live`, `earlier` or `called_off`. */
+            state: string;
         };
         /** @description What came back about an address. */
         MessageWord: {
@@ -12543,6 +12668,15 @@ export interface components {
             /** @example Liability waiver */
             title: string;
         };
+        PaperApproval: {
+            /** @description Nobody publishes a paper that a second person has not approved. */
+            second_person: boolean;
+            /**
+             * Format: int32
+             * @description The version you read.
+             */
+            version: number;
+        };
         /** @description A paper signed in the system a club used before. */
         PaperBefore: {
             /** @description A guardian signed it for a child. */
@@ -12576,6 +12710,24 @@ export interface components {
             placed_by?: string | null;
             why: string;
         };
+        /** @description How far a draft is with a second person. */
+        PaperReview: {
+            /** @description What should change, in the words of whoever sent it back. */
+            answer_note?: string | null;
+            /** Format: date-time */
+            answered_at?: string | null;
+            answered_by?: string | null;
+            /** @description The last answer. Empty when there was none. */
+            approved?: boolean | null;
+            /** Format: date-time */
+            asked_at?: string | null;
+            asked_by?: string | null;
+            asked_note?: string | null;
+            /** @description The answer was given to exactly this text. */
+            same_text: boolean;
+            /** @description The ids of those who wrote in it. They cannot approve it. */
+            writers: unknown[];
+        };
         PaperToSign: {
             /** Format: int32 */
             age?: number | null;
@@ -12586,6 +12738,11 @@ export interface components {
              * @description The signed copy, once it is signed.
              */
             document_id?: string | null;
+            /**
+             * Format: date
+             * @description Since this day the club uses a newer text for whoever is asked now. This page keeps the one it was made for.
+             */
+            newer_since?: string | null;
             /** @description Who it is for. */
             person: string;
             /** Format: uuid */
@@ -13378,10 +13535,22 @@ export interface components {
             club_id?: string | null;
             language: string;
             /**
+             * Format: date
+             * @description The first day it is sent, by the clock of each club. Empty is now.
+             */
+            starts_on?: string | null;
+            /**
              * Format: int32
              * @description The version of the draft you read.
              */
             version: number;
+        };
+        PublishPaper: {
+            /**
+             * Format: date
+             * @description The first day it counts, by the clock of each club. Empty is now.
+             */
+            starts_on?: string | null;
         };
         PublishReview: {
             items: components["schemas"]["Item"][];
@@ -15194,6 +15363,9 @@ export interface components {
             id: string;
             kind: string;
             name: string;
+            review?: components["schemas"]["PaperReview"] | null;
+            /** @description A second person has to approve it before it is published. */
+            second_person: boolean;
             /** @description Newest first. */
             versions: components["schemas"]["Version"][];
         };
@@ -15208,9 +15380,24 @@ export interface components {
              * @description The number of the published version. Empty when it never was.
              */
             live?: number | null;
-            /** Format: date-time */
+            /**
+             * Format: date
+             * @description The first day it counted, when it was published for a day.
+             */
+            live_on?: string | null;
+            /**
+             * Format: date-time
+             * @description When that was published.
+             */
             live_since?: string | null;
             name: string;
+            /**
+             * Format: int32
+             * @description The number of a published version whose day is still to come, and that day.
+             */
+            next?: number | null;
+            /** Format: date */
+            next_on?: string | null;
             /** Format: int64 */
             signed_count: number;
         };
@@ -15219,7 +15406,7 @@ export interface components {
             address: string;
         };
         Text: {
-            /** @description Paragraphs with an empty line between. `# ` starts a heading and `- ` a list line. `{{first_name}}` and the like are filled in. */
+            /** @description Paragraphs with an empty line between. `# ` starts a heading, `- ` a list line, and `**two stars**` around words make them bold. `{{first_name}}` and the like are filled in. */
             body: string;
             questions?: components["schemas"]["Question"][];
             /** @description The heading of a paper, or the subject of a message. */
@@ -15515,6 +15702,13 @@ export interface components {
             published_at?: string | null;
             published_by?: string | null;
             questions: components["schemas"]["Question"][];
+            /**
+             * Format: date
+             * @description The first day it counts, by the clock of each club. Empty is the moment it was published.
+             */
+            starts_on?: string | null;
+            /** @description `draft`, `waits` for its day, `live`, `earlier` or `called_off`. */
+            state: string;
             title: string;
             /** Format: int32 */
             version: number;
@@ -23072,6 +23266,104 @@ export interface operations {
             };
         };
     };
+    readPaperApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperApproval"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changePaperApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperApproval"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperApproval"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listKeepRules: {
         parameters: {
             query?: never;
@@ -23538,6 +23830,205 @@ export interface operations {
             };
         };
     };
+    answerPaperApproval: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalAnswer"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    askPaperApproval: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskForApproval"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    callOffPaper: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallOffPaper"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     saveDraft: {
         parameters: {
             query?: never;
@@ -23653,7 +24144,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PublishPaper"] | null;
+            };
+        };
         responses: {
             /** @description Done */
             200: {
@@ -23693,6 +24188,15 @@ export interface operations {
             };
             /** @description Somebody changed it since you read it. Read it again */
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29099,6 +29603,68 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    callOffMessageText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallOffMessageText"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageTextVersion"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

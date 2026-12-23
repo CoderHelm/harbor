@@ -10893,6 +10893,132 @@
         ]
       }
     },
+    "/v1/document-approval": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Whether a second person has to approve a paper before it is published.",
+        "operationId": "readPaperApproval",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Ask for a second person before every paper, or stop asking. To stop takes somebody who signed in a moment ago.",
+        "operationId": "changePaperApproval",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaperApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaperApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/document-keeping": {
       "get": {
         "tags": [
@@ -11531,6 +11657,302 @@
         ]
       }
     },
+    "/v1/document-templates/{id}/answer": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Approve the draft you read, or send it back. The answer is for exactly that text, and nobody approves their own words.",
+        "operationId": "answerPaperApproval",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Template"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/document-templates/{id}/ask": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Ask a second person to read the draft.",
+        "operationId": "askPaperApproval",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskForApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Template"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/document-templates/{id}/call-off": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Call off a published version before its day. What is in effect stays.",
+        "operationId": "callOffPaper",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallOffPaper"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Template"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/document-templates/{id}/draft": {
       "put": {
         "tags": [
@@ -11692,7 +12114,7 @@
         "tags": [
           "Documents"
         ],
-        "summary": "Publish the draft. From then on it is fixed, and everybody new signs this text.",
+        "summary": "Publish the draft, now or from a later day. From then on it is fixed, and everybody new signs this text.",
         "operationId": "publishTemplate",
         "parameters": [
           {
@@ -11713,6 +12135,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PublishPaper"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Done",
@@ -11756,6 +12194,16 @@
           },
           "412": {
             "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19522,6 +19970,95 @@
         ]
       }
     },
+    "/v1/message-kinds/{kind}/call-off": {
+      "post": {
+        "tags": [
+          "Messages"
+        ],
+        "summary": "Call off a published text before its day. What is sent now stays.",
+        "operationId": "callOffMessageText",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallOffMessageText"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTextVersion"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/message-kinds/{kind}/draft": {
       "put": {
         "tags": [
@@ -19757,7 +20294,7 @@
         "tags": [
           "Messages"
         ],
-        "summary": "Send the draft from now on. It is refused while a word is unknown or something it must say is missing.",
+        "summary": "Send the draft from now on, or from a later day. It is refused while a word is unknown or something it must say is missing.",
         "operationId": "publishMessageText",
         "parameters": [
           {
@@ -36949,6 +37486,24 @@
           }
         }
       },
+      "ApprovalAnswer": {
+        "type": "object",
+        "required": [
+          "approved"
+        ],
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What should change. Needed to send it back."
+          }
+        }
+      },
       "Approver": {
         "type": "object",
         "required": [
@@ -37024,6 +37579,18 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "AskForApproval": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the second person should know."
           }
         }
       },
@@ -38256,6 +38823,41 @@
           },
           "starts_local": {
             "type": "string"
+          }
+        }
+      },
+      "CallOffMessageText": {
+        "type": "object",
+        "required": [
+          "language",
+          "number"
+        ],
+        "properties": {
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "language": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "CallOffPaper": {
+        "type": "object",
+        "required": [
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -40468,6 +41070,10 @@
           "code": {
             "type": "string"
           },
+          "ended": {
+            "type": "boolean",
+            "description": "It is written somewhere else now. What is here can be read and no longer changed."
+          },
           "fields": {
             "type": "array",
             "items": {
@@ -42679,7 +43285,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The name as it was typed or drawn."
           },
           "signed_through": {
             "type": [
@@ -42687,6 +43294,13 @@
               "null"
             ],
             "description": "`email` when Harbor sent the link, `by_hand` when staff passed it on, `desk` on a screen at the desk, `before`\nwhen it was signed in the system the club used before and only written down here."
+          },
+          "signer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whoever the link was made for, by the name on record."
           },
           "taken_back_at": {
             "type": [
@@ -44071,6 +44685,7 @@
         "description": "Somebody asked for their papers to be deleted.",
         "required": [
           "why",
+          "others_may_agree",
           "asked_at"
         ],
         "properties": {
@@ -44097,6 +44712,18 @@
               "string",
               "null"
             ]
+          },
+          "asked_by_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The member of staff who asked, or who made the key that did."
+          },
+          "others_may_agree": {
+            "type": "boolean",
+            "description": "Somebody else could agree, so whoever asked cannot."
           },
           "why": {
             "type": "string"
@@ -48756,7 +49383,8 @@
         "required": [
           "number",
           "published_at",
-          "back"
+          "back",
+          "state"
         ],
         "properties": {
           "back": {
@@ -48776,6 +49404,18 @@
               "string",
               "null"
             ]
+          },
+          "starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day it is sent, by the clock of each club. Empty is the moment it was published."
+          },
+          "state": {
+            "type": "string",
+            "description": "`waits` for its day, `live`, `earlier` or `called_off`."
           }
         }
       },
@@ -52952,6 +53592,24 @@
           }
         }
       },
+      "PaperApproval": {
+        "type": "object",
+        "required": [
+          "second_person",
+          "version"
+        ],
+        "properties": {
+          "second_person": {
+            "type": "boolean",
+            "description": "Nobody publishes a paper that a second person has not approved."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version you read."
+          }
+        }
+      },
       "PaperBefore": {
         "type": "object",
         "description": "A paper signed in the system a club used before.",
@@ -53050,6 +53708,71 @@
           }
         }
       },
+      "PaperReview": {
+        "type": "object",
+        "description": "How far a draft is with a second person.",
+        "required": [
+          "writers",
+          "same_text"
+        ],
+        "properties": {
+          "answer_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What should change, in the words of whoever sent it back."
+          },
+          "answered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "answered_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "approved": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The last answer. Empty when there was none."
+          },
+          "asked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "asked_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "asked_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "same_text": {
+            "type": "boolean",
+            "description": "The answer was given to exactly this text."
+          },
+          "writers": {
+            "type": "array",
+            "items": {},
+            "description": "The ids of those who wrote in it. They cannot approve it."
+          }
+        }
+      },
       "PaperToSign": {
         "type": "object",
         "required": [
@@ -53082,6 +53805,14 @@
             ],
             "format": "uuid",
             "description": "The signed copy, once it is signed."
+          },
+          "newer_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Since this day the club uses a newer text for whoever is asked now. This page keeps the one it was made for."
           },
           "person": {
             "type": "string",
@@ -55657,10 +56388,31 @@
           "language": {
             "type": "string"
           },
+          "starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day it is sent, by the clock of each club. Empty is now."
+          },
           "version": {
             "type": "integer",
             "format": "int32",
             "description": "The version of the draft you read."
+          }
+        }
+      },
+      "PublishPaper": {
+        "type": "object",
+        "properties": {
+          "starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day it counts, by the clock of each club. Empty is now."
           }
         }
       },
@@ -61278,7 +62030,8 @@
           "id",
           "name",
           "kind",
-          "versions"
+          "versions",
+          "second_person"
         ],
         "properties": {
           "id": {
@@ -61290,6 +62043,21 @@
           },
           "name": {
             "type": "string"
+          },
+          "review": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PaperReview",
+                "description": "How far the draft is with a second person. Empty without a draft."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "second_person": {
+            "type": "boolean",
+            "description": "A second person has to approve it before it is published."
           },
           "versions": {
             "type": "array",
@@ -61329,15 +62097,39 @@
             "format": "int32",
             "description": "The number of the published version. Empty when it never was."
           },
+          "live_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day it counted, when it was published for a day."
+          },
           "live_since": {
             "type": [
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When that was published."
           },
           "name": {
             "type": "string"
+          },
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number of a published version whose day is still to come, and that day."
+          },
+          "next_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
           },
           "signed_count": {
             "type": "integer",
@@ -61366,7 +62158,7 @@
         "properties": {
           "body": {
             "type": "string",
-            "description": "Paragraphs with an empty line between. `# ` starts a heading and `- ` a list line. `{{first_name}}` and the like are filled in."
+            "description": "Paragraphs with an empty line between. `# ` starts a heading, `- ` a list line, and `**two stars**` around words make them bold. `{{first_name}}` and the like are filled in."
           },
           "questions": {
             "type": "array",
@@ -62203,6 +62995,7 @@
           "title",
           "body",
           "questions",
+          "state",
           "version"
         ],
         "properties": {
@@ -62236,6 +63029,18 @@
             "items": {
               "$ref": "#/components/schemas/Question"
             }
+          },
+          "starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day it counts, by the clock of each club. Empty is the moment it was published."
+          },
+          "state": {
+            "type": "string",
+            "description": "`draft`, `waits` for its day, `live`, `earlier` or `called_off`."
           },
           "title": {
             "type": "string"

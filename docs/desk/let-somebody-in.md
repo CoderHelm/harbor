@@ -12,17 +12,17 @@ You see at once whether somebody may come in, and the visit is written down.
 1. Open **Today**, **Front desk**. The first time, choose the club this desk is in.
 2. Scan the card, or the code on the phone. You do not have to click anywhere first.
 3. Without a card, type a few letters of the name and press Enter.
-4. Read the words above the name.
+4. Read the words below the name.
 
 ![Somebody has scanned a card: the photo, the name, the plan and the words Come in, with the latest entries beside it](../images/desk-light.webp)
 
 | The desk says | What to do |
 | --- | --- |
 | **Come in** | Nothing. The visit is written down. |
-| **Ask first** | Something has to be settled, such as a paper to sign, a bill that is not paid or a plan for other hours. Settle it there, or press **Let in anyway** and write why. |
+| **Ask first** | Something has to be settled, such as a paper to sign, a bill that is not paid or a plan for other hours. The black button settles it, such as **Sign here** or **Take payment**. To let the person in without that, press **Let in anyway** and write why. |
 | **Please wait** | No plan opens this club now, or somebody at the club blocked the person. The reason is below. |
 
-What needs doing stands under **To do**: a note, a paper to sign, a sum to take. Each has the button that does it.
+What else needs doing stands under **To do**: a note, a paper to sign, a sum to take. Each has the button that does it.
 
 ## What can go wrong
 
