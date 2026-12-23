@@ -216,6 +216,51 @@ async fn a_key_takes_nothing_and_gives_nothing_back() -> Result<()> {
     w.proven().await
 }
 
+/// What a key may never do is refused before anybody looks at what it sent. Otherwise a program is told how to do it, and
+/// tries on. Only what is refused to every key stands here. A bill, cash and the start of a run depend on what is asked for.
+#[tokio::test]
+async fn a_key_is_refused_before_its_request_is_read() -> Result<()> {
+    let w = World::open(vec![Member::card()]).await?;
+    let key = w.key(&ALL).await?;
+    let (id, club) = (uuid::Uuid::new_v4(), &w.club);
+    let mut went = Vec::new();
+    for path in [
+        format!("/v1/payments/{id}/refunds"),
+        format!("/v1/payments/{id}/let-go"),
+        format!("/v1/payments/{id}/found"),
+        format!("/v1/terminals/{id}/payments"),
+        format!("/v1/invoices/{id}/credit"),
+        format!("/v1/invoices/{id}/installments"),
+        format!("/v1/billing/accounts/{id}/credit"),
+        format!("/v1/billing/accounts/{id}/gift-card"),
+        format!("/v1/billing/methods/{id}"),
+        format!("/v1/billing/credits/{id}"),
+        format!("/v1/billing/failures/{id}"),
+        format!("/v1/billing/write-offs/{id}"),
+        "/v1/billing/splits".to_string(),
+        format!("/v1/billing/splits/{id}"),
+        format!("/v1/billing/splits/{id}/end"),
+        format!("/v1/bookings/{id}/bill-fee"),
+        format!("/v1/bookings/{id}/waive-fee"),
+        format!("/v1/clubs/{club}/billing"),
+        format!("/v1/old-payments/{id}/what-for"),
+        format!("/v1/switch-exceptions/{id}/settle"),
+        format!("/v1/people/{id}/merge"),
+        format!("/v1/price-increases/{id}/members"),
+    ] {
+        if let Err(e) = w.refused_to_a_key(&key, &Press::new(path, json!("nothing it knows"))).await {
+            went.push(format!("{e:#}"));
+        }
+    }
+    for path in [format!("/v1/billing/accounts/{id}"), format!("/v1/clubs/{club}/billing"), format!("/v1/company-agreements/{id}")] {
+        if let Err(e) = w.refused_to_a_key(&key, &Press::changes(path, 1, json!("nothing it knows"))).await {
+            went.push(format!("{e:#}"));
+        }
+    }
+    ensure!(went.is_empty(), "{} of 25 were read before the key was refused:\n{}", went.len(), went.join("\n"));
+    w.proven().await
+}
+
 /// The club says how much somebody gives back without the permission for more. Two steps do not go past it.
 #[tokio::test]
 async fn a_colleague_gives_back_no_more_than_the_club_lets_them() -> Result<()> {
