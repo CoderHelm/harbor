@@ -898,6 +898,20 @@ async fn a_payment_found_under_a_wrong_number_can_be_taken_back_and_is_charged_o
     let r = back.ask("POST", &decide(&one.reference), no("The bank refused it")).await;
     assert_eq!((r.status, &r.body["look"], &r.body["by_word"]), (StatusCode::OK, &Value::Null, &json!(false)), "{}", r.body);
     assert_eq!(back.ask("POST", &decide(&one.reference), no("The bank refused it")).await.status, StatusCode::CONFLICT);
+    // Every page says the same: it was not taken, for the reason that was written, and Harbor tries again.
+    assert_eq!((&r.body["not_taken"], &r.body["in_bank_on"]), (&json!(true), &Value::Null), "{}", r.body);
+    let listed = async |state: &str| {
+        let found = back.get(&format!("/v1/payments?state={state}")).await;
+        found["payments"].as_array().unwrap().iter().any(|p| p["id"] == json!(one.reference) && p["not_taken"] == json!(true))
+    };
+    assert_eq!((listed("paid").await, listed("declined").await, listed("").await), (false, true, true));
+    let failure = async || back.get(&format!("/v1/billing/failures?payment_id={}", one.reference)).await[0].clone();
+    let f = failure().await;
+    assert_eq!((&f["code"], &f["decided_why"], &f["held"]), (&json!("not_taken"), &json!("The bank refused it"), &json!(false)), "{f}");
+    let tries_again = |say: &Value| say.as_str().unwrap().contains("We will try to collect it again");
+    assert!(tries_again(&f["to_say"]), "{f}");
+    let debts = back.get("/v1/billing/debts").await;
+    assert!(tries_again(&debts["debts"][0]["to_say"]), "{debts}");
     assert_eq!(back.number(locker).await, 5_000, "owed again, once");
     assert_eq!(m.fake.taken(), taken, "nothing went to the provider");
     let first = "SELECT count(*) FROM (SELECT l.ledger_code FROM billing.ledger_line l JOIN billing.ledger_txn t ON t.id = l.txn_id
@@ -911,6 +925,7 @@ async fn a_payment_found_under_a_wrong_number_can_be_taken_back_and_is_charged_o
         billing::daily(&back.app).await;
     }
     assert_eq!((mine(), back.number(locker).await), (5_000 + 5_000, 0), "charged once more");
+    assert_eq!(failure().await["to_say"], json!(""), "it has tried, so there is nothing left to say");
     sqlx::query("UPDATE billing.payment SET tried_on = tried_on - 1").execute(&back.pool).await.unwrap();
     back.first_run().await;
     for _ in 0..2 {
@@ -928,7 +943,7 @@ async fn a_payment_found_under_a_wrong_number_can_be_taken_back_and_is_charged_o
     assert_eq!(back.number("SELECT -sum(amount_minor)::bigint FROM billing.ledger_line WHERE ledger_code = 'credit'").await, 5_000);
     let late = back.get(&path).await;
     assert!(late["look"].as_str().unwrap().contains("another payment"), "{late}");
-    assert_eq!(late["provider_ref"], json!(one.psp));
+    assert_eq!((&late["provider_ref"], &late["not_taken"]), (&json!(one.psp), &json!(false)));
     copies.end(old).await;
 }
 

@@ -4,9 +4,9 @@ import { Link } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date, dayOf, moment, money } from "../../format";
-import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Problem, SidePanel, Sum, Tick, toast } from "../../ui";
+import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, SidePanel, Sum, Tick, toast } from "../../ui";
 import { Decision } from "./decide";
-import { how, paymentWord, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { how, paymentWord, standing, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
 type Payment = Schemas["Payment"];
@@ -109,17 +109,17 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
       {p.look && <p className="problem says">{p.look}</p>}
       {p.not_confirmed && <p className="says">The provider has not confirmed this payment to Harbor yet, so it cannot be refunded here. It can be given back at the provider directly.</p>}
       <Facts rows={[
-        ["Status", p.state === "declined" || p.state === "unknown" ? <Problem>{paymentWord[p.state]}</Problem> : paymentWord[p.state] ?? p.state],
+        ["Status", standing(p)],
         ["Why", (["declined", "unknown", "missed"].includes(p.state) || (p.cause === "link" && p.state === "sent")) && tell(p)],
         ["When", moment(p.created_at)], ["Paid with", p.label ?? how[p.how]], ["Reference", p.reference], ["Taken by", causes[p.cause] ?? p.cause],
         ["Asked for", typeof p.taken_minor === "number" && p.taken_minor !== p.amount_minor && money(p.amount_minor, c)],
-        ["In the bank", p.in_bank_on ? date(p.in_bank_on) : p.state === "paid" ? "Not yet" : null],
+        ["In the bank", p.in_bank_on ? date(p.in_bank_on) : p.state === "paid" && !p.not_taken ? "Not yet" : null],
       ]} />
       <Decision payment={p.id} />
       <Wrong error={again.error ?? looked.error} />
-      {madeOf.length > 0 && p.state === "paid" && <div className="part"><h3>What it paid</h3><Sum lines={madeOf} total={["Total", money(p.taken_minor ?? 0, c)]} /></div>}
+      {madeOf.length > 0 && p.state === "paid" && <div className="part"><h3>{p.not_taken ? "What it was for" : "What it paid"}</h3><Sum lines={madeOf} total={["Total", money(p.taken_minor ?? 0, c)]} /></div>}
       {p.refunds.length > 0 && <div className="part"><h3>Given back</h3><Facts rows={p.refunds.map((r) => [date(dayOf(r.created_at)), <>{money(r.amount_minor, c)}{r.state === "failed" || r.failure ? <small className="problem">{r.failure ?? "It did not go through"}</small> : r.state !== "done" && <small>On its way</small>}<small>{r.reason}{r.by && `, ${r.by}`}</small></>])} /></div>}
-      {p.disputes.length > 0 && <div className="part"><h3>{p.collects_until ? "Not collected so far" : "Disputed"}</h3><Facts rows={p.disputes.map((d) => [date(dayOf(d.created_at)), <>{money(d.amount_minor, c)}<small>{{ open: p.collects_until ? "Nobody knows yet" : "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
+      {p.disputes.length > 0 && !p.not_taken && <div className="part"><h3>{p.collects_until ? "Not collected so far" : "Disputed"}</h3><Facts rows={p.disputes.map((d) => [date(dayOf(d.created_at)), <>{money(d.amount_minor, c)}<small>{{ open: p.collects_until ? "Nobody knows yet" : "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
       {undoing && p.by_word && <NotTaken payment={p} onClose={() => setUndoing(false)} />}
       {lettingGo && open && <LetGo payment={p} onClose={() => setLettingGo(false)} />}
       {refunding && writes && refundable && <Refund payment={p} left={left} first={refund} onClose={() => setRefunding(false)} />}

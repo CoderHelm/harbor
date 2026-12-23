@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
-use harbor_core::paying::{Cause, Next, cause};
+use harbor_core::paying::{Cause, Next, TOLD_AGAIN, cause};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Connection, FromRow, PgConnection, PgPool};
@@ -34,6 +34,9 @@ pub(crate) const UNREAD: &str =
 /// The code of a payment that somebody let go of. It may have been taken after all.
 pub(super) const LET_GO: &str = "let_go";
 
+/// The code of a payment that counted because a person found it, and that a person says was not taken after all.
+pub(super) const NOT_TAKEN: &str = "not_taken";
+
 /// Until when the provider can still collect payment `p`, while nobody knows whether it did.
 pub(super) const COLLECTS_UNTIL: &str =
     "(SELECT d.created_at + interval '10 days' FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.provider_ref LIKE 'capture:%')";
@@ -51,7 +54,7 @@ fn why(kind: &str, how: &str, code: &str) -> Cause {
         // A bank return on its way has the code it will come with.
         "incoming" if how == "bank" => cause(how, code),
         // Nobody can object to a charge that was never collected, and it may still be.
-        "dispute" if code.starts_with("capture_failed") || code == "cancelled" => Cause::Unknown,
+        "dispute" if code.starts_with("capture_failed") || code == "cancelled" || code == NOT_TAKEN => Cause::Unknown,
         _ => Cause::Disputed,
     }
 }
@@ -296,9 +299,16 @@ pub struct Failure {
     pub collects_until: Option<DateTime<Utc>>,
     /// Whether charging by itself is held back until somebody decides.
     pub held: bool,
-    /// What the payer can be told.
+    /// What the person wrote who decided about it.
+    pub decided_why: Option<String>,
+    /// What the payer can be told. Empty once somebody has decided and Harbor does not try again by itself, or has tried since.
     #[sqlx(skip)]
     pub to_say: String,
+    #[serde(skip)]
+    pub lifted: bool,
+    /// Whether the next daily work charges the payer because a person allowed it.
+    #[serde(skip)]
+    pub allowed: bool,
     #[serde(skip)]
     pub how: String,
 }
@@ -320,7 +330,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
     let clubs = caller.clubs("billing.read")?;
     let sql = format!(
         "SELECT f.payment_id, p.club_id, f.account_id, a.person_id, {PAYER} AS payer, m.label AS method, p.amount_minor, p.currency::text AS currency, f.kind, f.code, f.cause, f.next, f.answer_by,
-           f.updated_at AS happened_at, f.lifted_at IS NULL AND f.next IN ('person', 'stop') AS held, p.how,
+           f.updated_at AS happened_at, f.lifted_at IS NULL AND f.next IN ('person', 'stop') AS held, p.how, f.lifted_at IS NOT NULL AS lifted,
+           CASE WHEN f.lifted_by ->> 'kind' <> 'harbor' THEN f.lifted_why END AS decided_why, f.lifted_at IS NOT NULL AND billing.try_allowed(f.account_id) AS allowed,
            {COLLECTS_UNTIL} AS collects_until
          FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id JOIN billing.account a ON a.id = f.account_id LEFT JOIN billing.payment_method m ON m.id = f.method_id
          WHERE ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($3::uuid IS NULL OR f.account_id = $3)
@@ -330,7 +341,11 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
     let mut rows: Vec<Failure> =
         sqlx::query_as(fixed(sql)).bind(clubs).bind(q.club_id).bind(q.account_id).bind(q.held).bind(q.payment_id).fetch_all(&app.pool).await?;
     for f in &mut rows {
-        f.to_say = if f.code == LET_GO {
+        f.to_say = if f.allowed {
+            TOLD_AGAIN.into()
+        } else if f.lifted {
+            String::new()
+        } else if f.code == LET_GO {
             "We could not find out whether this payment was taken. Please see whether it is on your statement before you pay again.".into()
         } else {
             Cause::named(&f.cause).unwrap_or(Cause::Unknown).told(f.how == "bank").into()

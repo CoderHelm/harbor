@@ -7535,6 +7535,8 @@ export interface components {
              */
             collects_until?: string | null;
             currency: string;
+            /** @description What the person wrote who decided about it. */
+            decided_why?: string | null;
             /** Format: date-time */
             happened_at: string;
             /** @description Whether charging by itself is held back until somebody decides. */
@@ -7549,7 +7551,7 @@ export interface components {
             payment_id: string;
             /** Format: uuid */
             person_id?: string | null;
-            /** @description What the payer can be told. */
+            /** @description What the payer can be told. Empty once somebody has decided and Harbor does not try again by itself, or has tried since. */
             to_say: string;
         };
         Family: {
@@ -10426,6 +10428,8 @@ export interface components {
              *     given back at the provider directly.
              */
             not_confirmed: boolean;
+            /** @description Whether a person said that it was not taken after all. It paid nothing, whatever `state` says, and is owed again. */
+            not_taken: boolean;
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
@@ -21159,7 +21163,7 @@ export interface operations {
             query?: {
                 club_id?: string;
                 account_id?: string;
-                /** @description `paid`, `declined`, `open` for ones without an answer, or `look` for ones a person should look at. */
+                /** @description `paid`, `declined` with the ones that were not taken after all, `open` for ones without an answer, or `look` for ones a person should look at. */
                 state?: string;
                 search?: string;
                 after?: string;

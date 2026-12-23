@@ -12411,7 +12411,7 @@
           {
             "name": "state",
             "in": "query",
-            "description": "`paid`, `declined`, `open` for ones without an answer, or `look` for ones a person should look at.",
+            "description": "`paid`, `declined` with the ones that were not taken after all, `open` for ones without an answer, or `look` for ones a person should look at.",
             "required": false,
             "schema": {
               "type": "string"
@@ -23788,6 +23788,13 @@
           "currency": {
             "type": "string"
           },
+          "decided_why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the person wrote who decided about it."
+          },
           "happened_at": {
             "type": "string",
             "format": "date-time"
@@ -23829,7 +23836,7 @@
           },
           "to_say": {
             "type": "string",
-            "description": "What the payer can be told."
+            "description": "What the payer can be told. Empty once somebody has decided and Harbor does not try again by itself, or has tried since."
           }
         }
       },
@@ -32267,6 +32274,7 @@
           "asked_before",
           "by_word",
           "not_confirmed",
+          "not_taken",
           "created_at",
           "version"
         ],
@@ -32347,6 +32355,10 @@
           "not_confirmed": {
             "type": "boolean",
             "description": "Whether Harbor gives nothing back for it yet, because only a person has said so far that the provider has it. It can be\ngiven back at the provider directly."
+          },
+          "not_taken": {
+            "type": "boolean",
+            "description": "Whether a person said that it was not taken after all. It paid nothing, whatever `state` says, and is owed again."
           },
           "payer": {
             "type": [

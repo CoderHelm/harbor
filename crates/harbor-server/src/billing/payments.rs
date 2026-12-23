@@ -1209,7 +1209,7 @@ pub(super) async fn not_after_all(tx: &mut PgConnection, payer: &Payer, pay: &Pa
     let counts: bool = sqlx::query_scalar(fixed(format!("SELECT {BY_WORD} FROM billing.payment p WHERE id = $1"))).bind(pay.id).fetch_one(&mut *tx).await?;
     let (Some(number), Some(amount), true) = (&pay.found_ref, pay.taken_minor, counts) else { return Ok(false) };
     let why = format!("It was not taken after all: {why}");
-    let back = TakenBack { provider_ref: &format!("{TAKEN_BACK}{number}"), amount, state: "lost", reason: Some(&why), code: CANCELLED, by: Some(by) };
+    let back = TakenBack { provider_ref: &format!("{TAKEN_BACK}{number}"), amount, state: "lost", reason: Some(&why), code: failures::NOT_TAKEN, by: Some(by) };
     dispute_said(tx, payer, pay, back).await?;
     // The number may belong to another payment.
     sqlx::query("UPDATE billing.payment SET look = NULL, provider_ref = NULL, found_ref = NULL WHERE id = $1").bind(pay.id).execute(tx).await?;
@@ -1236,7 +1236,7 @@ async fn not_taken_and_now(tx: &mut PgConnection, payer: &Payer, pay: &Pay, said
     }
     free_number(tx, pay.id, provider_ref).await?;
     sqlx::query("UPDATE billing.payment SET provider_ref = $2 WHERE id = $1").bind(pay.id).bind(provider_ref).execute(&mut *tx).await?;
-    let there = TakenBack { provider_ref: &back, amount: *amount_minor, state: "won", reason: None, code: CANCELLED, by: None };
+    let there = TakenBack { provider_ref: &back, amount: *amount_minor, state: "won", reason: None, code: failures::NOT_TAKEN, by: None };
     dispute_said(tx, payer, pay, there).await?;
     if let Some(account) = pay.provider_account_id {
         Box::pin(waiting(tx, account, provider_ref, pay.id)).await?;
@@ -2315,7 +2315,7 @@ pub async fn notice(State(app): State<App>, Path(id): Path<Uuid>, headers: Heade
 pub struct PaymentFind {
     pub club_id: Option<Uuid>,
     pub account_id: Option<Uuid>,
-    /// `paid`, `declined`, `open` for ones without an answer, or `look` for ones a person should look at.
+    /// `paid`, `declined` with the ones that were not taken after all, `open` for ones without an answer, or `look` for ones a person should look at.
     pub state: Option<String>,
     pub search: Option<String>,
     pub after: Option<Uuid>,
@@ -2355,6 +2355,8 @@ pub struct PaymentRow {
     /// Whether Harbor gives nothing back for it yet, because only a person has said so far that the provider has it. It can be
     /// given back at the provider directly.
     pub not_confirmed: bool,
+    /// Whether a person said that it was not taken after all. It paid nothing, whatever `state` says, and is owed again.
+    pub not_taken: bool,
     /// Until when the provider can still collect it, after it could not at first. From then on somebody has to
     /// decide, and marking it as looked at is not enough.
     pub collects_until: Option<DateTime<Utc>>,
@@ -2389,7 +2391,8 @@ fn rows() -> String {
     format!(
         "SELECT p.id, p.club_id, p.account_id, a.person_id, {PAYER} AS payer, p.how, m.label, p.amount_minor, p.taken_minor,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state <> 'failed') AS refunded_minor,
-           p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, p.found_ref, EXISTS (SELECT 1 FROM billing.put_back_ask WHERE id = p.id) AS asked_before, {BY_WORD} AS by_word, p.provider_account_id IS NOT NULL AND {TYPED} AS not_confirmed, {COLLECTS_UNTIL} AS collects_until, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
+           p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, p.found_ref, EXISTS (SELECT 1 FROM billing.put_back_ask WHERE id = p.id) AS asked_before, {BY_WORD} AS by_word, p.provider_account_id IS NOT NULL AND {TYPED} AS not_confirmed,
+           EXISTS (SELECT 1 FROM billing.dispute WHERE payment_id = p.id AND state = 'lost' AND starts_with(provider_ref, '{TAKEN_BACK}')) AS not_taken, {COLLECTS_UNTIL} AS collects_until, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
            (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone
          FROM billing.payment p JOIN billing.account a ON a.id = p.account_id LEFT JOIN billing.payment_method m ON m.id = p.method_id"
     )
@@ -2415,7 +2418,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
     };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let sql = format!(
-        "SELECT * FROM ({}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR state = ANY($4))
+        "SELECT * FROM ({}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR CASE WHEN not_taken THEN 'declined' ELSE state END = ANY($4))
          AND (NOT $5 OR look IS NOT NULL OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6) AND ($7::uuid IS NULL OR id < $7) ORDER BY id DESC LIMIT $8",
         rows()
     );

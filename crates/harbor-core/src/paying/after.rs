@@ -49,6 +49,9 @@ pub enum Next {
     Stop,
 }
 
+/// What a member is told once a person allowed Harbor to charge them again, whatever stood in the way before.
+pub const TOLD_AGAIN: &str = "A payment to us is still open. We will try to collect it again soon. You can also pay another way, or talk to us.";
+
 impl Cause {
     pub fn next(self) -> Next {
         match self {
