@@ -919,8 +919,10 @@ async fn load_chunk(
         // Whoever pays what is left has no part of their own, so the membership stands for the row.
         let membership = row.text("membership_id").and_then(|m| links.0.get("memberships")?.get(m)).copied();
         let own = is_own(row);
-        // Once the membership has another payer, the same row needs a part of its own.
-        let found = here.get(&row.id).filter(|h| w.spec.name != "membership_payers" || own == (Some(h.target) == membership));
+        // Once the membership has another payer, the same row needs a part of its own. And that the membership is here does
+        // not mean that this row came before.
+        let same_part = |h: &&Here| own == (Some(h.target) == membership) && !(own && h.fingerprint.is_none());
+        let found = here.get(&row.id).filter(|h| w.spec.name != "membership_payers" || same_part(h));
         let mut what = fate(w.source, w.spec.name, found, &fingerprint, overwrite);
         match around.stands.of(w.spec.name, row) {
             Stand::NotChosen => {

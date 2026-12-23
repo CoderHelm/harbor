@@ -535,6 +535,8 @@ async fn what_the_old_system_really_took_is_held_against_what_harbor_would(pool:
     f[4].1 += &format!("T3x,P3,C1,adyen,TOK3x,SHOP3,card,Visa ending 2003,2003,false,{ACCOUNT}\n");
     f.push(("price_changes", format!("id,membership_id,starts_on,ends_on,amount,currency\nF6,M6,{last},{before},0,USD\n")));
     f[5].1 += &format!("Y7,P7,C1,M7,{},{},{before},card,recurring,paid,387.00,USD,T7,adyen,OLD7\n", first - Months::new(3), first - Months::new(3));
+    // Whoever paid less than the price could share the bill, so a file has to say that 2 pays alone.
+    f.push(("membership_payers", "id,membership_id,person_id,company_id,pays,amount,currency,percent\nS2,M2,P2,,rest,,,\n".into()));
     let m = moved(app(pool), f, 7).await;
     m.fake.holds(ACCOUNT, "SHOP3", "TOK3x", "2003");
     m.proved().await;

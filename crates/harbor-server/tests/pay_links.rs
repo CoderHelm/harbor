@@ -537,6 +537,11 @@ async fn a_page_a_company_has_open_holds_up_everybody_it_pays_for(pool: PgPool) 
     pay_links::close_all(&m.app, m.club).await.unwrap();
     let closing = back(&turns[0]).await;
     assert!(waits(&closing), "it may be paid until it is known to be closed: {}", closing.body);
+    let who_pays = format!("{}/who-pays", turns[0].split_once("/turns/").unwrap().0);
+    for apart in m.lead.get(&who_pays).await.body["memberships"].as_array().unwrap() {
+        let right = json!({ "keys": [apart["key"]], "reason": "The company pays from now on" });
+        assert_eq!(billing_help::send(&m.lead, "POST", &who_pays, right, None).await.status, StatusCode::OK);
+    }
     let whole = m.turn(json!({ "what": "club" })).await;
     let club = back(&whole).await;
     assert!(waits(&club), "{}", club.body);
