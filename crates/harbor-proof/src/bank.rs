@@ -425,7 +425,7 @@ impl Bank {
     }
 
     /// The merchant account of whoever asks, when it is not the first company.
-    pub(crate) fn own_merchant(&self) -> Option<String> {
+    pub fn own_merchant(&self) -> Option<String> {
         self.asker.checked_sub(1).map(|n| self.companies[n].merchant.clone())
     }
 
