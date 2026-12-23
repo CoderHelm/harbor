@@ -152,8 +152,11 @@ impl Move {
         turn
     }
 
+    /// Goes back, once the other system has the list of shared bills.
     async fn back(&self, turn: &str) {
-        self.does("POST", &format!("{}/turns/{turn}/back", self.path), json!({ "reason": "The new reader does not work" })).await;
+        let path = format!("{}/turns/{turn}", self.path);
+        let mark = self.sees(&format!("{path}/shares")).await["mark"].clone();
+        self.does("POST", &format!("{path}/back"), json!({ "reason": "The new reader does not work", "shares": mark })).await;
         self.work(turn).await;
     }
 }
