@@ -83,6 +83,8 @@ async fn a_debt_is_tried_again_after_a_member_left_the_reader() -> Result<()> {
     at_the_reader_when_a_step_is_due(false, false).await
 }
 
+/// The provider's word comes a day late, and by then the reader has forgotten the payment. That is no
+/// word that nothing was paid.
 #[tokio::test]
 async fn a_debt_paid_at_the_reader_on_the_day_of_a_step_is_paid_once() -> Result<()> {
     at_the_reader_when_a_step_is_due(false, true).await

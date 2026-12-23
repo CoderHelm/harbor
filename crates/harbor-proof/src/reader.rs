@@ -88,8 +88,16 @@ impl Bank {
         self.readers.next.entry(device).or_default().extend(what);
     }
 
-    pub(crate) fn nobody_at_reader(&mut self, device: &str) {
+    /// A reader stops waiting by itself, and says so to whoever asks.
+    pub(crate) fn nobody_at_reader(&mut self, device: &str, now: DateTime<Utc>) {
         self.readers.next.remove(device);
+        for (_, asked) in self.readers.asked.iter_mut().filter(|((d, _), a)| d == device && a.said.is_none()) {
+            asked.said = Some(ended(asked, now, Err(("Cancel", "108 Shopper cancelled tx"))));
+        }
+    }
+
+    pub(crate) fn reader_forgets(&mut self, device: &str) {
+        self.readers.asked.retain(|(d, _), _| d != device);
     }
 
     /// The member who took so long holds the card to the reader at last.
@@ -251,6 +259,20 @@ mod tests {
         assert_eq!(pay(&mut b, "P3", json!(12)).unwrap().1["SaleToPOIResponse"]["PaymentResponse"]["Response"]["Result"], "Failure");
         assert!(b.book.misuse.is_empty(), "{:?}", b.book.misuse);
         assert!(b.finish_at_reader("R1", "S1", Utc::now()).is_err(), "nobody waits any more");
+    }
+
+    #[test]
+    fn a_reader_somebody_left_takes_nothing_more() {
+        let mut b = Bank::default();
+        b.at_reader("R1".into(), vec![AtReader::Waits]);
+        assert_eq!(pay(&mut b, "P1", json!(12)), None);
+        b.nobody_at_reader("R1", Utc::now());
+        let said = status(&mut b, "P1");
+        assert_eq!(said["RepeatedMessageResponse"]["RepeatedResponseMessageBody"]["PaymentResponse"]["Response"]["ErrorCondition"], "Cancel");
+        assert!(b.finish_at_reader("R1", "S1", Utc::now()).is_err());
+        assert!(b.book.charges.is_empty());
+        b.reader_forgets("R1");
+        assert_eq!(status(&mut b, "P1")["Response"]["ErrorCondition"], "NotFound");
     }
 
     #[test]

@@ -333,7 +333,7 @@ async fn everything_at_once(round: u64) -> Result<()> {
     let (back, started) = (one? | other?, started?);
     eprintln!("round {round}: they went back: {back}, the run began: {started}");
     if started {
-        in_time("the run", w.finished_without_word(&run)).await?;
+        in_time("the run", w.go_on_without_word(&run)).await?;
     }
     if back {
         in_time("the way back", w.they_went_back()).await?;
@@ -341,7 +341,7 @@ async fn everything_at_once(round: u64) -> Result<()> {
         w.follow().await?;
     } else if !started {
         ensure!(w.starts(&run).await?, "the run cannot be started any more");
-        in_time("the run", w.finished_without_word(&run)).await?;
+        in_time("the run", w.go_on_without_word(&run)).await?;
     }
     w.deliver().await?;
     w.half_hours(3).await?;

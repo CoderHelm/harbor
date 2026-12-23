@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use serde_json::{Value, json};
 
+use crate::bank::Event;
 use crate::checks::{Bar, Payer};
 use crate::old::{Account, Charged, KEY as OLD_KEY, export, next_month};
 use crate::relay::Cut;
@@ -129,6 +130,10 @@ impl World {
         for n in 0..self.members.len() {
             if let Some(month) = self.before()?.accounts[n].due(today) {
                 let c = self.old_asks(n, month).await?;
+                if c.paid && self.before()?.accounts[n].bank {
+                    // It calls a debit paid at once, so the money has to arrive.
+                    self.bank(Event::Settle { payment: c.psp.clone() }).await?;
+                }
                 self.old_books(n, c)?;
             }
         }
@@ -431,7 +436,7 @@ impl World {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         for b in list(&self.get(&format!("{the_move}/turns/{turn}/billed")).await?) {
-            let n: usize = string(b, "/old_id").trim_start_matches(|c: char| !c.is_ascii_digit()).parse().with_context(|| format!("whose is this: {b}"))?;
+            let n = self.whose_month(b).with_context(|| format!("whose is this: {b}"))?;
             let to: NaiveDate = string(b, "/to").parse()?;
             let a = &mut self.old_mut()?.accounts[n];
             a.through = a.through.max(to);
@@ -442,6 +447,22 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// What Harbor says it billed since the latest handover, for whoever runs the old system.
+    pub async fn billed_by_harbor(&self) -> Result<Vec<Value>> {
+        let old = self.before()?;
+        let (turn, _) = old.turns.last().context("nobody was handed over")?;
+        Ok(list(&self.get(&format!("/v1/moves/{}/turns/{turn}/billed", old.the_move)).await?).to_vec())
+    }
+
+    /// The member whose month a line of that list is about. A company has no number in the old system,
+    /// and the story knows for whom it pays. That the list says so too has a story of its own.
+    fn whose_month(&self, line: &Value) -> Result<usize> {
+        match line["old_id"].as_str() {
+            Some(id) => Ok(id.trim_start_matches(|c: char| !c.is_ascii_digit()).parse()?),
+            None => self.told.iter().find(|t| line["payer"] == t.name.as_str()).and_then(|t| t.pays_for).context("no company has this name"),
+        }
     }
 
     // ------------------------------------------------------------- Harbor's part
@@ -470,17 +491,27 @@ impl World {
 
     /// Looks at the first few and lets the rest follow.
     pub async fn go_on(&mut self, run: &str) -> Result<()> {
+        self.go_on_without_word(run).await?;
+        self.deliver().await.map(drop)
+    }
+
+    /// The same, and no notice comes.
+    pub async fn go_on_without_word(&mut self, run: &str) -> Result<()> {
         if self.run_in(run, &["paused", "done"]).await?["state"] == "paused" {
             self.act(run, json!({ "action": "resume" })).await?;
         }
-        self.finished(run).await
+        self.finished_without_word(run).await
     }
 
-    /// Presses start for a run, and gives whether Harbor began it.
+    /// Presses start for a run with one payer first, as Harbor wants it after a handover. Gives whether it began.
     pub async fn starts(&self, run: &str) -> Result<bool> {
         let path = format!("/v1/billing/runs/{run}");
         let version = number(&self.get(&path).await?, "/version");
-        self.post_version(FINANCE, "POST", &path, version, json!({ "action": "start" })).await?.went()
+        let said = self.post_version(FINANCE, "POST", &path, version, json!({ "action": "start", "first": 1 })).await?;
+        if !said.went()? {
+            eprintln!("the run did not begin: {} {}", said.status, said.body);
+        }
+        said.went()
     }
 
     /// Whatever staff try in Harbor for somebody the old system charges. None of it may take money.

@@ -12,10 +12,7 @@ async fn april_is_billed(w: &mut World, payer: usize, answers: Vec<Next>) -> Res
     w.next(payer, answers).await?;
     let run = w.approved_preview().await?;
     w.act(&run, serde_json::json!({ "action": "start", "first": 1 })).await?;
-    if w.run_in(&run, &["paused", "done"]).await?["state"] == "paused" {
-        w.act(&run, serde_json::json!({ "action": "resume" })).await?;
-    }
-    w.finished_without_word(&run).await
+    w.go_on_without_word(&run).await
 }
 
 /// Going back has to wait for the company's money, whether it is a debit or a lost answer. A company
@@ -45,6 +42,34 @@ async fn a_club_goes_back_after_the_charge_of_a_company_has_an_answer() -> Resul
     going_back_waits_for_a_company("visa", vec![Next::LoseAnswer; 3]).await
 }
 
+/// Only this list tells whoever runs the old system whose month is paid already. When it names the company
+/// and nobody else, they bill the member again. Red until the list says for whom a company paid.
+#[tokio::test]
+async fn the_list_for_going_back_says_for_whom_a_company_paid() -> Result<()> {
+    let mut w = World::open_beside(vec![Member::card(); 2]).await?;
+    w.hand_over(None, Stop::Really).await?;
+    let company = w.company_pays(0, PRICE, "visa").await?;
+    april_is_billed(&mut w, company, vec![]).await?;
+    w.deliver().await?;
+    let name = format!("Company{company}");
+    let lines: Vec<String> = w.billed_by_harbor().await?.iter().filter(|l| l["payer"] == name.as_str()).map(ToString::to_string).collect();
+    ensure!(lines.len() == 1, "the company paid one month, and the list has {lines:?}");
+    ensure!(lines[0].contains("\"P0\"") || lines[0].contains("\"M0\""), "nobody can see whose month the company paid: {}", lines[0]);
+    w.give_back().await?;
+    w.old_run().await?;
+    w.proven().await
+}
+
+/// Whether somebody could not begin to pay for a member of Harbor's because the old system still charges
+/// them. Any other reason ends the story.
+fn still_charged_there(said: Result<()>, name: &str) -> Result<bool> {
+    let Err(why) = said else { return Ok(false) };
+    let said = format!("{why:#}");
+    let right = said.contains("was answered 409") && said.contains(&format!("{name} pays for this and is still charged by the current system"));
+    ensure!(right, "it was refused for another reason: {said}");
+    Ok(true)
+}
+
 /// Whether some could not move because somebody else pays for them. Any other reason ends the story.
 fn somebody_else_pays(said: Result<()>, name: &str) -> Result<bool> {
     let Err(why) = said else { return Ok(false) };
@@ -58,13 +83,12 @@ fn somebody_else_pays(said: Result<()>, name: &str) -> Result<bool> {
 async fn a_few_members_do_not_move_without_their_company() -> Result<()> {
     let mut w = World::open_beside(vec![Member::card(); 2]).await?;
     let turn = w.switch(Some(&[0])).await?;
-    let company = w.company_pays(0, PRICE, "visa").await?;
-    let name = format!("Company{company}");
-    let said = w.hand_over(Some(&[0]), Stop::Really).await;
-    ensure!(somebody_else_pays(said, &name)?, "a member was confirmed whose company the old system still charges");
+    let said = w.company_pays(0, PRICE, "visa").await.map(drop);
+    ensure!(still_charged_there(said, "Company2")?, "a company the old system still charges began to pay for a member who moved");
     w.unswitch(&turn).await?;
+    w.company_pays(0, PRICE, "visa").await?;
     let said = w.switch(Some(&[0])).await.map(drop);
-    ensure!(somebody_else_pays(said, &name)?, "a member moved without the company that pays for them");
+    ensure!(somebody_else_pays(said, "Company2")?, "a member moved without the company that pays for them");
     w.hand_over(None, Stop::Really).await?;
     w.until("2031-04-02", true).await?;
     w.old_run().await?;
@@ -139,19 +163,19 @@ async fn harbor_took(w: &World, n: usize) -> Result<i64> {
     Ok(w.book().await?.charges.iter().filter(|c| c.shopper == id && c.asked_by == KEY).map(|c| c.amount).sum())
 }
 
-/// The child comes to Harbor and the parent stays, and the parent pays a part for the child. The
-/// old system knows nothing of that part, and Harbor may not charge the parent for it.
+/// The child comes to Harbor and the parent stays. The old system would know nothing of a part the parent
+/// pays for the child, and Harbor may not charge the parent, so the two have to come together.
 #[tokio::test]
 async fn a_child_comes_while_the_old_system_still_charges_the_parent() -> Result<()> {
     let mut w = World::open_beside(vec![Member::card(); 2]).await?;
     let turn = w.switch(Some(&[0])).await?;
+    let said = w.split(0, 1, 2_900).await;
+    ensure!(still_charged_there(said, "Ada1 Moss")?, "a parent the old system still charges began to pay for a child who moved");
+    w.unswitch(&turn).await?;
     w.split(0, 1, 2_900).await?;
-    let said = w.hand_over(Some(&[0]), Stop::Really).await;
-    if somebody_else_pays(said, "Ada1 Moss")? {
-        // Then the two come together, as anybody would do who reads that answer.
-        w.unswitch(&turn).await?;
-        w.hand_over(Some(&[0, 1]), Stop::Really).await?;
-    }
+    let said = w.switch(Some(&[0])).await.map(drop);
+    ensure!(somebody_else_pays(said, "Ada1 Moss")?, "a child moved without the parent who pays a part");
+    w.hand_over(Some(&[0, 1]), Stop::Really).await?;
     w.until("2031-04-02", true).await?;
     w.old_run().await?;
     w.harbor_run().await?;

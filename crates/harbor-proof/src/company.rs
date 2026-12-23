@@ -17,7 +17,12 @@ impl World {
     pub async fn company_pays(&mut self, member: usize, amount: i64, method: &str) -> Result<usize> {
         let n = self.told.len();
         let name = format!("Company{n}");
-        let company = string(&self.post("/v1/companies", json!({ "name": name })).await?.done()?, "/id");
+        // It is there already when Harbor refused its part before.
+        let known: Option<(String,)> = sqlx::query_as("SELECT id::text FROM people.company WHERE name = $1").bind(&name).fetch_optional(&self.pool).await?;
+        let company = match known {
+            Some((id,)) => id,
+            None => string(&self.post("/v1/companies", json!({ "name": name })).await?.done()?, "/id"),
+        };
         let (membership,): (String,) = sqlx::query_as("SELECT id::text FROM memberships.membership WHERE account_id = $1::uuid")
             .bind(self.account(member))
             .fetch_one(&self.pool)

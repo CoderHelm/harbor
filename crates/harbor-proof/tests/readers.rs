@@ -142,3 +142,47 @@ async fn money_from_the_reader_is_given_back_once() -> Result<()> {
     w.payout().await?;
     w.proven().await
 }
+
+/// Staff charged the card on file and saw no answer. Then they ask for a card at the desk.
+#[tokio::test]
+async fn a_reader_takes_nothing_while_a_charge_has_no_answer() -> Result<()> {
+    let (mut w, reader) = somebody_owes().await?;
+    w.next(0, vec![Next::LoseAnswer; 3]).await?;
+    w.charge(0, PRICE, None).await?.done()?;
+    w.at_reader(DESK, vec![pays()]).await?;
+    assert!(!w.pay_at_reader(&reader, 0, PRICE).await?.went()?, "the reader was asked while the card may have been charged");
+    w.days(8).await?;
+    assert_eq!(taken(&w).await?, PRICE);
+    w.proven().await
+}
+
+/// The month is on its way from a bank account, which takes days, and the member stands at the desk.
+#[tokio::test]
+async fn a_reader_takes_nothing_while_a_debit_is_on_its_way() -> Result<()> {
+    let mut w = World::open(vec![Member::debit()]).await?;
+    let reader = w.add_reader(DESK).await?;
+    w.bill().await?;
+    w.at_reader(DESK, vec![pays()]).await?;
+    assert!(!w.pay_at_reader(&reader, 0, PRICE).await?.went()?, "the reader was asked while a debit was on its way");
+    w.bank(Event::Settle { payment: w.last_taken(0).await? }).await?;
+    w.days(8).await?;
+    assert_eq!(taken(&w).await?, PRICE);
+    w.proven().await
+}
+
+/// Harbor heard that the member was at it. Then they paid, the reader was reset, and the notice is late.
+/// Red until "not found" from a reader is no longer taken for "not paid" once it had begun the payment.
+#[tokio::test]
+async fn a_reader_that_was_reset_after_it_began_does_not_say_that_nothing_was_paid() -> Result<()> {
+    let (mut w, reader) = somebody_owes().await?;
+    w.days(2).await?;
+    w.at_reader(DESK, vec![AtReader::Waits]).await?;
+    w.pay_at_reader(&reader, 0, PRICE).await?.done()?;
+    w.minutes(2)?;
+    w.bank(Event::FinishAtReader { device: DESK.into(), shopper: shopper(0) }).await?;
+    w.bank(Event::ReaderForgets { device: DESK.into() }).await?;
+    w.nights_without_word(1).await?;
+    w.days(8).await?;
+    assert_eq!(taken(&w).await?, PRICE);
+    w.proven().await
+}

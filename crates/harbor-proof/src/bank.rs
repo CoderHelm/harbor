@@ -188,6 +188,10 @@ pub enum Event {
     NobodyAtReader {
         device: String,
     },
+    /// A reader was reset, and knows no payment from before.
+    ReaderForgets {
+        device: String,
+    },
     /// The member a reader waits for holds the card to it.
     FinishAtReader {
         device: String,
@@ -639,7 +643,8 @@ impl Bank {
             Event::RefundsUnchecked => self.refunds_unchecked = true,
             Event::Payout => self.pay_out(now)?,
             Event::AtReader { device, what } => self.at_reader(device, what),
-            Event::NobodyAtReader { device } => self.nobody_at_reader(&device),
+            Event::NobodyAtReader { device } => self.nobody_at_reader(&device, now),
+            Event::ReaderForgets { device } => self.reader_forgets(&device),
             Event::FinishAtReader { device, shopper } => self.finish_at_reader(&device, &shopper, now)?,
             Event::Settle { payment } => {
                 let n = self.charge_at(&payment)?;
