@@ -70,7 +70,7 @@ Harbor deletes the stored card and asks the payment provider to remove it as wel
 - **A person who only signed up as staff.** Staff accounts are removed under Users. For a member who also works at the club, the preview says what stays because of that.
 - **A restricted person and API keys.** Harbor does not give a restricted person out in lists of people, and sends nothing about them. A key that asks for bookings or memberships still gets theirs, by id.
 - **Free text.** Harbor searches notes by whose record they are on. A name written in another person's note is not found.
-- **What was seen.** Harbor writes down changes, exports and signing in. It does not write down each page that was only looked at.
+- **What was seen.** Harbor writes down changes, exports, signing in, and each time a paper or health answers are opened. It does not write down any other page that was only looked at.
 
 ## What the list decides
 

@@ -17,7 +17,7 @@ use super::oauth::{self, SignedIn};
 use super::parts::{Asker, MemberBooking, NewBookingAsk, Page, Paper, PaymentPurpose, Receipt, Shared, When};
 use super::public::club_today;
 use crate::app::App;
-use crate::change::{self, Answer, Begin, audit, event, expected_version};
+use crate::change::{self, Answer, audit, event, expected_version};
 use crate::error::{Error, Problem, Result};
 
 /// Begins a change made by a member, or gives back the answer a repeat already got.

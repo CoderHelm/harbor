@@ -4,7 +4,7 @@ import api, { ask, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date, dayOf, moment } from "../../format";
 import { useEverywhere, useMay, useSession } from "../../session";
-import { Area, Button, DateField, Dialog, Facts, Failed, Field, LinkButton, Loading, Section, TextButton, Tick, toast } from "../../ui";
+import { Area, Button, DateField, Dialog, Facts, Failed, Field, Loading, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { Sure, useChange } from "./common";
 
 type Doc = Schemas["DocumentRow"];

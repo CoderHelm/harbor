@@ -5,7 +5,7 @@ import { date, dayOf } from "../../format";
 import { Area, Button, Dialog, Failed, Loading, Section, toast } from "../../ui";
 import { useChange } from "../desk/common";
 
-type Wording = Schemas["Wording"];
+type Wording = Schemas["ConsentWording"];
 const about: Record<string, string> = { health: "Health questions", news: "News and offers", photo: "Photos" };
 
 /** The exact text people agree to. A new version never changes what was agreed before. */

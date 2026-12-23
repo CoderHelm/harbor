@@ -67,6 +67,23 @@ test("anybody sees the classes and the prices", async ({ page }) => {
   await look(page, "plans");
 });
 
+// Whoever adds something here has to say why a visitor cannot do without it, or ask them first: docs/spec/19-privacy.md.
+test("a visitor who only looks is given no cookie, nothing is stored, and only Harbor is asked", async ({ browser }) => {
+  const context = await browser.newContext(), visitor = await context.newPage(), hosts = new Set<string>();
+  visitor.on("request", (r) => { const { protocol, host } = new URL(r.url()); if (protocol.startsWith("http")) hosts.add(host); });
+  for (const path of ["/", "/classes.html", "/join.html", "/account.html"]) {
+    await visitor.goto(path);
+    await expect(visitor.getByRole("heading").first()).toBeVisible();
+    await visitor.waitForLoadState("networkidle");
+    const kept = await visitor.evaluate(async () => [...Object.keys(localStorage), ...Object.keys(sessionStorage), ...(await indexedDB.databases()).map((d) => d.name), ...(await caches.keys())]);
+    expect(kept, path).toEqual([]);
+    expect(await context.cookies(), path).toEqual([]);
+  }
+  hosts.delete(new URL(visitor.url()).host);
+  expect([...hosts]).toEqual([new URL(harbor).host]);
+  await context.close();
+});
+
 test("the page from the first five minutes of the docs shows the classes, in its colors", async ({ page }) => {
   const docs = readFileSync("../../docs/developers/README.md", "utf8");
   const block = (start: string) => docs.split(`\`\`\`${start}\n`)[1]!.split("\n```")[0]!;

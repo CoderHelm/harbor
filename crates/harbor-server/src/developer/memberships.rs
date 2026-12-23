@@ -14,7 +14,7 @@ use super::me::{acts_for, back_to, begun, may};
 use super::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, JoinAsk, JoinQuote, JoinedPlan, Money, Shared};
 use super::public::club_today;
 use crate::app::App;
-use crate::change::{self, Answer, Begin};
+use crate::change::Answer;
 use crate::error::{Error, Problem, Result};
 
 /// A membership the member pays for, or that covers them or a child of theirs.

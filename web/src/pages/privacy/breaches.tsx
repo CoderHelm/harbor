@@ -42,7 +42,7 @@ function One({ of: b, onClose }: { of: Breach; onClose: () => void }) {
         ["Risk", b.risk ? risks[b.risk] : "Not assessed"], ["Authority informed", b.authority_told_at && moment(b.authority_told_at)], ["Reason for the delay", b.late_why], ["People informed", b.people_told_at && moment(b.people_told_at)],
       ]} />
       <div className="actions"><Button kind="main" onClick={() => setEditing(true)}>Edit details</Button></div>
-      {b.began_at ? <People of={b} /> : <Section title="People concerned"><p className="quiet">Enter when it started, and Harbor lists the people whose records were opened or changed.</p></Section>}
+      {b.began_at ? <People of={b} /> : <Section title="People concerned"><p className="quiet">Enter when it started, and Harbor lists the people whose records were changed or exported, or whose papers or health answers were opened.</p></Section>}
       {editing && <Write of={b} onClose={() => setEditing(false)} />}
     </SidePanel>
   );

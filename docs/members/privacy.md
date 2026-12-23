@@ -55,4 +55,4 @@ Open **Settings**, **Privacy**, **Retention**. Choose the time for each kind of 
 
 ## Record a data breach
 
-Open **Settings**, **Privacy**, **Data breaches** and press **Add a breach**. Harbor counts 72 hours from when your club found out, which is the usual time to tell the authority. Choose an account or an API key and a time to list the people whose data it changed or exported. Pages that were only looked at are not in that list.
+Open **Settings**, **Privacy**, **Data breaches** and press **Add a breach**. Harbor counts 72 hours from when your club found out, which is the usual time to tell the authority. Choose an account or an API key and a time to list the people whose records it changed or exported, or whose papers or health answers it opened. Other pages that were only viewed are not in that list.

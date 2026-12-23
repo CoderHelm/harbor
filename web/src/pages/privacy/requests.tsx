@@ -93,7 +93,7 @@ function Details({ of: r, onClose }: { of: Ask; onClose: () => void }) {
     <Dialog title="Edit the request" wide onClose={onClose}>
       <form onSubmit={submit} noValidate>
         {!r.person_id && <PersonField label="Person in Harbor" optional value={who} onChange={setWho} error={save.wrong("person_id")} />}
-        {staff.data && <Choose label="Assigned to" optional name="handled_by_id" defaultValue={r.handled_by_id ?? ""} error={save.wrong("handled_by_id")}><option value="">No one yet</option>{staff.data.filter((s) => !s.disabled_at).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Choose>}
+        {staff.data && <Choose label="Assigned to" optional name="handled_by_id" defaultValue={r.handled_by_id ?? ""} error={save.wrong("handled_by_id")}><option value="">No one yet</option>{staff.data.filter((s) => s.state !== "off").map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Choose>}
         <DateField label="Proof of identity requested on" optional name="proof_asked_on" start={r.proof_asked_on} min={r.came_in} max={today} hint="Only when you have a real doubt. The due date waits until the proof arrives" error={save.wrong("proof_asked_on")} />
         <DateField label="Identity checked on" optional name="proven_on" start={r.proven_on} min={r.came_in} max={today} error={save.wrong("proven_on")} />
         <Field label="How it was checked" optional name="proven_how" defaultValue={r.proven_how ?? ""} hint="Such as Showed an ID at the desk. Do not keep a copy of it" error={save.wrong("proven_how")} autoComplete="off" />
