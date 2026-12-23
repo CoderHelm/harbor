@@ -146,8 +146,10 @@ impl Walk {
     }
 
     pub async fn sql(&self, sql: &str) -> String {
-        let found: Option<String> =
-            sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_string())).fetch_optional(&self.app.pool).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+        let found: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_string()))
+            .fetch_optional(&self.app.pool)
+            .await
+            .unwrap_or_else(|e| panic!("the database refused a question of this test: {e}"));
         found.unwrap_or_else(|| Uuid::nil().to_string())
     }
 }
