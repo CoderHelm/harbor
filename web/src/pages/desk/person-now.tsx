@@ -13,6 +13,8 @@ type Answer = Schemas["ScanAnswer"];
 type Card = Schemas["DeskCard"];
 type Club = Schemas["Club"];
 /** What somebody at the desk can put right is a question. Everything else is a stop, for a manager or another day. */
+/** There is no plan at all, or none any more. */
+const none = (reason: string) => ["no_membership", "ended"].includes(reason);
 const isQuestion = (reason: string) => ["unsigned", "owes", "outside_hours"].includes(reason);
 
 /** The person at the desk: may they come in, why, and what to do about it. */
@@ -39,7 +41,7 @@ function MemberNow({ card, answer, club, point, onRead, onSell, onDone }: { card
         <Face id={card.person_id} name={name} photo={card.photo} large />
         <div>
           <h2 className="desk-name">{name}</h2>
-          <p className="desk-about">{[card.goes_by && `Goes by ${card.goes_by}`, plan ?? "No membership", card.age != null && card.age < 18 && `${card.age} years old`, card.home_club !== club.name && card.home_club].filter(Boolean).join(", ")}</p>
+          <p className="desk-about">{[card.goes_by && `Goes by ${card.goes_by}`, plan ?? (none(reason) && "No membership"), card.age != null && card.age < 18 && `${card.age} years old`, card.home_club !== club.name && card.home_club].filter(Boolean).join(", ")}</p>
           <p className={`desk-word ${look}`}>{word}</p>
           {said && <p className="desk-why">{said}</p>}
           <div className="actions" ref={main}>
@@ -58,7 +60,7 @@ function MemberNow({ card, answer, club, point, onRead, onSell, onDone }: { card
             {card.household.map((h) => (
               <li key={h.person_id}>
                 <Face id={h.person_id} name={h.name} photo={h.photo} />
-                <span><strong>{h.name}</strong><small>{h.inside ? "Came in today" : h.allowed ? "May come in" : isQuestion(h.reason) ? "Ask first" : <Problem>Please wait</Problem>}{h.age != null && h.age < 18 && `, ${h.age} years old`}</small></span>
+                <span><strong>{h.name}</strong><small>{h.inside ? "Came in today" : h.allowed ? "May come in" : isQuestion(h.reason) ? "Ask first" : none(h.reason) ? "No membership" : <Problem>Please wait</Problem>}{h.age != null && h.age < 18 && `, ${h.age} years old`}</small></span>
                 <Button small onClick={() => onRead(h.person_id)}>Show</Button>
               </li>
             ))}

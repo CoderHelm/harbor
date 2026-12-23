@@ -10,8 +10,8 @@ import { TakePayment } from "./payment";
 import { NothingHere, sums, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Debt = Schemas["Debt"];
-const next: Record<string, string> = { retry: "Try again", message: "Send a message", block: "Block at the door", person: "Call" };
-const views: [string, string][] = [["", "Everyone"], ["person", "To call"], ["promised", "Promised"], ["declined", "Refused"], ["no_method", "No way to pay"], ["blocked", "Blocked"], ["write_off", "Write offs"]];
+const next: Record<string, string> = { retry: "Try again", message: "Send a message", block: "Ask first at the door", person: "Call" };
+const views: [string, string][] = [["", "Everyone"], ["person", "To call"], ["promised", "Promised"], ["declined", "Refused"], ["no_method", "No way to pay"], ["blocked", "Asked at the door"], ["write_off", "Write offs"]];
 
 /** Who owes, the ones a person has to deal with first. */
 export function Owed() {
@@ -72,7 +72,7 @@ function OneDebt({ debt: d, onClose }: { debt: Debt; onClose: () => void }) {
       <Facts rows={[
         ["What happened", <>{happened(d)}{d.last_at && <small>{date(dayOf(d.last_at))}</small>}</>], ["Tried", many(d.tries, "time")], ["Since", `${date(d.opened_on)}, ${d.days ? many(d.days, "day") : "today"}`], ["Pays with", d.method ?? <Problem>Nothing stored</Problem>],
         ["Promised", d.promised_on && <>{date(d.promised_on)}{d.promised_minor ? `, ${money(d.promised_minor, d.currency)}` : ""}{d.promise_note && <small>{d.promise_note}</small>}</>], ["Not kept", d.promises_broken > 0 && many(d.promises_broken, "promise")],
-        ["Next", d.needs_person ? "Call" : d.next_action && <>{next[d.next_action]}{d.next_on && <small>{date(d.next_on)}</small>}</>], ["Blocked", d.blocked_since && `Since ${date(d.blocked_since)}`], ["Club", d.club],
+        ["Next", d.needs_person ? "Call" : d.next_action && <>{next[d.next_action]}{d.next_on && <small>{date(d.next_on)}</small>}</>], ["Asked at the door", d.blocked_since && `Since ${date(d.blocked_since)}`], ["Club", d.club],
       ]} />
       {asking === "pay" && account.data && <TakePayment account={account.data} amount={d.due_minor} onClose={() => setAsking(undefined)} />}
       {asking === "promise" && <PayBy debt={d} onClose={() => setAsking(undefined)} />}

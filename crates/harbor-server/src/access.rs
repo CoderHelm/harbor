@@ -146,25 +146,30 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
         }
     }
 
-    if let Some(limit) = rule(&mut *db, club.id).await?.owes_limit_minor {
-        // Their own account at this club, and the one that pays for a plan that covers them. What is owed elsewhere is not said here.
-        let rows: Vec<(Uuid, i64, String)> = sqlx::query_as(
-            "SELECT who.person_id, sum(l.amount_minor)::bigint, min(l.currency)::text FROM (
-               SELECT person_id, id AS account_id FROM billing.account WHERE person_id = ANY($1)
-               UNION SELECT mp.person_id, m.account_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
-                 WHERE mp.person_id = ANY($1) AND m.state <> 'ended') who
-             JOIN billing.account a ON a.id = who.account_id AND a.club_id = $3 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
-             GROUP BY who.person_id, who.account_id HAVING sum(l.amount_minor) > $2 ORDER BY 2",
-        )
-        .bind(people)
-        .bind(limit)
-        .bind(club.id)
-        .fetch_all(&mut *db)
-        .await?;
-        for (person, owed, currency) in rows {
-            if let Some(f) = out.get_mut(&person) {
-                f.owes = Some(format!("{} {currency} is owed.", harbor_core::money::format(owed, &currency)));
-            }
+    // Their own account at this club, and the one that pays for a plan that covers them. What is owed elsewhere is not said here.
+    // It counts over the club's limit, or once the steps for a debt came to the door, for as long as the club has that step.
+    let limit = rule(&mut *db, club.id).await?.owes_limit_minor;
+    let rows: Vec<(Uuid, i64, String, bool)> = sqlx::query_as(
+        "SELECT person_id, owed, currency, asked FROM (
+           SELECT who.person_id, sum(l.amount_minor)::bigint AS owed, min(l.currency)::text AS currency,
+             bool_or(a.blocked_since IS NOT NULL) AND EXISTS (SELECT 1 FROM billing.debt_step WHERE club_id = $3 AND action = 'block' AND ended_at IS NULL) AS asked
+           FROM (
+             SELECT person_id, id AS account_id FROM billing.account WHERE person_id = ANY($1)
+             UNION SELECT mp.person_id, m.account_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+               WHERE mp.person_id = ANY($1) AND m.state <> 'ended') who
+           JOIN billing.account a ON a.id = who.account_id AND a.club_id = $3 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
+           GROUP BY who.person_id, who.account_id) o
+         WHERE owed > 0 AND (asked OR owed > $2::bigint) ORDER BY owed",
+    )
+    .bind(people)
+    .bind(limit)
+    .bind(club.id)
+    .fetch_all(&mut *db)
+    .await?;
+    for (person, owed, currency, asked) in rows {
+        if let Some(f) = out.get_mut(&person) {
+            let why = if asked { "A bill has not been paid. " } else { "" };
+            f.owes = Some(format!("{why}{} {currency} is owed.", harbor_core::money::format(owed, &currency)));
         }
     }
     for (person, papers) in documents::needed(&mut *db, club, people, None, today).await? {

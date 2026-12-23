@@ -21,7 +21,7 @@
 
 /* A message beside how it looks in a mailbox */
 .whose { display: flex; flex-wrap: wrap; align-items: end; gap: 16px 24px; margin-bottom: 20px; } .whose p { padding-bottom: 10px; color: var(--mute); }
-.block { position: relative; display: grid; gap: 14px; min-width: 0; padding: 18px 0 0; border: 0; border-top: 1px solid var(--line); } .block legend { float: left; color: var(--ink); font-weight: 600; } .block > .menu-of { position: absolute; top: 18px; right: 0; } .block > .field:first-of-type { clear: both; }
+.piece { position: relative; display: grid; gap: 14px; min-width: 0; padding: 18px 0 0; border: 0; border-top: 1px solid var(--line); } .piece legend { float: left; color: var(--ink); font-weight: 600; } .piece > .menu-of { position: absolute; top: 18px; right: 0; } .piece > .field:first-of-type { clear: both; }
 .detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 40px; align-items: end; gap: 12px; }
 .mail-look { position: sticky; top: 24px; align-self: start; min-width: 0; } .mail-look .views button { flex: none; padding-bottom: 6px; border-bottom: 2px solid transparent; color: var(--mute); } .mail-look .views [aria-pressed="true"] { border-color: var(--ink); color: var(--ink); font-weight: 600; } .mail-look .views .last { margin-left: auto; }
 .mailbox { overflow: hidden; border: 1px solid var(--edge); border-radius: 8px; background: #fff; color-scheme: light; } .mailbox.dark { background: #0f0f10; color-scheme: dark; } .mailbox.phone { max-width: 390px; margin: 0 auto; } .mailbox > p { padding: 14px 20px; border-bottom: 1px solid var(--line); color: var(--mute); overflow-wrap: anywhere; } .mailbox > p strong { display: block; color: var(--ink); }
@@ -60,3 +60,4 @@
 }
 .sign-steps { display: grid; gap: 20px; justify-items: center; margin-top: 32px; } .sign > .button, .sign-steps > .button { width: 100%; } .sign .digits { font-size: 1.5rem; letter-spacing: 0.25em; font-variant-numeric: tabular-nums; }
 .tick .told { display: block; margin-top: 2px; color: var(--mute); font-size: 0.875rem; line-height: 1.25rem; } .print { overflow-wrap: anywhere; font-size: 0.8125rem; }
+.lines > li > select { flex: none; width: 112px; }

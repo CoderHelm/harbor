@@ -10,7 +10,7 @@ type All = Schemas["BillingSettings"];
 type Part = Schemas["SettingsPart"];
 type Shown = { all: All };
 
-const steps: Record<string, string> = { retry: "Try the card again", message: "Send a message", block: "Block at the door", person: "Hand it to a person" };
+const steps: Record<string, string> = { retry: "Try the card again", message: "Send a message", block: "Ask first at the door", person: "Hand it to a person" };
 const kinds: Record<string, string> = { asset: "What the club holds", liability: "What the club owes", income: "Income", expense: "Costs", equity: "Brought over" };
 const percent = (ppm: number) => `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(ppm / 10_000)}%`;
 

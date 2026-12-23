@@ -7214,7 +7214,7 @@ export interface components {
         };
         EntryDecision: {
             allowed: boolean;
-            /** @description The plan that opened the door. */
+            /** @description The plan the answer rests on, when there is one. */
             plan?: string | null;
             /** @description `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. */
             reason: string;

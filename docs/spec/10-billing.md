@@ -175,19 +175,20 @@ An adapter is one file in `crates/harbor-server/src/billing/provider` that answe
 
 ## When somebody owes
 
-A payment that is turned down opens a debt at once. Any other bill opens one after the club's days of grace. The steps that follow are rows the club can change: after how many days to try again, to say that a message is due, to block, or to hand it to a person. A new club starts with these:
+A payment that is turned down opens a debt at once. Any other bill opens one after the club's days of grace. The steps that follow are rows the club can change: after how many days to try again, to say that a message is due, to ask at the door, or to hand it to a person. A new club starts with these:
 
 | Days | Step |
 | --- | --- |
 | 0 | Message `payment_failed` |
 | 3, 7 | Try again |
 | 8 | Message `still_owed` |
-| 14 | Block |
+| 14 | Ask first at the door |
 | 21 | Hand it to a person |
 
 - Each step is taken once. A card that was reported stolen is not tried again.
 - A promise to pay holds the steps back until its day has passed.
-- Paying ends the debt and lifts the block at once.
+- From the step `block` on, the door answers `owes` and the desk says "Ask first" with the sum. Staff let the person in with a reason, which is logged as `door.opened_by_hand`. A door without staff stays closed and sends the person to the desk. A club without that step does not ask, also for debts that reached it before.
+- Paying ends the debt and what the door asks at once.
 - A debt is written off only when somebody other than the person who asked approves it.
 - Harbor does not send the messages yet. It writes the event `debt.message_due`, for a rule on the event bus to act on.
 

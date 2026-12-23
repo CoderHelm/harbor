@@ -50,15 +50,19 @@ To write a note, use **Add a note** on the person's page and press **Save note**
 
 To sell a membership, freeze it or end it, see [memberships](memberships.md).
 
-## Stop people who owe money at the door
+## Speak about unpaid bills at the door
 
-Nobody is stopped for owing money until a club asks for it.
+When a bill stays unpaid for two weeks, the desk says **Ask first** instead of **Come in**, with what is owed. Staff can take the payment there, or press **Let in anyway** and write why. The reason stays in the entry log with their name. A door without staff stays closed and sends the person to the desk.
+
+The two weeks are the step **Ask first at the door** under **Billing**, then **Setup**. Move it to another day, or take it out, and nobody is asked. Paying ends it at once.
+
+To ask sooner:
 
 1. Choose the club at the top and open **Access**, under **Settings**.
-2. Press **Change** and tick **Owing money to this club stops people at the door**.
+2. Press **Change** and tick **Ask at the door as soon as money is owed to this club**.
 3. Write how much they may owe before that, and press **Save rules**.
 
-Owing counts by club. Each club has its own rule, and only what is owed at that club closes its door. Somebody who owes at Tidewater South still comes in at Tidewater North, and the desk there does not see the debt.
+Owing counts by club. Each club has its own rule, and only what is owed at that club is asked about at its door. Somebody who owes at Tidewater South still comes in at Tidewater North, and the desk there does not see the debt.
 
 ## See who changed what
 

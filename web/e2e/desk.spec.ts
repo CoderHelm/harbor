@@ -63,7 +63,8 @@ test.beforeAll(async ({ browser }) => {
   }
   for (const p of (await get<{ people: { person_id: string }[] }>(`/v1/documents/unsigned?club_id=${club}`)).people) {
     const card = await get<Card>(`/v1/desk/people/${p.person_id}?club_id=${club}`);
-    if (card.decision.reason === "unsigned") { child = card; break; }
+    const { relationships } = await get<{ relationships: { rights: string[]; holds: boolean }[] }>(`/v1/people/${p.person_id}`);
+    if (card.decision.reason === "unsigned" && relationships.some((r) => !r.holds && r.rights.includes("sign_for"))) { child = card; break; }
   }
   expect(member, "the demo has a member who may come in").toBeTruthy();
 });
@@ -84,12 +85,13 @@ test("a scan shows the person at once, wherever the focus is", async () => {
   await openDesk();
   const { code } = await get<{ code: string }>(`/v1/people/${member.person_id}/entry-code`);
   await page.getByRole("button", { name: "Sell" }).focus();
+  await page.keyboard.type(code);
   const before = Date.now();
-  await scan(code);
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: nameOf(member) })).toBeVisible();
   const took = Date.now() - before;
-  test.info().annotations.push({ type: "scan to name", description: `${took} ms with the typing` });
-  expect(took).toBeLessThan(2_000);
+  test.info().annotations.push({ type: "scan to name", description: `${took} ms` });
+  expect(took).toBeLessThan(1_000);
   await expect(page.getByText("Come in", { exact: true })).toBeVisible();
   await expect(page.getByText(/Checked in at/)).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Latest" }).getByRole("button", { name: nameOf(member), exact: true }).first()).toBeVisible();
@@ -213,6 +215,7 @@ test("a drawer that does not add up asks what happened", async () => {
 test("a parent signs for a child on a phone, with nobody to help", async ({ browser }) => {
   expect(child, "the demo has a child without a waiver").toBeTruthy();
   const made = await page.request.post(`/v1/people/${child.person_id}/sign-links`, { headers: { "x-harbor-request": "1", "Idempotency-Key": crypto.randomUUID() }, data: { address: new URL(page.url()).origin, club_id: club } });
+  expect(made.status(), await made.text()).toBe(201);
   const { url } = (await made.json()) as { url: string };
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: "reduce" });
   const phone = await mobile.newPage();
@@ -348,7 +351,7 @@ test("eight finished emails, on a phone and a computer, light and dark", async (
   const shown = await context.newPage();
   for (const kind of ["welcome", "membership_started", "price_will_change", "receipt", "payment_method_finished", "booking_made", "course_starts_soon", "guardian_asked"]) {
     for (const dark of [false, true]) {
-      const answer = await page.request.post(`/v1/message-kinds/${kind}/preview`, { data: { language: "en", dark }, headers: { "Harbor-Request": "1" } });
+      const answer = await page.request.post(`/v1/message-kinds/${kind}/preview`, { data: { language: "en", dark }, headers: { "x-harbor-request": "1" } });
       expect(answer.ok(), `${kind}: ${answer.status()}`).toBe(true);
       const { mail, wrongs } = await answer.json() as { mail: { html: string; text: string }; wrongs: unknown[] };
       expect(wrongs).toEqual([]);

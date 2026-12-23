@@ -34080,7 +34080,7 @@
               "string",
               "null"
             ],
-            "description": "The plan that opened the door."
+            "description": "The plan the answer rests on, when there is one."
           },
           "reason": {
             "type": "string",

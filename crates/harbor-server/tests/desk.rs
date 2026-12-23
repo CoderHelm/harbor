@@ -63,6 +63,50 @@ async fn a_scan_lets_in_or_says_why_not(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_unpaid_bill_is_a_question_at_the_door_and_never_a_wall(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    let step = async |action: &str| {
+        sqlx::query("UPDATE billing.debt_step SET ended_at = now() WHERE ended_at IS NULL").execute(db).await.unwrap();
+        sqlx::query("INSERT INTO billing.debt_step (id, club_id, after_days, action) VALUES ($1, $2, 14, $3)")
+            .bind(Uuid::now_v7())
+            .bind(p.club)
+            .bind(action)
+            .execute(db)
+            .await
+            .unwrap();
+    };
+    member(db, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
+    let a = account(db, p.ada, p.club).await;
+    step("block").await;
+    owe(db, a, 12_900).await;
+    let ask = async |who: Uuid| p.staff.get(&format!("/v1/desk/people/{who}?club_id={}", p.club)).await.body["decision"].clone();
+    assert_eq!(ask(p.ada).await["reason"], "ok", "a debt says nothing before its step comes");
+    sqlx::query("UPDATE billing.account SET blocked_since = current_date WHERE id = $1").bind(a).execute(db).await.unwrap();
+    // The one who pays, and whoever comes in on that plan.
+    for who in [p.ada, p.leo] {
+        let d = ask(who).await;
+        assert_eq!((&d["allowed"], &d["reason"]), (&json!(false), &json!("owes")));
+        assert_eq!(d["words"], "A bill has not been paid. 129.00 USD is owed.");
+        assert!(d["plan"].is_string(), "the plan is there all the same: {d}");
+    }
+    // Staff let the person in with a reason, which stays with their name.
+    let let_in = |note: Value| p.post("/v1/desk/entries", json!({ "club_id": p.club, "person_id": p.ada, "let_in": true, "note": note }));
+    assert_eq!(let_in(Value::Null).await.status, 422);
+    let r = let_in(json!("Pays on Friday")).await;
+    assert_eq!((r.status.as_u16(), &r.body["overruled"], &r.body["note"]), (201, &json!(true), &json!("Pays on Friday")), "{}", r.body);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'door.opened_by_hand'").await, 1);
+    // A club without the step does not ask, and one that has it again does.
+    step("person").await;
+    assert_eq!(ask(p.ada).await["reason"], "ok");
+    step("block").await;
+    assert_eq!(ask(p.ada).await["reason"], "owes");
+    // Nothing owed, nothing asked.
+    owe(db, a, -12_900).await;
+    assert_eq!(ask(p.ada).await["reason"], "ok");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn ten_scans_at_once_are_one_visit(pool: PgPool) {
     let p = place(pool).await;
     member(&p.app.pool, p.ada, &[p.ada], p.club, p.plan, "active").await;
