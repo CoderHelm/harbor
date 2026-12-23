@@ -81,7 +81,7 @@ CREATE TABLE members.email_change (
   tries        int NOT NULL DEFAULT 0,
   told_at      timestamptz,
   object_hash  text UNIQUE,
-  -- kept until every one of them was told, so that a second try sends the same link
+  -- kept while there are tries left, so that a second one sends the same link
   object_token text,
   -- when somebody signed in with the new one
   proved_at    timestamptz,
@@ -105,7 +105,8 @@ BEGIN
   END IF;
 END $$;
 
--- The emails somebody had until now, or else the last one that worked. What came in together is not older.
+-- The emails somebody had until now, or else the last one that worked. What came in together is not older, and
+-- one that an import brought and that waits for a person never worked.
 CREATE FUNCTION members.emails_before(who uuid, leave_out uuid[], more text[]) RETURNS text[] LANGUAGE plpgsql STABLE AS $$
 DECLARE
   known text[];
@@ -114,7 +115,7 @@ BEGIN
     WHERE c.person_id = who AND c.kind = 'email' AND c.id <> ALL(leave_out) AND c.created_at < now() AND (c.ended_at IS NULL OR c.ended_at >= now());
   IF cardinality(known) > 0 THEN RETURN known; END IF;
   RETURN ARRAY(SELECT lower(c.value) FROM people.person_contact c
-    WHERE c.person_id = who AND c.kind = 'email' AND c.id <> ALL(leave_out) AND c.created_at < now() ORDER BY c.ended_at DESC LIMIT 1);
+    WHERE c.person_id = who AND c.kind = 'email' AND c.id <> ALL(leave_out) AND c.created_at < now() AND c.ended_at > c.created_at ORDER BY c.ended_at DESC LIMIT 1);
 END $$;
 
 CREATE FUNCTION members.email_added() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -333,14 +334,49 @@ CREATE VIEW members.kept_sign_in AS
 -- Those that work now, for whatever else stands on one. A row goes in the same transaction as what it stood on.
 CREATE VIEW members.live_sign_in AS SELECT session_id, person_id, app_id, key_point, live_until FROM members.kept_sign_in WHERE works;
 
--- Whoever brings files in decides about the rights and birth dates in them only right after signing in, and only when
--- they look after people at every club. Otherwise, as with a key, the rest is loaded and these wait for such a person.
-ALTER TABLE platform.import_batch ADD COLUMN decided boolean NOT NULL DEFAULT false;
+-- What says how old somebody is when there is neither a birth date nor a word of staff has a column of its own, so
+-- that what a change would make of them can be worked out before it is made.
+CREATE OR REPLACE VIEW people.adult_now AS
+  SELECT p.id AS person_id,
+    CASE WHEN p.birth_date IS NOT NULL THEN people.adult_on(p.birth_date) <= (now() AT TIME ZONE z.zone)::date
+      WHEN p.adult_said IS NOT NULL THEN p.adult_said
+      ELSE s.looks_adult
+    END AS adult,
+    people.adult_on(p.birth_date)::timestamp AT TIME ZONE z.zone AS adult_from,
+    s.looks_adult
+  FROM people.person p LEFT JOIN platform.club h ON h.id = p.home_club_id
+    CROSS JOIN LATERAL (SELECT coalesce(h.time_zone, (SELECT people.last_zone())) AS zone) z
+    CROSS JOIN LATERAL (SELECT NOT EXISTS (SELECT 1 FROM people.relationship r WHERE r.to_person_id = p.id AND r.kind IN ('guardian', 'caregiver'))
+       AND NOT EXISTS (SELECT 1 FROM people.household_member h WHERE h.person_id = p.id AND h.role = 'child')
+       AND (p.category IS NULL OR p.category !~* '\m(child|children|kids?|juniors?|youths?|teens?|minors?|infants?|bab(y|ies)|toddlers?)\M') AS looks_adult) s;
+CREATE FUNCTION people.adult_with(who uuid, born date, said boolean) RETURNS boolean LANGUAGE sql STABLE
+  RETURN CASE WHEN born IS NOT NULL THEN people.of_age(born) WHEN said IS NOT NULL THEN said
+    ELSE (SELECT a.looks_adult FROM people.adult_now a WHERE a.person_id = who) END;
+
+-- Whether somebody can sign in, or could if staff did not keep them out.
+CREATE FUNCTION people.could_sign_in(who people.person) RETURNS boolean LANGUAGE sql STABLE
+  RETURN (who).status = 'active' AND people.is_adult(who)
+    AND EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = (who).id AND c.kind = 'email' AND c.ended_at IS NULL);
+
+-- Those somebody holds rights over, now or from a later day.
+CREATE FUNCTION people.acts_for(who uuid) RETURNS uuid[] LANGUAGE sql STABLE
+  RETURN ARRAY(SELECT DISTINCT to_person_id FROM people.relationship
+    WHERE from_person_id = who AND rights <> '{}' AND (ends_on IS NULL OR ends_on >= members.day(NULL)));
+
+-- Whoever brings files in decides about the rights, emails and birth dates in them only right after signing in, and only
+-- when they look after people at every club. Otherwise, as with a key, the rest is loaded and these wait for such a person.
+ALTER TABLE platform.import_batch
+  -- who decided, when it was whoever brought them
+  ADD COLUMN decided_by jsonb,
+  -- who said last what the columns are
+  ADD COLUMN mapped_by jsonb;
+-- what each file was when it was checked
+ALTER TABLE platform.import_file ADD COLUMN hash text;
 CREATE TABLE platform.import_ask (
   id          uuid PRIMARY KEY,
   batch_id    uuid NOT NULL REFERENCES platform.import_batch (id),
-  -- a tie, or a person
-  file        text NOT NULL CHECK (file IN ('relationships', 'people')),
+  -- a tie, a person, or a person's email
+  file        text NOT NULL CHECK (file IN ('relationships', 'people', 'contacts')),
   target_id   uuid NOT NULL,
   -- what stands until somebody decides, and what the files say
   stands      jsonb NOT NULL,

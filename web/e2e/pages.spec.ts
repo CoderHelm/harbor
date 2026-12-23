@@ -24,6 +24,11 @@ const places: Record<string, string | ((get: (path: string) => Promise<unknown>)
 /** What opens on top of a page. */
 const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> = {
   "adding a member": ["/members", (page) => page.getByRole("button", { name: "Add a member" }).click()],
+  "settling an email somebody objected to": ["/changed-emails", async (page) => {
+    await page.getByRole("button", { name: "Settle Lena Ortiz" }).click();
+    await expect(page.getByRole("dialog").getByLabel("I checked with them in person. The new email is theirs.")).not.toBeChecked();
+  }],
+  "apps with members signed in": ["/developers", (page) => expect(page.getByText("3 not tied to a device")).toBeVisible()],
   "choosing a club": ["/members", async (page) => {
     await page.getByRole("button", { name: /^Club: / }).click();
     await expect(page.getByRole("listbox", { name: "Club" })).toBeVisible();
@@ -48,7 +53,7 @@ const accounts = ["on", "problem"].map((state, n) => ({
 }));
 const emails = [true, false, false].map((objected, n) => ({
   id: `00000000-0000-7000-8000-00000000002${n}`, person_id: `00000000-0000-7000-8000-00000000003${n}`, name: ["Lena Ortiz", "Theo Marsh", "Ona Field"][n], email: `${["lena", "theo", "ona"][n]}.new@example.com`, before: [`${["lena", "theo", "ona"][n]}@example.com`],
-  made_at: "2030-03-02T15:04:00Z", told_at: n === 2 ? null : "2030-03-02T15:05:00Z", not_sent: n === 2, proved_at: null, objected_at: objected ? "2030-03-02T16:10:00Z" : null, changes: n === 1 ? 2 : 1,
+  made_at: "2030-03-02T15:04:00Z", told_at: n === 2 ? null : "2030-03-02T15:05:00Z", not_sent: n === 2, proved_at: null, objected_at: objected ? "2030-03-02T16:10:00Z" : null, still_there: true, changes: n === 1 ? 2 : 1,
 }));
 
 /** What the server would say, for pictures of a Harbor that is set up in another way. */
@@ -59,6 +64,10 @@ const said: Record<string, Record<string, object>> = {
   "an account members have": { "**/v1/member-sign-in": ways, "**/v1/member-sign-in/providers": accounts },
   "an account that needs a fix": { "**/v1/member-sign-in": ways, "**/v1/member-sign-in/providers": accounts },
   "changed emails": { "**/v1/email-changes": emails },
+  "settling an email somebody objected to": { "**/v1/email-changes": emails },
+  "apps with members signed in": { "**/v1/apps": ["website", "phone app"].map((name, n) => ({
+    id: `00000000-0000-7000-8000-00000000004${n}`, name: `Tidewater ${name}`, key: `hbp_0000000000000000example${n}`, origins: n ? [] : ["https://www.tidewater.example.com"], redirects: [], scopes: ["profile"], clubs: null, may_join: false, version: 1, created_at: "2030-01-02T15:00:00Z", signed_in: n ? 48 : 214, not_tied: n ? 3 : 0,
+  })) },
 };
 
 /** Words that are split over two lines. */

@@ -267,18 +267,21 @@ pub struct EmailChange {
     pub made_at: DateTime<Utc>,
     /// Null when the message has not gone out.
     pub told_at: Option<DateTime<Utc>>,
-    /// Harbor tried to send it for hours and could not. Call the member instead.
+    /// The message could not be sent for hours, or Harbor cannot send any here. Call the member instead.
     pub not_sent: bool,
     /// When somebody first signed in with the new email.
     pub proved_at: Option<DateTime<Utc>>,
     /// When somebody with the old email said they did not ask for it. Nobody can sign in as this person until it is settled.
     pub objected_at: Option<DateTime<Utc>>,
+    /// They still have the new email. After an objection, put the right one in its place before you settle it.
+    pub still_there: bool,
     /// How many times it changed in the last seven days.
     pub changes: i64,
 }
 
 const CHANGES: &str =
-    "SELECT * FROM (SELECT c.id, c.person_id, p.first_name || ' ' || p.last_name AS name, c.email, c.before, c.made_at, c.told_at, c.told_at IS NULL AND c.tries >= 8 AS not_sent, c.proved_at, c.objected_at,
+    "SELECT * FROM (SELECT c.id, c.person_id, p.first_name || ' ' || p.last_name AS name, c.email, c.before, c.made_at, c.told_at, c.told_at IS NULL AND (c.tries >= 8 OR NOT $1) AS not_sent, c.proved_at, c.objected_at,
+    EXISTS (SELECT 1 FROM people.person_contact k WHERE k.person_id = c.person_id AND k.kind = 'email' AND k.ended_at IS NULL AND lower(k.value) = c.email) AS still_there,
     (SELECT count(*) FROM members.email_change o WHERE o.person_id = c.person_id AND o.made_at > now() - interval '7 days') AS changes
   FROM members.email_change c JOIN people.person p ON p.id = c.person_id WHERE c.settled_at IS NULL) x";
 
@@ -290,7 +293,7 @@ pub async fn email_changes(State(app): State<App>, caller: Caller) -> Result<Jso
     let sql = format!(
         "{CHANGES} WHERE objected_at IS NOT NULL OR not_sent OR (changes > 1 AND made_at > now() - interval '7 days') ORDER BY objected_at IS NULL, made_at DESC, id LIMIT 200"
     );
-    Ok(Json(sqlx::query_as(crate::db::fixed(sql)).fetch_all(&app.pool).await?))
+    Ok(Json(sqlx::query_as(crate::db::fixed(sql)).bind(super::mail::can_send(&app)).fetch_all(&app.pool).await?))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -298,12 +301,16 @@ pub struct EmailSettled {
     /// How you know which email is right.
     #[schema(example = "Came to the desk with a passport")]
     pub how: String,
+    /// The new email is theirs, although somebody with the old one said it was not them.
+    #[serde(default)]
+    pub theirs: bool,
 }
 
-/// Say that the emails on record now are right. It settles every change of this member that is still open, so put the email
-/// right first. If they were kept out, they can sign in again.
+/// Say that the emails on record now are right. It settles every change of this member that is still open, and if they were
+/// kept out, they can sign in again. After an objection it is refused as long as they still have the email it was about:
+/// put the right one in first, or say with `theirs` that it is right.
 #[utoipa::path(post, path = "/v1/email-changes/{id}/settle", operation_id = "settleEmailChange", tag = "People", params(("id" = Uuid, Path)), request_body = EmailSettled,
-    responses((status = 204), (status = 404, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 204), (status = 404, body = Problem), (status = 409, description = "They still have the email somebody objected to", body = Problem), (status = 422, body = Problem)))]
 pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EmailSettled>) -> Result<Answer> {
     caller.need("audit.read")?;
     caller.need("people.write")?;
@@ -324,7 +331,20 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .fetch_optional(&mut **tx)
         .await?;
     let person = person.ok_or_else(|| Error::not_found("changed email"))?;
-    sqlx::query("UPDATE members.email_change SET settled_at = now(), settled_by = $2 WHERE person_id = $1 AND settled_at IS NULL")
+    if !body.theirs {
+        let still: Option<String> = sqlx::query_scalar(crate::db::fixed(format!(
+            "SELECT email FROM ({CHANGES}) o WHERE person_id = $2 AND objected_at IS NOT NULL AND still_there ORDER BY made_at DESC LIMIT 1"
+        )))
+        .bind(true)
+        .bind(person)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if let Some(email) = still {
+            let detail = format!("They still have {email}, and whoever has the old email said it is not theirs. Put the right one in first.");
+            return Err(Error::because(409, "still_there", detail));
+        }
+    }
+    sqlx::query("UPDATE members.email_change SET settled_at = now(), settled_by = $2, object_token = NULL WHERE person_id = $1 AND settled_at IS NULL")
         .bind(person)
         .bind(&actor)
         .execute(&mut **tx)

@@ -226,9 +226,9 @@ async fn depart(db: &mut PgConnection, caller: &Caller, place: Uuid, name: &str)
         sqlx::query_as("SELECT primary_person_id FROM people.household WHERE id = $1 FOR UPDATE").bind(household).fetch_one(&mut *db).await?;
     match next {
         Some((place, next)) if role == "primary" || primary == person => {
-            let was_child = !people::adult(db, next).await?;
+            let was = people::counts_as(db, next).await?;
             lead(db, household, place, next).await?;
-            people::grows_up(db, caller, next, was_child).await?;
+            people::turned(db, caller, next, &was).await?;
         }
         _ => {
             sqlx::query("UPDATE people.household SET version = version + 1, updated_at = now() WHERE id = $1").bind(household).execute(&mut *db).await?;
@@ -375,9 +375,9 @@ pub struct NewHomePerson {
     pub end_ties: Vec<Uuid>,
 }
 
-/// Add someone to a household, or move them into it.
+/// Add someone to a household, or move them into it. Adding somebody who can sign in as a child takes a person.
 #[utoipa::path(post, path = "/v1/households/{id}/people", operation_id = "addToHousehold", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewHomePerson,
-    responses((status = 201, body = Home), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = Home), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewHomePerson>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
     let role = role(&body.role)?;
@@ -390,6 +390,7 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     ours(tx, id, &clubs, "household").await?;
     locked(tx, id, expected).await?;
     people::known_at(tx, body.person_id, &clubs).await.map_err(people::no_such("person_id"))?;
+    let was = people::counts_as(tx, body.person_id).await?;
     let name = full_name(tx, body.person_id).await?;
     let there: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM people.household_member WHERE household_id = $1 AND person_id = $2 AND left_on IS NULL")
         .bind(id)
@@ -416,6 +417,7 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     } else {
         sqlx::query("UPDATE people.household SET version = version + 1, updated_at = now() WHERE id = $1").bind(id).execute(&mut **tx).await?;
     }
+    people::turned(tx, &caller, body.person_id, &was).await?;
     let made = home(tx, id).await?;
     let everyone: Vec<Uuid> = made.people.iter().map(|p| p.person_id).collect();
     told(tx, &caller, "household.joined", &made, &everyone, "Joined the household", format!("{name} joined {}.", made.name)).await?;
@@ -446,7 +448,8 @@ async fn place(db: &mut PgConnection, id: Uuid, expected: i32, clubs: &Option<Ve
 }
 
 /// Change someone's role in a household. Making someone the main contact replaces the one before. Where it makes an adult
-/// of somebody who counts as a child, it takes a person who signed in within the last ten minutes.
+/// of somebody who counts as a child, it takes a person who signed in within the last ten minutes. Where it makes a child
+/// of somebody who can sign in, it takes a person.
 #[utoipa::path(patch, path = "/v1/household-people/{id}", operation_id = "changeHouseholdRole", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RoleChange,
     responses((status = 200, body = Home), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RoleChange>) -> Result<Answer> {
@@ -459,8 +462,8 @@ pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<
     };
     let tx = &mut change.tx;
     let (household, person, old) = place(tx, id, expected, &clubs).await?;
+    let was = people::counts_as(tx, person).await?;
     let name = full_name(tx, person).await?;
-    let was_child = !people::adult(tx, person).await?;
     if new == "primary" {
         lead(tx, household, id, person).await?;
     } else {
@@ -474,7 +477,7 @@ pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<
             .await?;
         sqlx::query("UPDATE people.household SET version = version + 1, updated_at = now() WHERE id = $1").bind(household).execute(&mut **tx).await?;
     }
-    people::grows_up(tx, &caller, person, was_child).await?;
+    people::turned(tx, &caller, person, &was).await?;
     let made = home(tx, household).await?;
     let word = if new == "primary" { "main contact" } else { new };
     told(tx, &caller, "household.role_changed", &made, &[person], "Role in the household", format!("{name} is now {word} in {}.", made.name)).await?;

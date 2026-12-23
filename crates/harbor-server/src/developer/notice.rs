@@ -17,7 +17,8 @@ use crate::change::audit;
 use crate::error::Result;
 
 /// Not sent yet, and nobody is sending it. After one that failed or was never finished it waits five minutes, then
-/// twice as long each time. After the eighth it is on the list for staff.
+/// twice as long each time. After the last it is on the list for staff.
+const TRIES: i32 = 8;
 const DUE: &str = "told_at IS NULL AND tries < 8 AND (taken_at IS NULL OR taken_at < now() - make_interval(mins => 5 * (1 << greatest(tries - 1, 0))))";
 
 /// Sends what has not been sent. Called after every change, so it goes out at once.
@@ -35,23 +36,47 @@ pub async fn tell(app: &App) -> Result<()> {
     for id in left {
         // Taken first, so two copies of this program do not both send it.
         let take = format!(
-            "UPDATE members.email_change c SET taken_at = now(), tries = tries + 1, object_token = coalesce(object_token, $2) FROM people.person p WHERE c.id = $1 AND {DUE} AND p.id = c.person_id
-             RETURNING c.before, p.first_name, c.object_token"
+            "UPDATE members.email_change c SET taken_at = now(), tries = tries + 1, object_token = CASE WHEN settled_at IS NULL AND objected_at IS NULL THEN coalesce(object_token, $2) END
+             FROM people.person p WHERE c.id = $1 AND {DUE} AND p.id = c.person_id RETURNING c.before, p.first_name, c.object_token, c.tries"
         );
-        let row: Option<(Vec<String>, String, String)> = sqlx::query_as(crate::db::fixed(take)).bind(id).bind(secret()).fetch_optional(&app.pool).await?;
-        let Some((before, name, token)) = row else { continue };
-        sqlx::query("UPDATE members.email_change SET object_hash = $2 WHERE id = $1").bind(id).bind(hash(&token)).execute(&app.pool).await?;
-        let link = own.address.as_ref().map(|a| format!("{a}/v1/oauth/not-me?token={token}"));
+        let row: Option<(Vec<String>, String, Option<String>, i32)> =
+            sqlx::query_as(crate::db::fixed(take)).bind(id).bind(secret()).fetch_optional(&app.pool).await?;
+        let Some((before, name, token, tries)) = row else { continue };
+        if let Some(token) = &token {
+            sqlx::query("UPDATE members.email_change SET object_hash = $2 WHERE id = $1").bind(id).bind(hash(token)).execute(&app.pool).await?;
+        }
+        // One that was settled or objected to is told all the same, and there is nothing left to stop.
+        let link = own.address.as_ref().zip(token).map(|(a, token)| format!("{a}/v1/oauth/not-me?token={token}"));
         match mail::send_change(app, id, &before, &name, link.as_deref()).await {
             Ok(()) => {
                 sqlx::query("UPDATE members.email_change SET told_at = now(), object_token = NULL WHERE id = $1").bind(id).execute(&app.pool).await?;
             }
             // The next one may still go out.
-            Err(e) => tracing::error!(error = %e, change = %id, "could not tell an email that there is another one now"),
+            Err(e) => {
+                tracing::error!(error = %e, change = %id, "could not tell an email that there is another one now");
+                if tries >= TRIES {
+                    sqlx::query("UPDATE members.email_change SET object_token = NULL WHERE id = $1").bind(id).execute(&app.pool).await?;
+                }
+            }
         }
     }
     Ok(())
 }
+
+/// Forgets the tokens of messages that will not go out any more.
+pub async fn forget(app: &App) -> Result<()> {
+    sqlx::query(
+        "UPDATE members.email_change SET object_token = NULL WHERE object_token IS NOT NULL
+         AND (settled_at IS NOT NULL OR taken_at < now() - interval '30 days' OR tries >= $1 AND taken_at < now() - interval '1 hour')",
+    )
+    .bind(TRIES)
+    .execute(&app.pool)
+    .await?;
+    Ok(())
+}
+
+/// A link works for 30 days from when the message left. One of them may have it already while another is still tried.
+const WORKS: &str = "object_hash = $1 AND objected_at IS NULL AND settled_at IS NULL AND coalesce(told_at, taken_at) > now() - interval '30 days'";
 
 #[derive(Deserialize)]
 pub struct Token {
@@ -68,7 +93,7 @@ pub async fn ask(State(app): State<App>, from: Address, q: Result<Query<Token>, 
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
     let Ok(Query(q)) = q else { return Ok(gone()) };
-    let open: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM members.email_change WHERE object_hash = $1 AND objected_at IS NULL AND settled_at IS NULL AND made_at > now() - interval '30 days')")
+    let open: bool = sqlx::query_scalar(crate::db::fixed(format!("SELECT EXISTS (SELECT 1 FROM members.email_change WHERE {WORKS})")))
         .bind(hash(&q.token))
         .fetch_one(&app.pool)
         .await?;
@@ -81,12 +106,11 @@ pub async fn object(State(app): State<App>, from: Address, form: Result<Form<Tok
     }
     let Ok(Form(form)) = form else { return Ok(gone()) };
     let mut tx = app.pool.begin().await?;
-    let row: Option<(Uuid, Uuid)> = sqlx::query_as(
-        "UPDATE members.email_change SET objected_at = now() WHERE object_hash = $1 AND objected_at IS NULL AND settled_at IS NULL AND made_at > now() - interval '30 days' RETURNING id, person_id",
-    )
-    .bind(hash(&form.token))
-    .fetch_optional(&mut *tx)
-    .await?;
+    let row: Option<(Uuid, Uuid)> =
+        sqlx::query_as(crate::db::fixed(format!("UPDATE members.email_change SET objected_at = now() WHERE {WORKS} RETURNING id, person_id")))
+            .bind(hash(&form.token))
+            .fetch_optional(&mut *tx)
+            .await?;
     let Some((change, person)) = row else { return Ok(gone()) };
     // Waits for a sign-in that is being finished, so that one ends too.
     sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;

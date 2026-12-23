@@ -133,6 +133,8 @@ impl World {
         let all = ["profile", "bookings", "membership", "documents", "billing"];
         let made = self.staff().await.post("/v1/apps", json!({ "name": name, "origins": [SITE], "redirects": [BACK], "scopes": all })).await;
         assert_eq!(made.status, 201, "{}", made.body);
+        // Most tests sign in from a server, which keeps no key of a device.
+        self.run("UPDATE members.app SET needs_key = false").await;
         (made.body["id"].as_str().unwrap().parse().unwrap(), made.body["key"].as_str().unwrap().into())
     }
 
@@ -164,6 +166,11 @@ impl World {
     /// Opens the sign-in page of the app.
     pub async fn open(&self, more: &[(&str, &str)]) -> Page<'_> {
         self.run("DELETE FROM members.rate").await;
+        self.page(&self.way_in(more)).await
+    }
+
+    /// Where an app sends a member to sign in.
+    pub fn way_in(&self, more: &[(&str, &str)]) -> String {
         let challenge = B64.encode(Sha256::digest(VERIFIER));
         let mut all = vec![
             ("response_type", "code"),
@@ -174,12 +181,13 @@ impl World {
             ("state", "st&1"),
         ];
         all.extend_from_slice(more);
-        self.page(&format!("/v1/oauth/authorize?{}", url::form_urlencoded::Serializer::new(String::new()).extend_pairs(all).finish())).await
+        format!("/v1/oauth/authorize?{}", url::form_urlencoded::Serializer::new(String::new()).extend_pairs(all).finish())
     }
 
     /// Opens a page that begins a sign-in.
     pub async fn page(&self, path: &str) -> Page<'_> {
         let first = self.call("GET", path, &[], None).await;
+        assert!(first.headers.contains_key("set-cookie"), "{}: {}", first.status, first.text);
         let cookie = first.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
         let attempt = first.text.split("name=\"attempt\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
         Page { w: self, cookie, attempt, first }

@@ -146,7 +146,7 @@ pub async fn arrived(app: &App, batch: Uuid) -> Result<()> {
         return Ok(());
     }
     tx.commit().await?;
-    match imports::begin_load(&mut *app.pool.acquire().await?, batch, &LoadChoice::default(), false).await {
+    match imports::begin_load(&mut *app.pool.acquire().await?, batch, &LoadChoice::default(), None).await {
         Ok(()) => app.start(Job::Load(batch)).await,
         // Another load of this source is still running. The next look for deliveries tries again.
         Err(Error::Told(_)) => Ok(()),

@@ -21,7 +21,7 @@ export function SignedIn({ id, name }: { id: string; name: string }) {
   if (!q.data?.length) return null;
   return (
     <Aside title="Signed in on">
-      <ul>{q.data.map((s) => <li key={s.id}>{s.app}<small>{s.device && `${s.device}, `}since {date(s.signed_in_at.slice(0, 10))}</small>{s.blocked && <small>Blocked, and works again when the block is lifted</small>}</li>)}</ul>
+      <ul>{q.data.map((s) => <li key={s.id}>{s.app}<small>{s.device && `${s.device}, `}since {date(s.signed_in_at.slice(0, 10))}</small>{!s.tied && <small>Not tied to the device</small>}{s.blocked && <small>Blocked, and works again when the block is lifted</small>}</li>)}</ul>
       {writes && <TextButton onClick={() => setSure(true)}>Sign out everywhere</TextButton>}
       {sure && (
         <Dialog title={`Sign ${name} out everywhere?`} onClose={() => setSure(false)}>

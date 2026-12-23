@@ -221,7 +221,7 @@ async fn tidy(app: &App) -> Result<()> {
     ] {
         sqlx::query(sql).execute(&app.pool).await?;
     }
-    Ok(())
+    developer::notice::forget(app).await
 }
 
 #[derive(OpenApi)]

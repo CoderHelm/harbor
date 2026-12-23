@@ -135,6 +135,10 @@ enum Import {
         /// Replace records that were changed in Harbor since they were loaded.
         #[arg(long)]
         overwrite: bool,
+        /// Also give the rights over somebody, the emails and the birth dates in it that otherwise wait for a person.
+        /// Only for somebody who looked at the files, never in a script.
+        #[arg(long)]
+        allow_rights: bool,
     },
     /// Hand over an export of a system Harbor follows. It is checked and loaded within a minute.
     Deliver {
@@ -350,11 +354,12 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
             show_problems(&checked, &told);
             show_counts(&counts);
         }
-        Import::Run { store, folder, overwrite } => {
+        Import::Run { store, folder, overwrite, allow_rights } => {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "folder".into());
-            load(&app, &imports::read_folder(&folder)?, &name, overwrite).await?;
+            let actor = json!({ "kind": "command", "name": "Command line" });
+            show_done(imports::bring_folder(&app, &imports::read_folder(&folder)?, &name, overwrite, &actor, allow_rights).await?)?;
         }
         Import::Deliver { store, folder, source, changes, taken_at } => {
             let app = open(&store, Work::Caller).await?;
@@ -370,16 +375,14 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn load(app: &App, folder: &Folder, name: &str, overwrite: bool) -> anyhow::Result<()> {
-    let actor = json!({ "kind": "command", "name": "Command line" });
-    show_done(imports::run_folder(app, folder, name, overwrite, &actor).await?)
-}
-
 fn show_done(done: imports::Import) -> anyhow::Result<()> {
     if let Some(why) = done.failure {
         bail!(why);
     }
     show_counts(&done.counts);
+    if done.waiting > 0 {
+        println!("Waiting for a person to allow it, on the page of this import under Move data: {}", done.waiting);
+    }
     match done.reconcile {
         Some(proof) => show_proof(&proof),
         None => bail!("the load did not finish"),

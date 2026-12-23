@@ -33,7 +33,8 @@ pub struct AdultSaid {
 }
 
 /// Say whether somebody without a birth date is an adult. A birth date written down later counts for more.
-/// Anything but "no" may let them sign in, so a person who signed in within the last ten minutes says it.
+/// Anything but "no" may let them sign in, so a person who signed in within the last ten minutes says it. A person also
+/// says "no" of somebody who can sign in.
 #[utoipa::path(put, path = "/v1/people/{id}/adult", operation_id = "sayAdult", tag = "People", params(("id" = Uuid, Path)), request_body = AdultAsk,
     responses((status = 200, body = AdultSaid), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, description = "There is a birth date", body = Problem), (status = 422, body = Problem)))]
 pub async fn say(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AdultAsk>) -> Result<Answer> {
@@ -57,9 +58,9 @@ pub async fn say(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     };
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &mine).await?;
-    let was: Option<(Option<NaiveDate>, Option<bool>)> =
-        sqlx::query_as("SELECT birth_date, adult_said FROM people.person WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
-    let (birth_date, before) = was.ok_or_else(|| Error::not_found("person"))?;
+    let was = people::counts_as(tx, id).await?;
+    let (birth_date, before): (Option<NaiveDate>, Option<bool>) =
+        sqlx::query_as("SELECT birth_date, adult_said FROM people.person WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
     if birth_date.is_some() {
         return Err(Error::conflict("Their birth date says how old they are."));
     }
@@ -69,6 +70,7 @@ pub async fn say(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
             .bind(body.adult)
             .fetch_one(&mut **tx)
             .await?;
+    people::turned(tx, &caller, id, &was).await?;
     let actor = caller.actor();
     let after = json!({ "adult_said": body.adult, "reason": how });
     audit(tx, &actor, "person.adult_said", ("person", id), Some(id), Some(json!({ "adult_said": before })), Some(after)).await?;

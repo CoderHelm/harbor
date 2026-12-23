@@ -57,7 +57,17 @@ A bad row never holds up a good one. Fix refused rows in your current system and
 
 Press **Load**. You can close the page while it works. If the load is cut off, it carries on from where it was.
 
-When the files give somebody rights over another person, or change a birth date, Harbor asks you to sign in again first. If you may not edit members at every club, or a script did the load, those rows wait under **For a person to allow** on this page. Look at each, then press **Allow** or **Leave out**. Everything else is loaded.
+Some rows decide who can sign in and act for whom:
+
+- rights over another person
+- an email for somebody who holds such rights
+- another birth date, and whatever makes an adult of a child or a child of somebody who can sign in
+
+**Whoever sent the files decides about these.** If that is you, and you may edit members at every club, Harbor asks you to sign in again and then loads them. The history of everybody concerned says that you allowed it.
+
+If somebody else or a script sent the files, or matched them, everything but these rows is loaded. They wait on this page under **For a person to allow**. Open the people, tick what is right, and press **Allow** or **Leave out**.
+
+A file that is not the one that was checked is refused. Send it again.
 
 ## 5. Prove
 
@@ -84,6 +94,6 @@ curl -H "X-Api-Key: $HARBOR_KEY" \
 harbor import run exports
 ```
 
-A script that uses the API with a key loads everything but rights over somebody, changed birth dates and who is an adult. Those wait on the page of the import until a person allows them. `harbor import run` works on the machine Harbor runs on, and loads them too.
+The rows that decide who can sign in and act for whom [wait for a person](#4-load), whether a script uses the API or `harbor import run`. The command says how many. If you looked at the files yourself, `harbor import run exports --allow-rights` loads them too. Leave that out of anything that runs by itself.
 
 If you would rather write Harbor's own files, `harbor import template <folder>` makes blank ones, and the [import format](import-format-v1.md) describes every column. See [commands](commands.md) for the rest.

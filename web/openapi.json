@@ -699,7 +699,7 @@
         "tags": [
           "Developers"
         ],
-        "summary": "Let a website or app in. The answer has its publishable key.",
+        "summary": "Let a website or app in. The answer has its publishable key. Once Harbor's own address is saved, a new app has to tie\nevery sign-in to the device. See `changeAppProof` for one that cannot.",
         "operationId": "addApp",
         "requestBody": {
           "content": {
@@ -6888,7 +6888,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Say that the emails on record now are right. It settles every change of this member that is still open, so put the email\nright first. If they were kept out, they can sign in again.",
+        "summary": "Say that the emails on record now are right. It settles every change of this member that is still open, and if they were\nkept out, they can sign in again. After an objection it is refused as long as they still have the email it was about:\nput the right one in first, or say with `theirs` that it is right.",
         "operationId": "settleEmailChange",
         "parameters": [
           {
@@ -6937,6 +6937,16 @@
           },
           "404": {
             "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "They still have the email somebody objected to",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7650,7 +7660,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Change someone's role in a household. Making someone the main contact replaces the one before. Where it makes an adult\nof somebody who counts as a child, it takes a person who signed in within the last ten minutes.",
+        "summary": "Change someone's role in a household. Making someone the main contact replaces the one before. Where it makes an adult\nof somebody who counts as a child, it takes a person who signed in within the last ten minutes. Where it makes a child\nof somebody who can sign in, it takes a person.",
         "operationId": "changeHouseholdRole",
         "parameters": [
           {
@@ -8029,7 +8039,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Add someone to a household, or move them into it.",
+        "summary": "Add someone to a household, or move them into it. Adding somebody who can sign in as a child takes a person.",
         "operationId": "addToHousehold",
         "parameters": [
           {
@@ -8450,7 +8460,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Load what was checked. Read the import again until it is `done`. Rights over somebody, a birth date in place of another\nand whatever makes an adult of a child are loaded for a person who looks after people at every club and signed in within\nthe last ten minutes. For anybody else, such as a key, the rest is loaded and these wait. See `importWaiting`.",
+        "summary": "Load what was checked. Read the import again until it is `done`. Rights over somebody, another email for whoever holds\nsuch rights, a birth date in place of another, and whatever makes an adult of a child or a child of somebody who can\nsign in are loaded for a person who sent these files, looks after people at every club and signed in within the last\nten minutes. For anybody else, such as a key, the rest is loaded and these wait. See `importWaiting`.",
         "operationId": "loadImport",
         "parameters": [
           {
@@ -8969,7 +8979,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Rights over somebody and birth dates that an import brought and that wait for a person to allow them, 100 at a time.",
+        "summary": "Rights over somebody, emails of those who hold them, and birth dates that an import brought and that wait for a person to allow them, 100 at a time.",
         "operationId": "importWaiting",
         "parameters": [
           {
@@ -18718,7 +18728,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Change a person. Needs `If-Match` with the version you read. Another birth date than the one that is there, and anything\nthat makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes.",
+        "summary": "Change a person. Needs `If-Match` with the version you read. Another birth date than the one that is there, and anything\nthat makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes. What\nmakes a child of somebody who can sign in takes a person.",
         "operationId": "changePerson",
         "parameters": [
           {
@@ -18816,7 +18826,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Say whether somebody without a birth date is an adult. A birth date written down later counts for more.\nAnything but \"no\" may let them sign in, so a person who signed in within the last ten minutes says it.",
+        "summary": "Say whether somebody without a birth date is an adult. A birth date written down later counts for more.\nAnything but \"no\" may let them sign in, so a person who signed in within the last ten minutes says it. A person also\nsays \"no\" of somebody who can sign in.",
         "operationId": "sayAdult",
         "parameters": [
           {
@@ -19056,7 +19066,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on\nit end, and money online waits until somebody signs in with the new one. A person who\nsigned in within the last ten minutes does this, and only one who looks after members at every club that knows this one.",
+        "summary": "Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on\nit end, and money online waits until somebody signs in with the new one. A person who\nsigned in within the last ten minutes does this, and only one who looks after members at every club that knows this one or anybody they hold rights over.",
         "operationId": "changeEmail",
         "parameters": [
           {
@@ -26653,6 +26663,36 @@
           }
         }
       },
+      "AskPerson": {
+        "type": "object",
+        "description": "Somebody a waiting row is about, with what tells them from another of the same name.",
+        "required": [
+          "id",
+          "name",
+          "is_new"
+        ],
+        "properties": {
+          "birth_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_new": {
+            "type": "boolean",
+            "description": "Their record came with this import."
+          },
+          "name": {
+            "type": "string",
+            "example": "Ada Moss"
+          }
+        }
+      },
       "AskProblem": {
         "type": "object",
         "required": [
@@ -29879,6 +29919,7 @@
           "before",
           "made_at",
           "not_sent",
+          "still_there",
           "changes"
         ],
         "properties": {
@@ -29910,7 +29951,7 @@
           },
           "not_sent": {
             "type": "boolean",
-            "description": "Harbor tried to send it for hours and could not. Call the member instead."
+            "description": "The message could not be sent for hours, or Harbor cannot send any here. Call the member instead."
           },
           "objected_at": {
             "type": [
@@ -29931,6 +29972,10 @@
             ],
             "format": "date-time",
             "description": "When somebody first signed in with the new email."
+          },
+          "still_there": {
+            "type": "boolean",
+            "description": "They still have the new email. After an objection, put the right one in its place before you settle it."
           },
           "told_at": {
             "type": [
@@ -29982,6 +30027,10 @@
             "type": "string",
             "description": "How you know which email is right.",
             "example": "Came to the desk with a passport"
+          },
+          "theirs": {
+            "type": "boolean",
+            "description": "The new email is theirs, although somebody with the old one said it was not them."
           }
         }
       },
@@ -31820,6 +31869,13 @@
             "type": "string",
             "format": "date-time"
           },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who allowed those that came with it, when that was whoever sent the files."
+          },
           "failure": {
             "type": [
               "string",
@@ -31913,7 +31969,7 @@
           "waiting": {
             "type": "integer",
             "format": "int64",
-            "description": "Rights over somebody and birth dates that wait for a person to allow them."
+            "description": "Rights over somebody, emails of those who hold them, and birth dates that wait for a person to allow them."
           },
           "warnings": {
             "type": "integer",
@@ -31930,21 +31986,27 @@
         "description": "Something an import brought that waits for a person.",
         "required": [
           "id",
-          "person_id",
           "person",
           "says"
         ],
         "properties": {
+          "holder": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AskPerson",
+                "description": "Who gets rights over them, when it is about that. Look at their record too, since a name says little."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "type": "string",
             "format": "uuid"
           },
           "person": {
-            "type": "string"
-          },
-          "person_id": {
-            "type": "string",
-            "format": "uuid",
+            "$ref": "#/components/schemas/AskPerson",
             "description": "Whom it is about."
           },
           "says": {
@@ -33915,7 +33977,8 @@
           "app",
           "device",
           "signed_in_at",
-          "blocked"
+          "blocked",
+          "tied"
         ],
         "properties": {
           "app": {
@@ -33946,6 +34009,10 @@
           "signed_in_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "tied": {
+            "type": "boolean",
+            "description": "Whether it works on this device only. A copy of one that is not tied works elsewhere too."
           }
         }
       },
@@ -40591,7 +40658,8 @@
           "may_join",
           "version",
           "created_at",
-          "signed_in"
+          "signed_in",
+          "not_tied"
         ],
         "properties": {
           "clubs": {
@@ -40624,6 +40692,11 @@
           },
           "name": {
             "type": "string"
+          },
+          "not_tied": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of them whose sign-in is not tied to their device, so a copy of it works elsewhere."
           },
           "origins": {
             "type": "array",

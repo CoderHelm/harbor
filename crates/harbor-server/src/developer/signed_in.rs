@@ -30,6 +30,8 @@ pub struct MemberSignIn {
     pub last_used_at: Option<DateTime<Utc>>,
     /// It does nothing as long as this person is kept from signing in, and works again after that.
     pub blocked: bool,
+    /// Whether it works on this device only. A copy of one that is not tied works elsewhere too.
+    pub tied: bool,
 }
 
 /// Where a member is signed in. For somebody who is kept from signing in, that is where they are signed in again when that ends.
@@ -41,7 +43,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let id = people::known_at(&mut db, id, &mine).await?;
     Ok(Json(
         sqlx::query_as(
-            "SELECT s.id, a.name AS app, s.device, s.created_at AS signed_in_at, s.last_used_at, NOT l.works AS blocked FROM members.kept_sign_in l JOIN members.session s ON s.id = l.session_id JOIN members.app a ON a.id = s.app_id
+            "SELECT s.id, a.name AS app, s.device, s.created_at AS signed_in_at, s.last_used_at, NOT l.works AS blocked, l.key_point IS NOT NULL AS tied FROM members.kept_sign_in l JOIN members.session s ON s.id = l.session_id JOIN members.app a ON a.id = s.app_id
              WHERE l.person_id = $1 ORDER BY s.last_used_at DESC NULLS LAST, s.id",
         )
         .bind(id)

@@ -150,7 +150,10 @@ export interface paths {
         /** The websites and apps that may use Harbor. */
         get: operations["listApps"];
         put?: never;
-        /** Let a website or app in. The answer has its publishable key. */
+        /**
+         * Let a website or app in. The answer has its publishable key. Once Harbor's own address is saved, a new app has to tie
+         *     every sign-in to the device. See `changeAppProof` for one that cannot.
+         */
         post: operations["addApp"];
         delete?: never;
         options?: never;
@@ -1305,8 +1308,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Say that the emails on record now are right. It settles every change of this member that is still open, so put the email
-         *     right first. If they were kept out, they can sign in again.
+         * Say that the emails on record now are right. It settles every change of this member that is still open, and if they were
+         *     kept out, they can sign in again. After an objection it is refused as long as they still have the email it was about:
+         *     put the right one in first, or say with `theirs` that it is right.
          */
         post: operations["settleEmailChange"];
         delete?: never;
@@ -1500,7 +1504,8 @@ export interface paths {
         head?: never;
         /**
          * Change someone's role in a household. Making someone the main contact replaces the one before. Where it makes an adult
-         *     of somebody who counts as a child, it takes a person who signed in within the last ten minutes.
+         *     of somebody who counts as a child, it takes a person who signed in within the last ten minutes. Where it makes a child
+         *     of somebody who can sign in, it takes a person.
          */
         patch: operations["changeHouseholdRole"];
         trace?: never;
@@ -1565,7 +1570,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add someone to a household, or move them into it. */
+        /** Add someone to a household, or move them into it. Adding somebody who can sign in as a child takes a person. */
         post: operations["addToHousehold"];
         delete?: never;
         options?: never;
@@ -1652,9 +1657,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Load what was checked. Read the import again until it is `done`. Rights over somebody, a birth date in place of another
-         *     and whatever makes an adult of a child are loaded for a person who looks after people at every club and signed in within
-         *     the last ten minutes. For anybody else, such as a key, the rest is loaded and these wait. See `importWaiting`.
+         * Load what was checked. Read the import again until it is `done`. Rights over somebody, another email for whoever holds
+         *     such rights, a birth date in place of another, and whatever makes an adult of a child or a child of somebody who can
+         *     sign in are loaded for a person who sent these files, looks after people at every club and signed in within the last
+         *     ten minutes. For anybody else, such as a key, the rest is loaded and these wait. See `importWaiting`.
          */
         post: operations["loadImport"];
         delete?: never;
@@ -1756,7 +1762,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Rights over somebody and birth dates that an import brought and that wait for a person to allow them, 100 at a time. */
+        /** Rights over somebody, emails of those who hold them, and birth dates that an import brought and that wait for a person to allow them, 100 at a time. */
         get: operations["importWaiting"];
         put?: never;
         /**
@@ -3606,7 +3612,8 @@ export interface paths {
         head?: never;
         /**
          * Change a person. Needs `If-Match` with the version you read. Another birth date than the one that is there, and anything
-         *     that makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes.
+         *     that makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes. What
+         *     makes a child of somebody who can sign in takes a person.
          */
         patch: operations["changePerson"];
         trace?: never;
@@ -3621,7 +3628,8 @@ export interface paths {
         get?: never;
         /**
          * Say whether somebody without a birth date is an adult. A birth date written down later counts for more.
-         *     Anything but "no" may let them sign in, so a person who signed in within the last ten minutes says it.
+         *     Anything but "no" may let them sign in, so a person who signed in within the last ten minutes says it. A person also
+         *     says "no" of somebody who can sign in.
          */
         put: operations["sayAdult"];
         post?: never;
@@ -3676,7 +3684,7 @@ export interface paths {
         /**
          * Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on
          *     it end, and money online waits until somebody signs in with the new one. A person who
-         *     signed in within the last ten minutes does this, and only one who looks after members at every club that knows this one.
+         *     signed in within the last ten minutes does this, and only one who looks after members at every club that knows this one or anybody they hold rights over.
          */
         put: operations["changeEmail"];
         post?: never;
@@ -5288,6 +5296,17 @@ export interface components {
             state: string;
             why: string;
         };
+        /** @description Somebody a waiting row is about, with what tells them from another of the same name. */
+        AskPerson: {
+            /** Format: date */
+            birth_date?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description Their record came with this import. */
+            is_new: boolean;
+            /** @example Ada Moss */
+            name: string;
+        };
         AskProblem: {
             detail: string;
             /** Format: uuid */
@@ -6414,7 +6433,7 @@ export interface components {
             /** Format: date-time */
             made_at: string;
             name: string;
-            /** @description Harbor tried to send it for hours and could not. Call the member instead. */
+            /** @description The message could not be sent for hours, or Harbor cannot send any here. Call the member instead. */
             not_sent: boolean;
             /**
              * Format: date-time
@@ -6428,6 +6447,8 @@ export interface components {
              * @description When somebody first signed in with the new email.
              */
             proved_at?: string | null;
+            /** @description They still have the new email. After an objection, put the right one in its place before you settle it. */
+            still_there: boolean;
             /**
              * Format: date-time
              * @description Null when the message has not gone out.
@@ -6457,6 +6478,8 @@ export interface components {
              * @example Came to the desk with a passport
              */
             how: string;
+            /** @description The new email is theirs, although somebody with the old one said it was not them. */
+            theirs?: boolean;
         };
         Employee: {
             /** Format: date */
@@ -7084,6 +7107,8 @@ export interface components {
             counts: components["schemas"]["Counts"][];
             /** Format: date-time */
             created_at: string;
+            /** @description Who allowed those that came with it, when that was whoever sent the files. */
+            decided_by?: string | null;
             failure?: string | null;
             /** Format: date-time */
             finished_at?: string | null;
@@ -7115,7 +7140,7 @@ export interface components {
             taken_at?: string | null;
             /**
              * Format: int64
-             * @description Rights over somebody and birth dates that wait for a person to allow them.
+             * @description Rights over somebody, emails of those who hold them, and birth dates that wait for a person to allow them.
              */
             waiting: number;
             /** Format: int64 */
@@ -7125,14 +7150,11 @@ export interface components {
         };
         /** @description Something an import brought that waits for a person. */
         ImportAsk: {
+            holder?: components["schemas"]["AskPerson"] | null;
             /** Format: uuid */
             id: string;
-            person: string;
-            /**
-             * Format: uuid
-             * @description Whom it is about.
-             */
-            person_id: string;
+            /** @description Whom it is about. */
+            person: components["schemas"]["AskPerson"];
             /**
              * @description What it would change, in words.
              * @example Ada Moss can book for and pay for Ben Moss.
@@ -7801,6 +7823,8 @@ export interface components {
             last_used_at?: string | null;
             /** Format: date-time */
             signed_in_at: string;
+            /** @description Whether it works on this device only. A copy of one that is not tied works elsewhere too. */
+            tied: boolean;
         };
         MemberSignInFields: {
             /**
@@ -10011,6 +10035,11 @@ export interface components {
             /** @description Whether somebody new can join through it. */
             may_join: boolean;
             name: string;
+            /**
+             * Format: int64
+             * @description Those of them whose sign-in is not tied to their device, so a copy of it works elsewhere.
+             */
+            not_tied: number;
             /** @description The sites that may use the key from a browser. */
             origins: string[];
             /** @description Where members come back to after signing in. */
@@ -16379,6 +16408,15 @@ export interface operations {
             };
             /** @description There is none, or none that you may see */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description They still have the email somebody objected to */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

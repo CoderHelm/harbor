@@ -167,11 +167,12 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         return Err(Error::invalid("mapping", need.message));
     }
     let saved = sqlx::query(
-        "UPDATE platform.import_batch SET state = 'checking', recipe = $2, failure = NULL, updated_at = now()
+        "UPDATE platform.import_batch SET state = 'checking', recipe = $2, mapped_by = $3, failure = NULL, updated_at = now()
          WHERE id = $1 AND (state IN ('mapping', 'ready') OR state = 'failed' AND rows_done = 0)",
     )
     .bind(id)
     .bind(json!(recipe))
+    .bind(caller.actor())
     .execute(&app.pool)
     .await?;
     if saved.rows_affected() == 0 {

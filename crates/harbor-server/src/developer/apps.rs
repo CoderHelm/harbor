@@ -47,9 +47,12 @@ pub struct RegisteredApp {
     pub created_at: DateTime<Utc>,
     /// Members signed in through it now.
     pub signed_in: i64,
+    /// Those of them whose sign-in is not tied to their device, so a copy of it works elsewhere.
+    pub not_tied: i64,
 }
 const ROW: &str = "SELECT a.id, a.name, a.key, a.origins, a.redirects, a.scopes, a.clubs, a.may_join, a.version, a.created_at,
-    (SELECT count(*) FROM members.live_sign_in l WHERE l.app_id = a.id) AS signed_in
+    (SELECT count(*) FROM members.live_sign_in l WHERE l.app_id = a.id) AS signed_in,
+    (SELECT count(*) FROM members.live_sign_in l WHERE l.app_id = a.id AND l.key_point IS NULL) AS not_tied
   FROM members.app a WHERE a.ended_at IS NULL";
 
 async fn one(db: &mut PgConnection, id: Uuid) -> Result<RegisteredApp> {
@@ -158,7 +161,8 @@ async fn checked(db: &mut PgConnection, body: AppFields) -> Result<AppFields> {
     Ok(AppFields { name, origins, redirects, scopes, clubs: body.clubs, may_join: body.may_join })
 }
 
-/// Let a website or app in. The answer has its publishable key.
+/// Let a website or app in. The answer has its publishable key. Once Harbor's own address is saved, a new app has to tie
+/// every sign-in to the device. See `changeAppProof` for one that cannot.
 #[utoipa::path(post, path = "/v1/apps", operation_id = "addApp", tag = "Developers", request_body = AppFields,
     responses((status = 201, body = RegisteredApp), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<AppFields>) -> Result<Answer> {
@@ -172,19 +176,24 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let tx = &mut change.tx;
     let body = checked(tx, body).await?;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
-    sqlx::query("INSERT INTO members.app (id, name, key, origins, redirects, scopes, clubs, may_join, made_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
-        .bind(id)
-        .bind(&body.name)
-        .bind(format!("hbp_{}", &auth::secret()[..24]))
-        .bind(&body.origins)
-        .bind(&body.redirects)
-        .bind(&body.scopes)
-        .bind(&body.clubs)
-        .bind(body.may_join)
-        .bind(&actor)
-        .execute(&mut **tx)
-        .await?;
-    audit(tx, &actor, "app.added", ("app", id), None, None, Some(serde_json::to_value(&body)?)).await?;
+    let needs_key: bool = sqlx::query_scalar(
+        "INSERT INTO members.app (id, name, key, origins, redirects, scopes, clubs, may_join, made_by, needs_key)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, s.address IS NOT NULL FROM members.setting s RETURNING needs_key",
+    )
+    .bind(id)
+    .bind(&body.name)
+    .bind(format!("hbp_{}", &auth::secret()[..24]))
+    .bind(&body.origins)
+    .bind(&body.redirects)
+    .bind(&body.scopes)
+    .bind(&body.clubs)
+    .bind(body.may_join)
+    .bind(&actor)
+    .fetch_one(&mut **tx)
+    .await?;
+    let mut after = serde_json::to_value(&body)?;
+    after["needs_key"] = json!(needs_key);
+    audit(tx, &actor, "app.added", ("app", id), None, None, Some(after)).await?;
     event(tx, &actor, "app.added", ("app", id), 1, json!({})).await?;
     let made = one(tx, id).await?;
     change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await

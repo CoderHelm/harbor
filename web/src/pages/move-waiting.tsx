@@ -2,21 +2,26 @@ import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-q
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, once, type Schemas, sure } from "../api";
-import { count, local, many } from "../format";
+import { count, date, local, many } from "../format";
 import { useMay } from "../session";
 import { Button, Failed, Loading, More, Section, Tick, toast } from "../ui";
 
-/** Rights over somebody and birth dates that came without a person who may decide them. Whoever allows them has seen them. */
+/** Tells one person from another of the same name. */
+function Who({ of }: { of: Schemas["AskPerson"] }) {
+  return <small><Link className="link" to={`/members/${of.id}`}>{of.name}</Link>, {of.birth_date ? `born ${date(of.birth_date)}` : "no birth date"}{of.is_new && ", new with this import"}</small>;
+}
+
+/** Rights, emails and birth dates that came without a person who may decide them. Whoever allows them has seen them, so nothing is chosen at first. */
 export function Waiting({ import: i }: { import: Schemas["Import"] }) {
   const client = useQueryClient(), writes = useMay("people.write");
   const path = { path: { id: i.id } };
-  const [off, setOff] = useState<string[]>([]);
+  const [on, setOn] = useState<string[]>([]);
   const q = useInfiniteQuery({
     queryKey: ["import-waiting", i.id], initialPageParam: undefined as string | undefined, refetchOnMount: "always",
     queryFn: ({ pageParam }) => ask(api.GET("/v1/imports/{id}/waiting", { params: { ...path, query: { after: pageParam } } })),
     getNextPageParam: (last) => (last.length === 100 ? last.at(-1)?.id : undefined),
   });
-  const rows = q.data?.pages.flat() ?? [], chosen = rows.filter((r) => !off.includes(r.id)).map((r) => r.id);
+  const rows = q.data?.pages.flat() ?? [], chosen = rows.filter((r) => on.includes(r.id)).map((r) => r.id);
   const settle = useMutation({
     mutationFn: async (allow: boolean) => {
       const all = { settled: 0, refused: [] as Schemas["AskProblem"][] };
@@ -37,7 +42,7 @@ export function Waiting({ import: i }: { import: Schemas["Import"] }) {
   const act = (allow: boolean) => { if (!settle.isPending) settle.mutate(allow); };
   return (
     <Section title={`${many(i.waiting, "row")} for a person to allow`}>
-      <p>These give somebody rights over another person, or change a birth date. Everything else is loaded. Look at each before you allow it.</p>
+      <p>These give somebody rights over another person, give an email to somebody who has such rights, or change whether somebody is an adult. Everything else is loaded. Open the people and look before you choose.</p>
       {settle.error && <Failed error={settle.error} />}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !rows.length ? <p className="quiet">Staff at the clubs of these people can see them.</p> : (
         <>
@@ -46,16 +51,17 @@ export function Waiting({ import: i }: { import: Schemas["Import"] }) {
               {rows.map((r) => (
                 <tr key={r.id}>
                   <th scope="row">
-                    {writes ? <Tick label={local(r.says)} checked={!off.includes(r.id)} onChange={(e) => setOff((all) => (e.target.checked ? all.filter((x) => x !== r.id) : [...all, r.id]))} /> : local(r.says)}
+                    {writes ? <Tick label={local(r.says)} checked={on.includes(r.id)} onChange={(e) => setOn((all) => (e.target.checked ? [...all, r.id] : all.filter((x) => x !== r.id)))} /> : local(r.says)}
+                    {r.holder && <Who of={r.holder} />}
+                    <Who of={r.person} />
                     {why(r.id) && <small className="problem">{why(r.id)}</small>}
                   </th>
-                  <td className="right"><Link className="link" to={`/members/${r.person_id}`} aria-label={`Open ${r.person}`}>Open</Link></td>
                 </tr>
               ))}
             </tbody>
           </table>
           {q.hasNextPage && <More busy={q.isFetchingNextPage} load={() => q.fetchNextPage()} />}
-          {writes && <div className="actions settle"><Button disabled={!chosen.length || settle.isPending} onClick={() => act(false)}>Leave out {count(chosen.length)}</Button><Button kind="main" disabled={!chosen.length} busy={settle.isPending} onClick={() => act(true)}>Allow {count(chosen.length)}</Button></div>}
+          {writes && <div className="actions settle"><Button disabled={!chosen.length || settle.isPending} onClick={() => act(false)}>{chosen.length ? `Leave out ${count(chosen.length)}` : "Leave out"}</Button><Button kind="main" disabled={!chosen.length} busy={settle.isPending} onClick={() => act(true)}>{chosen.length ? `Allow ${count(chosen.length)}` : "Allow"}</Button></div>}
         </>
       )}
     </Section>

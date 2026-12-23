@@ -39,8 +39,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     const made = await page.request.post("/v1/people", { headers: { "x-harbor-request": "1" }, data: { first_name: "Una", last_name: `Vale ${Date.now()}` } });
     const { id } = (await made.json()) as { id: string };
     let signedIn = [
-      { id, app: "Tidewater website", device: "Safari on iPhone", signed_in_at: "2030-01-30T15:00:00Z", last_used_at: "2030-01-31T15:00:00Z" },
-      { id: `${id.slice(0, -1)}x`, app: "Tidewater website", device: "Chrome on Mac", signed_in_at: "2030-01-12T15:00:00Z", last_used_at: null },
+      { id, app: "Tidewater website", device: "Safari on iPhone", signed_in_at: "2030-01-30T15:00:00Z", last_used_at: "2030-01-31T15:00:00Z", blocked: false, tied: true },
+      { id: `${id.slice(0, -1)}x`, app: "Tidewater website", device: "Chrome on Mac", signed_in_at: "2030-01-12T15:00:00Z", last_used_at: null, blocked: false, tied: false },
     ];
     await page.route(`**/v1/people/${id}/sign-ins`, async (route) => {
       if (route.request().method() === "GET") return route.fulfill({ json: signedIn });
@@ -59,6 +59,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.goto(`/members/${id}`);
     await expect(page.getByText("Counts as an adult")).toBeVisible();
     await expect(page.getByText("Safari on iPhone")).toBeVisible();
+    await expect(page.getByText("Not tied to the device")).toHaveCount(1);
     await look("a-member-signed-in");
 
     await page.getByRole("button", { name: "Adult or child?" }).click();

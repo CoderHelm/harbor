@@ -167,7 +167,7 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
     <>
       <div role="status">
         {r.agrees
-          ? <Now title={`Every row is accounted for${r.money.length > 0 ? " and all money agrees" : ""}`} action={<LinkButton to="/members">See your members</LinkButton>}><p>{refused ? `${many(refused, "row was", "rows were")} refused. They are listed below.` : "Nothing was refused."}</p></Now>
+          ? <Now title={`Every row is accounted for${r.money.length > 0 ? " and all money agrees" : ""}`} action={<LinkButton to="/members">See your members</LinkButton>}><p>{refused ? `${many(refused, "row was", "rows were")} refused. They are listed below.` : "Nothing was refused."}{i.decided_by && ` ${i.decided_by} sent these files and loaded them, so nothing had to wait.`}</p></Now>
           : <Now problem title="Harbor does not agree with your files"><p>{off.map((f) => `${title(f.file)}: ${many(f.unaccounted, "row")} missing. `)}Load again, and ask for help if it stays.</p></Now>}
       </div>
       {r.money.length > 0 && (

@@ -26,7 +26,7 @@ export function Developers() {
         : (
           <List
             label="Websites and apps" rows={apps.data} id={(a) => a.id} name={(a) => a.name} sub={(a) => a.origins[0] ?? "No website"} to={(a) => `/developers/${a.id}`}
-            columns={[{ name: "Publishable key", cell: (a) => a.key }, { name: "Members signed in", right: true, phone: true, cell: (a) => a.signed_in }]}
+            columns={[{ name: "Publishable key", cell: (a) => a.key }, { name: "Members signed in", right: true, phone: true, cell: (a) => <>{a.signed_in}{a.not_tied > 0 && <small>{a.not_tied} not tied to a device</small>}</> }]}
           />
         )}
       <div className="builders">
@@ -55,7 +55,7 @@ export function DeveloperApp() {
   if (!apps.data) return <Page title="Website or app"><Loading rows={5} /></Page>;
   if (!app) return <Page title="Not found"><Empty title="This one is gone" action={<LinkButton to="/developers">See the others</LinkButton>} /></Page>;
   // A new version is a new form, so what is typed always starts from what is saved.
-  return <Page title={app.name} about={app.signed_in === 1 ? "1 member is signed in." : `${app.signed_in || "No"} members are signed in.`}><Key app={app} /><Form key={app.version} app={app} /><div className="developer proof"><Proof app={app} /></div></Page>;
+  return <Page title={app.name} about={`${app.signed_in === 1 ? "1 member is signed in." : `${app.signed_in || "No"} members are signed in.`}${app.not_tied > 0 ? ` ${app.not_tied} of these sign-ins ${app.not_tied === 1 ? "is" : "are"} not tied to a device.` : ""}`}><Key app={app} /><Form key={app.version} app={app} /><div className="developer proof"><Proof app={app} /></div></Page>;
 }
 
 function Key({ app }: { app: App }) {

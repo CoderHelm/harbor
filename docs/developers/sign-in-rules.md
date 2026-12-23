@@ -37,7 +37,7 @@ An app with a secret sends it to both, as `client_secret` or with `Authorization
 
 Send a `DPoP` header ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449.html)) with an ES256 proof when you swap the code, and the tokens work only with that key. `token_type` is then `DPoP`. Send `Authorization: DPoP hbm_a_...` with a new proof for every request. When an answer says `use_dpop_nonce`, put the value of its `DPoP-Nonce` header in the proof and send it again. Refreshing always needs one. `dpop_jkt` on the way to the sign-in page ties the code to the key as well.
 
-Staff can say that an app has to do this, with `needs_key`.
+A new app has to do this once Harbor's own address is saved. For one that keeps its tokens on a server, staff take away **Tie every sign-in to the device** on the page of the app, or `needs_key` in the API. Staff see which sign-ins are not tied.
 
 ## Tokens
 

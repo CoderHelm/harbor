@@ -163,25 +163,31 @@ export function ChangedEmails() {
   const client = useQueryClient();
   const changes = useQuery({ queryKey: ["email-changes"], queryFn: () => ask(api.GET("/v1/email-changes")), refetchOnMount: "always" });
   const [open, setOpen] = useState<Change>();
-  const [how, setHow] = useState("");
+  const [how, setHow] = useState(""), [theirs, setTheirs] = useState(false);
   const settle = useMutation({
-    mutationFn: (c: Change) => { const key = once(); return sure(() => api.POST("/v1/email-changes/{id}/settle", { params: { path: { id: c.id } }, headers: key, body: { how } })); },
+    mutationFn: (c: Change) => { const key = once(); return sure(() => api.POST("/v1/email-changes/{id}/settle", { params: { path: { id: c.id } }, headers: key, body: { how, theirs } })); },
     onSuccess: (_, c) => { setOpen(undefined); toast(`Settled for ${c.name}.`); for (const key of ["email-changes", "audit"]) client.invalidateQueries({ queryKey: [key] }); },
   });
   const wrong = settle.error instanceof Failure && settle.error.field === "how" ? settle.error.message : undefined;
   return (
     <Page title="Changed emails" about="Somebody said a new email was not theirs, it changed more than once within a week, or we could not tell the email before.">
       {changes.error ? <Failed error={changes.error} again={() => changes.refetch()} /> : !changes.data ? <Loading rows={4} /> : changes.data.length === 0 ? <Empty title="Nothing to look at" /> : (
-        <List label="Changed emails" rows={changes.data} id={(c) => c.id} name={(c) => c.name} sub={(c) => <>{c.objected_at ? <Problem>The old email said it was not them. They cannot sign in.</Problem> : c.not_sent ? <Problem>We could not send the message to the old email. Call them.</Problem> : `Changed ${c.changes} times in a week.`}<br /><Addresses text={`${c.before.join(", ")}, now ${c.email}`} /></>} to={(c) => `/members/${c.person_id}`}
+        <List label="Changed emails" rows={changes.data} id={(c) => c.id} name={(c) => c.name} sub={(c) => <>{c.objected_at ? <Problem>The old email said it was not them. They cannot sign in.</Problem> : c.not_sent ? <Problem>Nobody was told at the old email. Call them.</Problem> : `Changed ${c.changes} times in a week.`}<br /><Addresses text={`${c.before.join(", ")}, now ${c.email}`} /></>} to={(c) => `/members/${c.person_id}`}
           columns={[
             { name: "Changed", cell: (c) => when(c.made_at) },
-            { name: "Settle", quiet: true, right: true, phone: true, cell: (c) => <TextButton aria-label={`Settle ${c.name}`} onClick={() => { settle.reset(); setHow(""); setOpen(c); }}>Settle</TextButton> },
+            { name: "Settle", quiet: true, right: true, phone: true, cell: (c) => <TextButton aria-label={`Settle ${c.name}`} onClick={() => { settle.reset(); setHow(""); setTheirs(false); setOpen(c); }}>Settle</TextButton> },
           ]} />
       )}
       {open && (
         <Dialog title={`Is ${open.email} right?`} onClose={() => setOpen(undefined)}>
           <form noValidate onSubmit={(e) => { e.preventDefault(); if (!settle.isPending) settle.mutate(open); }}>
-            <p>Check it with {open.name} in person. If it is wrong, put the right one on their page first, and settle it then. This settles every change of their email up to now, and they can sign in again.</p>
+            {open.objected_at && open.still_there
+              ? <>
+                <p><Problem>Whoever has the old email said this one is not theirs, and it is still on their record.</Problem></p>
+                <p>Whoever reads {open.email} can sign in as {open.name} once this is settled. Put the right one on <Link className="link" to={`/members/${open.person_id}`}>their page</Link> first, then settle it here.</p>
+                <Tick label="I checked with them in person. The new email is theirs." checked={theirs} onChange={(e) => setTheirs(e.target.checked)} />
+              </>
+              : <p>Check it with {open.name} in person. If it is wrong, put the right one on their page first, and settle it then. This settles every change of their email up to now, and they can sign in again.</p>}
             <Field label="How you know" hint="Such as: came to the desk with a passport." maxLength={200} value={how} error={wrong} onChange={(e) => setHow(e.target.value)} />
             {settle.error && !wrong && <Failed error={settle.error} />}
             <footer><Button onClick={() => setOpen(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={settle.isPending}>It is right</Button></footer>

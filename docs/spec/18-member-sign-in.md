@@ -63,12 +63,14 @@ A changed email is how an account is taken over at a desk. So whenever somebody 
 - the emails that worked until then are told at once, without naming the new one, with a link to say "it was not me"
 - until somebody has signed in with the new one, nobody can pay, store a card, join or change a membership online with an older sign-in. An email that has been taken away again holds nothing up
 - "it was not me" signs the person out everywhere and lets nobody in as them, until somebody who may read the audit log has settled it and written down how they know
-- objections, a second change within seven days, and an email that could not be told after hours of trying are on a list for that person
+- objections, a second change within seven days, and an email that could not be told are on a list for that person. Where Harbor has no way to send mail, that is every change
+- settling an objection is refused as long as the email it was about is still there, unless that person says that they checked and it is right
+- the link works for 30 days from when it was sent. Harbor keeps it only until then, until the change is settled, or until the last try to send it
 - an email that somebody objected to is never asked about the next one
 
 Only a person who signed in within the last ten minutes corrects an email or makes two records one. A key never does. The first asks how they know, and the answer is in the log.
 
-There is one sign-in for every club, so an email is corrected by somebody who may edit members at each club that knows the person. For anybody else the answer names the clubs whose staff have to agree, or says that another club has to when the caller may not see them.
+There is one sign-in for every club, so an email is corrected by somebody who may edit members at each club that knows the person or anybody they hold rights over. For anybody else the answer names the clubs whose staff have to agree, or says that another club has to when the caller may not see them.
 
 **Ending it**
 
@@ -87,7 +89,9 @@ There is one sign-in for every club, so an email is corrected by somebody who ma
 - **Many families share one mailbox.** A child has no sign-in, so a child's record with a parent's email opens nothing. When several adults share an email, each signs in as themselves and picks their name, and one is never turned into the other without a new code. Whoever reads that mailbox can still ask for a code and pick another name. So for somebody who shares an email and has a passkey or a password, a code by email is enough to look. Money, and changing how they sign in, need the passkey or password, and the answer to an app is `prove_better`. A way that the club has switched off counts for nothing here. Whoever loses both goes to the club.
 - **More rights over somebody** are given by a person who signed in within the last ten minutes, at a club that knows both. That goes for a new right, a later end and one that is brought back. Less is easy: either club ends it, and whoever takes an adult out of a household, or moves them to another one, is asked about their rights over the children there.
 - **A child becomes an adult** in Harbor on their birthday, and otherwise only when a person who signed in within the last ten minutes says so. Changing a birth date, saying that somebody is an adult, and any other change that would let a child sign in ask for that. Otherwise a key that may edit members could open a sign-in for a child, or end what a parent may do.
-- **Files cannot do either.** Rights and birth dates in an import that a key loads, or that comes by itself, wait on the page of the import until a person allows them.
+- **An adult becomes a child** only when a person says so, if they can sign in. It would sign them out, and whoever holds rights over them could act for them.
+- **Files cannot do any of this by themselves.** Rights, whatever changes who counts as an adult, and any email for somebody who holds rights wait on the page of the import until a person allows them. The email waits also when they had none, since whoever reads it could sign in and act for the child. They are loaded at once only for a person who sent and matched the files and presses **Load** right after signing in. Each file has to be the one that was checked. Who decided is kept with the import, and in the log of everybody it is about.
+- Whoever changes how somebody counts holds their record until it is done, so two changes at the same moment cannot make an adult together.
 - An adult acts for a child with the rights the club gave, asked at every request, and is written down as themselves. When the club takes a right away, it ends at once, and the adult stays signed in for the others. Nobody signs in as somebody else.
 - **Staff cannot become a member.** There is no way in the program to do it, with or without a trace. Staff see a member's record with their own name in the log.
 

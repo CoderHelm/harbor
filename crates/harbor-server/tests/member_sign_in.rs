@@ -121,7 +121,7 @@ async fn a_proof_that_was_made_up_is_refused(pool: PgPool) {
     // Without its own address Harbor cannot say what a proof is for, so it takes none.
     w.run("UPDATE members.setting SET address = NULL").await;
     assert_eq!(w.me("DPoP", &tokens, Some(&good)).await.error(), "address_needed");
-    let asked = w.open(&[("dpop_jkt", &device.print())]).await.first.answer();
+    let asked = w.call("GET", &w.way_in(&[("dpop_jkt", &device.print())]), &[], None).await.answer();
     assert_eq!((asked["error"].as_str(), asked["state"].as_str()), ("address_needed", "st&1"), "before the member has typed anything");
 }
 
@@ -350,7 +350,10 @@ async fn the_old_email_can_stop_a_new_one(pool: PgPool) {
     let settle = format!("/v1/email-changes/{id}/settle");
     assert_eq!(key.send("POST", &settle, Some(json!({ "how": "x" }))).await.status, 403);
     assert_eq!(staff.post(&settle, json!({ "how": " " })).await.status, 422);
-    assert_eq!(staff.post(&settle, json!({ "how": "Came with a passport" })).await.status, 204);
+    // The email they did not want is still the way in, so that is put right first, or said to be right.
+    let r = staff.post(&settle, json!({ "how": "Came with a passport" })).await;
+    assert_eq!((r.status.as_u16(), r.body["type"].as_str(), listed[0]["still_there"].as_bool()), (409, Some("still_there"), Some(true)), "{}", r.body);
+    assert_eq!(staff.post(&settle, json!({ "how": "Came with a passport", "theirs": true })).await.status, 204);
     // Whoever was in before may be who it was about, so they are not in again.
     assert_eq!(w.count(LIVE).await, 0);
     for one in [&ada, &new] {

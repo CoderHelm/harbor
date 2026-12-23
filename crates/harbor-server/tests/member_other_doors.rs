@@ -511,7 +511,9 @@ async fn settling_one_changed_email_settles_all_of_them(pool: PgPool) {
     assert_eq!(told(&w).await.len(), 2);
     w.run("UPDATE members.email_change SET objected_at = now()").await;
     let one: Uuid = sqlx::query_scalar("SELECT id FROM members.email_change LIMIT 1").fetch_one(&w.app.pool).await.unwrap();
-    assert_eq!(staff.post(&format!("/v1/email-changes/{one}/settle"), json!({ "how": "Came with a passport" })).await.status, 204);
+    let settle = format!("/v1/email-changes/{one}/settle");
+    assert_eq!(staff.post(&settle, json!({ "how": "Came with a passport" })).await.body["type"], "still_there");
+    assert_eq!(staff.post(&settle, json!({ "how": "Came with a passport", "theirs": true })).await.status, 204);
     assert_eq!(staff.get("/v1/email-changes").await.body, json!([]));
     w.sign_in(ADA, None).await;
 }
@@ -636,4 +638,133 @@ async fn moving_to_another_household_can_end_rights_too(pool: PgPool) {
     // And into one of their own.
     let r = staff.post("/v1/households", json!({ "name": "New", "person_id": ada, "leave_others": true, "end_ties": [other] })).await;
     assert_eq!((r.status.as_u16(), w.count(rights).await), (201, 0), "{}", r.body);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_email_is_changed_only_where_the_children_are_known_too(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (ada, ben) = (person(&w, "Ada").await, person(&w, "Ben").await);
+    let (north, south): (Uuid, Uuid) = (sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&w.app.pool).await.unwrap(), SOUTH.parse().unwrap());
+    w.run("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ('0190a000-0000-7000-8000-00000000000b', 'Tidewater South', 'America/New_York', 'USD', 'US')").await;
+    for (who, club) in [(ada, north), (ben, south)] {
+        sqlx::query("UPDATE people.person SET home_club_id = $2 WHERE id = $1").bind(who).bind(club).execute(&w.app.pool).await.unwrap();
+    }
+    let staff = w.staff().await;
+    let tie = json!({ "from_person_id": ada, "to_person_id": ben, "kind": "guardian", "rights": ["view"] });
+    let tie = staff.post("/v1/relationships", tie).await.body;
+    let one = Browser::staff(&w.app, "max@example.com", &[("Front desk", Some(vec![north]))]).await;
+    let both = Browser::staff(&w.app, "lou@example.com", &[("Front desk", Some(vec![north, south]))]).await;
+    let put = async |who: &Browser, email: &str| {
+        let at = who.get(&format!("/v1/people/{ada}")).await.body["version"].as_i64();
+        let r = who.send("PUT", &format!("/v1/people/{ada}/email"), at, Some(json!({ "email": email, "how": "Came with a passport" }))).await;
+        (r.status.as_u16(), r.body["type"].as_str().unwrap_or_default().to_string())
+    };
+    assert_eq!(put(&one, OTHER).await, (403, "other_club".into()));
+    assert_eq!(put(&both, OTHER).await.0, 200);
+    // Once they act for nobody there, their own club is enough.
+    let end = format!("/v1/relationships/{}/end", tie["id"].as_str().unwrap());
+    assert_eq!(staff.send("POST", &end, tie["version"].as_i64(), Some(json!({}))).await.status, 200);
+    assert_eq!(put(&one, "third@example.com").await.0, 200);
+}
+
+/// Ada's email is another one now, and whoever has the old one was told or not.
+async fn changed(w: &World) -> Uuid {
+    w.run("UPDATE people.person_contact SET value = 'stranger@example.com' WHERE person_id = (SELECT id FROM people.person WHERE first_name = 'Ada')").await;
+    sqlx::query_scalar("SELECT id FROM members.email_change").fetch_one(&w.app.pool).await.unwrap()
+}
+
+async fn link(w: &World, id: Uuid) -> String {
+    let mail = String::from_utf8(w.app.files.get(&format!("mail/{id}-0.txt")).await.unwrap().unwrap()).unwrap();
+    mail.split("token=").nth(1).unwrap().trim().to_string()
+}
+
+const TOKENS: &str = "SELECT count(*) FROM members.email_change WHERE object_token IS NOT NULL";
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn staff_see_a_change_that_harbor_cannot_tell_anybody(pool: PgPool) {
+    let mut w = World::new(pool).await;
+    let id = changed(&w).await;
+    // A store that keeps no messages, as where no way to send them is set up.
+    w.app.files = harbor::files::Files::Within { files: Box::new(w.app.files.clone()), place: "one".into() };
+    let listed = w.staff().await.get("/v1/email-changes").await.body;
+    assert_eq!((listed[0]["id"].as_str(), listed[0]["not_sent"].as_bool()), (Some(id.to_string().as_str()), Some(true)), "{listed}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_link_works_for_thirty_days_from_when_it_was_sent(pool: PgPool) {
+    let w = World::new(pool).await;
+    let id = changed(&w).await;
+    w.app.publish().await;
+    let token = link(&w, id).await;
+    let page = format!("/v1/oauth/not-me?token={token}");
+    let ask = async || w.call("GET", &page, &[], None).await.status;
+    w.run("UPDATE members.email_change SET made_at = now() - interval '40 days', taken_at = now() - interval '29 days', told_at = now() - interval '29 days'")
+        .await;
+    assert_eq!(ask().await, 200, "it was sent late");
+    w.run("UPDATE members.email_change SET told_at = now() - interval '31 days'").await;
+    assert_eq!(ask().await, 400);
+    assert_eq!(w.call("POST", "/v1/oauth/not-me", &[], Some(&[("token", &token)])).await.status, 400);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_link_is_kept_no_longer_than_it_is_needed(pool: PgPool) {
+    let w = World::new(pool).await;
+    let id = changed(&w).await;
+    // It cannot be delivered, so it is kept for the next try.
+    w.app.files.put(&format!("mail/{id}-0.txt/x"), vec![]).await.unwrap();
+    w.app.publish().await;
+    assert_eq!(w.count(TOKENS).await, 1);
+    let settle = format!("/v1/email-changes/{id}/settle");
+    assert_eq!(w.staff().await.post(&settle, json!({ "how": "Came with a passport" })).await.status, 204);
+    assert_eq!(w.count(TOKENS).await, 0, "settled");
+    let again = async || {
+        w.run("UPDATE members.email_change SET settled_at = NULL, settled_by = NULL, object_token = 'x', tries = 3, taken_at = now() - interval '1 day'").await
+    };
+    again().await;
+    w.run("UPDATE members.email_change SET tries = 7").await;
+    w.app.publish().await;
+    assert_eq!((w.count(TOKENS).await, w.count("SELECT tries::bigint FROM members.email_change").await), (0, 8), "after the last try");
+    // The nightly round takes away what a program that stopped halfway left: in the last try, or thirty days ago.
+    for left in [
+        "UPDATE members.email_change SET tries = 8",
+        "UPDATE members.email_change SET told_at = now() - interval '31 days', taken_at = now() - interval '31 days'",
+    ] {
+        again().await;
+        w.run(left).await;
+        w.app.run(harbor::app::Job::Tidy, None).await.unwrap();
+        assert_eq!(w.count(TOKENS).await, 0, "{left}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn staff_see_which_sign_ins_are_not_tied_to_the_device(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (ada, staff) = (person(&w, "Ada").await, w.staff().await);
+    w.sign_in(ADA, None).await;
+    w.sign_in(ADA, Some(&Device::new())).await;
+    let list = staff.get(&format!("/v1/people/{ada}/sign-ins")).await.body;
+    assert_eq!(list.as_array().unwrap().iter().filter(|s| s["tied"] == false).count(), 1, "{list}");
+    let app = staff.get("/v1/apps").await.body[0].clone();
+    assert_eq!((app["signed_in"].as_i64(), app["not_tied"].as_i64()), (Some(2), Some(1)), "{app}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_new_app_ties_sign_ins_to_the_device_once_the_address_is_saved(pool: PgPool) {
+    let w = World::new(pool).await;
+    let staff = w.staff().await;
+    let needs = async |name: &str| {
+        let made = staff.post("/v1/apps", json!({ "name": name, "origins": [], "redirects": [BACK], "scopes": ["profile"] })).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+        staff.get(&format!("/v1/apps/{}/proof", made.body["id"].as_str().unwrap())).await.body["needs_key"].as_bool()
+    };
+    assert_eq!(needs("After").await, Some(true));
+    w.run("UPDATE members.setting SET address = NULL").await;
+    assert_eq!(needs("Before").await, Some(false));
+    let told: Vec<Value> = sqlx::query_scalar(
+        "SELECT after -> 'needs_key' FROM platform.audit_log WHERE action = 'app.added' AND after ->> 'name' IN ('After', 'Before') ORDER BY id",
+    )
+    .fetch_all(&w.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(told, vec![json!(true), json!(false)]);
 }
