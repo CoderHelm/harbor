@@ -7,7 +7,7 @@ import {
   useBalance, useBookings, useCancelBooking, useChangeMember, useChangeMembership, useDocuments, useHousehold, useMember, useMemberships, useMembershipOptions,
   usePaymentPage, usePreviewChange, useReceipts, useSignIn, useSignLink,
 } from "./hooks.ts";
-import { Facts } from "./plans.tsx";
+import { Facts, Unpaid } from "./plans.tsx";
 import { useInside } from "./provider.tsx";
 
 /** A button to sign in, or the member's name and a way out. */
@@ -68,7 +68,7 @@ export function Account({ className, level = 2, returnUrl }: AccountProps) {
           <div>
             {may("billing") && <Due returnUrl={returnUrl} />}
             {may("documents") && <ToSign />}
-            {may("membership") && <Memberships />}
+            {may("membership") && <Memberships returnUrl={returnUrl} />}
             {may("bookings") && <ComingUp />}
             {may("billing") && <Receipts />}
           </div>
@@ -175,17 +175,17 @@ function ToSign() {
   );
 }
 
-function Memberships() {
+function Memberships({ returnUrl }: { returnUrl?: string }) {
   const { words, parts } = useInside();
   const all = useMemberships();
   const now = all.data?.filter((m) => m.state !== "ended") ?? [];
   if (all.error) return <parts.Problem error={all.error} onRetry={all.reload} />;
   if (!all.data) return <Section title={words.membership}><parts.Loading /></Section>;
   if (now.length === 0) return <Section title={words.membership}><parts.Empty>{words.noMembership}</parts.Empty></Section>;
-  return now.map((m) => <One key={m.id} m={m} />);
+  return now.map((m) => <One key={m.id} m={m} returnUrl={returnUrl} />);
 }
 
-function One({ m }: { m: Schemas["MyMembership"] }) {
+function One({ m, returnUrl }: { m: Schemas["MyMembership"]; returnUrl?: string }) {
   const { words, write, parts } = useInside();
   const options = useMembershipOptions(m.pays && m.state !== "waiting" ? m.id : undefined).data;
   const [open, setOpen] = useState<"freeze" | "cancel" | null>(null);
@@ -211,6 +211,7 @@ function One({ m }: { m: Schemas["MyMembership"] }) {
           options?.note && [words.leave, options.note],
         ]}
       />
+      {m.state === "waiting" && <Unpaid m={m} returnUrl={returnUrl} />}
     </Section>
   );
 }

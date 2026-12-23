@@ -188,7 +188,12 @@ pub async fn paid_ahead(db: &mut PgConnection, account: Uuid) -> Result<i64> {
 /// Issues an invoice, posts it, and uses up what the payer had paid ahead. The payer must be held.
 pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'_>) -> Result<Made> {
     let rates = settings::rates(tx, club.id, new.taxed_on).await?;
-    let priced = priced(&new.lines, &rates, club.settings.prices_include_tax);
+    issue_at(tx, club, payer, new, &rates).await
+}
+
+/// The same with these rates of tax, for a bill whose sum somebody agreed to before.
+pub async fn issue_at(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'_>, rates: &settings::Rates) -> Result<Made> {
+    let priced = priced(&new.lines, rates, club.settings.prices_include_tax);
     let total = priced.total();
     if total <= 0 || priced.net < 0 || priced.tax < 0 {
         return Err(Error::invalid("lines", "An invoice has to come to more than zero."));

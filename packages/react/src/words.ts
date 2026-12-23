@@ -65,6 +65,11 @@ export const english = {
   coolOffUntil: (day: string) => `You can take it back until ${day} at no cost`,
   joinAndPay: (amount: string) => `Join and pay ${amount}`,
   joined: (plan: string, day: string) => `You are a member. ${plan} starts ${day}.`,
+  notPaid: (plan: string) => `You have begun to pay for ${plan}. It starts when you have paid.`,
+  goOn: (plan: string) => `Continue with ${plan}`,
+  chooseElse: "Choose something else",
+  paymentOnItsWay: (plan: string) => `Your payment for ${plan} is on its way. You do not need to do anything.`,
+  pageClosing: (plan: string) => `The page to pay for ${plan} is being closed. That takes about half an hour, so that nobody pays twice. Then you can choose again. You owe nothing for it.`,
   payElsewhere: "You pay on our payment provider's own page.",
 
   overdue: (amount: string) => `${amount} is due`,

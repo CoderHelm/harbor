@@ -1,7 +1,7 @@
 import type { Schemas } from "@harborforclubs/client";
 import { useState } from "react";
 import { ClubChoice, type ElementProps, Field, Frame, Panel, carry, useCarried } from "./frame.tsx";
-import { useClub, useHousehold, useJoin, usePlans, useQuote, useSignIn } from "./hooks.ts";
+import { useClub, useGiveUpPaying, useGoOnPaying, useHousehold, useJoin, useMemberships, usePlans, useQuote, useSignIn } from "./hooks.ts";
 import { useInside } from "./provider.tsx";
 
 type Plan = Schemas["PublicPlan"];
@@ -102,6 +102,8 @@ function JoinPanel({ plan, clubId, onClose, returnUrl, onJoined }: Back & { plan
   const quote = useQuote(ask);
   const join = useJoin();
   const [joined, setJoined] = useState<Schemas["JoinedPlan"]>();
+  const unpaid = useMemberships().data?.find((m) => m.state === "waiting" && m.club_id === clubId);
+  const stillPaying = [quote.error, join.error].some((e) => e?.type === "still_paying") ? unpaid : undefined;
 
   async function submit() {
     if (!ask) return;
@@ -125,6 +127,8 @@ function JoinPanel({ plan, clubId, onClose, returnUrl, onJoined }: Back & { plan
             <parts.Button kind="link" onClick={onClose}>{words.noThanks}</parts.Button>
           </div>
         </>
+      ) : stillPaying ? (
+        <Unpaid m={stillPaying} returnUrl={returnUrl} />
       ) : (
         <form {...p("form")} onSubmit={(e) => (e.preventDefault(), void submit())}>
           <Field label={words.startsOn} type="date" value={day || (q?.starts_on ?? "")} onChange={setDay} />
@@ -165,6 +169,29 @@ function JoinPanel({ plan, clubId, onClose, returnUrl, onJoined }: Back & { plan
         </form>
       )}
     </Panel>
+  );
+}
+
+/** A membership somebody has begun to pay for. They go on with it, or give it up to choose something else. */
+export function Unpaid({ m, returnUrl }: { m: Schemas["MyMembership"]; returnUrl?: string }) {
+  const { p, words, parts, go } = useInside();
+  const goOn = useGoOnPaying(m.id), giveUp = useGiveUpPaying(m.id);
+  async function pay() {
+    const page = await goOn.run({ return_url: returnUrl ?? window.location.href.split("#")[0] ?? "" });
+    if (page) go(page.url);
+  }
+  if (m.payment === "on_its_way") return <p role="status">{words.paymentOnItsWay(m.plan)}</p>;
+  if (m.payment === "closing") return <p role="status">{words.pageClosing(m.plan)}</p>;
+  const error = goOn.error ?? giveUp.error;
+  return (
+    <>
+      <p role="status">{words.notPaid(m.plan)}</p>
+      {error && <parts.Problem error={error} />}
+      <div {...p("buttons")}>
+        <parts.Button kind="finish" busy={goOn.busy || giveUp.busy} onClick={() => void pay()}>{words.goOn(m.plan)}</parts.Button>
+        <parts.Button kind="link" busy={goOn.busy || giveUp.busy} onClick={() => void giveUp.run()}>{words.chooseElse}</parts.Button>
+      </div>
+    </>
   );
 }
 

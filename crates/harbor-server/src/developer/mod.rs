@@ -51,6 +51,7 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(billed::way_back))
         .routes(routes!(memberships::list, memberships::join))
         .routes(routes!(memberships::quote))
+        .routes(routes!(memberships::go_on, memberships::give_up))
         .routes(routes!(memberships::options))
         .routes(routes!(memberships::preview))
         .routes(routes!(memberships::change))

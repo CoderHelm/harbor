@@ -13,6 +13,8 @@ CREATE TABLE members.waiting_membership (
   price_minor   bigint NOT NULL CHECK (price_minor >= 0),
   due_minor     bigint NOT NULL CHECK (due_minor > 0),
   currency      char(3) NOT NULL,
+  -- all they were shown and agreed to: the plan's terms, and how the first bill was worked out
+  agreed        jsonb NOT NULL,
   -- begun: the first payment arrived and there is a membership. ended: it was taken back
   state         text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'begun', 'ended')),
   -- the only payment asked for it. Null until somebody opens the page to pay

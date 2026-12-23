@@ -11,14 +11,15 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::State;
 use chrono::{NaiveDate, Utc};
-use serde::Serialize;
+use harbor_core::membership::Life;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::parts::{Asker, JoinAsk, JoinQuote, JoinedPlan, Later, Money, Page, Parts, PaymentPurpose, PublicPlan, Receipt, not_ready};
-use super::waiting::{self, Waiting};
+use super::waiting::{self, Agreed, Waiting};
 use crate::app::App;
 use crate::auth;
 use crate::billing::invoices::{self, Line, New, Payer, hold};
@@ -27,7 +28,7 @@ use crate::billing::settings::Club;
 use crate::billing::{pay_links, payments, runs, settings, stops};
 use crate::change::{Secret, audit, event};
 use crate::error::{Error, Result};
-use crate::memberships::join::{self, NewMembership, Quote, Ready};
+use crate::memberships::join::{self, NewMembership, Ready};
 use crate::moving_payments::links::LinkSecret;
 
 /// What a club sells to people who are not at the desk. Only the club decides that, plan by plan.
@@ -98,38 +99,75 @@ struct Order {
     led_back: Option<Waiting>,
 }
 
-/// Writes the membership under this id, and its first bill. A quote does the same and undoes it, so it always says what joining costs.
-pub(super) async fn write(tx: &mut PgConnection, actor: &Value, id: Uuid, club: &Club, payer: &Payer, ready: Ready, new: &NewMembership) -> Result<Sold> {
-    let quote = ready.quote.clone();
-    let joined = Box::pin(join::save(tx, actor, id, ready, new)).await?;
+/// How the first bill was worked out for whoever agreed to it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct FirstBill {
+    rates: settings::Rates,
+    with_tax: bool,
+    /// The tax category of each line.
+    taxed: Vec<String>,
+    total_minor: i64,
+}
+
+/// Writes the membership under this id, and its first bill. A quote does the same and undoes it, so it always says what joining
+/// costs. With `agreed` the bill comes to what somebody was shown before, whatever the club has changed since.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn write(
+    tx: &mut PgConnection,
+    actor: &Value,
+    id: Uuid,
+    club: &Club,
+    payer: &Payer,
+    life: Life,
+    new: &NewMembership,
+    agreed: Option<&FirstBill>,
+) -> Result<Sold> {
+    let (starts_on, price_minor) = (life.starts_on, life.prices[0].amount_minor);
+    let joined = Box::pin(join::save(tx, actor, id, life, club.today, new)).await?;
     stops::here().await;
-    let month = month_of(quote.starts_on).0;
-    let rates = settings::rates(tx, club.id, month).await?;
+    let month = month_of(starts_on).0;
+    let (mut club, rates) = (
+        club.clone(),
+        match agreed {
+            Some(a) => a.rates.clone(),
+            None => settings::rates(tx, club.id, month).await?,
+        },
+    );
+    club.settings.prices_include_tax = agreed.map_or(club.settings.prices_include_tax, |a| a.with_tax);
+    let club = &club;
     let owed = Box::pin(owed::owed(tx, club.id, month, Since::LastBilled, Some(&[id]))).await?;
     let parts = Box::pin(runs::parts(tx, club, &owed)).await?;
     if parts.iter().any(|(account, _)| *account != payer.id) {
         return Err(Error::conflict("This plan cannot be joined online. Ask the club."));
     }
-    let lines: Vec<Line> = parts.into_iter().map(|p| p.1).collect();
+    let mut lines: Vec<Line> = parts.into_iter().map(|p| p.1).collect();
+    for (line, category) in lines.iter_mut().zip(agreed.iter().flat_map(|a| &a.taxed)) {
+        line.tax_category.clone_from(category);
+    }
     let with_tax = club.settings.prices_include_tax;
-    let then = lines.first().map_or(quote.price_minor, |l| invoices::price(&[(quote.price_minor, l.tax_category.as_str())], &rates, with_tax).total());
+    let then = lines.first().map_or(price_minor, |l| invoices::price(&[(price_minor, l.tax_category.as_str())], &rates, with_tax).total());
+    let mut first = FirstBill { taxed: lines.iter().map(|l| l.tax_category.clone()).collect(), with_tax, total_minor: 0, rates };
     let (mut due, mut bill) = (0, None);
     // A run bills what begins in a later month.
     if month <= month_of(club.today).0 {
         for o in &owed {
-            owed::billed(tx, o, club, &rates).await?;
+            owed::billed(tx, o, club, &first.rates).await?;
         }
         stops::here().await;
-        if invoices::priced(&lines, &rates, with_tax).total() != 0 {
+        first.total_minor = invoices::priced(&lines, &first.rates, with_tax).total();
+        if agreed.is_some_and(|a| a.total_minor != first.total_minor) {
+            return Err(Error::conflict("Its first bill would not come to what they agreed to."));
+        }
+        if first.total_minor != 0 {
             let days = lines.iter().filter_map(|l| l.period);
             let period = days.clone().map(|d| d.0).min().zip(days.map(|d| d.1).max());
             let new = New { lines, due_on: Some(club.today), period, run_id: None, taxed_on: month, actor };
-            let made = Box::pin(invoices::issue(tx, club, payer, new)).await?;
+            let made = Box::pin(invoices::issue_at(tx, club, payer, new, &first.rates)).await?;
             (due, bill) = (made.open, Some(made.id));
             stops::here().await;
         }
     }
-    Ok(Sold { state: joined.state, quote, bill, due, then })
+    Ok(Sold { state: joined.state, bill, due, then, first })
 }
 
 impl Default for Billed {
@@ -140,12 +178,12 @@ impl Default for Billed {
 
 pub(super) struct Sold {
     state: String,
-    quote: Quote,
     pub(super) bill: Option<Uuid>,
     /// What is left to pay of the first bill, with tax and less the credit they had.
     due: i64,
     /// What a whole period costs, with tax.
     then: i64,
+    first: FirstBill,
 }
 
 /// Staff wrote down why somebody is blocked, and that is not for the member's eyes.
@@ -199,7 +237,7 @@ async fn may_pay(tx: &mut PgConnection, payer: &Payer) -> Result<()> {
 
 /// Makes a link to Harbor's own page to pay or to store a way to pay, and remembers where the payer came from.
 async fn page(tx: &mut PgConnection, by: &Asker<'_>, payer: &Payer, purpose: PaymentPurpose, return_url: &str, buys: Option<Uuid>) -> Result<Page> {
-    let harbor = at_home(by)?;
+    let harbor = at_home(by.harbor)?;
     let stopped: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.club_settings WHERE club_id = $1 AND pages_stopped_until > now())")
         .bind(payer.club_id)
         .fetch_one(&mut *tx)
@@ -240,14 +278,14 @@ async fn page(tx: &mut PgConnection, by: &Asker<'_>, payer: &Payer, purpose: Pay
     Ok(Page { url: Secret(format!("{harbor}/pay#{secret}")), link: Some(id) })
 }
 
-fn at_home<'a>(by: &Asker<'a>) -> Result<&'a str> {
-    by.harbor.ok_or_else(|| Error::conflict("This Harbor was not told its own address, so it cannot send you to a page to pay on."))
+pub(super) fn at_home(harbor: Option<&str>) -> Result<&str> {
+    harbor.ok_or_else(|| Error::conflict("This Harbor was not told its own address, so it cannot send you to a page to pay on."))
 }
 
 /// Leads whoever begins the same purchase again to the page they have already.
 async fn lead_back(tx: &mut PgConnection, by: &Asker<'_>, w: &Waiting, return_url: &str) -> Result<JoinedPlan> {
     let link = waiting::link_of(tx, w.id).await?;
-    let url = waiting::link_again(tx, by.person, link, at_home(by)?, Some(return_url)).await?;
+    let url = waiting::link_again(tx, by.person, link, at_home(by.harbor)?, Some(return_url)).await?;
     Ok(JoinedPlan { membership_id: w.id, state: w.state.clone(), starts_on: w.starts_on, pay_url: Some(url), link: Some(link) })
 }
 
@@ -283,7 +321,8 @@ impl Parts for Billed {
     fn quote<'a>(&'a self, db: &'a mut PgConnection, by: Asker<'a>, ask: &'a JoinAsk) -> Later<'a, JoinQuote> {
         Box::pin(async move {
             let o = self.order(db, &by, ask).await?;
-            let Sold { quote: q, due, then, .. } = write(db, by.actor, Uuid::now_v7(), &o.club, &o.payer, o.ready, &o.new).await?;
+            let q = o.ready.quote;
+            let Sold { due, then, .. } = write(db, by.actor, Uuid::now_v7(), &o.club, &o.payer, o.ready.life, &o.new, None).await?;
             let money = |amount_minor| Money { amount_minor, currency: q.currency.clone() };
             Ok(JoinQuote {
                 due_now: money(due),
@@ -313,11 +352,12 @@ impl Parts for Billed {
             }
             let id = Uuid::now_v7();
             let mut inner = tx.begin().await?;
-            let sold = write(&mut inner, by.actor, id, &o.club, &o.payer, o.ready, &o.new).await?;
+            let (life, quote) = (o.ready.life, o.ready.quote);
+            let sold = write(&mut inner, by.actor, id, &o.club, &o.payer, life.clone(), &o.new, None).await?;
             if sold.due <= 0 {
                 inner.commit().await?;
                 stops::here().await;
-                return Ok(JoinedPlan { membership_id: id, state: sold.state, starts_on: sold.quote.starts_on, pay_url: None, link: None });
+                return Ok(JoinedPlan { membership_id: id, state: sold.state, starts_on: quote.starts_on, pay_url: None, link: None });
             }
             // It showed what is due. Nothing of it stays before that is paid.
             inner.rollback().await?;
@@ -327,12 +367,13 @@ impl Parts for Billed {
                 account_id: o.payer.id,
                 club_id: ask.club_id,
                 plan_id: ask.plan_id,
-                plan: sold.quote.plan,
+                plan: quote.plan,
                 children: ask.children.clone(),
-                starts_on: sold.quote.starts_on,
-                price_minor: sold.quote.price_minor,
+                starts_on: quote.starts_on,
+                price_minor: quote.price_minor,
                 due_minor: sold.due,
-                currency: sold.quote.currency,
+                currency: quote.currency,
+                agreed: sqlx::types::Json(Agreed { life, first: sold.first }),
                 state: "waiting".into(),
                 payment_id: None,
                 made_by: by.actor.clone(),
@@ -398,18 +439,20 @@ pub struct WayBack {
     pub url: Option<String>,
     /// The plan that is bought with the link. Null for a link to pay what is owed.
     pub buys: Option<String>,
+    /// Whether that membership has begun. A payment that comes too late begins nothing, and the club looks at it.
+    pub begun: bool,
 }
 
 /// Read where to send a payer after the page behind a link. Whoever has the link needs no sign in.
 #[utoipa::path(post, path = "/v1/method-links/way-back", operation_id = "readWayBack", tag = "Moving payments", request_body = LinkSecret, responses((status = 200, body = WayBack)))]
 pub async fn way_back(State(app): State<App>, Json(body): Json<LinkSecret>) -> Result<Json<WayBack>> {
-    let found: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT b.url, p.name FROM members.way_back b JOIN billing.method_link l ON l.id = b.link_id LEFT JOIN members.waiting_membership w ON w.id = b.waiting_id
-         LEFT JOIN catalog.plan p ON p.id = w.plan_id WHERE l.secret_hash = $1",
+    let found: Option<(String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT b.url, w.agreed #>> '{life,terms,0,plan}', coalesce(w.state = 'begun', false) FROM members.way_back b JOIN billing.method_link l ON l.id = b.link_id LEFT JOIN members.waiting_membership w ON w.id = b.waiting_id
+         WHERE l.secret_hash = $1",
     )
         .bind(auth::hash(&body.secret))
         .fetch_optional(&app.pool)
         .await?;
-    let (url, buys) = found.unzip();
-    Ok(Json(WayBack { url, buys: buys.flatten() }))
+    let (url, buys, begun) = found.map_or((None, None, false), |(url, buys, begun)| (Some(url), buys, begun));
+    Ok(Json(WayBack { url, buys, begun }))
 }

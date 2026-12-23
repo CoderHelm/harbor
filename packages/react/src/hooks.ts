@@ -117,6 +117,12 @@ export function useQuote(body: Schemas["JoinAsk"] | null) {
 }
 export const useJoin = () => useDoing((h, body: Schemas["NewJoin"]) => ask(h.api.POST("/v1/me/memberships", { body })), ["me:"]);
 
+/** Goes on paying for a membership whose state is `waiting`. Send the member to `url`. */
+export const useGoOnPaying = (id: string) =>
+  useDoing((h, body: Schemas["GoOn"]) => ask(h.api.POST("/v1/me/memberships/{id}/payment-page", { params: { path: { id } }, body })));
+/** Gives up a membership whose state is `waiting`, to choose something else. The answer says whether that is possible at once. */
+export const useGiveUpPaying = (id: string) => useDoing((h) => ask(h.api.DELETE("/v1/me/memberships/{id}/payment-page", { params: { path: { id } } })), ["me:"]);
+
 /** Shows what a freeze or a cancellation would do. */
 export const usePreviewChange = (id: string) => useDoing((h, body: Schemas["ChangeAsk"]) => ask(h.api.POST("/v1/me/memberships/{id}/changes/preview", { params: { path: { id } }, body })));
 export const useChangeMembership = (id: string) =>

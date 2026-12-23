@@ -123,6 +123,31 @@ test("joining shows the price first and then goes to the provider's page", async
   expect([...container.querySelectorAll("input")].map((i) => i.type).sort()).toEqual(["checkbox", "date"]);
 });
 
+test("somebody who has begun to pay for another plan goes on with it or chooses again", async () => {
+  const w = world({ signedIn: true });
+  w.state.unpaid = "to_pay";
+  const { container } = render(<w.Wrap><Plans returnUrl="https://www.example.com/welcome" /></w.Wrap>);
+  fireEvent.click(await screen.findByRole("button", { name: "Join Family" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Continue with One Club" }));
+  await waitFor(() => expect(w.went).toEqual(["https://pay.example.com/9"]));
+  expect(w.asked("POST /v1/me/memberships/m9/payment-page")[0]?.body).toEqual({ return_url: "https://www.example.com/welcome" });
+  await clean(container);
+  press("Choose something else");
+  expect(await screen.findByText(/is being closed. That takes about half an hour/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Choose something else" })).toBeNull();
+  await clean(container);
+});
+
+test("a membership that is not paid yet says so in the account", async () => {
+  const w = world({ signedIn: true });
+  w.state.unpaid = "on_its_way";
+  const { container } = render(<w.Wrap><Account /></w.Wrap>);
+  expect(await screen.findByText("Waiting for the first payment")).toBeTruthy();
+  expect(screen.getByText(/Your payment for One Club is on its way/)).toBeTruthy();
+  expect(w.asked("GET /v1/me/memberships/m9/options")).toEqual([]);
+  await clean(container);
+});
+
 test("the account shows a member's things and changes them", async () => {
   const w = world({ signedIn: true, children: true });
   w.state.household.push({ id: "gil", first_name: "Gil", last_name: "Moss", birth_date: null, rights: ["view"] });

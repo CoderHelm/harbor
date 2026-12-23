@@ -1,5 +1,7 @@
 //! A member's memberships: seeing them, joining, and the changes the plan lets them make alone.
 
+use std::collections::HashMap;
+
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
@@ -9,14 +11,17 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::billed::at_home;
 use super::door::{Member, home, refuse};
 use super::me::{acts_for, back_to, begun, may};
-use super::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, JoinAsk, JoinQuote, JoinedPlan, Money, Shared};
+use super::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, JoinAsk, JoinQuote, JoinedPlan, Money, Page, Shared};
 use super::public::club_today;
 use super::waiting;
 use crate::app::App;
+use crate::billing::settings;
 use crate::change::{self, Answer, Begin};
 use crate::error::{Error, Problem, Result};
+use crate::memberships::known;
 
 /// A membership the member pays for, or that covers them or a child of theirs.
 #[derive(Serialize, ToSchema)]
@@ -44,6 +49,8 @@ pub struct MyMembership {
     /// Only for the member who pays.
     pub commitment_ends_on: Option<NaiveDate>,
     pub notice_days: Option<i32>,
+    /// Only for one that is `waiting`: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed.
+    pub payment: Option<String>,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -89,10 +96,10 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
     .fetch_all(&mut *db)
     .await?;
     let bought = waiting::of_person(&mut db, me.id, None).await?;
-    let mut all: Vec<MyMembership> = bought
-        .into_iter()
-        .filter(|w| w.payer_id == me.id)
-        .map(|w| MyMembership {
+    let mut all = Vec::with_capacity(rows.len() + 1);
+    for w in bought.into_iter().filter(|w| w.payer_id == me.id) {
+        let payment = waiting::stage_of(&mut db, w.id).await?;
+        all.push(MyMembership {
             id: w.id,
             plan: w.plan,
             club_id: w.club_id,
@@ -107,9 +114,19 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
             billing_cadence: w.billing_cadence,
             commitment_ends_on: None,
             notice_days: None,
-        })
-        .collect();
-    for r in rows {
+            payment: Some(payment.into()),
+        });
+    }
+    // Members keep the terms they bought, whatever the plan says by now.
+    let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
+    let mut bought: HashMap<Uuid, _> = known(&mut db, &ids).await?.into_iter().map(|k| (k.membership_id, k.life)).collect();
+    for mut r in rows {
+        if let Some(life) = bought.remove(&r.id) {
+            let day = settings::club(&mut db, r.club_id).await?.today;
+            let term = life.term_on(day);
+            (r.billing_cadence, r.notice_days) = (term.cadence.text().into(), i32::try_from(term.notice_days).ok());
+            r.plan.clone_from(&term.plan);
+        }
         let freeze = sqlx::query_as("SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = $1 AND (ends_on IS NULL OR ends_on >= current_date) ORDER BY starts_on LIMIT 1")
             .bind(r.id)
             .fetch_optional(&mut *db)
@@ -138,6 +155,7 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
             billing_cadence: r.billing_cadence,
             commitment_ends_on: r.commitment_ends_on.filter(|_| r.pays),
             notice_days: r.notice_days.filter(|_| r.pays),
+            payment: None,
         });
     }
     Ok(Json(all))
@@ -210,6 +228,44 @@ pub async fn join(State(app): State<App>, Extension(parts): Extension<Shared>, m
     let (actor, harbor) = (me.actor(), home(&app, &headers));
     let made = parts.join(tx, Asker { person: me.id, actor: &actor, harbor: harbor.as_deref() }, &body.ask, &body.return_url).await?;
     change.finish(&app, waiting::kept(Answer::unversioned(StatusCode::CREATED, &made)?, "pay_url", made.pay_url.as_ref(), made.link)).await
+}
+
+/// Where to go on.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct GoOn {
+    /// Where to come back to after paying, on one of the app's origins.
+    #[schema(example = "https://www.example.com/account")]
+    pub return_url: String,
+}
+
+/// Go on paying for a membership that is `waiting`. Send the member to `url`.
+#[utoipa::path(post, path = "/v1/me/memberships/{id}/payment-page", operation_id = "goOnPaying", tag = "Me", params(("id" = Uuid, Path)), request_body = GoOn,
+    responses((status = 201, body = Page), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn go_on(State(app): State<App>, me: Member, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<GoOn>) -> Result<Answer> {
+    me.asks("membership")?;
+    back_to(&me, &body.return_url)?;
+    let mut change = match change::begin_for(&app, me.key(), &headers, &body, &format!("POST /v1/me/memberships/{id}/payment-page")).await? {
+        Begin::New(change) => change,
+        Begin::Repeat(answer) => return waiting::again(&app, &me, &headers, answer, "url").await,
+    };
+    let harbor = home(&app, &headers);
+    let page = waiting::go_on(&mut change.tx, me.id, id, at_home(harbor.as_deref())?, &body.return_url).await?;
+    change.finish(&app, waiting::kept(Answer::unversioned(StatusCode::CREATED, &page)?, "url", Some(&page.url), page.link)).await
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct GivenUp {
+    /// `ended`: something else can be chosen now. `closing`: the page to pay is being closed, which takes about half an hour, so that
+    /// nobody pays twice. It is `ended` after that.
+    pub state: String,
+}
+
+/// Give up a membership that is `waiting`, to choose something else. It is refused with `on_its_way` while a payment is on its way.
+#[utoipa::path(delete, path = "/v1/me/memberships/{id}/payment-page", operation_id = "giveUpPaying", tag = "Me", params(("id" = Uuid, Path)),
+    responses((status = 200, body = GivenUp), (status = 404, body = Problem), (status = 409, body = Problem)))]
+pub async fn give_up(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> Result<Json<GivenUp>> {
+    me.asks("membership")?;
+    Ok(Json(GivenUp { state: waiting::give_up(&app, me.id, &me.actor(), id).await?.into() }))
 }
 
 // -------------------------------------------------------------------- changing

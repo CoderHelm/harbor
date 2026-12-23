@@ -35,6 +35,9 @@ Show `detail` to a person. Let your program look at `type`, and accept types you
 | 403 | `origin_refused` | The page is not on one of the app's origins |
 | 403 | `join_closed` | The app does not take new members |
 | 404 | `not_found` | There is none, or none that you may see. It does not say which |
+| 409 | `still_paying` | Another plan was chosen before and its page to pay is not closed. `/v1/me/memberships` has it as `waiting`: go on with `POST` to its `payment-page`, or give it up with `DELETE` |
+| 409 | `on_its_way` | A payment is on its way, so it cannot be given up now |
+| 409 | `not_waiting` | It does not wait for a payment any more |
 | 409 | `conflict` | It does not fit with how things are, such as a class that just filled |
 | 412 | `stale` | Somebody changed it since you read it |
 | 422 | `key_reused` | The same `Idempotency-Key` came with another request |

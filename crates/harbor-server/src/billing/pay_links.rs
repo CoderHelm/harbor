@@ -309,8 +309,8 @@ pub(super) async fn asked_by_staff(app: &App, account: Uuid) -> Result<()> {
     look(app, account, false, TimeDelta::zero()).await
 }
 
-/// Closes the page a payer has open, before staff take their money another way.
-pub(super) async fn close(app: &App, account: Uuid) -> Result<()> {
+/// Closes the page a payer has open, before they pay another way or for something else.
+pub(crate) async fn close(app: &App, account: Uuid) -> Result<()> {
     look(app, account, true, TimeDelta::zero()).await
 }
 

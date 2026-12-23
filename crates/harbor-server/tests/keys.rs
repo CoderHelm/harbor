@@ -39,6 +39,8 @@ const FREE: &[&str] = &[
     "POST /v1/schedule/sessions/{id}/attendance",
     "POST /v1/me/bookings",
     "DELETE /v1/me/bookings/{id}",
+    // It leads to the one page there is, or closes it.
+    "DELETE /v1/me/memberships/{id}/payment-page",
     // Each code and each refresh token works once.
     "POST /v1/oauth/token",
     // Moving a club. These find what the first one made or did, or write the same again, and none of them charges.

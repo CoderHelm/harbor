@@ -26,13 +26,14 @@ function useAddress() {
 type Link = Schemas["LinkPage"];
 
 /** What the page says before the payer goes on, or once there is nothing left to do. */
-function words(l: Link, buys?: string | null): { title: string; says: string; more?: string; go?: string } {
+function words(l: Link, buys?: string | null, begun?: boolean): { title: string; says: string; more?: string; go?: string } {
   const what = l.kind === "bank" ? "bank account" : "card", amount = l.currency ? money(l.amount_minor ?? 0, l.currency) : "";
   if (l.what === "store") {
     return l.state === "done"
       ? { title: `Your ${what} is saved`, says: `${l.club} will use it for your next payment. You can close this page.` }
       : { title: `Add your ${what}`, says: `${l.club} asks you to add a ${what} for your membership. Nothing is charged now.`, more: "You type it on the page of the club's payment provider. The club never sees the full number.", go: "Agree and continue" };
   }
+  if (l.state === "done" && buys) return { title: "Thank you, this is paid", says: begun ? `${buys} at ${l.club} has begun. You can close this page.` : `Your payment came after the time for it was over, so ${buys} has not begun. The money is yours, and ${l.club} will look at it. Ask there if you do not hear from them.` };
   if (l.state === "done") return { title: "Thank you, this is paid", says: `Nothing else is due at ${l.club}. You can close this page.` };
   if (l.state === "settled") return { title: "Nothing is due", says: `You owe ${l.club} nothing right now. You can close this page.` };
   if (l.state === "on_its_way") return { title: "Your payment is on its way", says: `${l.club} waits for the bank to confirm ${amount}. Please do not pay again.` };
@@ -57,8 +58,8 @@ export function PayLink() {
   });
   const l = link.data, url = open.data ? l?.url : undefined;
   const waiting = Boolean(open.data) && l?.state === "asked";
-  const buys = useWayBack(secret).data?.buys;
-  const said = l && words(l, buys);
+  const { buys, begun } = useWayBack(secret).data ?? {};
+  const said = l && words(l, buys, begun);
   useEffect(() => { document.title = `${said?.title ?? "Your club"} · Harbor`; }, [said?.title]);
   useEffect(() => { if (url) window.location.assign(url); }, [url]);
   const gone = link.error instanceof Failure && link.error.status === 404;
