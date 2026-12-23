@@ -4,11 +4,12 @@
 mod common;
 
 use chrono::Duration;
-use common::{Browser, Reply, actor, app, day, folder};
+use common::{Browser, Reply, actor, app, day, folder, shape};
 use harbor::app::App;
 use harbor::imports::run_folder;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 const PAGE: &str = "/v1/prices-for-new-members";
@@ -94,6 +95,24 @@ impl Moved {
         });
         self.ada.post("/v1/memberships/preview", body).await
     }
+}
+
+/// The same database for a user who may only do what the running program may.
+async fn as_the_program(pool: &PgPool) -> (PgPool, String) {
+    let user = format!("harbor_prices_{}", Uuid::now_v7().simple());
+    sqlx::query(AssertSqlSafe(format!("CREATE ROLE {user}"))).execute(pool).await.unwrap();
+    shape::grant(pool, &user).await;
+    let role = format!("SET ROLE {user}");
+    let own = PgPoolOptions::new()
+        .max_connections(5)
+        .after_connect(move |connection, _| {
+            let role = role.clone();
+            Box::pin(async move { sqlx::query(AssertSqlSafe(role)).execute(connection).await.map(drop) })
+        })
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+        .unwrap();
+    (own, user)
 }
 
 fn ok(reply: Reply) -> Value {
@@ -245,7 +264,8 @@ async fn a_second_import_leaves_what_people_decided(pool: PgPool) {
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_price_written_by_hand_takes_the_place_of_the_drafts(pool: PgPool) {
-    let m = Moved::new(pool).await;
+    let (own, user) = as_the_program(&pool).await;
+    let m = Moved::new(own.clone()).await;
     m.load(&["Solo"], &[(3, "Solo", "C1", 400, "49.00")]).await;
     let plan = m.id("SELECT id FROM catalog.plan WHERE name = $1", "Solo").await;
     let club = m.id("SELECT id FROM platform.club WHERE name = $1", "Tidewater North").await;
@@ -258,4 +278,9 @@ async fn a_price_written_by_hand_takes_the_place_of_the_drafts(pool: PgPool) {
     m.load(&["Solo"], &[(3, "Solo", "C1", 400, "49.00")]).await;
     assert_eq!(m.number("SELECT count(*) FROM catalog.draft").await, 0);
     assert_eq!(ok(m.sale("Solo").await)["plan_price"]["price_minor"], 6000);
+
+    own.close().await;
+    for sql in [format!("DROP OWNED BY {user}"), format!("DROP ROLE {user}")] {
+        sqlx::query(AssertSqlSafe(sql)).execute(&pool).await.unwrap();
+    }
 }
