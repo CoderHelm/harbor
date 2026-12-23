@@ -1813,8 +1813,13 @@ async fn everyone_who_pays_a_part_is_on_every_list_and_billed_to_the_cent(pool: 
         assert_eq!(taken, [2_640, 4_027], "the company has a bill to pay itself");
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.payment").fetch_one(&pool).await.unwrap(), 2);
     }
-    // What the other system must not bill again.
+    // What the other system must not bill again, and for whom, also when a company paid.
     let billed = boss.get(&format!("{path}/billed")).await.body;
+    for b in billed.as_array().unwrap() {
+        assert_eq!((&b["membership_old_id"], &b["members"]), (&json!("m4"), &json!([{ "name": "Fay Lund", "old_id": "fay" }])), "{b}");
+    }
+    let sheet = String::from_utf8(boss.get(&format!("{path}/billed.csv")).await.bytes).unwrap();
+    assert!(sheet.lines().any(|l| l.starts_with("m4,fay,Fay Lund,,Tidewater Foods,Solo,") && l.ends_with(",13.33,USD,open")), "{sheet}");
     let billed: Vec<_> =
         billed.as_array().unwrap().iter().map(|b| (b["payer"].as_str().unwrap(), b["amount_minor"].as_i64().unwrap(), b["state"].as_str().unwrap())).collect();
     assert_eq!(billed, [("Fay Lund", 4_027, "paid"), ("Cy Moss", 2_640, "paid"), ("Tidewater Foods", 1_333, "open")]);

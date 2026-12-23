@@ -73,8 +73,8 @@ For a new member or a new membership, press **Write its number there** and enter
 
 Do this on the same day, in this order:
 
-1. Download **what Harbor billed**. It has the member, the days, the amount and whether it was paid.
-2. In the old system, set the paid through date of each of them. **Do this before you turn its billing on.**
+1. Download **what Harbor billed**. Each line has the membership and its number in your old system, whom it covers, who paid, the days, the amount and whether it was paid.
+2. In the old system, set the paid through date of each membership on the list. **Go by the member, not by who paid.** If a company or a parent paid for April, your old system would otherwise bill the member for April again. **Do this before you turn its billing on.**
 3. Put back the payers you took off its billing, and turn its billing on.
 4. If somebody is still open under **Parts of bills still open**, bill that part there. Then let it go in Harbor and say so.
 5. Look at the next run there before it goes out.

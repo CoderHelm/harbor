@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 use harbor_core::moving::Facts;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -222,9 +222,23 @@ pub async fn billed_there(tx: &mut PgConnection, membership_id: Uuid, from: Naiv
     Ok(())
 }
 
+/// Somebody a membership covers.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct PaidFor {
+    pub name: String,
+    /// Their number in the current system. Nothing for somebody who joined in Harbor.
+    pub old_id: Option<String>,
+}
+
 /// Days of a membership Harbor billed to one payer. With several payers there is a row for each.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct BilledHere {
+    /// The number of the membership in the current system. Nothing for one that was sold in Harbor.
+    pub membership_old_id: Option<String>,
+    /// Whose membership it is, which may be somebody else than the payer: everybody it covered on these days.
+    #[sqlx(json)]
+    pub members: Vec<PaidFor>,
+    /// The number of the payer in the current system.
     pub old_id: Option<String>,
     pub payer: String,
     pub plan: String,
@@ -253,7 +267,13 @@ pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: 
          SELECT x.membership_id, x.first_day, x.last_day, x.account_id, own.person_id, i.id, i.account_id, i.total_minor
          FROM platform.move_part x JOIN memberships.membership m ON m.id = x.membership_id JOIN billing.account own ON own.id = m.account_id JOIN billing.invoice i ON i.id = x.invoice_id
          WHERE m.club_id = $1 AND i.created_at >= $3)
-         SELECT (SELECT source_key FROM platform.import_record r WHERE r.source = $2 AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
+         SELECT (SELECT source_key FROM platform.import_record r WHERE r.source = $2 AND r.file = 'memberships' AND r.target_id = m.id LIMIT 1) AS membership_old_id,
+           (SELECT coalesce(jsonb_agg(jsonb_build_object('name', q.first_name || ' ' || q.last_name,
+               'old_id', (SELECT source_key FROM platform.import_record r WHERE r.source = $2 AND r.file = 'people' AND r.target_id = q.id LIMIT 1))
+               ORDER BY lower(q.last_name), lower(q.first_name), q.id), '[]')
+             FROM people.person q WHERE q.id IN (SELECT x.person_id FROM memberships.membership_person x
+               WHERE x.membership_id = m.id AND x.starts_on <= b.last_day AND (x.ends_on IS NULL OR x.ends_on >= b.first_day))) AS members,
+           (SELECT source_key FROM platform.import_record r WHERE r.source = $2 AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
            coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') AS payer, c.name AS plan, b.first_day, b.last_day, b.amount_minor::bigint AS amount_minor,
            a.currency::text AS currency, CASE WHEN b.id IS NULL OR (SELECT open_minor FROM billing.invoice_standing WHERE id = b.id) <= 0 THEN 'paid'
              WHEN EXISTS (SELECT 1 FROM billing.payment y WHERE y.invoice_id = b.id AND y.state = 'pending') THEN 'on its way' ELSE 'open' END AS state

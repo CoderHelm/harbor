@@ -17049,6 +17049,7 @@
         "type": "object",
         "description": "Days of a membership Harbor billed to one payer. With several payers there is a row for each.",
         "required": [
+          "members",
           "payer",
           "plan",
           "from",
@@ -17070,11 +17071,26 @@
             "type": "string",
             "format": "date"
           },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaidFor"
+            },
+            "description": "Whose membership it is, which may be somebody else than the payer: everybody it covered on these days."
+          },
+          "membership_old_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The number of the membership in the current system. Nothing for one that was sold in Harbor."
+          },
           "old_id": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The number of the payer in the current system."
           },
           "payer": {
             "type": "string"
@@ -28867,6 +28883,25 @@
           "members": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "PaidFor": {
+        "type": "object",
+        "description": "Somebody a membership covers.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "old_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their number in the current system. Nothing for somebody who joined in Harbor."
           }
         }
       },

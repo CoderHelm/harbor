@@ -1071,10 +1071,13 @@ pub async fn billed_file(State(app): State<App>, caller: Caller, Path((id, at)):
     let rows = joins::billed_here(&mut db, about.club()?, about.source()?, &at).await?;
     csv_file(
         "billed-by-harbor.csv",
-        &["number", "name", "plan", "from", "to", "amount", "currency", "paid"],
+        &["membership number", "member numbers", "members", "payer number", "payer", "plan", "from", "to", "amount", "currency", "paid"],
         rows.into_iter().map(|b| {
             let amount = harbor_core::money::format(b.amount_minor, &b.currency);
-            vec![b.old_id.unwrap_or_default(), b.payer, b.plan, b.from.to_string(), b.to.to_string(), amount, b.currency, b.state]
+            let numbers: Vec<&str> = b.members.iter().filter_map(|m| m.old_id.as_deref()).collect();
+            let names: Vec<&str> = b.members.iter().map(|m| m.name.as_str()).collect();
+            let whose = [b.membership_old_id.unwrap_or_default(), numbers.join("; "), names.join("; "), b.old_id.unwrap_or_default()];
+            whose.into_iter().chain([b.payer, b.plan, b.from.to_string(), b.to.to_string(), amount, b.currency, b.state]).collect()
         }),
     )
 }
