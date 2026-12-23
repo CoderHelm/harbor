@@ -14,9 +14,12 @@ Every change opens the same kind of box. It asks for a first day and a reason, a
 1. Open the member and press **Change plan**.
 2. Choose the new plan and its first day. The day of the next payment is filled in, so nothing has to be shared out over days.
 3. If the new plan covers fewer people, choose who stays.
-4. Write a reason, read **What changes** and press **Change to** the new plan.
+4. If they have the code of an offer, type it.
+5. Write a reason, read **What changes** and press **Change to** the new plan.
 
 ![Changing from One Club to All Clubs: the new price, the commitment and the next payment](../images/change-plan-light.webp)
+
+The new price is the one published for the club on that first day. A plan without one is not in the list, and the box says why.
 
 ## Change something else
 
