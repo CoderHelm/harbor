@@ -70,20 +70,3 @@ export const who = panel("Every change has its line, with who made it.", top("Jo
   ["Nov 3, 5:12 PM", ["Froze the One Club membership of Jon Bell", "From Nov 10, 2026. Reason: Knee surgery"], "Lena Marsh"],
   ["Mar 9, 8:30 AM", ["Sold a One Club membership to Jon Bell", "Starts Mar 9, 2026. $129.00 a month"], "Rafael Moss"],
 ], "log"));
-
-/** A club's own website and app, in its own colors, with Harbor's elements in them. They look the same by day and by night, as the club made them. */
-const button = (text, kind = "main") => `<span class="own-button ${kind}">${text}</span>`;
-const plan = (name, says, price, last) => `<li><div><b>${name}</b><small>${says}</small></div><div><b>${price}</b><small>a month</small></div>${last}</li>`;
-export const website = `<div class="own"><div class="own-bar" aria-hidden="true"><b>Tidewater</b><span>Classes</span><span class="on">Memberships</span><span>Your account</span></div>
-<div class="own-page"><p class="own-title">Memberships</p><ul class="own-plans">
-${plan("All Clubs", "Every club, every day, with pool and courts.", "$189.00", button("Join"))}
-<li class="open"><div><b>One Club</b><small>Your home club, every day.</small></div><div><b>$129.00</b><small>a month</small></div>
-<dl><div><dt>First day</dt><dd>Jan 4, 2027</dd></div><div><dt>Due now</dt><dd>$129.00</dd></div><div><dt>To leave</dt><dd>30 days notice</dd></div></dl>${button("Join and pay $129.00", "main big")}</li>
-${plan("Off Peak", "Weekdays between ten and four.", "$79.00", button("Join"))}</ul></div></div>`;
-const lesson = (time, name, room, last) => `<li><b>${time}</b><div><b>${name}</b><small>${room}</small></div>${last}</li>`;
-export const phone = `<div class="own phone"><div class="own-bar" aria-hidden="true"><b>Tidewater</b></div>
-<div class="own-page"><p class="own-title">Tuesday, Dec 29</p><p class="own-days" aria-hidden="true">${["Tue 29", "Wed 30", "Thu 31", "Fri 1"].map((d, n) => { const [a, b] = d.split(" "); return `<span${n ? "" : ' class="on"'}>${a}<b>${b}</b></span>`; }).join("")}</p><ul class="own-classes">
-${lesson("7:15 AM", "Morning Flow", "Studio 1, 7 of 22 left", button("Book"))}
-${lesson("5:15 PM", "Swimmers", "Small Pool, 1 of 8 left", button("Book"))}
-${lesson("6:30 PM", "Row 45", "Booked: Noor", button("Cancel", "plain"))}
-${lesson("7:30 PM", "Slow Yoga", "Studio 1, 14 of 22 left", button("Book"))}</ul></div></div>`;

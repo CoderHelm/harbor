@@ -1,10 +1,7 @@
 import { DEMO, REPO } from "../config.mjs";
-import { billing, find, freeze, members, phone, proof, schedule, website, who } from "./product.mjs";
+import { billing, find, freeze, members, proof, schedule, who } from "./product.mjs";
 
 const CLONE = "git clone https://github.com/CoderHelm/harbor && cd harbor\n./dev";
-const THEME = `const green = "#0d5147";\nconst theme = {\n  main: green, accent: green,\n  chosen: green, round: 6,\n};\n\n`;
-const WEB = `${THEME}<HarborProvider harbor={harbor} theme={theme}>\n  <Plans />\n</HarborProvider>`;
-const APP = `${THEME}<HarborProvider harbor={harbor} theme={theme}>\n  <Schedule />\n</HarborProvider>`;
 
 export function home({ photo, code }) {
   const demo = (kind, words) => (DEMO.live ? `<a class="pill ${kind}" href="${DEMO.url}">${words}</a>` : `<a class="pill ${kind}" href="/docs/try-it/">Try it on your machine</a>`);
@@ -61,18 +58,6 @@ export function home({ photo, code }) {
 <section class="part"><div class="wrap beside">
   <div><h2>Who cancelled this membership?</h2><p class="answer">Lena Marsh, on Tuesday at 9:41&nbsp;AM, because Jon is moving away.</p><p>Ask the same about a price or a role.</p><p><a href="/docs/using/who-did-it/">Who did it?</a></p></div>
   ${who}
-</div></section>
-
-<section class="part"><div class="wrap">
-  <h2>In your own website and app</h2>
-  <p class="lead">Put joining and booking into your own pages. The elements are made for React and React Native, and they take your colors, your font and your words.</p>
-  <div class="build">
-    <figure>${website}<figcaption>Joining, on a club’s own website</figcaption></figure>
-    <figure>${phone}<figcaption>Booking, in its own app</figcaption></figure>
-    ${code(WEB, 'tsx title="React"')}
-    ${code(APP, 'tsx title="React Native"')}
-  </div>
-  <p class="after"><a href="/docs/developers/">Put classes on your website</a>, or draw everything yourself on the <a href="/docs/api/">API</a>. Harbor’s own screens use the same one.</p>
 </div></section>
 
 <section class="part"><div class="wrap">
