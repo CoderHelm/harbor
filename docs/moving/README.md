@@ -102,6 +102,8 @@ Use a Harbor of its own to practise in, and not the one your club will run on.
 ## More pages
 
 - [What to ask for](what-to-ask-for.md), with a letter to send today
+- [Connect the app you use today](your-app.md): paste its key, and Harbor reads it over the web
+- [Connect your current system](connect.md): when you may read its database, nobody has to make files
 - [Matching columns](matching.md): dates, status words and money, and what usually goes wrong
 - [Proving the billing](billing-proof.md), for finance
 - [Moving payments](payments.md): cards, bank accounts, and what to do when they cannot move

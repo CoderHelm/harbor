@@ -42,6 +42,12 @@ Look for a column called payer, billing member, responsible party or primary mem
 
 A payer has to be in the export of people, also when they are not a member themselves.
 
+**When several pay for one membership**, such as two parents or an employer, send a file with one row for each of them: the membership number, who pays, and an amount or a percent. Choose **Who shares a bill** for it, and **Companies** for a list of companies.
+
+- The rows of a membership have to come to its price, to the cent. If they do not, Harbor leaves the membership out and says what is missing.
+- Harbor never guesses who pays what is left. Give that payer a row too, with **What is left**.
+- If nobody shares a bill, Harbor asks you to write that under the import. A club cannot switch before one of the two is there.
+
 ## The last day already billed
 
 This is the most important column of all. It is called paid through, billed through, next billing date or valid until. Harbor bills from the day **after** it.
