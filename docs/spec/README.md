@@ -13,9 +13,10 @@ This folder says what Harbor is and how it is built. When code and spec disagree
 | [5. Moving your data](05-moving-your-data.md) | Getting out of an old system safely, and out of Harbor too |
 | [6. The back office](06-back-office.md) | What staff see, and the standard every screen meets |
 | [7. Security and privacy](07-security.md) | Sign-in, permissions, personal data, reporting a problem |
-| [9. Hosted clubs](09-hosted-clubs.md) | A plan for many clubs in one install, and what the demo already proves |
+| [9. Hosted clubs](09-hosted-clubs.md) | Many teams on one server, each apart: what is built and what is still a plan |
 | [10. Billing](10-billing.md) | The ledger, the monthly run, payments, debts and matching |
 | [12. Side by side](12-side-by-side.md) | The design for two systems at once, and no payer charged by both |
+| [15. Content](15-content.md) | How everything a club sells and says is written, approved, published and brought back |
 
 The import file format is a contract with its own page: [Import format, version 1](../import-format-v1.md). It is generated from the code.
 

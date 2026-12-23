@@ -3,7 +3,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{Client, actor, app, day, folder, with_key};
+use common::{Client, actor, app, day, folder, with_key, with_person};
 use harbor::app::Job;
 use harbor::{auth, demo, imports};
 use serde_json::json;
@@ -17,14 +17,24 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut asked = 0;
     for (path, methods) in spec["paths"].as_object().unwrap() {
-        let path = path.replace("{id}", "0190a000-0000-7000-8000-000000000000").replace("{rule}", "0190a000-0000-7000-8000-000000000000");
+        let path =
+            path.replace("{id}", "0190a000-0000-7000-8000-000000000000").replace("{rule}", "0190a000-0000-7000-8000-000000000000").replace("{width}", "320");
         for method in methods.as_object().unwrap().keys() {
+            // Images a website shows are open, and only once something published shows them.
             let open = matches!(
                 (method.as_str(), path.as_str()),
                 ("get", "/v1/health" | "/v1/session/options")
-                    | ("post", "/v1/session" | "/v1/session/begin" | "/v1/session/return")
+                    | (
+                        "post",
+                        "/v1/session"
+                            | "/v1/session/begin"
+                            | "/v1/session/return"
+                            | "/v1/method-links/read"
+                            | "/v1/method-links/open"
+                            | "/v1/method-links/back"
+                    )
                     | ("delete", "/v1/session")
-            );
+            ) || path.starts_with("/v1/published/images/");
             if open {
                 continue;
             }
@@ -148,7 +158,10 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
     let list = me.get(&format!("/v1/imports/{id}/problems.csv")).await;
     assert!(!String::from_utf8(list.bytes).unwrap().contains("4111"));
 
-    assert_eq!(me.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
+    // They hold ways to pay, so a program may bring them and only a person loads them.
+    assert_eq!(me.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 403);
+    let person = with_person(&app, ALL).await.with("idempotency-key", "load");
+    assert_eq!(person.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
     app.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
     let done = me.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((done["state"].as_str(), done["reconcile"]["agrees"].as_bool()), (Some("done"), Some(true)));

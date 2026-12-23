@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { count, date, many, money, month } from "../../format";
 import { Button, type Column, Failed, LinkButton, List, Loading, Now, Page, Problem, Section } from "../../ui";
+import { NobodyCharges } from "./nobody";
 import { type ClubLine, OneClub, useCan, useDo, WhoCan, Wrong } from "./shared";
 
 export const runWord: Record<string, string> = { previewing: "Being worked out", ready: "Ready to look at", running: "Billing now", paused: "Paused", done: "Done", failed: "Could not be worked out", dropped: "Dropped" };
@@ -42,7 +43,9 @@ function Those({ club }: { club: Schemas["Club"] }) {
       <WhoCan to={live ? "compare a month with another system" : `work out ${named}`} needs={["billing.write"]} club={club.id} />
       <Wrong error={look.error} />
       {!b.has_provider && <Now title="No payment provider is switched on" action={can("settings.manage") && <LinkButton to="/billing-setup/provider">Set one up</LinkButton>}><p>Members can be billed, but no card or bank account can be charged.</p><WhoCan to="set one up" needs={["settings.manage"]} club={club.id} /></Now>}
-      {live && <Now title={`${month(live.period_start, true)}: ${(runWord[live.state] ?? live.state).toLowerCase()}`} action={<LinkButton kind="main" to={`/billing/${live.id}`}>{live.state === "running" ? "Watch it" : "Open it"}</LinkButton>}><p>{money(live.total_minor, live.currency)} for {count(live.payers)} payers{live.state === "ready" || live.state === "previewing" ? ". Nobody has been billed yet." : "."}</p></Now>}
+      {b.nobody_charges && <NobodyCharges of={b.nobody_charges} />}
+      {b.returns && <Now problem title={b.returns.over ? "Too many bank debits come back" : "Many bank debits come back"}><p>Of {many(b.returns.debits, "debit")} in 60 days, {count(b.returns.unauthorized)} came back because the payer did not agree, {count(b.returns.administrative)} because the account is closed or wrong, and {count(b.returns.returned)} in all. The bank network allows 0.5, 3 and 15 percent.</p></Now>}
+      {live && <Now title={`${month(live.period_start, true)}: ${(runWord[live.state] ?? live.state).toLowerCase()}`} action={<LinkButton kind="main" to={`/billing/${live.id}`}>{live.state === "running" ? "Watch it" : "Open it"}</LinkButton>}><p>{money(live.total_minor, live.currency)} for {count(live.payers)} payers{live.state === "ready" || live.state === "previewing" ? ". Nobody has been billed yet." : "."}</p>{live.failure && <p>{live.failure}</p>}</Now>}
       <Section title="Needs attention"><Waiting overview={b} /></Section>
       <Section title="Runs">
         {!b.runs.length ? <p className="quiet">None yet. Working a month out bills nobody.</p> : (
@@ -59,11 +62,13 @@ function Those({ club }: { club: Schemas["Club"] }) {
 }
 
 /** What waits at a club. Who owes comes first, because the steps for it go on without anybody. */
-function waiting(b: Schemas["Waits"] & { currency: string }) {
+function waiting(b: Schemas["Waits"] & { currency: string; left_out: Schemas["LeftOutOfRun"][] }) {
   const n = (many: number, one: string, more: string) => `${count(many)} ${many === 1 ? one : more}`;
   const all: { say: string; to: string; more?: string; n: number }[] = [
     { n: b.debts, say: n(b.debts, "payer owes money", "payers owe money"), more: money(b.debts_minor, b.currency), to: "/owed" },
+    ...b.left_out.map((l) => ({ n: l.payers, say: `${n(l.payers, "payer was", "payers were")} not billed for ${month(l.month)}`, to: `/billing/${l.run_id}?state=held` })),
     { n: b.needs_person, say: n(b.needs_person, "payer needs a call", "payers need a call"), to: "/owed?filter=person" },
+    { n: b.decide, say: n(b.decide, "payment to decide on", "payments to decide on"), to: "/owed?filter=decide" },
     { n: b.write_offs, say: n(b.write_offs, "write off to approve", "write offs to approve"), to: "/owed?filter=write_off" },
     { n: b.unanswered, say: n(b.unanswered, "charge has no answer from the provider", "charges have no answer from the provider"), to: "/payments?state=open" },
     { n: b.look, say: n(b.look, "payment to look at", "payments to look at"), to: "/payments?state=look" },

@@ -104,7 +104,7 @@ function Providers({ all }: Shown) {
         </Section>
       ))}
       {!all.providers.length && <p className="quiet">None. Members can pay with cash, checks and wires.</p>}
-      {sets && <p className="part"><Button onClick={() => setEditing("new")}>Add a provider</Button></p>}
+      {sets && all.provider_kinds.length > 0 && <p className="part"><Button onClick={() => setEditing("new")}>Add a provider</Button></p>}
       {editing && <EditProvider all={all} now={editing === "new" ? undefined : editing} onClose={() => setEditing(undefined)} />}
     </>
   );
@@ -139,7 +139,7 @@ function Steps({ all }: Shown) {
   return (
     <Section title="Steps" aside={sets && <TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
       <Facts rows={all.steps.map((s) => [s.after_days ? `After ${many(s.after_days, "day")}` : "At once", <>{steps[s.action]}{s.message && <small className="first-big">{s.message.replace(/_/g, " ")}</small>}</>])} />
-      <p className="quiet part">Each step is taken once. A promise to pay holds them back, and paying ends them.</p>
+      <p className="quiet part">Each step is taken once for a debt, also when you change them. A promise to pay holds them back, and paying ends them.</p>
       {editing && <EditSteps all={all} onClose={() => setEditing(false)} />}
     </Section>
   );

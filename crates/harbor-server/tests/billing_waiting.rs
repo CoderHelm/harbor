@@ -88,7 +88,7 @@ async fn who_owes_is_one_number_everywhere(pool: PgPool) {
     assert_eq!(page["total"][0]["amount_minor"].as_i64(), Some(total));
 
     // The filters find only what is being collected.
-    for (filter, count) in [("person", 0), ("promised", 0), ("no_method", 1), ("declined", 1), ("blocked", 0), ("write_off", 0)] {
+    for (filter, count) in [("person", 1), ("promised", 0), ("no_method", 1), ("declined", 1), ("blocked", 0), ("write_off", 0)] {
         assert_eq!(here.get(&format!("/v1/billing/debts?club_id={}&filter={filter}", here.club)).await["count"], count, "{filter}");
     }
     here.sound().await;

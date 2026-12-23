@@ -86,9 +86,6 @@ Resources:
           if (request.headers.host.value !== '${DomainName}' || folder) {
             return { statusCode: 301, statusDescription: 'Moved', headers: { location: { value: 'https://${DomainName}' + uri + (folder ? '/' : '') } } };
           }
-          if (uri === '/docs/status/' || uri === '/docs/roadmap/') {
-            return { statusCode: 301, statusDescription: 'Moved', headers: { location: { value: '/docs/' } } };
-          }
           if (name === '') request.uri = uri + 'index.html';
           return request;
         }

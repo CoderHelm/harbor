@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Result};
+use crate::moving_payments::nobody::{self, NobodyCharges};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Totals {
@@ -55,6 +56,8 @@ pub struct Overview {
     pub months: Vec<Month>,
     /// Only what needs someone. Empty when all is well.
     pub attention: Vec<Attention>,
+    /// Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well.
+    pub nobody_charges: Vec<NobodyCharges>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -98,7 +101,8 @@ pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<St
     ).bind(&mine).fetch_all(&app.pool).await?;
     let counts = crate::people::count_each(&app.pool, q.club_id, &mine).await?;
     let attention = counts.into_iter().filter(|c| c.1 > 0).map(|(code, count)| Attention { code, count }).collect();
-    Ok(Json(Overview { totals, clubs, months, attention }))
+    let nobody_charges = nobody::found(&mut *app.pool.acquire().await?, None).await?;
+    Ok(Json(Overview { totals, clubs, months, attention, nobody_charges }))
 }
 
 #[derive(Serialize, FromRow, ToSchema)]

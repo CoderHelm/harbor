@@ -6,12 +6,13 @@ import { useClub, useToday } from "../../club";
 import { date, dayOf, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Facts, Failed, Field, List, Loading, Menu, MoneyField, Page, Problem, SidePanel, toast, Views } from "../../ui";
 import { useSession } from "../../session";
+import { ToDecide } from "./decide";
 import { TakePayment } from "./payment";
 import { NothingHere, sums, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Debt = Schemas["Debt"];
 const next: Record<string, string> = { retry: "Try again", message: "Send a message", block: "Block at the door", person: "Call" };
-const views: [string, string][] = [["", "Everyone"], ["person", "To call"], ["promised", "Promised"], ["declined", "Refused"], ["no_method", "No way to pay"], ["blocked", "Blocked"], ["write_off", "Write offs"]];
+const views: [string, string][] = [["", "Everyone"], ["person", "To call"], ["decide", "To decide"], ["promised", "Promised"], ["declined", "Refused"], ["no_method", "No way to pay"], ["blocked", "Blocked"], ["write_off", "Write offs"]];
 
 const whose = (q: Schemas["DebtPage"]) => [(q.people || !q.companies) && many(q.people, "person", "people"), q.companies > 0 && many(q.companies, "company", "companies")].filter(Boolean).join(" and ");
 
@@ -22,9 +23,10 @@ export function Owed() {
   const [search, setSearch] = useState(""), [sort, setSort] = useState("first"), [limit, setLimit] = useState(50), [open, setOpen] = useState<string>();
   const filter = params.get("filter") ?? "";
   const q = useQuery({
-    queryKey: ["billing", "debts", club, filter, sort, search.trim(), limit], placeholderData: keepPreviousData,
+    queryKey: ["billing", "debts", club, filter, sort, search.trim(), limit], placeholderData: keepPreviousData, enabled: filter !== "decide",
     queryFn: () => ask(api.GET("/v1/billing/debts", { params: { query: { club_id: club || undefined, filter: filter || undefined, sort, search: search.trim() || undefined, limit } } })),
   });
+  if (filter === "decide") return <Page title="Owed"><Views label="Owed" items={views.map(([key, name]) => ({ to: key ? `?filter=${key}` : ".", name, on: filter === key }))} /><ToDecide club={club} /></Page>;
   const debts = q.data?.debts ?? [], one = debts.find((d) => d.account_id === open);
   return (
     <Page title="Owed" about={q.data && `${whose(q.data)}${q.data.total.length ? `, ${sums(q.data.total)}` : ""}${at ? ` at ${at.name}` : ""}.`}>
@@ -48,11 +50,11 @@ export function Owed() {
 }
 
 /** What somebody at the club has to do next, when it is not Harbor. */
-const asksFor = (d: Debt) => (d.needs_person ? "Call" : d.ask_for_card ? "Ask for a card" : undefined);
+const asksFor = (d: Debt) => (d.ask_for_card ? "Ask for a card" : d.needs_person ? "Call" : undefined);
 /** What comes next and when. Where Harbor collects nothing yet, the reason, with a day only when there is one. */
 function after(d: Debt): [string, string?] {
   const ask = asksFor(d), on = d.next_on ? date(d.next_on) : undefined;
-  if (ask) return [ask];
+  if (ask) return [ask, d.cannot_charge ?? undefined];
   if (d.waits === "payment") return ["Wait for the payment"];
   if (d.waits === "run") return ["In a billing run that is not finished"];
   if (d.waits === "not_ours") return ["Not charged by Harbor"];

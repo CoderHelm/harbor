@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router";
 import { Failure } from "../api";
 import { clock } from "../format";
@@ -25,14 +25,32 @@ export function lettersOf(name: string) {
   return [words[0], words.length > 1 ? words.at(-1) : ""].map((w) => (w ? [...w][0] : "")).join("").toUpperCase();
 }
 
+/** A line of links that scrolls when it is too long, as on a phone. The open one is in sight, and an edge that hides more fades out. */
+export function useLine(line: RefObject<HTMLElement | null>) {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const el = line.current;
+    if (!el) return;
+    const edges = () => {
+      el.toggleAttribute("data-before", el.scrollLeft > 1);
+      el.toggleAttribute("data-after", el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    };
+    const show = () => {
+      const tab = el.querySelector("[aria-current]")?.getBoundingClientRect(), box = el.getBoundingClientRect(), room = 32;
+      if (tab && el.scrollWidth > el.clientWidth) el.scrollLeft += Math.max(0, tab.right + room - box.right) || Math.min(0, tab.left - room - box.left);
+      edges();
+    };
+    const sized = new ResizeObserver(show);
+    sized.observe(el);
+    el.addEventListener("scroll", edges, { passive: true });
+    return () => { sized.disconnect(); el.removeEventListener("scroll", edges); };
+  }, [line, pathname]);
+}
+
 /** Views of a list and tabs of a page. Each has its own address, so back works and a link opens the same one. */
 export function Views({ label, items }: { label: string; items: { to: string; name: string; count?: ReactNode; on?: boolean; end?: boolean }[] }) {
-  const bar = useRef<HTMLElement>(null), { pathname } = useLocation();
-  // On a phone the open tab may be out of sight in the line that scrolls.
-  useEffect(() => {
-    const tab = bar.current?.querySelector("[aria-current]");
-    if (tab) bar.current!.scrollLeft += Math.max(0, tab.getBoundingClientRect().right + parseFloat(getComputedStyle(bar.current!).paddingRight) - bar.current!.getBoundingClientRect().right);
-  }, [pathname]);
+  const bar = useRef<HTMLElement>(null);
+  useLine(bar);
   return (
     <nav
       className="views" aria-label={label} ref={bar}
@@ -74,12 +92,12 @@ export const Finish = ({ children, actions }: { children: ReactNode; actions: Re
 /** Nothing here yet, or nothing that fits a search: what it is, and the way on. */
 export const Empty = ({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) => <div className="empty"><h2>{title}</h2>{children && <p>{children}</p>}{action}</div>;
 
-/** What went wrong and what to do now, where it happened. Someone who may not see a thing is not told to try again. */
+/** What went wrong and what to do now, where it happened. A page somebody may not see is no error, and is not tried again. */
 export function Failed({ error, again }: { error: unknown; again?: () => void }) {
   const refused = error instanceof Failure && error.status === 403;
   return (
     <div className="failed" role="alert">
-      <p className={refused ? undefined : "problem"}>{error instanceof Failure ? error.message : "Something went wrong. Try again."}</p>
+      <p className={refused && again ? undefined : "problem"}>{error instanceof Failure ? error.message : "Something went wrong. Try again."}</p>
       {again && !refused && <Button small onClick={again}>Try again</Button>}
     </div>
   );
