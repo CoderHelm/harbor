@@ -25,6 +25,7 @@ export function home({ photo, code }) {
     <div><h3>We run it</h3><p>You will get an address, a database and a sign-in that belong to your club alone. We will look after updates and backups.</p><p class="go"><a class="pill black" href="/docs/start/your-account-or-ours/">Let us host it</a></p></div>
     <div><h3>You run it</h3><p>Free and complete, in your own AWS account, from one template. It is the same program, with nothing left out.</p><p class="go"><a class="pill black" href="/docs/install/">Host it yourself</a></p></div>
   </div>
+  <p class="more"><a href="/docs/start/what-harbor-does/">What Harbor does</a>, what it costs and what you need to try it.</p>
 </div></section>
 
 <section class="part"><div class="wrap">
@@ -58,7 +59,7 @@ export function home({ photo, code }) {
     <div><dt>Compared first</dt><dd>For each booking Harbor also works out what it would have said itself. You see every difference before you switch.</dd></div>
     <div><dt>One club at a time</dt><dd>The switch is one setting for each club. Until Harbor has billed or taken money there, going back is one press.</dd></div>
   </dl>
-  <p class="go"><a class="pill white" href="/docs/move-without-stopping/">How it works</a><a class="pill clear" href="${guide}">Read the moving guide</a></p>
+  <p class="go"><a class="pill white" href="${guide}">Read the moving guide</a></p>
 </div></section>
 
 <section class="part"><div class="wrap beside">

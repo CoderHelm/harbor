@@ -23,8 +23,6 @@ A role is a list of things somebody can do, for every club or for the ones you n
 
 All but Administrator can be changed. Open **Settings**, **Roles** to see and change what each can do.
 
-![The roles, with what each is for and how many people have it](../images/roles-light.webp)
-
 ## Make a role of your own
 
 1. Open **Settings**, **Roles** and press **Add a role**.

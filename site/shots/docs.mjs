@@ -4,7 +4,8 @@
  *   ./dev                                                   # in the root of the repository, in another terminal
  *   HARBOR_LINK="<the sign in link it prints>" node shots/docs.mjs [name ...]
  *
- * Without names it takes them all. Pictures go to docs/images and are half as wide on the page as in the file.
+ * Without names it takes them all. Pictures go to docs/images. A page shows them at the size they have in the product,
+ * so a whole page is taken narrow, without the bars, and only as far down as the words beside it speak about.
  * Everything a picture shows is opened and never saved, so that they can be taken again.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -51,36 +52,48 @@ const box = (p) => p.locator("dialog[open]").last();
 const pick = async (p, label, text) => { const f = box(p).getByLabel(label); await f.fill(text); await p.locator(".people-found [role=option]").first().click(); };
 const settled = async (p) => { await p.waitForLoadState("networkidle"); await p.waitForTimeout(350); };
 
+/** What an invented club's own system might export. */
+const EXPORT = `Member No,Surname,First Name,DOB,E-mail,Mobile,Status,Winter Locker
+1001,Harrow,June,12/04/1991,june.harrow@example.com,212 555 0134,Active,Yes
+1002,Winslow,Tom,30/09/1984,tom.winslow@example.com,212 555 0177,Active,No
+1003,Castellan,Mira,17/02/2001,mira.castellan@example.com,212 555 0119,Left,No
+`;
+const loaded = async () => { const all = await get("/v1/imports"); return (Array.isArray(all) ? all : all.imports).find((i) => i.state === "done" || i.state === "loaded" || i.finished_at); };
+
 /** The page to open, what to do there, and what to show: a part, or the page to a height. */
 const SHOTS = {
-  today: { at: "/", high: 700 },
+  today: { at: "/", high: 480 },
   search: { at: "/", go: async (p) => { await p.keyboard.press("ControlOrMeta+k"); await box(p).getByRole("combobox").or(box(p).getByRole("searchbox")).first().fill(family.last_name); }, show: box },
-  members: { at: "/members", high: 640 },
-  member: { at: `/members/${family.id}`, high: 820 },
-  household: { at: `/members/${family.id}/household`, high: 860 },
+  members: { at: "/members", high: 620 },
+  member: { at: `/members/${family.id}`, high: 640 },
+  household: { at: `/members/${family.id}/household`, high: 540 },
   edit: { at: `/members/${single.id}`, go: (p) => button(p, "Edit details").click(), show: box },
-  sell: { at: `/members/join?person=${gone.id}`, go: async (p) => { await p.getByRole("radio", { name: /^One Club/ }).check(); await p.getByLabel(/^Why they join/).fill("Came for a visit"); }, high: 1000 },
+  sell: { at: `/members/join?person=${gone.id}`, go: async (p) => { await p.getByRole("radio", { name: /^One Club/ }).check(); await p.getByLabel(/^Why they join/).fill("Came for a visit"); }, high: 770 },
   freeze: { at: `/members/${single.id}`, go: async (p) => { await button(p, "Freeze").click(); await box(p).getByLabel("Reason").fill("Away for work"); }, show: box, tall: 1300, high: 1240 },
   "change-plan": { at: `/members/${single.id}`, go: async (p) => { await button(p, "Change plan").click(); await box(p).getByRole("combobox").first().selectOption({ index: 2 }); await box(p).getByLabel("Reason").fill("Wants to swim at the Lakeside club"); }, show: box },
   end: { at: `/members/${single.id}`, go: async (p) => { await button(p, /^End$/).click(); await box(p).getByLabel("Reason").fill("Moves to another town"); }, show: box },
   block: { at: `/members/${single.id}`, go: async (p) => { await more(p, "Block"); await box(p).getByLabel("Reason").fill("Used another member's card"); }, show: box },
   coming: { at: "/coming", high: 560 },
   increase: { at: "/price-increases", go: async (p) => { await button(p, "New price increase").click(); await box(p).getByLabel("Plan").selectOption({ index: 1 }); await box(p).getByLabel("New price").fill("139"); await box(p).getByRole("button", { name: /^Feb|^Mar/ }).first().click(); await box(p).getByLabel("Reason").fill("Yearly change"); }, show: box },
-  schedule: { at: `/schedule?day=${day(1)}`, high: 760, wide: 1000 },
+  schedule: { at: `/schedule?day=${day(1)}`, high: 740 },
   class: { at: opened, show: (p) => p.locator(".drawer"), high: 720 },
   book: { at: opened, go: async (p) => { await button(p, "Book someone").click(); await pick(p, "Person", free.name); }, show: box },
-  cover: { at: "/coaches/cover", high: 560, wide: 1000 },
+  cover: { at: "/coaches/cover", high: 520 },
   publish: { at: `/schedule?day=${day(1)}`, go: (p) => button(p, "Publish").click(), show: box },
-  weekly: { at: "/weekly", high: 640, wide: 1000 },
-  closures: { at: "/closures", high: 520, wide: 1000 },
-  programs: { at: "/programs", high: 560, wide: 1000 },
-  roles: { at: "/settings/roles", high: 640 },
-  invite: { at: "/settings/staff/invite", high: 620 },
-  "sign-in": { at: "/settings/sign-in/new/microsoft", high: 900 },
-  key: { at: "/settings/keys/new", high: 760 },
+  weekly: { at: "/weekly", high: 600 },
+  closures: { at: "/closures", high: 520 },
+  programs: { at: "/programs", high: 520 },
+  key: { at: "/settings/keys/new", high: 560 },
   activity: { at: "/activity", high: 520 },
-  "make-a-copy": { at: "/move", high: 640 },
+  match: { at: "/move", go: async (p) => { await p.locator("input[type=file]").first().setInputFiles({ name: "members.csv", mimeType: "text/csv", buffer: Buffer.from(EXPORT) }); await p.getByRole("button", { name: "Check every row" }).waitFor({ timeout: 30_000 }); }, high: 900 },
+  proof: { at: `/move/${(await loaded()).id}`, high: 760 },
 };
+
+/** Where the page itself begins, under the bars that every page has. */
+const below = (p) => p.evaluate(() => Math.round(document.querySelector("main").getBoundingClientRect().top + scrollY));
+
+/** A picture ends under a whole row, never through one. */
+const whole = (p, from, high) => p.evaluate(([from, high]) => Math.max(...[...document.querySelectorAll("main :is(tr, li, dl > div, fieldset, .code)")].map((e) => Math.ceil(e.getBoundingClientRect().bottom + scrollY - from)).filter((y) => y > high / 2 && y <= high)) + 16, [from, high]);
 
 const encoder = await browser.newPage();
 /** Chromium writes WebP itself, so nothing has to be installed. */
@@ -92,8 +105,8 @@ const webp = async (png) => Buffer.from(await encoder.evaluate(async (data) => {
 }, png.toString("base64")), "base64");
 
 let failed = 0;
-for (const [name, { at, go, show, high = 900, wide = 860, tall = 780 }] of Object.entries(SHOTS).filter(([n]) => !only.length || only.includes(n))) for (const colorScheme of ["light", "dark"]) {
-  const context = await browser.newContext({ storageState, baseURL: base, viewport: { width: wide, height: show ? tall : 1000 }, deviceScaleFactor: 2, colorScheme, reducedMotion: "reduce", locale: "en-US" });
+for (const [name, { at, go, show, high = 900, wide = 640, tall = 780 }] of Object.entries(SHOTS).filter(([n]) => !only.length || only.includes(n))) for (const colorScheme of ["light", "dark"]) {
+  const context = await browser.newContext({ storageState, baseURL: base, viewport: { width: show ? 860 : wide, height: show ? tall : 1000 }, deviceScaleFactor: 2, colorScheme, reducedMotion: "reduce", locale: "en-US" });
   await context.addInitScript((id) => localStorage.setItem("harbor-club", id), club);
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
@@ -104,7 +117,7 @@ for (const [name, { at, go, show, high = 900, wide = 860, tall = 780 }] of Objec
     await settled(page);
     await page.evaluate(() => { document.activeElement?.blur?.(); scrollTo(0, 0); });
     const part = show && (await show(page).boundingBox());
-    const clip = part ? { x: part.x + 1.5, y: part.y + 1.5, width: part.width - 3, height: Math.min(part.height, high) - 3 } : { x: 0, y: 0, width: wide, height: high };
+    const clip = part ? { x: part.x + 1.5, y: part.y + 1.5, width: part.width - 3, height: Math.min(part.height, high) - 3 } : await below(page).then(async (y) => ({ x: 0, y, width: wide, height: Number.isFinite(await whole(page, y, high)) ? await whole(page, y, high) : high }));
     writeFileSync(join(OUT, `${name}-${colorScheme}.webp`), await webp(await page.screenshot({ clip })));
     console.log(`${name}-${colorScheme}`);
   } catch (e) { failed++; console.error(`${name}-${colorScheme}: ${e.message.split("\n")[0]}`); }

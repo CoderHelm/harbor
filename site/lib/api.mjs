@@ -5,6 +5,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { groupOf } from "../config.mjs";
 import { esc, slug } from "./html.mjs";
 import { codeBlock } from "./markdown.mjs";
 import { ROOT, SPEC as spec } from "./pages.mjs";
@@ -45,7 +46,7 @@ const asks = (id) => {
 
 /** `readScheduledSession` becomes "Read scheduled session". */
 export const titleOf = (id) => { const t = id.replace(/([A-Z])/g, " $1").toLowerCase(); return t[0].toUpperCase() + t.slice(1); };
-export const routesOf = (tags) => tags.flatMap((tag) => Object.entries(spec.paths).flatMap(([path, methods]) => Object.entries(methods).filter(([, op]) => (op.tags?.[0] ?? "Other") === tag).map(([method, op]) => ({ path, method: method.toUpperCase(), op, id: op.operationId, title: titleOf(op.operationId) }))));
+export const routesOf = (tags) => tags.flatMap((tag) => Object.entries(spec.paths).flatMap(([path, methods]) => Object.entries(methods).filter(([, op]) => groupOf(path, op.tags?.[0]) === tag).map(([method, op]) => ({ path, method: method.toUpperCase(), op, id: op.operationId, title: titleOf(op.operationId) }))));
 const plainShape = (s = {}) => (s.$ref ? spec.components.schemas[nameOf(s.$ref)] : s);
 
 /** A value that fits a field, for a route nobody has recorded yet. */
@@ -78,7 +79,13 @@ function samples({ method, path, body, version, key, file }) {
   return { curl: curl.join(" \\\n  "), html: `<div class="tabs">${block("curl", curl.join(" \\\n  "), "sh")}${block("Node.js", node, "js")}${block("Python", python, "python")}</div>` };
 }
 
-const field = (name, s, required, where = "") => `<div><dt><code>${esc(name)}</code> <span class="kind">${required ? kind(s) : `${kind(s).replace(/,? or nothing$/, "")}, optional`}</span></dt>${s.description || where ? `<dd>${words([where, s.description].filter(Boolean).join(" "))}</dd>` : ""}</div>`;
+/** What comes back in many routes, for where the code says nothing about it. */
+const COMMON = {
+  club_id: "The club. `GET /v1/clubs` lists them.", person_id: "The person. `GET /v1/people` finds them.", session_id: "The class on its day. `GET /v1/schedule` lists them.", activity_id: "What is taught. `GET /v1/schedule/setup` lists it.",
+  instructor_id: "The coach.", space_id: "The room, court or pool.", membership_id: "The membership.", account_id: "The account that pays.", version: "Goes up with every change. Send it back in `If-Match` to change this.",
+  currency: "Three letters, such as `USD`.", amount_minor: "In the smallest unit of the currency, such as cents.", total_minor: "In the smallest unit of the currency, such as cents.", starts_local: "Date and time as the clock at the club shows it.",
+};
+const field = (name, { description, ...s }, required) => { const says = description ?? COMMON[name]; return `<div><dt><code>${esc(name)}</code> <span class="kind">${required ? kind(s) : `${kind(s).replace(/,? or nothing$/, "")}, optional`}</span></dt>${says ? `<dd>${words(says)}</dd>` : ""}</div>`; };
 const fieldsOf = (s) => { const it = plainShape(s); return Object.entries(it?.properties ?? {}).map(([n, v]) => field(n, v, it.required?.includes(n))).join(""); };
 const list = (title, inside) => (inside ? `<h3 class="part">${title}</h3><dl class="fields">${inside}</dl>` : "");
 
@@ -98,7 +105,7 @@ function route(r) {
   const about = [op.summary, op.description].filter(Boolean).join(" ");
   const answer = e && (e.answer === undefined ? "" : `<p class="tab-name">Answer, <code>${e.status}</code></p>${codeBlock(typeof e.answer === "string" ? e.answer : JSON.stringify(e.answer, null, 2), "json")}`);
   return `<section class="route"><div class="words"><h2 id="${id}">${esc(title)}<a class="here" href="#${id}" aria-label="Link to ${esc(title)}">#</a></h2>
-<p class="address"><span class="method">${method}</span> <code>${esc(path).replace(/\//g, "/<wbr>")}</code></p>${about ? `<p>${words(about)}</p>` : ""}<p class="asks">${asks(id)}</p>
+<p class="address"><span class="method" data-is="${method}">${method}</span> <code>${esc(path).replace(/\//g, "/<wbr>")}</code></p>${about ? `<p>${words(about)}</p>` : ""}<p class="asks">${asks(id)}</p>
 ${list("In the address", params("path"))}${list("After the question mark", params("query"))}${bodyFields ? list("In the body", bodyFields) : content && !/json/.test(type) ? `<h3 class="part">In the body</h3><p>The file itself.</p>` : content ? `<h3 class="part">In the body</h3><p>${kind(content.schema)}</p>` : ""}
 <p class="io">Answers ${says}.${bad.length ? ` It can refuse with ${bad.map((s) => `<a href="/docs/developers/errors/#${s}"><code>${s}</code></a>`).join(", ")}.` : ""}</p></div>
 <div class="sample">${asked.html}${answer ?? ""}</div></section>`;
@@ -111,9 +118,11 @@ function shapesOf(routes) {
   return [...all].sort();
 }
 
+export const indexOf = (routes, at = "") => `<div class="index-of"><ul>${routes.map((r) => `<li><a href="${at}#${r.id}"><span>${esc(r.title)}</span><code><b data-is="${r.method}">${r.method}</b> ${esc(r.path)}</code></a></li>`).join("")}</ul></div>`;
+
 export function api(tags) {
   const routes = routesOf(tags), headings = routes.map((r) => ({ id: r.id, text: r.title, level: 2, address: `${r.method} ${r.path}` }));
-  let html = `<div class="table index-of"><table aria-label="The routes on this page"><thead><tr><th>To</th><th>Ask</th></tr></thead><tbody>${routes.map((r) => `<tr><td data-name="To"><a href="#${r.id}">${esc(r.title)}</a></td><td data-name="Ask"><code>${r.method} ${esc(r.path)}</code></td></tr>`).join("")}</tbody></table></div>${routes.map(route).join("")}`;
+  let html = `${indexOf(routes)}${routes.map(route).join("")}`;
   const names = shapesOf(routes);
   if (names.length) {
     headings.push({ id: "shapes", text: "Shapes", level: 2 });

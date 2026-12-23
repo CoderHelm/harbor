@@ -28,9 +28,8 @@ export const AREAS = [
   ] },
   { name: "Move in", sections: [
     { name: "Moving to Harbor", folder: "docs/moving", waits: true, first: true, pages: [
+      { slug: "how-a-move-goes", file: "docs/how-a-move-goes.md", name: "How a move goes", about: "The steps from the first test to the day you switch, and how to go back." },
       { slug: "moving-in", file: "docs/moving-in.md", name: "Bring your data in", about: "Send the files your current system exports, check every row, load them and see the proof." },
-      { slug: "how-a-move-goes", file: "docs/spec/05-moving-your-data.md", name: "How a move goes", about: "Every step from the first test to the day you switch, and back if you must." },
-      { slug: "move-without-stopping", file: "docs/move-without-stopping.md", name: "Move without stopping your club", about: "Use Harbor while your current system still decides, and switch one club at a time." },
       { slug: "taking-data-out", file: "docs/taking-data-out.md", name: "Take your data out", about: "Everything Harbor holds, as plain files, whenever you ask." },
       { slug: "import-format", file: "docs/import-format-v1.md", name: "Import format", about: "Every file and every column, version 1." },
     ] },
@@ -64,22 +63,26 @@ export const AREAS = [
       { slug: "contributing", file: "CONTRIBUTING.md", name: "Contribute", about: "How to help, and what never goes in the repository." },
       { slug: "reporting", file: "SECURITY.md", name: "Report a security problem", about: "How to tell us about a security hole, privately." },
       { slug: "contributing/adding-a-route", file: "docs/routes.md", name: "Add a route", about: "How a new route says who may use it, and how that is tested." },
-      { slug: "status", file: "docs/status.md", name: "Where Harbor stands", about: "What is built, what is being built, and what has been proven." },
     ] },
-    { name: "How Harbor is built", folder: "docs/spec", pages: [
-      { slug: "spec", file: "docs/spec/README.md", name: "The specification", about: "What Harbor is, page by page. For people who work on it." },
-      { slug: "product", file: "docs/spec/01-product.md", name: "Product", about: "Who it is for and the rules every feature follows." },
+    { name: "How Harbor is built", pages: [
       { slug: "architecture", file: "docs/spec/02-architecture.md", name: "Architecture", about: "Rust, PostgreSQL, serverless on AWS, and why." },
       { slug: "data-model", file: "docs/spec/03-data-model.md", name: "Data model", about: "The tables, and what the database itself refuses." },
       { slug: "api-rules", file: "docs/spec/04-api-and-events.md", name: "API and events", about: "What every route and every event has in common, as it is meant to stay." },
-      { slug: "back-office", file: "docs/spec/06-back-office.md", name: "The back office", about: "The standard every screen meets." },
-      { slug: "roadmap", file: "docs/spec/08-roadmap.md", name: "Roadmap", about: "What comes next, and when each part counts as done." },
+      { slug: "billing", file: "docs/spec/10-billing.md", name: "Billing", about: "The ledger, the monthly run, payments, debts and matching." },
+      { slug: "moving-your-data", file: "docs/spec/05-moving-your-data.md", name: "Moving your data", about: "How a load works, what it refuses, and the rules every move follows." },
     ] },
   ] },
 ];
 
 /** Pages that are gone, and the one that took their place. Their old address sends people on, and so does a link to the file. */
 export const MOVED = {
+  // Without `to` the address leads to the first page.
+  status: { file: "docs/status.md" },
+  roadmap: { file: "docs/spec/08-roadmap.md" },
+  spec: {},
+  product: {},
+  "back-office": {},
+  "move-without-stopping": { file: "docs/move-without-stopping.md", to: "docs/how-a-move-goes.md" },
   "using/everyday": { file: "docs/using/everyday.md", to: "docs/using/find-somebody.md" },
   "using/memberships": { file: "docs/using/memberships.md", to: "docs/memberships/sell.md" },
   "using/schedule": { file: "docs/using/schedule.md", to: "docs/schedule/a-day-of-classes.md" },
@@ -97,12 +100,17 @@ export const API = [
   { slug: "bookings", name: "Bookings", about: "Check whether somebody can come, book them, and check them in.", tags: ["Bookings"] },
   { slug: "coaches", name: "Coaches and cover", about: "Who teaches, what they are qualified for, and who takes a class over.", tags: ["Instructors"] },
   { slug: "programs", name: "Lessons, camps and leagues", about: "Seasons, what runs in them, and who is enrolled.", tags: ["Programs"] },
-  { slug: "billing", name: "Billing and payments", about: "Invoices, the monthly run, payments, refunds and what is owed.", tags: ["Billing"] },
+  { slug: "billing", name: "Bills and the monthly run", about: "Who pays, what is on a bill, the monthly run, shared bills and credit.", tags: ["Billing"] },
+  { slug: "payments", name: "Payments and debts", about: "Take a payment, give it back, keep a card on file, and follow what is owed.", tags: ["Payments"] },
+  { slug: "books", name: "Payouts and the ledger", about: "Match what arrived in the bank, and hand the books to finance.", tags: ["Books"] },
   { slug: "moving-data", name: "Moving data", about: "Bring files in, prove them, and take everything out.", tags: ["Moving data"] },
   { slug: "clubs", name: "Clubs and the day", about: "The clubs there are, how they stand today, and who changed what.", tags: ["Clubs", "Overview", "Audit"] },
   { slug: "administration", name: "Staff, roles and keys", about: "Who can sign in, what they may do, and the keys of other programs.", tags: ["Administration"] },
   { slug: "session", name: "Sign-in and the install", about: "The session of a person in a browser, the health of the install and its updates.", tags: ["Session", "Health", "Updates"] },
 ];
+
+/** The code calls everything about money Billing. That is too much for one page, so it is three. */
+export const groupOf = (path, tag = "Other") => (tag !== "Billing" ? tag : /journal|ledger|matching|payout|deposit/.test(path) ? "Books" : /payments|methods|setups|gift-card|debts|write-off/.test(path) ? "Payments" : tag);
 
 /** Words that people use for the same thing. Searching for one finds the others too. */
 export const SAME = [

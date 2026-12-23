@@ -12,10 +12,11 @@ Harbor says at once whether the person may come, before you book.
 1. Open **Schedule** and press **View** beside the class.
 2. Press **Book someone** and find the person by name, phone, email or card.
 3. Read the line under the name. **Covered by** a plan means that the membership is good for this class.
+
+   ![Booking a member into a class: covered by the plan, the places left, and the free spots of the room](../images/book-light.webp)
+
 4. If the room has numbered spots, choose one. Without a choice the person gets the first free one.
 5. Press **Book**.
-
-![Booking a member into a class: covered by the plan, five places left, and the free spots of the room](../images/book-light.webp)
 
 ## If the class is full
 

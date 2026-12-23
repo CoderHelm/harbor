@@ -99,7 +99,7 @@ if (menu) {
   document.addEventListener("click", (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
 }
 const side = document.querySelector(".side"), now = side?.querySelector("[aria-current]");
-if (now && now.offsetTop > side.clientHeight - 60) side.scrollTop = Math.max(0, now.offsetTop - side.clientHeight / 2);
+if (now) { const from = now.getBoundingClientRect().top - side.getBoundingClientRect().top; if (from > side.clientHeight - 80) side.scrollTop = from - side.clientHeight / 2; }
 
 const links = new Map([...document.querySelectorAll(".toc a")].map((a) => [a.hash.slice(1), a]));
 if (links.size) {

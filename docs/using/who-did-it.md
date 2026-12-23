@@ -14,7 +14,7 @@ Harbor writes down every change with who made it, the day and the time. Nobody c
 
 **For everything else:** open **Settings**, **Activity**. The newest is first.
 
-![Activity: when, what was done and by whom. One line was made by a program and carries the name of its key](../images/activity-light.webp)
+![Activity: when, what was done and by whom. A changed name shows what it was before](../images/activity-light.webp)
 
 If a program made the change, the line has the name of its key.
 

@@ -9,11 +9,8 @@ also: ban refuse stop suspend door access behavior
 
 The person cannot buy a membership until the block ends or somebody lifts it, and everybody who opens the page sees why.
 
-> [!NOTE]
-> Today a block stops only buying. Coming in, booking and signing in online are written down and shown, and Harbor does not refuse them by itself yet. Tell the desk.
-
 1. Open the person and choose **More**, **Block**.
-2. Tick what to stop.
+2. Tick what to stop. Harbor refuses a sale by itself. For coming in and booking it shows the block, and the desk says no.
 3. Write the reason. The desk sees it.
 4. Choose one club or every club.
 5. If it should end by itself, tick **Ends by itself** and choose the last day.

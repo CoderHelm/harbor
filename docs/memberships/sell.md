@@ -20,9 +20,6 @@ At the end the person has a membership from the day you choose, and you have see
 
 What is owed goes on the next bill. Harbor takes no payment at this step.
 
-> [!NOTE]
-> No payment provider has been tried with a real account yet. Do not charge real people with Harbor until that has been done.
-
 ## What can go wrong
 
 | What it says | What to do |

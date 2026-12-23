@@ -14,7 +14,7 @@ You ask Harbor for a list of clubs, find a member and add one. It runs against [
 
 ```sh
 export HARBOR=https://demo.harborforclubs.com
-curl -c harbor.txt -X POST -H "X-Harbor-Request: 1" $HARBOR/v1/demo
+curl -b harbor.txt -c harbor.txt -X POST -H "X-Harbor-Request: 1" $HARBOR/v1/demo
 ```
 
 ```json

@@ -24,7 +24,7 @@ Your copy is deleted after three hours. The bar at the top says when. Do not typ
 
 ## 3. Find a member
 
-Press `Ctrl K`, or `Cmd K` on a Mac, and type a last name such as `Abara`. Move with the arrow keys and press Enter to open a person.
+Press **Search** at the top and type a last name such as `Abara`. Press a name to open the person. On a keyboard, `Ctrl K` opens the search, or `Cmd K` on a Mac.
 
 ![The search with a last name typed, and eight people below it with their status](../images/search-light.webp)
 
@@ -60,5 +60,5 @@ Users, roles, keys, sign-in and updates are only for looking at in the demo. The
 ## Next
 
 - [Your first day at the desk](first-day.md), if you will work with Harbor
-- [How a move goes](../spec/05-moving-your-data.md), if you are thinking about changing systems
+- [How a move goes](../how-a-move-goes.md), if you are thinking about changing systems
 - [Run it on your machine](../try-it.md), to try it with your own files

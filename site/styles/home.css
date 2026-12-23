@@ -8,7 +8,7 @@
 .home-page a.pill:active { transform: translateY(1px); }
 .home-page :is(.hero, .leap) :focus-visible { outline-color: #fff; }
 .home-page .copy:hover { border-color: var(--ink); } .home-page .copy:active { transform: translateY(1px); }
-.part { padding-block: var(--gap); } .part + .part { padding-top: 0; } .part.ways { padding-top: 88px; }
+.part { padding-block: var(--gap); } .part + .part { padding-top: 0; } .part.ways { padding-top: 88px; } .ways .more { margin-top: 32px; }
 .lead { margin-top: 18px; max-width: var(--measure); font-size: 20px; line-height: 30px; color: var(--quiet); }
 .lead + .screen { margin-top: 48px; }
 .photo img { width: 100%; object-fit: cover; }

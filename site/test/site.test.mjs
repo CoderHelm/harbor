@@ -67,6 +67,11 @@ test("the words keep to the house style", () => {
   for (const [page, text] of html) assert.doesNotMatch(text.replace(/<(pre|code|svg)[\s\S]*?<\/\1>/g, ""), /[\u2013\u2014\u2190-\u21ff\u2728]|\p{Extended_Pictographic}/u, page);
 });
 
+test("a page says what is there: no excuse, and nothing promised for later", () => {
+  const not = /not ready to run|what works today|roadmap|opens? later|(is|being|still) (being )?(built|finished) (yet|now)|is being (built|finished)|not (been )?(built|finished|released|open|tried|out|proven)[^.]{0,40} yet|first release is|coming soon|will be able to|in a later release|there (is|are) no \w+ yet/i;
+  for (const [page, text] of html) assert.doesNotMatch(text.replace(/<(pre|svg|script)[\s\S]*?<\/\1>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " "), not, page);
+});
+
 test("every picture and photograph is used, and every photograph says where it comes from", () => {
   const all = [...html.values()].join(""), from = readFileSync(join(import.meta.dirname, "../photos/README.md"), "utf8");
   for (const f of readdirSync(join(import.meta.dirname, "../photos")).filter((f) => f.endsWith(".webp"))) {

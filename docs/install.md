@@ -10,14 +10,11 @@ also: self host hosting deploy cloudformation setup own server aws
 
 At the end Harbor runs in your own AWS account, at an address of its own, and you are its first administrator. Harbor is free. You pay AWS for what it uses, see [What it costs](costs.md).
 
-> [!NOTE]
-> The first release is not out yet, so there is nothing to download from here today. Until then you can [run the same Harbor on your own machine](try-it.md) and try it with your own files.
-
 Everything Harbor makes is in one CloudFormation stack, named `harbor-<name>`. Use an account that holds nothing else you need. When you delete the stack, Harbor is gone from the account, and [a last copy of the database is kept](uninstalling.md).
 
 ## From your browser
 
-1. Download `harbor.json` from the [newest release](https://github.com/CoderHelm/harbor/releases/latest).
+1. Download `harbor.json` from the [newest release](https://github.com/CoderHelm/harbor/releases). If that page has none, [run Harbor on your machine](try-it.md) instead.
 2. Open [CloudFormation](https://console.aws.amazon.com/cloudformation/home#/stacks/create) in the region you want. `us-east-1` is the only one where the firewall can be on. Choose **Upload a template file** and pick `harbor.json`.
 3. Name the stack `harbor-prod` and type your email. Everything else has a good answer already.
 4. Agree that the stack makes named roles, and create it.
@@ -47,7 +44,7 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 
 | Parameter | When to change it |
 | --- | --- |
-| `DatabaseMin` | `0` lets the database sleep. The first page after that takes about 15 seconds. Use `0.5` or more for a club that is open |
+| `DatabaseMin` | Use `0.5` or more for a club. The database is then always awake. `0` is only for trying Harbor out: the database sleeps after 30 minutes without use, and the first person after that waits 15 seconds or more, also at the door |
 | `Standby` | `on` keeps a second copy of the database in another zone. It costs as much again |
 | `Hostname`, `HostedZone` | Your own address, when its domain is in Route 53 in the same account. Give the id of the zone, and Harbor makes the certificate and the records itself. In `us-east-1` only |
 | `Hostname`, `DomainCertificateArn` | Your own address, when its domain is anywhere else. Make a certificate for it in AWS Certificate Manager in `us-east-1` first, and afterwards point a CNAME record at the output **HostnameTarget** |
@@ -58,13 +55,9 @@ More staff are invited in Harbor, under **Settings, Users**. [Signing in](sign-i
 
 ## Taking payments
 
-> **No payment provider has been tried with a real account yet.** Try it with a test account of the provider first.
-
 The stack makes an empty secret whose name begins with `harbor-<name>-payments`. Put the provider's keys in it by hand, in AWS Secrets Manager. The update role cannot read it. What to write in it, and how to switch a provider on for a club, is in [Billing](spec/10-billing.md#switching-a-provider-on).
 
-## What has been tried
-
-Installing, removing Harbor and bringing it back from the kept database have been done in a real AWS account. Updating to a newer release, and signing in as it is now, have not been tried there yet. If something does not go as this page says, [tell us](https://github.com/CoderHelm/harbor/issues).
+Begin with a test account of the provider, and take a payment and give it back. Charge real members only after that.
 
 ## Next
 

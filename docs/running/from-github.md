@@ -7,9 +7,6 @@ order: 1
 
 # Deploying from GitHub
 
-> [!NOTE]
-> This is written and tested without AWS. No deploy has gone this way yet.
-
 A club that runs its own Harbor does not need this: Harbor [updates itself](../updating.md). This page is for people who run Harbor for others, or a public demo, from their own copy of the repository. GitHub then does every deploy, and nobody signs in to AWS for it.
 
 ## What happens

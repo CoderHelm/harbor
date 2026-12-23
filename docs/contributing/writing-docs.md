@@ -31,7 +31,7 @@ There are four kinds. Do not mix them on one page.
 | **First steps**, such as [Your first day at the desk](../start/first-day.md) | wants to learn and has never done it | What they can do at the end |
 | **How to**, such as [Freeze a membership](../memberships/freeze.md) | has a job to do now | The result, in one or two sentences |
 | **Look up**, such as [the import format](../import-format-v1.md) | knows what they want to know | What is in the list |
-| **How it works**, such as [How a move goes](../spec/05-moving-your-data.md) | wants to understand | The answer in short |
+| **How it works**, such as [Moving your data](../spec/05-moving-your-data.md) | wants to understand | The answer in short |
 
 ## How to: the pattern
 
@@ -74,7 +74,7 @@ A file in one of these folders is in the menu by itself: `start`, `using`, `memb
 
 If you move or split a page, add its old address to `MOVED` in that file. The old address then sends people on.
 
-**A page about something that is not built stays out of the docs.** Write the plan in `docs/spec`. Write the page in the same pull request as the feature.
+**A page says what is there.** Write it in the same pull request as the feature. What is missing is not mentioned, and there is no list of what is ready. If something could cost somebody money or data, say what to do about it once, in the step it belongs to. A test looks for phrases that promise or excuse.
 
 ## Words
 

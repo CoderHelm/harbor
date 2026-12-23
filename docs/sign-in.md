@@ -8,9 +8,6 @@ Staff sign in with your company's own directory, with a password and a second st
 
 To give one colleague access, you only need [Invite a colleague](staff/invite.md).
 
-> [!NOTE]
-> This has not been tried with a real Microsoft, Okta or Google directory yet, only with one made for the tests. The steps follow the documentation of each as it was in December 2026. [Tell us](https://github.com/CoderHelm/harbor/issues) where they differ from what you see.
-
 ## The first administrator
 
 **On AWS**, the email you give at install gets a first password. Whoever signs in with it and sets up a second step becomes the administrator. This works once, for that address only, and only while there is no administrator.
@@ -34,8 +31,6 @@ The steps are the same for each one:
 3. Paste the issuer, the client ID and the client secret into Harbor, and name the email domains your staff have.
 4. Press **Try it**. You sign in for real, and Harbor shows what came back.
 5. Switch it on. Until then nobody else sees it.
-
-![Connecting Microsoft: the steps in Entra, the return address to copy, and the fields to fill in](images/sign-in-light.webp)
 
 The client secret goes to an encrypted place that only one function can read. It is never in the database, in a log or on a screen again.
 
@@ -69,7 +64,7 @@ Google hands out the pass that Harbor needs for its hourly check only the first 
 
 ### Any other OpenID Connect provider
 
-SAML is not built. Microsoft, Okta and Google all speak OpenID Connect, which is what Harbor uses.
+Harbor uses OpenID Connect, which Microsoft, Okta and Google all speak. It does not use SAML.
 
 Any other provider has to publish `/.well-known/openid-configuration` under its issuer, take the authorization code flow with a client secret, sign with RS, PS or ES keys, and send `email` with `email_verified` as true. If it offers `offline_access`, Harbor uses it for the hourly check.
 
@@ -101,7 +96,7 @@ A role is a list of things someone can do. It is given for every club or for the
 - There is always at least one administrator who was made one by name. A group does not count, because someone outside Harbor decides who is in it.
 - **Check a person** under Roles shows what someone can do at a club, and which role lets them.
 - A change to a role, a group or a person works from their next click.
-- Staff at some clubs see the people who belong to them: by home club, by where they pay, or by a membership there. They can book and sell to those people and no others. Someone with a membership at two clubs is seen at both. A plan does not say yet at which clubs it is good, so that does not count.
+- Staff at some clubs see the people who belong to them: by home club, by where they pay, or by a membership there. They can book and sell to those people and no others. Someone with a membership at two clubs is seen at both.
 - Making two records one, and changing a company or what it agreed to pay, take a role for every club, because they reach every club.
 
 ## Staying signed in

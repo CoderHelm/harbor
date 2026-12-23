@@ -26,7 +26,7 @@ This makes a record and sells nothing. To sell, see [Sell a membership](../membe
 
 ![The box for editing details, with name, birth date and home club](../images/edit-light.webp)
 
-An email and a phone number are given when somebody is added. They cannot be changed on this screen yet.
+An email and a phone number are given when somebody is added.
 
 ## Write a note
 

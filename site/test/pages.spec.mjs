@@ -33,7 +33,7 @@ test("the site can be read and used without JavaScript", async ({ browser, baseU
   await expect(page.locator("button")).toHaveCount(await page.locator("button[hidden]").count());
   await page.goto("/docs/moving-in/");
   await page.locator(".menu > summary").click();
-  await page.locator(".menu summary", { hasText: "Developers" }).click();
+  await page.locator(".menu summary", { hasText: "Look up" }).click();
   await page.getByRole("navigation", { name: "All pages" }).getByRole("link", { name: "Commands" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Commands" })).toBeVisible();
   await context.close();
@@ -68,7 +68,7 @@ test("a phone has the whole menu and the search on every page", async ({ page })
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/docs/memberships/freeze/");
   await page.locator(".menu > summary").click();
-  await page.locator(".menu summary", { hasText: "Run Harbor" }).click();
+  await page.locator(".menu summary", { hasText: "On your own AWS account" }).click();
   await page.getByRole("navigation", { name: "All pages" }).getByRole("link", { name: "Back up and restore" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Backups/);
   await page.evaluate(() => scrollTo(0, 2000));
@@ -107,7 +107,7 @@ test("a picture opens larger and closes", async ({ page }) => {
 test("on paper only the page is left", async ({ page }) => {
   await page.goto("/docs/how-a-move-goes/");
   await page.emulateMedia({ media: "print" });
-  for (const gone of [".bar", ".side", ".foot", ".turn"]) await expect(page.locator(gone)).toBeHidden();
+  for (const gone of [".bar", ".side", ".end", ".turn"]) await expect(page.locator(gone)).toBeHidden();
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 });
 

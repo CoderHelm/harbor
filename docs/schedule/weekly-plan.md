@@ -18,7 +18,7 @@ You say once when a class takes place. Harbor puts it on the schedule each week,
 4. Choose the room and the coach.
 5. Press **Add every week**.
 
-![Weekly classes with their time, coach, room and the days they run](../images/weekly-light.webp)
+![Weekly classes, each with its day, time, room and the dates it runs](../images/weekly-light.webp)
 
 The time is the one on the club's own clock. It stays the same when the clocks change.
 

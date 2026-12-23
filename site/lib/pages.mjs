@@ -1,7 +1,7 @@
 /** Finds every page of the docs: the ones named in config.mjs, and whatever else is in a section's folder. */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { API, AREAS, MOVED } from "../config.mjs";
+import { API, AREAS, groupOf, MOVED } from "../config.mjs";
 import { slug } from "./html.mjs";
 
 export const ROOT = join(import.meta.dirname, "../..");
@@ -23,7 +23,7 @@ export function read(file) {
 const words = (md) => md.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
 
 /** A file that is gone, and the one that took its place. */
-export const instead = new Map(Object.values(MOVED).map(({ file, to }) => [file, to]));
+export const instead = new Map(Object.values(MOVED).filter(({ to }) => to).map(({ file, to }) => [file, to]));
 
 /** What a file links to or shows that is not in the repository. */
 export function gaps(file, body) {
@@ -54,7 +54,7 @@ function found({ folder, waits }) {
 
 /** A page for each thing one wants to do with the API. What the code calls a group and nobody placed gets a page too. */
 function reference() {
-  const used = [...new Set(Object.values(SPEC.paths).flatMap((m) => Object.values(m)).map((op) => op.tags?.[0] ?? "Other"))];
+  const used = [...new Set(Object.entries(SPEC.paths).flatMap(([path, m]) => Object.values(m).map((op) => groupOf(path, op.tags?.[0]))))];
   const placed = new Set(API.flatMap((g) => g.tags));
   const groups = [...API, ...used.filter((t) => !placed.has(t)).map((t) => ({ slug: slug(t), name: t, about: `What the API has for ${t.toLowerCase()}.`, tags: [t] }))];
   return groups.filter((g) => g.tags.some((t) => used.includes(t))).map((g) => ({ ...g, slug: `api/${g.slug}`, api: g.tags, file: "web/openapi.json", body: `# ${g.name}\n\n${g.about}\n\n<!-- api -->\n`, meta: {} }));

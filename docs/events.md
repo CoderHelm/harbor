@@ -7,8 +7,6 @@ also: webhooks eventbridge notify sync integration subscribe push
 
 At the end your own software is told when somebody is added, books a class or freezes, a moment after it happens. On AWS, Harbor puts each change on an EventBridge bus in your account.
 
-There are no webhooks yet.
-
 ## Listen on AWS
 
 1. Open the stack's **Outputs** and find **EventBus**. The bus has the same name as the install.

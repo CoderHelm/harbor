@@ -1,5 +1,5 @@
 ---
-menu: Keys, permissions, repeats and pages
+menu: Keys, paging and repeats
 description: What holds for every route: how to sign in, what a key may do, how to repeat safely, and how to read long lists.
 order: 30
 also: authentication auth api key token header scope idempotency retry pagination cursor etag version money dates
@@ -19,7 +19,7 @@ curl -H "X-Api-Key: $HARBOR_KEY" $HARBOR/v1/clubs
 
 Make one under **Settings**, **API keys**. Say what it is for, what it can do, for which clubs and until when. You see the key once, because Harbor does not keep it. To stop a key, press **Turn off** beside it. It stops at once.
 
-![Making a key: what it is for, how long it works, the clubs, and what it can do](../images/key-light.webp)
+![Making a key: what it is for, how long it works and the clubs](../images/key-light.webp)
 
 Everything a key does is under **Activity**, with its name.
 
@@ -46,9 +46,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `settings.manage` | See keys and sign-in |
 | `health.read` | See answers about health. Only an administrator can give it to a key |
 
-There are more names for parts of Harbor that are still being built. No route asks for them yet.
-
-**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in or start an update. The reference says so at each of these routes.
+**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, approve a write off, change the payment provider, or change who pays for a membership. The reference says so at each of these routes.
 
 ## Repeat a request safely
 

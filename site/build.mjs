@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MOVED, SAME, SITE } from "./config.mjs";
-import { api, plainRoutes, routesOf } from "./lib/api.mjs";
+import { api, indexOf, plainRoutes, routesOf } from "./lib/api.mjs";
 import { store } from "./lib/files.mjs";
 import { esc, noComments, plain } from "./lib/html.mjs";
 import { codeBlock, page as render, twin } from "./lib/markdown.mjs";
@@ -50,7 +50,7 @@ export function build(dist = join(HERE, "dist")) {
     }
     if (p.slug === "api") {
       const groups = PAGES.filter((g) => g.api);
-      const all = groups.map((g) => `<h2 id="${g.slug.slice(4)}"><a href="${g.path}">${esc(g.name)}</a></h2><p>${esc(g.about)}</p><div class="table"><table aria-label="${esc(g.name)}"><thead><tr><th>To</th><th>Ask</th></tr></thead><tbody>${routesOf(g.api).map((r) => `<tr><td data-name="To"><a href="${g.path}#${r.id}">${esc(r.title)}</a></td><td data-name="Ask"><code>${r.method} ${esc(r.path)}</code></td></tr>`).join("")}</tbody></table></div>`).join("");
+      const all = groups.map((g) => `<h2 id="${g.slug.slice(4)}"><a href="${g.path}">${esc(g.name)}</a></h2><p>${esc(g.about)}</p>${indexOf(routesOf(g.api), g.path)}`).join("");
       out.html = out.html.replace("<!-- routes -->", () => all);
       out.headings.push(...groups.map((g) => ({ id: g.slug.slice(4), text: g.name, level: 2 })));
       markdown = markdown.replace("<!-- routes -->", () => groups.map((g) => `## [${g.name}](${SITE}${g.path.slice(0, -1)}.md)\n\n${g.about}\n\n${routesOf(g.api).map((r) => `- ${r.title}: \`${r.method} ${r.path}\``).join("\n")}`).join("\n\n"));
@@ -58,9 +58,9 @@ export function build(dist = join(HERE, "dist")) {
     out.html = noComments(out.html);
     write(`${p.path.slice(0, -1)}.md`, markdown);
     whole.push(markdown);
-    add(p.path, { title: p.api ? `${p.name}, API reference` : p.name, about: p.about, kind: "docs-page", markdown: `${p.path.slice(0, -1)}.md`, body: docs({ page: p, ...out, inline: inline(p.file) }) });
+    add(p.path, { title: p.api ? `${p.name}, API reference` : p.name, about: p.about, kind: p.api ? "docs-page reference" : "docs-page", markdown: `${p.path.slice(0, -1)}.md`, body: docs({ page: p, ...out, inline: inline(p.file) }) });
     // For search: one entry for the page and one for each part of it.
-    const parts = out.html.replace(/<div class="sample">[\s\S]*?<\/div><\/section>(?=<section class="route|<h2|$)/g, "").replace(/<div class="table index-of">[\s\S]*?<\/div>/, "").split(/(?=<h[23] id=")/);
+    const parts = out.html.replace(/<div class="sample">[\s\S]*?<\/div><\/section>(?=<section class="route|<h2|$)/g, "").replace(/<div class="index-of">[\s\S]*?<\/div>/, "").split(/(?=<h[23] id=")/);
     parts.forEach((text, n) => {
       const id = text.match(/^<h[23] id="([^"]+)"/)?.[1], heading = out.headings.find((h) => h.id === id);
       const words = plain(text.replace(/<a class="here"[\s\S]*?<\/a>/g, "").replace(/^<h\d[\s\S]*?<\/h\d>/, "").replace(/<svg[\s\S]*?<\/svg>/g, ""));
@@ -77,7 +77,7 @@ export function build(dist = join(HERE, "dist")) {
 
   // An address that is gone sends people on. A page and not a rule of the front door, so that it works on any host.
   for (const [old, { to }] of Object.entries(MOVED)) {
-    const now = PAGES.find((p) => p.file === to)?.path;
+    const now = to ? PAGES.find((p) => p.file === to)?.path : "/docs/";
     if (!now) throw new Error(`docs/${old} is said to have moved to ${to}, and there is no such page`);
     write(`docs/${old}/index.html`, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>This page has moved</title><meta http-equiv="refresh" content="0; url=${now}"><link rel="canonical" href="${SITE}${now}"></head><body><p>This page has moved to <a href="${now}">${SITE}${now}</a>.</p></body></html>`);
   }
@@ -86,7 +86,7 @@ export function build(dist = join(HERE, "dist")) {
   write("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${listed.map((p) => `<url><loc>${SITE}${p.path}</loc></url>`).join("\n")}\n</urlset>\n`);
   write("robots.txt", `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
   // For programs that read: a list of the pages as Markdown, and all of them in one file. See llmstxt.org.
-  write("llms.txt", `# Harbor\n\n> Open source club management: members, families, memberships, billing and the schedule. It is new and not ready to run a club yet.\n\nEverything below in one file: ${SITE}/llms-full.txt\nThe API as OpenAPI: ${SITE}/openapi.json\n${MENU.flatMap((a) => a.sections).map(({ name, pages }) => `\n## ${name}\n\n${pages.map((p) => `- [${p.name}](${SITE}${p.path.slice(0, -1)}.md): ${p.about}`).join("\n")}\n`).join("")}`);
+  write("llms.txt", `# Harbor\n\n> Open source club management: members, families, memberships, billing and the schedule.\n\nEverything below in one file: ${SITE}/llms-full.txt\nThe API as OpenAPI: ${SITE}/openapi.json\n${MENU.flatMap((a) => a.sections).map(({ name, pages }) => `\n## ${name}\n\n${pages.map((p) => `- [${p.name}](${SITE}${p.path.slice(0, -1)}.md): ${p.about}`).join("\n")}\n`).join("")}`);
   write("llms-full.txt", whole.join("\n\n---\n\n"));
   return { dist, pages: pages.map((p) => p.path) };
 }

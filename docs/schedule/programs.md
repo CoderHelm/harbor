@@ -10,7 +10,7 @@ also: swim school term course enroll enrollment camp league team season level ch
 
 A program has one sign up for all its dates. Programs run in a season, such as a winter term.
 
-![Programs of a season, each with its day and time, coach, and how many places are taken](../images/programs-light.webp)
+![Programs of a season, each with its ages, its day and time, and how many places are taken](../images/programs-light.webp)
 
 ## Enroll somebody
 
@@ -21,8 +21,7 @@ A program has one sign up for all its dates. Programs run in a season, such as a
 
 The person has a place in every class of the program. If it is full, tick **Add to the waitlist when it is full**.
 
-> [!NOTE]
-> The price of a program is noted. Harbor does not charge it yet.
+The price of a program is written down with it. Take the payment outside Harbor.
 
 ## Start a new season
 
