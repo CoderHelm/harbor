@@ -953,7 +953,9 @@ async fn what_the_desk_does_stays_in_the_copy(pool: PgPool) {
     let water: Uuid = sqlx::query_scalar("SELECT id FROM desk.item WHERE name = 'Water, half litre'").fetch_one(&of_a.pool).await.unwrap();
     let lines = json!([{ "item_id": water, "quantity": 2, "unit_minor": 250 }]);
     let sale = json!({ "club_id": club, "point_id": point, "lines": lines, "payments": [{ "method": "cash", "amount_minor": 500 }] });
+    a.extra = vec![("idempotency-key".into(), "two waters".into())];
     let sale = a.send("POST", "/v1/desk/sales", sale).await;
+    a.extra.clear();
     assert_eq!(sale.status, 201, "{}", sale.body);
     let sale = format!("/v1/desk/sales/{}", id(&sale));
     assert_eq!((a.get(&sale).await.status.as_u16(), b.get(&sale).await.status.as_u16()), (200, 404));
