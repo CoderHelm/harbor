@@ -39,6 +39,30 @@ const FREE: &[&str] = &[
     "DELETE /v1/me/bookings/{id}",
     // Each code and each refresh token works once.
     "POST /v1/oauth/token",
+    // Moving a club. These find what the first one made or did, or write the same again, and none of them charges.
+    "POST /v1/moves",
+    "PUT /v1/moves/{id}",
+    "PUT /v1/moves/{id}/asks/{kind}",
+    "PUT /v1/moves/{id}/changes/{change}",
+    "POST /v1/moves/{id}/close",
+    "PUT /v1/moves/{id}/days/{day}",
+    "POST /v1/moves/{id}/drop",
+    "PUT /v1/moves/{id}/freeze",
+    "DELETE /v1/moves/{id}/gates/{gate}/pass",
+    "PUT /v1/moves/{id}/gates/{gate}/pass",
+    "POST /v1/moves/{id}/incoming/{change}/settle",
+    "POST /v1/moves/{id}/parts/{part}/waive",
+    "POST /v1/moves/{id}/people",
+    "POST /v1/moves/{id}/proofs",
+    "POST /v1/moves/{id}/reasons",
+    "POST /v1/moves/{id}/sample",
+    "PUT /v1/moves/{id}/sample/{person}",
+    "POST /v1/moves/{id}/sheet",
+    "PUT /v1/moves/{id}/sheet/{line}",
+    "PUT /v1/moves/{id}/staff",
+    "POST /v1/moves/{id}/turns/{turn}/stop",
+    "PUT /v1/moves/{id}/turns/{turn}/unbilled",
+    "PUT /v1/feeds/{source}",
     // Nothing is written.
     "POST /v1/me/memberships/quote",
     "POST /v1/me/memberships/{id}/changes/preview",
@@ -196,7 +220,8 @@ async fn without_a_key_no_money_moves(pool: PgPool) {
     let desk = with_person(&app, harbor::auth::PERMISSIONS).await;
     // Those of members are tried in developers.rs, with a member.
     for (method, path) in NEEDS_KEY.iter().filter(|r| !r.1.starts_with("/v1/me/")) {
-        let path = path.replace("{id}", "0190a000-0000-7000-8000-000000000000");
+        let part = |p: &str| if p.starts_with('{') { "0190a000-0000-7000-8000-000000000000".to_string() } else { p.to_string() };
+        let path = path.split('/').map(part).collect::<Vec<_>>().join("/");
         let desk = || Client { app: app.clone(), headers: desk.headers.clone() };
         for sent in [desk(), desk().with("idempotency-key", "")] {
             let r = sent.send(method, &path, Some(json!({}))).await;

@@ -17,6 +17,7 @@ import { Companies, CompanyPage } from "./pages/memberships/companies";
 import { Increase, Increases } from "./pages/memberships/increases";
 import { Join } from "./pages/memberships/join";
 import { Import, MoveData } from "./pages/move";
+import { MoveOf } from "./pages/moving";
 import { Plans } from "./pages/plans";
 import { Classes } from "./pages/schedule/classes";
 import { Closures } from "./pages/schedule/closures";
@@ -79,7 +80,7 @@ const all: Place[] = [
   { area: "Settings", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", name: "Sign-in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
   { area: "Settings", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs" },
-  { area: "Settings", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import }, also: "import export files copy download" },
+  { area: "Settings", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import, "club/:id/*": MoveOf }, also: "import export files copy download" },
   { area: "Settings", name: "Developers", to: "/developers", page: Developers, needs: ["settings.manage"], inner: { ":id": DeveloperApp }, also: "api website app keys react" },
   { area: "Settings", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   { area: "Settings", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },

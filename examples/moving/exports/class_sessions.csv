@@ -1,0 +1,17 @@
+id,class_type_id,club_id,series_id,series_date,starts_at,room_id,coach_id,state,cancel_reason
+S-1,CT-1,TN,SR-1,,2030-03-11T07:00:00-04:00,R-1,C-1,open,
+S-2,CT-1,TN,SR-1,,2030-03-14T07:00:00-04:00,R-1,C-1,open,
+S-3,CT-2,TN,SR-2,,2030-03-12T18:30:00-04:00,R-2,C-2,open,
+S-4,CT-2,TS,SR-3,,2030-03-13T18:30:00-04:00,R-3,C-2,open,
+S-5,CT-1,TN,SR-1,,2030-03-18T07:00:00-04:00,R-1,C-1,open,
+S-6,CT-1,TN,SR-1,,2030-03-21T07:00:00-04:00,R-1,C-1,open,
+S-7,CT-2,TN,SR-2,,2030-03-19T18:30:00-04:00,R-2,C-1,open,
+S-8,CT-2,TS,SR-3,,2030-03-20T18:30:00-04:00,R-3,C-2,open,
+S-9,CT-1,TN,SR-1,,2030-03-25T07:00:00-04:00,R-1,C-1,open,
+S-10,CT-1,TN,SR-1,,2030-03-28T07:00:00-04:00,R-1,C-1,cancelled,The pool is being cleaned
+S-11,CT-2,TN,SR-2,,2030-03-26T18:30:00-04:00,R-2,C-2,open,
+S-12,CT-2,TS,SR-3,,2030-03-27T18:30:00-04:00,R-3,C-2,open,
+S-13,CT-1,TN,SR-1,,2030-04-01T07:00:00-04:00,R-1,C-1,open,
+S-14,CT-1,TN,SR-1,,2030-04-04T07:00:00-04:00,R-1,C-1,open,
+S-15,CT-2,TN,SR-2,,2030-04-02T18:30:00-04:00,R-2,C-2,open,
+S-16,CT-2,TS,SR-3,,2030-04-03T18:30:00-04:00,R-3,C-2,open,
