@@ -1123,3 +1123,108 @@ async fn no_route_takes_a_token_that_is_not_for_it(pool: PgPool) {
     }
     assert!(asked > 1000, "{asked}");
 }
+
+// ---------------------------------------- what is kept after somebody was signed out
+
+const OUT: &str = "SELECT members.end_sessions(id, 'by_staff') FROM people.person WHERE first_name = 'Ada'";
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_way_in_is_kept_for_somebody_who_was_signed_out_in_the_meantime(pool: PgPool) {
+    let w = World::new(pool).await;
+    // A passkey that was asked for before.
+    let (phone, page) = (Phone::new(), w.open(&[]).await);
+    assert!(page.by_code(ADA).await.text.contains("Add a passkey"));
+    let ask = page.post("/v1/oauth/passkey/ask", &[]).await.body;
+    set(&w, OUT).await;
+    let r = page.post("/v1/oauth/passkey", &[("credential", &phone.create(&ask, HOME, RP, SEEN))]).await;
+    assert_eq!((r.status, w.count("SELECT count(*) FROM members.passkey").await), (400, 0), "{}", r.text);
+    let asked = "SELECT count(*) FROM platform.audit_log WHERE action = 'member.sign_in_refused' AND after->>'reason' LIKE 'they were signed out%'";
+    assert_eq!(w.count(asked).await, 1);
+    // And one that is asked for after.
+    set(&w, "UPDATE members.handle SET offered_at = NULL").await;
+    let page = w.open(&[]).await;
+    assert!(page.by_code(ADA).await.text.contains("Add a passkey"));
+    set(&w, OUT).await;
+    assert_eq!(page.post("/v1/oauth/passkey/ask", &[]).await.status, 400);
+
+    // An account somewhere else, on the page that asks who it is.
+    set(&w, "UPDATE members.setting SET passkeys = false").await;
+    with_bea(&w).await;
+    let ada: Uuid = sqlx::query_scalar("SELECT id FROM people.person WHERE first_name = 'Ada'").fetch_one(&w.app.pool).await.unwrap();
+    let (p, id) = with_provider(&w, "Example Mail").await;
+    p.person(json!({ "sub": "u-1" }));
+    let page = w.open(&[]).await;
+    page.get(&leave(&page, &p, &id).await).await;
+    assert!(page.by_code(ADA).await.text.contains("Who is signing in?"));
+    set(&w, OUT).await;
+    assert_eq!(page.post("/v1/oauth/person", &[("person", &ada.to_string())]).await.status, 400);
+    assert_eq!(w.count("SELECT count(*) FROM members.identity").await, 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_agrees_to_an_app_after_they_were_signed_out(pool: PgPool) {
+    let w = World::new(pool).await;
+    set(&w, "UPDATE members.setting SET passkeys = false").await;
+    set(&w, "UPDATE members.app SET run_by = 'Example Fitness'").await;
+    let page = w.open(&[]).await;
+    assert!(page.by_code(ADA).await.text.contains("Example Fitness"));
+    set(&w, OUT).await;
+    assert_eq!(page.post("/v1/oauth/go-on", &[("agree", "yes")]).await.status, 400);
+    assert_eq!(w.count("SELECT count(*) FROM members.consent").await, 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_more_than_four_with_one_email_have_a_password(pool: PgPool) {
+    let w = World::new(pool).await;
+    set(&w, "UPDATE members.setting SET password = 'alone', passkeys = false").await;
+    let hash = "'$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21l$c29tZWhhc2hzb21laGFzaHNvbWVoYXNoc29tZWhhc2g'";
+    for n in 0..8 {
+        let sql = format!(
+            "WITH p AS (INSERT INTO people.person (id, first_name, last_name, birth_date) VALUES (gen_random_uuid(), 'No{n}', 'Moss', '1980-01-01') RETURNING id),
+               c AS (INSERT INTO people.person_contact (id, person_id, kind, value) SELECT gen_random_uuid(), id, 'email', '{ADA}' FROM p)
+             INSERT INTO members.password (person_id, email, hash) SELECT id, '{ADA}', {hash} FROM p WHERE {n} < 3"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&w.app.pool).await.unwrap();
+    }
+    let mut all = Vec::new();
+    for n in 3..8 {
+        set(&w, "DELETE FROM members.rate").await;
+        let who: Uuid = sqlx::query_scalar("SELECT id FROM people.person WHERE first_name = $1").bind(format!("No{n}")).fetch_one(&w.app.pool).await.unwrap();
+        let page = w.page(MINE).await;
+        page.by_code(ADA).await;
+        all.push(Visit::begin(&w, &page.post("/v1/oauth/person", &[("person", &who.to_string())]).await).await);
+    }
+    set(&w, "DELETE FROM members.rate").await;
+    let fields = [("act", "password_set"), ("password", GOOD)];
+    let set_it = |n: usize| all[n].act(&fields);
+    tokio::join!(set_it(0), set_it(1), set_it(2), set_it(3), set_it(4));
+    assert_eq!(w.count("SELECT count(*) FROM members.password").await, 4);
+}
+
+/// Never answers.
+struct Silent;
+impl OldSystem for Silent {
+    fn who<'a>(&'a self, _: &'a str, _: &'a str, _: &'a [Uuid]) -> Later<'a, Option<Uuid>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_system_before_has_three_seconds_from_the_start(pool: PgPool) {
+    let mut w = World::new(pool).await;
+    w.old = Some(Arc::new(Silent));
+    set(&w, "UPDATE members.setting SET password = 'alone'").await;
+    let wrong = async |email: &str| {
+        let page = w.open(&[]).await;
+        page.post("/v1/oauth/email", &[("email", email)]).await;
+        let began = std::time::Instant::now();
+        assert_eq!(page.post("/v1/oauth/password", &[("password", "wrong")]).await.status, 200);
+        began.elapsed().as_secs_f64()
+    };
+    wrong(ADA).await;
+    let hashes = wrong(ADA).await;
+    set(&w, "UPDATE members.setting SET old_password = true").await;
+    let all = wrong(ADA).await;
+    // What the hashes take is not on top of it.
+    assert!(all < hashes.max(3.0) + hashes.min(3.0) / 2.0, "{all} with {hashes} for the hashes");
+}

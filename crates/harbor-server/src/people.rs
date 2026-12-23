@@ -605,6 +605,15 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     change.finish(&app, answer).await
 }
 
+pub(crate) async fn adult(db: &mut PgConnection, id: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT people.is_adult(p) FROM people.person p WHERE id = $1").bind(id).fetch_one(db).await?)
+}
+
+/// An adult signs in alone, and nobody acts for them any more. So whatever makes a child an adult asks for this.
+pub(crate) async fn grows_up(db: &mut PgConnection, caller: &Caller, id: Uuid, was_child: bool) -> Result<()> {
+    if was_child && adult(db, id).await? { caller.proved_person() } else { Ok(()) }
+}
+
 /// Only the fields you send are changed. Send an empty text to clear one.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct PersonChange {
@@ -617,9 +626,10 @@ pub struct PersonChange {
     pub home_club_id: Option<Uuid>,
 }
 
-/// Change a person. Needs `If-Match` with the version you read.
+/// Change a person. Needs `If-Match` with the version you read. Another birth date than the one that is there, and anything
+/// that makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes.
 #[utoipa::path(patch, path = "/v1/people/{id}", operation_id = "changePerson", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PersonChange,
-    responses((status = 200, body = Profile), (status = 412, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 200, body = Profile), (status = 403, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<PersonChange>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
     let expected = change::expected_version(&headers)?;
@@ -653,6 +663,10 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         Some(v) => Some(v.parse().map_err(|_| Error::invalid("birth_date", "This is not a date like 2030-01-31."))?),
     };
     birth(birth_date)?;
+    if before.birth_date.is_some() && birth_date != before.birth_date {
+        caller.proved_person()?;
+    }
+    let was_child = !adult(tx, id).await?;
     club_exists(tx, body.home_club_id).await?;
     sqlx::query(
         "UPDATE people.person SET first_name = $2, last_name = $3, preferred_name = $4, birth_date = $5, category = $6,
@@ -667,6 +681,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .bind(body.home_club_id.or(before.home_club_id))
     .execute(&mut **tx)
     .await?;
+    grows_up(tx, &caller, id, was_child).await?;
     let after = profile(tx, id, false).await?;
     let (old, new) = differences(&before, &after)?;
     if new.is_empty() {

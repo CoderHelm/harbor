@@ -11,7 +11,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
-use common::{Browser, actor, app, folder, with_key};
+use common::{Browser, actor, app, folder, with_key, with_person};
 use harbor::address::{Address, COUNTED_AS};
 use harbor::app::{App, Job, router_with};
 use harbor::developer::parts::{NotYet, Shared};
@@ -912,7 +912,7 @@ async fn a_right_a_block_and_a_freeze_go_by_the_day_at_the_club(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn staff_say_who_is_an_adult_when_there_is_no_birth_date(pool: PgPool) {
     let w = World::new(pool).await;
-    let (reads, writes) = (with_key(&w.app, &["people.read"]).await, with_key(&w.app, &["people.write"]).await);
+    let (reads, writes) = (with_key(&w.app, &["people.read"]).await, with_person(&w.app, &["people.write"]).await);
     let gus = w.person("Gus").await;
     let path = format!("/v1/people/{gus}/adult");
     let say = async |adult: Value, how: &str| writes.send("PUT", &path, Some(json!({ "adult": adult, "how": how }))).await;
@@ -950,7 +950,7 @@ async fn staff_say_who_is_an_adult_when_there_is_no_birth_date(pool: PgPool) {
             .fetch_all(&w.app.pool)
             .await
             .unwrap();
-    assert_eq!((log.len(), &log[0].0), (4, &json!("test")));
+    assert!(log.len() == 4 && log[0].0.as_str().unwrap().starts_with("person-"), "{log:?}");
     assert_eq!((&log[1].1, &log[1].2), (&json!({ "adult_said": true }), &json!({ "adult_said": false, "reason": "A parent called" })));
     let told = with_key(&w.app, &["people.read", "memberships.read"]).await.get(&format!("/v1/people/{gus}/timeline")).await.body;
     let told: Vec<_> = told["past"].as_array().unwrap().iter().filter(|e| e["kind"] == "person").map(|e| (e["title"].clone(), e["text"].clone())).collect();

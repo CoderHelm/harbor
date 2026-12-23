@@ -28,9 +28,11 @@ pub struct MemberSignIn {
     pub device: String,
     pub signed_in_at: DateTime<Utc>,
     pub last_used_at: Option<DateTime<Utc>>,
+    /// It does nothing as long as this person is kept from signing in, and works again after that.
+    pub blocked: bool,
 }
 
-/// Where a member is signed in now.
+/// Where a member is signed in. For somebody who is kept from signing in, that is where they are signed in again when that ends.
 #[utoipa::path(get, path = "/v1/people/{id}/sign-ins", operation_id = "listMemberSignIns", tag = "People", params(("id" = Uuid, Path)),
     responses((status = 200, body = [MemberSignIn]), (status = 404, body = Problem)))]
 pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<MemberSignIn>>> {
@@ -39,7 +41,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let id = people::known_at(&mut db, id, &mine).await?;
     Ok(Json(
         sqlx::query_as(
-            "SELECT s.id, a.name AS app, s.device, s.created_at AS signed_in_at, s.last_used_at FROM members.live_sign_in l JOIN members.session s ON s.id = l.session_id JOIN members.app a ON a.id = s.app_id
+            "SELECT s.id, a.name AS app, s.device, s.created_at AS signed_in_at, s.last_used_at, NOT l.works AS blocked FROM members.kept_sign_in l JOIN members.session s ON s.id = l.session_id JOIN members.app a ON a.id = s.app_id
              WHERE l.person_id = $1 ORDER BY s.last_used_at DESC NULLS LAST, s.id",
         )
         .bind(id)

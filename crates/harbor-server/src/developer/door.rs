@@ -22,6 +22,9 @@ pub fn refuse(status: u16, kind: &str, detail: impl Into<String>) -> Error {
     Error::Told(Box::new(Problem { kind: kind.into(), status, detail: detail.into(), field: None }))
 }
 
+/// Where Harbor says how to sign in, which any website may read before it has a key.
+const ABOUT: &str = "/.well-known/oauth-authorization-server";
+
 /// The routes other websites may call. Harbor's own sign-in pages are not among them.
 fn is_open(path: &str) -> bool {
     path.starts_with("/v1/public/") || path == "/v1/me" || path.starts_with("/v1/me/") || path == "/v1/oauth/token" || path == "/v1/oauth/revoke"
@@ -37,6 +40,12 @@ const PROOF_LASTS: Duration = Duration::minutes(10);
 
 /// Answers other origins, but only those an app names, and adds what every open route answers with.
 pub async fn stand(State(app): State<App>, mut request: Request, next: Next) -> Response {
+    if request.uri().path() == ABOUT {
+        // The same for everybody, and it says nothing about anybody. A star never comes with cookies.
+        let mut response = next.run(request).await;
+        response.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+        return response;
+    }
     if !is_open(request.uri().path()) {
         return next.run(request).await;
     }

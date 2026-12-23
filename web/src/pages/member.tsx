@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useParams } from "react-router";
-import api, { ask, Failure, once, type Schemas } from "../api";
+import api, { ask, Failure, once, type Schemas, sure } from "../api";
 import { age, date, local, money, month, phone } from "../format";
 import { everywhere, may, useSession } from "../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, Problem, TextButton, toast, Views } from "../ui";
@@ -163,7 +163,7 @@ function Note({ person: p, onClose }: { person: Person; onClose: () => void }) {
 function Edit({ person: p, onClose }: { person: Person; onClose: () => void }) {
   const client = useQueryClient();
   const clubs = useQuery({ queryKey: ["clubs"], queryFn: () => ask(api.GET("/v1/clubs")), staleTime: 300_000 });
-  const send = (version: number, body: Schemas["PersonChange"]) => ask(api.PATCH("/v1/people/{id}", { params: { path: { id: p.id }, header: { "If-Match": `"${version}"` } }, headers: once(), body }));
+  const send = (version: number, body: Schemas["PersonChange"]) => { const key = once(); return sure(() => api.PATCH("/v1/people/{id}", { params: { path: { id: p.id }, header: { "If-Match": `"${version}"` } }, headers: key, body })); };
   const fresh = () => { for (const key of ["person", "people", "audit", "timeline", "family"]) client.invalidateQueries({ queryKey: [key] }); };
   const save = useMutation({
     mutationFn: (form: FormData) => {

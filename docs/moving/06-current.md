@@ -43,6 +43,8 @@ Harbor holds it, changes nothing and tells you, when
 
 Open it, see why, and load it or leave it. When no delivery comes in twice the expected time, Harbor warns you, and every page goes on showing how old the data is.
 
+**Rights and birth dates always wait.** When a delivery gives somebody rights over another person or changes a birth date, the rest is loaded, and these wait under **Move data** on the page of that import. See [Load](../moving-in.md#4-load).
+
 ## How to check
 
 The step is done when the last three deliveries came in on time, whole, and with nothing refused that nobody explained.

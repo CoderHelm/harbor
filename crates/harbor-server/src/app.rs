@@ -23,7 +23,7 @@ use crate::hosted::Place;
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
 use crate::{
-    adults, billing, blocks, change, companies, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers,
+    adults, asks, billing, blocks, change, companies, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers,
     schedule, staff, updates, web,
 };
 
@@ -310,6 +310,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(mapping::file))
         .routes(routes!(imports::problems))
         .routes(routes!(imports::problems_file))
+        .routes(routes!(asks::waiting, asks::settle))
         .routes(routes!(owner::list))
         .routes(routes!(feeds::list))
         .routes(routes!(feeds::save))

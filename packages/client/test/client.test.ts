@@ -30,7 +30,7 @@ test("the key goes to public routes, and a member's token only to their own", as
   const { seen, fetch } = fake(json([]), json({}));
   const store = memory();
   store.setItem("harbor.hbp_x", JSON.stringify({ access: "a1", refresh: "r1", until: Date.now() + 1e6, scopes: ["profile"], visit: "v" }));
-  const harbor = createHarbor({ url: `${url}/`, key: "hbp_x", fetch, store });
+  const harbor = createHarbor({ url: `${url}/`, key: "hbp_x", fetch, store, device: false });
   await ask(harbor.api.GET("/v1/public/clubs"));
   await ask(harbor.api.GET("/v1/me"));
   assert.equal(seen[0]?.headers.get("x-harbor-key"), "hbp_x");
@@ -72,7 +72,7 @@ test("signing in uses PKCE, answers only its own question, and works once", asyn
   const store = memory();
   // Node has no sessionStorage of its own to lean on.
   Object.defineProperty(globalThis, "sessionStorage", { value: memory(), configurable: true });
-  const harbor = createHarbor({ url, key: "hbp_x", redirect, scopes: ["profile"], fetch, store });
+  const harbor = createHarbor({ url, key: "hbp_x", redirect, scopes: ["profile"], fetch, store, device: false });
   const to = new URL(await harbor.signIn.address({ from: "https://www.example.com/schedule" }));
   const ask1 = Object.fromEntries(to.searchParams);
   assert.deepEqual([to.pathname, ask1.client_id, ask1.redirect_uri, ask1.code_challenge_method, ask1.scope], ["/v1/oauth/authorize", "hbp_x", redirect, "S256", "profile"]);
@@ -97,14 +97,14 @@ test("many requests at once refresh once, and a refused refresh signs out", asyn
   const old = JSON.stringify({ access: "a0", refresh: "r0", until: 0, scopes: ["profile"], visit: "v" });
   store.setItem("harbor.hbp_x", old);
   const { seen, fetch } = fake(tokens(1), json({}));
-  const harbor = createHarbor({ url, key: "hbp_x", fetch, store });
+  const harbor = createHarbor({ url, key: "hbp_x", fetch, store, device: false });
   await Promise.all([1, 2, 3].map(() => ask(harbor.api.GET("/v1/me"))));
   assert.equal(seen.filter((s) => s.path === "/v1/oauth/token").length, 1);
   assert.equal(harbor.signIn.visit, "v");
 
   store.setItem("harbor.hbp_x", old);
   let told = 0;
-  const no = createHarbor({ url, key: "hbp_x", fetch: fake(json({ type: "invalid_grant" }, 400)).fetch, store });
+  const no = createHarbor({ url, key: "hbp_x", fetch: fake(json({ type: "invalid_grant" }, 400)).fetch, store, device: false });
   no.signIn.watch(() => told++);
   await assert.rejects(ask(no.api.GET("/v1/me")), { type: "signed_out" });
   assert.deepEqual([no.signIn.signedIn, told], [false, 1]);
@@ -112,7 +112,7 @@ test("many requests at once refresh once, and a refused refresh signs out", asyn
   // A dropped network is not a sign-out, and the refresh token is not sent twice.
   store.setItem("harbor.hbp_x", old);
   const off = fake(gone);
-  const dropped = createHarbor({ url, key: "hbp_x", fetch: off.fetch, store, retry });
+  const dropped = createHarbor({ url, key: "hbp_x", fetch: off.fetch, store, retry, device: false });
   await assert.rejects(ask(dropped.api.GET("/v1/me")), { type: "offline" });
   assert.deepEqual([dropped.signIn.signedIn, off.seen.length], [true, 1]);
 });
@@ -121,7 +121,7 @@ test("a token that was refused is replaced once, with the same key for the chang
   const store = memory();
   store.setItem("harbor.hbp_x", JSON.stringify({ access: "a0", refresh: "r0", until: Date.now() + 1e6, scopes: ["bookings"], visit: "v" }));
   const { seen, fetch } = fake(json({ type: "signed_out" }, 401), tokens(1), json({ id: "b1" }, 201));
-  const harbor = createHarbor({ url, key: "hbp_x", fetch, store });
+  const harbor = createHarbor({ url, key: "hbp_x", fetch, store, device: false });
   await ask(harbor.api.POST("/v1/me/bookings", { body: { class_id: "c1" } }));
   assert.deepEqual(seen.map((s) => s.headers.get("authorization")), ["Bearer a0", null, "Bearer a1"]);
   assert.equal(seen[0]?.headers.get("idempotency-key"), seen[2]?.headers.get("idempotency-key"));
@@ -185,41 +185,48 @@ test("tokens are tied to the phone, and every try has a proof of its own", async
   await assert.rejects(createHarbor({ ...options, open: other }).signIn.start(), { type: "wrong_issuer" });
 });
 
-test("a Harbor without an address gives tokens that are tied to nothing", async () => {
-  const nameless = json({ type: "address_needed" }, 404);
-  const { seen, fetch } = fake(nameless, json({ error: "address_needed" }, 400), tokens(1), json({}));
+test("an answer that does not say which Harbor it is from is not used", async () => {
   const open = async (address: string, to: string) => `${to}?code=c&state=${new URL(address).searchParams.get("state")}`;
-  const options = { url, key: "hbp_x", redirect, store: memory(), device: await phone(), open };
-  const harbor = createHarbor({ ...options, fetch });
-  assert.equal(await harbor.signIn.start(), true);
-  await ask(harbor.api.GET("/v1/me"));
-  assert.deepEqual(seen.map((s) => [s.headers.has("dpop"), s.headers.get("authorization")]), [[false, null], [true, null], [false, null], [false, "Bearer a1"]]);
-  // Every other Harbor says who it is. An answer that does not is somebody else's, and its code is not used.
   for (const about of [json({ issuer: url }), json({}, 404), gone]) {
     const { seen, fetch } = fake(about, tokens(1));
-    await assert.rejects(createHarbor({ ...options, store: memory(), fetch }).signIn.start(), { type: "wrong_issuer" });
+    await assert.rejects(createHarbor({ url, key: "hbp_x", redirect, store: memory(), device: await phone(), open, fetch }).signIn.start(), { type: "wrong_issuer" });
     assert.equal(seen.filter((s) => s.path === "/v1/oauth/token").length, 0);
   }
 });
 
-test("an app can refuse tokens that anybody can use who reads them", async () => {
-  const open = async (address: string, to: string) => `${to}?code=c&iss=${url}&state=${new URL(address).searchParams.get("state")}`;
-  const options = { url, key: "hbp_x", redirect, open, tiedOnly: true };
-  for (const [device, answers, type] of [
-    [await phone(), [json({ type: "address_needed", error: "address_needed" }, 400), tokens(1)], "address_needed"],
-    [await phone(), [tokens(1)], "not_tied"],
-    [false, [tokens(1)], "no_key"],
+test("nobody gets tokens that are tied to nothing unless the app asks for them", async () => {
+  const nameless = json({ type: "address_needed" }, 404);
+  const good = async (address: string, to: string) => `${to}?code=c&iss=${url}&state=${new URL(address).searchParams.get("state")}`;
+  // What a Harbor without an address answers, before the member has typed anything.
+  const refused = async (address: string, to: string) => `${to}?error=address_needed&error_description=No.&state=${new URL(address).searchParams.get("state")}`;
+  const options = { url, key: "hbp_x", redirect };
+  for (const [open, device, answers, type, asked] of [
+    [refused, await phone(), [nameless, tokens(1)], "address_needed", 0],
+    [good, await phone(), [json({ type: "address_needed", error: "address_needed" }, 400), tokens(1)], "address_needed", 1],
+    [good, await phone(), [tokens(1)], "not_tied", 1],
+    // Node keeps no key, like a browser without a place for one. The member is not sent away first.
+    [good, undefined, [tokens(1)], "no_key", 0],
   ] as const) {
-    const [store, { fetch }] = [memory(), fake(...answers)];
-    await assert.rejects(createHarbor({ ...options, device, store, fetch }).signIn.start(), { type });
+    const [store, { seen, fetch }] = [memory(), fake(...answers)];
+    await assert.rejects(createHarbor({ ...options, open, device, store, fetch }).signIn.start(), { type });
     assert.equal(store.getItem("harbor.hbp_x"), null);
+    assert.equal(seen.filter((s) => s.path === "/v1/oauth/token").length, asked, type);
   }
+  // Said in so many words, it works, also without an address.
+  const open = async (address: string, to: string) => `${to}?code=c&state=${new URL(address).searchParams.get("state")}`;
+  const [store, { seen, fetch }] = [memory(), fake(nameless, tokens(1), json({}))];
+  const plain = createHarbor({ ...options, open, device: false, store, fetch });
+  assert.equal(await plain.signIn.start(), true);
+  await ask(plain.api.GET("/v1/me"));
+  assert.deepEqual(seen.map((s) => [s.headers.has("dpop"), s.headers.get("authorization")]), [[false, null], [false, null], [false, "Bearer a1"]]);
+  // And what is kept from then is no sign-in for an app that wants them tied.
+  assert.equal(createHarbor({ ...options, open, device: await phone(), store, fetch }).signIn.signedIn, false);
 });
 
 test("signing out ends it here even when the network is gone", async () => {
   const store = memory();
   store.setItem("harbor.hbp_x", JSON.stringify({ access: "a0", refresh: "r0", until: Date.now() + 1e6, scopes: [], visit: "v" }));
-  const harbor = createHarbor({ url, key: "hbp_x", fetch: fake(gone).fetch, store });
+  const harbor = createHarbor({ url, key: "hbp_x", fetch: fake(gone).fetch, store, device: false });
   await harbor.signIn.signOut();
   assert.equal(harbor.signIn.signedIn, false);
 });

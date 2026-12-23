@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import api, { ask, Failure, once, type Schemas } from "../api";
+import api, { Failure, once, type Schemas, sure } from "../api";
 import { useMay } from "../session";
 import { Button, Choose, Dialog, Failed, Field, TextButton, toast } from "../ui";
 
@@ -26,7 +26,7 @@ function Say({ person: p, onClose }: { person: Who; onClose: () => void }) {
   const say = useMutation({
     mutationFn: (form: FormData) => {
       const said = form.get("adult");
-      return ask(api.PUT("/v1/people/{id}/adult", { params: { path: { id: p.id } }, headers: key, body: { adult: said === "" ? null : said === "yes", how: String(form.get("how") ?? "") } }));
+      return sure(() => api.PUT("/v1/people/{id}/adult", { params: { path: { id: p.id } }, headers: key, body: { adult: said === "" ? null : said === "yes", how: String(form.get("how") ?? "") } }));
     },
     onSuccess: () => { for (const k of ["person", "people", "audit", "sign-ins"]) client.invalidateQueries({ queryKey: [k] }); toast("Saved."); onClose(); },
     onError: () => Object.assign(key, once()),

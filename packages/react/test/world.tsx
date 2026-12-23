@@ -77,7 +77,7 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
     const scopes = options.scopes ?? ["profile", "bookings", "membership", "documents", "billing"];
     store.setItem("harbor.hbp_x", JSON.stringify({ access: "a", refresh: "r", until: Date.now() + 1e7, scopes, visit: "v" }));
   }
-  const harbor: Harbor = createHarbor({ url: "https://harbor.example.com", key: "hbp_x", redirect: "https://www.example.com/account", store, fetch: fetch as typeof globalThis.fetch, retry: { tries: 1 } });
+  const harbor: Harbor = createHarbor({ url: "https://harbor.example.com", key: "hbp_x", redirect: "https://www.example.com/account", store, fetch: fetch as typeof globalThis.fetch, retry: { tries: 1 }, device: false });
   const went: string[] = [];
   const Wrap = ({ children, ...rest }: Partial<HarborProviderProps> & { children?: ReactNode }) => (
     <HarborProvider harbor={harbor} navigate={(to) => went.push(to)} {...rest}>{children}</HarborProvider>

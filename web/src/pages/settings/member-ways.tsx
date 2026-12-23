@@ -181,7 +181,7 @@ export function ChangedEmails() {
       {open && (
         <Dialog title={`Is ${open.email} right?`} onClose={() => setOpen(undefined)}>
           <form noValidate onSubmit={(e) => { e.preventDefault(); if (!settle.isPending) settle.mutate(open); }}>
-            <p>Check it with {open.name} in person. If it is wrong, put the right one on their page first.</p>
+            <p>Check it with {open.name} in person. If it is wrong, put the right one on their page first, and settle it then. This settles every change of their email up to now, and they can sign in again.</p>
             <Field label="How you know" hint="Such as: came to the desk with a passport." maxLength={200} value={how} error={wrong} onChange={(e) => setHow(e.target.value)} />
             {settle.error && !wrong && <Failed error={settle.error} />}
             <footer><Button onClick={() => setOpen(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={settle.isPending}>It is right</Button></footer>

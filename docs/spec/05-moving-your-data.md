@@ -14,6 +14,7 @@ Changing a member system is frightening because it touches money and doors on th
 - **A bad row never blocks a good one.** It is refused with a reason, along with rows that depend on it, and listed for fixing. Good rows load.
 - **Work done in Harbor is not lost.** If staff changed a record after it was loaded, a later import leaves it alone and reports it. Overwriting is a deliberate choice.
 - **A removed card stays removed.** A way to pay that was removed in Harbor is not in an export, and no import brings it back, not even one that overwrites. The member can store it again.
+- **A person decides about rights.** Rights over somebody, another birth date for somebody who has one, and that somebody is an adult can open a sign-in or an account. Somebody who signed in within the last ten minutes, and may edit members at every club, brings them in with the load. In a load by anybody or anything else they wait on the page of the import, and the rest is loaded. Until then what is in Harbor stays, and a new tie is there without a right.
 - **Nothing is deleted.** A row that disappears from a newer folder is reported.
 - **Every row is accounted for.** After a load, reconcile proves that rows in the files equal rows loaded plus rows refused, and that money agrees by club and currency.
 - **No card numbers.** Payment methods move as the payment provider's references. A value that looks like a card number is refused, and never written to the database or a log.

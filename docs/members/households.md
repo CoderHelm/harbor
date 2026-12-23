@@ -19,7 +19,7 @@ Two things are kept apart. A **household** says who belongs together. **Who may 
 3. Find the person and choose what they are: main contact, partner, child or other.
 4. Press **Add**.
 
-If they are in another household, tick **Leaves the household they are in now**.
+If they are in another household, tick **Leaves the household they are in now**. If they may act for a child there, Harbor asks whether **these rights end too**.
 
 To take somebody out, open the menu beside them and choose **Take out of the household**. What they may do for the others stays. When it is about a child, Harbor asks whether **these rights end too**.
 

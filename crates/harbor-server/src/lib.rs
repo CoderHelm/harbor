@@ -8,6 +8,7 @@ pub fn version() -> String {
 pub mod address;
 pub mod adults;
 pub mod app;
+pub mod asks;
 pub mod auth;
 #[cfg(feature = "aws")]
 pub mod aws;

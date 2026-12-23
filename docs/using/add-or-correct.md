@@ -22,7 +22,7 @@ This makes a record and sells nothing. To sell, see [Sell a membership](../membe
 
 1. Open the person and press **Edit details**.
 2. Change the name, the name they go by, the birth date or the home club.
-3. Press **Save changes**.
+3. Press **Save changes**. If you change a birth date that was there already, Harbor may ask you to sign in again first.
 
 ![The box for editing details, with name, birth date and home club](../images/edit-light.webp)
 
@@ -36,6 +36,8 @@ An email is also how a member signs in, so a wrong one lets somebody else in. Ch
 4. Press **Save**. Harbor may ask you to sign in again first.
 
 Harbor writes to the old email, and whoever reads it can say that it was not them. Then nobody can sign in as this person until it is settled under **Settings**, **Members' sign-in**, **Changed emails**. The member cannot pay online until they have signed in with the new one.
+
+When the person is known at a club you do not work at, that club has to agree, because the email signs them in there too. Harbor names the clubs you may see. Ask somebody who can edit members at all of them.
 
 A phone number is given when somebody is added.
 

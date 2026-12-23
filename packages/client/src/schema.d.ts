@@ -1304,7 +1304,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say that the email on record now is right. If the member was kept out, they can sign in again. */
+        /**
+         * Say that the emails on record now are right. It settles every change of this member that is still open, so put the email
+         *     right first. If they were kept out, they can sign in again.
+         */
         post: operations["settleEmailChange"];
         delete?: never;
         options?: never;
@@ -1495,7 +1498,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change someone's role in a household. Making someone the main contact replaces the one before. */
+        /**
+         * Change someone's role in a household. Making someone the main contact replaces the one before. Where it makes an adult
+         *     of somebody who counts as a child, it takes a person who signed in within the last ten minutes.
+         */
         patch: operations["changeHouseholdRole"];
         trace?: never;
     };
@@ -1645,7 +1651,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Load what was checked. Read the import again until it is `done`. */
+        /**
+         * Load what was checked. Read the import again until it is `done`. Rights over somebody, a birth date in place of another
+         *     and whatever makes an adult of a child are loaded for a person who looks after people at every club and signed in within
+         *     the last ten minutes. For anybody else, such as a key, the rest is loaded and these wait. See `importWaiting`.
+         */
         post: operations["loadImport"];
         delete?: never;
         options?: never;
@@ -1733,6 +1743,27 @@ export interface paths {
         get: operations["importProblemsFile"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/imports/{id}/waiting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Rights over somebody and birth dates that an import brought and that wait for a person to allow them, 100 at a time. */
+        get: operations["importWaiting"];
+        put?: never;
+        /**
+         * Allow what waits of an import, or leave it out. A person who signed in within the last ten minutes does this, at a club that knows
+         *     everybody it is about.
+         */
+        post: operations["settleImportWaiting"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3573,7 +3604,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a person. Needs `If-Match` with the version you read. */
+        /**
+         * Change a person. Needs `If-Match` with the version you read. Another birth date than the one that is there, and anything
+         *     that makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes.
+         */
         patch: operations["changePerson"];
         trace?: never;
     };
@@ -3585,7 +3619,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Say whether somebody without a birth date is an adult. A birth date written down later counts for more. */
+        /**
+         * Say whether somebody without a birth date is an adult. A birth date written down later counts for more.
+         *     Anything but "no" may let them sign in, so a person who signed in within the last ten minutes says it.
+         */
         put: operations["sayAdult"];
         post?: never;
         delete?: never;
@@ -3638,7 +3675,8 @@ export interface paths {
         get?: never;
         /**
          * Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on
-         *     it end, and money online waits until somebody signs in with the new one. A person who signed in within the last ten minutes does this.
+         *     it end, and money online waits until somebody signs in with the new one. A person who
+         *     signed in within the last ten minutes does this, and only one who looks after members at every club that knows this one.
          */
         put: operations["changeEmail"];
         post?: never;
@@ -3743,7 +3781,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Where a member is signed in now. */
+        /** Where a member is signed in. For somebody who is kept from signing in, that is where they are signed in again when that ends. */
         get: operations["listMemberSignIns"];
         put?: never;
         post?: never;
@@ -5250,6 +5288,11 @@ export interface components {
             state: string;
             why: string;
         };
+        AskProblem: {
+            detail: string;
+            /** Format: uuid */
+            id: string;
+        };
         Asks: {
             asks: components["schemas"]["AskNow"][];
             /** @description What no provider can hand over, and why. */
@@ -5259,6 +5302,18 @@ export interface components {
             ][];
             /** @description A letter to the current provider with what is still wanted. */
             letter: string;
+        };
+        AsksDone: {
+            /** @description Those that wait on, with the reason. */
+            refused: components["schemas"]["AskProblem"][];
+            /** Format: int64 */
+            settled: number;
+        };
+        AsksSettled: {
+            /** @description False leaves them out, and what is in Harbor stays. */
+            allow: boolean;
+            /** @description Up to 100, as `importWaiting` gives them. */
+            ids: string[];
         };
         Assign: {
             /** Format: uuid */
@@ -7058,10 +7113,31 @@ export interface components {
              * @description When the export was made in the other system.
              */
             taken_at?: string | null;
+            /**
+             * Format: int64
+             * @description Rights over somebody and birth dates that wait for a person to allow them.
+             */
+            waiting: number;
             /** Format: int64 */
             warnings: number;
             /** @description Everything there was, or only what changed since the delivery before. */
             whole: boolean;
+        };
+        /** @description Something an import brought that waits for a person. */
+        ImportAsk: {
+            /** Format: uuid */
+            id: string;
+            person: string;
+            /**
+             * Format: uuid
+             * @description Whom it is about.
+             */
+            person_id: string;
+            /**
+             * @description What it would change, in words.
+             * @example Ada Moss can book for and pay for Ben Moss.
+             */
+            says: string;
         };
         ImportProblem: {
             column?: string | null;
@@ -7712,6 +7788,8 @@ export interface components {
              * @example Tidewater website
              */
             app: string;
+            /** @description It does nothing as long as this person is kept from signing in, and works again after that. */
+            blocked: boolean;
             /**
              * @description The browser and the device, as far as they are known.
              * @example Safari on iPhone
@@ -8342,6 +8420,8 @@ export interface components {
             qualification_id: string;
         };
         NewHome: {
+            /** @description Ties of this person that end with it, as when they are taken out. */
+            end_ties?: string[];
             /** @description Leave the household they are in now. */
             leave_others?: boolean;
             name: string;
@@ -8352,6 +8432,8 @@ export interface components {
             person_id: string;
         };
         NewHomePerson: {
+            /** @description Ties of this person that end with it, as when they are taken out. */
+            end_ties?: string[];
             /** @description Move them here: they leave the household they are in now. */
             leave_others?: boolean;
             /** Format: uuid */
@@ -17659,6 +17741,102 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    importWaiting: {
+        parameters: {
+            query?: {
+                /** @description The id of the last one you have. */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportAsk"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    settleImportWaiting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AsksSettled"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AsksDone"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -72,6 +72,8 @@ A member can take it back at any time, and your next refresh answers `invalid_gr
 - [ ] Redirect addresses are on `https`, or are links your phone app owns.
 - [ ] The secret is in your server's secret store, and not in the code or a page. To change it, make a new one: the old one works for another day. If somebody saw it, tick **Stop the old one now**.
 - [ ] Your cookie has `Secure`, `HttpOnly` and `SameSite`, and your site changes nothing on a `GET`.
+- [ ] Your host sends a `Content-Security-Policy` header with `frame-ancestors 'none'`, also for files that a build tool made.
+- [ ] Only `invalid_grant` signs somebody out on your site. When Harbor does not answer, keep the sign-in and try again.
 - [ ] You refresh once at a time, also when you run several copies of your server.
 - [ ] You handle `prove_again` and `invalid_grant`. To try them, wait ten minutes, and sign the member out in Harbor.
 - [ ] Tokens, codes and secrets are not in your logs. Harbor's begin with `hbm_` and `hbc_`, so a search finds them.

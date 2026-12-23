@@ -22,14 +22,10 @@ export type SignInOptions = {
   attempts?: Store;
   /**
    * The key tokens are tied to. In a browser one is made when left out. A phone app gives one from
-   * the phone's own key store. `false` for tokens that are tied to nothing.
+   * the phone's own key store. Nobody can sign in where there is no key, or on a Harbor that has not
+   * saved its own address. `false` asks for tokens that are tied to nothing, which work for anybody who copies them.
    */
   device?: DeviceKey | false;
-  /**
-   * Refuses tokens that are tied to no key, so that nobody gets one who can only read what this browser keeps. Signing in
-   * then fails on a Harbor that has not saved its own address, and in a browser that can keep no key.
-   */
-  tiedOnly?: boolean;
   /**
    * For a phone app: opens the page in the system's sign-in browser, and answers with the address it
    * came back to, or null when the member closed it. `start` then finishes the sign-in by itself.
@@ -158,6 +154,10 @@ export class SignIn {
   async address(options: Start = {}): Promise<string> {
     const redirect = options.redirect ?? this.#options.redirect;
     if (!redirect) throw new HarborError({ type: "no_redirect", detail: "Set `redirect` to one of the app's redirect addresses." });
+    const device = await this.#key();
+    if (!device && this.#options.device !== false) {
+      throw new HarborError({ type: "no_key", detail: "This browser cannot keep a key, so nobody can sign in here. A private window can be the reason." });
+    }
     const attempt: Attempt = { verifier: this.#random(), state: this.#random(), from: options.from ?? "", redirect };
     await this.#tab().setItem(`${this.#name}.attempt`, JSON.stringify(attempt));
     const challenge = url64(await this.#crypto.digest(bytes(attempt.verifier)));
@@ -166,7 +166,6 @@ export class SignIn {
     for (const [name, value] of Object.entries(all)) to.searchParams.set(name, value);
     if (this.#options.scopes) to.searchParams.set("scope", this.#options.scopes.join(" "));
     if (options.again) to.searchParams.set("prompt", "login");
-    const device = await this.#key();
     if (device) to.searchParams.set("dpop_jkt", await thumbprint(device, this.#crypto));
     return to.href;
   }
@@ -271,13 +270,10 @@ export class SignIn {
   }
 
   async #ask(fields: Record<string, string>, visit: string, tie: boolean): Promise<Tokens> {
-    if (this.#options.tiedOnly && !(tie && (await this.#key()))) {
-      throw new HarborError({ type: "no_key", detail: "This browser cannot keep a key, so nobody can sign in here." });
-    }
+    const device = tie ? await this.#key() : null;
     let response: Response;
     let body: Record<string, unknown> | null;
     for (let left = 2; ; left--) {
-      const device = tie ? await this.#key() : null;
       const url = new URL("/v1/oauth/token", this.#options.url).href;
       const headers: Record<string, string> = device ? { dpop: await proof(device, this.#crypto, { method: "POST", url, nonce: this.#nonce }) } : {};
       try {
@@ -287,14 +283,10 @@ export class SignIn {
       }
       this.#hear(response);
       body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-      if (!device || left === 0) break;
-      if (body?.error === "use_dpop_nonce") continue;
-      // This Harbor cannot tie tokens to a key yet.
-      if (body?.error === "address_needed" && fields.code !== undefined && !this.#options.tiedOnly) tie = false;
-      else break;
+      if (!device || left === 0 || body?.error !== "use_dpop_nonce") break;
     }
     if (!response.ok || !body) throw problemIn(body, response);
-    if (this.#options.tiedOnly && body.token_type !== "DPoP") throw new HarborError({ type: "not_tied", detail: "Harbor gave tokens that are tied to no key." });
+    if (this.#options.device !== false && body.token_type !== "DPoP") throw new HarborError({ type: "not_tied", detail: "Harbor gave tokens that are tied to no key." });
     return {
       access: String(body.access_token),
       refresh: String(body.refresh_token),
@@ -342,7 +334,8 @@ export class SignIn {
   #read(): Tokens | null {
     try {
       const kept = this.#slow ? this.#kept : this.#store.getItem(this.#name);
-      return JSON.parse((kept as string | null) ?? "null") as Tokens | null;
+      const tokens = JSON.parse((kept as string | null) ?? "null") as Tokens | null;
+      return tokens?.tied || this.#options.device === false ? tokens : null;
     } catch {
       return null;
     }

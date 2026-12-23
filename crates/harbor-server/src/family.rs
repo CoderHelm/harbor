@@ -225,7 +225,11 @@ async fn depart(db: &mut PgConnection, caller: &Caller, place: Uuid, name: &str)
     let (primary,): (Uuid,) =
         sqlx::query_as("SELECT primary_person_id FROM people.household WHERE id = $1 FOR UPDATE").bind(household).fetch_one(&mut *db).await?;
     match next {
-        Some((place, next)) if role == "primary" || primary == person => lead(db, household, place, next).await?,
+        Some((place, next)) if role == "primary" || primary == person => {
+            let was_child = !people::adult(db, next).await?;
+            lead(db, household, place, next).await?;
+            people::grows_up(db, caller, next, was_child).await?;
+        }
         _ => {
             sqlx::query("UPDATE people.household SET version = version + 1, updated_at = now() WHERE id = $1").bind(household).execute(&mut *db).await?;
         }
@@ -264,6 +268,9 @@ pub struct NewHome {
     /// Leave the household they are in now.
     #[serde(default)]
     pub leave_others: bool,
+    /// Ties of this person that end with it, as when they are taken out.
+    #[serde(default)]
+    pub end_ties: Vec<Uuid>,
 }
 
 /// Start a household.
@@ -281,6 +288,7 @@ pub async fn start(State(app): State<App>, caller: Caller, headers: HeaderMap, J
     if body.leave_others {
         leave_all(tx, &caller, body.person_id, &who).await?;
     }
+    end_of(tx, &caller, body.person_id, &body.end_ties, &clubs).await?;
     let id = Uuid::now_v7();
     sqlx::query("INSERT INTO people.household (id, name, primary_person_id) VALUES ($1, $2, $3)")
         .bind(id)
@@ -362,6 +370,9 @@ pub struct NewHomePerson {
     /// Move them here: they leave the household they are in now.
     #[serde(default)]
     pub leave_others: bool,
+    /// Ties of this person that end with it, as when they are taken out.
+    #[serde(default)]
+    pub end_ties: Vec<Uuid>,
 }
 
 /// Add someone to a household, or move them into it.
@@ -391,6 +402,7 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     if body.leave_others {
         leave_all(tx, &caller, body.person_id, &name).await?;
     }
+    end_of(tx, &caller, body.person_id, &body.end_ties, &clubs).await?;
     let place = Uuid::now_v7();
     sqlx::query("INSERT INTO people.household_member (id, household_id, person_id, role, joined_on) VALUES ($1, $2, $3, $4, platform.today(NULL))")
         .bind(place)
@@ -433,9 +445,10 @@ async fn place(db: &mut PgConnection, id: Uuid, expected: i32, clubs: &Option<Ve
     }
 }
 
-/// Change someone's role in a household. Making someone the main contact replaces the one before.
+/// Change someone's role in a household. Making someone the main contact replaces the one before. Where it makes an adult
+/// of somebody who counts as a child, it takes a person who signed in within the last ten minutes.
 #[utoipa::path(patch, path = "/v1/household-people/{id}", operation_id = "changeHouseholdRole", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RoleChange,
-    responses((status = 200, body = Home), (status = 409, body = Problem), (status = 412, body = Problem)))]
+    responses((status = 200, body = Home), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RoleChange>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
     let new = role(&body.role)?;
@@ -447,6 +460,7 @@ pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<
     let tx = &mut change.tx;
     let (household, person, old) = place(tx, id, expected, &clubs).await?;
     let name = full_name(tx, person).await?;
+    let was_child = !people::adult(tx, person).await?;
     if new == "primary" {
         lead(tx, household, id, person).await?;
     } else {
@@ -460,6 +474,7 @@ pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<
             .await?;
         sqlx::query("UPDATE people.household SET version = version + 1, updated_at = now() WHERE id = $1").bind(household).execute(&mut **tx).await?;
     }
+    people::grows_up(tx, &caller, person, was_child).await?;
     let made = home(tx, household).await?;
     let word = if new == "primary" { "main contact" } else { new };
     told(tx, &caller, "household.role_changed", &made, &[person], "Role in the household", format!("{name} is now {word} in {}.", made.name)).await?;
@@ -489,14 +504,7 @@ pub async fn leave(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let (_, person, _) = place(tx, id, expected, &clubs).await?;
     let name = full_name(tx, person).await?;
     let made = depart(tx, &caller, id, &name).await?;
-    for t in body.end_ties {
-        let t = tie(tx, t).await?;
-        our_tie(tx, &t, &clubs).await?;
-        if ![t.from_person_id, t.to_person_id].contains(&person) {
-            return Err(Error::not_found("tie"));
-        }
-        stop(tx, &caller, &t).await?;
-    }
+    end_of(tx, &caller, person, &body.end_ties, &clubs).await?;
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -542,7 +550,7 @@ fn rights(list: &[String]) -> Result<Vec<String>> {
     Ok(RIGHTS.iter().filter(|k| list.iter().any(|r| r == k.0)).map(|k| k.0.to_string()).collect())
 }
 
-fn in_words(rights: &[String]) -> String {
+pub(crate) fn in_words(rights: &[String]) -> String {
     let words: Vec<&str> = RIGHTS.iter().filter(|k| rights.iter().any(|r| r == k.0)).map(|k| k.1).collect();
     match words.as_slice() {
         [] => "act for".into(),
@@ -551,7 +559,7 @@ fn in_words(rights: &[String]) -> String {
     }
 }
 
-async fn tie(db: &mut PgConnection, id: Uuid) -> Result<TieMade> {
+pub(crate) async fn tie(db: &mut PgConnection, id: Uuid) -> Result<TieMade> {
     sqlx::query_as("SELECT id, version, from_person_id, to_person_id, kind, rights, ends_on FROM people.relationship WHERE id = $1 FOR UPDATE")
         .bind(id)
         .fetch_optional(db)
@@ -571,7 +579,7 @@ async fn our_tie(db: &mut PgConnection, t: &TieMade, clubs: &Option<Vec<Uuid>>) 
 }
 
 /// Both are known here. More rights over somebody is something only a club that knows them decides.
-async fn both_ours(db: &mut PgConnection, t: &TieMade, clubs: &Option<Vec<Uuid>>) -> Result<()> {
+pub(crate) async fn both_ours(db: &mut PgConnection, t: &TieMade, clubs: &Option<Vec<Uuid>>) -> Result<()> {
     let is: bool = sqlx::query_scalar("SELECT people.at_clubs($1, $3) AND people.at_clubs($2, $3)")
         .bind(t.from_person_id)
         .bind(t.to_person_id)
@@ -579,6 +587,19 @@ async fn both_ours(db: &mut PgConnection, t: &TieMade, clubs: &Option<Vec<Uuid>>
         .fetch_one(db)
         .await?;
     if is { Ok(()) } else { Err(Error::not_found("tie")) }
+}
+
+/// Ends the ties somebody named, which all have to be this person's.
+async fn end_of(tx: &mut PgConnection, caller: &Caller, person: Uuid, ties: &[Uuid], clubs: &Option<Vec<Uuid>>) -> Result<()> {
+    for id in ties {
+        let t = tie(tx, *id).await?;
+        our_tie(tx, &t, clubs).await?;
+        if ![t.from_person_id, t.to_person_id].contains(&person) {
+            return Err(Error::not_found("tie"));
+        }
+        stop(tx, caller, &t).await?;
+    }
+    Ok(())
 }
 
 /// No rights from this moment, whatever the day says.
@@ -594,7 +615,15 @@ async fn stop(tx: &mut PgConnection, caller: &Caller, before: &TieMade) -> Resul
     Ok(made)
 }
 
-async fn tie_told(db: &mut PgConnection, caller: &Caller, action: &str, t: &TieMade, before: Option<Value>, title: &str, says: String) -> Result<()> {
+pub(crate) async fn tie_told(
+    db: &mut PgConnection,
+    caller: &Caller,
+    action: &str,
+    t: &TieMade,
+    before: Option<Value>,
+    title: &str,
+    says: String,
+) -> Result<()> {
     let actor = caller.actor();
     for p in [t.from_person_id, t.to_person_id] {
         audit(
@@ -613,7 +642,7 @@ async fn tie_told(db: &mut PgConnection, caller: &Caller, action: &str, t: &TieM
 }
 
 /// Someone under 18 cannot sign or pay for another person.
-async fn old_enough(db: &mut PgConnection, person: Uuid, name: &str, rights: &[String]) -> Result<()> {
+pub(crate) async fn old_enough(db: &mut PgConnection, person: Uuid, name: &str, rights: &[String]) -> Result<()> {
     if !rights.iter().any(|r| r == "sign_for" || r == "pay_for") {
         return Ok(());
     }

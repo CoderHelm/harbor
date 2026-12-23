@@ -33,18 +33,18 @@ pub async fn tell(app: &App) -> Result<()> {
     }
     let own = Own::read(&app.pool).await?;
     for id in left {
-        let token = secret();
         // Taken first, so two copies of this program do not both send it.
         let take = format!(
-            "UPDATE members.email_change c SET taken_at = now(), tries = tries + 1, object_hash = $2 FROM people.person p WHERE c.id = $1 AND {DUE} AND p.id = c.person_id
-             RETURNING c.before, p.first_name"
+            "UPDATE members.email_change c SET taken_at = now(), tries = tries + 1, object_token = coalesce(object_token, $2) FROM people.person p WHERE c.id = $1 AND {DUE} AND p.id = c.person_id
+             RETURNING c.before, p.first_name, c.object_token"
         );
-        let row: Option<(Vec<String>, String)> = sqlx::query_as(crate::db::fixed(take)).bind(id).bind(hash(&token)).fetch_optional(&app.pool).await?;
-        let Some((before, name)) = row else { continue };
+        let row: Option<(Vec<String>, String, String)> = sqlx::query_as(crate::db::fixed(take)).bind(id).bind(secret()).fetch_optional(&app.pool).await?;
+        let Some((before, name, token)) = row else { continue };
+        sqlx::query("UPDATE members.email_change SET object_hash = $2 WHERE id = $1").bind(id).bind(hash(&token)).execute(&app.pool).await?;
         let link = own.address.as_ref().map(|a| format!("{a}/v1/oauth/not-me?token={token}"));
         match mail::send_change(app, id, &before, &name, link.as_deref()).await {
             Ok(()) => {
-                sqlx::query("UPDATE members.email_change SET told_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
+                sqlx::query("UPDATE members.email_change SET told_at = now(), object_token = NULL WHERE id = $1").bind(id).execute(&app.pool).await?;
             }
             // The next one may still go out.
             Err(e) => tracing::error!(error = %e, change = %id, "could not tell an email that there is another one now"),

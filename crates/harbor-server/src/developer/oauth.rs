@@ -134,7 +134,11 @@ pub async fn authorize(State(app): State<App>, from: Address, headers: HeaderMap
     if q.code_challenge_method.as_deref() != Some("S256") || !BASE64_URL_SAFE_NO_PAD.decode(&challenge).is_ok_and(|b| b.len() == 32) {
         return back("invalid_request", "Send code_challenge with code_challenge_method=S256.");
     }
-    let key_print = q.dpop_jkt.filter(|k| !k.is_empty() && own.address.is_some());
+    let key_print = q.dpop_jkt.filter(|k| !k.is_empty());
+    if key_print.is_some() && own.address.is_none() {
+        // Said before the member types anything, because no token can be tied to the key afterwards.
+        return back("address_needed", "Harbor does not know its own address yet. Somebody who looks after its settings has to save it.");
+    }
     if key_print.as_ref().is_some_and(|k| !BASE64_URL_SAFE_NO_PAD.decode(k).is_ok_and(|b| b.len() == 32)) {
         return back("invalid_request", "dpop_jkt has to be the SHA-256 thumbprint of a key.");
     }
@@ -324,8 +328,8 @@ pub struct PasswordForm {
     password: String,
 }
 
-/// How long a wrong password takes at least where the system the club comes from may have to be asked, so that
-/// the time tells nobody whether it was.
+/// How long a wrong password takes where the system the club comes from may have to be asked, whether it was or not, so
+/// that the time tells nobody. That system has what is left of it.
 const OLD_SYSTEM: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Takes a password. The answer is the same whether nobody has the email, nobody has a password or it is wrong.
@@ -365,7 +369,7 @@ pub async fn password(
         // Two people with one email and one password cannot be told apart, so they use a code.
         [one] => (Some(*one), "password"),
         [] if ways.old_password => match old {
-            Some(Extension(old)) => (old_password(&app, &old, &email, typed).await?, "old_password"),
+            Some(Extension(old)) => (old_password(&app, &old, &email, typed, began + OLD_SYSTEM).await?, "old_password"),
             None => (None, ""),
         },
         _ => (None, ""),
@@ -404,7 +408,7 @@ pub async fn password(
 
 /// Shows the password to the system the club comes from: for people who have none here, five times at most, and
 /// never again once it was right.
-async fn old_password(app: &App, old: &Old, email: &str, password: &str) -> Result<Option<Uuid>> {
+async fn old_password(app: &App, old: &Old, email: &str, password: &str, until: tokio::time::Instant) -> Result<Option<Uuid>> {
     let people: Vec<Uuid> = adults(&mut *app.pool.acquire().await?, email).await?.into_iter().map(|p| p.0).collect();
     let people: Vec<Uuid> = sqlx::query_scalar(
         "INSERT INTO members.old_password AS o (person_id) SELECT unnest($1::uuid[]) EXCEPT SELECT person_id FROM members.password
@@ -416,7 +420,7 @@ async fn old_password(app: &App, old: &Old, email: &str, password: &str) -> Resu
     if people.is_empty() || password.is_empty() {
         return Ok(None);
     }
-    let person = match tokio::time::timeout(OLD_SYSTEM, old.who(email, password, &people)).await {
+    let person = match tokio::time::timeout_at(until, old.who(email, password, &people)).await {
         Ok(Ok(person)) => person.filter(|p| people.contains(p)),
         Ok(Err(e)) => {
             tracing::warn!(error = %e, "the system the club comes from could not check a password");
@@ -461,7 +465,7 @@ pub async fn passkey_ask(State(app): State<App>, from: Address, headers: HeaderM
     count(&app.pool, None, &limits::SIGN_IN, &from.counted()).await?;
     let Ok(Form(form)) = form else { return Err(refuse(400, "invalid", "This page has run out.")) };
     let gone = || refuse(400, "gone", "This page has run out.");
-    let (a, _) = attempt(&app, &headers, form.attempt).await?.ok_or_else(gone)?;
+    let (a, site) = attempt(&app, &headers, form.attempt).await?.ok_or_else(gone)?;
     let mut tx = app.pool.begin().await?;
     if !Ways::read(&mut tx).await?.passkeys {
         return Err(passkeys::off());
@@ -470,6 +474,10 @@ pub async fn passkey_ask(State(app): State<App>, from: Address, headers: HeaderM
     let (ask, state) = match (&a.email, a.person_id) {
         _ if !a.answered => passkeys::ask_for_one(&own)?,
         (Some(email), Some(person)) if a.proven && strong(&mut tx, person, email, &a.ways).await? => {
+            if !still(&mut tx, a.id, person, site.as_ref()).await? {
+                tx.commit().await?;
+                return Err(gone());
+            }
             passkeys::ask_for_new(&mut tx, &own, person, email).await?
         }
         _ => return Err(gone()),
@@ -503,6 +511,10 @@ pub async fn passkey(State(app): State<App>, from: Address, headers: HeaderMap, 
     let own = Own::read_with(&mut tx).await?;
     if a.answered {
         let (Some(email), Some(person), true) = (&a.email, a.person_id, a.proven) else { return Ok(over()) };
+        if !still(&mut tx, a.id, person, site.as_ref()).await? {
+            tx.commit().await?;
+            return Ok(over());
+        }
         let good = strong(&mut tx, person, email, &a.ways).await?;
         let kept = match state {
             Some(state) if good => passkeys::keep_new(&mut tx, &own, state, person, email, &device(&headers), &form.credential).await?,
@@ -645,6 +657,9 @@ pub async fn go_on(app: &App, tx: &mut PgConnection, headers: &HeaderMap, id: Uu
             one
         }
     };
+    if !still(tx, a.id, person, site.as_ref()).await? {
+        return Ok(over());
+    }
     let good = strong(tx, person, &email, &a.ways).await?;
     // The account at a provider that this attempt began with is theirs from now on.
     if let Some(found) = a.found.as_ref().filter(|_| good) {
@@ -715,6 +730,10 @@ pub async fn carry_on(State(app): State<App>, headers: HeaderMap, form: Result<F
             return answer(&a.redirect, &own, &[("error", "access_denied"), ("error_description", "The member did not agree."), ("state", &a.state)]);
         }
         "yes" => {
+            if !still(&mut tx, a.id, person, site.as_ref()).await? {
+                tx.commit().await?;
+                return Ok(over());
+            }
             sqlx::query(
                 "INSERT INTO members.consent AS c (person_id, app_id, scopes) SELECT $1, id, $3 FROM members.app WHERE id = $2 AND ended_at IS NULL
                  ON CONFLICT (person_id, app_id) DO UPDATE SET agreed_at = now(), scopes = ARRAY(SELECT DISTINCT unnest(c.scopes || excluded.scopes) ORDER BY 1)",
@@ -943,6 +962,30 @@ pub async fn person(State(app): State<App>, headers: HeaderMap, form: Result<For
     Ok(response)
 }
 
+/// Whether somebody who has proven who they are may still sign in with it, asked before anything is kept for them.
+/// Holds their record, so whoever signs them out everywhere after this waits and ends what was kept. Ends the attempt if not.
+async fn still(tx: &mut PgConnection, attempt: Uuid, person: Uuid, site: Option<&Site>) -> Result<bool> {
+    // Always the attempt first, so that two of the same one never wait for each other.
+    sqlx::query("SELECT 1 FROM members.attempt WHERE id = $1 FOR UPDATE").bind(attempt).execute(&mut *tx).await?;
+    sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR SHARE").bind(person).execute(&mut *tx).await?;
+    // A statement of its own, after the lock: in the one before, the rule would still read the record as it was.
+    let (may, over_now): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM people.person p WHERE p.id = $1 AND people.may_sign_in(p)),
+           EXISTS (SELECT 1 FROM members.signed_out o JOIN members.attempt a ON a.id = $2 WHERE o.person_id = $1 AND o.at >= a.proven_at)",
+    )
+    .bind(person)
+    .bind(attempt)
+    .fetch_one(&mut *tx)
+    .await?;
+    if may && !over_now {
+        return Ok(true);
+    }
+    let why = if may { "they were signed out everywhere in the meantime" } else { "they are kept from signing in" };
+    refused(tx, &sign_in(), attempt, person, site, why).await?;
+    sqlx::query("UPDATE members.attempt SET ended_at = now() WHERE id = $1 AND ended_at IS NULL").bind(attempt).execute(tx).await?;
+    Ok(false)
+}
+
 /// Sends the member back to the app with a code that works once, or on to Harbor's own page.
 async fn finish(app: &App, tx: &mut PgConnection, a: &Attempt, email: &str, person: Uuid, headers: &HeaderMap) -> Result<Response> {
     let ended = sqlx::query(
@@ -969,22 +1012,11 @@ async fn finish(app: &App, tx: &mut PgConnection, a: &Attempt, email: &str, pers
     .bind(email)
     .fetch_optional(&mut *tx)
     .await?;
-    // A statement of its own, after the lock: in the one before, the rule would still read the record as it was.
-    let (may, over_now): (bool, bool) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM people.person p WHERE p.id = $1 AND people.may_sign_in(p)),
-           EXISTS (SELECT 1 FROM members.signed_out o JOIN members.attempt a ON a.id = $2 WHERE o.person_id = $1 AND o.at >= a.proven_at)",
-    )
-    .bind(person)
-    .bind(a.id)
-    .fetch_one(&mut *tx)
-    .await?;
-    let Some(name) = stands.filter(|_| may && !over_now) else {
-        let why = match (may, over_now) {
-            (false, _) => "they are kept from signing in",
-            (_, true) => "they were signed out everywhere in the meantime",
-            _ => "the email is not theirs any more",
-        };
-        refused(tx, &sign_in(), a.id, person, site.as_ref(), why).await?;
+    if !still(tx, a.id, person, site.as_ref()).await? {
+        return Ok(over());
+    }
+    let Some(name) = stands else {
+        refused(tx, &sign_in(), a.id, person, site.as_ref(), "the email is not theirs any more").await?;
         return Ok(over());
     };
     let actor = json!({ "kind": "member", "id": person, "name": name, "app_id": a.app_id });

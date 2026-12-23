@@ -74,6 +74,42 @@ test("whoever moves out is asked about their rights over a child", async ({ page
   await expect(page.getByText(/^Nobody may book, pay or sign for Wren/)).toBeVisible();
 });
 
+test("whoever is moved to another household is asked about the children they leave", async ({ page }) => {
+  const now = Date.now(), club = await clubCalled(page, "Tidewater Harbour");
+  const parent = await someone(page, "Quay"), other = await someone(page, "Mole");
+  const child = await add<Row>(page, "/v1/people", { first_name: "Yara", last_name: `Quay ${now}`, birth_date: `${new Date().getUTCFullYear() - 8}-01-01`, home_club_id: club });
+  const home = await add<{ id: string; version: number }>(page, "/v1/households", { name: "Quay household", person_id: child.id });
+  const joined = await page.request.post(`/v1/households/${home.id}/people`, { headers: { "x-harbor-request": "1", "if-match": `"${home.version}"` }, data: { person_id: parent.id, role: "primary" } });
+  expect(joined.ok(), await joined.text()).toBe(true);
+  await add(page, "/v1/relationships", { from_person_id: parent.id, to_person_id: child.id, kind: "guardian", rights: ["book_for", "pick_up"], ends_on: null });
+  await add(page, "/v1/households", { name: "Mole household", person_id: other.id });
+
+  await page.goto(`/members/${other.id}/household`);
+  await page.getByRole("button", { name: "Add a person" }).click();
+  const box = page.getByRole("dialog");
+  await box.getByLabel("Who").fill(parent.last_name);
+  await page.getByRole("option", { name: new RegExp(`Wren ${parent.last_name}`) }).click();
+  await box.getByLabel("Role").selectOption("partner");
+  await expect(box.getByText(`Wren ${parent.last_name} may act for Yara Quay ${now}. That stays when somebody moves out, unless you end it here.`)).toBeVisible();
+  await expect(box.getByLabel("End these rights too")).toBeChecked();
+  // Staying in the first one ends nothing.
+  await box.getByLabel("Leaves the household they are in now").uncheck();
+  await expect(box.getByLabel("End these rights too")).toHaveCount(0);
+  await box.getByLabel("Leaves the household they are in now").check();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    for (const width of [1440, 1024, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.screenshot({ path: `shots/moving-household-${width}-${colorScheme}.png` });
+    }
+    await accessible(page);
+  }
+  await box.getByRole("button", { name: /^Add Wren/ }).click();
+  await expect(box).toBeHidden();
+  await page.goto(`/members/${child.id}/household`);
+  await expect(page.getByText(/^Nobody may book, pay or sign for Yara/)).toBeVisible();
+});
+
 // One of these is on another day than the club at any hour.
 for (const timezoneId of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
   test.describe(() => {

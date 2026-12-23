@@ -9,6 +9,16 @@ also: spa single page react native expo ios android mobile dpop web view deep li
 
 The client of Harbor does all of it: it makes a key on the device, sends the member to Harbor's page and keeps the tokens fresh. The tokens work only with that key.
 
+Where that is not possible, nobody is signed in, and you get an error instead of weaker tokens:
+
+| `type` | Why | What to do |
+| --- | --- | --- |
+| `no_key` | This browser can keep no key. Some do not in a private window | Say so, and offer another browser |
+| `address_needed` | Harbor does not know its own address, so it cannot say what a proof is for | Save it under **Settings**, **Members' sign-in** |
+| `not_tied` | Harbor answered with tokens that are tied to nothing | Update Harbor, and look for a proxy that drops the `DPoP` header |
+
+To sign members in without a key, write `device: false`. The tokens then work for anybody who copies them, for as long as the sign-in lasts. On a Harbor where staff ticked **Tie every sign-in to the device**, that is refused.
+
 > [!WARNING]
 > Nobody independent has checked the security of members' sign-in. Use it with invented members, and not with those of a club. [The design](../spec/18-member-sign-in.md) has the reasons, the threats and what was tested.
 
@@ -84,7 +94,7 @@ const harbor = createHarbor({
 await harbor.signIn.start(); // true when somebody signed in
 ```
 
-- Set `tiedOnly: true` to refuse tokens that are tied to no key. Without it, a Harbor that has not saved its own address, or a browser that can keep no key, gets tokens that work for anybody who copies them. It is there for websites too.
+- Give a `device` that signs inside the phone's key store. The client cannot make one there by itself, and without it `start` ends with `no_key`.
 - Never use a web view. Your app could read what is typed there, and passkeys do not work in it.
 - Use a link that your app owns (universal links on iOS, app links on Android). Another app can claim a scheme such as `com.example.app:/back`. If you have to use one, the code is still of no use to that app, since it has neither the verifier nor the key.
 - Passkeys need nothing in your app, because the page is Harbor's and is open in the system's browser.

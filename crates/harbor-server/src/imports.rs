@@ -21,6 +21,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::{App, Job};
+use crate::asks;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, Secret, audit, event};
 use crate::db::fixed;
@@ -417,6 +418,12 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             ON CONFLICT (id) DO UPDATE SET person_id = excluded.person_id, system = excluded.system, value = excluded.value,
               version = t.version + 1, updated_at = now() RETURNING id, version"],
         "contacts" => &[
+            // A row that becomes somebody else's, or says something else, leaves behind the email it was, so that it still
+            // counts as one they had.
+            "INSERT INTO people.person_contact (id, person_id, kind, value, label, ended_at, created_at)
+             SELECT gen_random_uuid(), c.person_id, c.kind, c.value, c.label, now(), c.created_at FROM people.person_contact c
+             JOIN jsonb_to_recordset($1) r(id uuid, person_id uuid, kind text, value text) ON r.id = c.id
+             WHERE c.kind = 'email' AND c.ended_at IS NULL AND (r.person_id <> c.person_id OR r.kind <> c.kind OR lower(r.value) IS DISTINCT FROM lower(c.value))",
             // A new primary takes over from the old one before it is written.
             "UPDATE people.person_contact c SET is_primary = false FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, kind text, is_primary boolean)
              WHERE r.is_primary AND c.person_id = r.person_id AND c.kind = r.kind AND c.is_primary AND c.id <> r.id",
@@ -533,6 +540,8 @@ struct Writing<'a> {
     source: &'a str,
     spec: &'static File,
     actor: &'a Value,
+    /// Whether whoever loads this may decide about rights and birth dates. If not, those wait.
+    decided: bool,
 }
 
 /// A row on its way in, with its id here and its links resolved.
@@ -617,6 +626,9 @@ impl Writing<'_> {
 fn refusal(e: &sqlx::Error) -> Option<String> {
     let e = e.as_database_error()?;
     let code = e.code()?;
+    if code == "HB013" {
+        return Some("It belongs to somebody whose club Harbor runs now, so an import cannot change it.".into());
+    }
     if !code.starts_with("23") && !code.starts_with("22") {
         return None;
     }
@@ -771,6 +783,8 @@ async fn load_chunk(
         entered(db, &arrived).await?;
         return Ok((refused, told));
     }
+    let held =
+        if w.decided { asks::Held::default() } else { asks::hold_back(db, w.spec.name, ready.iter_mut().map(|r| (r.target, &mut r.values)).collect()).await? };
     let mut together = db.begin().await?;
     let written: Vec<bool> = match w.write(&mut together, &ready).await {
         Ok(()) => {
@@ -800,6 +814,8 @@ async fn load_chunk(
         }
         Err(e) => return Err(e.into()),
     };
+    let kept: Vec<(Uuid, &Value)> = ready.iter().zip(&written).filter(|(_, ok)| **ok).map(|(r, _)| (r.target, &r.values)).collect();
+    held.keep(db, w.batch, w.spec.name, &kept).await?;
     settle(w, links, counts, &ready, fates, written);
     counts.refused += refused.len() as i64;
     keep_incoming(db, w.source, w.spec.name, w.batch, &incoming).await?;
@@ -1063,7 +1079,7 @@ async fn load_now(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<b
 
 async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instant>) -> Result<bool> {
     // Read only now that nobody else is loading. It may have been finished in the meantime.
-    let Some(row) = sqlx::query("SELECT overwrite, rows_done, counts, started_by FROM platform.import_batch WHERE id = $1 AND state = 'loading'")
+    let Some(row) = sqlx::query("SELECT overwrite, rows_done, counts, started_by, decided FROM platform.import_batch WHERE id = $1 AND state = 'loading'")
         .bind(batch)
         .fetch_optional(&app.pool)
         .await?
@@ -1072,6 +1088,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     };
     let overwrite: bool = row.get("overwrite");
     let actor: Value = row.get("started_by");
+    let decided: bool = row.get("decided");
     let done: i32 = row.get("rows_done");
     let counts: Value = row.get("counts");
     let mut done = done as usize;
@@ -1105,7 +1122,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             moved = true;
             let from = done - start;
             let chunk = &file.rows[from..(from + CHUNK).min(file.rows.len())];
-            let writing = Writing { batch, source, spec: file.spec, actor: &actor };
+            let writing = Writing { batch, source, spec: file.spec, actor: &actor, decided };
             let mut tx = app.pool.begin().await?;
             follow(&mut tx).await?;
             let (refused, told) = Box::pin(load_chunk(&mut tx, &writing, chunk, &mut links, &mut all[at], overwrite, &around)).await?;
@@ -1146,6 +1163,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         }
         around.open.seen_gone(&mut tx, &checked).await?;
     }
+    asks::drop_idle(&mut tx, batch).await?;
     let proof = reconcile(&mut tx, &checked, &around.reach).await?;
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'done', counts = $2, reconcile = $3, failure = NULL, finished_at = now(), updated_at = now() WHERE id = $1",
@@ -1353,13 +1371,14 @@ pub async fn run_folder(app: &App, folder: &Folder, name: &str, overwrite: bool,
         ));
     }
     if state == "ready" {
-        begin_load(&mut *app.pool.acquire().await?, id, &LoadChoice { overwrite, ..Default::default() }).await?;
+        begin_load(&mut *app.pool.acquire().await?, id, &LoadChoice { overwrite, ..Default::default() }, true).await?;
         app.run(Job::Load(id), None).await?;
     }
     fetch(app, id).await
 }
 
-pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadChoice) -> Result<()> {
+/// `decided` says that somebody who may decide about the rights and birth dates in it asked for this load.
+pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadChoice, decided: bool) -> Result<()> {
     use sqlx::Connection;
     let mut tx = db.begin().await?;
     let row = sqlx::query("SELECT source, state, rows_total FROM platform.import_batch WHERE id = $1 FOR UPDATE")
@@ -1382,13 +1401,14 @@ pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadCho
         return Err(Error::conflict(format!("Another import from this source is loading now: {name}. Wait for it to finish.")));
     }
     sqlx::query(
-        "UPDATE platform.import_batch SET state = 'loading', overwrite = $2, last_for = coalesce($3, last_for), chosen = coalesce($4, chosen), held_why = '{}', failure = NULL,
+        "UPDATE platform.import_batch SET state = 'loading', overwrite = $2, last_for = coalesce($3, last_for), chosen = coalesce($4, chosen), decided = $5, held_why = '{}', failure = NULL,
            updated_at = now() WHERE id = $1",
     )
         .bind(id)
         .bind(choice.overwrite)
         .bind(choice.last_for)
         .bind(choice.chosen.as_ref().map(|c| json!(c)))
+        .bind(decided)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -1414,6 +1434,8 @@ pub struct Import {
     pub reconcile: Option<Reconcile>,
     pub failure: Option<String>,
     pub warnings: i64,
+    /// Rights over somebody and birth dates that wait for a person to allow them.
+    pub waiting: i64,
     /// The files were in another system's shape, so there is a mapping to look at.
     pub mapped: bool,
     /// Everything there was, or only what changed since the delivery before.
@@ -1428,8 +1450,8 @@ pub struct Import {
     pub finished_at: Option<DateTime<Utc>>,
 }
 
-const COLUMNS: &str =
-    "SELECT b.*, (SELECT count(*) FROM platform.import_problem WHERE batch_id = b.id AND severity = 'warning') AS warnings FROM platform.import_batch b";
+const COLUMNS: &str = "SELECT b.*, (SELECT count(*) FROM platform.import_problem WHERE batch_id = b.id AND severity = 'warning') AS warnings,
+       (SELECT count(*) FROM platform.import_ask WHERE batch_id = b.id AND settled_at IS NULL) AS waiting FROM platform.import_batch b";
 
 pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
     let counts: Value = r.get("counts");
@@ -1447,6 +1469,7 @@ pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
         reconcile: r.get::<Option<Value>, _>("reconcile").map(serde_json::from_value).transpose()?,
         failure: r.get("failure"),
         warnings: r.get("warnings"),
+        waiting: r.get("waiting"),
         mapped: r.get::<Option<Value>, _>("sketch").is_some(),
         whole: r.get("whole"),
         taken_at: r.get("taken_at"),
@@ -1634,11 +1657,26 @@ pub struct LoadChoice {
     pub chosen: Option<Chosen>,
 }
 
-/// Load what was checked. Read the import again until it is `done`.
-#[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 409, body = Problem)))]
+/// Whether this caller decides about the rights and birth dates in the files. A person at every club does, right after signing in.
+async fn decides(app: &App, caller: &Caller, id: Uuid) -> Result<bool> {
+    if caller.person().is_err() || !matches!(caller.clubs("people.write"), Ok(None)) {
+        return Ok(false);
+    }
+    let brings = |c: &Counts| asks::ASKED.contains(&c.file.as_str()) && c.rows > c.refused + c.same;
+    if fetch(app, id).await?.preview.iter().flatten().any(brings) {
+        caller.just_proved()?;
+    }
+    Ok(caller.just_proved().is_ok())
+}
+
+/// Load what was checked. Read the import again until it is `done`. Rights over somebody, a birth date in place of another
+/// and whatever makes an adult of a child are loaded for a person who looks after people at every club and signed in within
+/// the last ten minutes. For anybody else, such as a key, the rest is loaded and these wait. See `importWaiting`.
+#[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 403, body = Problem), (status = 409, body = Problem)))]
 pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
-    begin_load(&mut *app.pool.acquire().await?, id, &body).await?;
+    let decided = decides(&app, &caller, id).await?;
+    begin_load(&mut *app.pool.acquire().await?, id, &body, decided).await?;
     app.start(Job::Load(id)).await?;
     Ok((StatusCode::ACCEPTED, Json(fetch(&app, id).await?)))
 }

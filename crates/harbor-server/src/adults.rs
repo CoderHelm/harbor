@@ -33,10 +33,14 @@ pub struct AdultSaid {
 }
 
 /// Say whether somebody without a birth date is an adult. A birth date written down later counts for more.
+/// Anything but "no" may let them sign in, so a person who signed in within the last ten minutes says it.
 #[utoipa::path(put, path = "/v1/people/{id}/adult", operation_id = "sayAdult", tag = "People", params(("id" = Uuid, Path)), request_body = AdultAsk,
-    responses((status = 200, body = AdultSaid), (status = 404, body = Problem), (status = 409, description = "There is a birth date", body = Problem), (status = 422, body = Problem)))]
+    responses((status = 200, body = AdultSaid), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, description = "There is a birth date", body = Problem), (status = 422, body = Problem)))]
 pub async fn say(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AdultAsk>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
+    if body.adult != Some(false) {
+        caller.proved_person()?;
+    }
     let how = body.how.trim();
     if how.is_empty() {
         return Err(Error::invalid("how", "Write how you know."));

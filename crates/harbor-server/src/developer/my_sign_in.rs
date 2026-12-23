@@ -337,6 +337,8 @@ async fn change(tx: &mut PgConnection, own: &Own, v: &Visit, form: &Act, id: Uui
             if let Some(why) = passwords::weak(&form.password, ways.password, &[&v.name, &v.email, "harbor", "password"]) {
                 return Ok(Err(why));
             }
+            // Two who share an email wait for each other here, so that no more than this many get in.
+            sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("password {}", v.email))).execute(&mut *tx).await?;
             let others: i64 = sqlx::query_scalar("SELECT count(*) FROM members.password WHERE email = $1 AND person_id <> $2")
                 .bind(&v.email)
                 .bind(v.person_id)

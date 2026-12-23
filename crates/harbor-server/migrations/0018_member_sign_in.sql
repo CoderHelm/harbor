@@ -81,6 +81,8 @@ CREATE TABLE members.email_change (
   tries        int NOT NULL DEFAULT 0,
   told_at      timestamptz,
   object_hash  text UNIQUE,
+  -- kept until every one of them was told, so that a second try sends the same link
+  object_token text,
   -- when somebody signed in with the new one
   proved_at    timestamptz,
   objected_at  timestamptz,
@@ -323,8 +325,29 @@ CREATE OR REPLACE FUNCTION people.kept_out(who uuid) RETURNS boolean LANGUAGE sq
     AND b.starts_on <= members.day(b.club_id) AND (b.ends_on IS NULL OR b.ends_on >= members.day(b.club_id)))
   OR EXISTS (SELECT 1 FROM members.email_change c WHERE c.person_id = who AND c.objected_at IS NOT NULL AND c.settled_at IS NULL);
 
--- Sign-ins that work now, for whatever else stands on one. A row goes in the same transaction as what it stood on.
-CREATE VIEW members.live_sign_in AS
-  SELECT s.id AS session_id, s.person_id, s.app_id, s.key_point, least(s.expires_at, s.idle_until) AS live_until
+-- Sign-ins that nothing has ended. Somebody who is kept out has them still, and they work again after that.
+CREATE VIEW members.kept_sign_in AS
+  SELECT s.id AS session_id, s.person_id, s.app_id, s.key_point, least(s.expires_at, s.idle_until) AS live_until, people.may_sign_in(p) AS works
   FROM members.session s JOIN members.app a ON a.id = s.app_id JOIN people.person p ON p.id = s.person_id
-  WHERE s.ended_at IS NULL AND s.code_used_at IS NOT NULL AND s.idle_until IS NOT NULL AND least(s.expires_at, s.idle_until) > now() AND a.ended_at IS NULL AND people.may_sign_in(p);
+  WHERE s.ended_at IS NULL AND s.code_used_at IS NOT NULL AND s.idle_until IS NOT NULL AND least(s.expires_at, s.idle_until) > now() AND a.ended_at IS NULL;
+-- Those that work now, for whatever else stands on one. A row goes in the same transaction as what it stood on.
+CREATE VIEW members.live_sign_in AS SELECT session_id, person_id, app_id, key_point, live_until FROM members.kept_sign_in WHERE works;
+
+-- Whoever brings files in decides about the rights and birth dates in them only right after signing in, and only when
+-- they look after people at every club. Otherwise, as with a key, the rest is loaded and these wait for such a person.
+ALTER TABLE platform.import_batch ADD COLUMN decided boolean NOT NULL DEFAULT false;
+CREATE TABLE platform.import_ask (
+  id          uuid PRIMARY KEY,
+  batch_id    uuid NOT NULL REFERENCES platform.import_batch (id),
+  -- a tie, or a person
+  file        text NOT NULL CHECK (file IN ('relationships', 'people')),
+  target_id   uuid NOT NULL,
+  -- what stands until somebody decides, and what the files say
+  stands      jsonb NOT NULL,
+  wants       jsonb NOT NULL,
+  settled_at  timestamptz,
+  settled_by  jsonb,
+  CHECK ((settled_at IS NULL) = (settled_by IS NULL))
+);
+CREATE UNIQUE INDEX import_ask_open ON platform.import_ask (target_id) WHERE settled_at IS NULL;
+CREATE INDEX import_ask_batch ON platform.import_ask (batch_id, id) WHERE settled_at IS NULL;

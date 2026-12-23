@@ -300,7 +300,8 @@ pub struct EmailSettled {
     pub how: String,
 }
 
-/// Say that the email on record now is right. If the member was kept out, they can sign in again.
+/// Say that the emails on record now are right. It settles every change of this member that is still open, so put the email
+/// right first. If they were kept out, they can sign in again.
 #[utoipa::path(post, path = "/v1/email-changes/{id}/settle", operation_id = "settleEmailChange", tag = "People", params(("id" = Uuid, Path)), request_body = EmailSettled,
     responses((status = 204), (status = 404, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EmailSettled>) -> Result<Answer> {
@@ -318,13 +319,16 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     };
     let tx = &mut change.tx;
     let actor = caller.actor();
-    let person: Option<Uuid> =
-        sqlx::query_scalar("UPDATE members.email_change SET settled_at = now(), settled_by = $2 WHERE id = $1 AND settled_at IS NULL RETURNING person_id")
-            .bind(id)
-            .bind(&actor)
-            .fetch_optional(&mut **tx)
-            .await?;
+    let person: Option<Uuid> = sqlx::query_scalar("SELECT person_id FROM members.email_change WHERE id = $1 AND settled_at IS NULL FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
     let person = person.ok_or_else(|| Error::not_found("changed email"))?;
+    sqlx::query("UPDATE members.email_change SET settled_at = now(), settled_by = $2 WHERE person_id = $1 AND settled_at IS NULL")
+        .bind(person)
+        .bind(&actor)
+        .execute(&mut **tx)
+        .await?;
     audit(tx, &actor, "person.email_settled", ("person", person), Some(person), None, Some(json!({ "reason": how, "with_id": id }))).await?;
     change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &())?).await
 }

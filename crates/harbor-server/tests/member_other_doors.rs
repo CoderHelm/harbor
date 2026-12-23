@@ -434,3 +434,206 @@ async fn one_home_counts_as_one_address(pool: PgPool) {
     r.extensions_mut().insert(harbor::address::Address("2001:db8:1:3::1".into()));
     assert_eq!(harbor::app::router(w.app.clone()).oneshot(r).await.unwrap().status(), 400, "the neighbours are not stopped");
 }
+
+// ------------------------------------------------- emails at more than one club
+
+const SOUTH: &str = "0190a000-0000-7000-8000-00000000000b";
+
+/// Ada belongs to the first club, and pays at a second one.
+async fn at_two_clubs(w: &World) -> (Uuid, Uuid) {
+    w.run("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ('0190a000-0000-7000-8000-00000000000b', 'Tidewater South', 'America/New_York', 'USD', 'US')").await;
+    w.run("UPDATE people.person SET home_club_id = (SELECT id FROM platform.club WHERE name = 'Tidewater North')").await;
+    w.run("INSERT INTO billing.account (id, person_id, club_id, currency) SELECT gen_random_uuid(), id, '0190a000-0000-7000-8000-00000000000b', 'USD' FROM people.person WHERE first_name = 'Ada'").await;
+    let north = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater North'").fetch_one(&w.app.pool).await.unwrap();
+    (north, SOUTH.parse().unwrap())
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_email_is_changed_by_somebody_at_every_club_that_knows_them(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ada = person(&w, "Ada").await;
+    let (north, south) = at_two_clubs(&w).await;
+    w.run("INSERT INTO platform.role (name, permissions) VALUES ('Looks things up', '{people.read}')").await;
+    let one = Browser::staff(&w.app, "max@example.com", &[("Front desk", Some(vec![north]))]).await;
+    let sees = Browser::staff(&w.app, "kim@example.com", &[("Front desk", Some(vec![north])), ("Looks things up", Some(vec![south]))]).await;
+    let both = Browser::staff(&w.app, "lou@example.com", &[("Front desk", Some(vec![north, south]))]).await;
+    let put = async |who: &Browser| {
+        let at = who.get(&format!("/v1/people/{ada}")).await.body["version"].as_i64();
+        who.send("PUT", &format!("/v1/people/{ada}/email"), at, Some(json!({ "email": OTHER, "how": "Came with a passport" }))).await
+    };
+    let says = async |who: &Browser| {
+        let r = put(who).await;
+        assert_eq!((r.status.as_u16(), r.body["type"].as_str()), (403, Some("other_club")), "{}", r.body);
+        r.body["detail"].as_str().unwrap().to_string()
+    };
+    let blind = says(&one).await;
+    assert!(blind.contains("another club") && !blind.contains("South"), "{blind}");
+    assert!(says(&sees).await.contains("Tidewater South"));
+    assert_eq!(w.count("SELECT count(*) FROM members.email_change").await, 0);
+    let r = put(&both).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_row_that_becomes_somebody_elses_does_not_hide_an_email(pool: PgPool) {
+    let w = World::new(pool).await;
+    let people = "id,first_name,last_name,birth_date\nP1,Ada,Moss,1980-02-03\nP2,Ben,Moss,2016-05-06\nP3,Cal,Moss,1981-02-03\n";
+    let load = async |contacts: &str| {
+        let contacts = format!("id,person_id,kind,value,is_primary\n{contacts}E2,P2,email,{ADA},true\n");
+        let done = imports::run_folder(&w.app, &folder(&[("people", people), ("contacts", &contacts)]), "x", true, &actor()).await.unwrap();
+        assert_eq!(serde_json::to_value(&done).unwrap()["state"], "done");
+    };
+    let to_ada = |all: Vec<(String, Vec<String>)>| all.into_iter().any(|(email, before)| email == OTHER && before.contains(&ADA.to_string()));
+    let own = format!("E1,P1,email,{ADA},true\n");
+    // In one import, whoever or whatever the row is now.
+    for row in [format!("E1,P3,email,{ADA},true\n"), "E1,P1,phone,+1 212 555 0142,true\n".into()] {
+        load(&own).await;
+        w.run("DELETE FROM members.email_change").await;
+        load(&format!("{row}E9,P1,email,{OTHER},true\n")).await;
+        assert!(to_ada(told(&w).await), "{row}");
+        w.run("DELETE FROM people.person_contact").await;
+        w.run("DELETE FROM platform.import_record WHERE file = 'contacts'").await;
+    }
+    // In two, one after the other.
+    load(&own).await;
+    w.run("DELETE FROM members.email_change").await;
+    load(&format!("E1,P3,email,{ADA},true\n")).await;
+    load(&format!("E1,P3,email,{ADA},true\nE9,P1,email,{OTHER},true\n")).await;
+    assert!(to_ada(told(&w).await));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn settling_one_changed_email_settles_all_of_them(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (ada, staff) = (person(&w, "Ada").await, w.staff().await);
+    let gone = second(&w, OTHER).await;
+    assert_eq!(merge(&staff, ada, gone).await.status, 200);
+    assert_eq!(told(&w).await.len(), 2);
+    w.run("UPDATE members.email_change SET objected_at = now()").await;
+    let one: Uuid = sqlx::query_scalar("SELECT id FROM members.email_change LIMIT 1").fetch_one(&w.app.pool).await.unwrap();
+    assert_eq!(staff.post(&format!("/v1/email-changes/{one}/settle"), json!({ "how": "Came with a passport" })).await.status, 204);
+    assert_eq!(staff.get("/v1/email-changes").await.body, json!([]));
+    w.sign_in(ADA, None).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_second_try_sends_the_same_link(pool: PgPool) {
+    let w = World::new(pool).await;
+    w.run("INSERT INTO people.person_contact (id, person_id, kind, value) SELECT gen_random_uuid(), id, 'email', 'ada.too@example.com' FROM people.person WHERE first_name = 'Ada'").await;
+    w.run("DELETE FROM members.email_change").await;
+    w.run("INSERT INTO people.person_contact (id, person_id, kind, value) SELECT gen_random_uuid(), id, 'email', 'stranger@example.com' FROM people.person WHERE first_name = 'Ada'").await;
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM members.email_change").fetch_one(&w.app.pool).await.unwrap();
+    // The second of the two cannot be reached.
+    w.app.files.put(&format!("mail/{id}-1.txt/x"), vec![]).await.unwrap();
+    w.app.publish().await;
+    let link = async |n: usize| {
+        let mail = String::from_utf8(w.app.files.get(&format!("mail/{id}-{n}.txt")).await.unwrap().unwrap()).unwrap();
+        mail.split("token=").nth(1).unwrap().trim().to_string()
+    };
+    let first = link(0).await;
+    let harbor::files::Files::Folder(dir) = &w.app.files else { panic!() };
+    std::fs::remove_dir_all(dir.join(format!("mail/{id}-1.txt"))).unwrap();
+    w.run("UPDATE members.email_change SET taken_at = now() - interval '6 minutes'").await;
+    w.app.publish().await;
+    assert_eq!((link(0).await, link(1).await), (first.clone(), first.clone()));
+    let kept: String = sqlx::query_scalar("SELECT to_jsonb(c)::text FROM members.email_change c").fetch_one(&w.app.pool).await.unwrap();
+    assert!(!kept.contains(&first), "it is kept no longer than that");
+    assert_eq!(w.call("POST", "/v1/oauth/not-me", &[], Some(&[("token", &first)])).await.status, 200);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn staff_see_the_sign_ins_of_somebody_who_is_kept_out(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (ada, staff) = (person(&w, "Ada").await, w.staff().await);
+    w.sign_in(ADA, None).await;
+    let path = format!("/v1/people/{ada}/sign-ins");
+    assert_eq!(staff.get(&path).await.body[0]["blocked"], false);
+    w.run("INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) SELECT gen_random_uuid(), id, '{sign_in}', 'x', platform.today(NULL), '{}' FROM people.person WHERE first_name = 'Ada'").await;
+    assert_eq!((staff.get(&path).await.body[0]["blocked"].as_bool(), w.count(LIVE).await), (Some(true), 0));
+    assert_eq!(staff.send("DELETE", &path, None, None).await.status, 204);
+    assert_eq!(staff.get(&path).await.body, json!([]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn any_website_may_read_how_to_sign_in(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ask = async |path: &str| w.call("GET", path, &[("origin", "https://elsewhere.example.com")], None).await.headers;
+    let headers = ask("/.well-known/oauth-authorization-server").await;
+    assert_eq!(headers["access-control-allow-origin"], "*");
+    assert!(!headers.contains_key("access-control-allow-credentials"));
+    // Also when there is nothing to say yet, which is what an app looks for.
+    w.run("UPDATE members.setting SET address = NULL").await;
+    assert_eq!(ask("/.well-known/oauth-authorization-server").await["access-control-allow-origin"], "*");
+    assert!(!ask("/v1/session").await.contains_key("access-control-allow-origin"));
+}
+
+// ------------------------------------------------- birth dates, and moving house
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whatever_makes_an_adult_of_somebody_takes_a_person(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (ada, ben, staff) = (person(&w, "Ada").await, person(&w, "Ben").await, w.staff().await);
+    let key = with_key(&w.app, &["people.read", "people.write"]).await;
+    let send = async |method: &str, path: &str, version: i64, body: Value| {
+        let me =
+            Client { app: w.app.clone(), headers: key.headers.clone() }.with("idempotency-key", common::A_NEW_KEY).with("if-match", &format!("\"{version}\""));
+        let r = me.send(method, path, Some(body)).await;
+        (r.status.as_u16(), r.body["type"].as_str().unwrap_or_default().to_string())
+    };
+    let version = async |who: Uuid| {
+        sqlx::query_scalar::<_, i32>("SELECT version FROM people.person WHERE id = $1").bind(who).fetch_one(&w.app.pool).await.unwrap() as i64
+    };
+    let change = async |who: Uuid, body: Value| send("PATCH", &format!("/v1/people/{who}"), version(who).await, body).await;
+    let no = (403, "forbidden".to_string());
+    // One that is set, whoever it is, and also taking it away.
+    assert_eq!(change(ben, json!({ "birth_date": "2001-05-06" })).await, no);
+    assert_eq!(change(ada, json!({ "birth_date": "1981-02-03" })).await, no);
+    assert_eq!(change(ada, json!({ "birth_date": "" })).await, no);
+    assert_eq!(change(ada, json!({ "birth_date": "1980-02-03", "first_name": "Adah" })).await.0, 200, "the same one");
+    // An empty one, as long as it opens nothing.
+    w.run("UPDATE people.person SET birth_date = NULL").await;
+    assert_eq!(change(ada, json!({ "birth_date": "1980-02-03" })).await.0, 200);
+    w.run("UPDATE people.person SET category = 'Junior' WHERE first_name = 'Ben'").await;
+    assert_eq!(change(ben, json!({ "birth_date": "2001-05-06" })).await, no);
+    assert_eq!(change(ben, json!({ "category": "Regular" })).await, no);
+    let adult = format!("/v1/people/{ben}/adult");
+    assert_eq!(send("PUT", &adult, 1, json!({ "adult": true, "how": "x" })).await, no);
+    assert_eq!(send("PUT", &adult, 1, json!({ "adult": null, "how": "x" })).await, no);
+    assert_eq!(send("PUT", &adult, 1, json!({ "adult": false, "how": "x" })).await.0, 200);
+    // Another role in the household, and being the last one left in it.
+    w.run("UPDATE people.person SET category = NULL, adult_said = NULL WHERE first_name = 'Ben'").await;
+    let home = staff.post("/v1/households", json!({ "name": "Moss", "person_id": ada })).await.body;
+    let path = format!("/v1/households/{}/people", home["id"].as_str().unwrap());
+    let home = staff.send("POST", &path, home["version"].as_i64(), Some(json!({ "person_id": ben, "role": "child" }))).await.body;
+    let place = |who: Uuid| home["people"].as_array().unwrap().iter().find(|p| p["person_id"] == json!(who)).unwrap().clone();
+    let (child, adult_one) = (place(ben), place(ada));
+    let at = |p: &Value| p["version"].as_i64().unwrap();
+    assert_eq!(send("PATCH", &format!("/v1/household-people/{}", child["id"].as_str().unwrap()), at(&child), json!({ "role": "other" })).await, no);
+    assert_eq!(send("POST", &format!("/v1/household-people/{}/leave", adult_one["id"].as_str().unwrap()), at(&adult_one), json!({})).await, no);
+    // Somebody at a screen that was left open signs in again first.
+    let patch = async || staff.send("PATCH", &format!("/v1/people/{ben}"), Some(version(ben).await), Some(json!({ "birth_date": "2001-05-06" }))).await;
+    w.run("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").await;
+    assert_eq!(patch().await.body["type"], "prove_again");
+    w.run("UPDATE platform.staff_session SET proved_at = now()").await;
+    assert_eq!(patch().await.status, 200);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn moving_to_another_household_can_end_rights_too(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (ada, ben, staff) = (person(&w, "Ada").await, person(&w, "Ben").await, w.staff().await);
+    let tie = async |kind: &str| staff.post("/v1/relationships", json!({ "from_person_id": ada, "to_person_id": ben, "kind": kind })).await.body["id"].clone();
+    let (first, other) = (tie("guardian").await, tie("caregiver").await);
+    let rights = "SELECT count(*) FROM people.relationship WHERE rights <> '{}'";
+    let cal = second(&w, OTHER).await;
+    let home = staff.post("/v1/households", json!({ "name": "Moss", "person_id": cal })).await.body;
+    let path = format!("/v1/households/{}/people", home["id"].as_str().unwrap());
+    let foreign = json!({ "person_id": ada, "role": "partner", "leave_others": true, "end_ties": [Uuid::now_v7()] });
+    assert_eq!(staff.send("POST", &path, home["version"].as_i64(), Some(foreign)).await.status, 404);
+    let body = json!({ "person_id": ada, "role": "partner", "leave_others": true, "end_ties": [first] });
+    let r = staff.send("POST", &path, home["version"].as_i64(), Some(body)).await;
+    assert_eq!((r.status.as_u16(), w.count(rights).await), (201, 1), "{}", r.body);
+    // And into one of their own.
+    let r = staff.post("/v1/households", json!({ "name": "New", "person_id": ada, "leave_others": true, "end_ties": [other] })).await;
+    assert_eq!((r.status.as_u16(), w.count(rights).await), (201, 0), "{}", r.body);
+}

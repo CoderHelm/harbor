@@ -95,10 +95,14 @@ createServer(async (request, response) => {
   try {
     page = (await pages[`${request.method} ${url.pathname}`]?.(request, url)) ?? { status: 404, html: "Not here." };
   } catch (error) {
-    // The sign-in has ended, so this one is over too.
-    if (error.kind !== "invalid_grant") console.error(error);
-    visits.delete(cookie(request, "visit"));
-    page = { html: `<a href="/sign-in">Sign in</a>`, cookie: keep("visit", "", 0) };
+    // Only this says that the sign-in has ended. After anything else, such as no answer, the next try may work.
+    if (error.kind === "invalid_grant") {
+      visits.delete(cookie(request, "visit"));
+      page = { html: `<a href="/sign-in">Sign in</a>`, cookie: keep("visit", "", 0) };
+    } else {
+      console.error(error);
+      page = { status: 502, html: "Harbor did not answer. Try again in a moment." };
+    }
   }
   const headers = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" };
   if (page.cookie) headers["set-cookie"] = page.cookie;

@@ -57,6 +57,8 @@ A bad row never holds up a good one. Fix refused rows in your current system and
 
 Press **Load**. You can close the page while it works. If the load is cut off, it carries on from where it was.
 
+When the files give somebody rights over another person, or change a birth date, Harbor asks you to sign in again first. If you may not edit members at every club, or a script did the load, those rows wait under **For a person to allow** on this page. Look at each, then press **Allow** or **Leave out**. Everything else is loaded.
+
 ## 5. Prove
 
 When it is done, Harbor compares what it holds with your files, row by row, and adds up the money by club and currency on both sides.
@@ -81,5 +83,7 @@ curl -H "X-Api-Key: $HARBOR_KEY" \
   https://harbor.example.com/v1/imports/$IMPORT/mapping.json > exports/mapping.json
 harbor import run exports
 ```
+
+A script that uses the API with a key loads everything but rights over somebody, changed birth dates and who is an adult. Those wait on the page of the import until a person allows them. `harbor import run` works on the machine Harbor runs on, and loads them too.
 
 If you would rather write Harbor's own files, `harbor import template <folder>` makes blank ones, and the [import format](import-format-v1.md) describes every column. See [commands](commands.md) for the rest.

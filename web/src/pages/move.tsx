@@ -6,6 +6,7 @@ import { ago, count, local, many, money, size } from "../format";
 import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { may, useSession } from "../session";
 import { Match } from "./match";
+import { Waiting } from "./move-waiting";
 import { Moves } from "./moving/list";
 import { useMoves } from "./moving/use";
 import { send } from "./send";
@@ -36,7 +37,7 @@ export function MoveData() {
             columns={[
               { name: "Rows", cell: (i) => { const counts = i.state === "done" ? i.counts : i.preview ?? []; return counts.length > 0 && <>{count(sum(counts, "rows"))}<small>{count(sum(counts, "refused"))} refused</small></>; } },
               { name: "Sent by", cell: (i) => <>{i.started_by}<small>{ago(i.created_at)}</small></> },
-              { name: "Status", phone: true, right: true, cell: (i) => (i.state === "failed" ? <Problem>{words.failed}</Problem> : words[i.state] ?? i.state) },
+              { name: "Status", phone: true, right: true, cell: (i) => <>{i.state === "failed" ? <Problem>{words.failed}</Problem> : words[i.state] ?? i.state}{i.waiting > 0 && <small>{count(i.waiting)} to allow</small>}</> },
             ]}
           />
         )}
@@ -112,7 +113,7 @@ export function Import() {
   const [last, setLast] = useState(false);
   const moves = useMoves();
   const load = useMutation({
-    mutationFn: () => ask(api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite, last_for: last ? ending?.id : undefined } })),
+    mutationFn: () => sure(() => api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite, last_for: last ? ending?.id : undefined } })),
     onSuccess: (i) => { client.setQueryData(["import", id], i); for (const key of ["overview", "people", "plans", "clubs", "person", "audit", "imports", "moves", "move", "feeds"]) client.invalidateQueries({ queryKey: [key] }); },
   });
   if (q.error) return <Page title="Import"><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -148,6 +149,7 @@ export function Import() {
         </Now>
       )}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
+      {i.waiting > 0 && i.state !== "loading" && <Waiting import={i} />}
       {counts.length > 0 && !matching && <Section title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Section>}
       {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <Problems import={i} />}
     </Page>

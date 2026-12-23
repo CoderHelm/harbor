@@ -121,6 +121,8 @@ async fn a_proof_that_was_made_up_is_refused(pool: PgPool) {
     // Without its own address Harbor cannot say what a proof is for, so it takes none.
     w.run("UPDATE members.setting SET address = NULL").await;
     assert_eq!(w.me("DPoP", &tokens, Some(&good)).await.error(), "address_needed");
+    let asked = w.open(&[("dpop_jkt", &device.print())]).await.first.answer();
+    assert_eq!((asked["error"].as_str(), asked["state"].as_str()), ("address_needed", "st&1"), "before the member has typed anything");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

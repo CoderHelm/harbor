@@ -15,4 +15,6 @@ cd examples/club-site && npm ci && npm run dev # http://127.0.0.1:4620
 | `own.html` | The same week with only the hooks |
 | `plain.html` | The elements without React, from one script |
 
+`npm run preview` serves the built site with a strict `Content-Security-Policy` header, which is in `vite.config.ts`. The files that `npm run build` makes do not hold it, so set the same header where you host them. With `frame-ancestors 'none'` in it, nobody can put your site in a frame and have members press things they do not see.
+
 On your own machine Harbor writes the sign-in codes to `data/files/mail` instead of sending them.

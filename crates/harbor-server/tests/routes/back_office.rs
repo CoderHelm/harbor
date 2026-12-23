@@ -38,6 +38,8 @@ pub fn routes() -> Vec<Route> {
         ("mappingFile", May("imports.run", Every), none()),
         ("importProblems", May("imports.run", Every), none()),
         ("importProblemsFile", May("imports.run", Every), none()),
+        ("importWaiting", Both("imports.run", "people.read"), none()),
+        ("settleImportWaiting", person(Both("imports.run", "people.write")), json!({ "ids": [NOBODY], "allow": true })),
         ("startExport", May("export.read", Every), none()),
         ("readExport", May("export.read", Every), none()),
         ("downloadExport", May("export.read", Every), none()),

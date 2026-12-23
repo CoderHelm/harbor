@@ -6,6 +6,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -27,8 +28,35 @@ pub struct EmailFields {
     pub how: String,
 }
 
+/// A member signs in with one email at every club, so staff of one club do not change it for the others.
+async fn all_agree(db: &mut PgConnection, caller: &Caller, person: Uuid, mine: &Option<Vec<Uuid>>) -> Result<()> {
+    let Some(mine) = mine else { return Ok(()) };
+    let others: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, name FROM platform.club WHERE id <> ALL($2) AND people.at_clubs($1, ARRAY[id]) ORDER BY name, id")
+            .bind(person)
+            .bind(mine)
+            .fetch_all(db)
+            .await?;
+    if others.is_empty() {
+        return Ok(());
+    }
+    let seen = caller.clubs("people.read").unwrap_or(Some(Vec::new()));
+    let named: Vec<&str> = others.iter().filter(|(id, _)| seen.as_ref().is_none_or(|s| s.contains(id))).map(|(_, name)| name.as_str()).collect();
+    let who = match (named.as_slice(), named.len() == others.len()) {
+        ([], _) => "another club".to_string(),
+        (all, true) => all.join(" and "),
+        (all, false) => format!("{} and another club", all.join(", ")),
+    };
+    Err(Error::because(
+        403,
+        "other_club",
+        format!("They belong to {who} too, and sign in with the same email there. Somebody who looks after members at all of these clubs has to change it."),
+    ))
+}
+
 /// Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on
-/// it end, and money online waits until somebody signs in with the new one. A person who signed in within the last ten minutes does this.
+/// it end, and money online waits until somebody signs in with the new one. A person who
+/// signed in within the last ten minutes does this, and only one who looks after members at every club that knows this one.
 #[utoipa::path(put, path = "/v1/people/{id}/email", operation_id = "changeEmail", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = EmailFields,
     responses((status = 200, body = Profile), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EmailFields>) -> Result<Answer> {
@@ -51,6 +79,7 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &mine).await?;
     let person = people::profile(tx, id, true).await?;
+    all_agree(tx, &caller, id, &mine).await?;
     if person.version != expected {
         return Err(Error::stale());
     }

@@ -6888,7 +6888,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Say that the email on record now is right. If the member was kept out, they can sign in again.",
+        "summary": "Say that the emails on record now are right. It settles every change of this member that is still open, so put the email\nright first. If they were kept out, they can sign in again.",
         "operationId": "settleEmailChange",
         "parameters": [
           {
@@ -7650,7 +7650,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Change someone's role in a household. Making someone the main contact replaces the one before.",
+        "summary": "Change someone's role in a household. Making someone the main contact replaces the one before. Where it makes an adult\nof somebody who counts as a child, it takes a person who signed in within the last ten minutes.",
         "operationId": "changeHouseholdRole",
         "parameters": [
           {
@@ -8450,7 +8450,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Load what was checked. Read the import again until it is `done`.",
+        "summary": "Load what was checked. Read the import again until it is `done`. Rights over somebody, a birth date in place of another\nand whatever makes an adult of a child are loaded for a person who looks after people at every club and signed in within\nthe last ten minutes. For anybody else, such as a key, the rest is loaded and these wait. See `importWaiting`.",
         "operationId": "loadImport",
         "parameters": [
           {
@@ -8945,6 +8945,157 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/imports/{id}/waiting": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Rights over somebody and birth dates that an import brought and that wait for a person to allow them, 100 at a time.",
+        "operationId": "importWaiting",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The id of the last one you have.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImportAsk"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Allow what waits of an import, or leave it out. A person who signed in within the last ten minutes does this, at a club that knows\neverybody it is about.",
+        "operationId": "settleImportWaiting",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AsksSettled"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsksDone"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18567,7 +18718,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Change a person. Needs `If-Match` with the version you read.",
+        "summary": "Change a person. Needs `If-Match` with the version you read. Another birth date than the one that is there, and anything\nthat makes an adult of somebody who counts as a child, takes a person who signed in within the last ten minutes.",
         "operationId": "changePerson",
         "parameters": [
           {
@@ -18665,7 +18816,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Say whether somebody without a birth date is an adult. A birth date written down later counts for more.",
+        "summary": "Say whether somebody without a birth date is an adult. A birth date written down later counts for more.\nAnything but \"no\" may let them sign in, so a person who signed in within the last ten minutes says it.",
         "operationId": "sayAdult",
         "parameters": [
           {
@@ -18905,7 +19056,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on\nit end, and money online waits until somebody signs in with the new one. A person who signed in within the last ten minutes does this.",
+        "summary": "Correct a member's email. Whoever has the email before is told and can say that it was not them. Sign-ins that stood on\nit end, and money online waits until somebody signs in with the new one. A person who\nsigned in within the last ten minutes does this, and only one who looks after members at every club that knows this one.",
         "operationId": "changeEmail",
         "parameters": [
           {
@@ -19444,7 +19595,7 @@
         "tags": [
           "People"
         ],
-        "summary": "Where a member is signed in now.",
+        "summary": "Where a member is signed in. For somebody who is kept from signing in, that is where they are signed in again when that ends.",
         "operationId": "listMemberSignIns",
         "parameters": [
           {
@@ -26502,6 +26653,22 @@
           }
         }
       },
+      "AskProblem": {
+        "type": "object",
+        "required": [
+          "id",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Asks": {
         "type": "object",
         "required": [
@@ -26535,6 +26702,47 @@
           "letter": {
             "type": "string",
             "description": "A letter to the current provider with what is still wanted."
+          }
+        }
+      },
+      "AsksDone": {
+        "type": "object",
+        "required": [
+          "settled",
+          "refused"
+        ],
+        "properties": {
+          "refused": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AskProblem"
+            },
+            "description": "Those that wait on, with the reason."
+          },
+          "settled": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AsksSettled": {
+        "type": "object",
+        "required": [
+          "ids",
+          "allow"
+        ],
+        "properties": {
+          "allow": {
+            "type": "boolean",
+            "description": "False leaves them out, and what is in Harbor stays."
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Up to 100, as `importWaiting` gives them."
           }
         }
       },
@@ -31585,6 +31793,7 @@
           "rows_total",
           "rows_done",
           "warnings",
+          "waiting",
           "mapped",
           "whole",
           "held_why",
@@ -31701,6 +31910,11 @@
             "format": "date-time",
             "description": "When the export was made in the other system."
           },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rights over somebody and birth dates that wait for a person to allow them."
+          },
           "warnings": {
             "type": "integer",
             "format": "int64"
@@ -31708,6 +31922,35 @@
           "whole": {
             "type": "boolean",
             "description": "Everything there was, or only what changed since the delivery before."
+          }
+        }
+      },
+      "ImportAsk": {
+        "type": "object",
+        "description": "Something an import brought that waits for a person.",
+        "required": [
+          "id",
+          "person_id",
+          "person",
+          "says"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Whom it is about."
+          },
+          "says": {
+            "type": "string",
+            "description": "What it would change, in words.",
+            "example": "Ada Moss can book for and pay for Ben Moss."
           }
         }
       },
@@ -33671,13 +33914,18 @@
           "id",
           "app",
           "device",
-          "signed_in_at"
+          "signed_in_at",
+          "blocked"
         ],
         "properties": {
           "app": {
             "type": "string",
             "description": "The website or app.",
             "example": "Tidewater website"
+          },
+          "blocked": {
+            "type": "boolean",
+            "description": "It does nothing as long as this person is kept from signing in, and works again after that."
           },
           "device": {
             "type": "string",
@@ -35497,6 +35745,14 @@
           "person_id"
         ],
         "properties": {
+          "end_ties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Ties of this person that end with it, as when they are taken out."
+          },
           "leave_others": {
             "type": "boolean",
             "description": "Leave the household they are in now."
@@ -35518,6 +35774,14 @@
           "role"
         ],
         "properties": {
+          "end_ties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Ties of this person that end with it, as when they are taken out."
+          },
           "leave_others": {
             "type": "boolean",
             "description": "Move them here: they leave the household they are in now."

@@ -28,14 +28,14 @@ Harbor signs no tokens of its own today, because nobody has to check one without
 **Tokens**
 
 - An access token lasts 10 minutes, a refresh token 30 days without use, and a sign-in 90 days in any case. Only hashes are stored.
-- A caller that can sign binds its tokens to a key (DPoP, RFC 9449). Each request then carries a proof that is good for one request, one minute and one address. A server can say that an app has to do this.
+- A caller that can sign binds its tokens to a key (DPoP, RFC 9449). Each request then carries a proof that is good for one request, one minute and one address. A server can say that an app has to do this. Harbor's client always does, and signs nobody in where it cannot, unless the app asks for tokens without a key in so many words.
 - A refresh proof also carries a value Harbor gave out within the last five minutes, so proofs cannot be made ahead and taken away.
 - A refresh token works once. **When the answer got lost**, the same one may be sent again as long as the new one was never used: at any time with the key it is bound to, or within a minute without one. The answer that got lost stops working. Any other second use ends the sign-in, because two parties hold it.
 - A token says nothing about who holds it. Members' tokens, staff sessions, API keys and publishable keys are different types in the code, and none is accepted in place of another.
 
 **The way there and back**
 
-- Authorization code with PKCE, always, also for apps with a secret. Addresses to come back to are compared letter by letter. The answer names the Harbor it came from (`iss`, RFC 9207), and Harbor describes itself at `/.well-known/oauth-authorization-server`.
+- Authorization code with PKCE, always, also for apps with a secret. Addresses to come back to are compared letter by letter. The answer names the Harbor it came from (`iss`, RFC 9207), and Harbor describes itself at `/.well-known/oauth-authorization-server`. A page of any website may read that, because an app without a server needs it to begin. There is nothing about a person in it.
 - Every step belongs to the browser that began it. Harbor's pages cannot be put in a frame, load nothing from elsewhere, and take forms from themselves only.
 - A browser that is signed in on Harbor's own page still needs a press of a button for each app. Nothing is given out silently.
 
@@ -68,10 +68,13 @@ A changed email is how an account is taken over at a desk. So whenever somebody 
 
 Only a person who signed in within the last ten minutes corrects an email or makes two records one. A key never does. The first asks how they know, and the answer is in the log.
 
+There is one sign-in for every club, so an email is corrected by somebody who may edit members at each club that knows the person. For anybody else the answer names the clubs whose staff have to agree, or says that another club has to when the caller may not see them.
+
 **Ending it**
 
 - A member sees every place they are signed in and can end one or all. Staff can end all of a member's.
-- A sign-in that is under way when everything is ended is not finished afterwards. It has to begin again.
+- A sign-in that is under way when everything is ended is not finished afterwards. It has to begin again. No passkey, linked account or consent is kept from it either.
+- Staff also see the sign-ins of somebody who is blocked from signing in, marked as blocked, and can end them before the block is lifted.
 - Another password, or none, ends every other sign-in and keeps the one it was done from.
 - When two records are made one, both are signed out everywhere, and passkeys, passwords and linked accounts have to be set up again.
 - When a member takes back what another company's app may see, its sign-ins, its link to the member and the consent go together. When the app gets a new owner, that happens for all members, and its own sign-in has to be set up again.
@@ -82,7 +85,9 @@ Only a person who signed in within the last ten minutes corrects an email or mak
 
 - One person has one sign-in for every club of the group. **The clubs of an app are a wall:** what belongs to another club is not shown, not found and not changed, and of what spans clubs, such as what somebody owes, only the part of its clubs is there. A block on signing in holds at every club, since there is one sign-in.
 - **Many families share one mailbox.** A child has no sign-in, so a child's record with a parent's email opens nothing. When several adults share an email, each signs in as themselves and picks their name, and one is never turned into the other without a new code. Whoever reads that mailbox can still ask for a code and pick another name. So for somebody who shares an email and has a passkey or a password, a code by email is enough to look. Money, and changing how they sign in, need the passkey or password, and the answer to an app is `prove_better`. A way that the club has switched off counts for nothing here. Whoever loses both goes to the club.
-- **More rights over somebody** are given by a person who signed in within the last ten minutes, at a club that knows both. That goes for a new right, a later end and one that is brought back. Less is easy: either club ends it, and whoever takes an adult out of a household is asked about their rights over the children there.
+- **More rights over somebody** are given by a person who signed in within the last ten minutes, at a club that knows both. That goes for a new right, a later end and one that is brought back. Less is easy: either club ends it, and whoever takes an adult out of a household, or moves them to another one, is asked about their rights over the children there.
+- **A child becomes an adult** in Harbor on their birthday, and otherwise only when a person who signed in within the last ten minutes says so. Changing a birth date, saying that somebody is an adult, and any other change that would let a child sign in ask for that. Otherwise a key that may edit members could open a sign-in for a child, or end what a parent may do.
+- **Files cannot do either.** Rights and birth dates in an import that a key loads, or that comes by itself, wait on the page of the import until a person allows them.
 - An adult acts for a child with the rights the club gave, asked at every request, and is written down as themselves. When the club takes a right away, it ends at once, and the adult stays signed in for the others. Nobody signs in as somebody else.
 - **Staff cannot become a member.** There is no way in the program to do it, with or without a trace. Staff see a member's record with their own name in the log.
 

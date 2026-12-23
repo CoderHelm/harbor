@@ -6,7 +6,7 @@ import { age, date } from "../../format";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Empty, Failed, Field, Loading, Menu, PersonField, Section, type Someone, stateWord, TextButton, Tick, toast } from "../../ui";
 import { list, seen, useFamily, useFresh } from "./data";
-import { Leave, type Tie } from "./leave";
+import { EndRights, Leave, rightsLeft, type Tie } from "./leave";
 import { Ask, useSave, wrongIn } from "./saving";
 
 type Family = Schemas["Family"];
@@ -72,16 +72,16 @@ function Living({ home, place: p, own, onAsk }: { home: Home; place: HomePerson;
     }
     setBusy(false);
   };
-  const setRole = (at: { id: string; version: number }, role: string) => ask(api.PATCH("/v1/household-people/{id}", { params: seen(at.id, at.version), headers: once(), body: { role } }));
+  const setRole = (at: { id: string; version: number }, role: string) => { const key = once(); return sure(() => api.PATCH("/v1/household-people/{id}", { params: seen(at.id, at.version), headers: key, body: { role } })); };
   const change = (role: string) => run(() => setRole(p, role), `${p.name}: ${roles[role]!.toLowerCase()}.`, p.role === "primary" || role === "primary" ? undefined : (now) => setRole(now.people.find((x) => x.id === p.id)!, p.role));
-  const child = (id: string) => home.people.some((x) => x.person_id === id && (x.role === "child" || (x.birth_date != null && age(x.birth_date) < 18)));
-  const leave = () => run(() => ask(api.POST("/v1/household-people/{id}/leave", { params: seen(p.id, p.version), headers: once(), body: { end_ties: [] } })), `${p.name} left ${home.name}.`,
+  const key = once();
+  const leave = () => run(() => sure(() => api.POST("/v1/household-people/{id}/leave", { params: seen(p.id, p.version), headers: key, body: { end_ties: [] } })), `${p.name} left ${home.name}.`,
     p.role === "primary" ? undefined : (now) => ask(api.POST("/v1/households/{id}/people", { params: seen(home.id, now.version), headers: once(), body: { person_id: p.person_id, role: p.role } })));
   const out = async () => {
     const path = { params: { path: { id: p.person_id } } };
     try {
       const { ties } = await client.fetchQuery({ queryKey: ["family", p.person_id], queryFn: () => ask(api.GET("/v1/people/{id}/family", path)) });
-      const left = ties.filter((t) => t.rights.length > 0 && (t.holds ? child(t.person_id) : child(p.person_id) && home.people.some((x) => x.person_id === t.person_id)));
+      const left = rightsLeft(home, p.person_id, ties);
       if (left.length) onAsk(left);
       else await leave();
     } catch (e) {
@@ -114,13 +114,19 @@ function Join({ home, onClose }: { home: Home; onClose: () => void }) {
   const [who, setWho] = useState<Someone | null>(null);
   const [role, setRole] = useState("child");
   const [move, setMove] = useState(true);
-  const save = useSave((key) => ask(api.POST("/v1/households/{id}/people", { params: seen(home.id, home.version), headers: key, body: { person_id: who!.id, role, leave_others: move } })), onClose, () => `${who!.name} is in ${home.name}.`);
+  const [end, setEnd] = useState(true);
+  const theirs = useFamily(who?.id ?? "");
+  const lived = theirs.data?.homes.filter((h) => h.id !== home.id) ?? [];
+  const ties = who && move ? [...new Map(lived.flatMap((h) => rightsLeft(h, who.id, theirs.data!.ties)).map((t) => [t.id, t])).values()] : [];
+  const save = useSave((key) => sure(() => api.POST("/v1/households/{id}/people", { params: seen(home.id, home.version), headers: key, body: { person_id: who!.id, role, leave_others: move, end_ties: end ? ties.map((t) => t.id) : [] } })), onClose, () => `${who!.name} is in ${home.name}.`);
   const wrong = wrongIn(save);
   return (
-    <Ask title={`Add to ${home.name}`} button={who ? `Add ${who.name}` : "Add"} ready={who !== null} save={save} onClose={onClose} fields={["person_id", "role"]}>
+    <Ask title={`Add to ${home.name}`} button={who ? `Add ${who.name}` : "Add"} ready={theirs.data !== undefined} save={save} onClose={onClose} fields={["person_id", "role"]}>
+      {theirs.error && <Failed error={theirs.error} again={() => theirs.refetch()} />}
       <PersonField label="Who" value={who} onChange={setWho} error={wrong("person_id")} />
       <Choose label="Role" value={role} onChange={(e) => setRole(e.target.value)} error={wrong("role")}>{Object.entries(roles).map(([code, word]) => <option key={code} value={code}>{word}</option>)}</Choose>
       <Tick label="Leaves the household they are in now" checked={move} onChange={(e) => setMove(e.target.checked)} />
+      {who && ties.length > 0 && <EndRights name={who.name} ties={ties} end={end} onChange={setEnd} />}
     </Ask>
   );
 }
