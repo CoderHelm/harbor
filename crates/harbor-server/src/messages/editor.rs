@@ -13,6 +13,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::kinds::About;
 use super::prepare::{self, Live, Look};
 use super::setup::language;
 use super::text::{self, LINKS, Mail, MessageText, Values, Wrong};
@@ -720,7 +721,12 @@ async fn preview_of(db: &mut PgConnection, key: &str, ask: &PreviewAsk) -> Resul
     let around = prepare::around(db, sample).await?;
     let mut values: Values = kinds::words(k.about).map(|w| (w.name, w.example.to_string())).collect();
     values.extend(around.common());
-    values.insert("why_you", format!("You are getting this because you are a member of {}.", facts::tame(&around.house)));
+    let because = match k.about {
+        _ if k.staff => "you work at",
+        About::Guest => "you are a guest at",
+        _ => "you are a member of",
+    };
+    values.insert("why_you", format!("You are getting this because {because} {}.", facts::tame(&around.house)));
     values.insert("link_sign", "https://example.com/sign".into());
     // A page nobody set yet still shows its button here, so the text can be judged.
     let mut links: HashMap<String, String> = LINKS.iter().map(|l| (l.0.to_string(), "https://example.com".to_string())).collect();
