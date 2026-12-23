@@ -580,3 +580,18 @@ says = "nothing was on its way"
 file = "crates/harbor-server/src/billing/payments.rs"
 line = "Ok(NOT_SAVED)"
 instead = "Ok(ON_ITS_WAY)"
+
+# Harbor's mark that a question was put is a file that may only be new. A bucket that writes it anyway lets the same
+# question be put twice, so these stories have to notice when the mark is worth nothing.
+[[break]]
+name = "the bucket stores a file that may only be new over the one that is there"
+on = "aws"
+bucket = "overwrites"
+stories = [
+  "a_charge_nobody_saved_is_not_made_again_hours_later",
+  "a_charge_nobody_saved_is_not_made_again_when_the_keys_are_refused",
+  "a_refund_nobody_saved_is_not_made_again_hours_later",
+  "a_refund_nobody_saved_is_not_made_again_when_the_keys_are_refused",
+  "a_refund_two_functions_ask_for_is_made_once",
+]
+says = "it was done 2 times"

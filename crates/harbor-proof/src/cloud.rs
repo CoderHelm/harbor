@@ -98,6 +98,8 @@ pub struct Cloud {
     /// The most seconds a function's clock was away from the story's.
     off_by: AtomicI64,
     on: watch::Sender<bool>,
+    /// A bucket that stores a file that may only be new over one that is there. Only breaks.py asks for it.
+    overwrites: bool,
 }
 
 fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -202,7 +204,7 @@ fn service(cloud: &Arc<Cloud>, method: Method, uri: Uri, headers: HeaderMap, bod
     let path = uri.path().trim_start_matches('/');
     let Some(key) = path.strip_prefix(BUCKET).map(|k| k.trim_start_matches('/').to_string()) else { return StatusCode::NOT_IMPLEMENTED.into_response() };
     if method == Method::PUT {
-        let only_new = headers.get("if-none-match").is_some_and(|v| v == "*");
+        let only_new = headers.get("if-none-match").is_some_and(|v| v == "*") && !cloud.overwrites;
         if !cloud.put(key, whole(&headers, body), only_new) {
             return there_already();
         }
@@ -329,6 +331,7 @@ impl Cloud {
             made: AtomicU64::new(0),
             off_by: AtomicI64::new(0),
             on: watch::Sender::new(true),
+            overwrites: std::env::var("PROOF_BUCKET").is_ok_and(|b| b == "overwrites"),
         });
         for (listener, app) in [(inside, Router::new().fallback(services)), (outside, Router::new().fallback(gateway))] {
             let app = app.with_state(cloud.clone());
