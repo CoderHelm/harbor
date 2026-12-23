@@ -1075,7 +1075,7 @@ async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
         me.body.as_array().unwrap().iter().map(|c| c["first_name"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>()
     };
     let names = |all: &[&str]| all.iter().map(|n| n.to_string()).collect::<std::collections::BTreeSet<_>>();
-    let (both, one) = (names(&["Ben", "Bo"]), names(&["Bo"]));
+    let (both, one) = (names(&["Ben", "Bo", "Fay"]), names(&["Bo", "Fay"]));
     for (sql, undo) in [
         (format!("UPDATE people.relationship SET rights = '{{}}' WHERE {tie}"), format!("UPDATE people.relationship SET rights = '{{view}}' WHERE {tie}")),
         (

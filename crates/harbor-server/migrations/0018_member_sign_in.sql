@@ -264,17 +264,18 @@ END $$;
 DROP TRIGGER right_ends ON people.relationship;
 DROP FUNCTION members.right_ends();
 
--- Whether these ways of proving who somebody is are enough for money. A code to a mailbox that others read is
--- not, once there is something better. Nor is a password from another system.
+-- Whether these ways of proving who somebody is are enough for money. A code to a mailbox that other adults read
+-- is not, once there is something better. Nor is a password from another system.
 CREATE FUNCTION members.strong(who uuid, with_email text, ways text[]) RETURNS boolean LANGUAGE sql STABLE
   RETURN ways && ARRAY['passkey', 'password', 'provider', 'own'] OR ('email' = ANY(ways) AND NOT (
-    EXISTS (SELECT 1 FROM people.person_contact c WHERE c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = with_email AND c.person_id <> who)
+    EXISTS (SELECT 1 FROM people.person_contact c JOIN people.person p ON p.id = c.person_id
+      WHERE c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = with_email AND c.person_id <> who AND people.is_adult(p))
     AND (EXISTS (SELECT 1 FROM members.passkey k WHERE k.person_id = who) OR EXISTS (SELECT 1 FROM members.password w WHERE w.person_id = who))));
 
 -- Nobody signs in as somebody whose old email objected, until staff have settled it.
 CREATE OR REPLACE FUNCTION people.kept_out(who uuid) RETURNS boolean LANGUAGE sql STABLE
   RETURN EXISTS (SELECT 1 FROM people.block b WHERE b.person_id = who AND 'sign_in' = ANY(b.scope) AND b.lifted_at IS NULL
-    AND b.starts_on <= current_date AND (b.ends_on IS NULL OR b.ends_on >= current_date))
+    AND (now() AT TIME ZONE people.last_zone())::date BETWEEN b.starts_on AND coalesce(b.ends_on, 'infinity'))
   OR EXISTS (SELECT 1 FROM members.email_change c WHERE c.person_id = who AND c.objected_at IS NOT NULL AND c.settled_at IS NULL);
 
 -- Sign-ins that work now, for whatever else stands on one. A row goes in the same transaction as what it stood on.

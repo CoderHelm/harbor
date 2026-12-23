@@ -509,6 +509,8 @@ pub async fn passkey(State(app): State<App>, from: Address, headers: HeaderMap, 
             tx.commit().await?;
             return Ok(page::offer(&shown, Some("That did not work. Try once more, or do it another time.")));
         }
+        // Whoever made it has just used it.
+        sqlx::query("UPDATE members.attempt SET ways = ways || '{passkey}' WHERE id = $1").bind(a.id).execute(&mut *tx).await?;
         note_way(&mut tx, a.app_id, person, "member.passkey_added", Some(json!({ "device": device(&headers) }))).await?;
         let response = go_on(&app, &mut tx, &headers, a.id).await?;
         tx.commit().await?;

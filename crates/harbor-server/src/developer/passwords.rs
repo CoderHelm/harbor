@@ -87,8 +87,11 @@ pub fn weak(password: &str, mode: Mode, about: &[&str]) -> Option<String> {
     let about: Vec<&str> = about.iter().flat_map(|a| a.split(|c: char| !c.is_alphanumeric())).filter(|a| a.len() > 2).collect();
     // With a code after it, eight characters nobody would try are enough, and they never count as three.
     let least = if mode == Mode::WithCode { zxcvbn::Score::Two } else { zxcvbn::Score::Three };
-    let easy = zxcvbn::zxcvbn(password, &about).score() < least;
-    easy.then(|| "That is easy to guess, or on a list of passwords that were stolen elsewhere. Try a few words that do not belong together.".into())
+    // Words others could guess add nothing, however often they are repeated.
+    let rest = about.iter().fold(password.to_lowercase(), |rest, word| rest.replace(&word.to_lowercase(), ""));
+    let easy = |text: &str| zxcvbn::zxcvbn(text, &about).score() < least;
+    (easy(password) || easy(&rest))
+        .then(|| "That is easy to guess, or on a list of passwords that were stolen elsewhere. Try a few words that do not belong together.".into())
 }
 
 #[cfg(test)]
@@ -98,7 +101,15 @@ mod tests {
     #[test]
     fn a_password_that_others_would_try_is_refused() {
         let about = ["ada@example.com", "Ada Moss", "Tidewater"];
-        for bad in ["short", "passwordpassword", "aaaaaaaaaaaaaaaaaaaa", "123456789012345678", "adamossadamossadamoss", "qwertyuiopqwertyuiop"] {
+        for bad in [
+            "short",
+            "passwordpassword",
+            "Tidewater Ada Moss 1980",
+            "aaaaaaaaaaaaaaaaaaaa",
+            "123456789012345678",
+            "adamossadamossadamoss",
+            "qwertyuiopqwertyuiop",
+        ] {
             assert!(weak(bad, Mode::Alone, &about).is_some(), "{bad}");
         }
         for good in ["lantern orbit gravel tulip", "väg himmel blomma träd", "x7Qp!vR2m#Lk9zTw"] {
