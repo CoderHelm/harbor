@@ -12,7 +12,7 @@ type Connection = Schemas["AppConnection"];
 const words = (file: string) => file.replaceAll("_", " ");
 const title = (file: string) => words(file.charAt(0).toUpperCase() + file.slice(1));
 const does = (a: App) => (a.acts ? "Works together with Harbor" : "Brings your data over");
-const tried = (a: App) => (a.tried ? `Tried with a real account, ${month(`${a.tried}-01`)}` : "Tried with test data only");
+const tried = (a: App) => (a.tried ? `Tried with a real account, ${month(`${a.tried}-01`, true)}` : "Tried with test data only");
 const listed = (all: string[]) => new Intl.ListFormat("en").format(all);
 const brings = (a: App) => (a.gives.length ? title(listed(a.gives.map(words))) : "What its exports hold");
 
@@ -52,7 +52,7 @@ function Pick({ apps, to }: { apps: App[]; to: string }) {
           ]}
         />
       ) : <p className="quiet">{apps.length ? "No app has that name here." : "There is no app in this list yet."} Any system that can export its members works as well: <Link to={to}>send its files</Link>, or connect its database.</p>}
-      <p className="quiet">The names only say what Harbor reads from. None of these companies made or approved this.</p>
+      <p className="quiet below">The names only say what Harbor reads from. None of these companies made or approved this.</p>
     </Section>
   );
 }
@@ -61,8 +61,8 @@ function Pick({ apps, to }: { apps: App[]; to: string }) {
 function Beside({ app: a }: { app: App }) {
   return (
     <>
-      <Aside title="What it brings"><p>{brings(a)}.</p><p>{tried(a)}.</p></Aside>
-      {a.lacks.length > 0 && <Aside title="What it cannot bring">{a.lacks.map((l) => <p key={l.what}><strong>{l.what}.</strong> {l.why}</p>)}</Aside>}
+      <Aside title="What it brings"><div className="apart"><p>{brings(a)}.</p><p>{tried(a)}.</p></div></Aside>
+      {a.lacks.length > 0 && <Aside title="What it cannot bring"><div className="apart">{a.lacks.map((l) => <p key={l.what}><strong>{l.what}.</strong> {l.why}</p>)}</div></Aside>}
     </>
   );
 }
@@ -128,12 +128,12 @@ function Connected({ app: a, connection: c, files }: { app?: App; connection: Co
       <Section title="What we found" aside={quiet && <TextButton onClick={() => act.mutate("try")}>Look again</TextButton>}>
         {c.doing === "trying" ? <p role="status">Harbor is reading there now. A large club takes some minutes, and nothing is loaded yet.</p> : !found ? <p className="quiet">Nothing was counted yet.</p> : (
           <>
-            <p>{when(found.at)}. Nothing was loaded. Compare the numbers with what {c.name} shows itself.</p>
+            <p>Counted {when(found.at).replace("Today", "today")}. Counting loads nothing. Compare the numbers with what {c.name} shows itself.</p>
             <List
               label="What we found" first="What" rows={found.files} id={(f) => f.file} name={(f) => title(f.file)}
-              columns={[{ name: "Rows", phone: true, right: true, cell: (f) => count(f.rows) }, { name: "Refused", right: true, cell: (f) => (f.refused ? <Problem>{count(f.refused)}</Problem> : "None") }]}
+              sub={(f) => f.refused > 0 && <Problem>{count(f.refused)} would not come</Problem>} columns={[{ name: "Rows", phone: true, right: true, cell: (f) => count(f.rows) }]}
             />
-            {refused > 0 && <><p>These would not come. The first reasons:</p><ul className="reasons">{found.problems.map((p) => <li key={p}>{p}</li>)}</ul></>}
+            {refused > 0 && <><p className="below">Why they would not come:</p><ul className="reasons">{found.problems.map((p) => <li key={p}>{p}</li>)}</ul></>}
           </>
         )}
       </Section>
@@ -141,12 +141,12 @@ function Connected({ app: a, connection: c, files }: { app?: App; connection: Co
         {c.keeps || c.read_at || c.doing === "reading" ? (
           <Facts rows={[
             ["Harbor reads", c.keeps ? "By itself" : "Not by itself"], ["Last read", c.read_at && when(c.read_at)],
-            ["Now", !quiet && "Reading"], ["Next", quiet && c.next_at && when(c.next_at)], ["What came", <Link key="files" to={files}>Deliveries</Link>],
+            ["Now", !quiet && "Reading"], ["Next", quiet && c.next_at && when(c.next_at)], ["What came", <Link key="files" className="link" to={files}>Deliveries</Link>],
           ]} />
         ) : <p>Harbor brings everything once, and after that what changed, until the day you switch. Every delivery is checked like any other file.</p>}
         {act.error !== null && <Failed error={act.error} />}
         <div className="actions">
-          <Button kind={c.keeps ? undefined : "main"} busy={act.isPending} disabled={!quiet || (!c.keeps && !found)} onClick={() => act.mutate(c.keeps ? "read" : "keep")}>{c.keeps ? "Read now" : "Start reading"}</Button>
+          {(c.keeps || found) && <Button kind={c.keeps ? undefined : "main"} busy={act.isPending} disabled={!quiet} onClick={() => act.mutate(c.keeps ? "read" : "keep")}>{c.keeps ? "Read now" : "Start reading"}</Button>}
           {c.keeps ? <Menu words="More" items={[{ name: "Stop reading", do: () => act.mutate("stop") }, { name: "Remove the connection", do: () => setLeaving(true), line: true }]} end={false} /> : <Button onClick={() => setLeaving(true)}>Remove the connection</Button>}
         </div>
       </Section>
