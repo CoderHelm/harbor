@@ -116,6 +116,15 @@ jobs:
           DATABASE_URL="${DATABASE_URL%/*}/harbor_demo" HARBOR_FILES="$RUNNER_TEMP/demo-files" ./target/debug/harbor serve --demo --listen 127.0.0.1:4617 > "$RUNNER_TEMP/demo.log" 2>&1 &
           curl --retry 90 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4617/v1/health
           npm --prefix web test
+      - name: A purchase from the site to the bill, in a browser
+        run: |
+          psql "$DATABASE_URL" -qc "CREATE DATABASE harbor_shop"
+          export DATABASE_URL="${DATABASE_URL%/*}/harbor_shop" HARBOR_FILES="$RUNNER_TEMP/shop-files" HARBOR_URL=http://127.0.0.1:4618
+          export PSQL="psql $DATABASE_URL"
+          ./target/debug/harbor demo
+          ./target/debug/harbor serve --sample-shop --listen 127.0.0.1:4618 > "$RUNNER_TEMP/shop.log" 2>&1 &
+          curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4618/v1/health
+          npm --prefix web test -- paying-online
       - name: Every page as a picture
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -126,7 +135,7 @@ jobs:
           if-no-files-found: ignore
       - name: What Harbor said
         if: failure()
-        run: tail -n 200 "$RUNNER_TEMP/harbor.log" "$RUNNER_TEMP/demo.log"
+        run: tail -n 200 "$RUNNER_TEMP/harbor.log" "$RUNNER_TEMP/demo.log" "$RUNNER_TEMP/shop.log"
 
   packages:
     name: Client and elements

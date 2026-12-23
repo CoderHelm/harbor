@@ -13,7 +13,6 @@ use harbor_core::membership::{Cadence, Life};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Connection, FromRow, PgConnection};
-use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::parts::{Asker, JoinAsk, JoinQuote, JoinedPlan, Later, Money, Page, Parts, PaymentPurpose, PublicPlan, Receipt, not_ready};

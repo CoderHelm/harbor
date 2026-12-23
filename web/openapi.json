@@ -14894,7 +14894,7 @@
         "tags": [
           "Moving payments"
         ],
-        "summary": "Read where to send a payer after the page behind a link. Whoever has the link needs no sign in.",
+        "summary": "Read what the page behind a link to pay is about, and where to send the payer after it. Whoever has the link needs no sign in.",
         "operationId": "readWayBack",
         "requestBody": {
           "content": {
@@ -35781,7 +35781,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`new`, `asked`, `ready` once there is a page to go to, `failed` or `done`. For paying also\n`on_its_way` while a payment has no answer yet, `closing` when the page was closed\nand it is not certain yet that nothing was paid on it, and `settled` when nothing is due."
+            "description": "`new`, `asked`, `ready` once there is a page to go to, `failed` or `done`. For paying also\n`refused` when the bank said no and the page can be tried again, `on_its_way` while a payment has no answer yet, `closing` when the page was closed\nand it is not certain yet that nothing was paid on it, and `settled` when nothing is due."
           },
           "url": {
             "oneOf": [
@@ -35807,6 +35807,53 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "LinkPaid": {
+        "type": "object",
+        "description": "A payment that has arrived.",
+        "required": [
+          "amount_minor",
+          "currency",
+          "on",
+          "late",
+          "given_back_minor",
+          "still_credit"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "given_back_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the club has given back of it."
+          },
+          "late": {
+            "type": "boolean",
+            "description": "It arrived after the time to pay was over."
+          },
+          "on": {
+            "type": "string",
+            "format": "date",
+            "description": "The day by the clock of the club."
+          },
+          "still_credit": {
+            "type": "boolean",
+            "description": "Whether what is left of it is still their credit, when it began nothing."
+          },
+          "with": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The card or account. Null when the provider did not say.",
+            "example": "Visa ending 4242"
           }
         }
       },
@@ -43481,6 +43528,144 @@
           }
         }
       },
+      "Purchase": {
+        "type": "object",
+        "description": "A membership that is bought, exactly as it was shown to whoever agreed to it.",
+        "required": [
+          "lines",
+          "taxes",
+          "tax_included",
+          "credit_minor",
+          "due_minor",
+          "currency",
+          "starts_on",
+          "then_minor",
+          "billing_cadence",
+          "notice_days",
+          "payer"
+        ],
+        "properties": {
+          "billing_cadence": {
+            "type": "string",
+            "description": "`once`, `monthly` or `yearly`."
+          },
+          "changed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it can no longer be paid for. Then nothing is taken."
+          },
+          "commitment_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "credit_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What they had with the club already, and what is taken off."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "due_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PurchaseLine"
+            }
+          },
+          "notice_days": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "payer": {
+            "type": "string",
+            "description": "Who pays: the first name and the first letter of the last.",
+            "example": "Ada M."
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "tax_included": {
+            "type": "boolean",
+            "description": "Whether the lines include the taxes already."
+          },
+          "taxes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PurchaseTax"
+            }
+          },
+          "then_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What a whole period costs after that, with tax."
+          },
+          "then_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day of the next bill. Null for what is paid once."
+          }
+        }
+      },
+      "PurchaseLine": {
+        "type": "object",
+        "required": [
+          "what",
+          "amount_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The days it is for. Null for what is owed once."
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "what": {
+            "type": "string"
+          }
+        }
+      },
+      "PurchaseTax": {
+        "type": "object",
+        "required": [
+          "name",
+          "amount_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "Purpose": {
         "type": "string",
         "enum": [
@@ -49823,7 +50008,7 @@
       },
       "WayBack": {
         "type": "object",
-        "description": "Where a payer came from.",
+        "description": "Where a payer came from, and what the page is about.",
         "required": [
           "begun"
         ],
@@ -49846,6 +50031,35 @@
             ],
             "format": "date-time",
             "description": "While the page to pay for it is being closed: when they can choose again on the site. Null until the provider has said that it is closed."
+          },
+          "club": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The club that asks for the money. Null for a link that does not work."
+          },
+          "paid": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkPaid",
+                "description": "The payment made with the link, once it has arrived."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purchase": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Purchase",
+                "description": "What they agreed to. Null for a link to pay what is owed."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "url": {
             "type": [

@@ -160,12 +160,14 @@ Sending the code by email is one function, `send_code` in `developer/mail.rs`, w
 - Harbor keeps no address that opens a page to pay. With the `Idempotency-Key` it keeps the id of the link, and a repeat gets a new link to the same page.
 - Joining is refused, and nothing is saved, when Harbor may not charge the payer, when something else is owed or on its way, when somebody has the plan already, and when the club has no provider to pay with.
 - Paying goes over the page behind a link, the same as a link that staff send. One payer has one open page at a time, whatever the number of links.
+- That page carries the club's name. It shows what was agreed, line by line, the next bill, the notice to leave and who pays, all as it was kept when they joined and never worked out again. When the lines do not come to the amount, the credit is not set aside any more, somebody has the plan by now or may not buy, it says so and leads to no payment.
+- A card the bank refuses is said there, and the same page of the provider takes another one. Once it is paid the page says how much, on which day and, when the provider told it, with which card. A payment that came too late is called that, and the page says whether it is still their credit or was given back.
 - That page shows a way back to the address the app gave, which was checked against the app's own addresses when the link was made.
 - Paying this way stores no card. The member adds one for the next month on a page of its own.
 
 Which plans a club sells online, and at what price, is behind the trait `Shelf`. Until the catalog answers it, `plans`, `quote` and `join` return `not_ready`.
 
-Until a module answers, its routes return `501` with the type `not_ready`. For trying the elements, `harbor serve --sample-parts` answers with invented classes, prices and bills.
+Until a module answers, its routes return `501` with the type `not_ready`. For trying the elements, `harbor serve --sample-parts` answers with invented classes, prices and bills. `harbor serve --sample-shop` sells every plan with real bills at clubs that only have the pretend provider, to try how joining and paying go.
 
 ## The packages
 

@@ -2917,7 +2917,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read where to send a payer after the page behind a link. Whoever has the link needs no sign in. */
+        /** Read what the page behind a link to pay is about, and where to send the payer after it. Whoever has the link needs no sign in. */
         post: operations["readWayBack"];
         delete?: never;
         options?: never;
@@ -8213,7 +8213,7 @@ export interface components {
             kind: string;
             /**
              * @description `new`, `asked`, `ready` once there is a page to go to, `failed` or `done`. For paying also
-             *     `on_its_way` while a payment has no answer yet, `closing` when the page was closed
+             *     `refused` when the bank said no and the page can be tried again, `on_its_way` while a payment has no answer yet, `closing` when the page was closed
              *     and it is not certain yet that nothing was paid on it, and `settled` when nothing is due.
              */
             state: string;
@@ -8221,6 +8221,31 @@ export interface components {
             /** @description `store` to add a way to pay, or `pay` to pay what is due. */
             what: string;
             words?: components["schemas"]["Wording"] | null;
+        };
+        /** @description A payment that has arrived. */
+        LinkPaid: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            /**
+             * Format: int64
+             * @description What the club has given back of it.
+             */
+            given_back_minor: number;
+            /** @description It arrived after the time to pay was over. */
+            late: boolean;
+            /**
+             * Format: date
+             * @description The day by the clock of the club.
+             */
+            on: string;
+            /** @description Whether what is left of it is still their credit, when it began nothing. */
+            still_credit: boolean;
+            /**
+             * @description The card or account. Null when the provider did not say.
+             * @example Visa ending 4242
+             */
+            with?: string | null;
         };
         LinkRow: {
             /** Format: uuid */
@@ -10776,6 +10801,63 @@ export interface components {
             /** Format: date */
             to: string;
         };
+        /** @description A membership that is bought, exactly as it was shown to whoever agreed to it. */
+        Purchase: {
+            /** @description `once`, `monthly` or `yearly`. */
+            billing_cadence: string;
+            /** @description Why it can no longer be paid for. Then nothing is taken. */
+            changed?: string | null;
+            /** Format: date */
+            commitment_ends_on?: string | null;
+            /**
+             * Format: int64
+             * @description What they had with the club already, and what is taken off.
+             */
+            credit_minor: number;
+            currency: string;
+            /** Format: int64 */
+            due_minor: number;
+            lines: components["schemas"]["PurchaseLine"][];
+            /** Format: int32 */
+            notice_days: number;
+            /**
+             * @description Who pays: the first name and the first letter of the last.
+             * @example Ada M.
+             */
+            payer: string;
+            /** Format: date */
+            starts_on: string;
+            /** @description Whether the lines include the taxes already. */
+            tax_included: boolean;
+            taxes: components["schemas"]["PurchaseTax"][];
+            /**
+             * Format: int64
+             * @description What a whole period costs after that, with tax.
+             */
+            then_minor: number;
+            /**
+             * Format: date
+             * @description The first day of the next bill. Null for what is paid once.
+             */
+            then_on?: string | null;
+        };
+        PurchaseLine: {
+            /** Format: int64 */
+            amount_minor: number;
+            /**
+             * Format: date
+             * @description The days it is for. Null for what is owed once.
+             */
+            from?: string | null;
+            /** Format: date */
+            to?: string | null;
+            what: string;
+        };
+        PurchaseTax: {
+            /** Format: int64 */
+            amount_minor: number;
+            name: string;
+        };
         /** @enum {string} */
         Purpose: "sign_in" | "again" | "try" | "link";
         Qualification: {
@@ -12858,7 +12940,7 @@ export interface components {
             kind: string;
             name: string;
         };
-        /** @description Where a payer came from. */
+        /** @description Where a payer came from, and what the page is about. */
         WayBack: {
             /** @description Whether that membership has begun. A payment that comes too late begins nothing, and the club looks at it. */
             begun: boolean;
@@ -12869,6 +12951,10 @@ export interface components {
              * @description While the page to pay for it is being closed: when they can choose again on the site. Null until the provider has said that it is closed.
              */
             choose_at?: string | null;
+            /** @description The club that asks for the money. Null for a link that does not work. */
+            club?: string | null;
+            paid?: components["schemas"]["LinkPaid"] | null;
+            purchase?: components["schemas"]["Purchase"] | null;
             /**
              * @description The page of the club's own site. Null for a link that staff sent, and for one that does not work.
              * @example https://www.example.com/account

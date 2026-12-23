@@ -33,7 +33,7 @@ function arrived(buys: string, club: string, paid: Schemas["LinkPaid"], { begun,
   const amount = money(paid.amount_minor, paid.currency), how = `on ${date(paid.on)}${paid.with ? ` with ${paid.with}` : ""}`;
   if (begun) {
     const later = purchase && purchase.starts_on > paid.on;
-    return { title: "Thank you, this is paid", says: `You paid ${amount} for ${buys} at ${club} ${how}. Your membership ${later ? `begins on ${date(purchase.starts_on)}` : "has begun"}. You can close this page.`, more: purchase && after(purchase) };
+    return { title: "Thank you, this is paid", says: `You paid ${amount} for ${buys} at ${club} ${how}. Your membership ${later ? `begins on ${date(purchase.starts_on)}` : "has begun"}. You can close this page.`, more: purchase ? after(purchase) : undefined };
   }
   const title = paid.late ? "Your payment came too late" : `${buys} has not begun`;
   const why = paid.late ? `${buys} has not begun, because the time to pay for it was over.` : "Your payment arrived, but the membership could not begin.";
