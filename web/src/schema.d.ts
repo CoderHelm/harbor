@@ -7132,6 +7132,8 @@ export interface components {
             id: string;
             /** @description `cash`, `check` or `wire`. */
             kind: string;
+            /** @description What whoever matched this has to know now. Only in the answer to matching it. */
+            note?: string | null;
             /** Format: int64 */
             payments: number;
             /** Format: date */
@@ -10293,6 +10295,8 @@ export interface components {
              * @description The day it reached the bank, once it is known.
              */
             in_bank_on?: string | null;
+            /** @description What whoever recorded this has to know now. Only in the answer to recording it. */
+            note?: string | null;
             paid: components["schemas"]["Paid"][];
             refunds: components["schemas"]["RefundRow"][];
             /**

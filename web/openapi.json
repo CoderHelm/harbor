@@ -22672,6 +22672,13 @@
             "type": "string",
             "description": "`cash`, `check` or `wire`."
           },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What whoever matched this has to know now. Only in the answer to matching it."
+          },
           "payments": {
             "type": "integer",
             "format": "int64"
@@ -31963,6 +31970,13 @@
                 ],
                 "format": "date",
                 "description": "The day it reached the bank, once it is known."
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What whoever recorded this has to know now. Only in the answer to recording it."
               },
               "paid": {
                 "type": "array",

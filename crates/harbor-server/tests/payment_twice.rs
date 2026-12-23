@@ -12,7 +12,7 @@ use adyen_help::{ACCOUNT, files, item, moved};
 use axum::http::StatusCode;
 use billing_help::{World, away_after_the_answer, back_again, paid, world};
 use common::app;
-use harbor::billing::provider::{About, Answer, Ask, Charge, Outcome, RefundOutcome, What, answer};
+use harbor::billing::provider::{About, Answer, Ask, Charge, Gate, Outcome, RefundOutcome, What, answer};
 use harbor::billing::{debts, payments, runs};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};

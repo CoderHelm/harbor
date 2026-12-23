@@ -1248,9 +1248,9 @@ async fn no_question_moves_money_that_was_stopped() {
             assert!(matches!(said, Answer::Unknown { .. } | Answer::Charge(Outcome::NotKnown)), "{said:?}");
         }
     }
+    assert!(files.list("payments/asking").await.unwrap().is_empty(), "what is over leaves no mark");
     let books = fake.books.lock().unwrap();
     assert_eq!((books.taken.len(), books.refunds.len(), books.terminal.len()), (0, 0, 0));
-    assert!(files.list("payments/asking").await.unwrap().is_empty(), "what is over leaves no mark");
 }
 
 /// The same in a bucket, whose own clock says how old a mark is.
