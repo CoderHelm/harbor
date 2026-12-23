@@ -182,6 +182,38 @@ pub async fn owed_now(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -
     Ok(owed.into_iter().filter(|o| o.from <= today).collect())
 }
 
+/// A paid membership from the previous system that has no last billed day. What was billed for it nobody has said.
+#[derive(FromRow)]
+pub struct Unsaid {
+    pub membership_id: Uuid,
+    pub plan: String,
+    /// The period it is in.
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub amount_minor: i64,
+    pub currency: String,
+}
+
+/// These memberships as far as nobody has said how far they are billed, whatever they cost just now.
+pub async fn unsaid(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -> Result<Vec<Unsaid>> {
+    Ok(sqlx::query_as(
+        "SELECT m.id AS membership_id, p.name AS plan, b.day AS \"from\", (b.day + CASE p.billing_cadence WHEN 'yearly' THEN interval '1 year' ELSE interval '1 month' END)::date - 1 AS \"to\",
+           l.amount_minor, l.currency::text AS currency
+         FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id CROSS JOIN LATERAL (SELECT billing.today($1) AS today) t
+           CROSS JOIN LATERAL (SELECT CASE p.billing_cadence WHEN 'yearly' THEN (m.starts_on + date_part('year', age(t.today, m.starts_on)) * interval '1 year')::date
+             ELSE greatest(m.starts_on, date_trunc('month', t.today)::date) END AS day) b
+           JOIN LATERAL (SELECT sum(x.amount_minor)::bigint AS amount_minor, min(x.currency) AS currency FROM memberships.membership_price_line x
+             WHERE x.membership_id = m.id AND (x.ends_on IS NULL OR x.ends_on >= t.today)) l ON l.amount_minor > 0
+         WHERE m.id = ANY($2) AND m.billed_through IS NULL AND m.state <> 'ended' AND m.starts_on < t.today AND (m.ends_on IS NULL OR m.ends_on >= t.today)
+           AND NOT EXISTS (SELECT 1 FROM billing.billed_days d WHERE d.membership_id = m.id AND d.addon_id IS NULL)
+           AND EXISTS (SELECT 1 FROM platform.import_record r WHERE r.file = 'memberships' AND r.source <> 'harbor' AND r.target_id = m.id)",
+    )
+    .bind(club)
+    .bind(memberships)
+    .fetch_all(db)
+    .await?)
+}
+
 /// Records what the previous system billed, where Harbor keeps what it billed itself.
 pub async fn billed_there(tx: &mut PgConnection, membership_id: Uuid, from: NaiveDate, to: NaiveDate, source: &str, why: &str) -> Result<()> {
     owed::billed_before(tx, owed::Before { membership_id, from, to, billed_by: source, reference: Some(why), amount_minor: None }).await?;

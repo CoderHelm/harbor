@@ -21,6 +21,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "note.added": return "Wrote a note about";
     case "session.started": return "Signed in";
     case "import.started": return "Sent files to move in";
+    case "import.same_membership": return `Said that memberships ${after.number} and ${after.other} are the same one`;
+    case "import.second_membership": return `Said that membership ${after.number} is a second one beside ${after.other}`;
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "export.started": return "Took a copy of everything";
     case "update.asked": return `Asked for the update to ${after.version}`;
