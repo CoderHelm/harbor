@@ -5,7 +5,7 @@ mod common;
 
 use axum::http::StatusCode;
 use chrono::{DateTime, Datelike, Utc};
-use common::{A_NEW_KEY, Browser, Client, actor, app, day, someone};
+use common::{A_NEW_KEY, Browser, Client, actor, app, day};
 use harbor::app::{App, Job};
 use harbor::imports::{Import, run_folder};
 use harbor_core::check::Folder;
@@ -29,6 +29,20 @@ const ALL: &[&str] = &[
     "schedule.write",
     "bookings.write",
 ];
+
+/// Somebody who signed in a moment ago and may do these things.
+async fn someone(app: &App, permissions: &[&str]) -> Client {
+    // Whoever comes in first becomes the administrator, who may do everything.
+    harbor::auth::sign_in_link(&app.pool, "administrator@example.com", "Administrator").await.unwrap();
+    let name = format!("p{}", Uuid::now_v7().simple());
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ($1, $2)").bind(&name).bind(permissions).execute(&app.pool).await.unwrap();
+    let browser = Browser::staff(app, &format!("{name}@example.com"), &[(name.as_str(), None)]).await;
+    Client::new(app)
+        .with("cookie", &format!("harbor={}", browser.token()))
+        .with("x-harbor-request", "1")
+        .with("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605")
+        .with("idempotency-key", A_NEW_KEY)
+}
 
 /// Two clubs. At North, Ada pays for herself and for Ben, who is a child, and lives with Cy. At South, Di is alone.
 fn clubs(change: &[(&str, &str, &str)]) -> Folder {
@@ -96,50 +110,15 @@ async fn start(boss: &Client, name: &str) -> String {
     made.body["id"].as_str().unwrap().into()
 }
 
-/// Says that nobody shares a bill, when no file does.
-async fn nobody_shares(boss: &Client, id: &str) {
-    let last: Option<Uuid> = sqlx::query_scalar(
-        "SELECT b.id FROM platform.move m JOIN platform.import_batch b ON b.source = m.source
-         WHERE m.id = $1 AND b.state = 'done' AND b.whole AND platform.shares_open(m.source) = 'not_said' ORDER BY b.finished_at DESC, b.id DESC LIMIT 1",
-    )
-    .bind(id.parse::<Uuid>().unwrap())
-    .fetch_optional(&boss.app.pool)
-    .await
-    .unwrap();
-    if let Some(last) = last {
-        let said = boss.send("POST", &format!("/v1/imports/{last}/nobody-shares"), Some(json!({ "name": "Rosa Hale" }))).await;
-        assert_eq!(said.status, 200, "{}", said.body);
-    }
-}
-
 /// Lets a club switch although nothing is proved.
 async fn pass(boss: &Client, id: &str) {
-    nobody_shares(boss, id).await;
     for gate in ["data", "billing", "payments", "staff", "back"] {
         let r = boss.send("PUT", &format!("/v1/moves/{id}/gates/{gate}/pass"), Some(json!({ "reason": "This is only a test club." }))).await;
         assert_eq!(r.status, 200, "{}", r.body);
     }
 }
 
-/// Memberships on which Harbor and the last complete import do not agree who pays how much.
-async fn who_pays(boss: &Client, id: &str) -> Vec<Value> {
-    let all = boss.get(&format!("/v1/moves/{id}/who-pays")).await;
-    assert_eq!(all.status, 200, "{}", all.body);
-    all.body["memberships"].as_array().unwrap().clone()
-}
-
-/// Says for one of them that Harbor is right.
-async fn harbor_is_right(boss: &Client, id: &str, about: &Value) {
-    let why = json!({ "keys": [about["key"]], "reason": "They changed it here" });
-    let said = boss.send("POST", &format!("/v1/moves/{id}/who-pays"), Some(why)).await;
-    assert_eq!(said.status, 200, "{}", said.body);
-}
-
 async fn turn(app: &App, boss: &Client, id: &str, body: Value) -> Value {
-    nobody_shares(boss, id).await;
-    for a in who_pays(boss, id).await.iter().filter(|a| a["reason"].is_null()) {
-        harbor_is_right(boss, id, a).await;
-    }
     let asked = boss.send("POST", &format!("/v1/moves/{id}/turns"), Some(body)).await;
     assert_eq!(asked.status, 202, "{}", asked.body);
     let turn: Uuid = asked.body["id"].as_str().unwrap().parse().unwrap();
@@ -486,134 +465,6 @@ async fn a_switch_happens_once_however_often_it_is_run_and_can_be_stopped_before
     assert!(!may_charge(&pool, club, ada).await);
     assert_eq!(boss.send("POST", &confirm, Some(json!({ "payers": 2 }))).await.status, 200);
     assert!(may_charge(&pool, club, ada).await);
-}
-
-/// Every way in which it can be open who shares a bill, how it comes about, and what the answer has to say.
-const SHARES_OPEN: &[(&str, &str, &str)] = &[
-    ("no_import", "UPDATE platform.import_batch SET whole = false", "no complete import is in"),
-    ("not_checked", "UPDATE platform.import_batch SET shares = NULL", "from before Harbor looked at shared bills"),
-    ("not_said", "UPDATE platform.nobody_shares SET source = 'another'", "open the last import and say so there"),
-    (
-        "shown",
-        "UPDATE platform.import_batch SET shares = '{\"said\": \"nobody\", \"against\": [\"m1\", \"m4\"]}'",
-        "for these memberships: m1, m4. Load all files again",
-    ),
-    ("file_missing", "UPDATE platform.import_batch SET shares = '{\"said\": \"before\", \"against\": []}'", "An earlier import said who shares a bill"),
-    (
-        "of_a_later_version",
-        "CREATE OR REPLACE FUNCTION platform.shares_open(source text) RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'of_a_later_version' $$",
-        "(of_a_later_version)",
-    ),
-];
-
-async fn shares_open(pool: &PgPool) -> Option<String> {
-    sqlx::query_scalar("SELECT platform.shares_open('old')").fetch_one(pool).await.unwrap()
-}
-
-/// Puts back what the test changed, so that it is settled again.
-async fn settle_shares(pool: &PgPool, function: &str) {
-    let mut db = pool.acquire().await.unwrap();
-    for sql in [
-        "UPDATE platform.import_batch SET whole = true, shares = '{\"said\": \"nobody\", \"against\": []}'",
-        "UPDATE platform.nobody_shares SET source = 'old'",
-    ] {
-        sqlx::raw_sql(sql).execute(&mut *db).await.unwrap();
-    }
-    sqlx::raw_sql(sqlx::AssertSqlSafe(function.to_string())).execute(&mut *db).await.unwrap();
-    drop(db);
-    assert_eq!(shares_open(pool).await, None);
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn nobody_is_switched_or_charged_while_it_is_open_who_shares_a_bill(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let north = start(&boss, "Tidewater North").await;
-    load(&app, &clubs(&[])).await;
-    pass(&boss, &north).await;
-    let real: String = sqlx::query_scalar("SELECT pg_get_functiondef('platform.shares_open(text)'::regprocedure)").fetch_one(&pool).await.unwrap();
-    let (n, ada, fay) = (id(&pool, "clubs", "N").await, id(&pool, "people", "ada").await, id(&pool, "people", "fay").await);
-    let path = format!("/v1/moves/{north}/turns");
-
-    for (why, sql, says) in SHARES_OPEN {
-        sqlx::raw_sql(*sql).execute(&pool).await.unwrap();
-        assert_eq!(shares_open(&pool).await.as_deref(), Some(*why));
-        for body in [json!({ "what": "club" }), json!({ "what": "people", "who": { "people": [fay] } })] {
-            let no = boss.send("POST", &path, Some(body)).await;
-            assert_eq!(no.status, 409, "{why}: {}", no.body);
-            assert!(no.body["detail"].as_str().unwrap().contains(says), "{why}: {}", no.body);
-        }
-        let steps = boss.get(&format!("/v1/moves/{north}")).await.body["steps"].clone();
-        let way = steps.as_array().unwrap().iter().find(|s| s["key"] == "switch").unwrap()["in_the_way"].clone();
-        assert!(way.as_array().unwrap().iter().any(|w| w["step"] == "check" && w["message"].as_str().unwrap().contains(says)), "{why}: {way}");
-        settle_shares(&pool, &real).await;
-    }
-    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.move_turn").fetch_one(&pool).await.unwrap(), 0);
-
-    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
-    let confirm = format!("{path}/{}/confirm", switched["id"].as_str().unwrap());
-    for (why, sql, says) in SHARES_OPEN {
-        sqlx::raw_sql(*sql).execute(&pool).await.unwrap();
-        let no = boss.send("POST", &confirm, Some(json!({ "payers": 2 }))).await;
-        assert_eq!(no.status, 409, "{why}: {}", no.body);
-        assert!(no.body["detail"].as_str().unwrap().contains(says), "{why}: {}", no.body);
-        assert!(!may_charge(&pool, n, ada).await, "{why}");
-        settle_shares(&pool, &real).await;
-    }
-    stopped(&boss, &north, &switched, 2).await;
-    assert!(may_charge(&pool, n, ada).await);
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn who_shares_a_bill_is_asked_again_inside_the_switch_however_many_press(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let clerk = someone(&app, &["imports.run", "people.read"]).await;
-    let north = start(&boss, "Tidewater North").await;
-    load(&app, &clubs(&[])).await;
-    pass(&boss, &north).await;
-    let path = format!("/v1/moves/{north}/turns");
-    let club = || Some(json!({ "what": "club" }));
-    // Two people press at the same moment, and one of them starts it.
-    let press = async || -> Uuid {
-        let (one, two) = tokio::join!(boss.send("POST", &path, club()), clerk.send("POST", &path, club()));
-        let mut both = [one.status.as_u16(), two.status.as_u16()];
-        both.sort();
-        assert_eq!(both, [202, 409], "{} {}", one.body, two.body);
-        let begun = if one.status == 202 { one.body } else { two.body };
-        begun["id"].as_str().unwrap().parse().unwrap()
-    };
-    let run_twice = async |turn: Uuid| {
-        let runs = [app.clone(), app.clone()].map(|app| tokio::spawn(async move { app.run(Job::Turn(turn), None).await }));
-        for run in runs {
-            run.await.unwrap().unwrap();
-        }
-    };
-
-    // It was settled when they pressed, and is not when the switch happens.
-    let first = press().await;
-    let shown = "UPDATE platform.import_batch SET shares = '{\"said\": \"nobody\", \"against\": [\"m4\"]}'";
-    sqlx::raw_sql(shown).execute(&pool).await.unwrap();
-    run_twice(first).await;
-    let held = now(&boss, &north, &first.to_string()).await;
-    assert_eq!(held["state"], "stopped", "{held}");
-    assert!(held["failure"].as_str().unwrap().contains("for these memberships: m4."), "{held}");
-    assert_eq!(rename(&boss, id(&pool, "people", "ada").await, "Addie").await.body["type"], "run_there", "nothing was switched");
-
-    sqlx::raw_sql("UPDATE platform.import_batch SET shares = '{\"said\": \"nobody\", \"against\": []}'").execute(&pool).await.unwrap();
-    let second = press().await;
-    let (_, late) = tokio::join!(run_twice(second), clerk.send("POST", &path, club()));
-    assert_eq!(late.status, 409, "{}", late.body);
-    assert_eq!(now(&boss, &north, &second.to_string()).await["state"], "switched");
-    let times: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'move.switched'").fetch_one(&pool).await.unwrap();
-    assert_eq!(times, 1);
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_bill_refused_because_an_import_is_not_finished_says_so(pool: PgPool) {
-    let e = sqlx::raw_sql("DO $$ BEGIN RAISE EXCEPTION 'not finished' USING ERRCODE = 'HB015'; END $$").execute(&pool).await.unwrap_err();
-    let harbor::error::Error::Told(told) = harbor::error::Error::from(e) else { panic!("staff would see an error without words") };
-    assert_eq!((told.status, told.detail.as_str()), (409, harbor::imports::HALF_WRITTEN));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1715,179 +1566,16 @@ async fn everyone_who_pays_a_part_is_on_every_list_and_billed_to_the_cent(pool: 
         assert_eq!(taken, [2_640, 4_027], "the company has a bill to pay itself");
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.payment").fetch_one(&pool).await.unwrap(), 2);
     }
-    // What the other system must not bill again.
+    // What the other system must not bill again, and for whom, also when a company paid.
     let billed = boss.get(&format!("{path}/billed")).await.body;
+    for b in billed.as_array().unwrap() {
+        assert_eq!((&b["membership_old_id"], &b["members"]), (&json!("m4"), &json!([{ "name": "Fay Lund", "old_id": "fay" }])), "{b}");
+    }
+    let sheet = String::from_utf8(boss.get(&format!("{path}/billed.csv")).await.bytes).unwrap();
+    assert!(sheet.lines().any(|l| l.starts_with("m4,fay,Fay Lund,,Tidewater Foods,Solo,") && l.ends_with(",13.33,USD,open")), "{sheet}");
     let billed: Vec<_> =
         billed.as_array().unwrap().iter().map(|b| (b["payer"].as_str().unwrap(), b["amount_minor"].as_i64().unwrap(), b["state"].as_str().unwrap())).collect();
     assert_eq!(billed, [("Fay Lund", 4_027, "paid"), ("Cy Moss", 2_640, "paid"), ("Tidewater Foods", 1_333, "open")]);
-}
-
-/// The export of one month, with more rows about who pays for m4, or with that membership as `change` leaves it.
-fn who_pays_m4(payer: &str, rows: &str, change: impl Fn(&str) -> String) -> Folder {
-    let mut f = export(payer, month(0), "80.00");
-    if !rows.is_empty() {
-        let text = format!("id,membership_id,person_id,company_id,pays,amount,currency,percent\n{rows}");
-        f.insert("membership_payers.csv".into(), text.into_bytes());
-    }
-    for name in ["memberships.csv", "membership_people.csv"] {
-        let text = String::from_utf8(f[name].clone()).unwrap();
-        let lines = text.lines().map(|l| if l.split(',').any(|c| c == "m4") { change(l) } else { format!("{l}\n") });
-        f.insert(name.into(), lines.collect::<String>().into_bytes());
-    }
-    f
-}
-
-fn as_it_is(line: &str) -> String {
-    format!("{line}\n")
-}
-
-/// North run by Harbor and not confirmed yet, with this month of m4 for Harbor to bill.
-async fn before_confirming(app: &App, boss: &Client) -> (String, String) {
-    let north = start(boss, "Tidewater North").await;
-    load(app, &export("fay", month(0), "80.00")).await;
-    let (n, m4) = (id(&app.pool, "clubs", "N").await, id(&app.pool, "memberships", "m4").await);
-    let on = json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } });
-    assert_eq!(boss.send("POST", &format!("/v1/clubs/{n}/billing"), Some(on)).await.status, 200);
-    pass(boss, &north).await;
-    assert_eq!(who_pays(boss, &north).await, Vec::<Value>::new());
-    let switched = turn(app, boss, &north, json!({ "what": "club" })).await;
-    let path = format!("/v1/moves/{north}/turns/{}", switched["id"].as_str().unwrap());
-    let ours = json!({ "memberships": [m4], "through": null, "reason": "Report 12 does not have it" });
-    assert_eq!(boss.send("PUT", &format!("{path}/unbilled"), Some(ours)).await.status, 200);
-    (north, path)
-}
-
-/// What Harbor answers when somebody confirms and is refused.
-async fn not_confirmed(boss: &Client, path: &str, payers: i64) -> String {
-    let no = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": payers }))).await;
-    assert_eq!(no.status, 409, "{}", no.body);
-    let (club, fay) = (id(&boss.app.pool, "clubs", "N").await, id(&boss.app.pool, "people", "fay").await);
-    assert!(!may_charge(&boss.app.pool, club, fay).await);
-    no.body["detail"].as_str().unwrap().to_string()
-}
-
-const HALF_BY_CY: &str = "s1,m4,cy,,percent,,,50\n";
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_payer_who_is_only_in_a_later_file_stops_the_first_charge_until_harbor_has_them(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let (north, path) = before_confirming(&app, &boss).await;
-    load(&app, &who_pays_m4("fay", HALF_BY_CY, as_it_is)).await;
-    assert_eq!(shares_open(&pool).await, None, "the question is answered");
-    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.split").fetch_one(&pool).await.unwrap(), 0, "and Harbor took nothing over");
-
-    let no = not_confirmed(&boss, &path, 2).await;
-    assert!(no.contains("Solo of Fay Lund (m4): the import says Cy Moss 40.00 and Fay Lund 40.00, and Harbor has Fay Lund 80.00 USD."), "{no}");
-    let listed = boss.get(&format!("/v1/moves/{north}/who-pays?turn={}", path.rsplit('/').next().unwrap())).await.body["memberships"].clone();
-    assert_eq!((listed.as_array().unwrap().len(), &listed[0]["says"], &listed[0]["from"]), (1, &json!("payer"), &json!(month(0))), "{listed}");
-    assert_eq!(listed[0]["import"], json!([{ "payer": "Cy Moss", "amount_minor": 4_000 }, { "payer": "Fay Lund", "amount_minor": 4_000 }]));
-
-    // From next month is too late for the bill of this one.
-    let (n, m4, cy) = (id(&pool, "clubs", "N").await, id(&pool, "memberships", "m4").await, id(&pool, "people", "cy").await);
-    let half = |from| json!({ "membership_id": m4, "person_id": cy, "share_ppm": 500_000, "starts_on": from });
-    let late = boss.send("POST", "/v1/billing/splits", Some(half(month(1)))).await;
-    assert_eq!(late.status, 201, "{}", late.body);
-    assert!(not_confirmed(&boss, &path, 3).await.contains("Harbor has Fay Lund 80.00 USD"));
-    sqlx::query("DELETE FROM billing.split").execute(&pool).await.unwrap();
-    let set = boss.send("POST", "/v1/billing/splits", Some(half(month(0)))).await;
-    assert_eq!(set.status, 201, "{}", set.body);
-
-    assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
-    let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 3 }))).await;
-    assert_eq!(yes.status, 200, "{}", yes.body);
-    let run = bill_month(&app, n, month(0)).await;
-    assert!(harbor::billing::runs::bill(&app, run, None).await.unwrap(), "a second time changes nothing");
-    assert_eq!(bills(&pool).await, [("Cy".to_string(), "invoice".to_string(), 4_000, 0), ("Fay".into(), "invoice".into(), 4_000, 0)]);
-    let taken: Vec<i64> = sqlx::query_scalar("SELECT taken_minor FROM billing.payment WHERE state = 'paid'").fetch_all(&pool).await.unwrap();
-    assert_eq!(taken, [4_000, 4_000]);
-    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.payment").fetch_one(&pool).await.unwrap(), 2);
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn saying_that_harbor_is_right_counts_until_either_side_changes(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let (north, path) = before_confirming(&app, &boss).await;
-    let broken = |l: &str| format!("{}\n", l.replace(",80.00,", ",eighty,"));
-    let gone = |_: &str| String::new();
-    let cases: [(&str, Folder, &str); 5] = [
-        ("payer", who_pays_m4("cy", "", as_it_is), "the import says Cy Moss 80.00, and Harbor has Fay Lund 80.00"),
-        ("unclear", who_pays_m4("fay", "s1,m4,cy,,percent,,,60\ns2,m4,ada,,percent,,,60\n", as_it_is), "the import does not say clearly who pays"),
-        ("unread", who_pays_m4("fay", "", broken), "Harbor could not read it in the import"),
-        ("missing", who_pays_m4("fay", "", gone), "the import does not have it"),
-        ("payer", who_pays_m4("fay", HALF_BY_CY, as_it_is), "the import says Cy Moss 40.00 and Fay Lund 40.00"),
-    ];
-    let mut before = json!(null);
-    for (says, files, text) in cases {
-        load(&app, &files).await;
-        nobody_shares(&boss, &north).await;
-        let no = not_confirmed(&boss, &path, 2).await;
-        assert!(no.contains(text), "{says}: {no}");
-        let open = who_pays(&boss, &north).await;
-        assert_eq!((open.len(), &open[0]["says"], &open[0]["reason"]), (1, &json!(says), &json!(null)), "{open:?}");
-        assert_ne!(open[0]["key"], before, "an answer about another file does not count");
-        before = open[0]["key"].clone();
-        harbor_is_right(&boss, &north, &open[0]).await;
-        let kept = who_pays(&boss, &north).await;
-        assert_eq!(kept[0]["reason"], "They changed it here");
-        assert!(kept[0]["reason_by"].as_str().is_some_and(|by| !by.is_empty()), "{kept:?}");
-    }
-    // The same file again asks nothing new, and another payer in Harbor does.
-    load(&app, &who_pays_m4("fay", HALF_BY_CY, as_it_is)).await;
-    assert!(who_pays(&boss, &north).await[0]["reason"].is_string());
-    share_with(&boss, &pool, None).await;
-    assert!(not_confirmed(&boss, &path, 3).await.contains("Harbor has Cy Moss 26.40 and Fay Lund 53.60"));
-    sqlx::query("DELETE FROM billing.split").execute(&pool).await.unwrap();
-
-    let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
-    assert_eq!(yes.status, 200, "{}", yes.body);
-    bill_month(&app, id(&pool, "clubs", "N").await, month(0)).await;
-    assert_eq!(bills(&pool).await, [("Fay".to_string(), "invoice".to_string(), 8_000, 0)]);
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn nobody_is_switched_while_a_file_after_the_last_load_names_other_payers(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let north = start(&boss, "Tidewater North").await;
-    load(&app, &export("fay", month(0), "80.00")).await;
-    pass(&boss, &north).await;
-    assert_eq!(boss.send("PUT", &format!("/v1/moves/{north}/freeze"), Some(json!({ "frozen": true }))).await.status, 200);
-    load(&app, &who_pays_m4("fay", HALF_BY_CY, as_it_is)).await;
-    let says = "the import says Cy Moss 40.00 and Fay Lund 40.00, and Harbor has Fay Lund 80.00 USD.";
-    let (path, fay) = (format!("/v1/moves/{north}/turns"), id(&pool, "people", "fay").await);
-    for body in [json!({ "what": "club" }), json!({ "what": "people", "who": { "people": [fay] } })] {
-        let no = boss.send("POST", &path, Some(body)).await;
-        assert_eq!(no.status, 409, "{}", no.body);
-        assert!(no.body["detail"].as_str().unwrap().contains(says), "{}", no.body);
-    }
-    // It holds up nobody else.
-    let ada = id(&pool, "people", "ada").await;
-    let other = boss.send("POST", &path, Some(json!({ "what": "people", "who": { "people": [ada] } }))).await;
-    assert!(!other.body["detail"].as_str().unwrap_or_default().contains("do not agree"), "{}", other.body);
-    if other.status == 202 {
-        let stop = boss.send("POST", &format!("{path}/{}/stop", other.body["id"].as_str().unwrap()), None).await;
-        assert_eq!(stop.status, 200, "{}", stop.body);
-    }
-    let steps = boss.get(&format!("/v1/moves/{north}")).await.body["steps"].clone();
-    let way = steps.as_array().unwrap().iter().find(|s| s["key"] == "switch").unwrap()["in_the_way"].clone();
-    assert!(way.as_array().unwrap().iter().any(|w| w["step"] == "who_pays" && w["message"].as_str().unwrap().contains(says)), "{way}");
-
-    // Agreed when it was pressed, and not any more when it happens.
-    let half = json!({ "membership_id": id(&pool, "memberships", "m4").await, "person_id": id(&pool, "people", "cy").await, "share_ppm": 500_000, "starts_on": "2020-01-01" });
-    assert_eq!(boss.send("POST", "/v1/billing/splits", Some(half.clone())).await.status, 201);
-    let pressed = boss.send("POST", &path, Some(json!({ "what": "club" }))).await;
-    assert_eq!(pressed.status, 202, "{}", pressed.body);
-    sqlx::query("DELETE FROM billing.split").execute(&pool).await.unwrap();
-    let pressed = pressed.body["id"].as_str().unwrap().to_string();
-    app.run(Job::Turn(pressed.parse().unwrap()), None).await.unwrap();
-    let held = now(&boss, &north, &pressed).await;
-    assert_eq!(held["state"], "stopped", "{held}");
-    assert!(held["failure"].as_str().unwrap().contains(says), "{held}");
-
-    assert_eq!(boss.send("POST", "/v1/billing/splits", Some(half)).await.status, 201);
-    assert_eq!(turn(&app, &boss, &north, json!({ "what": "club" })).await["state"], "switched");
 }
 
 /// Works out and bills one month of a club, whichever month it is.
@@ -1932,248 +1620,6 @@ fn export(payer: &str, next: chrono::NaiveDate, amount: &str) -> Folder {
         ("memberships", &was, &now),
         ("payment_methods", "t3,fay,N,demo,tok_fay,card,true\n", "t3,fay,N,demo,tok_fay,card,true\nt4,cy,N,demo,tok_cy,card,true\n"),
     ])
-}
-
-async fn step(boss: &Client, id: &str, key: &str) -> Value {
-    let all = boss.get(&format!("/v1/moves/{id}")).await.body;
-    all["steps"].as_array().unwrap().iter().find(|s| s["key"] == key).unwrap().clone()
-}
-
-/// A row of memberships.csv at North.
-fn row_of(membership: &str, payer: &str) -> String {
-    format!("{membership},solo,N,{payer},active,2020-01-01,{},80.00,USD\n", month(0) - chrono::Days::new(1))
-}
-
-/// The export with these rows at the end of memberships.csv.
-fn with_rows(rows: &[String]) -> Folder {
-    let mut f = export("fay", month(0), "80.00");
-    f.get_mut("memberships.csv").unwrap().extend(rows.concat().into_bytes());
-    f
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn nobody_is_switched_while_a_member_listed_with_two_payers_would_be_billed_by_nobody(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let north = start(&boss, "Tidewater North").await;
-    load(&app, &with_rows(&[row_of("m5", "fay"), row_of("m5", "cy")])).await;
-    pass(&boss, &north).await;
-    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM memberships.membership").fetch_one(&pool).await.unwrap(), 4);
-
-    // Both payers and both rows, on one list and not beside the other refused rows as well.
-    let open = who_pays(&boss, &north).await;
-    assert_eq!((open.len(), &open[0]["says"], &open[0]["old_id"], &open[0]["payer"]), (1, &json!("nobody"), &json!("m5"), &json!("Cy Moss or Fay Lund")));
-    assert_eq!((&open[0]["membership_id"], &open[0]["from"], &open[0]["import_minor"]), (&json!(null), &json!(month(0)), &json!(8_000)), "{open:?}");
-    assert_eq!(open[0]["rows"], json!([{ "file": "memberships", "line": 6 }, { "file": "memberships", "line": 7 }]));
-    assert!(open[0]["why"].as_str().unwrap().contains("they do not name the same payer: cy or fay."), "{open:?}");
-    assert_eq!(boss.get(&format!("/v1/moves/{north}/refused")).await.body, json!([]));
-    assert_eq!(step(&boss, &north, "check").await["evidence"], "1 membership would be billed by nobody.");
-
-    // Every gate was passed over, and that is not an answer to this.
-    let says = "One membership is paid for in your current system and not in Harbor, so nobody would be billed. Solo of Cy Moss or Fay Lund (m5), memberships line 6, memberships line 7:";
-    let path = format!("/v1/moves/{north}/turns");
-    let (fay, cy) = (id(&pool, "people", "fay").await, id(&pool, "people", "cy").await);
-    for body in [json!({ "what": "club" }), json!({ "what": "people", "who": { "people": [fay] } }), json!({ "what": "people", "who": { "people": [cy] } })] {
-        let no = boss.send("POST", &path, Some(body)).await;
-        assert_eq!(no.status, 409, "{}", no.body);
-        assert!(no.body["detail"].as_str().unwrap().contains(says), "{}", no.body);
-    }
-    let way = step(&boss, &north, "switch").await["in_the_way"].clone();
-    assert!(way.as_array().unwrap().iter().any(|w| w["step"] == "who_pays" && w["message"].as_str().unwrap().contains(says)), "{way}");
-
-    // An answer counts for these payers only.
-    harbor_is_right(&boss, &north, &open[0]).await;
-    assert_eq!(who_pays(&boss, &north).await[0]["reason"], "They changed it here");
-    load(&app, &with_rows(&[row_of("m5", "fay"), row_of("m5", "ada")])).await;
-    nobody_shares(&boss, &north).await;
-    assert_eq!(who_pays(&boss, &north).await[0]["reason"], json!(null));
-    assert_eq!(boss.send("POST", &path, Some(json!({ "what": "club" }))).await.status, 409);
-
-    // Corrected in the files, it is loaded and billed like any other.
-    load(&app, &with_rows(&[row_of("m5", "fay")])).await;
-    nobody_shares(&boss, &north).await;
-    assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
-    assert_eq!(turn(&app, &boss, &north, json!({ "what": "club" })).await["state"], "switched");
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn every_paid_membership_that_was_refused_holds_the_switch_until_each_is_decided(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let north = start(&boss, "Tidewater North").await;
-    let good = |id: &str| row_of(id, "fay");
-    let rows = [
-        good("p1").replace(",solo,", ",gold,"),
-        good("p2").replace(",solo,", ",gold,"),
-        good("p3").replace(",solo,", ",gold,"),
-        good("e1").replace(",80.00,", ",eighty,"),
-        good("w1").replace(",fay,", ",zed,"),
-        good("f1").replace(",80.00,", ",0.00,").replace(",solo,", ",gold,"),
-        good("o1").replace(",active,", ",ended,"),
-        "x1,solo\n".into(),
-        // At the other club, so its own move has it.
-        good("s1").replace(",N,", ",S,").replace(",solo,", ",gold,"),
-    ];
-    load(&app, &with_rows(&rows)).await;
-    pass(&boss, &north).await;
-
-    let open = who_pays(&boss, &north).await;
-    let ids = |all: &[Value]| {
-        let mut ids: Vec<String> = all.iter().map(|a| a["old_id"].as_str().unwrap().to_string()).collect();
-        ids.sort();
-        ids
-    };
-    assert_eq!(ids(&open), ["e1", "p1", "p2", "p3", "w1", "x1"], "{open:?}");
-    let of = |id: &str| open.iter().find(|a| a["old_id"] == id).unwrap();
-    assert!(open.iter().all(|a| a["says"] == "nobody"));
-    assert_eq!((&of("p1")["cause"], &of("p1")["plan"], &of("p1")["import_minor"]), (&of("p3")["cause"], &json!("Plan gold"), &json!(8_000)));
-    assert!(of("p1")["why"].as_str().unwrap().contains("gold"), "{:?}", of("p1"));
-    assert_eq!((&of("e1")["import_minor"], &of("e1")["rows"][0]["line"], &of("e1")["payer"]), (&json!(null), &json!(9), &json!("Fay Lund")));
-    assert_eq!((&of("w1")["payer"], &of("x1")["payer"]), (&json!("Number zed"), &json!("Nobody it names")));
-    // Each refused row is on one of the two lists.
-    let others = boss.get(&format!("/v1/moves/{north}/refused")).await.body;
-    let mut lines: Vec<i64> = others.as_array().unwrap().iter().flat_map(|r| r["lines"].as_array().unwrap()).map(|l| l.as_i64().unwrap()).collect();
-    lines.sort_unstable();
-    assert_eq!(lines, [11, 12, 14], "{others}");
-
-    let path = format!("/v1/moves/{north}/turns");
-    let no = boss.send("POST", &path, Some(json!({ "what": "club" }))).await;
-    assert_eq!(no.status, 409, "{}", no.body);
-    let told = no.body["detail"].as_str().unwrap();
-    assert!(
-        told.contains("6 memberships are paid for")
-            && told.contains("3 for one cause, such as Plan gold of Fay Lund (p1), memberships line 6: plan_id points at"),
-        "{told}"
-    );
-
-    // Not all at once, and not all but one.
-    let say = |keys: Vec<&Value>| json!({ "keys": keys, "reason": "They pay at the desk of the hotel" });
-    let together = boss.send("POST", &format!("/v1/moves/{north}/who-pays"), Some(say(vec![&of("p1")["key"], &of("p2")["key"]]))).await;
-    assert_eq!((together.status, &together.body["field"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!("keys")), "{}", together.body);
-    for a in &open[1..] {
-        assert_eq!(boss.send("POST", &format!("/v1/moves/{north}/who-pays"), Some(say(vec![&a["key"]]))).await.status, 200);
-    }
-    assert_eq!(boss.send("POST", &path, Some(json!({ "what": "club" }))).await.status, 409);
-    // The same rows at other lines are the same question, and a corrected one is none.
-    let moved: Vec<String> = [good("n1")].into_iter().chain(rows.iter().cloned()).collect();
-    load(&app, &with_rows(&moved)).await;
-    nobody_shares(&boss, &north).await;
-    let left: Vec<Value> = who_pays(&boss, &north).await.into_iter().filter(|a| a["reason"].is_null()).collect();
-    assert!(left.iter().all(|a| a["old_id"] == open[0]["old_id"] || a["old_id"] == "x1"), "{left:?}");
-    load(&app, &with_rows(&[good("n1"), good("p1"), good("p2"), good("p3"), good("e1")])).await;
-    nobody_shares(&boss, &north).await;
-    assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
-    assert_eq!(turn(&app, &boss, &north, json!({ "what": "club" })).await["state"], "switched");
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn two_prices_are_one_question_and_a_club_switches_from_a_complete_import(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let north = start(&boss, "Tidewater North").await;
-    load(&app, &with_rows(&[row_of("m5", "fay"), row_of("m5", "fay").replace(",80.00,", ",95.00,")])).await;
-    pass(&boss, &north).await;
-    let open = who_pays(&boss, &north).await;
-    assert_eq!((open.len(), &open[0]["prices"], &open[0]["import_minor"]), (1, &json!([8_000, 9_500]), &json!(null)), "{open:?}");
-    assert!(open[0]["why"].as_str().unwrap().contains("they do not have the same price: 80.00 USD or 95.00 USD."), "{open:?}");
-    harbor_is_right(&boss, &north, &open[0]).await;
-
-    // Changes that came later can hold a membership that was refused.
-    let changes: Uuid = sqlx::query_scalar(
-        "INSERT INTO platform.import_batch (id, source, name, state, whole, started_by, finished_at) VALUES (gen_random_uuid(), 'old', 'changes', 'done', false, '{}', now()) RETURNING id",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    let path = format!("/v1/moves/{north}/turns");
-    let fay = id(&pool, "people", "fay").await;
-    let says = "Changes came in after the last complete import";
-    let told = async |body: Value| {
-        let r = boss.send("POST", &path, Some(body)).await;
-        if r.status == 202 {
-            let stop = boss.send("POST", &format!("{path}/{}/stop", r.body["id"].as_str().unwrap()), None).await;
-            assert_eq!(stop.status, 200, "{}", stop.body);
-            return String::new();
-        }
-        r.body["detail"].as_str().unwrap().to_string()
-    };
-    let (club, some) = (json!({ "what": "club" }), json!({ "what": "people", "who": { "people": [fay] } }));
-    assert!(told(club.clone()).await.contains(says));
-    let way = step(&boss, &north, "switch").await["in_the_way"].clone();
-    assert!(way.as_array().unwrap().iter().any(|w| w["message"].as_str().unwrap().contains(says)), "{way}");
-    assert!(!told(some.clone()).await.contains(says), "the changes held nothing that was refused");
-    sqlx::query("INSERT INTO platform.import_problem (batch_id, severity, file, line, source_key, message) VALUES ($1, 'refused', 'memberships', 2, 'm9', 'The plan is not there.')")
-        .bind(changes)
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert!(told(some).await.contains(says));
-
-    load(&app, &with_rows(&[row_of("m5", "fay")])).await;
-    nobody_shares(&boss, &north).await;
-    assert_eq!(turn(&app, &boss, &north, club).await["state"], "switched");
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn rows_left_out_by_a_word_are_counted_and_a_paid_one_holds_the_switch(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let north = start(&boss, "Tidewater North").await;
-    let recipe = json!({
-        "source": "old",
-        "defaults": { "club": "", "time_zone": "America/New_York", "currency": "USD", "country": "US", "cadence": "monthly" },
-        "tables": [
-            { "name": "clubs.csv", "subject": "clubs", "columns": { "No": "club_id", "Name": "name" } },
-            { "name": "members.csv", "subject": "people", "columns": { "No": "person_id", "First": "first_name", "Last": "last_name" } },
-            { "name": "agreements.csv", "subject": "memberships", "columns": { "No": "membership_id", "Member": "person_id", "Club": "club", "Plan": "plan", "Status": "state", "Start": "starts_on", "Paid to": "billed_through", "Price": "price" } },
-        ],
-        "values": { "state": { "former": "skip", "active": "active" } },
-    });
-    let through = month(0) - chrono::Days::new(1);
-    let rows: String = [("a1", "1", "Active", "80.00"), ("a2", "2", "Former", "60.00"), ("a3", "2", "Former", "0")]
-        .iter()
-        .map(|(no, who, status, price)| format!("{no},{who},N,Solo,{status},2020-01-01,{through},{price}\n"))
-        .collect();
-    let files = Folder::from([
-        ("mapping.json".to_string(), recipe.to_string().into_bytes()),
-        ("clubs.csv".into(), b"No,Name\nN,Tidewater North\n".to_vec()),
-        ("members.csv".into(), b"No,First,Last\n1,Ada,Moss\n2,Fay,Lund\n".to_vec()),
-        ("agreements.csv".into(), format!("No,Member,Club,Plan,Status,Start,Paid to,Price\n{rows}").into_bytes()),
-    ]);
-    load(&app, &files).await;
-    pass(&boss, &north).await;
-    let all = boss.get(&format!("/v1/moves/{north}/who-pays")).await.body;
-    let open = all["memberships"].as_array().unwrap();
-    assert_eq!((open.len(), &open[0]["old_id"], &open[0]["payer"], &open[0]["prices"]), (1, &json!("a2"), &json!("Fay Lund"), &json!([6_000])), "{all}");
-    assert_eq!(open[0]["rows"], json!([{ "file": "agreements.csv", "line": 3 }]));
-    let left = &all["skipped"][0];
-    assert_eq!(
-        (&left["value"], &left["rows"], &left["priced"], &left["sums"]),
-        (&json!("Former"), &json!(2), &json!(1), &json!([{ "amount_minor": 6_000, "currency": "USD" }])),
-        "{all}"
-    );
-    let evidence = step(&boss, &north, "check").await["evidence"].clone();
-    assert!(
-        evidence.as_str().unwrap().contains("2 rows were left out because") && evidence.as_str().unwrap().contains("1 of them has a price, 60.00 USD"),
-        "{evidence}"
-    );
-    let no = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(json!({ "what": "club" }))).await;
-    assert!(no.status == 409 && no.body["detail"].as_str().unwrap().contains("(a2), agreements.csv line 3"), "{}", no.body);
-    harbor_is_right(&boss, &north, &open[0]).await;
-    assert_eq!(turn(&app, &boss, &north, json!({ "what": "club" })).await["state"], "switched");
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn nobody_is_charged_while_a_later_file_has_a_member_with_two_payers(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let (north, path) = before_confirming(&app, &boss).await;
-    load(&app, &with_rows(&[row_of("m5", "fay"), row_of("m5", "cy")])).await;
-    nobody_shares(&boss, &north).await;
-    assert!(not_confirmed(&boss, &path, 2).await.contains("Solo of Cy Moss or Fay Lund (m5)"));
-    harbor_is_right(&boss, &north, &who_pays(&boss, &north).await[0]).await;
-    let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
-    assert_eq!(yes.status, 200, "{}", yes.body);
 }
 
 /// Every bill and credit note in the order they were made, with what is still open on it.
@@ -2559,15 +2005,9 @@ async fn the_example_in_the_guide_goes_as_the_guide_says(pool: PgPool) {
     };
     assert_eq!((state("match").await, state("trial").await), ("done".into(), "done".into()));
 
-    // The agreement of somebody whose birth date is none, and the one that belongs to nobody. Nobody would bill either.
-    let nobody = who_pays(&boss, north.rsplit('/').next().unwrap()).await;
-    assert_eq!(nobody.iter().map(|a| a["says"].as_str().unwrap()).collect::<Vec<_>>(), ["nobody", "nobody"], "{nobody:?}");
-    for a in &nobody {
-        let said = json!({ "keys": [a["key"]], "reason": "Explained in the guide." });
-        assert_eq!(boss.send("POST", &format!("{north}/who-pays"), Some(said)).await.status, 200);
-    }
+    // The birth date that is none, the agreement that goes with it, and the one that belongs to nobody.
     let refused = boss.get(&format!("{north}/refused")).await.body;
-    assert_eq!(refused.as_array().unwrap().iter().map(|r| r["rows"].as_i64().unwrap()).sum::<i64>(), 1, "{refused}");
+    assert_eq!(refused.as_array().unwrap().iter().map(|r| r["rows"].as_i64().unwrap()).sum::<i64>(), 3, "{refused}");
     for r in refused.as_array().unwrap() {
         let said = json!({ "about": "refused", "key": r["key"], "reason": "Explained in the guide." });
         assert_eq!(boss.send("POST", &format!("{north}/reasons"), Some(said)).await.status, 201);
@@ -3032,9 +2472,6 @@ async fn a_key_delivers_and_reads_and_decides_nothing(pool: PgPool) {
         ("POST", format!("{of}/turns/{none}/confirm"), json!({ "payers": 0 })),
         ("PUT", format!("{of}/turns/{none}/unbilled"), json!({ "memberships": [none], "through": null, "reason": "Report 12" })),
         ("PUT", format!("{of}/gates/billing/pass"), why.clone()),
-        ("POST", format!("/v1/imports/{none}/nobody-shares"), json!({ "name": "Rosa Hale" })),
-        ("POST", "/v1/feeds/old/key".into(), json!({})),
-        ("POST", format!("{of}/who-pays"), json!({ "keys": ["x"], "reason": "They changed it here" })),
         ("POST", format!("{of}/reasons"), json!({ "about": "payer", "key": none, "reason": "Pays by check" })),
         ("POST", format!("{of}/parts/{none}/bill"), json!({ "not_billed_elsewhere": true })),
         ("POST", format!("{of}/parts/{none}/waive"), why),
@@ -3157,122 +2594,4 @@ async fn a_bill_of_somebody_who_goes_back_is_named_although_another_pays_now(poo
     assert_eq!(billed().await, [("Fay Lund".to_string(), 8_000)]);
     pays_instead(&pool, n, fay, Some(company(&pool, "Tidewater Foods").await)).await;
     assert_eq!(billed().await, [("Fay Lund".to_string(), 8_000)]);
-}
-
-/// The same file with another price for m4.
-fn priced(minor: &str) -> Folder {
-    export("fay", month(0), minor)
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_price_that_changed_there_since_stops_the_first_charge_until_it_is_right_here(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let (north, path) = before_confirming(&app, &boss).await;
-    load(&app, &priced("95.00")).await;
-    let no = not_confirmed(&boss, &path, 2).await;
-    assert!(no.contains("Solo of Fay Lund (m4): the import says Fay Lund 95.00, and Harbor has Fay Lund 80.00 USD."), "{no}");
-    let open = who_pays(&boss, &north).await;
-    assert_eq!((open.len(), &open[0]["says"], &open[0]["import_minor"], &open[0]["harbor_minor"]), (1, &json!("price"), &json!(9_500), &json!(8_000)));
-
-    let m4 = id(&pool, "memberships", "m4").await;
-    let price = |minor: i64, on: Option<chrono::NaiveDate>| json!({ "kind": "price", "price_minor": minor, "price_reason": "staff_override", "reason": "As in the other system", "on": on });
-    alter(&pool, &boss, m4, price(9_500, Some(month(0)))).await;
-    assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
-    let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
-    assert_eq!(yes.status, 200, "{}", yes.body);
-    bill_month(&app, id(&pool, "clubs", "N").await, month(0)).await;
-    assert_eq!(bills(&pool).await, [("Fay".to_string(), "invoice".to_string(), 9_500, 0)]);
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn another_payer_and_another_price_are_one_question_with_each_sides_own_amounts(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let (north, path) = before_confirming(&app, &boss).await;
-    let mut files = priced("100.00");
-    files.insert("membership_payers.csv".into(), format!("id,membership_id,person_id,company_id,pays,amount,currency,percent\n{HALF_BY_CY}").into_bytes());
-    load(&app, &files).await;
-    let open = who_pays(&boss, &north).await;
-    assert_eq!((open.len(), &open[0]["says"]), (1, &json!("payer_and_price")), "{open:?}");
-    assert_eq!(open[0]["import"], json!([{ "payer": "Cy Moss", "amount_minor": 5_000 }, { "payer": "Fay Lund", "amount_minor": 5_000 }]));
-    assert_eq!(open[0]["harbor"], json!([{ "payer": "Fay Lund", "amount_minor": 8_000 }]));
-
-    // The same answer does not count for another price.
-    harbor_is_right(&boss, &north, &open[0]).await;
-    let mut files = priced("110.00");
-    files.insert("membership_payers.csv".into(), format!("id,membership_id,person_id,company_id,pays,amount,currency,percent\n{HALF_BY_CY}").into_bytes());
-    load(&app, &files).await;
-    assert!(who_pays(&boss, &north).await[0]["reason"].is_null());
-    assert!(not_confirmed(&boss, &path, 2).await.contains("the import says Cy Moss 55.00 and Fay Lund 55.00"));
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn rows_with_one_cause_are_answered_together_and_each_is_kept_by_itself(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let (north, path) = before_confirming(&app, &boss).await;
-    let text = |f: &Folder| String::from_utf8(f["memberships.csv"].clone()).unwrap();
-    let mut files = priced("95.00");
-    files.insert("memberships.csv".into(), text(&files).replace(",50.00,", ",55.00,").into_bytes());
-    let gone = text(&files).lines().filter(|l| !l.starts_with("m1,")).map(|l| format!("{l}\n")).collect::<String>();
-    files.insert("memberships.csv".into(), gone.into_bytes());
-    let covers = String::from_utf8(files["membership_people.csv"].clone()).unwrap();
-    files.insert("membership_people.csv".into(), covers.lines().filter(|l| !l.contains(",m1,")).map(|l| format!("{l}\n")).collect::<String>().into_bytes());
-    load(&app, &files).await;
-    let open = who_pays(&boss, &north).await;
-    let of = |says: &str| open.iter().filter(|a| a["says"] == says).map(|a| a["key"].clone()).collect::<Vec<_>>();
-    let (prices, missing) = (of("price"), of("missing"));
-    assert_eq!((open.len(), prices.len(), missing.len()), (3, 2, 1), "{open:?}");
-    let say =
-        async |keys: Vec<Value>, reason: &str| boss.send("POST", &format!("/v1/moves/{north}/who-pays"), Some(json!({ "keys": keys, "reason": reason }))).await;
-    assert_eq!(say(vec![], "Agreed at the desk").await.status, 422);
-    assert_eq!(say(prices.clone(), " ").await.status, 422);
-    assert_eq!(say([prices.clone(), missing.clone()].concat(), "Agreed at the desk").await.status, 422, "two causes");
-    assert_eq!(say(vec![prices[0].clone(), json!("gone since")], "Agreed at the desk").await.status, 409);
-    let kept = async || {
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.move_reason WHERE about = 'who_pays' AND ended_at IS NULL").fetch_one(&pool).await.unwrap()
-    };
-    assert_eq!(kept().await, 0, "nothing is kept in part");
-    let said = say(prices, "Agreed at the desk").await;
-    assert_eq!((said.status.as_u16(), kept().await), (200, 2), "{}", said.body);
-    let told: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'move.explained' AND after ->> 'cause' = 'price'")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(told, 2);
-    assert!(not_confirmed(&boss, &path, 2).await.contains("the import does not have it"));
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn what_has_ended_here_is_no_question_and_the_list_names_its_import(pool: PgPool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let (north, _) = before_confirming(&app, &boss).await;
-    let last = load(&app, &priced("95.00")).await;
-    let list = async || boss.get(&format!("/v1/moves/{north}/who-pays")).await.body;
-    let before = list().await;
-    assert_eq!((&before["compared_with"]["id"], &before["newer"]), (&json!(last.id), &json!([])), "{before}");
-    let add = async |whole: bool| {
-        sqlx::query(
-            "INSERT INTO platform.import_batch (id, source, name, state, whole, started_by) VALUES (gen_random_uuid(), 'old', 'later', 'ready', $1, '{}')",
-        )
-        .bind(whole)
-        .execute(&pool)
-        .await
-        .unwrap();
-    };
-    add(true).await;
-    add(false).await;
-    let now = list().await;
-    let why: Vec<_> = now["newer"].as_array().unwrap().iter().map(|n| n["why"].as_str().unwrap()).collect();
-    assert_eq!((&now["compared_with"]["id"], why), (&json!(last.id), vec!["changes", "not_loaded"]));
-    assert_eq!(now["memberships"].as_array().unwrap().len(), 1);
-
-    let m4 = id(&pool, "memberships", "m4").await;
-    let mut tx = pool.begin().await.unwrap();
-    sqlx::query("SET LOCAL harbor.follows = 'on'").execute(&mut *tx).await.unwrap();
-    sqlx::query("UPDATE memberships.membership SET ends_on = $2 WHERE id = $1").bind(m4).bind(month(0) - chrono::Days::new(1)).execute(&mut *tx).await.unwrap();
-    tx.commit().await.unwrap();
-    assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
 }
