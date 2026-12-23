@@ -16,11 +16,14 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::choose::Chosen;
+use super::connections;
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{self, Answer, Begin, audit, event, expected_version};
+use crate::change::{self, Answer, Begin, Secret, audit, begin_change, event, expected_version};
+use crate::connectors;
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result, Sent};
+use crate::files::Files;
 use crate::imports::{self, Counts, Delivery, Import, LoadChoice};
 
 /// Where a club's own programs put deliveries: `incoming/<source>/<any name>/`, with `ready.json` last.
@@ -29,20 +32,42 @@ const READY: &str = "ready.json";
 
 /// Marks an import as a delivery of a source that is followed.
 pub async fn deliver(db: &mut PgConnection, batch: Uuid, d: &Delivery) -> Result<()> {
+    if d.refreshed && d.taken_at.is_none() {
+        return Err(Error::invalid("delivery", "Say in taken_at when the data was refreshed."));
+    }
     let done = sqlx::query(
-        "UPDATE platform.import_batch b SET feed_id = f.id, source = f.source, whole = $3, taken_at = $4, chosen = f.chosen
+        "UPDATE platform.import_batch b SET feed_id = f.id, source = f.source, whole = $3, taken_at = $4, refreshed = $5, chosen = f.chosen
          FROM platform.feed f WHERE b.id = $1 AND f.source = $2 AND f.stopped_at IS NULL",
     )
     .bind(batch)
     .bind(&d.source)
     .bind(d.whole)
     .bind(d.taken_at)
+    .bind(d.refreshed)
     .execute(db)
     .await?;
     if done.rows_affected() == 0 {
         return Err(Error::invalid("delivery", format!("Nobody set up regular updates from {} yet, or they were stopped.", d.source)));
     }
     Ok(())
+}
+
+/// Lets in everyone who may run imports, and the key that hands over for this one source or import.
+pub async fn may_deliver(app: &App, caller: &Caller, source: Option<&str>, import: Option<Uuid>) -> Result<()> {
+    let Err(refused) = caller.need("imports.run") else { return Ok(()) };
+    if caller.need("imports.deliver").is_err() {
+        return Err(refused);
+    }
+    let own: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM platform.feed f WHERE f.key_id = $1
+           AND (f.source = $2 OR EXISTS (SELECT 1 FROM platform.import_batch b WHERE b.id = $3 AND b.feed_id = f.id)))",
+    )
+    .bind(caller.id())
+    .bind(source)
+    .bind(import)
+    .fetch_one(&app.pool)
+    .await?;
+    if own { Ok(()) } else { Err(Error::forbidden("This key hands over the files of another system.")) }
 }
 
 /// The columns a person matched last time, when they fit these files without any doubt.
@@ -159,6 +184,10 @@ pub async fn look(app: &App) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock($1)").bind(lock_key("look for deliveries")).fetch_one(&mut *tx).await? {
         return Ok(());
     }
+    connections::settle(app).await?;
+    connections::upkeep(app).await?;
+    connectors::settle(app).await?;
+    connectors::upkeep(app).await?;
     collect(app).await?;
     let waiting: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM platform.import_batch WHERE feed_id IS NOT NULL AND state = 'ready' AND held_why = '{}' AND updated_at < now() - interval '30 seconds' ORDER BY taken_at NULLS FIRST, created_at",
@@ -184,16 +213,29 @@ pub async fn look(app: &App) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
+/// Says that a delivery is complete, and what it is.
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Ready {
+pub struct Ready {
     #[serde(default = "whole")]
-    whole: bool,
-    taken_at: Option<DateTime<Utc>>,
+    pub whole: bool,
+    pub taken_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub refreshed: bool,
 }
 
 fn whole() -> bool {
     true
+}
+
+/// Where a file of a delivery goes.
+pub fn key(source: &str, name: &str, file: &str) -> String {
+    format!("{INCOMING}{source}/{name}/{file}")
+}
+
+/// Says that every file of a delivery is there. Only then is it taken.
+pub async fn ready(files: &Files, source: &str, name: &str, ready: &Ready) -> anyhow::Result<()> {
+    files.put(&key(source, name, READY), serde_json::to_vec(ready)?).await
 }
 
 /// Puts a delivery where the next look finds it. What says that it is complete goes last.
@@ -205,10 +247,9 @@ pub async fn put(app: &App, source: &str, files: &Folder, whole: bool, taken_at:
     }
     let name = taken_at.format("%Y%m%dT%H%M%S%3fZ").to_string();
     for (file, bytes) in files.iter().filter(|f| f.0 != READY) {
-        app.files.put(&format!("{INCOMING}{source}/{name}/{file}"), bytes.clone()).await?;
+        app.files.put(&key(source, &name, file), bytes.clone()).await?;
     }
-    let ready = json!({ "whole": whole, "taken_at": taken_at });
-    app.files.put(&format!("{INCOMING}{source}/{name}/{READY}"), ready.to_string().into_bytes()).await?;
+    ready(&app.files, source, &name, &Ready { whole, taken_at: Some(taken_at), refreshed: false }).await?;
     Ok(name)
 }
 
@@ -250,7 +291,7 @@ async fn collect(app: &App) -> Result<()> {
         let mut id = [0; 16];
         id.copy_from_slice(&hash.finalize()[..16]);
         let id = Uuid::new_v8(id);
-        let delivery = Delivery { source: source.into(), whole: told.whole, taken_at: told.taken_at };
+        let delivery = Delivery { source: source.into(), whole: told.whole, taken_at: told.taken_at, refreshed: told.refreshed };
         match take(app, id, name, &delivery, files).await {
             Ok(true) => app.start(Job::Check(id)).await?,
             Ok(false) => {}
@@ -361,17 +402,19 @@ pub async fn deliveries(State(app): State<App>, caller: Caller, Path(source): Pa
     Ok(Json(imports::of_feed(&app, &source).await?))
 }
 
+pub(crate) fn named_well(source: &str) -> Result<()> {
+    let sound =
+        !source.is_empty() && source.len() <= 60 && source != "harbor" && source.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if sound { Ok(()) } else { Err(Error::invalid("source", "Use the short name of the system, as in its imports: small letters, digits and hyphens.")) }
+}
+
 /// Follow a system, or change how. Send If-Match once it exists.
 #[utoipa::path(put, path = "/v1/feeds/{source}", operation_id = "saveFeed", tag = "Moving data", params(("source" = String, Path)), request_body = FeedChoice,
     responses((status = 200, body = Feed), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, body: Sent<FeedChoice>) -> Result<Answer> {
     caller.need("imports.run")?;
     let Json(body) = body?;
-    let sound =
-        !source.is_empty() && source.len() <= 60 && source != "harbor" && source.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    if !sound {
-        return Err(Error::invalid("source", "Use the short name of the system, as in its imports: small letters, digits and hyphens."));
-    }
+    named_well(&source)?;
     for (field, value, least, most) in
         [("every_minutes", body.every_minutes, 5, 10_080), ("full_every_days", body.full_every_days, 1, 31), ("shrink_percent", body.shrink_percent, 1, 99)]
     {
@@ -409,5 +452,64 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<Str
     let after = fetch(tx, &source).await?.ok_or_else(|| Error::not_found("source"))?;
     audit(tx, &caller.actor(), "feed.saved", ("feed", after.id), None, before.map(|b| json!(b)), Some(json!(after))).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
+    change.finish(&app, answer).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[schema(as = NextDelivery)]
+pub struct Next {
+    /// The next delivery has to hold everything.
+    pub whole: bool,
+    /// When the newest data in Harbor was taken. A delivery of changes starts before this.
+    pub since: Option<DateTime<Utc>>,
+    /// The newest delivery that arrived, loaded or not. The same one is not needed again.
+    pub seen: Option<DateTime<Utc>>,
+}
+
+/// What the next delivery should hold. For the program that brings it.
+#[utoipa::path(get, path = "/v1/feeds/{source}/next", operation_id = "nextDelivery", tag = "Moving data", params(("source" = String, Path)),
+    responses((status = 200, body = Next), (status = 404, body = Problem)))]
+pub async fn next(State(app): State<App>, caller: Caller, Path(source): Path<String>) -> Result<Json<Next>> {
+    may_deliver(&app, &caller, Some(&source), None).await?;
+    let mut db = app.pool.acquire().await?;
+    let feed = fetch(&mut db, &source).await?.filter(|f| f.stopped_at.is_none());
+    let feed = feed.ok_or_else(|| Error::conflict(format!("Harbor does not follow {source}. Turn it on under Settings, Move data, Keep current.")))?;
+    Ok(Json(next_of(&mut db, &feed).await?))
+}
+
+pub(crate) async fn next_of(db: &mut PgConnection, feed: &Feed) -> Result<Next> {
+    let seen: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT max(taken_at) FROM platform.import_batch WHERE feed_id = $1 AND state IN ('checking', 'mapping', 'ready', 'loading', 'done')",
+    )
+    .bind(feed.id)
+    .fetch_one(db)
+    .await?;
+    let due = |last: DateTime<Utc>| Utc::now() - last >= chrono::Duration::days(feed.full_every_days.into());
+    Ok(Next { whole: feed.last_whole.is_none_or(due), since: feed.data_from, seen })
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct DeliveryKey {
+    /// Only in the first answer. It can hand over files for this system and do nothing else.
+    pub key: Option<Secret>,
+}
+
+/// Make a key for the program that hands over this system's files. The key made before stops working.
+#[utoipa::path(post, path = "/v1/feeds/{source}/key", operation_id = "makeDeliveryKey", tag = "Moving data", params(("source" = String, Path)),
+    responses((status = 201, body = DeliveryKey), (status = 403, body = Problem), (status = 404, body = Problem)))]
+pub async fn new_key(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap) -> Result<Answer> {
+    caller.need("imports.run")?;
+    caller.proved_person()?;
+    let mut change = begin_change!(app, caller, headers, source, &format!("POST /v1/feeds/{source}/key"));
+    let tx = &mut change.tx;
+    let feed = fetch(&mut *tx, &source).await?.ok_or_else(|| Error::not_found("source"))?;
+    sqlx::query("UPDATE platform.api_key SET revoked_at = now() WHERE revoked_at IS NULL AND id = (SELECT key_id FROM platform.feed WHERE id = $1 FOR UPDATE)")
+        .bind(feed.id)
+        .execute(&mut **tx)
+        .await?;
+    let (id, key) = crate::auth::make_key(tx, &format!("Files from {source}"), &["imports.deliver".into()], None, None, &caller.actor()).await?;
+    sqlx::query("UPDATE platform.feed SET key_id = $2 WHERE id = $1").bind(feed.id).bind(id).execute(&mut **tx).await?;
+    audit(tx, &caller.actor(), "feed.key_made", ("feed", feed.id), None, None, None).await?;
+    let answer = Answer::unversioned(StatusCode::CREATED, &DeliveryKey { key: Some(Secret(key)) })?;
     change.finish(&app, answer).await
 }
