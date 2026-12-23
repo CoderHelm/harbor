@@ -13,7 +13,8 @@ use common::app;
 use harbor::billing::{check, runs};
 use harbor_core::membership::What;
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
@@ -144,6 +145,7 @@ async fn a_whole_club_and_each_payer_alone_come_to_the_same(pool: PgPool) {
     let raised = raised(&w, 12).await;
     change(&w, 12, on(21), raised).await;
     let back = share(PRICE, 11, 20);
+    // The company pays its half rounded down, and the member the rest.
     let mut second = usd(&[
         PRICE - back,
         PRICE,
@@ -156,10 +158,10 @@ async fn a_whole_club_and_each_payer_alone_come_to_the_same(pool: PgPool) {
         PRICE,
         PRICE,
         PRICE,
-        half - (back - back / 2),
+        PRICE - back - (PRICE - back) / 2,
         15_900 + share(15_900, 21, d) - share(PRICE, 21, d),
         half + 4_300,
-        half - back / 2,
+        (PRICE - back) / 2,
     ]);
     second[11].0 = "EUR".into();
     second[14].0 = "EUR".into();
@@ -167,16 +169,21 @@ async fn a_whole_club_and_each_payer_alone_come_to_the_same(pool: PgPool) {
 }
 
 /// The state of each payer in a run, and what was billed to them in all.
-async fn stand(w: &World, run: Uuid) -> Vec<(String, i64)> {
+async fn stand(db: impl PgExecutor<'_>, w: &World, run: Uuid) -> Vec<(String, i64)> {
     sqlx::query_as(
         "SELECT i.state, (SELECT coalesce(sum(b.total_minor), 0)::bigint FROM billing.invoice b WHERE b.account_id = i.account_id)
          FROM billing.run_item i JOIN unnest($2::uuid[]) WITH ORDINALITY o(id, n) ON o.id = i.account_id WHERE i.run_id = $1 ORDER BY o.n",
     )
     .bind(run)
     .bind(&w.accounts)
-    .fetch_all(&w.pool)
+    .fetch_all(db)
     .await
     .unwrap()
+}
+
+/// Enough connections for everybody who waits at once.
+async fn wide(pool: &PgPool) -> PgPool {
+    PgPoolOptions::new().max_connections(20).connect_with(pool.connect_options().as_ref().clone()).await.unwrap()
 }
 
 /// Bills a run in which everybody but the first payer changes after the first one is paid and before their own turn.
@@ -185,7 +192,7 @@ async fn bill_and_change(w: &World, run: Uuid, changes: &[(&'static str, Vec<Uui
     sqlx::query("SELECT 1 FROM billing.account WHERE id = ANY($1) FOR UPDATE").bind(&w.accounts[1..]).execute(&mut *tx).await.unwrap();
     let meanwhile = async {
         let mut tries = 0;
-        while stand(w, run).await[0].0 != "paid" {
+        while stand(&mut *tx, w, run).await[0].0 != "paid" {
             tries += 1;
             assert!(tries < 300, "the first payer was not paid");
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -208,7 +215,7 @@ async fn bill_and_change(w: &World, run: Uuid, changes: &[(&'static str, Vec<Uui
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_changes_between_two_payers_is_not_charged_as_it_was(pool: PgPool) {
-    let w = world(app(pool), &["good"; 7]).await;
+    let w = world(app(wide(&pool).await), &["good"; 7]).await;
     let a = |n: usize| w.accounts[n];
     let run = w.started().await;
     let new_card = Uuid::now_v7();
@@ -236,7 +243,7 @@ async fn what_changes_between_two_payers_is_not_charged_as_it_was(pool: PgPool) 
     .await;
     let mut all = vec![("held".to_string(), 0); 7];
     all[0] = ("paid".into(), PRICE);
-    assert_eq!(stand(&w, run).await, all);
+    assert_eq!(stand(&w.pool, &w, run).await, all);
     assert_eq!(w.provider_took().await, PRICE, "nobody was charged by the old answer, nor in somebody else's place");
 
     // Another look bills all of it, once, to whoever pays now.
@@ -263,11 +270,11 @@ async fn what_changes_between_two_payers_is_not_charged_as_it_was(pool: PgPool) 
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_first_day_harbor_bills_is_asked_for_each_payer(pool: PgPool) {
-    let w = club(app(pool), "f", &["good", "good"]).await;
+    let w = club(app(wide(&pool).await), "f", &["good", "good"]).await;
     let run = w.started().await;
     let later = "INSERT INTO platform.run_by (id, club_id, area, runner, charge_from) SELECT gen_random_uuid(), id, 'payments', 'here', now() + interval '3 months' FROM platform.club WHERE id = $1";
     bill_and_change(&w, run, &[(later, vec![w.club])]).await;
-    let all = stand(&w, run).await;
+    let all = stand(&w.pool, &w, run).await;
     assert_eq!(all[0], ("paid".to_string(), PRICE));
     assert!(["held", "gone"].contains(&all[1].0.as_str()) && all[1].1 == 0, "{all:?}");
     assert_eq!(w.provider_took().await, PRICE);
