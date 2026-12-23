@@ -18,8 +18,6 @@ export const AREAS = [
     { name: "Start", folder: "docs/start", first: true, pages: [
       { slug: "try-it", file: "docs/try-it.md", name: "Run Harbor locally", about: "The whole of Harbor on your own computer, with an invented club in it." },
     ] },
-  ] },
-  { name: "Use Harbor", sections: [
     { name: "Daily work", folder: "docs/using", pages: [] },
     { name: "Front desk", folder: "docs/desk", pages: [] },
     { name: "Members and families", folder: "docs/members", pages: [] },

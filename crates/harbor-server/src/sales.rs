@@ -650,7 +650,7 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     let (payer, billing) = (invoices::hold(tx, account).await?, settings::club(tx, club.id).await?);
     payments::none_open_at_desk(tx, &payer).await?;
     payments::as_seen(tx, &payer, &Meant { amount, saw_owed: body.owed_minor, again: body.again }).await?;
-    payments::not_too_much(tx, &billing, &payer, amount, false, &actor).await?;
+    payments::not_too_much(tx, &billing, &payer, None, amount, false, &actor).await?;
     let sale = NewSaleRow {
         id: Uuid::now_v7(),
         club: &club,

@@ -27,6 +27,14 @@ const TAGS: &[(&str, &str)] = &[
     ("Developers", "The websites and apps that may use the two above. For staff who may change settings."),
 ];
 
+/// What opens a few routes and nothing else: the name, its header, and where one gets it.
+const OWN_WAYS: &[(&str, &str, &str)] = &[
+    ("pairing_code", "X-Harbor-Pair", "The code that staff read out for a machine. It works once."),
+    ("machine", "X-Harbor-Machine", "The key a machine got when it was paired."),
+    ("signing_link", "X-Harbor-Link", "The code from a link to sign."),
+    ("sender_signature", "Harbor-Signature", "Signed with the secret of the sender."),
+];
+
 /// Adds what is the same for many routes.
 pub fn finish(mut spec: OpenApi) -> OpenApi {
     spec.info.description = Some(ABOUT.into());
@@ -53,6 +61,9 @@ pub fn finish(mut spec: OpenApi) -> OpenApi {
             "An app's publishable key. Not a secret: it opens only what the club shows everybody, and only from the app's own origins.",
         ))),
     );
+    for (name, header, about) in OWN_WAYS {
+        all.add_security_scheme(*name, SecurityScheme::ApiKey(ApiKey::Header(key(header, about))));
+    }
     let flow = AuthorizationCode::with_refresh_url("/v1/oauth/authorize", "/v1/oauth/token", Scopes::from_iter(SCOPES.iter().copied()), "/v1/oauth/token");
     all.add_security_scheme("member", SecurityScheme::OAuth2(OAuth2::with_description([Flow::AuthorizationCode(flow)], "A signed in member.")));
     for (path, item) in &mut spec.paths.paths {
@@ -76,6 +87,7 @@ fn describe(path: &str, o: &mut Operation) {
         p if p.starts_with("/v1/public/") => (vec![SecurityRequirement::new("publishable_key", none)], true),
         p if p == "/v1/me" || p.starts_with("/v1/me/") => (vec![SecurityRequirement::new("member", scope(path))], true),
         _ if for_anyone => (vec![], false),
+        _ if let Some(own) = own_way(o) => (vec![SecurityRequirement::new(own, none)], false),
         _ => (vec![SecurityRequirement::new("staff", none), SecurityRequirement::new("secret_key", none)], false),
     };
     let open = needs.is_empty();
@@ -113,6 +125,12 @@ fn describe(path: &str, o: &mut Operation) {
             }
         }
     }
+}
+
+/// The one that a route names among its headers.
+fn own_way(o: &Operation) -> Option<&'static str> {
+    let headers = o.parameters.as_ref()?;
+    OWN_WAYS.iter().find(|way| headers.iter().any(|h| h.name == way.1)).map(|way| way.0)
 }
 
 fn scope(path: &str) -> Vec<&'static str> {

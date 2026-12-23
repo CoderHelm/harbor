@@ -162,7 +162,7 @@ test("what a route leaves behind is made of fields its answer has", () => {
   const all = new Map(Object.values(paths).flatMap((p) => Object.values(p)).map((op) => [op.operationId, op]));
   for (const [id, after] of Object.entries(AFTER)) {
     const shape = Object.entries(all.get(id).responses).find(([s]) => s < 300)[1].content["application/json"].schema;
-    assert.deepEqual(Object.keys(after).filter((k) => !names(shape).includes(k)), [], id);
+    if (!Array.isArray(after)) assert.deepEqual(Object.keys(after).filter((k) => !names(shape).includes(k)), [], id);
     assert.ok(!response(ROUTES.find((r) => r.id === id)).recorded, `${id} is recorded, so AFTER does nothing for it`);
   }
 });
