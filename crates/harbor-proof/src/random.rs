@@ -149,7 +149,25 @@ impl World {
         w.bank(Event::NobodyAtReader { device: DESK.into() }).await?;
         w.live_on(3, true).await?;
         w.rested = true;
+        // The request for a charge can get lost in the last of these nights. It is on a list then, and the
+        // next night asks for it again. That is work that was begun, and not something a new start moves.
+        for _ in 0..2 {
+            if w.charges_without_an_answer().await? == 0 {
+                break;
+            }
+            w.holds().await?;
+            w.live_on(1, true).await?;
+        }
+        ensure!(w.charges_without_an_answer().await? == 0, "the provider answers again, and two nights later Harbor still does not know how a charge ended");
         w.proven().await
+    }
+
+    /// Charges of stored cards and accounts that Harbor asked for and has heard nothing about. What a
+    /// reader does not say is a matter of its own.
+    async fn charges_without_an_answer(&self) -> Result<i64> {
+        let (open,): (i64,) =
+            sqlx::query_as("SELECT count(*) FROM billing.payment WHERE state IN ('sent', 'unknown') AND method_id IS NOT NULL").fetch_one(&self.pool).await?;
+        Ok(open)
     }
 
     fn month_is_open(&self) -> Result<bool> {
