@@ -247,15 +247,17 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         return Err(Error::conflict("This club lets Harbor send every link. Send it by email, or let them sign at the desk."));
     }
     let mut papers = Vec::new();
-    let mut unproven = false;
+    let (mut unproven, mut left_out) = (false, false);
     for p in covers(tx, signer, id, &club).await? {
         if proof_missing(tx, club_rule.needs_proof, p.signed_as, signer, p.person).await? {
+            // Whoever the link is asked for is never left out of it without a word.
             unproven = true;
+            left_out |= p.person == id;
         } else {
             papers.push(p);
         }
     }
-    if papers.is_empty() && unproven {
+    if left_out || (papers.is_empty() && unproven) {
         return Err(Error::invalid("proof", "Write down first how you know that they may sign for this child. This club asks for it."));
     }
     if papers.is_empty() {

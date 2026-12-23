@@ -257,7 +257,8 @@ async fn an_address_that_came_back_is_left_alone(pool: PgPool) {
     let stop = p.staff.get("/v1/message-stops").await.body[0].clone();
     assert_eq!(stop["why"], "asked");
     assert_eq!(p.post(&format!("/v1/message-stops/{}/lift", id(&stop)), json!({ "how": "They want them" })).await.status, 409);
-    assert!(text("help").await.is_string());
+    let help = text("help").await;
+    assert!(help.as_str().is_some_and(|h| h.contains("STOP") && !h.contains("{{")), "{help}");
     assert!(text("start").await.is_string());
     assert_eq!(p.staff.get("/v1/message-stops").await.body, json!([]));
 }

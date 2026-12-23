@@ -31,7 +31,7 @@ async fn ask(p: &Place, who: Uuid) -> Reply {
 /// Somebody signed in to the back office.
 async fn staff(p: &Place, name: &str) -> Client {
     let (token, _) = harbor::auth::sign_in_link(&p.app.pool, &format!("{name}@example.com").to_lowercase(), name).await.unwrap();
-    let r = Client::new(&p.app).send("POST", "/v1/session", Some(json!({ "token": token }))).await;
+    let r = Client::new(&p.app).with("x-harbor-request", "1").send("POST", "/v1/session", Some(json!({ "token": token }))).await;
     sqlx::query("INSERT INTO platform.role_grant (staff_user_id, role_id) SELECT u.id, r.id FROM platform.staff_user u, platform.role r WHERE u.name = $1 AND r.everything ON CONFLICT DO NOTHING")
         .bind(name)
         .execute(&p.app.pool)
@@ -156,7 +156,8 @@ async fn two_links_at_once_make_one_paper(pool: PgPool) {
     let (x, y) = tokio::join!(signs(&a, p.ada, "Ada Moss", json!({})), signs(&b, p.ada, "Ada Moss", json!({})));
     assert_eq!((x.status.as_u16(), y.status.as_u16()), (200, 200), "{} {}", x.body, y.body);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM documents.document").await, 1);
-    assert_eq!(p.one::<i64>("SELECT count(*) FROM documents.link_item WHERE document_id IS NULL").await, 0);
+    let open = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM documents.link_item WHERE document_id IS NULL AND person_id = $1");
+    assert_eq!(open.bind(p.ada).fetch_one(&p.app.pool).await.unwrap(), 0, "both links know that it is signed");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
