@@ -9,12 +9,12 @@ import { alone, arrow, box, card, HIGH, icon, region, text, wire } from "./lib/d
 
 export const FOLDER = "docs/images/drawings";
 
-const people = { icon: "people", name: "People and tools", says: "Staff, website, partners" };
+const people = { icon: "people", name: "Who asks", says: "Staff, website, partners" };
 const edge = { icon: "shield", name: "CloudFront", says: "Cache and firewall" };
 const gateway = { icon: "gateway", name: "API Gateway", says: "Hands each request on" };
 const api = { icon: "code", name: "API function", says: "Answers the request" };
 const worker = { icon: "clock", name: "Worker function", says: "Does the longer work" };
-const data = { icon: "data", name: "Aurora PostgreSQL", says: "Everything the club has", main: true };
+const data = { icon: "data", name: "Database", says: "Aurora PostgreSQL", main: true };
 
 function requestWide() {
   const w = 176, [a, b, c] = [16, 240, 464], top = HIGH / 2, low = 156, mid = low + HIGH / 2;
@@ -38,10 +38,10 @@ function requestPhone() {
 }
 
 const lanes = [
-  ["jobs/", { icon: "clock", name: "Worker", says: "Does the longer work" }, { icon: "data", name: "Database", says: "What the club has" }],
-  ["directory/requests/", { icon: "key", name: "Directory", says: "Asks who may sign in" }, { icon: "people", name: "Your directory", says: "Or Cognito" }],
-  ["events/", { icon: "send", name: "Relay", says: "Passes each event on" }, { icon: "gateway", name: "EventBridge", says: "For your programs" }],
-  ["payments/asks/", { icon: "card", name: "Payments", says: "Passes charges on" }, { icon: "bank", name: "Payment provider", says: "Charges the member" }],
+  ["jobs/", { icon: "clock", name: "Worker", says: "Does longer work" }, { icon: "data", name: "Database", says: "What the club has" }],
+  ["directory/requests/", { icon: "key", name: "Directory", says: "Looks people up" }, { icon: "people", name: "Your directory", says: "Or Cognito" }],
+  ["events/", { icon: "send", name: "Relay", says: "Passes events on" }, { icon: "gateway", name: "EventBridge", says: "For your programs" }],
+  ["payments/asks/", { icon: "card", name: "Payments", says: "Passes charges on" }, { icon: "bank", name: "Provider", says: "Charges members" }],
 ];
 const bucket = { icon: "files", name: "File bucket", says: "The API and the worker", main: true };
 
@@ -85,7 +85,7 @@ function switchWide() {
       const y = top + n * step, on = at(until) + (until ? 2 : 0) + (pause ? 14 : 0);
       return [
         text("d-name", 0, y + (more ? 16 : 23), name), more ? text("d-sub", 0, y + 33, more) : "",
-        until ? box("d-before", left, y, at(until) - 2 - left, high, 8) + text("d-bar", left + 12, y + 23, "Your current system") : "",
+        until ? box("d-before", left, y, at(until) - 2 - left, high, 8) + text("d-bar", left + 12, y + 23, "Current system") : "",
         pause ? box("d-pause", at(until) + 3, y + 1, 9, high - 2, 4) + text("d-sub", at(until) + 8, y + high + 17, "Nobody, until you confirm") : "",
         box("d-now", on, y, 656 - on, high, 8) + text("d-on", on + 12, y + 23, "Harbor"),
       ];
@@ -101,8 +101,8 @@ function switchPhone() {
     ...rows.flatMap(({ name, more, until, pause }, n) => {
       const y = top + n * step, on = at(until) + (until ? 2 : 0) + (pause ? 12 : 0);
       return [
-        text("d-name", 0, y - 10, more && !until ? `${name} ${more}` : name), more && until ? text("d-sub", 62, y - 10, more) : "",
-        pause ? text("d-sub", at(until) + 8, y - 10, "Nobody until confirmed") : "",
+        text("d-name", 0, y - 10, more && !until ? `${name}, photos` : name), more && until ? text("d-sub", 68, y - 10, more) : "",
+        pause ? text("d-sub", at(until) + 8, y - 10, "Not until confirmed") : "",
         until ? box("d-before", 0, y, at(until) - 2, high, 6) : "", pause ? box("d-pause", at(until) + 3, y + 1, 7, high - 2, 3.5) : "", box("d-now", on, y, 350 - on, high, 6),
       ];
     }),

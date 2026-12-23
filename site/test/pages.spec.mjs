@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { SITE } from "../config.mjs";
@@ -28,13 +29,19 @@ for (const colorScheme of ["light", "dark"]) for (const [n, some] of parts.entri
   await context.close();
 });
 
+/** The typeface of many Linux machines, and the widest of the three. It comes with the tests, so every machine finds the same. */
+const WIDE = [400, 700].map((weight) => [String(weight), readFileSync(new URL(`../node_modules/@fontsource/dejavu-sans/files/dejavu-sans-latin-${weight}-normal.woff2`, import.meta.url)).toString("base64")]);
+
 test("in a drawing no line runs through words or a card, and no words leave their card", async ({ page }) => {
   const drawings = Object.entries(DRAWINGS).map(([name, both]) => [name, inline(both, name)]);
   for (const [width, fits] of [[1440, "wide"], [390, "phone"]]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/docs/architecture/");
-    // The second typeface is wider. GitHub shows the files in whatever the reader's machine has.
-    for (const face of ["Figtree", "Arial"]) for (const [name, svg] of drawings) {
+    await page.evaluate(async (all) => {
+      for (const [weight, file] of all) document.fonts.add(await new FontFace("DejaVu Sans", Uint8Array.from(atob(file), (c) => c.charCodeAt(0)), { weight }).load());
+    }, WIDE);
+    // GitHub shows the files in whatever typeface the reader's machine has.
+    for (const face of ["Figtree", "Arial", "DejaVu Sans"]) for (const [name, svg] of drawings) {
       const wrong = await page.evaluate(({ svg, fits, face }) => {
         document.querySelector(".prose").innerHTML = svg;
         const all = document.querySelector(`.drawing .${fits}`), [, , w, h] = all.getAttribute("viewBox").split(" ").map(Number), out = [];
@@ -54,7 +61,7 @@ test("in a drawing no line runs through words or a card, and no words leave thei
         }
         return out;
       }, { svg, fits, face });
-      expect(wrong, `${name}, ${fits}, ${face}`).toEqual([]);
+      expect.soft(wrong, `${name}, ${fits}, ${face}`).toEqual([]);
     }
   }
 });
