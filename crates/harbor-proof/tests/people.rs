@@ -2,6 +2,7 @@
 //! person who proved a moment ago who they are.
 
 use anyhow::{Context, Result, ensure};
+use chrono::Days;
 use harbor_proof::bank::Next;
 use harbor_proof::person::Press;
 use harbor_proof::world::{Member, PRICE, World};
@@ -177,7 +178,9 @@ async fn a_key_takes_nothing_and_gives_nothing_back() -> Result<()> {
     let card = w.get(&format!("/v1/billing/accounts/{second}")).await?["methods"][0]["id"].as_str().context("there is no card")?.to_string();
     let reader = w.add_reader("DESK-9").await?;
     let before = w.book().await?;
-    let why = "Asked at the desk";
+    let (why, mut went) = ("Asked at the desk", Vec::new());
+    let (today, half) = (w.today()?, PRICE / 2);
+    let parts = json!({ "parts": [{ "due_on": today, "amount_minor": half }, { "due_on": today + Days::new(14), "amount_minor": PRICE - half }] });
     let stored = |more: bool| json!({ "account_id": second, "amount_minor": PRICE, "how": "stored", "invoice_id": owed, "more_than_owed": more });
     for (path, body) in [
         ("/v1/payments".to_string(), stored(false)),
@@ -187,7 +190,7 @@ async fn a_key_takes_nothing_and_gives_nothing_back() -> Result<()> {
         (format!("/v1/payments/{paid}/refunds"), json!({ "reason": why, "owes_less": false })),
         (format!("/v1/payments/{paid}/refunds"), json!({ "reason": why, "owes_less": false, "amount_minor": 1 })),
         (format!("/v1/invoices/{bill}/credit"), json!({ "reason": why })),
-        (format!("/v1/invoices/{owed}/installments"), json!({})),
+        (format!("/v1/invoices/{owed}/installments"), parts),
         (format!("/v1/billing/accounts/{first}/credit"), json!({ "amount_minor": PRICE, "reason": why })),
         (format!("/v1/billing/accounts/{first}/gift-card"), json!({ "code": "NONE" })),
         (format!("/v1/billing/methods/{card}"), json!({ "action": "remove" })),
@@ -195,8 +198,11 @@ async fn a_key_takes_nothing_and_gives_nothing_back() -> Result<()> {
         ("/v1/invoices".to_string(), json!({ "account_id": first, "lines": [{ "description": "Locker", "amount_minor": PRICE }] })),
         ("/v1/billing/gift-cards".to_string(), json!({ "account_id": first, "amount_minor": PRICE, "how": "bill" })),
     ] {
-        w.refused_to_a_key(&key, &Press::new(path, body)).await?;
+        if let Err(e) = w.refused_to_a_key(&key, &Press::new(path, body)).await {
+            went.push(format!("{e:#}"));
+        }
     }
+    ensure!(went.is_empty(), "{}", went.join("\n"));
     let after = w.book().await?;
     ensure!(after.charges.len() == before.charges.len() && after.refunds.is_empty(), "a key moved money");
     ensure!(w.bill_for(1).await? == owed, "a key changed what somebody owes");

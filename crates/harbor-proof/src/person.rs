@@ -83,7 +83,7 @@ impl World {
 
     /// Somebody whose role lets them do only this, who has just signed in.
     pub async fn a_colleague_who_may(&self, may: &[&str]) -> Result<Person> {
-        let (name, email) = ("Front desk", "desk@example.com");
+        let (name, email) = ("Evening desk", "desk@example.com");
         let role = self.at_the_desk("/v1/roles", json!({ "name": name, "about": "", "permissions": may })).await?.done()?;
         let who = json!({ "name": name, "email": email, "way": "link", "roles": [{ "role_id": role["id"], "clubs": null }] });
         self.at_the_desk("/v1/staff", who).await?.done()?;
