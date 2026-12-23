@@ -2,6 +2,7 @@
 
 use harbor::connected::command::due;
 use harbor_core::acting::Call;
+use harbor_core::acting::faults::Other;
 use harbor_core::acting::pretend::{Person, System};
 use serde_json::{Value, json};
 use sqlx::PgPool;

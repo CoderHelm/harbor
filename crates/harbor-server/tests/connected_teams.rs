@@ -10,7 +10,7 @@ use common::payer::{Club, club};
 use common::{Client, someone};
 use harbor::connected::{command, debits};
 use harbor::db;
-use harbor_core::acting::faults::{Fault, Other};
+use harbor_core::acting::faults::Fault;
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;

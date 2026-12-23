@@ -7,7 +7,7 @@ use common::front::nobody_knows_yet;
 use common::payer::club;
 use common::someone;
 use harbor::connected::command::due;
-use harbor_core::acting::faults::{Fault, Other};
+use harbor_core::acting::faults::Fault;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
