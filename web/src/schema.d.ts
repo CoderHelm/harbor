@@ -2902,7 +2902,8 @@ export interface paths {
         get: operations["listMyMemberships"];
         put?: never;
         /**
-         * Join. When there is something to pay, send the member to `pay_url`.
+         * Join. When there is something to pay, send the member to `pay_url`. The membership begins when that payment has arrived, and
+         *     until then its `state` is `waiting`. When the page is over without a payment, it is taken back and nothing is owed.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["joinPlan"];
@@ -2983,6 +2984,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/memberships/{id}/payment-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go on paying for a membership that is `waiting`. Send the member to `url`.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["goOnPaying"];
+        /** Give up a membership that is `waiting`, to choose something else. It is refused with `on_its_way` while a payment is on its way. */
+        delete: operations["giveUpPaying"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/payment-pages": {
         parameters: {
             query?: never;
@@ -2993,7 +3015,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * A page of the payment provider's own, to pay or to store a card. Send the member there. Card details never reach the app or Harbor.
+         * A page to pay on, or to store a card. Send the member there. Card details are typed at the club's payment provider, and never reach the app or Harbor.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["makeMyPaymentPage"];
@@ -3278,6 +3300,23 @@ export interface paths {
         put?: never;
         /** Read a link. Whoever has it needs no sign in. */
         post: operations["readMethodLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/method-links/way-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read what the page behind a link to pay is about, and where to send the payer after it. Whoever has the link needs no sign in. */
+        post: operations["readWayBack"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8360,6 +8399,7 @@ export interface components {
             /** Format: date */
             agreed_on: string;
             browser?: string | null;
+            /** @description The address the request came from, as Harbor saw it. Never one the caller wrote. */
             came_from?: string | null;
             /**
              * @description `link` when the payer agreed on the page of a link, `desk` when they were there and staff
@@ -8378,10 +8418,30 @@ export interface components {
             words?: string | null;
             words_version?: string | null;
         };
+        GivenUp: {
+            /**
+             * Format: date-time
+             * @description While it is `closing`: when something else can be chosen. Null until the provider has said that the page is closed.
+             */
+            choose_at?: string | null;
+            /**
+             * @description `ended`: something else can be chosen now. `closing`: the page to pay is being closed, which takes about half an hour, so that
+             *     nobody pays twice. It is `ended` after that.
+             */
+            state: string;
+        };
         GoBack: {
             reason: string;
             /** @description The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any. */
             shares?: string | null;
+        };
+        /** @description Where to go on. */
+        GoOn: {
+            /**
+             * @description Where to come back to after paying, on one of the app's origins.
+             * @example https://www.example.com/account
+             */
+            return_url: string;
         };
         Grant: {
             /** @description Null for every club. */
@@ -8978,11 +9038,17 @@ export interface components {
         JoinedPlan: {
             /** Format: uuid */
             membership_id: string;
-            /** @description The payment provider's page to send the member to. Null when there is nothing to pay now. */
+            /**
+             * @description The page to send the member to, to pay at the club's payment provider. Null when there is nothing to pay now.
+             *     Joining the same plan again before it is paid leads back to the same page.
+             */
             pay_url?: string | null;
             /** Format: date */
             starts_on: string;
-            /** @description `active`, or `pending` until its first day or its first payment. */
+            /**
+             * @description `active`, or `pending` until its first day. `waiting` while its first payment has not arrived: it has not begun, and
+             *     ends by itself when nothing is paid. `ended` in the answer to a repeat, when that has happened since.
+             */
             state: string;
         };
         JournalRow: {
@@ -9228,7 +9294,7 @@ export interface components {
             kind: string;
             /**
              * @description `new`, `asked`, `ready` once there is a page to go to, `failed` or `done`. For paying also
-             *     `on_its_way` while a payment has no answer yet, `closing` when the page was closed
+             *     `refused` when the bank said no and the page can be tried again, `on_its_way` while a payment has no answer yet, `closing` when the page was closed
              *     and it is not certain yet that nothing was paid on it, and `settled` when nothing is due.
              */
             state: string;
@@ -9236,6 +9302,31 @@ export interface components {
             /** @description `store` to add a way to pay, or `pay` to pay what is due. */
             what: string;
             words?: components["schemas"]["Wording"] | null;
+        };
+        /** @description A payment that has arrived. */
+        LinkPaid: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            /**
+             * Format: int64
+             * @description What the club has given back of it.
+             */
+            given_back_minor: number;
+            /** @description It arrived after the time to pay was over. */
+            late: boolean;
+            /**
+             * Format: date
+             * @description The day by the clock of the club.
+             */
+            on: string;
+            /** @description Whether what is left of it is still their credit, when it began nothing. */
+            still_credit: boolean;
+            /**
+             * @description The card or account. Null when the provider did not say.
+             * @example Visa ending 4242
+             */
+            with?: string | null;
         };
         LinkRow: {
             /** Format: uuid */
@@ -9782,6 +9873,11 @@ export interface components {
         MyMembership: {
             /** @description `once`, `monthly` or `yearly`. */
             billing_cadence: string;
+            /**
+             * Format: date-time
+             * @description While that page is being closed: when something else can be chosen. Null until the provider has said that it is closed.
+             */
+            choose_at?: string | null;
             club: string;
             /** Format: uuid */
             club_id: string;
@@ -9797,8 +9893,11 @@ export interface components {
             freeze?: components["schemas"]["MyFreeze"] | null;
             /** Format: uuid */
             id: string;
+            next_payment?: components["schemas"]["NextPayment"] | null;
             /** Format: int32 */
             notice_days?: number | null;
+            /** @description Only for one that is `waiting`: `to_pay`, `on_its_way`, or `closing` while its page to pay is being closed. */
+            payment?: string | null;
             /** @description Whether this member pays for it, and so may change it. */
             pays: boolean;
             /** @example Family */
@@ -9806,7 +9905,10 @@ export interface components {
             price?: components["schemas"]["Money"] | null;
             /** Format: date */
             starts_on: string;
-            /** @description `pending`, `active`, `frozen` or `ended`. */
+            /**
+             * @description `pending`, `active`, `frozen` or `ended`. `waiting` for one that was bought here and whose first payment has not arrived: it has
+             *     not begun, and joining the same plan again leads back to its page to pay.
+             */
             state: string;
         };
         /** @description Something still to be settled. */
@@ -10521,6 +10623,15 @@ export interface components {
             payers: components["schemas"]["BillPayer"][];
             /** Format: int64 */
             total_minor: number;
+        };
+        NextPayment: {
+            /** @description With tax, less the credit there is. */
+            amount: components["schemas"]["Money"];
+            /**
+             * Format: date
+             * @description The first day it can be taken. Today for days that have begun and are not billed yet: they come with the club's next bill.
+             */
+            on: string;
         };
         NobodyCharges: {
             club: string;
@@ -11348,6 +11459,8 @@ export interface components {
             notes: components["schemas"]["Note"][];
             old_ids: components["schemas"]["OldId"][];
             relationships: components["schemas"]["Relation"][];
+            /** @description Bought online and not paid yet, so not begun. None of them counts as a membership. */
+            waiting: components["schemas"]["WaitingMembership"][];
         };
         PersonBooking: {
             club: string;
@@ -11838,6 +11951,63 @@ export interface components {
             space_id?: string | null;
             /** Format: date */
             to: string;
+        };
+        /** @description A membership that is bought, exactly as it was shown to whoever agreed to it. */
+        Purchase: {
+            /** @description `once`, `monthly` or `yearly`. */
+            billing_cadence: string;
+            /** @description Why it can no longer be paid for. Then nothing is taken. */
+            changed?: string | null;
+            /** Format: date */
+            commitment_ends_on?: string | null;
+            /**
+             * Format: int64
+             * @description What they had with the club already, and what is taken off.
+             */
+            credit_minor: number;
+            currency: string;
+            /** Format: int64 */
+            due_minor: number;
+            lines: components["schemas"]["PurchaseLine"][];
+            /** Format: int32 */
+            notice_days: number;
+            /**
+             * @description Who pays: the first name and the first letter of the last.
+             * @example Ada M.
+             */
+            payer: string;
+            /** Format: date */
+            starts_on: string;
+            /** @description Whether the lines include the taxes already. */
+            tax_included: boolean;
+            taxes: components["schemas"]["PurchaseTax"][];
+            /**
+             * Format: int64
+             * @description What a whole period costs after that, with tax.
+             */
+            then_minor: number;
+            /**
+             * Format: date
+             * @description The first day of the next bill. Null for what is paid once.
+             */
+            then_on?: string | null;
+        };
+        PurchaseLine: {
+            /** Format: int64 */
+            amount_minor: number;
+            /**
+             * Format: date
+             * @description The days it is for. Null for what is owed once.
+             */
+            from?: string | null;
+            /** Format: date */
+            to?: string | null;
+            what: string;
+        };
+        PurchaseTax: {
+            /** Format: int64 */
+            amount_minor: number;
+            name: string;
         };
         /** @enum {string} */
         Purpose: "sign_in" | "again" | "try" | "link";
@@ -13702,6 +13872,45 @@ export interface components {
             /** Format: date */
             taken_on: string;
         };
+        /** @description A membership that was bought online and is not one yet. */
+        WaitingMembership: {
+            /** @description `once`, `monthly` or `yearly`. */
+            billing_cadence: string;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** @description Who it will cover, by first name. */
+            covers: string[];
+            currency: string;
+            /**
+             * Format: int64
+             * @description What the page to pay asks for.
+             */
+            due_minor: number;
+            /**
+             * Format: uuid
+             * @description The id the membership will have.
+             */
+            id: string;
+            /** @description Whether the page to pay was opened. */
+            opened: boolean;
+            /** Format: uuid */
+            payer_id: string;
+            payer_name: string;
+            plan: string;
+            /**
+             * Format: int64
+             * @description The price of a period.
+             */
+            price_minor: number;
+            /** Format: date-time */
+            since: string;
+            /**
+             * Format: date
+             * @description The first day they chose. It holds also when the payment arrives a little later.
+             */
+            starts_on: string;
+        };
         Waits: {
             /**
              * Format: int64
@@ -13888,6 +14097,27 @@ export interface components {
             /** @description `password`, `microsoft`, `okta`, `google` or `openid`. */
             kind: string;
             name: string;
+        };
+        /** @description Where a payer came from, and what the page is about. */
+        WayBack: {
+            /** @description Whether that membership has begun. A payment that comes too late begins nothing, and the club looks at it. */
+            begun: boolean;
+            /** @description The plan that is bought with the link. Null for a link to pay what is owed. */
+            buys?: string | null;
+            /**
+             * Format: date-time
+             * @description While the page to pay for it is being closed: when they can choose again on the site. Null until the provider has said that it is closed.
+             */
+            choose_at?: string | null;
+            /** @description The club that asks for the money. Null for a link that does not work. */
+            club?: string | null;
+            paid?: components["schemas"]["LinkPaid"] | null;
+            purchase?: components["schemas"]["Purchase"] | null;
+            /**
+             * @description The page of the club's own site. Null for a link that staff sent, and for one that does not work.
+             * @example https://www.example.com/account
+             */
+            url?: string | null;
         };
         WhatFor: {
             /**
@@ -24493,6 +24723,153 @@ export interface operations {
             };
         };
     };
+    goOnPaying: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoOn"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    giveUpPaying: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GivenUp"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     makeMyPaymentPage: {
         parameters: {
             query?: never;
@@ -25404,6 +25781,30 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readWayBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkSecret"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WayBack"];
                 };
             };
         };
