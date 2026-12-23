@@ -282,13 +282,35 @@ async fn one_refusal_is_unread() -> Result<World> {
 #[tokio::test]
 async fn a_bill_waits_until_an_earlier_refusal_is_read_and_is_then_charged_once() -> Result<()> {
     let mut w = one_refusal_is_unread().await?;
+    // Every command reads what is unread, also the one that signs somebody in for the run. So it is kept
+    // from being written down until the run is over.
+    w.refuses(Saving::Cause, 1).await?;
+    w.grumbles = Some("could not be read");
     let asked = w.now()?;
     w.bill().await?;
     assert_eq!(w.ended_since(0, asked).await?, [(State::Taken, PRICE)]);
     assert_eq!(w.ended_since(1, asked).await?, [], "the card was charged before anybody read why it was refused");
     ensure!(!w.lists_with(1).await?.is_empty(), "the bill waits, and nobody is told");
+    w.refuses_nothing().await?;
+    w.grumbles = None;
     w.days(1).await?;
     assert_eq!(w.ended_since(1, asked).await?, [(State::Taken, PRICE)], "it was read, and the bill was not charged by itself");
+    w.days(9).await?;
+    assert_eq!(w.ended_since(1, asked).await?, [(State::Taken, PRICE), (State::Taken, LOCKER)], "the month and the locker, each once");
+    all_is_paid(w, 2).await
+}
+
+/// The account was only empty, and staff tried it. Once that is read, it does not stand in the way of the
+/// run on the same day.
+#[tokio::test]
+async fn a_refusal_that_was_read_before_the_run_holds_up_nothing() -> Result<()> {
+    let mut w = one_refusal_is_unread().await?;
+    let asked = w.now()?;
+    w.command(&["migrate"]).await?;
+    w.bill().await?;
+    for n in [0, 1] {
+        assert_eq!(w.ended_since(n, asked).await?, [(State::Taken, PRICE)], "member {n} was not charged for the month once");
+    }
     w.days(9).await?;
     assert_eq!(w.ended_since(1, asked).await?, [(State::Taken, PRICE), (State::Taken, LOCKER)], "the month and the locker, each once");
     all_is_paid(w, 2).await
