@@ -8,19 +8,22 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { reachable } from "./lib/reach.mjs";
 import { template } from "./lib/template.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const read = (name) => readFileSync(join(here, "functions", name), "utf8");
 
-export function build({ version, program }) {
+/** The template with every choice in it, also those that are settled already where they stand. */
+export function whole({ version, program }) {
   if (!/^v\d+\.\d+\.\d+$/.test(version)) throw new Error(`${version} is not a version like v1.2.3`);
   return template({
     version, files: { "harbor.zip": program }, source: `https://github.com/CoderHelm/harbor/releases/download/${version}`,
     helper: read("helper.py"), updater: read("updater.py"), mailer: read("mailer.py"),
   });
 }
+export const build = (release) => reachable(whole(release));
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { values } = parseArgs({ options: { version: { type: "string" }, program: { type: "string" }, out: { type: "string", default: "dist" }, notes: { type: "string", default: "" } } });
