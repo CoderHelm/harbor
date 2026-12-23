@@ -336,8 +336,8 @@ mod tests {
         assert!(wrong.acquire().await.is_err());
 
         // One that was right when it was made, and is not any more.
-        sqlx::query(db::fixed(format!("DROP ROLE IF EXISTS {own}"))).execute(&pool).await.unwrap();
-        sqlx::query(db::fixed(format!("CREATE ROLE {own} SUPERUSER"))).execute(&pool).await.unwrap();
+        sqlx::query(db::fixed(format!("DROP ROLE IF EXISTS \"{own}\""))).execute(&pool).await.unwrap();
+        sqlx::query(db::fixed(format!("CREATE ROLE \"{own}\" SUPERUSER"))).execute(&pool).await.unwrap();
         let right = checked(sqlx::postgres::PgPoolOptions::new().max_connections(1).acquire_timeout(patience), &own)
             .connect_lazy_with(options.options([("role", own.as_str())]));
         let mut connection = right.acquire().await.unwrap();
@@ -349,6 +349,6 @@ mod tests {
         assert_ne!(before, after);
         drop(connection);
         right.close().await;
-        sqlx::query(db::fixed(format!("DROP ROLE {own}"))).execute(&pool).await.unwrap();
+        sqlx::query(db::fixed(format!("DROP ROLE \"{own}\""))).execute(&pool).await.unwrap();
     }
 }

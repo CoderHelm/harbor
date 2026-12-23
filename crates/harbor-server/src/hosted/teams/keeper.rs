@@ -40,7 +40,7 @@ impl Teams {
         let mut lock = self.main().acquire().await?.detach();
         // Held by this connection, so a stop frees it. Whoever is at it already does this too.
         let (mine,): (bool,) = sqlx::query_as("SELECT pg_try_advisory_lock($1)").bind(db::lock_key("team keeper")).fetch_one(&mut lock).await?;
-        let kept = if mine { self.keep_held().await } else { Ok(()) };
+        let kept = if mine { Box::pin(self.keep_held()).await } else { Ok(()) };
         lock.close().await?;
         kept
     }
@@ -72,16 +72,16 @@ impl Teams {
         }
         // A team that was made by the program before this one, while it was being replaced. What
         // failed in a release is left for the next one.
-        self.update_all(&db::MIGRATIONS, None, false).await.ok();
+        Box::pin(self.update_all(&db::MIGRATIONS, None, false)).await.ok();
         let making: Vec<Uuid> =
             sqlx::query_scalar("SELECT id FROM platform.team WHERE state = 'making' ORDER BY created_at LIMIT 50").fetch_all(self.main()).await?;
         for id in making {
-            if let Err(e) = self.carry_on(id).await {
+            if let Err(e) = Box::pin(self.carry_on(id)).await {
                 // One that cannot be made does not hold up the others.
                 tracing::error!(team = %id, error = %e, "a team could not be carried on");
             }
         }
-        self.end_what_is_over().await?;
+        Box::pin(self.end_what_is_over()).await?;
         jobs::wake(&self.parts.main).await?;
         self.measure().await?;
         for sql in

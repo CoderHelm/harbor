@@ -41,6 +41,9 @@ const FREE: &[&str] = &[
     "POST /v1/memberships/preview",
     "POST /v1/memberships/{id}/changes/preview",
     // No money.
+    "POST /v1/clubs",
+    "POST /v1/help",
+    "DELETE /v1/help",
     "POST /v1/activities",
     "PUT /v1/activities/{id}",
     "PUT /v1/activities/{id}/club",

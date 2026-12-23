@@ -84,7 +84,7 @@ pub(super) async fn answer(teams: &Arc<Teams>, team: Arc<Team>, request: Request
             let bytes = axum::body::to_bytes(body, 10_000).await.map_err(|_| Error::invalid("name", "Type the name of the team."))?;
             let close: Close = serde_json::from_slice(&bytes).map_err(|_| Error::invalid("name", "Type the name of the team."))?;
             if close.name.trim() != team.name {
-                return Err(Error::invalid("name", format!("Type {} to close it.", team.name)));
+                return Err(Error::invalid("name", "That is not the name of the team."));
             }
             let ends_at = teams.close_down(team.id, &name, &email).await?;
             note(&app, &caller, team.id, "team.closed").await?;

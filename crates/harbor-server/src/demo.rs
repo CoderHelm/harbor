@@ -106,7 +106,7 @@ pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Res
         demo_staff::load(&app.pool).await?;
     }
     if !mistakes {
-        demo_memberships::more(app).await?;
+        demo_memberships::more(app, staff).await?;
     }
     billing::demo::fill(app).await?;
     schedule::demo::seed(app).await?;

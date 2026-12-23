@@ -13,14 +13,15 @@ use crate::demo::DESK;
 use crate::error::{Error, Result};
 use crate::memberships::{changes, increases, settle};
 
-/// Adds the stories once. A second time does nothing.
-pub async fn more(app: &App) -> Result<()> {
+/// Adds the stories once. A second time does nothing. Without staff, nobody can have approved a price of
+/// nothing, so that story is left out.
+pub async fn more(app: &App, staff: bool) -> Result<()> {
     let (there,): (bool,) =
         sqlx::query_as("SELECT EXISTS (SELECT 1 FROM memberships.membership_change) OR EXISTS (SELECT 1 FROM people.company)").fetch_one(&app.pool).await?;
     if there {
         return Ok(());
     }
-    let maya = ensure_staff(&mut *app.pool.acquire().await?, "maya.lund@tidewater.example.com", "Maya Lund").await?;
+    let maya = if staff { Some(ensure_staff(&mut *app.pool.acquire().await?, "maya.lund@tidewater.example.com", "Maya Lund").await?) } else { None };
     sqlx::query("UPDATE memberships.policy SET buy_out_percent = 50, freeze_fee_minor = 1500, freeze_most_days = 90 WHERE plan_id IS NULL AND club_id IS NULL")
         .execute(&app.pool)
         .await?;
@@ -88,7 +89,7 @@ async fn ask(app: &App, a: Ask) -> Result<()> {
     }
 }
 
-async fn asked(app: &App, approver: Uuid) -> Result<()> {
+async fn asked(app: &App, approver: Option<Uuid>) -> Result<()> {
     let db = &app.pool;
     let family = on_plan(db, "Family", "active", 24).await?;
     let one = on_plan(db, "One Club", "active", 24).await?;
@@ -151,7 +152,7 @@ async fn asked(app: &App, approver: Uuid) -> Result<()> {
             0 => say(Some(id), ago, "Omar Dahl", 0, json!({ "kind": "cancel" }), "Found a club closer to work"),
             1 => say(Some(id), ago, "Maya Lund", 40, json!({ "kind": "freeze", "freeze_kind": "medical", "until": 75 }), "Shoulder operation"),
             2 => say(
-                Some(id),
+                approver.and(Some(id)),
                 ago,
                 "Maya Lund",
                 0,

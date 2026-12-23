@@ -117,7 +117,7 @@ impl Teams {
     pub async fn copy_all(self: &Arc<Self>, deadline: Option<Instant>) -> anyhow::Result<()> {
         let mut lock = self.main().acquire().await?.detach();
         let (mine,): (bool,) = sqlx::query_as("SELECT pg_try_advisory_lock($1)").bind(db::lock_key("team copies")).fetch_one(&mut lock).await?;
-        let done = if mine { self.copy_held(deadline).await } else { Ok(()) };
+        let done = if mine { Box::pin(self.copy_held(deadline)).await } else { Ok(()) };
         sqlx::Connection::close(lock).await?;
         done
     }
@@ -136,7 +136,8 @@ impl Teams {
             .await?;
             let Some(asked) = next else { break };
             let began = Instant::now();
-            let done = self.restore(&asked).await;
+            // On the heap, because all that a restore does at its deepest is more than a thread's stack holds.
+            let done = Box::pin(self.restore(&asked)).await;
             let problem = done.err().map(|e| format!("{e:#}"));
             if let Some(why) = &problem {
                 tracing::error!(alarm = "team_restore", team = %asked.team_id, practice = asked.practice, error = why, "a team could not be put back");
@@ -166,7 +167,7 @@ impl Teams {
             // Written down first, so that one that is cut off does not hold up the others either.
             sqlx::query("UPDATE platform.team SET copy_after = now() + interval '1 hour' WHERE id = $1").bind(id).execute(self.main()).await?;
             // One that fails does not hold up the others.
-            let done = self.copy(id).await;
+            let done = Box::pin(self.copy(id)).await;
             if let Err(e) = &done {
                 tracing::error!(alarm = "team_copy", team = %id, error = %format!("{e:#}"), "a team could not be copied");
             }
@@ -259,7 +260,7 @@ impl Teams {
         self.may_enter(&team.database, true).await?;
         ensure!(asked.tries <= TRIES, "it was cut off {TRIES} times");
         let new = self.begin_database("loading").await?;
-        let done = self.restore_into(asked, &team, &new).await;
+        let done = Box::pin(self.restore_into(asked, &team, &new)).await;
         if done.is_err() || asked.practice {
             sqlx::query("UPDATE platform.team_database SET state = 'ending' WHERE name = $1 AND state = 'loading'").bind(&new).execute(self.main()).await?;
         }
@@ -272,9 +273,9 @@ impl Teams {
     async fn restore_into(self: &Arc<Self>, asked: &Asked, team: &Arc<Team>, new: &str) -> anyhow::Result<()> {
         self.set_up(new, None).await?;
         let into = db::connect(self.owner(new), 4).await?;
-        let filled = self.filled(asked, team, &into).await;
+        let filled = Box::pin(self.filled(asked, team, &into)).await;
         let done = match filled {
-            Ok(from) if !asked.practice => self.take_over(asked, team, new, &into, from).await,
+            Ok(from) if !asked.practice => Box::pin(self.take_over(asked, team, new, &into, from)).await,
             other => other.map(|_| ()),
         };
         into.close().await;
@@ -302,7 +303,7 @@ impl Teams {
                 let folder = std::env::temp_dir().join(format!("harbor-{}", asked.id));
                 let app =
                     App { pool: into.clone(), files: Files::Folder(folder.clone()), work: Work::Caller, place: None, team: None, ..self.parts.main.clone() };
-                let filled = demo::clubs(&app, INVENTED, false, false).await;
+                let filled = Box::pin(demo::clubs(&app, INVENTED, false, false)).await;
                 tokio::fs::remove_dir_all(&folder).await.ok();
                 filled?;
                 None

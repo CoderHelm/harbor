@@ -43,21 +43,25 @@ export function TeamBar() {
   const words = doing === "invented" ? "Invented people are on their way. This takes a minute or two." : doing === "empty" ? "The invented people are being taken out. This takes a minute."
     : doing ? "This team is being put back to an earlier day. This takes a few minutes." : team.failed ? "That did not work, and nothing was changed. You can try again." : "The people here are invented.";
   return (
-    <div className="demo-bar" role="region" aria-label="About this team">
-      <div className="wide">
-        <p role="status">{words}</p>
-        {team.invented && !doing && manages && <TextButton onClick={() => setAsking(true)}>Take them out</TextButton>}
+    <>
+      <div className="demo-bar" role="region" aria-label="About this team">
+        <div className="wide">
+          <p role="status">{words}</p>
+          {team.invented && !doing && manages && <TextButton onClick={() => setAsking(true)}>Take them out</TextButton>}
+        </div>
       </div>
       {asking && (
-        <Dialog title="Take the invented people out?" onClose={() => setAsking(false)}>
-          <Effect>
-            <p>Every club, member and class is deleted, also those you added yourself. Your staff, their roles and your sign-in stay.</p>
-          </Effect>
-          {empty.error && <Failed error={empty.error} />}
-          <div className="actions end"><Button onClick={() => setAsking(false)}>Keep them</Button><Button kind="main" busy={empty.isPending} onClick={() => empty.mutate()}>Take them out</Button></div>
-        </Dialog>
+        <section className="team-asks">
+          <Dialog title="Take the invented people out?" onClose={() => setAsking(false)}>
+            <Effect>
+              <p>Every club, member and class is deleted, also those you added yourself. Your staff, their roles and your sign-in stay.</p>
+            </Effect>
+            {empty.error && <Failed error={empty.error} />}
+            <div className="actions end"><Button onClick={() => setAsking(false)}>Keep them</Button><Button kind="main" busy={empty.isPending} onClick={() => empty.mutate()}>Take them out</Button></div>
+          </Dialog>
+        </section>
       )}
-    </div>
+    </>
   );
 }
 
@@ -101,8 +105,8 @@ export function YourTeam() {
   const { name, address, opened_at } = team.data;
   return (
     <Page title="Your team">
-      <div className="narrow">
-        <Facts rows={[["Name", name], ["Address", address], ["Since", opened_at && date(opened_at.slice(0, 10))]]} />
+      <div className="narrow your-team">
+        <Facts rows={[["Name", name], ["Address", address.replace("https://", "")], ["Since", opened_at && date(opened_at.slice(0, 10))]]} />
         <Section title="Take everything with you">
           <p>Download all of it in files that every Harbor reads. Use them to move to a Harbor in your own AWS account.</p>
           <p className="actions"><LinkButton to="/move">Make a copy</LinkButton></p>

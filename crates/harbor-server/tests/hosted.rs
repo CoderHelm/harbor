@@ -602,8 +602,11 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     for (name, asks, body) in &table {
         let asks = if let PersonOnly(inside) = asks { &**inside } else { asks };
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
-        // What a club decides about its billing asks for the same, and can be tried in a copy.
-        if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _)) || path.starts_with("/v1/clubs/") {
+        // What a club decides about its billing asks for the same, and can be tried in a copy. So can a new club.
+        if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _))
+            || path.starts_with("/v1/clubs/")
+            || *name == "addClub"
+        {
             continue;
         }
         // Things that are there, so that only the demo itself can be what refuses.
@@ -619,7 +622,8 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {
             read += 1;
-            assert_eq!(reply.status, 200, "{name}: {}", reply.body);
+            // A demo is run by nobody else, so there is nobody to let in.
+            assert_eq!(reply.status, if *name == "readHelp" { 404 } else { 200 }, "{name}: {}", reply.body);
         } else {
             refused += 1;
             assert_eq!(reply.status, 403, "{name}: {}", reply.body);

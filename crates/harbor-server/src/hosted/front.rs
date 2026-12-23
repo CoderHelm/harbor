@@ -92,7 +92,7 @@ pub(super) fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
 fn is_off(method: &Method, path: &str) -> bool {
     let area = path.strip_prefix("/v1/").and_then(|p| p.split('/').next()).unwrap_or_default();
     !method.is_safe()
-        && (matches!(area, "staff" | "roles" | "keys" | "sign-in" | "updates")
+        && (matches!(area, "staff" | "roles" | "keys" | "sign-in" | "help" | "updates")
             // Signing out stays, and so does ending one of your own sessions.
             || area == "session" && *method != Method::DELETE)
 }

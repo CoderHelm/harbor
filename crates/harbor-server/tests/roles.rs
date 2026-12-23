@@ -147,18 +147,21 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 14] = [
+const BESIDE: [&str; 17] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
     "/v1/demo/old-system.zip",
     // The front door of a server with many teams, for people who are in no team yet. tests/teams.rs asks for each.
+    "/v1/hosting/start",
+    "/v1/hosting/codes",
     "/v1/hosting/links",
     "/v1/hosting/session",
     "/v1/hosting/addresses/{name}",
     "/v1/hosting/teams",
     "/v1/hosting/teams/{id}",
     "/v1/hosting/teams/{id}/enter",
+    "/v1/hosting/teams/{id}/open",
     // The same as the described one, without a look at the database.
     "/v1/health",
     // A file for a local server. The test above asks for it as well.
