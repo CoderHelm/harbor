@@ -20,6 +20,7 @@ use uuid::Uuid;
 use super::ending::{has_begun, is_invented};
 use super::{Team, Teams, newest};
 use crate::app::{App, Work};
+use crate::billing::put_back;
 use crate::change::audit;
 use crate::files::Files;
 use crate::{copy, db, demo};
@@ -402,13 +403,23 @@ impl Teams {
             let actor = json!({ "kind": "harbor", "name": "Harbor" });
             let what = json!({ "as_of": from, "from": asked.source, "by": asked.by });
             audit(&mut tx, &actor, "team.restored", ("team", team.id), None, None, Some(what)).await?;
+            put_back::wait(&mut tx, "restored").await?;
         }
         tx.commit().await?;
 
         let mut main = self.main().begin().await?;
         // Work that was waiting was about what stood there before.
-        let jobs: Vec<String> =
-            sqlx::query_scalar("DELETE FROM platform.team_job WHERE team_id = $1 RETURNING key").bind(team.id).fetch_all(&mut *main).await?;
+        let mut jobs: Vec<String> =
+            sqlx::query_scalar("SELECT key FROM platform.team_job WHERE team_id = $1 FOR UPDATE").bind(team.id).fetch_all(&mut *main).await?;
+        // What a payment provider told is still true.
+        let mut told = Vec::new();
+        for key in &jobs {
+            if self.is_notice(key).await? {
+                told.push(key.clone());
+            }
+        }
+        jobs.retain(|key| !told.contains(key));
+        sqlx::query("DELETE FROM platform.team_job WHERE key = ANY($1)").bind(&jobs).execute(&mut *main).await?;
         sqlx::query("UPDATE platform.team_database SET state = 'taken', version = $2 WHERE name = $1").bind(new).bind(newest()).execute(&mut *main).await?;
         let moved = sqlx::query("UPDATE platform.team SET database = $2, invented = $4, copy_after = now() WHERE id = $1 AND database = $3")
             .bind(team.id)

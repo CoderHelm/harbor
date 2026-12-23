@@ -445,13 +445,13 @@ async fn a_question_left_in_the_bucket_is_not_sent_after_a_person_said_go_on(poo
     let stop = stopped(&back).await;
     assert_eq!(stop["asked"][0]["amount_minor"], 1_500, "{stop}");
     assert_eq!(go_on(&back, &stop).await, StatusCode::OK);
-    payments::tell(&files, &std::collections::HashMap::new(), &left[0]).await.unwrap();
+    payments::tell(&files, None, &left[0]).await.unwrap();
     assert!(m.fake.taken().is_empty(), "it belongs to the database that is gone");
 
     // What is asked from now on is sent.
     assert_eq!(press(&back, 2, 700).await.body["state"], "sent");
     for key in files.list("payments/asks").await.unwrap() {
-        payments::tell(&files, &std::collections::HashMap::new(), &key).await.unwrap();
+        payments::tell(&files, None, &key).await.unwrap();
     }
     assert_eq!(m.fake.taken().iter().map(|t| t.amount).collect::<Vec<_>>(), [700]);
     copies.end(old).await;

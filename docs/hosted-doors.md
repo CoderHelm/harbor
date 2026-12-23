@@ -58,7 +58,11 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Copy and restore | A copy is found only under the team it was made of, only one program reaches copies, and a restore opens the databases of that team alone. Staff, roles and keys stay as they are now | `one_team_is_put_back_and_the_others_are_not_touched`, `a_copy_that_is_not_whole_changes_nothing`, and in `infra/test/template.test.mjs` "only the program that looks after teams reaches the copies of them" |
 | Support | Only while an administrator lets it in, to read, and every visit is in the team's activity | `support_comes_in_only_when_let_in_and_can_change_nothing` |
 | Whoever runs the server | A command that shows names, versions, sizes and last use | `a_closed_team_is_closed_and_can_be_opened_again` |
-| Payment providers | None can be switched on, a team's files have no place for a question to one, and the function that calls them is not made on such a server. A notice from one is refused before anything is looked up, in the same words for every account. The database of each team refuses a real provider by itself as well, and one that comes back with a copy is switched off | `no_payment_provider_can_be_switched_on_for_a_team`, `a_team_asks_no_payment_provider_for_anything`, `the_database_of_a_team_takes_no_real_payment_provider`, and in `infra/test/template.test.mjs` "a demo has nothing that could reach a payment provider" for the condition both share |
+| Payment providers | None can be switched on, nothing is asked of one, and the function that calls them is not made on such a server. A notice from one is refused before anything is looked up, in the same words for every account. The database of each team refuses a real provider by itself as well, and one that comes back with a copy is switched off | `no_payment_provider_can_be_switched_on_for_a_team`, `a_team_asks_no_payment_provider_for_anything`, `the_database_of_a_team_takes_no_real_payment_provider`, and in `infra/test/template.test.mjs` "a demo has nothing that could reach a payment provider" for the condition both share |
+| Keys of a payment provider | Found by the ids of the team and of its provider account, both set by the server. Nobody types a name for them, and there is no key that counts for all | `no_team_reaches_an_account_by_writing_its_name`, and in `infra/test/template.test.mjs` for the rights |
+| Account and card reader at a provider | Claimed for one team in the main database, after the provider said whose keys they are. The claim stays when a team is deleted | `one_account_belongs_to_one_team_also_when_two_ask_at_once`, `one_card_reader_belongs_to_one_team_also_when_two_ask_at_once`, `an_answer_that_names_no_account_switches_nothing_on` |
+| Question to a provider, and its answer | Leaves only from the database the team works with now, carries the team and the claimed account, and an answer counts only where it was asked | `an_answer_counts_only_for_the_team_that_asked`, `a_team_put_back_charges_nobody_again_and_its_other_databases_charge_nobody` |
+| Notice from a provider | Checked with the secret of the team of the host name, and has to name the account claimed for it. One for a closed team is still written down | `a_notice_counts_only_at_the_team_and_account_it_was_made_for`, `a_closed_team_has_no_page_open_and_misses_no_notice` |
 | An install for one organization | Has none of these routes | `an_install_for_one_team_has_none_of_it` |
 
 ## One person in two teams
@@ -84,13 +88,12 @@ Each needs a line above, and a test that crosses over, before it is switched on 
 | Door | What it has to hold |
 | --- | --- |
 | Publishable key | Known only in the team that made it, and only at its own host name |
-| Webhook from a payment provider | Comes in at the team's host name, and is checked with that team's own secret |
 | Entry code at a door | Signed with the team's own key, so another team's reader refuses it |
 | Key bound to a device | Made for one session, at one host name |
 | Member sign in | Its own cookie and its own accounts, for one team |
 | A team's own host name | Belongs to one team at a time, and stops being served first when a team leaves |
 
-Payments and member sign in stay switched off on such a server until each has had its own review.
+Payments and member sign in stay switched off on such a server until each has had its own review. The lines above on payment providers are built and tested with pretend ones only, and the lock in front of them stays closed.
 
 ## Known gaps
 

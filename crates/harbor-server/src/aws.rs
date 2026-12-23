@@ -18,6 +18,8 @@ use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::sync::Mutex;
 
 use crate::app::{App, Job, Work, router};
+use crate::billing::payments as billed;
+use crate::billing::provider::Keys;
 use crate::db;
 use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
@@ -92,7 +94,21 @@ fn teams(database: &Database, main: App, base: Base, connections: u32, most: usi
     let terms = std::env::var("HARBOR_TERMS").ok().filter(|t| !t.is_empty());
     // Nobody can agree to terms that are not there, so without them sign up stays closed.
     let sign_up = terms.is_some() && std::env::var("HARBOR_SIGN_UP").is_ok_and(|v| v == "on");
-    Ok(Teams::new(Parts { main, base, login, files_of, directory: None, connections, most, other_server: Some(other_server), jobs, sign_up, terms }))
+    Ok(Teams::new(Parts {
+        main,
+        base,
+        login,
+        files_of,
+        directory: None,
+        connections,
+        most,
+        other_server: Some(other_server),
+        jobs,
+        sign_up,
+        terms,
+        payment_keys: None,
+        try_payments: false,
+    }))
 }
 
 /// The files of one team, with credentials that reach no others.
@@ -114,7 +130,8 @@ fn only_its_own(bucket: &str, team: uuid::Uuid) -> Value {
     };
     // The directory function writes the answers, and nobody else may answer for it. Each place stands here
     // once, because AWS takes no policy of more than 2,048 characters.
-    let (answers, its): (Vec<&str>, Vec<&str>) = TEAM_KINDS.iter().copied().partition(|k| matches!(*k, "directory/answers" | "directory/public"));
+    let (answers, its): (Vec<&str>, Vec<&str>) =
+        TEAM_KINDS.iter().copied().partition(|k| matches!(*k, "directory/answers" | "directory/public" | "payments/answers"));
     let places = |kinds: Vec<&str>| kinds.into_iter().map(place).collect::<Vec<_>>();
     json!({ "Version": "2012-10-17", "Statement": [
         { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": places(answers) },
@@ -427,19 +444,92 @@ async fn relay() -> Result<(), lambda_runtime::Error> {
 async fn payments() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
     let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, lists: true };
-    let (secrets, name) = (aws_sdk_secretsmanager::Client::new(&config), var("HARBOR_PAYMENT_SECRET")?);
+    let (secrets, name) = (aws_sdk_secretsmanager::Client::new(&config), std::env::var("HARBOR_PAYMENT_SECRET").unwrap_or_default());
     let (files, secrets, name) = (&files, &secrets, &name);
+    let of_teams = TeamSecrets {
+        config: &config,
+        role: std::env::var("HARBOR_TEAM_KEYS").ok().filter(|r| !r.is_empty()),
+        name: std::env::var("HARBOR_TEAM_SECRETS").unwrap_or_default(),
+    };
+    let of_teams = &of_teams;
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
-        // Read each time, so a changed key counts at once.
-        let secret = secrets.get_secret_value().secret_id(name).send().await?;
-        let provider_keys = serde_json::from_str(secret.secret_string().unwrap_or("{}"))
-            .map_err(|_| anyhow::anyhow!("the secret with the payment keys is not in the shape the docs show"))?;
         for key in keys(&event.payload)? {
-            crate::billing::payments::tell(files, &provider_keys, &key).await?;
+            // Read each time, so a changed key counts at once.
+            let team = billed::team_of(&key)?;
+            if let (Some(team), Some(account)) = (team, billed::to_forget(&key)) {
+                of_teams.forget(team, account).await?;
+                files.remove(&key).await?;
+                continue;
+            }
+            let provider_keys: Option<Keys> = match team {
+                Some(team) => match account_asked(files, &key).await? {
+                    Some(account) => of_teams.keys(team, account).await?,
+                    None => continue,
+                },
+                None => {
+                    let secret = secrets.get_secret_value().secret_id(name).send().await?;
+                    let mut all: std::collections::HashMap<String, Keys> = serde_json::from_str(secret.secret_string().unwrap_or("{}"))
+                        .map_err(|_| anyhow::anyhow!("the secret with the payment keys is not in the shape the docs show"))?;
+                    billed::name_of_keys(files, &key).await?.and_then(|name| all.remove(&name))
+                }
+            };
+            billed::tell(files, provider_keys.as_ref(), &key).await?;
         }
         Ok::<_, lambda_runtime::Error>(json!({}))
     }))
     .await
+}
+
+/// The keys of teams: one secret for each provider account, `<name>/<team>/<provider account>`, read with
+/// credentials that reach the secrets of that one team.
+struct TeamSecrets<'a> {
+    config: &'a aws_config::SdkConfig,
+    role: Option<String>,
+    name: String,
+}
+
+impl TeamSecrets<'_> {
+    async fn client(&self, team: uuid::Uuid) -> anyhow::Result<aws_sdk_secretsmanager::Client> {
+        let role = self.role.as_deref().context("this server holds one organization")?;
+        let provider = aws_config::sts::AssumeRoleProvider::builder(role)
+            .session_name(format!("team-{team}"))
+            .policy(only_its_keys(&self.name, team).to_string())
+            .configure(self.config)
+            .build()
+            .await;
+        let config = aws_sdk_secretsmanager::config::Builder::from(self.config).credentials_provider(provider).build();
+        Ok(aws_sdk_secretsmanager::Client::from_conf(config))
+    }
+
+    async fn keys(&self, team: uuid::Uuid, account: uuid::Uuid) -> anyhow::Result<Option<Keys>> {
+        match self.client(team).await?.get_secret_value().secret_id(format!("{}/{team}/{account}", self.name)).send().await {
+            Ok(secret) => Ok(Some(
+                serde_json::from_str(secret.secret_string().unwrap_or("{}"))
+                    .map_err(|_| anyhow::anyhow!("the keys of a team are not in the shape the docs show"))?,
+            )),
+            Err(e) if e.as_service_error().is_some_and(|s| s.is_resource_not_found_exception()) => Ok(None),
+            Err(e) => Err(e).context("the keys of a team could not be read"),
+        }
+    }
+
+    async fn forget(&self, team: uuid::Uuid, account: uuid::Uuid) -> anyhow::Result<()> {
+        match self.client(team).await?.delete_secret().secret_id(format!("{}/{team}/{account}", self.name)).recovery_window_in_days(7).send().await {
+            Ok(_) => Ok(()),
+            Err(e) if e.as_service_error().is_some_and(|s| s.is_resource_not_found_exception()) => Ok(()),
+            Err(e) => Err(e).context("the keys of a team could not be thrown away"),
+        }
+    }
+}
+
+fn only_its_keys(name: &str, team: uuid::Uuid) -> Value {
+    json!({ "Version": "2012-10-17", "Statement": [
+        { "Effect": "Allow", "Action": ["secretsmanager:GetSecretValue", "secretsmanager:DeleteSecret"], "Resource": format!("arn:aws:secretsmanager:*:*:secret:{name}/{team}/*") },
+    ] })
+}
+
+async fn account_asked(files: &Files, key: &str) -> anyhow::Result<Option<uuid::Uuid>> {
+    let Some(bytes) = files.get(key).await? else { return Ok(None) };
+    Ok(Some(serde_json::from_slice::<crate::billing::provider::Ask>(&bytes)?.provider_account))
 }
 
 #[cfg(test)]
@@ -464,7 +554,7 @@ mod tests {
         let bucket = "h".repeat(63);
         let policy = only_its_own(&bucket, team);
         let places = |n: usize| policy["Statement"][n]["Resource"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect::<Vec<_>>();
-        assert_eq!((places(0).len(), places(1).len()), (2, TEAM_KINDS.len() - 2));
+        assert_eq!((places(0).len(), places(1).len()), (3, TEAM_KINDS.len() - 3));
         assert!(!places(1).iter().any(|p| p.contains("answers") || p.contains("public")));
         assert!(places(0).iter().all(|p| p.contains("answers") || p.contains("public")) && !policy["Statement"][0]["Action"].to_string().contains("Put"));
         for place in places(0).into_iter().chain(places(1)) {
