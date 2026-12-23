@@ -968,6 +968,7 @@ async fn what_comes_after_the_first_bill_is_agreed_to_and_kept_as_it_was_read(po
     let s = Site::new(pool).await;
     let kept = "SELECT agreed FROM members.waiting_membership w JOIN billing.account a ON a.id = w.account_id WHERE a.person_id = $1";
     let kept = async |person: Uuid| sqlx::query_scalar::<_, Value>(kept).bind(person).fetch_one(&s.w.pool).await.unwrap();
+    sqlx::query("UPDATE catalog.plan SET notice_days = 30, commitment_months = 12").execute(&s.w.pool).await.unwrap();
     let (iris, token) = s.member("Iris").await;
     let joined = s.join(&token, "a").await;
     let page = s.link("read", url(&joined)).await;

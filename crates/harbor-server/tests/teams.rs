@@ -499,13 +499,10 @@ async fn the_key_of_a_website_and_a_member_open_only_their_own_team(pool: PgPool
     let (of_a, of_b) = (s.app("tidewater").await, s.app("saltmarsh").await);
     bring(&of_a, "Alderton").await;
     bring(&of_b, "Birchwood").await;
+    // The files bring the same club to both.
     for (app, name) in [(&of_a, "Tidewater North"), (&of_b, "Saltmarsh East")] {
-        sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, $2, 'Europe/Amsterdam', 'EUR', 'NL')")
-            .bind(Uuid::now_v7())
-            .bind(name)
-            .execute(&app.pool)
-            .await
-            .unwrap();
+        let named = sqlx::query("UPDATE platform.club SET name = $1").bind(name).execute(&app.pool).await.unwrap();
+        assert_eq!(named.rows_affected(), 1);
     }
     let site = json!({ "name": "Website", "origins": ["https://www.example.com"], "scopes": ["profile"] });
     let made = a.at("tidewater").post("/v1/apps", site).await;

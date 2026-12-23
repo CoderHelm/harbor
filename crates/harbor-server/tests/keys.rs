@@ -236,6 +236,8 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("Settings", "fee_ledger_code"),
     ("TaxCategory", "code"),
     ("Trip", "url"),
+    // The page of the club's own site, which its app named. It opens nothing.
+    ("WayBack", "url"),
 ];
 
 fn changes(spec: &Value) -> Vec<(String, String, &Value)> {

@@ -123,7 +123,7 @@ test("a page to pay on that the desk closed says so, and asks for nothing", asyn
   for (const tab of [page, other]) {
     await tab.goto("about:blank");
     await tab.goto(`/pay${secret}`);
-    await tab.getByRole("button", { name: /pay$/i }).click();
+    await tab.getByRole("button", { name: /^Pay \$/ }).click();
     await expect(tab).toHaveURL(/pretend-pay/);
   }
   expect(page.url()).toBe(other.url());

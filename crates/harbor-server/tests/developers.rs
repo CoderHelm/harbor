@@ -1446,7 +1446,7 @@ async fn a_member_moves_no_money_without_a_key_and_none_twice(pool: PgPool) {
     let plans = w.public(&format!("/v1/public/plans?club_id={}", w.club)).await.body;
     let join = json!({ "plan_id": plans[0]["id"], "club_id": w.club, "return_url": format!("{SITE}/welcome") }).to_string();
     let of_members: Vec<_> = harbor::change::NEEDS_KEY.iter().filter(|r| r.1.starts_with("/v1/me/")).collect();
-    assert_eq!(of_members.len(), 3);
+    assert_eq!(of_members.len(), 4);
     for (method, path) in of_members {
         let path = path.replace("{id}", &Uuid::now_v7().to_string());
         let without = w.call(method, &path, &[("authorization", &bearer)], Some(("application/json", join.clone()))).await;

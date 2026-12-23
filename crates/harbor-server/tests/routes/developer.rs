@@ -35,6 +35,8 @@ pub fn routes() -> Vec<Route> {
         ("listMyMemberships", ItsOwnKey, none()),
         ("quoteMembership", ItsOwnKey, none()),
         ("joinPlan", ItsOwnKey, none()),
+        ("goOnPaying", ItsOwnKey, none()),
+        ("giveUpPaying", ItsOwnKey, none()),
         ("readMembershipOptions", ItsOwnKey, none()),
         ("previewMyChange", ItsOwnKey, none()),
         ("changeMyMembership", ItsOwnKey, none()),
