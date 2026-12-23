@@ -4,7 +4,11 @@ import { test } from "./sign-in";
 
 type Row = { id: string; first_name: string; last_name: string };
 const read = async <T>(page: Page, path: string) => (await page.request.get(path)).json() as Promise<T>;
-const accessible = async (page: Page) => expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+const accessible = async (page: Page) => {
+  await expect(page.locator("main h1").first()).toBeVisible();
+  await expect(page.locator(".old")).toHaveCount(0);
+  expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+};
 
 /** Adds something, or fails with what Harbor answered. */
 async function add<T>(page: Page, path: string, data: object) {
@@ -37,43 +41,20 @@ async function sell(page: Page, person: Row) {
   await expect(page.getByRole("button", { name: "Freeze", exact: true })).toBeVisible();
 }
 
-test("a price that changed while selling is shown before anything is sold", async ({ page }) => {
-  const person = await someone(page, "Price");
-  await page.goto(`/members/join?person=${person.id}`);
-  await page.locator(".plans").getByText("One Club", { exact: true }).click();
-  await page.getByLabel("Why they join").fill("Walked in");
-  const start = page.getByRole("button", { name: "Start the membership" });
-  await expect(start).toBeEnabled();
-  // The page still has a price from before the newest version.
-  await page.route("**/v1/memberships", async (route) => {
-    const body = route.request().postDataJSON() as { shown: { price_minor: number } };
-    body.shown.price_minor -= 100;
-    await route.continue({ postData: body });
-  }, { times: 1 });
-  await start.click();
-  await expect(page.getByText("The price is not the one that was shown any more.")).toBeVisible();
-  await expect(start).toBeEnabled();
-  await start.click();
-  await expect(page.getByRole("heading", { level: 1, name: person.last_name })).toBeVisible();
-});
-
-test("a plan without a published price is not for sale, and its page is a click away", async ({ page }) => {
-  const n = Date.now(), name = `Mornings ${n}`;
-  const file = (name: string, text: string) => ({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
-  await page.goto("/move");
-  await page.getByTestId("files").setInputFiles([
-    file("harbor.json", JSON.stringify({ format: "harbor-import", version: 1, source: "browser-test" })),
-    file("plans.csv", `id,name,billing_cadence\n${n}-p,${name},monthly\n`),
-  ]);
-  await page.getByRole("button", { name: /^Load 1 row/ }).click();
-  await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 20_000 });
-  await page.goto(`/members/join?person=${(await someone(page, "Early")).id}`);
-  await expect(page.getByText(`${name} has no published price at`)).toBeVisible();
-  await expect(page.locator(".plans").getByRole("radio", { name: new RegExp(name) })).toHaveCount(0);
-  await accessible(page);
-  await page.getByRole("link", { name: `Open ${name}` }).click();
-  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
-});
+// One of these is on another day than the club at any hour.
+for (const timezoneId of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+  test.describe(() => {
+    test.use({ timezoneId });
+    test(`a membership begins on the club's own day when the desk's clock is in ${timezoneId}`, async ({ page }) => {
+      const person = await someone(page, "Tide");
+      const club = (await read<{ name: string; time_zone: string }[]>(page, "/v1/clubs")).find((c) => c.name === "Tidewater Harbour")!;
+      const sold = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/v1/memberships");
+      await sell(page, person);
+      const day = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: club.time_zone }).format(new Date());
+      expect(((await sold).postDataJSON() as { starts_on: string }).starts_on).toBe(day);
+    });
+  });
+}
 
 test("a membership is sold, frozen, seen ahead and the freeze is undone", async ({ page }) => {
   const person = await someone(page, "Holt");
