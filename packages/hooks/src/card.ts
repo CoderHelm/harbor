@@ -163,6 +163,9 @@ export function useCard(): Card {
   const until = given ? given.good_until : kept?.pass.good_until;
   const ended = until ? Date.parse(until) <= now + ahead : false;
 
+  const shows = signedIn && allowed && Boolean(text && drawing) && !ended && error?.type !== "pass_elsewhere";
+  useEffect(() => (shows ? host.bright?.() : undefined), [shows, host]);
+
   if (!ready) return { ...base, state: "loading" };
   if (!signedIn) return { ...base, state: "signed_out" };
   if (!allowed) return { ...base, state: "again" };

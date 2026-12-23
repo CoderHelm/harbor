@@ -62,6 +62,8 @@
 .hb .hb-day:hover { border-color: var(--_edge); }
 .hb .hb-day-name { font-size: 14px; line-height: 20px; color: var(--_quiet); }
 .hb .hb-day-number { font-size: 30px; line-height: 36px; font-weight: 600; color: var(--_ink); }
+.hb .hb-day:disabled { border-color: var(--_line); cursor: default; }
+.hb .hb-day:disabled .hb-day-number { color: var(--_quiet); font-weight: 400; }
 .hb .hb-day.hb-day-on { background: var(--_chosen); border-color: var(--_chosen); }
 .hb .hb-day-on .hb-day-name, .hb .hb-day-on .hb-day-number { color: var(--_on-chosen); }
 

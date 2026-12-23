@@ -231,3 +231,37 @@ test("a theme, a direction and one button on its own", async () => {
   expect([root.dir, root.lang, root.dataset.theme, root.dataset.state]).toEqual(["rtl", "ar-EG", "auto", "book"]);
   expect(["--harbor-accent", "--harbor-dark-accent", "--harbor-round"].map((v) => root.style.getPropertyValue(v))).toEqual(["#0b5c4a", "#7fd1bd", "6px"]);
 });
+
+const firstRow = async () => (await screen.findAllByRole("row"))[1]?.textContent?.replace(/\s/g, " ");
+test.each([
+  ["US", {}, /^6:00 AM/, "Monday, January 7"],
+  ["GB", { locale: "en" }, /^06:00/, "Monday 7 January"],
+  ["GB", { locale: "en-US" }, /^6:00 AM/, "Monday, January 7"],
+  ["US", { hour12: false }, /^06:00/, "Monday, January 7"],
+  ["GB", { hour12: true }, /^6:00 am/, "Monday 7 January"],
+])("hours in %s with %o", async (country, options, time, day) => {
+  const w = world();
+  w.state.clubs = w.state.clubs.map((c) => ({ ...c, country }));
+  render(<w.Wrap {...options}><Schedule /></w.Wrap>);
+  await waitFor(async () => expect(await firstRow()).toMatch(time));
+  expect(screen.getByRole("heading").textContent).toBe(day);
+});
+
+test("a page left open over midnight moves on, and a day that is over cannot be chosen", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: new Date("2030-01-08T04:59:50Z") });
+  try {
+    const w = world();
+    render(<w.Wrap><Schedule /></w.Wrap>);
+    const monday = (await screen.findByRole("button", { name: "Monday January 7" })) as HTMLButtonElement;
+    expect([monday.disabled, monday.getAttribute("aria-pressed")]).toEqual([false, "true"]);
+    const before = w.asked("GET /v1/public/schedule").length;
+    await act(async () => void vi.advanceTimersByTime(30_000));
+    expect([monday.disabled, monday.getAttribute("aria-pressed")]).toEqual([true, "false"]);
+    expect(screen.getByRole("heading").textContent).toBe("Tuesday, January 8");
+    expect(w.asked("GET /v1/public/schedule").length).toBe(before + 1);
+    fireEvent.click(monday);
+    expect(screen.getByRole("heading").textContent).toBe("Tuesday, January 8");
+  } finally {
+    vi.useRealTimers();
+  }
+});

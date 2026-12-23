@@ -11,10 +11,17 @@ export type ElementProps = {
 
 const LINES: Record<number, number> = { 14: 20, 15: 22, 16: 22, 17: 24, 21: 28, 28: 34 };
 
-/** One size of our type. It grows with the size the phone is set to. */
+/** One size of our type. It grows with the size the phone is set to. Words of another script stand on the same side as the rest. */
 export function useType(): (size: number, weight?: 400 | 600 | 700) => TextStyle {
-  const { theme } = useInside();
-  return (size, weight = 400) => ({ fontSize: size, lineHeight: LINES[size] ?? Math.round(size * 1.4), fontWeight: String(weight) as "400", ...(theme.font ? { fontFamily: theme.font } : {}) });
+  const { theme, direction } = useInside();
+  // On a phone `left` is where a line begins. In a browser it is the left.
+  const textAlign = Platform.OS === "web" && direction === "rtl" ? "right" : "left";
+  return (size, weight = 400) => ({ textAlign, fontSize: size, lineHeight: LINES[size] ?? Math.round(size * 1.4), fontWeight: String(weight) as "400", ...(theme.font ? { fontFamily: theme.font } : {}) });
+}
+
+/** Says that something is chosen among several, in the word a phone or a browser has for it. */
+export function chosenProps(on: boolean | undefined): { state: { selected?: boolean }; rest: object } {
+  return Platform.OS === "web" ? { state: {}, rest: on === undefined ? {} : { "aria-pressed": on } } : { state: { selected: on }, rest: {} };
 }
 
 /** The outside of every component. `state` says what it shows, for your tests. */

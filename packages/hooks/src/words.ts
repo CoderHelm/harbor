@@ -21,6 +21,9 @@ export const english = {
   days: "Days",
   earlier: "Earlier",
   later: "Later",
+  /** Read out for the two buttons above. They begin with the word that is seen, so they can be pressed by voice. */
+  earlierWeek: "Earlier week",
+  laterWeek: "Later week",
   classes: (n: number) => (n === 1 ? "1 class" : `${n} classes`),
   noClasses: "No classes this day.",
   time: "Time",

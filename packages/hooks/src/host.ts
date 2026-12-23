@@ -15,6 +15,8 @@ export type Host = {
   online(): boolean;
   /** Calls when the network comes or goes, and when somebody looks at the app again. Gives back a function that stops it. */
   watch(tell: () => void): () => void;
+  /** Makes the screen bright while an entry code is on it, and gives back a function that ends that. A browser cannot. */
+  bright?(): () => void;
   /** Where the entry code is kept for when there is no network. */
   keep(): Store;
 };

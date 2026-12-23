@@ -36,7 +36,7 @@ test("the schedule shows a day and moves to another", async () => {
   const w = world();
   await render(<w.Wrap><Schedule /></w.Wrap>);
   expect(await screen.findByRole("header", { name: "Monday, January 7" })).toBeTruthy();
-  for (const text of ["06:00", "Ride 45", "Cycling", "Ana B., Studio 1", "4 of 20 left", "Waitlist open", "Opens Jan 5", "Cancelled"]) expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+  for (const text of ["06:00", "Ride 45", "Cycling", "Ana B., Cycle studio", "4 of 20 left", "Waitlist open", "Opens Jan 5", "Cancelled"]) expect(screen.getAllByText(text).length).toBeGreaterThan(0);
   await press("Tuesday January 8");
   expect(screen.getByRole("header", { name: "Tuesday, January 8" })).toBeTruthy();
   expect((await button("Tuesday January 8")).props.accessibilityState.selected).toBe(true);
@@ -122,6 +122,23 @@ test("a card on another phone, none at all, and one from another system", async 
   given.state.code = () => ({ kind: "given", text: "0004217", drawn: "code128", good_until: null });
   await render(<given.Wrap><MemberCard /></given.Wrap>);
   expect(await screen.findByRole("image")).toBeTruthy();
+});
+
+test("the phone is asked for a bright screen only while a code shows", async () => {
+  const w = world({ signedIn: true });
+  const back = jest.fn();
+  const bright = jest.fn(() => back);
+  const host = { ...w.host, bright };
+  const card = await render(<w.Wrap host={host}><MemberCard /></w.Wrap>);
+  await screen.findByRole("image");
+  expect([bright.mock.calls.length, back.mock.calls.length]).toEqual([1, 0]);
+  await card.unmount();
+  expect(back).toHaveBeenCalledTimes(1);
+  const none = world({ signedIn: true });
+  none.state.code = () => ({ kind: "none", reason: "no_membership", detail: "There is no active membership." });
+  await render(<none.Wrap host={{ ...none.host, bright }}><MemberCard /></none.Wrap>);
+  await screen.findByText("There is no entry code here");
+  expect(bright).toHaveBeenCalledTimes(1);
 });
 
 test("themes, direction and styles of your own", async () => {

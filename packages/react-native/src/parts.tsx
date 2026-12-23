@@ -1,8 +1,8 @@
 import type { HarborError, Schemas } from "@harborforclubs/client";
 import { minutes } from "@harborforclubs/hooks";
 import type { ComponentType, ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
-import { Quiet, Strong, useType } from "./frame.tsx";
+import { Platform, Pressable, Text, View } from "react-native";
+import { Quiet, Strong, chosenProps, useType } from "./frame.tsx";
 import { useInside } from "./provider.tsx";
 
 export type ButtonProps = {
@@ -19,7 +19,8 @@ export type ButtonProps = {
   /** Chosen, among several. */
   "aria-pressed"?: boolean;
 };
-export type DayProps = { date: string; on: boolean; onChoose: () => void };
+/** `over` is a day that has passed and cannot be chosen. */
+export type DayProps = { date: string; on: boolean; over?: boolean; onChoose: () => void };
 /** `action` is the button to book with and `below` what opens under the row. */
 export type ClassRowProps = { item: Schemas["Class"]; timeZone: string; action: ReactNode; standing: ReactNode; below: ReactNode };
 export type ProblemProps = { error: HarborError; onRetry?: () => void };
@@ -40,11 +41,13 @@ function Button({ children, kind = "plain", small, busy, disabled, onClick, ...r
   const chosen = rest["aria-pressed"];
   const [back, edge, ink] = kind === "main" ? [c.main, c.main, c.onMain] : kind === "finish" ? [c.accent, c.accent, c.onAccent] : chosen ? [c.chosen, c.chosen, c.onChosen] : [c.page, disabled ? c.line : c.edge, disabled ? c.quiet : c.ink];
   const link = kind === "link";
+  const said = chosenProps(chosen);
   return (
     <Pressable
+      {...said.rest}
       accessibilityRole="button"
       accessibilityLabel={rest["aria-label"]}
-      accessibilityState={{ disabled: Boolean(disabled), busy: Boolean(busy), expanded: rest["aria-expanded"], selected: chosen }}
+      accessibilityState={{ disabled: Boolean(disabled), busy: Boolean(busy), expanded: rest["aria-expanded"], ...said.state }}
       disabled={disabled}
       onPress={busy ? undefined : onClick}
       // A finger gets 44 points, whatever the eye sees.
@@ -59,24 +62,28 @@ function Button({ children, kind = "plain", small, busy, disabled, onClick, ...r
         small && own("small"),
       ]}
     >
-      <Text style={[type(small ? 14 : 15, 600), { color: link ? c.accent : ink, textAlign: link ? undefined : "center" }]}>{children}</Text>
+      <Text style={[type(small ? 14 : 15, 600), { color: link ? c.accent : ink }, !link && { textAlign: "center" }]}>{children}</Text>
     </Pressable>
   );
 }
 
-function Day({ date, on, onChoose }: DayProps) {
+function Day({ date, on, over, onChoose }: DayProps) {
   const { colors: c, theme, write, own } = useInside();
   const type = useType();
+  const said = chosenProps(on);
   return (
     <Pressable
+      {...said.rest}
       accessibilityRole="button"
-      accessibilityLabel={`${write.weekday(date)} ${write.monthName(date)} ${write.dayNumber(date)}`}
-      accessibilityState={{ selected: on }}
+      // In a browser the name has to be what is written on it.
+      accessibilityLabel={Platform.OS === "web" ? undefined : `${write.weekday(date)} ${write.monthName(date)} ${write.dayNumber(date)}`}
+      accessibilityState={{ ...said.state, disabled: Boolean(over) }}
+      disabled={over}
       onPress={onChoose}
       style={[{ flex: 1, minHeight: 68, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: on ? c.chosen : c.line, borderRadius: theme.corner ?? 10, backgroundColor: on ? c.chosen : c.page }, own("day"), on && own("day-on")]}
     >
       <Text numberOfLines={1} style={[type(14), { color: on ? c.onChosen : c.quiet }, own("day-name")]}>{write.weekdayShort(date)}</Text>
-      <Text numberOfLines={1} style={[type(21, 600), { color: on ? c.onChosen : c.ink }, own("day-number")]}>{write.dayNumber(date)}</Text>
+      <Text numberOfLines={1} style={[type(21, over ? 400 : 600), { color: on ? c.onChosen : over ? c.quiet : c.ink }, own("day-number")]}>{write.dayNumber(date)}</Text>
     </Pressable>
   );
 }

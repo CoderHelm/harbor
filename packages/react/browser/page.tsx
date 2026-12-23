@@ -19,6 +19,7 @@ function One({ n = 0 }: { n?: number }) {
 
 const scenes: Record<string, { options?: Parameters<typeof fake>[0]; set?: (w: World) => void; show: () => React.ReactNode }> = {
   schedule: { show: () => <Schedule level={1} /> },
+  "schedule-britain": { set: (w) => void (w.state.clubs = w.state.clubs.map((c) => ({ ...c, country: "GB" }))), show: () => <Schedule level={1} /> },
   "schedule-member": { options: { signedIn: true, children: true }, show: () => <Schedule level={1} /> },
   "schedule-loading": { set: (w) => Object.assign(w.harbor, { api: { GET: never } }), show: () => <Schedule level={1} /> },
   "schedule-empty": { set: (w) => void (w.state.classes = []), show: () => <Schedule level={1} /> },
@@ -54,5 +55,5 @@ if (!scene) {
     document.documentElement.lang = "ar";
     if (!asked.get("show")?.includes("long")) w.state.names = ["نور الهدى محمود", "سليم محمود"];
   }
-  createRoot(document.getElementById("at")!).render(<HarborProvider harbor={w.harbor} theme="auto" {...(rtl ? { locale: "ar-EG", words: arabic } : { hour12: false })}>{scene.show()}</HarborProvider>);
+  createRoot(document.getElementById("at")!).render(<HarborProvider harbor={w.harbor} theme="auto" {...(rtl ? { locale: "ar-EG", words: arabic } : asked.has("hours") ? { hour12: asked.get("hours") === "12" } : {})}>{scene.show()}</HarborProvider>);
 }

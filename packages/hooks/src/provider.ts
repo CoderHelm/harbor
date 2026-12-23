@@ -1,6 +1,7 @@
-import { type Harbor, HarborError } from "@harborforclubs/client";
+import { type Harbor, HarborError, type Schemas } from "@harborforclubs/client";
 import { type ReactNode, createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Writer, directionOf, writer } from "./format.ts";
+import { listClubs } from "./ask.ts";
+import { type Writer, directionOf, localeFor, writer } from "./format.ts";
 import { type Host, page } from "./host.ts";
 import { Store } from "./store.ts";
 import { type Words, english } from "./words.ts";
@@ -30,9 +31,12 @@ export type HarborProviderProps = {
   harbor: Harbor;
   /** The club to show. When left out, people choose among the clubs the app shows. */
   clubId?: string;
-  /** The language for dates and money, such as `en-GB`. The same on the server and in the browser. It also says which way to read. */
+  /**
+   * The language for dates, times and money, such as `en-GB`. A language alone, such as `en`, is written as in the club's country,
+   * and so is English when left out. The same on the server and in the browser. It also says which way to read.
+   */
   locale?: string;
-  /** Whether hours run to 12. The language decides when left out. */
+  /** `true` for 6:00 PM and `false` for 18:00. The language and country decide when left out. */
   hour12?: boolean;
   /** Your own words for any of `english`. */
   words?: Partial<Words>;
@@ -48,13 +52,21 @@ export type HarborProviderProps = {
 export const toProblem = (e: unknown) => (e instanceof HarborError ? e : new HarborError({}));
 
 export function HarborProvider(props: HarborProviderProps) {
-  const { harbor, clubId, locale = "en-US", hour12, words, initial, host = page, children } = props;
+  const { harbor, clubId, hour12, words, initial, host = page, children } = props;
   const [store] = useState(() => new Store(initial));
   const [arriving, setArriving] = useState(true);
   const [arrival, setArrival] = useState<HarborError>();
   const go = useRef<(address: string) => void>(() => {});
   go.current = props.navigate ?? ((address) => void host.open(address));
   const landed = useRef<Harbor | null>(null);
+  const read = () => store.get("clubs");
+  const clubs = useSyncExternalStore(store.watch, read, read).data as Schemas["PublicClub"][] | undefined;
+  const country = (clubs?.find((c) => c.id === clubId) ?? clubs?.[0])?.country;
+  const locale = localeFor(props.locale, country);
+  const needsClub = localeFor(props.locale, "US") !== props.locale;
+  useEffect(() => {
+    if (needsClub) void store.load("clubs", () => listClubs(harbor));
+  }, [needsClub, harbor, store]);
 
   useEffect(() => {
     let visit = harbor.signIn.visit;

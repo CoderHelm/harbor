@@ -29,13 +29,13 @@ export function Schedule({ className, level = 2, only }: ScheduleProps) {
         </div>
         <div {...p("week")}>
           {!week.fixed && week.clubs.length > 1 && <ClubChoice clubs={week.clubs} value={club?.id ?? ""} choose={week.choose} />}
-          <parts.Button disabled={!week.earlier} onClick={week.earlier}>{words.earlier}</parts.Button>
-          <parts.Button onClick={week.later}>{words.later}</parts.Button>
+          <parts.Button aria-label={words.earlierWeek} disabled={!week.earlier} onClick={week.earlier}>{words.earlier}</parts.Button>
+          <parts.Button aria-label={words.laterWeek} onClick={week.later}>{words.later}</parts.Button>
         </div>
       </div>
       <div {...p("days")} role="group" aria-label={words.days}>
         {week.days.map((date) => (
-          <parts.Day key={date} date={date} on={date === day} onChoose={() => week.setDay(date)} />
+          <parts.Day key={date} date={date} on={date === day} over={week.isOver(date)} onChoose={() => week.setDay(date)} />
         ))}
       </div>
       {classes && <Age of={week} />}

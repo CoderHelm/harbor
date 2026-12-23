@@ -34,7 +34,7 @@ test("the schedule shows a day, moves to another and is easy to read out", async
   expect(screen.getAllByRole("row")).toHaveLength(2);
   press("Wednesday January 9");
   expect(screen.getByText("No classes this day.")).toBeTruthy();
-  expect((screen.getByRole("button", { name: "Earlier" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Earlier week" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 test("a member books, sees it, and cancels after being told the cost", async () => {
@@ -152,7 +152,7 @@ test("only what the member agreed to is asked for", async () => {
   const w = world({ signedIn: true, scopes: ["profile"] });
   render(<w.Wrap><Account /></w.Wrap>);
   await screen.findByRole("heading", { name: "Ada Moss" });
-  expect(w.state.seen.map((s) => s.route).sort()).toEqual(["GET /v1/me", "GET /v1/me/household"]);
+  expect(w.state.seen.map((s) => s.route).filter((r) => !r.includes("/public/")).sort()).toEqual(["GET /v1/me", "GET /v1/me/household"]);
 });
 
 test("signing out clears the page", async () => {

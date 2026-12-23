@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readBarcodes } from "zxing-wasm/reader";
 import { type Drawing, base32, drawBars, drawQr, entryCode } from "../src/code.ts";
-import { directionOf, writer } from "../src/format.ts";
+import { dayIn, directionOf, localeFor, writer } from "../src/format.ts";
 
 /** Reads base32 back, with code that shares nothing with what wrote it. */
 function read(text: string): Uint8Array<ArrayBuffer> {
@@ -89,6 +89,13 @@ test("an entry code is still read from a dim phone and out of focus", async () =
   const bars = drawBars("0004217") as Drawing;
   for (const [light, dark] of [[255, 0], [120, 0], [60, 0], [255, 150]] as const) assert.deepEqual(await scan(photo(bars, 3, light, dark)), [["Code128", "0004217"]], `bars, ${light} on ${dark}`);
   assert.deepEqual(await scan(blur(photo(drawn, 6, 90, 10), 2)), [["QRCode", LONG]]);
+});
+
+test("a language without a country is written as in the club's", () => {
+  assert.deepEqual([localeFor(undefined, undefined), localeFor(undefined, "GB"), localeFor("en", "US"), localeFor("en-US", "GB"), localeFor("zh-Hant", "TW")], ["en-US", "en-GB", "en-US", "en-US", "zh-Hant-TW"]);
+  const late = "2030-01-08T04:30:00Z";
+  assert.deepEqual([dayIn("America/New_York", Date.parse(late)), dayIn("Europe/Berlin", Date.parse(late))], ["2030-01-07", "2030-01-08"]);
+  assert.equal(writer("en-US", false).time("2030-01-07T05:00:00Z", "America/New_York"), "00:00");
 });
 
 test("dates, lists and the way to read follow the language", () => {

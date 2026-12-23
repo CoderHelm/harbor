@@ -1,10 +1,28 @@
 import type { Schemas } from "@harborforclubs/client";
-import { useEffect, useState } from "react";
-import { addDays } from "./format.ts";
+import { useEffect, useRef, useState } from "react";
+import { addDays, dayIn } from "./format.ts";
 import { useClub, useSchedule } from "./hooks.ts";
-import { useCarried } from "./provider.ts";
+import { useCarried, useInside } from "./provider.ts";
 
 const WEEK = 604_800_000;
+
+/** What day it is at the club. It goes on while a page stays open, and is empty until the browser has looked. */
+function useClubDay(zone: string | undefined): string | undefined {
+  const { host } = useInside();
+  const [day, set] = useState<string>();
+  useEffect(() => {
+    if (!zone) return;
+    const look = () => set(dayIn(zone));
+    look();
+    const timer = setInterval(look, 30_000);
+    const stop = host.watch(look);
+    return () => {
+      clearInterval(timer);
+      stop();
+    };
+  }, [zone, host]);
+  return day;
+}
 
 /** A club's week, a day at a time, without a look. `only` leaves out classes. */
 export function useWeek(only?: (item: Schemas["Class"]) => boolean) {
@@ -19,6 +37,15 @@ export function useWeek(only?: (item: Schemas["Class"]) => boolean) {
   useEffect(() => {
     if (table && !from) setToday(table.from);
   }, [table, from]);
+  const clubDay = useClubDay(table?.time_zone);
+  const seen = useRef(clubDay);
+  const askAgain = week.reload;
+  useEffect(() => {
+    if (seen.current && clubDay !== seen.current) askAgain();
+    seen.current = clubDay;
+  }, [clubDay, askAgain]);
+  /** A page that was open over midnight, or a copy without a network, still has a day that is over. */
+  const isOver = (date: string) => clubDay !== undefined && date < clubDay;
   useEffect(() => {
     if (!carried || !today || !/^\d{4}-\d\d-\d\d$/.test(carried)) return;
     const weeks = Math.floor((Date.parse(carried) - Date.parse(today)) / WEEK);
@@ -28,7 +55,7 @@ export function useWeek(only?: (item: Schemas["Class"]) => boolean) {
 
   const first = from ?? table?.from ?? today;
   const days = first ? Array.from({ length: 7 }, (_, n) => addDays(first, n)) : [];
-  const on = day && days.includes(day) ? day : first;
+  const on = day && days.includes(day) && !isOver(day) ? day : (days.find((d) => !isOver(d)) ?? first);
   const move = (by: number) => {
     if (!first) return;
     const next = addDays(first, by);
@@ -36,7 +63,9 @@ export function useWeek(only?: (item: Schemas["Class"]) => boolean) {
     setDay(undefined);
   };
   return {
-    club, clubs, choose, fixed, days, setDay,
+    club, clubs, choose, fixed, days, isOver,
+    /** A day that is over cannot be chosen. */
+    setDay: (date: string) => void (isOver(date) || setDay(date)),
     /** The day that is shown, once the club has said what today is. */
     day: on,
     classes: table?.classes.filter((c) => c.date === on && (!only || only(c))),

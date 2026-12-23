@@ -12,7 +12,7 @@ export type ScheduleProps = ElementProps & {
 
 /** A club's week: a card for each day, and that day's classes with a button to book. Put it in a scroll view. */
 export function Schedule({ style, only }: ScheduleProps) {
-  const { words, write, parts, own } = useInside();
+  const { words, write, parts, own, colors } = useInside();
   const week = useWeek(only);
   const { day, classes, error } = week;
   if (!day) {
@@ -31,13 +31,13 @@ export function Schedule({ style, only }: ScheduleProps) {
           </Row>
         )}
         <Row style={[{ paddingTop: 10 }, own("week")]}>
-          <parts.Button disabled={!week.earlier} onClick={week.earlier}>{words.earlier}</parts.Button>
-          <parts.Button onClick={week.later}>{words.later}</parts.Button>
+          <parts.Button aria-label={words.earlierWeek} disabled={!week.earlier} onClick={week.earlier}>{words.earlier}</parts.Button>
+          <parts.Button aria-label={words.laterWeek} onClick={week.later}>{words.later}</parts.Button>
         </Row>
       </View>
       <View accessibilityLabel={words.days} style={[{ flexDirection: "row", gap: 6, marginBottom: 12 }, own("days")]}>
         {week.days.map((date) => (
-          <parts.Day key={date} date={date} on={date === day} onChoose={() => week.setDay(date)} />
+          <parts.Day key={date} date={date} on={date === day} over={week.isOver(date)} onChoose={() => week.setDay(date)} />
         ))}
       </View>
       {classes && <Age of={week} />}
@@ -46,7 +46,9 @@ export function Schedule({ style, only }: ScheduleProps) {
       ) : classes.length === 0 ? (
         <parts.Empty>{words.noClasses}</parts.Empty>
       ) : (
-        classes.map((item) => <ClassOf key={item.id} item={item} timeZone={week.timeZone} />)
+        <View style={{ borderTopWidth: 1, borderColor: colors.ink }}>
+          {classes.map((item) => <ClassOf key={item.id} item={item} timeZone={week.timeZone} />)}
+        </View>
       )}
     </Frame>
   );

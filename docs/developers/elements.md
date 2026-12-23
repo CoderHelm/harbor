@@ -8,8 +8,8 @@ Put them inside one `<HarborProvider>`. They work in React 18 and 19, with serve
 |---|---|
 | `harbor` | From `createHarbor`. Make it once, outside your components |
 | `clubId` | The club to show. When left out, people choose among the clubs the app shows |
-| `locale` | For dates and money, such as `en-GB`. `en-US` when left out. The same on the server and in the browser |
-| `hour12` | `false` for 18:00 whatever the language |
+| `locale` | For dates, times and money, such as `en-GB`. A language alone, such as `en`, is written as in the club's country, and so is English when left out. The same on the server and in the browser |
+| `hour12` | `true` for 6:00 PM, `false` for 18:00. The language and country decide when left out |
 | `theme` | `light` when left out, `dark`, `auto`, or colors of your own. See [Look](#look) |
 | `words` | Your own words for any of them. See [Words](#words) |
 | `classNames` | Your own classes, added by the name of the part |
@@ -130,9 +130,9 @@ The first page then has the classes and prices in it. Nothing about a member is 
 | `data-key` | The publishable key |
 | `data-redirect` | Where members come back to. This page when left out |
 | `data-club` | One club. Or `club="..."` on an element |
-| `data-locale` | The page's `lang` when left out |
+| `data-locale` | The page's `lang` when left out. With no country in it, the club's |
 | `data-theme` | `light`, `dark` or `auto` |
-| `data-hours` | `12` or `24` |
+| `data-hours` | `12` or `24`. The language and country decide when left out |
 | `data-url` | Harbor's address, when you serve the script from somewhere else |
 
 For your own words call `HarborElements.setup({ words: { ... } })` after the script. `level` works on the schedule, the memberships and the account. The elements live in a shadow root: nothing of your page's style gets in, the variables above do, and `harbor-schedule::part(title)` reaches a part.

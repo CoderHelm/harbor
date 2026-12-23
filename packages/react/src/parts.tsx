@@ -17,7 +17,8 @@ export type ButtonProps = {
   "aria-expanded"?: boolean;
   "aria-pressed"?: boolean;
 };
-export type DayProps = { date: string; on: boolean; onChoose: () => void };
+/** `over` is a day that has passed and cannot be chosen. */
+export type DayProps = { date: string; on: boolean; over?: boolean; onChoose: () => void };
 /** `action` is the button to book with and `below` what opens under the row. */
 export type ClassRowProps = { item: Schemas["Class"]; timeZone: string; action: ReactNode; standing: ReactNode; below: ReactNode };
 export type PlanRowProps = { plan: Schemas["PublicPlan"]; /** The heading level of its name. */ level: 2 | 3; action: ReactNode; below: ReactNode };
@@ -45,10 +46,10 @@ function Button({ children, kind = "plain", small, type = "button", busy, disabl
   );
 }
 
-function Day({ date, on, onChoose }: DayProps) {
+function Day({ date, on, over, onChoose }: DayProps) {
   const { p, write } = useLook();
   return (
-    <button type="button" {...p("day", ...(on ? (["day-on"] as const) : []))} aria-pressed={on} onClick={onChoose}>
+    <button type="button" {...p("day", ...(on ? (["day-on"] as const) : []))} aria-pressed={on} disabled={over} onClick={onChoose}>
       <span {...p("day-name")} data-short={write.weekdayShort(date)}>
         <span>{write.weekday(date)}</span>
       </span>

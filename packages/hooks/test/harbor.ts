@@ -4,10 +4,15 @@ const CLUB = { id: "club-1", name: "Tidewater Harbour", time_zone: "America/New_
 const usd = (amount_minor: number) => ({ amount_minor, currency: "USD" });
 const at = (date: string, time: string) => new Date(`${date}T${time}:00-05:00`).toISOString();
 
+const KINDS: Record<string, [group: string, coach: string, room: string]> = {
+  "Yoga flow": ["Yoga", "Marcus L.", "Studio 2"], Barre: ["Dance", "Priya S.", "Studio 1"], "Row 45": ["Rowing", "Tom H.", "Rowing room"], Swim: ["Swimming", "Elena R.", "Pool"],
+};
+
 export function klass(id: string, name: string, time: string, state: string, left: number, date = "2030-01-07") {
+  const [group, coach, room] = KINDS[name] ?? ["Cycling", "Ana B.", "Cycle studio"];
   return {
-    id, name, group: "Cycling", description: null, date, starts_at: at(date, time), ends_at: new Date(Date.parse(at(date, time)) + 45 * 60_000).toISOString(),
-    coach: "Ana B.", room: "Studio 1", places: 20, places_left: left, state, opens_at: state === "not_yet" ? at("2030-01-05", "09:00") : null,
+    id, name, group, description: null, date, starts_at: at(date, time), ends_at: new Date(Date.parse(at(date, time)) + 45 * 60_000).toISOString(),
+    coach, room, places: 20, places_left: left, state, opens_at: state === "not_yet" ? at("2030-01-05", "09:00") : null,
   };
 }
 

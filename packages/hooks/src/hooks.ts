@@ -1,5 +1,6 @@
 import { type Harbor, HarborError, type Schemas, ask } from "@harborforclubs/client";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type Reply, listClubs, told } from "./ask.ts";
 import { toProblem, useInside } from "./provider.ts";
 import { type Answer, NOTHING, type Told } from "./store.ts";
 
@@ -18,12 +19,6 @@ export type Doing<A extends unknown[], T> = {
   clear: () => void;
 };
 
-type Reply<T> = { data?: T; error?: unknown; response: Response };
-
-async function told<T>(reply: Promise<Reply<T>>): Promise<Told<T>> {
-  const it = await reply;
-  return { data: await ask(Promise.resolve(it)), asOf: it.response.headers.get("harbor-as-of") ?? undefined };
-}
 const nothing = Promise.resolve<Told<undefined>>({ data: undefined });
 
 function useAsked<T>(key: string | null, question: (h: Harbor) => Promise<Told<T>>): Asked<T> {
@@ -106,7 +101,6 @@ function useDoing<A extends unknown[], T>(work: (h: Harbor, ...a: A) => Promise<
   return { busy: state.busy, checking, done: request?.state === "done" ? request : undefined, error: state.error ?? refusalOf(request), run, clear: () => set({ busy: false }) };
 }
 
-const listClubs = (h: Harbor) => told(h.api.GET("/v1/public/clubs"));
 const listPlans = (h: Harbor, club_id: string) => told(h.api.GET("/v1/public/plans", { params: { query: { club_id } } }));
 // Not from the browser's own copy, which would still show the places from before a booking.
 const readSchedule = (h: Harbor, club_id: string, from?: string, to?: string) => told(h.api.GET("/v1/public/schedule", { params: { query: { club_id, from, to } }, cache: "no-cache" }));
