@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { SITE } from "../config.mjs";
+import { DRAWINGS } from "../drawings.mjs";
+import { inline } from "../lib/draw.mjs";
 import { PAGES } from "../lib/pages.mjs";
 
 const all = ["/", "/docs/", "/privacy/", "/nowhere/", ...PAGES.map((p) => p.path)];
@@ -24,6 +27,59 @@ for (const colorScheme of ["light", "dark"]) for (const [n, some] of parts.entri
   expect(wrong).toEqual([]);
   expect([...asked]).toEqual([baseURL]);
   await context.close();
+});
+
+/** The typeface of many Linux machines, and the widest of the three. It comes with the tests, so every machine finds the same. */
+const WIDE = [400, 700].map((weight) => [String(weight), readFileSync(new URL(`../node_modules/@fontsource/dejavu-sans/files/dejavu-sans-latin-${weight}-normal.woff2`, import.meta.url)).toString("base64")]);
+
+test("in a drawing no line runs through words or a card, and no words leave their card", async ({ page }) => {
+  const drawings = Object.entries(DRAWINGS).map(([name, both]) => [name, inline(both, name)]);
+  for (const [width, fits] of [[1440, "wide"], [390, "phone"]]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/docs/architecture/");
+    await page.evaluate(async (all) => {
+      for (const [weight, file] of all) document.fonts.add(await new FontFace("DejaVu Sans", Uint8Array.from(atob(file), (c) => c.charCodeAt(0)), { weight }).load());
+    }, WIDE);
+    // GitHub shows the files in whatever typeface the reader's machine has.
+    for (const face of ["Figtree", "Arial", "DejaVu Sans"]) for (const [name, svg] of drawings) {
+      const wrong = await page.evaluate(({ svg, fits, face }) => {
+        document.querySelector(".prose").innerHTML = svg;
+        const all = document.querySelector(`.drawing .${fits}`), [, , w, h] = all.getAttribute("viewBox").split(" ").map(Number), out = [];
+        const boxes = (of) => [...all.querySelectorAll(of)].map((el) => { const { x, y, width, height } = el.getBBox(); return { el, x, y, right: x + width, low: y + height }; });
+        for (const el of all.querySelectorAll("text:not(.d-code)")) el.style.fontFamily = face;
+        const texts = boxes("text"), cards = boxes(".d-card, .d-main, .d-before, .d-now, .d-dot");
+        for (const t of texts) {
+          const says = t.el.textContent, from = cards.findLast((c) => t.x > c.x && t.x < c.right && t.y + 8 > c.y && t.low - 8 < c.low);
+          if (t.x < -1 || t.y < -4 || t.right > w + 1 || t.low > h + 4) out.push(`${says} leaves the drawing`);
+          if (from && t.right > from.right - 3) out.push(`${says} leaves its card`);
+          for (const o of texts) if (o.el !== t.el && t.x < o.right && o.x < t.right && t.y + 3 < o.low - 3 && o.y + 3 < t.low - 3) out.push(`${says} lies on ${o.el.textContent}`);
+        }
+        for (const line of all.querySelectorAll(".d-line")) for (let at = 0, long = line.getTotalLength(); at <= long; at += 2) {
+          const p = line.getPointAtLength(at), on = (b, by) => p.x > b.x + by && p.x < b.right - by && p.y > b.y + by && p.y < b.low - by;
+          const hit = texts.find((t) => on(t, 0)) ?? boxes(".d-card, .d-dot").find((c) => on(c, 1));
+          if (hit) { out.push(`a line runs through ${hit.el.textContent || "a card"} at ${Math.round(p.x)}, ${Math.round(p.y)}`); break; }
+        }
+        return out;
+      }, { svg, fits, face });
+      expect.soft(wrong, `${name}, ${fits}, ${face}`).toEqual([]);
+    }
+  }
+});
+
+test("the logo, the menu and the text keep their edges at every width", async ({ page }) => {
+  const at = (of) => page.locator(of).first().evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return Math.round(r.getBoundingClientRect().left); });
+  for (const width of [390, 768, 1024, 1280, 1440, 1728, 2000, 2560]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    const logo = await at(".bar .home");
+    for (const path of ["/docs/", "/docs/architecture/", "/docs/api/bookings/"]) {
+      await page.goto(path);
+      expect(await at(".bar .home"), `${path} at ${width}`).toBe(logo);
+      expect(await at(width < 900 ? "h1" : ".side summary"), `${path} at ${width}`).toBe(logo);
+      if (width >= 900) expect(await at("h1") - logo, `${path} at ${width}`).toBeLessThanOrEqual(288);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${path} at ${width}`).toBe(true);
+    }
+  }
 });
 
 test("the site can be read and used without JavaScript", async ({ browser, baseURL }) => {
