@@ -60,7 +60,7 @@ export function template({ version, files, source, helper, updater }) {
   add("Files", "AWS::S3::Bucket", {
     BucketName: sub(bucketName("files")), ...locked,
     LifecycleConfiguration: { Rules: [
-      expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("pictures", "images/incoming/", 2), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("demo", "hosted/", 2), expire("payments", "payments/", 15),
+      expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("demo", "hosted/", 2), expire("payments", "payments/", 15),
       expire("directory-requests", "directory/requests/", 1), expire("directory-answers", "directory/answers/", 1),
       { Id: "old-events", Prefix: "events/", Status: "Enabled", Transitions: [{ StorageClass: "STANDARD_IA", TransitionInDays: 60 }] },
       { Id: "unfinished", Status: "Enabled", AbortIncompleteMultipartUpload: { DaysAfterInitiation: 2 } },
@@ -212,7 +212,7 @@ export function template({ version, files, source, helper, updater }) {
   custom("DirectoryEnd", { Kind: "secrets", Path: sub(`/${NAME}/directory`) }, { DependsOn: "HelperRole" });
 
   // Copies of the demo are databases and files, so only a demo's owner may make and remove them.
-  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs", "photos", "images", "payments/demo"].map((p) => s3("files", `/${p}/*`)))];
+  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs", "moves", "photos", "payments/demo"].map((p) => s3("files", `/${p}/*`)))];
   // The books of the pretend payment provider. In a demo the copies keep them, and there is no other provider.
   const pretends = allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/demo/*"));
   fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, DependsOn: ["Release", "BucketDoor"] });
@@ -231,7 +231,7 @@ export function template({ version, files, source, helper, updater }) {
     }),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
-    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*"), s3("files", "/photos/*"), s3("files", "/images/*")]), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/images/incoming/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", [s3("files", "/jobs/*"), s3("files", "/events/*"), s3("files", "/updates/requests/*"), s3("files", "/directory/requests/*"), s3("files", "/payments/asks/*")]),
+    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*"), s3("files", "/photos/*")]), allow("s3:DeleteObject", s3("files", "/photos/*")), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
       allow("s3:GetObject", s3("files", "/directory/public.json")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/directory/answers/*"))],
   });
   // The only function that ever holds a client secret or a pass from a directory. It cannot reach the database.
@@ -257,7 +257,7 @@ export function template({ version, files, source, helper, updater }) {
   });
   fn("Worker", "worker", {
     ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration", inDemo: [pretends],
-    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs"].map((p) => s3("files", `/${p}/*`))), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*"))],
+    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*"))],
   });
   fn("Relay", "relay", {
     ...rust("relay", { HARBOR_BUS: ref("Bus") }), Timeout: 60, MemorySize: 256, DependsOn: "Release",
@@ -301,16 +301,18 @@ export function template({ version, files, source, helper, updater }) {
   feed("DirectoryFeed", "Directory", "DirectoryRequests", 1, 10);
   feed("UpdaterFeed", "Updater", "UpdateRequests", 1, 2);
   feed("KeeperFeed", "Keeper", "Hosted", 10, 2, demoOnly);
-  const clock = (id, name, target, schedule, State = "ENABLED", rest = {}) => {
-    add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, State, Targets: [{ Id: "it", Arn: att(target) }] }, rest);
+  const clock = (id, name, target, schedule, { State = "ENABLED", job, rest = {} } = {}) => {
+    const it = { Id: "it", Arn: att(target), ...(job ? { Input: JSON.stringify({ job }) } : {}) };
+    add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, State, Targets: [it] }, rest);
     add(`${id}Allowed`, "AWS::Lambda::Permission", { FunctionName: ref(target), Action: "lambda:InvokeFunction", Principal: "events.amazonaws.com", SourceArn: att(id) }, rest);
   };
   // A demo has nothing to tidy and calls nobody. Its own clock looks in the bucket first, so it wakes the database only when a copy has ended.
-  const notInDemo = when("IsDemo", "DISABLED", "ENABLED");
+  const State = when("IsDemo", "DISABLED", "ENABLED");
   // Every hour, because midnight comes at another hour for each club, and changes to memberships wait for it.
-  clock("Tidy", "tidy", "Worker", "cron(4 * * * ? *)", notInDemo);
-  clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", when("UpdatesItself", notInDemo, "DISABLED"));
-  clock("Keep", "keep", "Keeper", "rate(15 minutes)", "ENABLED", demoOnly);
+  clock("Tidy", "tidy", "Worker", "cron(4 * * * ? *)", { State });
+  clock("Follow", "follow", "Worker", "rate(5 minutes)", { State, job: "follow" });
+  clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", { State: when("UpdatesItself", State, "DISABLED") });
+  clock("Keep", "keep", "Keeper", "rate(15 minutes)", { rest: demoOnly });
 
   // ------------------------------------------------------------------ sign in
   add("People", "AWS::Cognito::UserPool", {
