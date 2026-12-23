@@ -1138,6 +1138,11 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path((id, at)): Path
             .await?;
         if let Some((file, row)) = row {
             asks::hold_people_of(tx, &file, &[], &[row]).await?;
+            if file == "balances" {
+                let account: Option<Uuid> =
+                    sqlx::query_scalar("SELECT account_id FROM billing.opening_balance WHERE id = $1").bind(row).fetch_optional(&mut **tx).await?;
+                crate::billing::closed::hold_both(tx, account.unwrap_or_default()).await?;
+            }
         }
     }
     let sql = format!("{CHANGES} AND c.id = $2 FOR UPDATE OF c");

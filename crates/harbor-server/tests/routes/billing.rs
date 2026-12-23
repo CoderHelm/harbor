@@ -40,6 +40,7 @@ pub fn routes() -> Vec<Route> {
         ("readSetup", May("billing.read", Its), none()),
         ("pretendToStore", May("billing.write", Its), json!({ "behaves": "good" })),
         ("giveCredit", May("billing.write", Its), json!({ "amount_minor": 1, "reason": "x" })),
+        ("moveRest", person(May("billing.write", Its)), json!({ "owed_minor": 1 })),
         ("sayWhatCreditWasFor", May("billing.write", Its), none()),
         ("sellGiftCard", May("billing.write", Its), json!({ "account_id": NOBODY, "amount_minor": 1, "how": "cash" })),
         ("useGiftCard", May("billing.write", Its), json!({ "code": "x" })),

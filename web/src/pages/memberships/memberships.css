@@ -5,7 +5,7 @@ fieldset { min-width: 0; padding: 0; border: 0; } legend { margin-bottom: 6px; p
 dialog:has(.outcome) { scroll-padding-bottom: 88px; } form:has(.outcome) > footer { position: sticky; bottom: 0; margin: 8px -28px -28px; padding: 16px 28px 24px; border-top: 1px solid var(--line); background: var(--raised); } .dialog:has(> .leaving) footer { position: static; }
 form:has(.outcome) > footer > .link { flex: 0 1 auto; align-self: center; margin-right: auto; text-align: left; } .settles li { padding: 10px 0; border-bottom: 1px solid var(--line); } .stop { display: block; margin-bottom: 8px; }
 .planned li { display: flex; justify-content: space-between; gap: 16px; } .planned li + li { margin-top: 12px; } .planned button { flex: none; align-self: start; }
-.plain-rows li { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.plain-rows li { padding: 14px 0; border-bottom: 1px solid var(--line); } .plain-rows.stacked > li { display: block; } .stacked small { display: block; }
 .log s { color: var(--mute); } .log.headed tbody th { overflow-wrap: break-word; } .log.headed tbody th small { overflow-wrap: anywhere; }
 .pick { max-width: 480px; } .why { margin-top: 24px; }
 .join { display: grid; gap: 28px; max-width: 640px; }

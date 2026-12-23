@@ -423,6 +423,13 @@ fn show_proof(proof: &imports::Reconcile) -> anyhow::Result<()> {
         let agrees = if m.files_minor == m.harbor_minor { "agrees" } else { "DIFFERS" };
         println!("{:<14}{:<24}files {:>14}  Harbor {:>14} {}  {agrees}", m.file, m.club, write(m.files_minor), write(m.harbor_minor), m.currency);
     }
+    for l in &proof.left_over {
+        let amount = harbor_core::money::format(l.owed_minor, &l.currency);
+        println!(
+            "{}: {amount} {} is left on the closed account of {} ({}), so what {} owes is wrong by that much. A person can move it on the page of an import of these files.",
+            l.club, l.currency, l.payer, l.account_id, l.kept_payer
+        );
+    }
     if !proof.agrees {
         bail!("Harbor does not agree with the files");
     }

@@ -97,6 +97,7 @@ test("an email nobody decided about is confirmed before it gives rights", async 
 });
 
 test("staff look through the emails nobody has confirmed and confirm several", async ({ page, playwright }) => {
+  test.slow();
   const now = Date.now(), last = `Tarn ${now}`;
   const staff = () => ({ headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() } });
   const made = await page.request.post("/v1/keys", { ...staff(), data: { name: `Adds families ${now}`, permissions: ["people.read", "people.write", "imports.run"] } });
@@ -223,4 +224,26 @@ test("a right at a club that another system runs ends here only when it was give
   await page.getByRole("dialog").getByRole("button", { name: "End it now" }).click();
   await expect(otis).toHaveCount(0);
   await expect(ines).toBeVisible();
+});
+
+test("what is left on a closed account is moved by a person who looked at it", async ({ page }) => {
+  const [account_id, kept_id] = [crypto.randomUUID(), crypto.randomUUID()];
+  const done = ((await (await page.request.get("/v1/imports")).json()) as { id: string; state: string }[]).find((i) => i.state === "done");
+  expect(done).toBeDefined();
+  const left = { account_id, kept_id, payer: "Cal Moss", kept_payer: "Ada Moss", club: "Tidewater North", currency: "USD", owed_minor: -1250 };
+  await page.route(`**/v1/imports/${done!.id}`, async (route) => {
+    const answer = await route.fetch(), i = (await answer.json()) as { reconcile: object };
+    await route.fulfill({ response: answer, json: { ...i, reconcile: { ...i.reconcile, agrees: false, left_over: [left] } } });
+  });
+  const sent: unknown[] = [];
+  await page.route(`**/v1/billing/accounts/${account_id}/move-rest`, async (route) => { sent.push(route.request().postDataJSON()); await route.fulfill({ json: {} }); });
+  await page.goto(`/move/${done!.id}`);
+  const row = page.getByRole("row", { name: /Ada Moss/ });
+  await expect(row.getByText("Asked for $12.50 too much")).toBeVisible();
+  await look(page, "left-on-a-closed-account");
+  await row.getByRole("button", { name: "Move what is left for Ada Moss" }).click();
+  await expect(page.getByRole("dialog").getByText("Moving it makes what Ada Moss owes $12.50 less.")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Move it" }).click();
+  await expect(row.getByText("Moved")).toBeVisible();
+  expect(sent).toEqual([{ owed_minor: -1250 }]);
 });

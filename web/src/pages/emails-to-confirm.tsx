@@ -118,7 +118,7 @@ function NotConfirmed({ all }: { all: Refused[] }) {
   return (
     <div ref={box} tabIndex={-1} role="group" aria-label="Not confirmed">
       <Section title={`${many(all.length, "person was", "people were")} not confirmed`}>
-        <ul className="plain-rows">
+        <ul className="plain-rows stacked">
           {all.map((r) => <li key={r.person_id}><Link className="link" to={`/members/${r.person_id}`}>{r.name}</Link><small className="problem">{r.detail}</small></li>)}
         </ul>
       </Section>
@@ -131,7 +131,7 @@ function Chosen({ people }: { people: One[] }) {
   const [all, setAll] = useState(false);
   return (
     <>
-      <ul className="plain-rows" aria-label="What you confirm">
+      <ul className="plain-rows stacked" aria-label="What you confirm">
         {(all ? people : people.slice(0, FEW)).map((p) => (
           <li key={p.person_id}>{p.emails.length ? `${p.emails.join(", ")} ${p.emails.length === 1 ? "is" : "are"} the email${p.emails.length === 1 ? "" : "s"} of ${p.name}.` : p.name}{p.rights.map((r) => <small key={r.id}>{may(p, r)}</small>)}</li>
         ))}

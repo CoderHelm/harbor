@@ -10,7 +10,7 @@ import { type Can, how, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shar
 
 type Account = Schemas["BillingAccount"];
 const kinds: Record<string, string> = {
-  opening: "Brought over", invoice: "Invoice", payment: "Payment", refund: "Refund", credit_note: "Credit note", credit: "Credit given", credit_given: "Credit given", correction: "Correction", credit_used: "Credit used", overpaid: "Kept as credit", gift_card: "Gift card", write_off: "Written off", dispute: "Disputed payment",
+  opening: "Brought over", invoice: "Invoice", payment: "Payment", refund: "Refund", credit_note: "Credit note", credit: "Credit given", credit_given: "Credit given", correction: "Correction", credit_used: "Credit used", overpaid: "Kept as credit", gift_card: "Gift card", write_off: "Written off", dispute: "Disputed payment", rest_moved: "Moved from a closed account",
 };
 
 /** The money of one person: what they owe at each club, how they pay, and everything that happened. */

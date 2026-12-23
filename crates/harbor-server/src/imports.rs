@@ -10,7 +10,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::bring::{self, Converted};
 use harbor_core::check::{self, Checked, Folder, Known, Row, Severity};
 use harbor_core::format::{self, Column, FILES, File, HARBOR_SOURCE, Kind};
@@ -24,6 +24,7 @@ use uuid::Uuid;
 use crate::app::{App, Job};
 use crate::asks;
 use crate::auth::Caller;
+use crate::billing::closed::{self, ClosedBalance};
 use crate::change::{self, Answer, Begin, Secret, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
@@ -260,6 +261,15 @@ struct Here {
     settled: bool,
     /// It lies on a record that was made one with another, where nobody looks for it.
     stray: bool,
+    /// The day of the load, when staff ended this right while the files did not have it and nothing took its place.
+    ended: Option<NaiveDate>,
+}
+
+impl Here {
+    /// The files give it again. They say what they said before, so it stays ended until something in them changes.
+    fn given_again(&self, row: &Row) -> bool {
+        self.ended.is_some_and(|today| row.text("ends_on").and_then(|d| d.parse::<NaiveDate>().ok()).is_none_or(|last| last >= today))
+    }
 }
 
 async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lock: bool) -> Result<HashMap<String, Here>> {
@@ -295,6 +305,7 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
                 gone: r.get("gone"),
                 settled: false,
                 stray: false,
+                ended: None,
             };
             (r.get("key"), here)
         })
@@ -385,9 +396,15 @@ async fn mark_theirs(db: &mut PgConnection, file: &str, here: &mut HashMap<Strin
     if file != "relationships" || ids.is_empty() {
         return Ok(());
     }
-    let sql = "SELECT id FROM people.relationship WHERE id = ANY($1) AND platform.person_runner(to_person_id, 'people') = 'there'";
-    let theirs: HashSet<Uuid> = sqlx::query_scalar(sql).bind(ids).fetch_all(db).await?.into_iter().collect();
-    here.values_mut().filter(|h| theirs.contains(&h.target)).for_each(|h| h.edited = false);
+    let sql = "SELECT r.id, CASE WHEN r.rights = '{}' AND NOT EXISTS (SELECT 1 FROM people.relationship o WHERE o.from_person_id = r.from_person_id AND o.to_person_id = r.to_person_id AND o.kind = r.kind
+         AND o.rights <> '{}' AND (o.ends_on IS NULL OR o.ends_on >= platform.today(NULL))) THEN platform.today(NULL) END
+       FROM people.relationship r WHERE r.id = ANY($1) AND platform.person_runner(r.to_person_id, 'people') = 'there'";
+    let theirs: HashMap<Uuid, Option<NaiveDate>> = sqlx::query_as(sql).bind(ids).fetch_all(db).await?.into_iter().collect();
+    for h in here.values_mut() {
+        if let Some(ended) = theirs.get(&h.target) {
+            (h.edited, h.ended) = (false, *ended);
+        }
+    }
     Ok(())
 }
 
@@ -432,7 +449,11 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             mark_stray(db, file.spec.name, &mut here).await?;
             mark_theirs(db, file.spec.name, &mut here).await?;
             for row in chunk {
-                let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
+                let found = here.get(&row.id);
+                let mut what = fate(&checked.source, file.spec.name, found, &row.fingerprint(), overwrite);
+                if what == Fate::Same && found.is_some_and(|h| h.given_again(row)) {
+                    what = Fate::Kept;
+                }
                 match around.reach.of(file.spec.name, &row.id) {
                     Stand::NotChosen => counts.left += 1,
                     Stand::Here | Stand::Frozen if what != Fate::Same => counts.held += 1,
@@ -911,6 +932,11 @@ async fn load_chunk(
         };
         if matches!(what, Fate::Same | Fate::Kept) {
             stays(what);
+            if what == Fate::Same && found.is_some_and(|h| h.given_again(row)) {
+                what = Fate::Kept;
+                let message = "This right was ended in Harbor, and the files give it again. It stays ended. To give it back, change something about it in your current system, such as its last day, and load the next export.";
+                told.push(Told { line: sent.line, id: sent.id.clone(), message: message.into() });
+            }
             if let Some(h) = found {
                 says(sent, h.target, links);
             }
@@ -1401,12 +1427,17 @@ pub struct Reconcile {
     pub agrees: bool,
     pub files: Vec<FileProof>,
     pub money: Vec<MoneyProof>,
+    /// Closed accounts at these clubs that still have something on them. What the payer of the kept account owes is wrong by
+    /// that much, until a person moves it with `moveRest`.
+    #[serde(default)]
+    pub left_over: Vec<ClosedBalance>,
 }
 
 /// Compares the files with what Harbor holds now, reading Harbor's own tables.
 pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) -> Result<Reconcile> {
     let mut files = Vec::new();
     let mut money = Vec::new();
+    let mut left_over = Vec::new();
     for file in &checked.files {
         let name = file.spec.name;
         let mut proof = FileProof {
@@ -1477,6 +1508,9 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) 
             let held: HashMap<(Uuid, String), i64> = sums.into_iter().map(|(c, u, n)| ((c, u), n)).collect();
             let clubs: Vec<&str> = expected.keys().map(|k| k.0.as_str()).collect();
             let club_ids = here_ids(db, &checked.source, "clubs", &clubs).await?;
+            if name == "balances" {
+                left_over = closed::left_over(db, &club_ids.values().copied().collect::<Vec<_>>()).await?;
+            }
             let names: HashMap<Uuid, String> = sqlx::query_as("SELECT id, name FROM platform.club").fetch_all(&mut *db).await?.into_iter().collect();
             let mut lines: Vec<MoneyProof> = expected
                 .into_iter()
@@ -1496,8 +1530,8 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) 
         }
         files.push(proof);
     }
-    let agrees = files.iter().all(|f| f.unaccounted == 0) && money.iter().all(|m| m.files_minor == m.harbor_minor);
-    Ok(Reconcile { agrees, files, money })
+    let agrees = files.iter().all(|f| f.unaccounted == 0) && money.iter().all(|m| m.files_minor == m.harbor_minor) && left_over.is_empty();
+    Ok(Reconcile { agrees, files, money, left_over })
 }
 
 async fn here_ids(db: &mut PgConnection, source: &str, file: &str, keys: &[&str]) -> Result<HashMap<String, Uuid>> {

@@ -120,7 +120,9 @@ fn count(n: i64, one: &str, many: &str) -> String {
 
 /// The money of this club and all rows agree. Another club's trouble does not hold this one up.
 fn agrees(proof: &Reconcile, club: &str) -> bool {
-    proof.files.iter().all(|f| f.unaccounted == 0) && proof.money.iter().filter(|m| m.club == club).all(|m| m.files_minor == m.harbor_minor)
+    proof.left_over.iter().all(|l| l.club != club)
+        && proof.files.iter().all(|f| f.unaccounted == 0)
+        && proof.money.iter().filter(|m| m.club == club).all(|m| m.files_minor == m.harbor_minor)
 }
 
 pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>, Vec<Gate>)> {

@@ -563,8 +563,8 @@ pub async fn entered(db: &mut PgConnection, changes: &[Uuid]) -> Result<()> {
     Ok(())
 }
 
-/// Takes out something that was added in Harbor, because the current system counts and does not have it. Whom it is about is
-/// held already.
+/// Takes out something that was added in Harbor, because the current system counts and does not have it. Whom it is about, or
+/// who pays, is held already.
 pub async fn take_out(db: &mut PgConnection, turn: Uuid, club: Uuid, file: &str, id: Uuid, actor: &Value) -> Result<()> {
     imports::follow(db).await?;
     let sql = match file {
@@ -634,7 +634,7 @@ async fn still_apart(db: &mut PgConnection, id: Uuid) -> Result<()> {
     .fetch_optional(db)
     .await?;
     let Some((from, to, here)) = stands else { return Ok(()) };
-    let how = if here == "nothing" {
+    let how = if ["nothing", "settle"].contains(&here.as_str()) {
         "Your current system has that one. If it has a line of its own here, choose Keep theirs on it. If it allows too much there, change or end it there. Load the next export, and then choose Only in Harbor on this line."
     } else {
         "End that one under Household on the page of either, and then choose Keep theirs here again."

@@ -2133,3 +2133,124 @@ async fn a_row_with_nobody_to_hold_it_against_waits(pool: PgPool) {
     assert_eq!(done["waiting"].as_i64(), Some(1), "{done}");
     assert!(!rights(&w).await.contains(&"book_for".to_string()));
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_balance_taken_out_while_its_payer_is_joined_is_owed_by_nobody(pool: PgPool) {
+    let w = World::new(pool).await;
+    let staff = w.staff().await;
+    let me = browser(&w, &staff);
+    let pays = format!("{PAYS}M1,L1,C1,P1,active,2024-01-01,49.00,USD\n");
+    let owes = format!("{OWES}B1,P3,C1,12.50,USD,2024-01-31\n");
+    bring(&w, &me, &[("people", THREE), PLAN, ("memberships", &pays), ("balances", &owes)]).await;
+    let (ada, cal) = (person(&w, "Ada").await, person(&w, "Cal").await);
+    let id = sqlx::query_scalar("SELECT id FROM billing.opening_balance").fetch_one(&w.app.pool).await.unwrap();
+    let path = added_here(&w, "balances", id).await;
+    let (joined, taken) = in_this_order(&w, cal, join(&staff, ada, cal), take_out(&staff, &path)).await;
+    assert_eq!((joined.status.as_u16(), taken.status.as_u16()), (200, 200), "{} {}", joined.body, taken.body);
+    assert_eq!((has(&w, ada).await, has(&w, cal).await), ((1, 0, 0), (0, 0, 0)));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_left_on_a_closed_account_is_named_until_a_person_moves_it(pool: PgPool) {
+    let w = World::new(pool).await;
+    let staff = w.staff().await;
+    let me = browser(&w, &staff);
+    let pays = format!("{PAYS}M1,L1,C1,P1,active,2024-01-01,49.00,USD\n");
+    let owes = format!("{OWES}B1,P3,C1,12.50,USD,2024-01-31\n");
+    let files = [("people", THREE), PLAN, ("memberships", &pays), ("balances", &owes)];
+    bring(&w, &me, &files).await;
+    let (ada, cal) = (person(&w, "Ada").await, person(&w, "Cal").await);
+    assert_eq!(join(&staff, ada, cal).await.status, 200);
+    // As a balance left it that was replaced on the closed account.
+    w.run(
+        "INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, memo, actor)
+         SELECT gen_random_uuid(), 'a0000000-0000-7000-8000-000000000001', '2024-02-01', 'receivable', CASE s WHEN 1 THEN merged_into ELSE id END, s * 1250, 'USD', 'x', '{}'
+         FROM billing.account, unnest(ARRAY[1, -1]) s WHERE merged_into IS NOT NULL",
+    )
+    .await;
+    assert_eq!((has(&w, ada).await.2, has(&w, cal).await.2), (2500, -1250));
+    let loaded = async || {
+        let id = check(&w, &me, &files).await;
+        assert_eq!(me.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
+        w.app.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
+        me.get(&format!("/v1/imports/{id}")).await.body["reconcile"].clone()
+    };
+    let proof = loaded().await;
+    let left = &proof["left_over"][0];
+    assert_eq!(
+        (&proof["agrees"], &left["payer"], &left["kept_payer"], &left["owed_minor"]),
+        (&json!(false), &json!("Cal Moss"), &json!("Ada Moss"), &json!(-1250)),
+        "{proof}"
+    );
+    // Nothing moved by itself.
+    assert_eq!((has(&w, ada).await.2, has(&w, cal).await.2), (2500, -1250));
+    let account = |of: Uuid| sqlx::query_scalar::<_, Uuid>("SELECT id FROM billing.account WHERE person_id = $1").bind(of).fetch_one(&w.app.pool);
+    let (closed, open) = (account(cal).await.unwrap(), account(ada).await.unwrap());
+    let path = |id: Uuid| format!("/v1/billing/accounts/{id}/move-rest");
+    let every = common::with_key(&w.app, &["billing.read", "billing.write", "billing.refund"]).await;
+    let by_key = every.with("idempotency-key", A_NEW_KEY).send("POST", &path(closed), Some(json!({ "owed_minor": -1250 }))).await;
+    assert_eq!(by_key.status, 403, "{}", by_key.body);
+    for (id, owed) in [(open, 2500), (closed, 1250)] {
+        assert_eq!(staff.post(&path(id), json!({ "owed_minor": owed })).await.status, 409);
+    }
+    assert_eq!(has(&w, cal).await.2, -1250);
+    let moved = staff.post(&path(closed), json!({ "owed_minor": -1250 })).await;
+    assert_eq!((moved.status.as_u16(), &moved.body["id"]), (200, &json!(open)), "{}", moved.body);
+    assert_eq!((has(&w, ada).await.2, has(&w, cal).await.2), (1250, 0));
+    assert_eq!(staff.post(&path(closed), json!({ "owed_minor": -1250 })).await.status, 409);
+    assert_eq!(log(&w, "account.rest_moved").await.len(), 1);
+    let proof = loaded().await;
+    assert_eq!((&proof["agrees"], &proof["left_over"]), (&json!(true), &json!([])), "{proof}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_right_of_the_files_that_harbor_changed_too_names_its_line(pool: PgPool) {
+    let w = World::new(pool).await;
+    let staff = w.staff().await;
+    let me = browser(&w, &staff);
+    let files = |last: &str| format!("{TIE}R1,P1,P2,guardian,view,,\nR2,P3,P2,guardian,pick_up,,{last}\n");
+    bring(&w, &me, &[("people", THREE), ("relationships", &files(""))]).await;
+    let (ada, cal) = (person(&w, "Ada").await, person(&w, "Cal").await);
+    assert_eq!(join(&staff, ada, cal).await.status, 200);
+    assert_eq!(held(&w, ada).await, [("pick_up view".to_string(), true)]);
+    let (tie, _) = tie_of(&w, ada).await;
+    kept_beside(&w, "relationships", "R1", json!({ "rights": "view" }), json!({ "rights": "pick_up view" })).await;
+    let path: String = sqlx::query_scalar("SELECT '/v1/moves/' || move_id || '/changes/' || id FROM platform.move_change").fetch_one(&w.app.pool).await.unwrap();
+    members_run(&w, "there").await;
+    bring(&w, &me, &[("people", THREE), ("relationships", &files("2020-01-01"))]).await;
+    let refused = end(&w, &staff, ada).await;
+    let says = refused.body["detail"].as_str().unwrap_or_default();
+    assert!(refused.status == 409 && says.contains("choose Keep theirs on its line"), "{}", refused.body);
+    let family = staff.get(&format!("/v1/people/{ada}/family")).await.body;
+    assert_eq!((&family["ties"][0]["id"], &family["ties"][0]["here"]), (&json!(tie), &json!("settle")), "{family}");
+    // And that way works.
+    let settled = staff.send("PUT", &path, Some(1), Some(json!({ "state": "theirs" }))).await;
+    assert_eq!(settled.status, 200, "{}", settled.body);
+    bring(&w, &me, &[("people", THREE), ("relationships", &files("2020-01-01"))]).await;
+    let still = "SELECT rights FROM people.relationship WHERE from_person_id = $1 AND rights <> '{}' AND ends_on IS NULL";
+    let still: Vec<Vec<String>> = sqlx::query_scalar(still).bind(ada).fetch_all(&w.app.pool).await.unwrap();
+    assert_eq!(still, [["view"]]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_right_that_was_ended_here_and_is_in_the_files_again_is_listed(pool: PgPool) {
+    let w = World::new(pool).await;
+    let staff = w.staff().await;
+    let me = browser(&w, &staff);
+    let says = |last: &str| format!("{TIE}R1,P1,P2,guardian,view,,{last}\n");
+    bring(&w, &me, &[("people", THREE), ("relationships", &says(""))]).await;
+    let ada = person(&w, "Ada").await;
+    members_run(&w, "there").await;
+    let other = format!("{TIE}R2,P3,P2,guardian,view,,\n");
+    bring(&w, &me, &[("people", THREE), ("relationships", &other)]).await;
+    assert_eq!(end(&w, &staff, ada).await.status, 200, "the files did not have it");
+    let both = format!("{}R2,P3,P2,guardian,view,,\n", says(""));
+    let (id, done) = bring(&w, &me, &[("people", THREE), ("relationships", &both)]).await;
+    let counted = done["counts"].as_array().unwrap().iter().find(|c| c["file"] == "relationships").unwrap();
+    assert_eq!((&counted["kept"], &counted["same"]), (&json!(1), &json!(1)), "{counted}");
+    let told = me.get(&format!("/v1/imports/{id}/problems")).await.body;
+    assert_eq!((told.as_array().unwrap().len(), &told[0]["old_id"]), (1, &json!("R1")), "{told}");
+    // Once something about it changes there, it is given here as well.
+    bring(&w, &me, &[("people", THREE), ("relationships", &says("2040-01-01"))]).await;
+    assert_eq!(held(&w, ada).await, [("view".to_string(), true)]);
+}

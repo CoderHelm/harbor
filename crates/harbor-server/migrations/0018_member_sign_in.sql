@@ -335,13 +335,16 @@ DROP FUNCTION members.right_ends();
 -- has to say that a person did, so one that says nothing leaves it unconfirmed.
 ALTER TABLE people.relationship ADD COLUMN confirmed boolean NOT NULL DEFAULT false;
 -- What may be done here with a tie. At a club that another system runs, one that its files have is changed there and nowhere
--- else. One that they never had, or have no more, can end here, since nobody could end it otherwise.
+-- else. One that they never had, or have no more, can end here, since nobody could end it otherwise. While a change made in
+-- Harbor is kept beside the files, that one has to be settled first.
 CREATE FUNCTION people.tie_here(tie people.relationship) RETURNS text LANGUAGE sql STABLE
   RETURN CASE WHEN platform.person_runner(tie.to_person_id, 'people') IS DISTINCT FROM 'there' THEN 'change'
     WHEN EXISTS (SELECT 1 FROM platform.import_record r JOIN platform.move m ON m.source = r.source AND m.state IN ('preparing', 'switched')
       JOIN people.person p ON p.id = tie.to_person_id
       WHERE r.file = 'relationships' AND r.target_id = tie.id AND r.gone_at IS NULL
-        AND (m.club_id = p.home_club_id OR p.home_club_id IS NULL AND m.club_id IN (SELECT a.club_id FROM billing.account a WHERE a.person_id = p.id))) THEN 'nothing'
+        AND (m.club_id = p.home_club_id OR p.home_club_id IS NULL AND m.club_id IN (SELECT a.club_id FROM billing.account a WHERE a.person_id = p.id))) THEN CASE WHEN EXISTS (
+        SELECT 1 FROM platform.move_change c JOIN platform.move m ON m.id = c.move_id AND m.state = 'preparing'
+        WHERE c.file = 'relationships' AND c.harbor_id = tie.id AND c.kind = 'changed' AND c.state IN ('open', 'harbor')) THEN 'settle' ELSE 'nothing' END
     ELSE 'end' END;
 -- Whether somebody confirmed a tie is Harbor's own, whoever runs the members of the club. Only what the tie says is guarded.
 CREATE FUNCTION people.guard_tie() RETURNS trigger LANGUAGE plpgsql AS $$

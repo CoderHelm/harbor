@@ -363,6 +363,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/accounts/{id}/move-rest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move what is left on a closed account to the one that took it over. Only a person can.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["moveRest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/companies": {
         parameters: {
             query?: never;
@@ -5999,6 +6019,27 @@ export interface components {
             /** @description Who writes each part of a class, before Harbor takes over and after. */
             parts: components["schemas"]["ClassPart"][];
         };
+        ClosedBalance: {
+            /**
+             * Format: uuid
+             * @description The closed account.
+             */
+            account_id: string;
+            club: string;
+            currency: string;
+            /**
+             * Format: uuid
+             * @description The account that took it over.
+             */
+            kept_id: string;
+            kept_payer: string;
+            /**
+             * Format: int64
+             * @description Below zero when the kept account is asked for too much, and above it when it is asked for too little.
+             */
+            owed_minor: number;
+            payer: string;
+        };
         Club: {
             currency: string;
             /** Format: uuid */
@@ -8230,6 +8271,13 @@ export interface components {
         MoveFreeze: {
             frozen: boolean;
         };
+        MoveRest: {
+            /**
+             * Format: int64
+             * @description What was on the closed account when you looked at it.
+             */
+            owed_minor: number;
+        };
         MoveRow: {
             /** Format: int32 */
             billing_day: number;
@@ -9653,7 +9701,8 @@ export interface components {
             ends_on?: string | null;
             /**
              * @description What staff can do with it here. `change` is everything. At a club that another system runs it is `end` for one that
-             *     was given in Harbor, and `nothing` for one that came from the files of that system.
+             *     was given in Harbor, and `nothing` for one that came from the files of that system. It is `settle` when Harbor changed
+             *     such a one too, so that its line among the changes made in Harbor has to be settled before the files count again.
              */
             here: string;
             /** @description Whether this person holds the rights, or the other one does. */
@@ -10108,6 +10157,11 @@ export interface components {
             /** @description Every row is accounted for and all money agrees. */
             agrees: boolean;
             files: components["schemas"]["FileProof"][];
+            /**
+             * @description Closed accounts at these clubs that still have something on them. What the payer of the kept account owes is wrong by
+             *     that much, until a person moves it with `moveRest`.
+             */
+            left_over?: components["schemas"]["ClosedBalance"][];
             money: components["schemas"]["MoneyProof"][];
         };
         RefundRow: {
@@ -13336,6 +13390,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StoreSetup"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    moveRest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRest"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingAccount"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */

@@ -44,4 +44,5 @@ A child whose parents live apart can be in one household, with both parents allo
 | Under 18 with nobody recorded who can sign for them. | Add a parent or guardian under **Who may do what**, with signing ticked. |
 | Someone under 18 cannot be the payer. Choose an adult. | A child can be on a membership and not pay for it. Choose a parent. |
 | Your current system has this right. End it there, and it ends here with the next load. | It came from the files of the system that runs your club. End it in that system. |
+| Your current system has this right, and it was changed in Harbor too. | Under **Changed in Harbor**, choose **Keep theirs** on its line. Then load the next export. |
 | They have left this household already. | A colleague was faster. Load the page again. |

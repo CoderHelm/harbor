@@ -2085,6 +2085,87 @@
         ]
       }
     },
+    "/v1/billing/accounts/{id}/move-rest": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Move what is left on a closed account to the one that took it over. Only a person can.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "moveRest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveRest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingAccount"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/billing/companies": {
       "get": {
         "tags": [
@@ -28770,6 +28851,47 @@
           }
         }
       },
+      "ClosedBalance": {
+        "type": "object",
+        "required": [
+          "account_id",
+          "payer",
+          "kept_id",
+          "kept_payer",
+          "club",
+          "currency",
+          "owed_minor"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The closed account."
+          },
+          "club": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "kept_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The account that took it over."
+          },
+          "kept_payer": {
+            "type": "string"
+          },
+          "owed_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Below zero when the kept account is asked for too much, and above it when it is asked for too little."
+          },
+          "payer": {
+            "type": "string"
+          }
+        }
+      },
       "Club": {
         "type": "object",
         "required": [
@@ -35201,6 +35323,19 @@
           }
         }
       },
+      "MoveRest": {
+        "type": "object",
+        "required": [
+          "owed_minor"
+        ],
+        "properties": {
+          "owed_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was on the closed account when you looked at it."
+          }
+        }
+      },
       "MoveRow": {
         "type": "object",
         "required": [
@@ -39465,7 +39600,7 @@
           },
           "here": {
             "type": "string",
-            "description": "What staff can do with it here. `change` is everything. At a club that another system runs it is `end` for one that\nwas given in Harbor, and `nothing` for one that came from the files of that system."
+            "description": "What staff can do with it here. `change` is everything. At a club that another system runs it is `end` for one that\nwas given in Harbor, and `nothing` for one that came from the files of that system. It is `settle` when Harbor changed\nsuch a one too, so that its line among the changes made in Harbor has to be settled before the files count again."
           },
           "holds": {
             "type": "boolean",
@@ -40866,6 +41001,13 @@
             "items": {
               "$ref": "#/components/schemas/FileProof"
             }
+          },
+          "left_over": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClosedBalance"
+            },
+            "description": "Closed accounts at these clubs that still have something on them. What the payer of the kept account owes is wrong by\nthat much, until a person moves it with `moveRest`."
           },
           "money": {
             "type": "array",

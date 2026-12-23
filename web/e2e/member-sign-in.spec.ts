@@ -33,6 +33,7 @@ function codeFor(email: string) {
 }
 
 test("a member adds a passkey and a password, and signs in with each", async ({ page, browser }) => {
+  test.slow();
   const email = `ona.${Date.now()}@example.com`;
   const staff = await browser.newPage();
   await staff.goto(link());

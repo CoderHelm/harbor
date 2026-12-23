@@ -9,8 +9,9 @@ import { Match } from "./match";
 import { Waiting } from "./move-waiting";
 import { Moves } from "./moving/list";
 import { useMoves } from "./moving/use";
+import { useDo } from "./billing/shared";
 import { send } from "./send";
-import { Button, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section } from "../ui";
+import { Button, Dialog, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section, toast } from "../ui";
 import "./move.css";
 
 type Import = Schemas["Import"];
@@ -168,8 +169,9 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
       <div role="status">
         {r.agrees
           ? <Now title={`Every row is accounted for${r.money.length > 0 ? " and all money agrees" : ""}`} action={<LinkButton to="/members">See your members</LinkButton>}><p>{refused ? `${many(refused, "row was", "rows were")} refused. They are listed below.` : "Nothing was refused."}{i.decided_by && ` ${i.decided_by} sent these files and loaded them, so nothing had to wait.`}</p></Now>
-          : <Now problem title="Harbor does not agree with your files"><p>{off.map((f) => `${title(f.file)}: ${many(f.unaccounted, "row")} missing. `)}Load again, and ask for help if it stays.</p></Now>}
+          : <Now problem title="Harbor does not agree with your files"><p>{off.map((f) => `${title(f.file)}: ${many(f.unaccounted, "row")} missing. `)}{r.left_over?.length && off.length === 0 && r.money.every((m) => m.files_minor === m.harbor_minor) ? "Your files are in. Something is left on a closed account, which is shown below." : "Load again, and ask for help if it stays."}</p></Now>}
       </div>
+      {r.left_over && r.left_over.length > 0 && <LeftOver all={r.left_over} />}
       {r.money.length > 0 && (
         <Section title="Money, in your files and in Harbor">
           <div className="scroll"><table className="headed">
@@ -186,6 +188,39 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
         </Section>
       )}
     </>
+  );
+}
+
+/** Two records were made one, and something stayed on the account of the closed one. Nobody but a person moves it. */
+function LeftOver({ all }: { all: Schemas["ClosedBalance"][] }) {
+  const [moving, setMoving] = useState<Schemas["ClosedBalance"]>(), [moved, setMoved] = useState<string[]>([]);
+  return (
+    <Section title="Left on closed accounts">
+      <div className="scroll"><table className="headed">
+        <thead><tr><th scope="col">Payer</th><th scope="col">Club</th><th scope="col">What it means</th><th scope="col"><span className="hidden">Move it</span></th></tr></thead>
+        <tbody>{all.map((l) => (
+          <tr key={l.account_id}><th scope="row">{l.kept_payer}</th><td>{l.club}</td>
+            <td>Asked for {money(Math.abs(l.owed_minor), l.currency)} too {l.owed_minor < 0 ? "much" : "little"}</td>
+            <td className="right">{moved.includes(l.account_id) ? "Moved" : <Button onClick={() => setMoving(l)} aria-label={`Move what is left for ${l.kept_payer}`}>Move it</Button>}</td></tr>
+        ))}</tbody>
+      </table></div>
+      {moving && <MoveRest left={moving} onClose={(done) => { if (done) setMoved((m) => [...m, moving.account_id]); setMoving(undefined); }} />}
+    </Section>
+  );
+}
+
+function MoveRest({ left: l, onClose }: { left: Schemas["ClosedBalance"]; onClose: (done: boolean) => void }) {
+  const move = useDo((_: void, key) => sure(() => api.POST("/v1/billing/accounts/{id}/move-rest", { params: { path: { id: l.account_id } }, headers: key, body: { owed_minor: l.owed_minor } })), () => { toast("Moved. Load the files again to check."); onClose(true); });
+  const more = l.owed_minor > 0;
+  return (
+    <Dialog title={`Move what is left for ${l.kept_payer}`} onClose={() => onClose(false)}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!move.isPending) move.mutate(); }}>
+        <p>Two records of {l.kept_payer} were made one at {l.club}, and {money(l.owed_minor, l.currency)} stayed on the closed account{l.payer !== l.kept_payer && ` of ${l.payer}`}. Moving it makes what {l.kept_payer} owes {money(Math.abs(l.owed_minor), l.currency)} {more ? "more" : "less"}.</p>
+        <p>Compare it with your files first. If they paid the wrong amount already, look at their payments too.</p>
+        {move.error && <Failed error={move.error} />}
+        <footer><Button onClick={() => onClose(false)}>Cancel</Button><Button type="submit" kind="main" busy={move.isPending}>Move it</Button></footer>
+      </form>
+    </Dialog>
   );
 }
 

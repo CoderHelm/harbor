@@ -52,6 +52,9 @@ async function signIn(page: Page, email: string, name?: string) {
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
+/** After the first sign-in of a person the page offers a passkey, and not again for 30 days. */
+const notNow = (page: Page) => page.getByRole("button", { name: "Not now" }).click();
+
 const fresh = (who: string) => `${who}.${Date.now()}@example.com`;
 
 test("anybody sees the classes and the prices", async ({ page }) => {
@@ -117,6 +120,9 @@ test("the whole way by keyboard, from a class to a new member's booking", async 
   await page.getByLabel("Birth date").fill("1990-04-05");
   await look(page, "sign-in-new");
   await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in faster next time?" })).toBeVisible();
+  await look(page, "sign-in-passkey");
+  await notNow(page);
   // Back on the class page, on the day that was open, with nothing of the way there left in the address.
   await page.waitForURL("**/classes.html");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(day!);
@@ -149,6 +155,7 @@ test("somebody new joins, sees the account, freezes and signs out", async ({ pag
   await page.getByLabel("Last name").fill("Haddad");
   await page.getByLabel("Birth date").fill("1985-04-05");
   await page.getByRole("button", { name: "Continue" }).click();
+  await notNow(page);
   await page.waitForURL("**/join.html");
   const pay = page.getByRole("button", { name: /^Join and pay \$/ });
   await expect(pay).toBeEnabled();
@@ -186,6 +193,7 @@ test("two tabs can both sign in, coming from another site", async ({ context }) 
       await tab.getByLabel("Last name").fill("Okoro");
       await tab.getByLabel("Birth date").fill("1988-04-05");
       await tab.getByRole("button", { name: "Continue" }).click();
+      await notNow(tab);
     }
     await tab.waitForURL(site);
     await expect(tab.getByRole("heading", { name: "Tess Okoro" })).toBeVisible();
@@ -199,7 +207,11 @@ test("a family's account shows what is due, the children and the receipts", asyn
   await page.goto("/account.html");
   await page.getByRole("button", { name: "Sign in" }).click();
   await signIn(page, email);
-  await expect(page.getByText(/ is due$/)).toBeVisible();
+  // Somebody of the demo, who may have signed in before.
+  const due = page.getByText(/ is due$/);
+  await expect(page.getByRole("button", { name: "Not now" }).or(due)).toBeVisible();
+  if (!(await due.isVisible())) await notNow(page);
+  await expect(due).toBeVisible();
   await expect(page.getByRole("heading", { name: "Children" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Receipts" })).toBeVisible();
   await expect(page.getByRole("status")).toHaveCount(0);

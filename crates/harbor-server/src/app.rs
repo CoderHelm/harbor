@@ -393,6 +393,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::accounts::pretend))
         .routes(routes!(billing::accounts::method))
         .routes(routes!(billing::accounts::credit))
+        .routes(routes!(billing::closed::move_rest))
         .routes(routes!(billing::corrections::about))
         .routes(routes!(billing::accounts::use_gift_card))
         .routes(routes!(billing::accounts::sell_gift_card))

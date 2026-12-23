@@ -63,7 +63,8 @@ pub struct PersonTie {
     /// confirms them with `confirmEmails`.
     pub unconfirmed: bool,
     /// What staff can do with it here. `change` is everything. At a club that another system runs it is `end` for one that
-    /// was given in Harbor, and `nothing` for one that came from the files of that system.
+    /// was given in Harbor, and `nothing` for one that came from the files of that system. It is `settle` when Harbor changed
+    /// such a one too, so that its line among the changes made in Harbor has to be settled before the files count again.
     pub here: String,
 }
 
@@ -694,8 +695,14 @@ async fn end_of(tx: &mut PgConnection, caller: &Caller, person: Uuid, ties: &[Uu
 /// No rights from this moment, whatever the day says.
 async fn stop(tx: &mut PgConnection, caller: &Caller, before: &TieMade) -> Result<TieMade> {
     let here: String = sqlx::query_scalar("SELECT people.tie_here(r) FROM people.relationship r WHERE id = $1").bind(before.id).fetch_one(&mut *tx).await?;
-    if here == "nothing" {
-        return Err(Error::run_there("Your current system has this right. End it there, and it ends here with the next load."));
+    match here.as_str() {
+        "nothing" => return Err(Error::run_there("Your current system has this right. End it there, and it ends here with the next load.")),
+        "settle" => {
+            return Err(Error::run_there(
+                "Your current system has this right, and it was changed in Harbor too. Under Changed in Harbor, choose Keep theirs on its line. Then load the next export, and only what your current system says is left.",
+            ));
+        }
+        _ => {}
     }
     sqlx::query("UPDATE people.relationship SET rights = '{}', ends_on = greatest(platform.today(NULL) - 1, starts_on), version = version + 1, updated_at = now() WHERE id = $1")
         .bind(before.id)

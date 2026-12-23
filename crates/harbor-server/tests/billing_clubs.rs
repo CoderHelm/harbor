@@ -78,6 +78,7 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
         ("/v1/billing/accounts/{}/methods", json!({ "kind": "card" }), s(account)),
         ("/v1/billing/accounts/{}/credit", json!({ "amount_minor": 1, "reason": "x" }), s(account)),
         ("/v1/billing/accounts/{}/gift-card", json!({ "code": "x" }), s(account)),
+        ("/v1/billing/accounts/{}/move-rest", json!({ "owed_minor": 1 }), s(account)),
         ("/v1/billing/credits/{}", nothing(), s(credit)),
         ("/v1/billing/debts/{}/promise", nothing(), s(debt)),
         ("/v1/billing/debts/{}/charge", nothing(), s(debt)),

@@ -16,7 +16,7 @@ Changing a member system is frightening because it touches money and doors on th
 - **A removed card stays removed.** A way to pay that was removed in Harbor is not in an export, and no import brings it back, not even one that overwrites. The member can store it again.
 - **A person decides about rights.** Rights over somebody, an email for whoever holds them, another birth date for somebody who has one, and who is an adult can open or end a sign-in. Whoever sent the files, signed in within the last ten minutes and may edit members at every club brings them in with the load. In a load by anybody or anything else, the command line too, they wait on the page of the import, and the rest is loaded. A right also waits in their own load while its holder has an email that no person decided about. Until then what is in Harbor stays, and a new tie is there without a right.
 - **Nothing is deleted.** A row that disappears from a newer folder is reported.
-- **Every row is accounted for.** After a load, reconcile proves that rows in the files equal rows loaded plus rows refused, and that money agrees by club and currency.
+- **Every row is accounted for.** After a load, reconcile proves that rows in the files equal rows loaded plus rows refused, and that money agrees by club and currency. It does not agree while something is left on the account of a closed record, since the payer who was kept is then asked for the wrong amount. The page names them, and a person moves it.
 - **No card numbers.** Payment methods move as the payment provider's references. A value that looks like a card number is refused, and never written to the database or a log.
 
 ## Files from another system

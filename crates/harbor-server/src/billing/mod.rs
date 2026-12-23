@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod ahead;
 pub mod check;
+pub mod closed;
 pub mod compare;
 pub mod corrections;
 pub mod debts;

@@ -28,7 +28,7 @@ address { font-style: normal; } address span { display: block; }
 strong, b { color: var(--ink); font-weight: 600; }
 small, .small-text { display: block; font-size: .875rem; line-height: 1.25rem; font-weight: 400; color: var(--mute); }
 a { color: inherit; text-decoration: none; }
-p a, .link { color: var(--blue); font-weight: 600; } p a:hover, .link:hover { text-decoration: underline; text-underline-offset: 3px; }
+p a, .link { color: var(--blue); font-weight: 600; } p a:hover, .link:hover { text-decoration: underline; text-underline-offset: 3px; } .waits { margin-bottom: 32px; }
 button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
 button { padding: 0; border: 0; background: none; cursor: pointer; }
 .link:disabled { color: var(--mute); text-decoration: none; cursor: not-allowed; }

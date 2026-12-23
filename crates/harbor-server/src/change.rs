@@ -25,6 +25,7 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("PATCH", "/v1/billing/accounts/{id}"),
     ("POST", "/v1/billing/accounts/{id}/credit"),
     ("POST", "/v1/billing/accounts/{id}/gift-card"),
+    ("POST", "/v1/billing/accounts/{id}/move-rest"),
     ("POST", "/v1/billing/credits/{id}"),
     ("POST", "/v1/billing/debts/{id}/charge"),
     ("POST", "/v1/billing/debts/{id}/write-off"),
