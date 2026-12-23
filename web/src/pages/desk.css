@@ -60,7 +60,7 @@
   .found li { flex-direction: column; align-items: stretch; gap: 2px; padding-block: 14px; }
   .desk-body { display: block; } .desk-now { padding: 28px 20px; } .desk-recent { padding: 28px 20px 48px; border: 0; } .desk-person { flex-direction: column; gap: 16px; } .face.large { width: 88px; height: 88px; font-size: 1.625rem; } .desk-name { font-size: 2.25rem; line-height: 2.5rem; } .sell, .writing { grid-template-columns: minmax(0, 1fr); } .slip { order: -1; } .question { grid-template-columns: minmax(0, 1fr) 40px; } .question > .field:first-child { grid-column: 1 / -1; } .desk-todos li { flex-wrap: wrap; } .desk-todos li > span { flex: 1 0 100% !important; }
 }
-.sign-steps { display: grid; gap: 20px; justify-items: center; margin-top: 32px; } .sign > .button, .sign-steps > .button { width: 100%; } .sign .digits { font-size: 1.5rem; letter-spacing: 0.25em; font-variant-numeric: tabular-nums; }
+.sign-steps { display: grid; gap: 20px; justify-items: center; margin-top: 32px; } .sign > .button, .sign > .actions > .button, .sign-steps > .button { width: 100%; } .sign .digits { font-size: 1.5rem; letter-spacing: 0.25em; font-variant-numeric: tabular-nums; }
 .tick:has(.tick-more) { align-items: start; padding-block: 8px; } .tick:has(.tick-more) input { margin-top: 3px; } .tick-more { margin-top: 2px; } .print { overflow-wrap: anywhere; font-size: 0.8125rem; }
 .lines > li > select { flex: none; width: 112px; }
 .before { margin-top: 32px; }

@@ -26,6 +26,7 @@ ul, ol { list-style: none; padding: 0; }
 dd { margin: 0; }
 address { font-style: normal; } address span { display: block; }
 strong, b { color: var(--ink); font-weight: 600; }
+p, small, dd { text-wrap: pretty; }
 small, .small-text { display: block; font-size: .875rem; line-height: 1.25rem; font-weight: 400; color: var(--mute); }
 a { color: inherit; text-decoration: none; }
 p a, .link { color: var(--blue); font-weight: 600; } p a:hover, .link:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -182,5 +183,5 @@ input[list]:not([type="checkbox"], [type="radio"]) { padding-right: 36px; backgr
   dialog, dialog.large { width: 100%; max-width: none; margin: auto 0 0; border-width: 1px 0 0; border-radius: 10px 10px 0 0; } .dialog > header { padding: 20px 12px 0 20px; } .dialog-body { padding: 16px 20px 20px; } .dialog footer { flex-direction: column-reverse; } .palette { width: 100%; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; } .palette ul { max-height: calc(100dvh - 60px); }
   .drawer { width: 100%; border: 0; z-index: 7; } .toast { width: calc(100vw - 32px); } .toast p { flex: 1; } .finish { flex-direction: column; align-items: stretch; gap: 10px; } .finish .button { flex: 1; } body:has(.finish) .toast { bottom: 128px; }
 }
-@media (max-width: 480px) { .two { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) { .two { grid-template-columns: minmax(0, 1fr); } .date-field { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; transition: none !important; } .spinner { animation-duration: 2s !important; } }
