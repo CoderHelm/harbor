@@ -127,6 +127,48 @@ for (const [who, cents, turned] of [
   });
 }
 
+// With one invoice named, Harbor takes any part of what is open, also the same part twice. So only the key says that it is the same payment.
+for (const [way, cents] of [["cash", 141], ["what is on file", 142]] as const) {
+  test(`a part of one invoice paid by ${way}, whose answer was lost, is taken once`, async ({ page }) => {
+    type Account = { methods: { id: string; expired: boolean }[] };
+    const { invoices } = await get<{ invoices: { id: string; account_id: string; open_minor: number }[] }>(page, "/v1/invoices?state=open&limit=100");
+    const busy = new Set((await debts(page)).filter((d) => d.in_flight).map((d) => d.account_id));
+    const taken = async (account: string) => (await get<{ payments: { amount_minor: number; state: string }[] }>(page, `/v1/payments?account_id=${account}&limit=100`)).payments.filter((p) => p.amount_minor === cents && p.state === "paid").length;
+    let invoice: (typeof invoices)[number] | undefined;
+    for (const i of invoices.filter((x) => x.open_minor > 1000 && !busy.has(x.account_id))) {
+      if (way === "cash" || (await get<Account>(page, `/v1/billing/accounts/${i.account_id}`)).methods.some((m) => !m.expired)) { invoice = i; break; }
+    }
+    const before = await taken(invoice!.account_id), keys: (string | undefined)[] = [];
+    await page.route("**/v1/payments", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      keys.push(route.request().headers()["idempotency-key"]);
+      if (keys.length === 1) {
+        const answer = await route.fetch();
+        expect(await answer.json()).toMatchObject({ state: "paid", amount_minor: cents });
+        return route.fulfill({ status: 504, body: "" });
+      }
+      return keys.length === 2 ? route.fulfill({ status: 429, contentType: "application/json", body: '{"message":"Too Many Requests"}' }) : route.fallback();
+    });
+    await page.goto(`/invoices/${invoice!.id}`);
+    await page.getByRole("button", { name: "Take payment" }).click();
+    const dialog = page.getByRole("dialog"), press = dialog.getByRole("button", { name: /^(Record|Charge) / });
+    if (way === "cash") await dialog.getByLabel("How").selectOption("cash");
+    await dialog.getByLabel("Amount").fill(String(cents / 100));
+    for (const n of [1, 2]) {
+      await press.click();
+      await expect.poll(() => keys.length).toBe(n);
+      await expect(press).toBeEnabled();
+    }
+    const third = page.waitForResponse((r) => r.url().endsWith("/v1/payments") && r.request().method() === "POST");
+    await press.click();
+    const said = await third;
+    // What was taken comes first, whatever the form says.
+    expect(await taken(invoice!.account_id), `the third press was answered ${said.status()} ${await said.text()}`).toBe(before + 1);
+    expect(new Set(keys).size).toBe(1);
+    await expect(dialog).toBeHidden();
+  });
+}
+
 test("who owes is one number on every page", async ({ page }) => {
   // Again when somebody pays in another test between two answers.
   await expect(async () => {
