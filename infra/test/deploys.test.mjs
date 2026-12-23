@@ -75,7 +75,7 @@ function faults(from) {
   // A name says harbor-, or the thing has an id. What has an id needs the tag, or is one that was filled in.
   const ids = Object.entries(usual).filter(([k]) => /Gateway|Secret|Zone|Distribution|Host/.test(k)).map(([, v]) => v);
   const theirs = /default|managedruleset|security-group-rule|route53:::change|harbor-|aws-service-role/;
-  const looks = /^(ec2:(Describe\*|\w*NetworkInterfaces?|\w*PrivateIpAddresses)|rds:Describe\*|logs:Describe\*|cloudwatch:DescribeAlarms|cognito-idp:(DescribeUserPoolDomain|ListUserPools)|logs:(Create|Get|List|Update)LogDeliver(y|ies)|cloudfront:(CreateFunction|CreateCachePolicy|GetCachePolicy\*)|cloudformation:GetTemplateSummary)$/;
+  const looks = /^(ec2:(Describe\*|\w*NetworkInterfaces?|\w*PrivateIpAddresses)|rds:Describe\*|logs:Describe\*|cloudwatch:DescribeAlarms|cognito-idp:(DescribeUserPoolDomain|ListUserPools)|logs:(Create|Get|List|Update)LogDeliver(y|ies)|cloudfront:(CreateFunction|CreateCachePolicy|GetCachePolicy\*|GetOriginAccessControl|GetResponseHeadersPolicy)|cloudformation:GetTemplateSummary)$/;
   const documents = Object.entries(r).flatMap(([id, x]) => (x.PolicyDocument ? [[id, x.PolicyDocument]] : (x.Policies ?? []).map((p) => [id, p.PolicyDocument])));
   for (const [id, document] of documents) for (const s of document.Statement.filter((x) => x.Effect === "Allow")) {
     const tied = Object.entries(s.Condition ?? {}).some(([op, keys]) => ["StringEquals", "ArnLike"].includes(op) && Object.entries(keys).some(([k, v]) => /Tag\/harbor:install$|FunctionArn$|ViaService$/.test(k) && list(v).every((x) => x.includes("harbor-") || x.startsWith("ssm."))));
@@ -164,6 +164,10 @@ test("the website's role stops at the site", () => {
   const p = own(filled().Website);
   assert.ok(may(p, "s3:PutObject", `arn:aws:s3:::harbor-site-${ACCOUNT}/index.html`));
   assert.ok(may(p, "cloudfront:CreateInvalidation", `arn:aws:cloudfront::${ACCOUNT}:distribution/E2EXAMPLE`));
+  for (const [action, on] of [["cloudfront:UpdateDistribution", "distribution/E2EXAMPLE"], ["cloudfront:GetOriginAccessControl", "origin-access-control/E1"], ["cloudfront:GetResponseHeadersPolicy", "response-headers-policy/1"], ["cloudfront:GetFunction", "function/harbor-site-router"]]) {
+    assert.ok(may(p, action, `arn:aws:cloudfront::${ACCOUNT}:${on}`), action);
+  }
+  for (const action of ["cloudfront:UpdateOriginAccessControl", "cloudfront:DeleteResponseHeadersPolicy"]) assert.equal(may(p, action), false, action);
   for (const [action, on] of [["s3:DeleteBucket", `arn:aws:s3:::harbor-site-${ACCOUNT}`], ["s3:PutObject", "arn:aws:s3:::harbor-demo-files-x/a"], ["cloudfront:UpdateDistribution", `arn:aws:cloudfront::${ACCOUNT}:distribution/E9`], ["cloudformation:CreateChangeSet", at("cloudformation", "stack/harbor-demo/1")], ["cloudformation:DeleteStack", at("cloudformation", "stack/harbor-site/1")], ["iam:PassRole", `arn:aws:iam::${ACCOUNT}:role/x`]]) {
     assert.equal(may(p, action, on), false, action);
   }
