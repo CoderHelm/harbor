@@ -154,7 +154,7 @@ test("a database is connected once, and a mistake in it is said", async () => {
   await page.getByRole("button", { name: "Change", exact: true }).click();
   await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
   await page.getByLabel("Server", { exact: true }).fill("other.old-system.invalid");
-  await page.getByRole("button", { name: "Save and try it" }).click();
+  await page.getByRole("button", { name: "Save and test" }).click();
   await expect(page.getByText("Type the password again")).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
 
@@ -305,13 +305,13 @@ test("the club switches once every question is answered, and nobody is charged b
     await say("An invented club, so nothing can go wrong.", "Go without it");
     await expect(without).toHaveCount(left - 1);
   }
-  const unpaid = page.getByRole("button", { name: /^Say why nobody pays/ });
+  const unpaid = page.getByRole("button", { name: /^Mark as not billed/ });
   await expect(unpaid.first()).toBeVisible();
   await fine("nobody-bills");
   while (await unpaid.count()) {
     const left = await unpaid.count();
     await unpaid.first().click();
-    await say("It was given up long ago in the old system.", "Nobody pays");
+    await say("It was given up long ago in the old system.", "Mark as not billed");
     await expect(unpaid).toHaveCount(left - 1);
   }
   // Nobody can pass this one over.

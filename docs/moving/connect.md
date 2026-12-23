@@ -39,7 +39,7 @@ Both read the same way, with the same recipe, and both only read. What they brin
 
 Without one, Harbor calls from a different address each time. Many providers let in only addresses on a list. **Get an address** makes one that stays, in your AWS account, for [about $37 a month](../costs.md#only-while-you-read-another-system). It takes up to half an hour to appear.
 
-Give it back when you have switched. If you forget, Harbor gives it back two weeks after nothing uses it. Another one later has another number, so tell your provider again.
+Press **Release address** when you have switched. If you forget, Harbor releases it two weeks after nothing uses it. Another one later has another number, so tell your provider again.
 
 On a server that many teams share, whoever runs the server decides about the address, and it is the same for every team. Harbor reads there once an hour at most.
 

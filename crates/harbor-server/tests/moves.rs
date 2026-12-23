@@ -2175,7 +2175,7 @@ async fn nobody_is_switched_while_a_member_listed_with_two_payers_would_be_bille
     assert_eq!(open[0]["rows"], json!([{ "file": "memberships", "line": 6 }, { "file": "memberships", "line": 7 }]));
     assert!(open[0]["why"].as_str().unwrap().contains("they do not name the same payer: cy or fay."), "{open:?}");
     assert_eq!(boss.get(&format!("/v1/moves/{north}/refused")).await.body, json!([]));
-    assert_eq!(step(&boss, &north, "check").await["evidence"], "1 membership would be billed by nobody.");
+    assert_eq!(step(&boss, &north, "check").await["evidence"], "1 membership would not be billed by either system.");
 
     // Every gate was passed over, and that is not an answer to this.
     let says = "One membership is paid for in your current system and not in Harbor, so nobody would be billed. Solo of Cy Moss or Fay Lund (m5), memberships line 6, memberships line 7:";

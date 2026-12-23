@@ -534,7 +534,7 @@ pub(super) fn in_words(all: &[PayersApart]) -> Option<String> {
     let more = if open.len() > NAMED { format!(" And {} more.", open.len() - NAMED) } else { String::new() };
     let head = if open.len() == 1 { "one membership".into() } else { format!("{} memberships", open.len()) };
     let differ = format!(
-        "Harbor and the last complete import do not agree on who pays how much for {head}. {}{more} Set each right in Harbor, or say why Harbor is right.",
+        "Harbor and the last complete import do not agree on who pays how much for {head}. {}{more} Correct each in Harbor, or keep what Harbor has and add a reason.",
         shown.join(" ")
     );
     Some(nobody.map_or_else(|| differ.clone(), |n| format!("{n} {differ}")))
