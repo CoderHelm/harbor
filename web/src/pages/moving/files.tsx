@@ -51,7 +51,7 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
         <Section title="How the updates come">
           <Facts rows={[
             ["Expected", everyWord(feed.every_minutes)],
-            ["All of it", `Every ${many(feed.full_every_days, "day")}${feed.last_whole ? `, last ${ago(feed.last_whole)}` : ", none yet"}`],
+            ["All of it", `${feed.full_every_days === 1 ? "Every day" : `Every ${many(feed.full_every_days, "day")}`}${feed.last_whole ? `, last ${ago(feed.last_whole)}` : ", none yet"}`],
             ["Held when", `More than ${feed.shrink_percent}% of a file is gone, it is older than what is here, or it has a word nobody has seen`],
             ["Who comes", feed.chosen ? [feed.chosen.people?.length && many(feed.chosen.people.length, "member"), feed.chosen.plans?.length && many(feed.chosen.plans.length, "plan"), feed.chosen.clubs?.length && many(feed.chosen.clubs.length, "club")].filter(Boolean).join(", ") + ", with everyone who has to come along" : "Everyone"],
             ["By command", <code key="c">harbor import deliver &lt;folder&gt; --source {source}</code>],
@@ -84,7 +84,7 @@ function Deliveries({ source, feed }: { source: string; feed?: Feed }) {
       <Section title="Deliveries">
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !q.data.length ? <p className="quiet">None yet.</p> : (
           <List
-            label="Deliveries" first="When" rows={q.data} id={(i) => i.id} to={(i) => `/move/${i.id}`} name={(i) => moment(i.taken_at ?? i.created_at)} sub={(i) => (i.whole ? "All of it" : "Only what changed")}
+            headed label="Deliveries" first="When" rows={q.data} id={(i) => i.id} to={(i) => `/move/${i.id}`} name={(i) => moment(i.taken_at ?? i.created_at)} sub={(i) => (i.whole ? "All of it" : "Only what changed")}
             columns={[
               { name: "What changed", cell: (i) => (i.state !== "done" ? null : [sum(i, "created") && `${count(sum(i, "created"))} new`, sum(i, "updated") && `${count(sum(i, "updated"))} changed`, i.whole && sum(i, "missing") && `${count(sum(i, "missing"))} missing there`].filter(Boolean).join(", ") || "Nothing") },
               { name: "Refused", right: true, cell: (i) => count(i.counts.reduce((n, c) => n + c.refused, 0)) },
