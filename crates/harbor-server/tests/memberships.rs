@@ -22,7 +22,7 @@ async fn rows_agree(c: &Club) {
         assert_eq!(held["state"], json!(state));
         assert_eq!(held["outlook"]["ends_on"], json!(ends));
         let (price,): (i64,) = sqlx::query_as(
-            "SELECT coalesce(sum(amount_minor), 0)::bigint FROM memberships.membership_price_line WHERE membership_id = $1 AND starts_on <= $2::date AND (ends_on IS NULL OR ends_on >= $2::date)",
+            "SELECT amount_minor FROM memberships.price_on($1, $2::date)",
         )
         .bind(id)
         .bind(day(0))

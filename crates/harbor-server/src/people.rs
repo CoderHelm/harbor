@@ -92,11 +92,12 @@ const MATCHES: &str = "
         AND NOT EXISTS (SELECT 1 FROM people.relationship WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= current_date)))
     OR ($5 IN ('no_payment_method', 'nobody_covered', 'ending_soon') AND p.id IN (SELECT a.person_id FROM billing.account a
         JOIN memberships.membership m ON m.account_id = a.id JOIN catalog.plan pl ON pl.id = m.plan_id
+        JOIN (SELECT id, platform.today(id) AS today FROM platform.club OFFSET 0) c ON c.id = m.club_id
         WHERE ($5 = 'ending_soon' AND m.state = 'active' AND m.ends_on BETWEEN current_date AND current_date + 30)
           OR ($5 = 'nobody_covered' AND m.state IN ('active', 'frozen') AND NOT EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id))
           OR ($5 = 'no_payment_method' AND m.state = 'active' AND pl.billing_cadence <> 'once'
             AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id AND is_default)
-            AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0))))
+            AND memberships.pays_from(m.id, c.today))))
     OR ($5 = 'endless_freeze' AND p.id IN (SELECT person_id FROM memberships.endless_freeze))
     OR ($5 IN ('active', 'frozen', 'pending', 'ended') AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
         WHERE mp.person_id = p.id AND m.state = $5)))";
@@ -400,7 +401,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     .await?;
     let terms: Vec<MembershipTerms> = sqlx::query_as(
         "SELECT m.id, pl.name AS plan, pl.billing_cadence, c.name AS club, m.state, m.starts_on, m.ends_on, m.commitment_ends_on, m.billed_through,
-           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id))), 0)::bigint AS amount_minor,
+           coalesce((SELECT x.amount_minor FROM memberships.price_on(m.id, platform.today(m.club_id)) x), 0) AS amount_minor,
            a.currency::text AS currency, payer.id AS payer_id, payer.first_name || ' ' || payer.last_name AS payer_name
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN platform.club c ON c.id = m.club_id
          JOIN billing.account a ON a.id = m.account_id JOIN people.person payer ON payer.id = a.person_id

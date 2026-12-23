@@ -98,13 +98,10 @@ async fn pays(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<Vec<Pays>
     // Somebody who pays nothing is no example for a price, so only those who pay are counted off.
     Ok(sqlx::query_as(
         "WITH paid AS (
-           SELECT m.id, m.plan_id, m.club_id, m.starts_on, a.currency::text AS currency, p.amount_minor, c.today
+           SELECT m.id, m.plan_id, m.club_id, m.starts_on, a.currency::text AS currency, p.usual_minor AS amount_minor, c.today
            FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
            JOIN (SELECT id, platform.today(id) AS today FROM platform.club) c ON c.id = m.club_id
-           JOIN LATERAL (SELECT amount_minor FROM (
-             SELECT starts_on, 0 AS dated, amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while AND starts_on <= greatest(c.today, m.starts_on)
-             UNION ALL SELECT starts_on, 1, amount_minor FROM memberships.brought_price WHERE membership_id = m.id AND ends_on IS NULL AND starts_on <= c.today) l
-             ORDER BY starts_on DESC, dated DESC LIMIT 1) p ON true
+           JOIN LATERAL memberships.price_on(m.id, c.today) p ON p.usual_minor IS NOT NULL
            WHERE m.state <> 'ended' AND m.void_from IS NULL AND ($1::uuid[] IS NULL OR m.club_id = ANY($1))),
          placed AS (SELECT *, row_number() OVER (PARTITION BY plan_id, club_id, currency, amount_minor > 0 ORDER BY starts_on DESC, id DESC) AS place FROM paid)
          SELECT plan_id, club_id, currency, amount_minor, count(*) AS members, count(*) FILTER (WHERE place <= $2 AND starts_on > today - $3) AS newest, min(place) AS place

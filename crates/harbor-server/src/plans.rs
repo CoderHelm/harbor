@@ -107,16 +107,16 @@ pub async fn plans(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Pl
     let clubs = caller.clubs("people.read")?;
     let plans = sqlx::query_as(
         "WITH held AS (
-           SELECT m.plan_id, m.state, l.amount_minor, l.currency FROM memberships.membership m
-           LEFT JOIN memberships.membership_price_line l ON l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= current_date)
-           WHERE $1::uuid[] IS NULL OR m.club_id = ANY($1)),
+           SELECT m.plan_id, x.usual_minor AS amount_minor, x.currency FROM memberships.membership m
+             JOIN (SELECT id, platform.today(id) AS today FROM platform.club OFFSET 0) c ON c.id = m.club_id CROSS JOIN LATERAL memberships.price_on(m.id, c.today) x
+           WHERE m.state IN ('active', 'frozen') AND ($1::uuid[] IS NULL OR m.club_id = ANY($1))),
          n AS (SELECT plan_id, count(*) FILTER (WHERE state IN ('active', 'frozen')) AS live, count(*) FILTER (WHERE state = 'frozen') AS frozen,
                  count(*) FILTER (WHERE state = 'ended') AS ended FROM memberships.membership
                WHERE $1::uuid[] IS NULL OR club_id = ANY($1) GROUP BY plan_id)
          SELECT p.id, p.name, p.description, p.billing_cadence, p.commitment_months, p.notice_days, p.people_covered,
            coalesce(n.live, 0) AS live, coalesce(n.frozen, 0) AS frozen, coalesce(n.ended, 0) AS ended, u.amount_minor AS usual_minor, u.currency::text AS currency
          FROM catalog.plan p LEFT JOIN n ON n.plan_id = p.id
-         LEFT JOIN LATERAL (SELECT amount_minor, currency FROM held WHERE plan_id = p.id AND state IN ('active', 'frozen') AND amount_minor IS NOT NULL
+         LEFT JOIN LATERAL (SELECT amount_minor, currency FROM held WHERE plan_id = p.id AND amount_minor IS NOT NULL
            GROUP BY amount_minor, currency ORDER BY count(*) DESC, amount_minor LIMIT 1) u ON true
          ORDER BY live DESC, p.name, p.id",
     ).bind(clubs).fetch_all(&app.pool).await?;
