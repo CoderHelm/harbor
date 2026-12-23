@@ -988,3 +988,32 @@ async fn money_that_never_came_is_listed_once_and_nothing_is_charged_again(pool:
     assert_eq!(b.fake.taken().len(), 1);
     b.w.sound().await;
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_older_yes_of_adyen_does_not_undo_that_a_debit_was_not_collected(pool: PgPool) {
+    let b = bucket(pool).await;
+    sqlx::query("UPDATE billing.payment_method SET kind = 'bank'").execute(&b.w.pool).await.unwrap();
+    let (payment, key) = b.charge().await;
+    b.stops_before_it_says(&key).await;
+    let psp = b.fake.taken().remove(0).psp;
+    let said = |event: &str, psp: &str, original: &str| item(event, psp, original, &payment.to_string(), OWED, true, json!({ "paymentMethod": "ach" }));
+    let failed = said("CAPTURE_FAILED", "F1", &psp);
+    let mut keys = vec![];
+    // The question itself is still out, and its answer comes last of all.
+    for asked in b.files().list("payments/asks").await.unwrap() {
+        keys.push((asked.clone(), b.files().get(&asked).await.unwrap().unwrap()));
+        b.files().remove(&asked).await.unwrap();
+    }
+    b.notice(failed).await;
+    assert_eq!(b.state(payment).await, "declined");
+    b.notice(said("AUTHORISATION", &psp, "")).await;
+    assert_eq!(b.state(payment).await, "declined");
+    for (asked, question) in keys {
+        b.files().put(&asked, question).await.unwrap();
+        b.tell(&asked).await;
+    }
+    b.record().await;
+    assert_eq!(b.state(payment).await, "declined");
+    assert_eq!(b.fake.taken().len(), 1);
+    b.w.sound().await;
+}
