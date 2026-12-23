@@ -15,6 +15,7 @@ use super::failures;
 use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{Began, NOT_SAVED, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send, send_saved};
+use super::put_back::STOPPED;
 use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
@@ -204,7 +205,7 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
                             ask = Some(*asked);
                         }
                         // Nothing was tried, so this step and all that follow it stay due.
-                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE | NOT_SAVED) => break,
+                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE | NOT_SAVED | STOPPED) => break,
                         // Due again once somebody has looked, or there is a way to pay. The other steps go on.
                         Began::No(_) => continue,
                     }

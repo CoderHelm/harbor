@@ -389,7 +389,8 @@ pub fn files(people: usize) -> Vec<(&'static str, String)> {
         all[0].1 += &format!("P{n},Ada{n},Moss,1980-02-03\n");
         all[2].1 += &format!("M{n},L1,C1,P{n},active,{joined},{before},129.00,USD,\n");
         all[3].1 += &format!("MP{n},M{n},P{n}\n");
-        all[4].1 += &format!("T{n},P{n},C1,adyen,TOK{n},SHOP{n},card,Visa ending 100{n},100{n},true,{ACCOUNT}\n");
+        let four = 1000 + n;
+        all[4].1 += &format!("T{n},P{n},C1,adyen,TOK{n},SHOP{n},card,Visa ending {four},{four},true,{ACCOUNT}\n");
         all[5].1 += &format!("Y{n},P{n},C1,M{n},{last},{last},{before},card,recurring,paid,129.00,USD,T{n},adyen,OLD{n}\n");
     }
     all
@@ -409,7 +410,7 @@ pub async fn moved(app: App, files: Vec<(&'static str, String)>, holds: usize) -
         sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE file = 'clubs' AND source_key = 'C1'").fetch_one(&pool).await.unwrap();
     let fake = Fake::start().await;
     for n in 1..=holds {
-        fake.holds(ACCOUNT, &format!("SHOP{n}"), &format!("TOK{n}"), &format!("100{n}"));
+        fake.holds(ACCOUNT, &format!("SHOP{n}"), &format!("TOK{n}"), &(1000 + n).to_string());
     }
     let provider = fake.switch_on(&pool, club, ACCOUNT, &["card", "bank"]).await;
     let (desk, boss) = (with_person(&app, EVERYTHING).await, with_person(&app, EVERYTHING).await);

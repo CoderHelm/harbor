@@ -72,8 +72,11 @@ pub enum What {
     Charge(Charge),
     /// What became of a charge nobody heard back about.
     ChargeState(Charge),
+    /// Looks for a charge without sending it again, whatever its age.
+    FindCharge(Charge),
     Refund(Refund),
     RefundState(Refund),
+    FindRefund(Refund),
     /// The provider's own page for storing a way to pay.
     StorePage(StorePage),
     /// The provider's own page for paying one amount.
@@ -407,6 +410,12 @@ pub(crate) trait Provider {
     async fn charge_state(&self, charge: &Charge) -> Answer;
     async fn refund(&self, refund: &Refund) -> Answer;
     async fn refund_state(&self, refund: &Refund) -> Answer;
+    async fn find_charge(&self, _: &Charge) -> Answer {
+        cannot_look()
+    }
+    async fn find_refund(&self, _: &Refund) -> Answer {
+        cannot_look()
+    }
     async fn store_page(&self, page: &StorePage) -> Answer;
     async fn pay_page(&self, page: &PayPage) -> Answer;
     async fn pay_page_state(&self, page: &PayPage) -> Answer;
@@ -435,6 +444,8 @@ pub(crate) trait Provider {
         match what {
             What::Charge(c) => self.charge(c).await,
             What::ChargeState(c) => self.charge_state(c).await,
+            What::FindCharge(c) => self.find_charge(c).await,
+            What::FindRefund(r) => self.find_refund(r).await,
             What::Refund(r) => self.refund(r).await,
             What::RefundState(r) => self.refund_state(r).await,
             What::StorePage(p) => self.store_page(p).await,
@@ -458,6 +469,10 @@ pub(crate) trait Provider {
     }
 }
 
+fn cannot_look() -> Answer {
+    Answer::Unknown { why: "This provider cannot be asked without the risk of sending it again. Look for it in the provider's own pages.".into() }
+}
+
 fn cannot() -> Answer {
     Answer::Refused { why: "This payment provider cannot do that.".into() }
 }
@@ -474,7 +489,16 @@ const DESK_WAITS: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
 impl What {
     /// Whether this asks what became of money that may have moved already.
     pub fn only_asks(&self) -> bool {
-        matches!(self, What::ChargeState(_) | What::RefundState(_) | What::DeskState(_) | What::PayPageState(_) | What::PayPageClose(_))
+        matches!(
+            self,
+            What::ChargeState(_)
+                | What::RefundState(_)
+                | What::FindCharge(_)
+                | What::FindRefund(_)
+                | What::DeskState(_)
+                | What::PayPageState(_)
+                | What::PayPageClose(_)
+        )
     }
 }
 

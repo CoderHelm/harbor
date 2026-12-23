@@ -376,6 +376,10 @@ impl Provider for Stripe {
             // The same key gives the first answer again, or charges now if the first never arrived.
             return self.charge(c).await;
         }
+        self.find_charge(c).await
+    }
+
+    async fn find_charge(&self, c: &Charge) -> Answer {
         let mut query = vec![("created[gte]", (c.asked_at - Duration::hours(1)).timestamp().to_string())];
         if let Some(payer) = &c.payer {
             query.push(("customer", payer.clone()));
@@ -393,6 +397,10 @@ impl Provider for Stripe {
         if Utc::now() - r.asked_at < KEY_LASTS {
             return self.refund(r).await;
         }
+        self.find_refund(r).await
+    }
+
+    async fn find_refund(&self, r: &Refund) -> Answer {
         or(self.all("/refunds", &[("payment_intent", r.payment_ref.clone())]).await, |list| {
             list.iter().find(|v| our(v, "harbor_refund") == Some(r.reference)).map_or(Answer::Refund(RefundOutcome::Never), refund_outcome)
         })

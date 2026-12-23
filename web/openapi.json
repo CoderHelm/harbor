@@ -2137,6 +2137,93 @@
         }
       }
     },
+    "/v1/billing/put-back": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Whether payments wait because the database was put back to an earlier time.",
+        "operationId": "readPutBack",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentsNow"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/put-back/{id}/go-on": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Take payments again after the database was put back. From then on no other copy of it does. Takes a person who just signed in.",
+        "operationId": "goOnAfterPutBack",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentsNow"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/billing/return-rates": {
       "get": {
         "tags": [
@@ -32138,6 +32225,22 @@
           }
         }
       },
+      "PaymentsNow": {
+        "type": "object",
+        "properties": {
+          "put_back": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PutBack",
+                "description": "Why no payments are taken. Nothing when they are."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "PaymentsReady": {
         "type": "object",
         "required": [
@@ -33930,6 +34033,103 @@
           "try",
           "link"
         ]
+      },
+      "PutBack": {
+        "type": "object",
+        "required": [
+          "id",
+          "why",
+          "found_at",
+          "all_known",
+          "before_first",
+          "waiting",
+          "asked"
+        ],
+        "properties": {
+          "all_known": {
+            "type": "boolean",
+            "description": "Whether Harbor could read everything that was asked for since."
+          },
+          "asked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PutBackAsk"
+            },
+            "description": "What was asked for since, at the clubs of whoever asks."
+          },
+          "before_first": {
+            "type": "boolean",
+            "description": "Whether this database is from before Harbor kept a list at all. What was asked for before that is not on it."
+          },
+          "found_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payments and refunds that wait for another one of the same payer to end."
+          },
+          "why": {
+            "type": "string",
+            "description": "`older` when payments were asked for after the time this database is from, or `elsewhere` when it\nis not beside the files it was used with, so that Harbor cannot tell."
+          }
+        }
+      },
+      "PutBackAsk": {
+        "type": "object",
+        "required": [
+          "id",
+          "is_refund",
+          "amount_minor",
+          "currency",
+          "asked_at",
+          "state"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "asked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payment or refund."
+          },
+          "is_refund": {
+            "type": "boolean"
+          },
+          "payment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The payment to open, when it is on the list."
+          },
+          "stands": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How the payment or refund stands, when it is on the list."
+          },
+          "state": {
+            "type": "string",
+            "description": "`waiting`, `listed`, or `by_hand` when only a person can look for it at the provider."
+          }
+        }
       },
       "Qualification": {
         "type": "object",

@@ -1,0 +1,507 @@
+//! Whether this database is the one that asked for the last payment.
+//!
+//! A database that was put back to an earlier time says nothing about it, and would charge again what was
+//! charged since. So before a question that can move money leaves, a mark is kept beside the files with what
+//! was asked. A database that does not know the last mark is older than it. It then takes no payment until
+//! what it does not know is on the list and a person says that Harbor goes on.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{Connection, FromRow, PgConnection, PgPool};
+use tokio::sync::Mutex;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::invoices::hold;
+use super::provider::{Ask, PRETEND, What};
+use super::{harbor, payments, stops};
+use crate::app::App;
+use crate::auth::Caller;
+use crate::change::{Answer, audit, begin_change, event};
+use crate::error::{Error, Problem, Result};
+
+/// Whoever asks for a payment meanwhile is told this, also the payer.
+pub const STOPPED: &str = "No payments are taken at the moment. Somebody at the club has to look at Billing first.";
+
+const NOW: &str = "asked/now.json";
+
+fn list(mark: Uuid) -> String {
+    format!("asked/{mark}.json")
+}
+
+/// Kept beside the files: the last mark.
+#[derive(Serialize, Deserialize)]
+struct Last {
+    mark: Uuid,
+}
+
+/// Kept beside the files for each mark: what was asked under it, and the mark before.
+#[derive(Serialize, Deserialize)]
+struct Under {
+    before: Option<Uuid>,
+    asks: Vec<Asked>,
+}
+
+/// Enough to put a payment or refund on the list again. Holds no name and nothing a card could be charged with.
+#[derive(Clone, Serialize, Deserialize, FromRow)]
+struct Asked {
+    /// The payment or refund.
+    id: Uuid,
+    provider_account_id: Uuid,
+    account_id: Uuid,
+    amount_minor: i64,
+    currency: String,
+    asked_at: DateTime<Utc>,
+    /// For a refund, the payment it gives back.
+    refund_of: Option<Uuid>,
+    owes_less: Option<bool>,
+    cause: Option<String>,
+    how: Option<String>,
+    invoice_id: Option<Uuid>,
+    method_id: Option<Uuid>,
+    terminal_id: Option<Uuid>,
+}
+
+/// Whether this Harbor keeps marks. The demo takes no real money, and neither does a team yet.
+fn watched(app: &App) -> bool {
+    app.place.is_none() && app.team.is_none()
+}
+
+/// Asking what became of a charge can send it again, so that counts too.
+fn moves_money(ask: &Ask) -> bool {
+    ask.provider != PRETEND
+        && matches!(ask.what, What::Charge(_) | What::ChargeState(_) | What::Refund(_) | What::RefundState(_) | What::DeskCharge(_) | What::PayPage(_))
+}
+
+pub(crate) async fn is_put_back(db: &mut PgConnection) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT billing.is_put_back()").fetch_one(db).await?)
+}
+
+/// The last mark, if there is one, and what the file has to be still when another takes its place.
+type Seen = (Option<Uuid>, Option<String>);
+
+/// Reads the last mark, and says why this database may not be the one that made it.
+async fn compare(app: &App, came_back: bool) -> Result<(Seen, Option<&'static str>)> {
+    // Asked before the file is read, or the first mark of all could be placed in between.
+    let placed: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.mark WHERE placed_at IS NOT NULL)").fetch_one(&app.pool).await?;
+    let Some((bytes, tag)) = app.files.tagged(NOW).await? else {
+        let real = "SELECT EXISTS (SELECT 1 FROM billing.provider_account WHERE provider <> $1 AND state = 'on')";
+        let gone = placed || (came_back && sqlx::query_scalar(real).bind(PRETEND).fetch_one(&app.pool).await?);
+        return Ok(((None, None), gone.then_some("elsewhere")));
+    };
+    let last: Last = serde_json::from_slice(&bytes).map_err(|e| Error::Broken(e.into()))?;
+    Ok(((Some(last.mark), Some(tag)), (!knows(&app.pool, last.mark).await?).then_some("older")))
+}
+
+async fn knows(pool: &PgPool, mark: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.mark WHERE id = $1)").bind(mark).fetch_one(pool).await?)
+}
+
+/// Whether this install was made from a snapshot. Its files are new, so nothing else says it.
+fn from_snapshot() -> bool {
+    std::env::var("HARBOR_FROM_SNAPSHOT").is_ok_and(|v| !v.is_empty())
+}
+
+async fn found(app: &App, why: &str) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let id = Uuid::now_v7();
+    let new = sqlx::query("INSERT INTO billing.put_back (id, why) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(id).bind(why).execute(&mut *tx).await?;
+    if new.rows_affected() == 1 {
+        tracing::error!(why, "this database is not the one that asked for the last payment, so none are taken until a person says so");
+        audit(&mut tx, &harbor(), "billing.put_back", ("put_back", id), None, None, Some(json!({ "why": why }))).await?;
+        event(&mut tx, &harbor(), "billing.put_back", ("put_back", id), 1, json!({})).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Whether payments wait for a person. Looks at the mark, and puts what is missing on the list.
+pub async fn look(app: &App) -> Result<bool> {
+    look_as(app, from_snapshot()).await
+}
+
+/// The same, for an install that `came_back` from a snapshot or not.
+pub async fn look_as(app: &App, came_back: bool) -> Result<bool> {
+    if !watched(app) {
+        return Ok(false);
+    }
+    if !is_put_back(&mut *app.pool.acquire().await?).await? {
+        let (_, Some(why)) = compare(app, came_back).await? else { return Ok(false) };
+        found(app, why).await?;
+    }
+    read_marks(app).await?;
+    put_on_the_list(app).await?;
+    Ok(true)
+}
+
+/// Before a question leaves: keeps a mark for it, if this is still the database that made the last one.
+/// The same mark stands for everything that waits to leave with it.
+pub(super) async fn may_leave(app: &App, ask: &Ask) -> Result<bool> {
+    if watched(app) && moves_money(ask) { keep_mark(app, Some(ask.id)).await } else { Ok(true) }
+}
+
+/// The same for something that is sent another way than to a payment provider. What it was is not on the
+/// list afterwards, so whoever sends it finds that out.
+pub async fn may_send(app: &App) -> Result<bool> {
+    if watched(app) { keep_mark(app, None).await } else { Ok(true) }
+}
+
+async fn keep_mark(app: &App, ask: Option<Uuid>) -> Result<bool> {
+    // One at a time here. Other programs with the same database are told apart by the file itself.
+    static TURN: Mutex<()> = Mutex::const_new(());
+    let _turn = TURN.lock().await;
+    for wait in 0..40u64 {
+        if is_put_back(&mut *app.pool.acquire().await?).await? {
+            return Ok(false);
+        }
+        // Whoever left before may have kept a mark for this one too.
+        let kept: Option<bool> =
+            sqlx::query_scalar("SELECT m.placed_at IS NOT NULL FROM billing.provider_ask k JOIN billing.mark m ON m.id = k.mark_id WHERE k.id = $1")
+                .bind(ask)
+                .fetch_optional(&app.pool)
+                .await?;
+        if kept == Some(true) {
+            return Ok(true);
+        }
+        let ((last, tag), why) = compare(app, from_snapshot()).await?;
+        if let Some(why) = why {
+            found(app, why).await?;
+            return Ok(false);
+        }
+        let mark = Uuid::now_v7();
+        let asks = under(&app.pool, mark, ask).await?;
+        stops::here().await;
+        if place(app, mark, Under { before: last, asks }, tag.as_deref()).await? {
+            return Ok(true);
+        }
+        // Another program was faster, so its mark is looked at first. If it was kept after all and only the word of
+        // that was lost, one more mark does no harm.
+        tokio::time::sleep(std::time::Duration::from_millis(20 * (wait + 1).min(10))).await;
+    }
+    Err(Error::Broken(anyhow::anyhow!("a payment could not be marked, because others were always faster")))
+}
+
+/// Keeps a mark that is saved in the database as the last one, unless another took that place meanwhile.
+async fn place(app: &App, mark: Uuid, under: Under, tag: Option<&str>) -> Result<bool> {
+    let bytes = |v: serde_json::Result<Vec<u8>>| v.map_err(|e| Error::Broken(e.into()));
+    app.files.put(&list(mark), bytes(serde_json::to_vec(&under))?).await?;
+    stops::here().await;
+    let kept = app.files.swap(NOW, bytes(serde_json::to_vec(&Last { mark }))?, tag).await?;
+    if kept {
+        stops::here().await;
+        placed_now(app, mark).await?;
+        stops::here().await;
+    }
+    Ok(kept)
+}
+
+async fn placed_now(app: &App, mark: Uuid) -> Result<()> {
+    sqlx::query("UPDATE billing.mark SET placed_at = coalesce(placed_at, now()) WHERE id = $1").bind(mark).execute(&app.pool).await?;
+    Ok(())
+}
+
+/// Puts a question, and those that no mark stands for yet, under a new one. Saved before the mark is kept, so
+/// whoever knows the mark knows them too.
+async fn under(pool: &PgPool, mark: Uuid, ask: Option<Uuid>) -> Result<Vec<Asked>> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("INSERT INTO billing.mark (id) VALUES ($1)").bind(mark).execute(&mut *tx).await?;
+    sqlx::query(
+        "UPDATE billing.provider_ask SET mark_id = $1 WHERE id = $2 OR id IN (
+           SELECT k.id FROM billing.provider_ask k JOIN billing.provider_account v ON v.id = k.provider_account_id
+           WHERE k.mark_id IS NULL AND k.answered_at IS NULL AND k.created_at > now() - interval '1 hour' AND v.provider <> $3
+             AND k.what IN ('charge', 'charge_state', 'refund', 'refund_state', 'desk_charge', 'pay_page') ORDER BY k.id LIMIT 500 FOR UPDATE OF k SKIP LOCKED)",
+    )
+    .bind(mark)
+    .bind(ask)
+    .bind(PRETEND)
+    .execute(&mut *tx)
+    .await?;
+    let asks = sqlx::query_as(
+        "SELECT p.id, p.provider_account_id, p.account_id, p.amount_minor, p.currency::text AS currency, p.created_at AS asked_at, NULL::uuid AS refund_of, NULL::boolean AS owes_less,
+           p.cause, p.how, p.invoice_id, p.method_id, p.terminal_id
+         FROM billing.payment p WHERE p.provider_account_id IS NOT NULL AND p.id IN (SELECT subject_id FROM billing.provider_ask WHERE mark_id = $1)
+         UNION ALL
+         SELECT r.id, p.provider_account_id, r.account_id, r.amount_minor, r.currency::text, r.created_at, r.payment_id, r.owes_less, NULL, NULL, NULL, NULL, NULL
+         FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id
+         WHERE p.provider_account_id IS NOT NULL AND r.id IN (SELECT subject_id FROM billing.provider_ask WHERE mark_id = $1)",
+    )
+    .bind(mark)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(asks)
+}
+
+/// Goes back from the last mark to one this database knows, and notes what was asked in between.
+async fn read_marks(app: &App) -> Result<()> {
+    let row: Option<(Uuid, Option<Uuid>)> =
+        sqlx::query_as("SELECT id, mark_id FROM billing.put_back WHERE went_on_at IS NULL").fetch_optional(&app.pool).await?;
+    let Some((id, read)) = row else { return Ok(()) };
+    let ((Some(last), _), _) = compare(app, false).await? else { return Ok(()) };
+    if read == Some(last) {
+        return Ok(());
+    }
+    let (mut at, mut all_known, mut asks) = (Some(last), true, Vec::new());
+    while let Some(mark) = at {
+        if knows(&app.pool, mark).await? {
+            break;
+        }
+        let Some(bytes) = app.files.get(&list(mark)).await? else {
+            all_known = false;
+            break;
+        };
+        let under: Under = serde_json::from_slice(&bytes).map_err(|e| Error::Broken(e.into()))?;
+        asks.extend(under.asks);
+        at = under.before;
+    }
+    // Nothing that it knows came up, down to the first mark of all.
+    let before_first = all_known && at.is_none();
+    let mut tx = app.pool.begin().await?;
+    for a in asks {
+        sqlx::query(
+            "INSERT INTO billing.put_back_ask (id, put_back_id, asked, asked_at)
+             SELECT $1, $2, $3, $4 WHERE NOT EXISTS (SELECT 1 FROM billing.payment WHERE id = $1) AND NOT EXISTS (SELECT 1 FROM billing.refund WHERE id = $1) ON CONFLICT DO NOTHING",
+        )
+        .bind(a.id)
+        .bind(id)
+        .bind(sqlx::types::Json(&a))
+        .bind(a.asked_at)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("UPDATE billing.put_back SET mark_id = $2, all_known = $3, before_first = $4 WHERE id = $1")
+        .bind(id)
+        .bind(last)
+        .bind(all_known && !before_first)
+        .bind(before_first)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Puts what was asked for among the payments, without an answer. From there on it goes the way of every payment
+/// nobody heard back about, and its payer is charged for nothing else before it has an end.
+async fn put_on_the_list(app: &App) -> Result<()> {
+    let waiting: Vec<(sqlx::types::Json<Asked>,)> =
+        sqlx::query_as("SELECT asked FROM billing.put_back_ask WHERE state = 'waiting' ORDER BY asked_at, id").fetch_all(&app.pool).await?;
+    for (sqlx::types::Json(a),) in waiting {
+        let mut tx = app.pool.begin().await?;
+        let state = if a.refund_of.is_some() { refund_listed(&mut tx, &a).await? } else { payment_listed(&mut tx, &a).await? };
+        sqlx::query("UPDATE billing.put_back_ask SET state = $2 WHERE id = $1").bind(a.id).bind(state).execute(&mut *tx).await?;
+        tx.commit().await?;
+        if state == "listed"
+            && let Err(e) = payments::what_became_of(app, a.id).await
+        {
+            tracing::error!(payment = %a.id, error = %e, "could not ask what became of a payment");
+        }
+    }
+    Ok(())
+}
+
+async fn payment_listed(tx: &mut PgConnection, a: &Asked) -> Result<&'static str> {
+    // What it cannot be charged or looked up without. A page to pay on is known by nothing that is kept here.
+    let whole: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.account a JOIN billing.provider_account v ON v.club_id = a.club_id AND v.id = $2 WHERE a.id = $1)
+           AND ($3::uuid IS NOT NULL OR $4::uuid IS NOT NULL) AND ($3 IS NULL OR EXISTS (SELECT 1 FROM billing.payment_method WHERE id = $3 AND account_id = $1))
+           AND ($4 IS NULL OR EXISTS (SELECT 1 FROM billing.terminal WHERE id = $4))",
+    )
+    .bind(a.account_id)
+    .bind(a.provider_account_id)
+    .bind(a.method_id)
+    .bind(a.terminal_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !whole {
+        return Ok("by_hand");
+    }
+    hold(tx, a.account_id).await?;
+    let mut saving = Connection::begin(&mut *tx).await?;
+    let saved = sqlx::query(
+        "INSERT INTO billing.payment (id, club_id, account_id, invoice_id, method_id, terminal_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor, created_at, look, tried_on)
+         SELECT $1, a.club_id, a.id, (SELECT id FROM billing.invoice WHERE id = $3 AND account_id = a.id), $4, $5, v.id, $6, $7, $8, 'unknown', $9, v.provider, $10, $11, $12,
+           CASE WHEN $9 IN ('run', 'retry', 'installment') THEN ($11 AT TIME ZONE c.time_zone)::date END
+         FROM billing.account a JOIN platform.club c ON c.id = a.club_id JOIN billing.provider_account v ON v.id = $13 WHERE a.id = $2 ON CONFLICT DO NOTHING",
+    )
+    .bind(a.id)
+    .bind(a.account_id)
+    .bind(a.invoice_id)
+    .bind(a.method_id)
+    .bind(a.terminal_id)
+    .bind(&a.how)
+    .bind(a.amount_minor)
+    .bind(&a.currency)
+    .bind(&a.cause)
+    .bind(harbor())
+    .bind(a.asked_at)
+    .bind("This was asked for before the database was put back. See at the provider whether it was taken.")
+    .bind(a.provider_account_id)
+    .execute(&mut *saving)
+    .await;
+    match saved {
+        Ok(done) => {
+            saving.commit().await?;
+            // Another payment of the same payer is open, and only one can be at a time.
+            Ok(if done.rows_affected() == 1 { "listed" } else { "waiting" })
+        }
+        // At that earlier time Harbor did not charge this payer yet.
+        Err(e) if e.as_database_error().and_then(|e| e.code()).as_deref() == Some("HB014") => {
+            saving.rollback().await?;
+            Ok("by_hand")
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+async fn refund_listed(tx: &mut PgConnection, a: &Asked) -> Result<&'static str> {
+    let payment: Option<(String, Option<i64>)> =
+        sqlx::query_as("SELECT state, taken_minor FROM billing.payment WHERE id = $1 FOR UPDATE").bind(a.refund_of).fetch_optional(&mut *tx).await?;
+    match payment {
+        // The payment itself has to be known as paid first.
+        Some((state, None)) if matches!(state.as_str(), "sent" | "unknown" | "pending") => return Ok("waiting"),
+        None => {
+            let comes: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.put_back_ask WHERE id = $1 AND state = 'waiting')")
+                .bind(a.refund_of)
+                .fetch_one(&mut *tx)
+                .await?;
+            return Ok(if comes { "waiting" } else { "by_hand" });
+        }
+        Some((_, None)) => return Ok("by_hand"),
+        Some((_, Some(_))) => {}
+    }
+    sqlx::query(
+        "INSERT INTO billing.refund (id, payment_id, account_id, amount_minor, currency, reason, owes_less, state, actor, created_at)
+         SELECT $1, p.id, p.account_id, $3, $4, 'Asked for before the database was put back', $5, 'unknown', $6, $7 FROM billing.payment p WHERE p.id = $2 ON CONFLICT DO NOTHING",
+    )
+    .bind(a.id)
+    .bind(a.refund_of)
+    .bind(a.amount_minor)
+    .bind(&a.currency)
+    .bind(a.owes_less.unwrap_or(false))
+    .bind(harbor())
+    .bind(a.asked_at)
+    .execute(tx)
+    .await?;
+    Ok("listed")
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PaymentsNow {
+    /// Why no payments are taken. Nothing when they are.
+    pub put_back: Option<PutBack>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PutBack {
+    pub id: Uuid,
+    /// `older` when payments were asked for after the time this database is from, or `elsewhere` when it
+    /// is not beside the files it was used with, so that Harbor cannot tell.
+    pub why: String,
+    pub found_at: DateTime<Utc>,
+    /// Whether Harbor could read everything that was asked for since.
+    pub all_known: bool,
+    /// Whether this database is from before Harbor kept a list at all. What was asked for before that is not on it.
+    pub before_first: bool,
+    /// Payments and refunds that wait for another one of the same payer to end.
+    pub waiting: i64,
+    /// What was asked for since, at the clubs of whoever asks.
+    pub asked: Vec<PutBackAsk>,
+}
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct PutBackAsk {
+    /// The payment or refund.
+    pub id: Uuid,
+    /// The payment to open, when it is on the list.
+    pub payment_id: Option<Uuid>,
+    pub is_refund: bool,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub asked_at: DateTime<Utc>,
+    /// `waiting`, `listed`, or `by_hand` when only a person can look for it at the provider.
+    pub state: String,
+    /// How the payment or refund stands, when it is on the list.
+    pub stands: Option<String>,
+}
+
+async fn now(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<PaymentsNow> {
+    let row: Option<(Uuid, String, DateTime<Utc>, bool, bool)> =
+        sqlx::query_as("SELECT id, why, found_at, all_known, before_first FROM billing.put_back WHERE went_on_at IS NULL").fetch_optional(&mut *db).await?;
+    let Some((id, why, found_at, all_known, before_first)) = row else { return Ok(PaymentsNow { put_back: None }) };
+    let waiting =
+        sqlx::query_scalar("SELECT count(*) FROM billing.put_back_ask WHERE put_back_id = $1 AND state = 'waiting'").bind(id).fetch_one(&mut *db).await?;
+    let asked = sqlx::query_as(
+        "SELECT k.id, coalesce(p.id, r.payment_id) AS payment_id, k.asked ->> 'refund_of' IS NOT NULL AS is_refund, (k.asked ->> 'amount_minor')::bigint AS amount_minor, k.asked ->> 'currency' AS currency,
+           k.asked_at, k.state, coalesce(p.state, r.state) AS stands
+         FROM billing.put_back_ask k LEFT JOIN billing.payment p ON p.id = k.id LEFT JOIN billing.refund r ON r.id = k.id
+           LEFT JOIN billing.account a ON a.id = (k.asked ->> 'account_id')::uuid
+         WHERE k.put_back_id = $1 AND ($2::uuid[] IS NULL OR a.club_id = ANY($2)) ORDER BY k.state = 'by_hand' DESC, k.asked_at, k.id LIMIT 200",
+    )
+    .bind(id)
+    .bind(clubs)
+    .fetch_all(db)
+    .await?;
+    Ok(PaymentsNow { put_back: Some(PutBack { id, why, found_at, all_known, before_first, waiting, asked }) })
+}
+
+/// Whether payments wait because the database was put back to an earlier time.
+#[utoipa::path(get, path = "/v1/billing/put-back", operation_id = "readPutBack", tag = "Billing", responses((status = 200, body = PaymentsNow), (status = 403, body = Problem)))]
+pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<PaymentsNow>> {
+    let clubs = caller.clubs("billing.read")?;
+    Ok(Json(now(&mut *app.pool.acquire().await?, clubs.as_deref()).await?))
+}
+
+/// Take payments again after the database was put back. From then on no other copy of it does. Takes a person who just signed in.
+#[utoipa::path(post, path = "/v1/billing/put-back/{id}/go-on", operation_id = "goOnAfterPutBack", tag = "Billing", params(("id" = Uuid, Path)),
+    responses((status = 200, body = PaymentsNow), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem)))]
+pub async fn go_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    caller.need("settings.manage")?;
+    caller.need("billing.write")?;
+    caller.proved_person()?;
+    let open: Option<bool> = sqlx::query_scalar("SELECT went_on_at IS NULL FROM billing.put_back WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
+    if open.ok_or_else(|| Error::not_found("stop"))? {
+        // Payments may have ended since the last look, or another copy may still have taken some.
+        look(&app).await?;
+        let (read, waiting): (Option<Uuid>, i64) = sqlx::query_as(
+            "SELECT b.mark_id, (SELECT count(*) FROM billing.put_back_ask WHERE put_back_id = b.id AND state = 'waiting') FROM billing.put_back b WHERE b.id = $1",
+        )
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await?;
+        if waiting > 0 {
+            return Err(Error::conflict(
+                "Some payments are not on the list yet, because another one of the same payer has no answer. Say what became of that one first.",
+            ));
+        }
+        let ((last, tag), _) = compare(&app, false).await?;
+        let mark = Uuid::now_v7();
+        sqlx::query("INSERT INTO billing.mark (id) VALUES ($1)").bind(mark).execute(&app.pool).await?;
+        // A mark of this database that a stopped try left is as good as the one that was read.
+        let same = last == read
+            || match last {
+                Some(m) => knows(&app.pool, m).await?,
+                None => true,
+            };
+        if !same || !place(&app, mark, Under { before: last, asks: vec![] }, tag.as_deref()).await? {
+            return Err(Error::conflict("Another copy of this database is still taking payments. Stop it, and look at the list again."));
+        }
+    }
+    let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/billing/put-back/{id}/go-on"));
+    let tx = &mut change.tx;
+    let actor: Value = caller.actor();
+    let went = sqlx::query("UPDATE billing.put_back SET went_on_at = now(), went_on_by = $2 WHERE id = $1 AND went_on_at IS NULL")
+        .bind(id)
+        .bind(&actor)
+        .execute(&mut **tx)
+        .await?;
+    if went.rows_affected() == 1 {
+        audit(tx, &actor, "billing.went_on", ("put_back", id), None, None, None).await?;
+        event(tx, &actor, "billing.went_on", ("put_back", id), 2, json!({})).await?;
+    }
+    let answer = Answer::unversioned(StatusCode::OK, &now(tx, None).await?)?;
+    change.finish(&app, answer).await
+}

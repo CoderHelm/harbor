@@ -25,7 +25,7 @@ use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
 use super::provider::{self, About, Answer as Said, Ask, Charge, Notice, Outcome, PageNow, Refund as RefundAsk, RefundOutcome, What};
 use super::settings::{self, Club};
-use super::{debts, failures, harbor, matching, pay_links, provider_said, stops, terminals};
+use super::{debts, failures, harbor, matching, pay_links, provider_said, put_back, stops, terminals};
 use crate::app::{App, Job, Work};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
@@ -79,6 +79,9 @@ const PROVIDER: &str = "SELECT id, club_id, provider, key_name, settings FROM bi
 
 /// Saves a question. It is asked after the transaction is saved, with `send`.
 pub async fn question(tx: &mut PgConnection, account: &ProviderAccount, kind: &str, subject: Uuid, what: What) -> Result<Ask> {
+    if matches!(what, What::Charge(_) | What::Refund(_) | What::DeskCharge(_) | What::PayPage(_)) && put_back::is_put_back(tx).await? {
+        return Err(Error::conflict(put_back::STOPPED));
+    }
     let ask = Ask {
         id: Uuid::now_v7(),
         provider_account: account.id,
@@ -179,6 +182,12 @@ pub async fn send(app: &App, ask: Ask) -> Result<()> {
                 return Ok(());
             }
         }
+    }
+    if !put_back::may_leave(app, &ask).await? {
+        let why = put_back::STOPPED.to_string();
+        let said = if ask.what.only_asks() { Said::Unknown { why } } else { Said::Refused { why } };
+        record(app.clone(), Heard { ask, said }).await?;
+        return Ok(());
     }
     match app.work {
         // Nothing leaves a copy of the demo, so its pretend provider answers right here.
@@ -281,8 +290,8 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
         said => said,
     };
     match (&h.ask.what, said) {
-        (What::Charge(_) | What::ChargeState(_), said) => Box::pin(charge_said(&mut tx, subject, said)).await?,
-        (What::Refund(_) | What::RefundState(_), said) => Box::pin(refund_said(&mut tx, subject, said)).await?,
+        (What::Charge(_) | What::ChargeState(_) | What::FindCharge(_), said) => Box::pin(charge_said(&mut tx, subject, said)).await?,
+        (What::Refund(_) | What::RefundState(_) | What::FindRefund(_), said) => Box::pin(refund_said(&mut tx, subject, said)).await?,
         (What::StorePage(_), Said::Page { url, provider_ref }) => {
             sqlx::query("UPDATE billing.method_setup SET state = 'ready', url = $2, provider_ref = $3, updated_at = now() WHERE id = $1 AND state = 'asked'")
                 .bind(subject)
@@ -417,6 +426,10 @@ fn old(asked_at: DateTime<Utc>) -> bool {
 /// Gives back the question it asked, if any.
 async fn again(app: &App, id: Uuid, anew: bool) -> Result<Option<Uuid>> {
     let mut tx = app.pool.begin().await?;
+    let only_look = put_back::is_put_back(&mut tx).await?;
+    if only_look && anew {
+        return Ok(None);
+    }
     let sql = format!("{PAY} WHERE id = $1 AND state = ANY($2) FOR UPDATE");
     let open: Vec<&str> = if anew { vec!["sent"] } else { vec!["sent", "unknown", "pending"] };
     let pay: Option<Pay> = sqlx::query_as(fixed(sql)).bind(id).bind(&open).fetch_optional(&mut *tx).await?;
@@ -449,7 +462,11 @@ async fn again(app: &App, id: Uuid, anew: bool) -> Result<Option<Uuid>> {
             scheduled: scheduled(&pay.cause),
         };
         let account = where_it_was_asked(&mut tx, account, id).await?;
-        let (kind, what) = if anew { ("charge", What::Charge(charge)) } else { ("charge_state", What::ChargeState(charge)) };
+        let (kind, what) = match (anew, only_look) {
+            (true, _) => ("charge", What::Charge(charge)),
+            (_, true) => ("find_charge", What::FindCharge(charge)),
+            _ => ("charge_state", What::ChargeState(charge)),
+        };
         question(&mut tx, &account, kind, id, what).await?
     } else {
         #[derive(FromRow)]
@@ -473,13 +490,22 @@ async fn again(app: &App, id: Uuid, anew: bool) -> Result<Option<Uuid>> {
         };
         let refund = RefundAsk { reference: id, payment_ref, amount_minor, currency, asked_at };
         let account = where_it_was_asked(&mut tx, account, id).await?;
-        let (kind, what) = if anew { ("refund", What::Refund(refund)) } else { ("refund_state", What::RefundState(refund)) };
+        let (kind, what) = match (anew, only_look) {
+            (true, _) => ("refund", What::Refund(refund)),
+            (_, true) => ("find_refund", What::FindRefund(refund)),
+            _ => ("refund_state", What::RefundState(refund)),
+        };
         question(&mut tx, &account, kind, id, what).await?
     };
     tx.commit().await?;
     let asked = ask.id;
     send(app, ask).await?;
     Ok(Some(asked))
+}
+
+/// Asks about one payment or refund that nobody heard back about.
+pub(super) async fn what_became_of(app: &App, id: Uuid) -> Result<()> {
+    Box::pin(again(app, id, false)).await.map(|_| ())
 }
 
 /// How long a person waits for a card reader to say what became of a payment.
@@ -600,6 +626,9 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
         token_ref: String,
         payer_ref: Option<String>,
         kind: String,
+    }
+    if put_back::is_put_back(tx).await? {
+        return Ok(Began::No(put_back::STOPPED));
     }
     if !may_charge(tx, payer.id).await? {
         return Ok(Began::No(NOT_OURS));
@@ -745,7 +774,7 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 .execute(&mut *tx)
                 .await?;
             item_said(tx, &pay, "declined", Some(why)).await?;
-            if ![NOT_OURS, HELD, SETTLED].contains(&why.as_str()) {
+            if ![NOT_OURS, HELD, SETTLED, put_back::STOPPED].contains(&why.as_str()) {
                 failures::note(tx, &pay, failures::Heard { kind: "declined", code: "provider", answer_by: None }).await?;
             }
             return debts::look(tx, &club, payer.id).await;

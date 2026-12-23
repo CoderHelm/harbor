@@ -132,6 +132,16 @@ test("the worker can send the payments of a monthly run and take in the answers"
   assert.ok(may("s3:GetObject").includes("/payments/answers/*"));
 });
 
+test("what was asked of a payment provider last outlives the database, and is asked for before every payment", () => {
+  for (const role of ["ApiRole", "WorkerRole"]) for (const action of ["s3:GetObject", "s3:PutObject"]) {
+    const may = where(t.Resources[role].Properties.Policies, "HoldsOne").flatMap((p) => p.PolicyDocument.Statement).filter((s) => [s.Action].flat().includes(action));
+    assert.ok(text(may).includes("/asked/*"), `${role} ${action}`);
+  }
+  for (const [id, role] of of("AWS::IAM::Role")) for (const s of statements(role)) assert.ok(![s.Action].flat().includes("s3:DeleteObject") || !text(s.Resource).includes("/asked/"), id);
+  assert.ok(!t.Resources.Files.Properties.LifecycleConfiguration.Rules.some((r) => text(r).includes("asked")));
+  for (const id of ["Api", "Worker"]) assert.deepEqual(t.Resources[id].Properties.Environment.Variables.HARBOR_FROM_SNAPSHOT, { Ref: "RestoreFromSnapshot" });
+});
+
 test("photos can be stored, shown and replaced, and go with a copy of the demo", () => {
   const may = (role) => statements(t.Resources[role]).filter((s) => [s.Resource].flat().some((r) => text(r).includes("/photos/*"))).flatMap((s) => s.Action).toSorted();
   assert.deepEqual([...new Set(may("ApiRole"))], ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"]);
