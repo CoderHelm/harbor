@@ -169,7 +169,7 @@ pub struct OutsideBooking {
 pub async fn gone(tx: &mut PgConnection, by: &By, kind: &str, record: Uuid) -> Result<()> {
     match kind {
         "pattern" => {
-            sqlx::query("UPDATE bookings.pattern SET ends_on = greatest(starts_on, current_date - 1), version = version + 1, updated_at = now() WHERE id = $1 AND NOT makes")
+            sqlx::query("UPDATE bookings.pattern SET ends_on = greatest(starts_on, platform.today(club_id) - 1), version = version + 1, updated_at = now() WHERE id = $1 AND NOT makes")
                 .bind(record)
                 .execute(tx)
                 .await?;

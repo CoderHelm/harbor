@@ -282,7 +282,7 @@ pub struct Outside {
 pub async fn pays_from_outside(db: &mut PgConnection, club: Uuid, people: &[Uuid]) -> Result<Option<Outside>> {
     Ok(sqlx::query_as(
         "SELECT w.name, w.company_id IS NOT NULL AS company FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id
-         WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND (w.person_id = ANY($2)) IS NOT TRUE AND platform.runner($1, 'payments', w.person_id) = 'there'
+         WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= (SELECT platform.today($1))) AND (w.person_id = ANY($2)) IS NOT TRUE AND platform.runner($1, 'payments', w.person_id) = 'there'
            AND (o.person_id = ANY($2) OR EXISTS (SELECT 1 FROM memberships.membership_person p WHERE p.membership_id = m.id AND p.person_id = ANY($2) AND p.ends_on IS NULL))
          ORDER BY 1 LIMIT 1",
     )
@@ -323,9 +323,9 @@ pub async fn payers(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<
         "SELECT w.payer AS id, w.person_id, w.name, CASE WHEN w.collect = 'invoice' THEN 'invoice' WHEN t.id IS NULL THEN 'missing' ELSE 'unproven' END AS state, t.label,
            r.reason, r.actor ->> 'name' AS reason_by
          FROM (SELECT DISTINCT w.payer, w.account_id, w.person_id, w.name, w.sorted_by, w.collect FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id
-             JOIN catalog.plan c ON c.id = m.plan_id WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND c.billing_cadence <> 'once'
+             JOIN catalog.plan c ON c.id = m.plan_id WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= (SELECT platform.today($1))) AND c.billing_cadence <> 'once'
                AND (SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on IS NULL) > 0) w
-         LEFT JOIN billing.payment_method t ON t.account_id = w.account_id AND t.is_default AND t.ended_at IS NULL AND (t.expires_on IS NULL OR t.expires_on >= current_date) AND w.collect <> 'invoice'
+         LEFT JOIN billing.payment_method t ON t.account_id = w.account_id AND t.is_default AND t.ended_at IS NULL AND (t.expires_on IS NULL OR t.expires_on >= (SELECT platform.today($1))) AND w.collect <> 'invoice'
          LEFT JOIN platform.move_reason r ON r.move_id = $2 AND r.about = 'payer' AND r.key = w.payer::text AND r.ended_at IS NULL
          ORDER BY t.id IS NOT NULL, w.sorted_by, w.payer",
     )
@@ -360,7 +360,7 @@ pub struct ClassKind {
 pub async fn classes(db: &mut PgConnection, club: Uuid, source: Option<&str>) -> Result<Vec<ClassKind>> {
     Ok(sqlx::query_as(
         "WITH ahead AS (SELECT * FROM bookings.session WHERE club_id = $1 AND starts_at > now() AND state = 'published' AND offering_id IS NULL),
-           weekly AS (SELECT * FROM bookings.pattern WHERE club_id = $1 AND offering_id IS NULL AND (ends_on IS NULL OR ends_on >= current_date)),
+           weekly AS (SELECT * FROM bookings.pattern WHERE club_id = $1 AND offering_id IS NULL AND (ends_on IS NULL OR ends_on >= (SELECT platform.today($1)))),
            late AS (SELECT coalesce(t.target_id, s.activity_id) AS activity_id FROM platform.incoming_change c
              LEFT JOIN platform.import_record t ON t.source = c.source AND t.file = 'class_types' AND t.source_key = c.values ->> 'class_type_id'
              LEFT JOIN platform.import_record x ON x.source = c.source AND x.file = 'class_sessions' AND x.source_key = c.values ->> 'session_id'

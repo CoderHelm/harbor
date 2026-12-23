@@ -203,7 +203,8 @@ pub async fn tidewater(app: &App) -> Result<()> {
         ids.insert(photo.word, id);
     }
     let kinds = by_code(&mut tx).await?;
-    let mut d = Demo { db: &mut tx, kinds, ids, writer: kofi, second: petra, today: Utc::now().date_naive() };
+    let today = super::today(&mut tx, &[]).await?;
+    let mut d = Demo { db: &mut tx, kinds, ids, writer: kofi, second: petra, today };
     Box::pin(sold(&mut d)).await?;
     Box::pin(rules(&mut d)).await?;
     Box::pin(paperwork(&mut d)).await?;
