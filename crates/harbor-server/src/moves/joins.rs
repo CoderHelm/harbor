@@ -193,7 +193,7 @@ pub async fn owed_ahead(db: &mut PgConnection, club: Uuid, through: &HashMap<Uui
         if ids.is_empty() {
             break;
         }
-        let owed = owed::owed(db, club, month, Since::LastBilled, Some(&ids)).await?;
+        let owed = owed::owed(db, club, month, Since::AnySystem, Some(&ids)).await?;
         let ahead = |o: &Owed| o.what == owed::For::Plan && o.from > today && o.from >= month && through.get(&o.membership_id).is_some_and(|t| o.from <= *t);
         out.extend(owed.into_iter().filter(ahead));
         month = month + Months::new(1);

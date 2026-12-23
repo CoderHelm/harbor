@@ -506,9 +506,23 @@ impl Mover {
         format!("/v1/moves/{}", self.leads("POST", "/v1/moves", body).await["id"].as_str().unwrap())
     }
 
+    /// Says that nobody shares a bill, when no file does.
+    async fn nobody_shares(&self) {
+        let last: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM platform.import_batch WHERE source = 'old' AND state = 'done' AND whole AND platform.shares_open('old') = 'not_said' ORDER BY finished_at DESC, id DESC LIMIT 1",
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .unwrap();
+        if let Some(last) = last {
+            self.leads("POST", &format!("/v1/imports/{last}/nobody-shares"), json!({ "name": "Rosa Hale" })).await;
+        }
+    }
+
     /// Switches a club or some people. Nobody is charged by it.
     pub async fn turn(&self, body: Value) -> String {
         let path = self.the_move().await;
+        self.nobody_shares().await;
         if body["what"] == "club" {
             for gate in ["data", "billing", "payments", "staff", "back"] {
                 self.leads("PUT", &format!("{path}/gates/{gate}/pass"), json!({ "reason": "This is only a test club." })).await;
@@ -528,8 +542,14 @@ impl Mover {
         if !open.is_empty() {
             self.leads("PUT", &format!("{turn}/unbilled"), json!({ "memberships": open, "reason": "They stopped before the first" })).await;
         }
-        let payers = self.lead.get(&format!("{turn}/payers")).await.body.as_array().unwrap().len();
-        send(&self.lead, "POST", &format!("{turn}/confirm"), json!({ "payers": payers }), None).await
+        let payers = json!({ "payers": self.lead.get(&format!("{turn}/payers")).await.body.as_array().unwrap().len() });
+        self.leads("POST", &format!("{turn}/off"), payers.clone()).await;
+        // As if the last complete export was made after that.
+        sqlx::query("UPDATE platform.import_batch SET taken_at = clock_timestamp(), created_at = clock_timestamp() WHERE state = 'done' AND whole")
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        send(&self.lead, "POST", &format!("{turn}/confirm"), payers, None).await
     }
 
     /// Goes through the switch of the whole club as far as it lets us.

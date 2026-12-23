@@ -225,7 +225,7 @@ async fn uploaded_files_go_after_a_week(pool: PgPool) {
 async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: PgPool) {
     let app = app(pool.clone());
     let boss = with_key(&app, &["imports.run", "people.read"]).await;
-    let text = "Member ID,First Name,Last Name,Email,Membership Type,Start Date,Dues,Membership Status\n1,Ada,Moss,ada@example.com,Swim,01/15/2030,$80.00,Active\n2,Ben,Reed,,Swim,02/01/2030,free,Active\n3,Cy,Ito,,Swim,02/01/2030,$80.00,Trial\n";
+    let text = "Member ID,First Name,Last Name,Email,Membership Type,Start Date,Dues,Membership Status,Paid Through\n1,Ada,Moss,ada@example.com,Swim,01/15/2030,$80.00,Active,02/14/2030\n2,Ben,Reed,,Swim,02/01/2030,free,Active,\n3,Cy,Ito,,Swim,02/01/2030,$80.00,Trial,\n";
     let bring = async |name: &str| {
         let made = boss.send("POST", "/v1/imports", Some(json!({ "files": [{ "name": name, "size": text.len() }] }))).await;
         assert_eq!(made.status, 201, "{}", made.body);

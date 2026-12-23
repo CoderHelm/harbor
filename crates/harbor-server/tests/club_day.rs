@@ -215,7 +215,10 @@ async fn a_freeze_that_is_brought_along_is_settled_today(pool: PgPool, zone: &st
     let files = common::folder(&[
         ("clubs", &format!("id,name,time_zone,currency,country\nC1,Tidewater North,{zone},USD,US\n")),
         ("plans", "id,name,billing_cadence\nL1,One Club,monthly\n"),
-        ("memberships", "id,plan_id,club_id,payer_person_id,state,starts_on,amount,currency\nM1,L1,C1,P1,frozen,2024-01-01,49.00,USD\n"),
+        (
+            "memberships",
+            "id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\nM1,L1,C1,P1,frozen,2024-01-01,2024-01-31,49.00,USD\n",
+        ),
         ("membership_people", "id,membership_id,person_id\nMP1,M1,P1\n"),
         ("freezes", "id,membership_id,starts_on\nF1,M1,2024-02-01\n"),
     ]);

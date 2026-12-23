@@ -41,13 +41,13 @@ impl Moved {
         for plan in plans {
             files[0] += &format!("{plan},{plan},,monthly,,,1\n");
         }
-        let mut n = 0;
+        let (mut n, billed) = (0, day() - Duration::days(1));
         for (many, plan, club, days, amount) in joined {
             for _ in 0..*many {
                 n += 1;
                 let (starts, currency) = (day() - Duration::days(*days + n), if *club == "C1" { "USD" } else { "EUR" });
                 files[1] += &format!("P{n},Member,Number{n},1990-01-02\n");
-                files[2] += &format!("M{n},{plan},{club},P{n},active,{starts},,,,{amount},{currency}\n");
+                files[2] += &format!("M{n},{plan},{club},P{n},active,{starts},,,{billed},{amount},{currency}\n");
             }
         }
         let [plans, people, memberships] = files;

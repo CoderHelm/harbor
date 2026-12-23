@@ -296,6 +296,12 @@ impl FileCheck<'_> {
         for row in back {
             let message = format!("Line {} is about the same and does not agree, so neither is loaded. Keep the one that is right.", doubled[&row.line]);
             self.report(Severity::Refused, Some(row.line), Some(&row.id), None, message);
+            if self.spec.name == "balances" {
+                let amount = money::format(row.values["amount"].as_i64().unwrap_or_default(), row.text("currency").unwrap_or_default());
+                let texts = self.spec.columns.iter().filter_map(|c| Some((c.name, row.text(c.name)?)));
+                let raw = texts.chain([("amount", amount.as_str())]).collect();
+                self.remember(row.line, &row.id, Some(&raw));
+            }
         }
     }
 

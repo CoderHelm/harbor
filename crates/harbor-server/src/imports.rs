@@ -934,8 +934,10 @@ async fn load_chunk(
         // Whoever pays what is left has no part of their own, so the membership stands for the row.
         let membership = row.text("membership_id").and_then(|m| links.0.get("memberships")?.get(m)).copied();
         let own = is_own(row);
-        // Once the membership has another payer, the same row needs a part of its own.
-        let found = here.get(&row.id).filter(|h| w.spec.name != "membership_payers" || own == (Some(h.target) == membership));
+        // Once the membership has another payer, the same row needs a part of its own. And that the membership is here does
+        // not mean that this row came before.
+        let same_part = |h: &&Here| own == (Some(h.target) == membership) && !(own && h.fingerprint.is_none());
+        let found = here.get(&row.id).filter(|h| w.spec.name != "membership_payers" || same_part(h));
         let mut what = fate(w.source, w.spec.name, found, &fingerprint, overwrite);
         match around.stands.of(w.spec.name, row) {
             Stand::NotChosen => {
@@ -2220,11 +2222,20 @@ fn by_word(skipped: &[Skipped]) -> Vec<SkippedRows> {
     all
 }
 
-/// A refusal without the value it names, which is another one in every row.
+/// A refusal without the value and the line it names, which are others in every row.
 fn in_common(message: &str) -> String {
+    let words = message.split(' ').scan(false, |line, w| {
+        let number = std::mem::replace(line, w.eq_ignore_ascii_case("line"));
+        Some(if number && w.starts_with(|c: char| c.is_ascii_digit()) {
+            format!("...{}", w.trim_start_matches(|c: char| c.is_ascii_digit()))
+        } else {
+            w.into()
+        })
+    });
+    let message = words.collect::<Vec<_>>().join(" ");
     let parts: Vec<&str> = message.split('"').collect();
     if parts.len().is_multiple_of(2) {
-        return message.into();
+        return message;
     }
     parts.iter().enumerate().map(|(n, p)| if n % 2 == 1 { "\"...\"" } else { p }).collect()
 }

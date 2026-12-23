@@ -535,6 +535,8 @@ async fn what_the_old_system_really_took_is_held_against_what_harbor_would(pool:
     f[4].1 += &format!("T3x,P3,C1,adyen,TOK3x,SHOP3,card,Visa ending 2003,2003,false,{ACCOUNT}\n");
     f.push(("price_changes", format!("id,membership_id,starts_on,ends_on,amount,currency\nF6,M6,{last},{before},0,USD\n")));
     f[5].1 += &format!("Y7,P7,C1,M7,{},{},{before},card,recurring,paid,387.00,USD,T7,adyen,OLD7\n", first - Months::new(3), first - Months::new(3));
+    // Less than the whole price looks like a shared bill, and the files say that it was none.
+    f.push(("membership_payers", "id,membership_id,person_id,company_id,pays,amount,currency,percent\nW2,M2,P2,,rest,,,\n".into()));
     let m = moved(app(pool), f, 7).await;
     m.fake.holds(ACCOUNT, "SHOP3", "TOK3x", "2003");
     m.proved().await;
@@ -1833,9 +1835,10 @@ async fn another_run(m: &adyen_help::Mover) {
 async fn whoever_paid_the_old_system_first_is_held_back_and_listed(pool: PgPool) {
     let m = moved(app(pool), files(4), 4).await;
     m.proved().await;
-    // It ran after its last files and before somebody said that it was off.
-    let early = chrono::Utc::now();
     assert_eq!(m.take_over().await.status, StatusCode::OK);
+    // It ran after its last files and before Harbor began to charge.
+    let files: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT max(taken_at) FROM platform.import_batch").fetch_one(&m.pool).await.unwrap();
+    let early = files + chrono::Duration::milliseconds(1);
     // Long before the files, which have it.
     let known = early - chrono::Duration::days(20);
     for _ in 0..2 {

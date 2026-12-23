@@ -12,6 +12,9 @@ const cut = (shown: Element, high: number) => {
   return { top: Math.round(top), high: (ends.length ? Math.max(...ends) : high) + 16 };
 };
 
+/** Hides what lies over the page, or shows it again. The page allows no style element of a test. */
+const seen = (visibility: string) => document.querySelectorAll<HTMLElement>(".toast, .skip").forEach((e) => { e.style.visibility = visibility; });
+
 /** Takes `move-<name>` in light and dark, narrow and at twice the size, as `docs/contributing/writing-docs.md` asks for. */
 export async function picture(on: Page, folder: string, name: string, { part, high = 800, tall = 1100 }: Shows) {
   mkdirSync(folder, { recursive: true });
@@ -21,7 +24,7 @@ export async function picture(on: Page, folder: string, name: string, { part, hi
   for (const colorScheme of ["light", "dark"] as const) {
     await on.emulateMedia({ colorScheme });
     await on.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); scrollTo(0, 0); });
-    const quiet = await on.addStyleTag({ content: ".toast, .skip { visibility: hidden; }" });
+    await on.evaluate(seen, "hidden");
     // A box over the page stays where the window is, so only the page itself is taken in full.
     const over = part ? await part(on).evaluate((e) => Boolean(e.closest("dialog, .drawer"))) : false;
     let clip;
@@ -35,7 +38,7 @@ export async function picture(on: Page, folder: string, name: string, { part, hi
       clip = { x: 0, y: from.top, width, height: from.high };
     }
     const png = (await on.screenshot({ clip, fullPage: !over })).toString("base64");
-    await quiet.evaluate((style: Element) => style.remove());
+    await on.evaluate(seen, "");
     const webp = await encoder.evaluate(async (data) => {
       const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
       const canvas = Object.assign(document.createElement("canvas"), { width: bitmap.width, height: bitmap.height });

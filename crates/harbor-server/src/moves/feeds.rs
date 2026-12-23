@@ -255,6 +255,10 @@ pub async fn put(app: &App, source: &str, files: &Folder, whole: bool, taken_at:
 }
 
 async fn collect(app: &App) -> Result<()> {
+    // A copy of the demo has no such folder, and nobody sends it anything.
+    if app.place.is_some() {
+        return Ok(());
+    }
     let mut folders: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let there: Vec<String> = match &app.team {
         None => app.files.list(INCOMING).await?,

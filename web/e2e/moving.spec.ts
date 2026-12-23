@@ -217,7 +217,7 @@ test("a program sends a delivery with the commands of the guide", async ({ baseU
   const run = async (script: string, more = {}) =>
     (await promisify(execFile)("bash", ["-euo", "pipefail", "-c", script], { cwd: folder, env: { ...process.env, HARBOR: baseURL, HARBOR_KEY: key, ...more } })).stdout;
 
-  const ID = (await run(`${pack}${announce}${put}${there} >/dev/null\necho "$ID"`)).trim();
+  const ID = (await run(`{ ${pack}${announce}${put}${there}} >/dev/null\necho "$ID"`)).trim();
   await expect.poll(async () => JSON.parse(await run(look!, { ID })), { timeout: 60_000 }).toEqual({ state: "done", held_why: [], failure: null });
 
   let sent: { key?: unknown; size: number; method?: string } | undefined;

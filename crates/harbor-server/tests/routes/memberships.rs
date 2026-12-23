@@ -11,7 +11,7 @@ pub fn routes() -> Vec<Route> {
     let other = "0190a000-0000-7000-8000-000000000001";
     vec![
         ("previewMembership", May("memberships.write", Named), sell()),
-        ("listPlansForSale", May("memberships.write", Named), json!({ "club_id": NOBODY })),
+        ("listPlansForSale", May("memberships.write", Named), json!(format!("club_id={NOBODY}"))),
         ("joinMembership", May("memberships.write", Named), sell()),
         ("readMembership", May("memberships.read", Its), none()),
         ("previewMembershipChange", May("memberships.write", Its), json!({ "kind": "cancel" })),

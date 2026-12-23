@@ -69,6 +69,8 @@ const FREE: &[&str] = &[
     "POST /v1/feeds/{source}/connection",
     "PUT /v1/feeds/{source}/connection",
     "POST /v1/imports/{id}/never-billed",
+    // Everything that is ready is published once. The second time nothing is left.
+    "POST /v1/prices-for-new-members/publish",
     "POST /v1/imports/{id}/nobody-shares",
     // Looking at stored ways to pay and asking for new ones. The provider is asked, and nobody is charged.
     "POST /v1/billing/provider-accounts/{id}/test",
@@ -333,5 +335,5 @@ fn a_secret_in_an_answer_is_marked() {
         }
     }
     assert_eq!(open, Vec::<String>::new(), "make it a change::Secret, so it is not kept with the answer");
-    assert_eq!(marked, 8);
+    assert_eq!(marked, 9);
 }

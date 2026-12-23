@@ -78,7 +78,7 @@ pub fn folder(files: &[(&str, &str)]) -> Folder {
 /// Puts the payments of every club in the hands of another system, or gives them back to Harbor.
 pub async fn charged_elsewhere(pool: &PgPool, elsewhere: bool) {
     let sql = if elsewhere {
-        "INSERT INTO platform.run_by (id, club_id, area, runner) SELECT gen_random_uuid(), id, 'payments', 'there' FROM platform.club"
+        "INSERT INTO platform.run_by (id, club_id, area, runner) SELECT gen_random_uuid(), id, 'payments', 'there' FROM platform.club ON CONFLICT DO NOTHING"
     } else {
         "DELETE FROM platform.run_by WHERE area = 'payments'"
     };

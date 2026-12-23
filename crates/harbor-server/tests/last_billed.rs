@@ -6,7 +6,7 @@ mod common;
 
 use billing_help::{EVERYTHING, World, month};
 use chrono::{Days, Months, NaiveDate};
-use common::{actor, app, day, folder, someone, with_key};
+use common::{actor, app, day, folder, someone, with_person};
 use harbor::app::{App, Job};
 use harbor::imports::{Import, run_folder};
 use harbor_core::check::Folder;
@@ -60,6 +60,15 @@ async fn the_first_run_charges_nothing_that_the_other_system_took(pool: PgPool) 
     let (first, last) = month();
     let (long_ago, before) = (first - Months::new(5), first - Days::new(1));
     let through = last.to_string();
+    // Harbor bills this club already, before any member comes from another system.
+    let mut only = files(&[]);
+    only.retain(|name, _| name == "clubs.csv" || !name.ends_with(".csv"));
+    load(&app, &only).await;
+    let club = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&pool).await.unwrap();
+    let w = World { app: app.clone(), pool: pool.clone(), desk: with_person(&app, EVERYTHING).await, club, accounts: vec![] };
+    w.set(json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })).await;
+    w.billed().await;
+
     let done = load(
         &app,
         &files(&[
@@ -79,9 +88,6 @@ async fn the_first_run_charges_nothing_that_the_other_system_took(pool: PgPool) 
     assert!(why[0].1.contains("Send the last day your current system billed"), "{}", why[0].1);
     assert!(why[1].1.contains("Cleo Hart"), "{}", why[1].1);
 
-    let club = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&pool).await.unwrap();
-    let w = World { app: app.clone(), pool: pool.clone(), desk: with_key(&app, EVERYTHING).await, club, accounts: vec![] };
-    w.set(json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })).await;
     w.billed().await;
     w.sound().await;
     let bills: Vec<(String, i64)> = sqlx::query_as(
@@ -104,12 +110,16 @@ async fn that_somebody_was_never_billed_is_said_by_a_person_for_each(pool: PgPoo
         boss.send("POST", &format!("/v1/imports/{id}/never-billed"), Some(json!({ "name": name, "memberships": about }))).await
     };
 
-    // A delivery that was checked and waits.
-    let choice = json!({ "every_minutes": 5, "full_every_days": 1, "shrink_percent": 20, "stopped": false });
-    assert_eq!(boss.send("PUT", "/v1/feeds/old", Some(choice)).await.status, 200);
-    let at = harbor::moves::feeds::put(&app, "old", &two(long_ago), true, Some(chrono::Utc::now())).await.unwrap();
-    app.run(Job::Follow, None).await.unwrap();
-    let id: Uuid = sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE name = $1").bind(at).fetch_one(&pool).await.unwrap();
+    // An import that was checked and waits.
+    let sent: Vec<(String, Vec<u8>)> = two(long_ago).into_iter().collect();
+    let list: Vec<_> = sent.iter().map(|(name, bytes)| json!({ "name": name, "size": bytes.len() })).collect();
+    let made = boss.send("POST", "/v1/imports", Some(json!({ "files": list }))).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let id: Uuid = made.body["id"].as_str().unwrap().parse().unwrap();
+    for (n, (_, bytes)) in sent.into_iter().enumerate() {
+        app.files.put(&format!("imports/{id}/{n}"), bytes).await.unwrap();
+    }
+    assert_eq!(boss.send("POST", &format!("/v1/imports/{id}/check"), None).await.status, 202);
     app.run(Job::Check(id), None).await.unwrap();
     let read = async || boss.get(&format!("/v1/imports/{id}")).await.body;
     let waits = read().await;
@@ -123,6 +133,7 @@ async fn that_somebody_was_never_billed_is_said_by_a_person_for_each(pool: PgPoo
     assert_eq!((said.status.as_u16(), &said.body["state"], names(&said.body)), (200, &json!("checking"), vec!["Cleo Hart".to_string()]), "{}", said.body);
     app.run(Job::Check(id), None).await.unwrap();
     assert_eq!(names(&read().await), ["Cleo Hart"], "an answer holds for the one it names");
+    assert_eq!(boss.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
     app.run(Job::Load(id), None).await.unwrap();
     let held = async || held(&pool).await.into_iter().map(|h| h.0).collect::<Vec<_>>();
     assert_eq!(held().await, ["Ben"]);

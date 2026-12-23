@@ -207,7 +207,8 @@ async fn let_charge(boss: &Client, path: &str, payers: i64) -> common::Reply {
         .unwrap();
     let (id, turn) = path.strip_prefix("/v1/moves/").and_then(|p| p.split_once("/turns/")).unwrap();
     let club = boss.get(&format!("/v1/moves/{id}")).await.body["club_id"].as_str().unwrap().to_string();
-    if boss.get(&format!("/v1/clubs/{club}/moving/open?turn={turn}")).await.body != json!([]) {
+    let open = boss.get(&format!("/v1/clubs/{club}/moving/open?turn={turn}")).await.body;
+    if open.as_array().unwrap().iter().any(|o| o["accepted_by"].is_null()) {
         let early = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": payers }))).await;
         assert_eq!(early.status, 409, "their ways to pay are not proved: {}", early.body);
         accept(boss, id, turn).await;
@@ -387,6 +388,13 @@ fn of_ways(i: &Value) -> (Value, Value, Value) {
 async fn an_import_brings_the_first_ways_to_pay_of_a_club_and_changes_none_that_harbor_charges(pool: PgPool) {
     let app = app(pool.clone());
     let boss = someone(&app, ALL).await;
+    // Harbor bills both clubs already, before any member comes from another system.
+    let mut only = clubs(&[]);
+    only.retain(|name, _| name == MANIFEST || name == "clubs.csv");
+    load(&app, &only).await;
+    for key in ["N", "S"] {
+        bill_month(&app, id(&pool, "clubs", key).await, month(0)).await;
+    }
     let first = load(&app, &clubs(&[])).await;
     assert_eq!(of_ways(&json!(first)), (json!(3), json!(0), json!(0)));
     let was = ways(&pool).await;
@@ -2727,12 +2735,21 @@ async fn a_payer_with_a_balance_in_two_files_is_asked_about(pool: PgPool) {
     pass(&boss, &north).await;
     let of = format!("/v1/imports/{}/balances", load.id);
     let all = boss.get(&of).await.body;
-    let lost = &all[0];
-    assert_eq!((all.as_array().unwrap().len(), &lost["file"], &lost["line"], &lost["amount_minor"]), (1, &json!("shop.csv"), &json!(3), &json!(-750)), "{all}");
-    assert_eq!((&lost["payer"], &lost["harbor_minor"]), (&json!("Ada Moss"), &json!(2_000)), "{all}");
-    assert!(no_switch(&boss, &north).await.contains("shop.csv line 3"));
+    let from = |file: &str| all.as_array().unwrap().iter().find(|b| b["file"] == file).unwrap();
+    let (dues, shop) = (from("dues.csv"), from("shop.csv"));
+    assert_eq!(
+        (all.as_array().unwrap().len(), &shop["line"], &shop["amount_minor"], &shop["amount_text"]),
+        (2, &json!(3), &json!(-750), &json!("-7.50")),
+        "{all}"
+    );
+    assert_eq!((&dues["line"], &dues["amount_minor"], &dues["amount_text"]), (&json!(2), &json!(2_000), &json!("20.00")), "{all}");
+    for lost in [dues, shop] {
+        assert_eq!((&lost["payer"], &lost["harbor_minor"]), (&json!("Ada Moss"), &Value::Null), "Harbor does not choose: {all}");
+    }
     // Both together.
-    assert_eq!(decide(&boss, &of, lost, "by_hand", Some(1_250)).await.status, 200);
+    assert_eq!(decide(&boss, &of, dues, "by_hand", Some(1_250)).await.status, 200);
+    assert!(no_switch(&boss, &north).await.contains("shop.csv line 3"));
+    assert_eq!(decide(&boss, &of, shop, "left_out", None).await.status, 200);
     assert_eq!(opening(&pool, id(&pool, "people", "1").await).await, [(1_250, 1_250)]);
     assert_eq!(turn(&app, &boss, &north, json!({ "what": "club" })).await["state"], "switched");
 }
@@ -3748,9 +3765,9 @@ async fn here_from_now_on(boss: &Client, north: &str, turn: &Value) {
         let ours = json!({ "memberships": ids, "through": null, "reason": "Report 12 has none of them" });
         assert_eq!(boss.send("PUT", &format!("{path}/unbilled"), Some(ours)).await.status, 200);
     }
-    accept(boss, north, turn["id"].as_str().unwrap()).await;
+    settle_who_pays(boss, north).await;
     let payers = boss.get(&format!("{path}/payers")).await.body.as_array().unwrap().len();
-    let done = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": payers }))).await;
+    let done = let_charge(boss, &path, payers as i64).await;
     assert_eq!(done.status, 200, "{}", done.body);
 }
 
@@ -4234,7 +4251,11 @@ async fn what_has_ended_here_is_no_question_and_the_list_names_its_import(pool: 
     assert_eq!((open.len(), &open[0]["from"]), (1, &json!(month(1))), "the next bill would still differ");
     let last_day = month(1) - chrono::Days::new(1);
     alter(&pool, &boss, m4, json!({ "kind": "cancel", "last_day": last_day, "waive": true, "reason": "Moves away" })).await;
-    assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
+    let open = who_pays(&boss, &north).await;
+    assert_eq!((open.len(), &open[0]["says"]), (1, &json!(["ends_here_only"])), "the other system would go on billing");
+
+    sqlx::query("UPDATE memberships.membership SET ends_on = $2 WHERE id = $1").bind(m4).bind(day() - chrono::Days::new(1)).execute(&pool).await.unwrap();
+    assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new(), "over is no question");
 }
 
 /// The export for this month, with m4 in `state` and any other files.
@@ -4255,6 +4276,7 @@ async fn an_export_from_before_the_old_billing_stopped_lets_nobody_be_charged(po
     let (north, path) = before_confirming(&app, &boss).await;
     let list = format!("/v1/moves/{north}/who-pays?turn={}", path.rsplit('/').next().unwrap());
     let old = async || boss.get(&list).await.body["old"].clone();
+    accept(&boss, &north, path.rsplit('/').next().unwrap()).await;
     assert!(not_confirmed(&boss, &path, 2).await.starts_with("Say first that your current system bills none of them"));
     assert_eq!(old().await, Value::Null);
 
@@ -4267,7 +4289,7 @@ async fn an_export_from_before_the_old_billing_stopped_lets_nobody_be_charged(po
     assert_eq!(old().await, json!(no));
 
     // Fay was frozen there after the last export. Only the new one has it.
-    let freeze = format!("id,membership_id,starts_on,ends_on\nf1,m4,{},\n", month(0));
+    let freeze = format!("id,membership_id,starts_on,ends_on\nf1,m4,{},\n", day());
     load(&app, &export_m4("frozen", &[("freezes", &freeze)])).await;
     assert_eq!(old().await, Value::Null);
     let no = not_confirmed(&boss, &path, 2).await;
@@ -4277,7 +4299,6 @@ async fn an_export_from_before_the_old_billing_stopped_lets_nobody_be_charged(po
     let m4 = id(&pool, "memberships", "m4").await;
     let freeze = json!({ "kind": "freeze", "freeze_kind": "medical", "on": day(), "until": null, "reason": "As in the other system" });
     alter(&pool, &boss, m4, freeze).await;
-    sqlx::query("UPDATE memberships.membership_freeze SET starts_on = $2 WHERE membership_id = $1").bind(m4).bind(month(0)).execute(&pool).await.unwrap();
     assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
 
     // These files do not say when they were made, so whoever confirms has to.

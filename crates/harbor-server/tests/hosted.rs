@@ -503,10 +503,9 @@ async fn a_copy_connects_to_no_database_and_calls_no_address(pool: PgPool) {
     job(&demo, &place, Job::Follow).await;
     let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.connection WHERE asked IS NOT NULL").fetch_one(&place.pool).await.unwrap();
     assert_eq!(asked, 0);
-    for files in [&main.files, &place.files] {
-        for folder in ["reading/", "updates/requests/"] {
-            assert_eq!(files.list(folder).await.unwrap(), Vec::<String>::new(), "{folder}");
-        }
+    for folder in ["reading/", "updates/requests/"] {
+        assert_eq!(main.files.list(folder).await.unwrap(), Vec::<String>::new(), "{folder}");
+        assert!(place.files.list(folder).await.is_err(), "a copy may not even look there: {folder}");
     }
     end(&main).await;
 }
@@ -797,9 +796,10 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         let asks = if let PersonOnly(inside) = asks { &**inside } else { asks };
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
         // What a club decides about its billing and its move asks for the same, and can be tried in a copy. So can a
-        // new club, card readers and the test of a connection.
+        // new club, card readers and the test of a connection. The address databases are read from is refused in words of
+        // its own, which `a_copy_connects_to_no_database_and_calls_no_address` looks at.
         if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _))
-            || ["/v1/clubs/", "/v1/moves/", "/v1/terminals/", "/v1/billing/"].iter().any(|of| path.starts_with(of))
+            || ["/v1/clubs/", "/v1/moves/", "/v1/terminals/", "/v1/billing/", "/v1/connections/"].iter().any(|of| path.starts_with(of))
             || *name == "addClub"
         {
             continue;
