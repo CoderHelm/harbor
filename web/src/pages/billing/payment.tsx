@@ -91,13 +91,13 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
   if (!p) return <SidePanel title="Payment" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={4} />}</SidePanel>;
   const late = Boolean(p.collects_until) && new Date(p.collects_until!) <= new Date();
   const c = p.currency, left = (p.taken_minor ?? 0) - p.refunded_minor, open = ["sent", "unknown", "pending"].includes(p.state);
-  const refundable = p.state === "paid" && left > 0 && !p.not_confirmed;
+  const refundable = p.state === "paid" && left > 0 && !p.not_confirmed && p.disputes.every((d) => d.state === "won");
   const madeOf: [ReactNode, ReactNode][] = p.paid.map((x) => [<Link key={x.invoice_id} className="link" to={`/invoices/${x.invoice_id}`}>{x.number}</Link>, money(x.amount_minor, c)]);
   if (p.to_credit_minor) madeOf.push(["Kept as credit", money(p.to_credit_minor, c)]);
   const rest = (p.taken_minor ?? 0) - p.paid.reduce((s, x) => s + x.amount_minor, 0) - p.to_credit_minor;
   if (rest > 0) madeOf.push(["Other debt", money(rest, c)]);
   return (
-    <SidePanel title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={!writes ? (open || p.look || refundable) && <WhoCan to={open ? "ask the provider" : p.look && !late ? "mark this as looked at" : "give money back"} needs={["billing.write"]} club={p.club_id} /> :
+    <SidePanel title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={!writes ? (open || p.look || refundable) && <WhoCan to={open ? "ask the provider" : p.look && !late ? "mark this as looked at" : "give money back"} needs={["billing.write"]} club={p.club_id} /> : (open || (p.look && !late) || (decides && p.by_word) || refundable) &&
       <>
         {open && <Button busy={again.isPending} onClick={() => again.mutate()}>Ask the provider</Button>}
         {decides && open && p.look && <Button onClick={() => setLettingGo(true)}>What became of it</Button>}
@@ -106,8 +106,8 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
         {refundable && <Button onClick={() => setRefunding(true)}>Refund</Button>}
       </>
     }>
-      {p.look && <p className="problem">{p.look}</p>}
-      {p.not_confirmed && <p>The provider has not confirmed this payment to Harbor yet, so it cannot be refunded here. It can be given back at the provider directly.</p>}
+      {p.look && <p className="problem says">{p.look}</p>}
+      {p.not_confirmed && <p className="says">The provider has not confirmed this payment to Harbor yet, so it cannot be refunded here. It can be given back at the provider directly.</p>}
       <Facts rows={[
         ["Status", p.state === "declined" || p.state === "unknown" ? <Problem>{paymentWord[p.state]}</Problem> : paymentWord[p.state] ?? p.state],
         ["Why", (["declined", "unknown", "missed"].includes(p.state) || (p.cause === "link" && p.state === "sent")) && tell(p)],
