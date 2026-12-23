@@ -33,7 +33,7 @@ Harbor charges nobody until you say that your current system has stopped. Do thi
 
 ## Days nobody has billed
 
-A bill that falls due around the switch may be made by both systems, or by neither. Harbor lists the days it knows of no bill for.
+A bill that falls due around the switch may be made by both systems, or by neither. Harbor lists the days it knows of no bill for, and every paid membership that came without a last billed day, also when it is paid by the year or frozen.
 
 1. Look each one up in your current system.
 2. Press **Say who**, and choose whether your current system billed it or Harbor should.

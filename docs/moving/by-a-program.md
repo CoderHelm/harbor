@@ -13,7 +13,10 @@ Let a program of yours send each new export to Harbor, which loads what changed.
 
 ## 1. Create a key
 
-Open **Settings**, **API keys**, and make a key that can **Move data in** at every club. It can send files and read what became of them. It cannot switch a club.
+1. Open **Settings**, **API keys**, and make a key that is used for nothing else.
+2. Tick only **Move data in**. With it the key can send files and read what became of them. It cannot switch a club or decide who charges.
+3. Choose every club. One export can hold rows of any of them, so a key for one club is refused.
+4. Choose a last day, at most one year away. Before that day make a new key, put it into your program and turn the old one off.
 
 Say where your Harbor is, and what the key is:
 
@@ -83,16 +86,29 @@ Ask again every few seconds, until `state` is `done`:
 
 ```sh
 curl -sS --fail-with-body "$HARBOR/v1/imports/$ID" \
-  -H "X-Api-Key: $HARBOR_KEY" | jq '{state, held_why, failure}'
+  -H "X-Api-Key: $HARBOR_KEY" |
+  jq '{state, held_why, failure,
+       refused: ([.counts[].refused] | add)}'
 ```
+
+## When a delivery waits for a person
+
+A key never decides anything about money, and it cannot answer a question of Harbor. Let your program tell a person when a delivery is not `done` after an hour, or when rows were refused.
+
+| What the answer says | What waits | Who goes on |
+| --- | --- | --- |
+| `state` is `ready`, and `held_why` has a text | The whole delivery. It looks unusual | A person opens it under **Files**, and loads it or leaves it |
+| `state` is `mapping` | The whole delivery. A column or a word is new | A person opens the import and answers the question |
+| `state` is `done`, and `refused` is not 0 | Only those rows. Everything else is in | A person opens the import and reads why. At a club Harbor charges, that is also where to answer for new memberships that cost something |
+
+An answer about a membership counts from the next delivery on.
 
 ## Troubleshooting
 
 | What happens | What to do |
 | --- | --- |
 | The answer is `403`. | The key cannot move data in, or not at every club. Make another one. |
-| `state` stays `ready`. | `held_why` says what looks unusual. Open it under **Files**, and load it or leave it. |
-| `state` is `mapping`. | A column or a word is new. Open the import and answer the question. |
+| The answer is `401`. | The key was turned off, or its last day is over. Make a new one. |
 | `state` is `failed`. | `failure` says why. |
 | The file is not the size that was announced. | A program wrote to it after it was counted. Pack it and announce it again. |
 | The address no longer works. | The 15 minutes are over. Announce the file again. |

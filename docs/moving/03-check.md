@@ -27,6 +27,8 @@ In the invented files two rows need a decision. Abe Nolan has a birth date that 
 | Hundreds of rows are refused for one reason. | It is nearly always one wrong match. Go back to [Match](02-match.md). |
 | Memberships belong to people who are not on the list. | The export of people was filtered. Ask for everyone. |
 | The same person is there twice. | Decide in your current system which one stays. Harbor does not join people by itself. |
+| New memberships stay out. | Harbor charges this club already, so a person decides about each one that costs something. Open the import and answer under **New memberships Harbor would charge for**. When one may be a membership Harbor has under another number, it shows both. |
+| The last billed day is missing, or earlier than the one Harbor has. | At a club Harbor charges the row stays out, because those days would be billed again. Correct the day in the export. If days were given back, give the member a credit in Harbor. |
 | An email address is not valid. | The person comes over without it, with a warning. Ask them at the desk. |
 
 ## Next steps

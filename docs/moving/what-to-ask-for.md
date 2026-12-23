@@ -62,7 +62,7 @@ A family number for each member, the role of each person in the family, and the 
 
 Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed.
 
-**Why:** The price each member pays often differs from the price list. The last day already billed is what keeps anybody from being charged twice.
+**Why:** The price each member pays often differs from the price list. The last day already billed tells Harbor where to begin. Without it a person has to look up each membership before Harbor may charge. When nothing was billed yet, ask for the day before the membership began.
 
 ### Freezes, with their dates
 

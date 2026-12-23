@@ -10,7 +10,17 @@ Short answers for the people who plan the move, and for members who ask.
 
 ## Double charges
 
-Harbor charges nobody until a person confirms that the old system has stopped, and the database refuses to bill a day twice, whichever system billed it. It cannot stop your old system. That is your part, and it has a line on the [run sheet](run-sheet.md).
+Three things keep a member from paying twice:
+
+- Harbor charges nobody until a person confirms that the old system has stopped.
+- Harbor keeps the last day each membership was billed for. Once Harbor charges a club, no file can move that day back.
+- A membership whose last billed day nobody knows is listed by name, and a person says who billed it before Harbor charges.
+
+Harbor cannot stop your old system, and it believes the days your files say. Stopping the old billing is your part, and it has a line on the [run sheet](run-sheet.md).
+
+## Importing after the switch
+
+You can still load files at a club Harbor charges. A new membership that costs something stays out until a person who signed in says on the import that Harbor should charge for it. [Nobody is billed twice](../spec/05-moving-your-data.md#nobody-is-billed-twice) has every rule.
 
 ## Missed bills
 

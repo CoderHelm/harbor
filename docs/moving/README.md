@@ -9,7 +9,7 @@ also: migrate migration change system cutover plan steps transfer overview
 
 A club moves to Harbor in ten steps. Your current system stays in charge until the ninth, so you can check, prove and rehearse everything first. You can go back until you close the move.
 
-Harbor charges nobody before you have confirmed that your current system has stopped, so that nobody pays twice.
+Harbor charges nobody before you have confirmed that your current system has stopped. From then on no file can make days billable again that were billed before.
 
 ## The ten steps
 

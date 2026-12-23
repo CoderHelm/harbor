@@ -134,7 +134,7 @@ test("a program sends a delivery with the commands of the guide", async ({ baseU
   const [where, pack, announce, put, there, look] = [...guide.matchAll(/```sh\n(.*?)```/gs)].map((m) => m[1]!);
   expect(where).toMatch(/^export HARBOR=\S+\nexport HARBOR_KEY=\S+\n$/);
   const made = await page.request.post("/v1/keys", {
-    headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data: { name: "Nightly export", permissions: ["imports.run"] },
+    headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data: { name: "Nightly export", permissions: ["imports.run"], expires_at: new Date(Date.now() + 90 * 864e5).toISOString() },
   });
   expect(made.status(), await made.text()).toBe(201);
   const { key } = await made.json();
@@ -142,7 +142,7 @@ test("a program sends a delivery with the commands of the guide", async ({ baseU
     (await promisify(execFile)("bash", ["-euo", "pipefail", "-c", script], { cwd: folder, env: { ...process.env, HARBOR: baseURL, HARBOR_KEY: key, ...more } })).stdout;
 
   const ID = (await run(`{ ${pack}${announce}${put}${there}} >/dev/null\necho "$ID"`)).trim();
-  await expect.poll(async () => JSON.parse(await run(look!, { ID })), { timeout: 60_000 }).toEqual({ state: "done", held_why: [], failure: null });
+  await expect.poll(async () => JSON.parse(await run(look!, { ID })), { timeout: 60_000 }).toEqual({ state: "done", held_why: [], failure: null, refused: expect.any(Number) });
 
   let sent: { key?: unknown; size: number; method?: string } | undefined;
   const storage = createServer(async (request, reply) => {
