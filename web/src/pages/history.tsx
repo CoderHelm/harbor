@@ -59,17 +59,18 @@ type Shown = { /** The id of what the page is about. */ here?: string; /** What 
 function Line({ entry: e, zone, here, action, inner, under }: { entry: AuditEntry; zone: string; inner?: boolean; /** The day it stands under, which need not be said again. */ under?: string } & Shown) {
   const [open, setOpen] = useState(false);
   const by = <><Addresses text={e.by} />{e.from && `, ${e.from}`}</>;
-  const there = e.time_zone && stamp(e.occurred_at, e.time_zone, dayIn(e.occurred_at, zone));
+  const at = stamp(e.occurred_at, zone, under);
+  const there = e.time_zone ? stamp(e.occurred_at, e.time_zone, dayIn(e.occurred_at, zone)) : at;
   return (
     <>
       <tr className={inner ? "inner" : undefined}>
-        <td><time dateTime={e.occurred_at}>{stamp(e.occurred_at, zone, under)}</time></td>
+        <td><time dateTime={e.occurred_at}>{at.day ? <>{at.day} <small>{at.time}</small></> : at.time}</time></td>
         <td>
           <Title entry={e} here={here} />
           {e.details.map((d) => <small key={d}><Addresses text={local(d)} /></small>)}
           {e.reason && <small>Reason: <Addresses text={e.reason} /></small>}
           {e.times && <small>{count(e.times)} times within the hour</small>}
-          {there && there !== stamp(e.occurred_at, zone, dayIn(e.occurred_at, zone)) && <small>{there} at {e.club}</small>}
+          {(there.day || there.time !== at.time) && <small>{there.day && `${there.day}, `}{there.time} at {e.club}</small>}
           <small className="by">By {by}</small>
           {e.count && e.part_of && !inner && <TextButton aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Close" : `Show all ${count(e.count)}`}</TextButton>}
           {action?.(e)}

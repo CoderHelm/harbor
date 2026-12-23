@@ -1,7 +1,7 @@
 //! The sentences of the audit log, a file for each area.
 //!
 //! `{name}` is a value of the line, from after the change or else from before it, and `{was.name}` is from before it.
-//! `{person}`, `{with}` and `{subject}` are names as they are today. A part in square brackets is left out when a value
+//! `{person}`, `{with}`, `{subject}` and `{holder}` are names as they are today. A part in square brackets is left out when a value
 //! in it is missing. A filter after a bar says how a value is written.
 
 mod access;
@@ -108,6 +108,8 @@ pub struct Told<'a> {
     pub person: Option<&'a str>,
     pub with: Option<&'a str>,
     pub subject: Option<&'a str>,
+    /// Whose membership it is about.
+    pub holder: Option<&'a str>,
 }
 
 pub struct Said {
@@ -146,7 +148,7 @@ fn plain(text: &str, told: &Told, strict: bool) -> Option<String> {
         match value(name, told) {
             Some(v) => out.push_str(&v),
             None if strict => return None,
-            None if ["person", "with", "payer"].contains(&name) => out.push_str("someone whose record was erased"),
+            None if ["person", "with", "payer", "holder"].contains(&name) => out.push_str("someone whose record was erased"),
             None => out.push_str("something"),
         }
         rest = after;
@@ -165,6 +167,7 @@ fn value(name: &str, told: &Told) -> Option<String> {
     match (path, filter) {
         ("person", "") => told.person.map(Into::into),
         ("with", "") => told.with.map(Into::into),
+        ("holder", "") => told.holder.map(Into::into),
         // Whoever pays is a member or a company.
         ("payer", "") => ["other", "company"].iter().find_map(|k| text(&told.after[k])).or_else(|| told.person.or(told.subject).map(Into::into)),
         (_, "share") => Some(format!("{}%", held.as_i64()? as f64 / 10_000.0)),
@@ -268,7 +271,7 @@ mod tests {
     use super::*;
 
     fn say_it(action: &str, before: Value, after: Value) -> (String, Vec<String>) {
-        let told = Told { before: &before, after: &after, person: Some("Wren Holt"), with: None, subject: Some("Priya Shah") };
+        let told = Told { before: &before, after: &after, person: Some("Wren Holt"), with: None, subject: Some("Priya Shah"), holder: Some("Ada Holt") };
         let said = say(action, &told);
         (said.title, said.details)
     }
@@ -297,6 +300,17 @@ mod tests {
         assert_eq!(say_it("price_increase.committed", json!({}), many).0, "Raised the price of 312 memberships");
         let (_, details) = say_it("person.updated", json!({ "birth_date": "1990-02-03" }), json!({ "birth_date": "1990-03-02" }));
         assert_eq!(details, ["Birth date: 1990-02-03, now 1990-03-02"]);
+    }
+
+    #[test]
+    fn a_part_says_who_pays_and_for_whom() {
+        let part = json!({ "other": "Emeka Abara", "amount_minor": 2000, "currency": "USD", "starts_on": "2030-02-01" });
+        let (title, details) = say_it("bill.split", Value::Null, part);
+        assert_eq!(title, "Agreed that Emeka Abara pays part of the membership of Ada Holt");
+        assert_eq!(details, ["20.00 USD, from 2030-02-01"]);
+        let gone = say_it("bill.split_removed", json!({ "amount_minor": 2000 }), json!({ "company": "Quayside Books" }));
+        assert_eq!(gone.0, "Quayside Books no longer pays part of the membership of Ada Holt");
+        assert_eq!(gone.1, ["Nothing of it was billed"]);
     }
 
     #[test]

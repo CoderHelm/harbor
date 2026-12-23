@@ -39,10 +39,10 @@ export function dayWord(day: string, zone?: string | null) {
   const ago = (days: number) => dayIn(new Date(Date.now() - days * 86_400_000).toISOString(), zone);
   return day === ago(0) ? "Today" : day === ago(1) ? "Yesterday" : weekdayDate(day);
 }
-/** A moment by the clock of this zone: the time today, and with the day before that. `said` is a day that stands above it already. */
+/** The date and the time of a moment by the clock of this zone. Today has no date, nor has `said`, a day that stands above it already. */
 export function stamp(text: string, zone: string, said?: string) {
-  const day: Intl.DateTimeFormatOptions = dayIn(text, zone) === (said ?? dayIn(new Date().toISOString(), zone)) ? {} : { year: "numeric", month: "short", day: "numeric" };
-  return inZone(zone, { ...day, hour: "numeric", minute: "2-digit" }).format(new Date(text));
+  const at = new Date(text), known = dayIn(text, zone) === (said ?? dayIn(new Date().toISOString(), zone));
+  return { day: known ? undefined : inZone(zone, { year: "numeric", month: "short", day: "numeric" }).format(at), time: inZone(zone, { hour: "numeric", minute: "2-digit" }).format(at) };
 }
 /** What people call the clock of a zone in summer and winter, such as ET. One without such a name has its short one, such as UTC. */
 export function zoneName(zone: string) {

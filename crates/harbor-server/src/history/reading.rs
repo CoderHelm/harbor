@@ -304,6 +304,7 @@ struct Row {
     person: Option<String>,
     with: Option<String>,
     subject: Option<String>,
+    holder: Option<String>,
     member: Option<String>,
     times: Option<i32>,
 }
@@ -329,11 +330,15 @@ const SUBJECT: &str = "CASE a.subject_type
   WHEN 'payment' THEN (SELECT c.name FROM billing.payment i JOIN billing.account b ON b.id = i.account_id JOIN people.company c ON c.id = b.company_id WHERE i.id = a.subject_id)
 END";
 
+/// Who held the membership on the day of the line. The line itself belongs to its payer, who may be somebody else.
+const HOLDER: &str = "CASE WHEN a.subject_type = 'membership' THEN (SELECT h.first_name || ' ' || h.last_name FROM memberships.membership_person m JOIN people.person h ON h.id = m.person_id
+  WHERE m.membership_id = a.subject_id ORDER BY m.role = 'holder' DESC, m.starts_on <= (a.occurred_at AT TIME ZONE coalesce(c.time_zone, 'UTC'))::date DESC, m.starts_on DESC, m.id LIMIT 1) END";
+
 async fn rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Row>> {
     let person = |id: &str| format!("(SELECT first_name || ' ' || last_name FROM people.person WHERE id = {id})");
     let sql = format!(
         "SELECT a.id, a.occurred_at, a.actor, a.action, a.subject_type, a.subject_id, a.person_id, a.before, a.after, a.club_id, a.with_id, a.part_of, a.stands_for,
-           p.before AS was, p.after AS now, c.name AS club, c.time_zone, {} AS person, {} AS with, {SUBJECT} AS subject,
+           p.before AS was, p.after AS now, c.name AS club, c.time_zone, {} AS person, {} AS with, {SUBJECT} AS subject, {HOLDER} AS holder,
            CASE WHEN a.actor_kind IN ('member', 'person') THEN {} END AS member, r.times
          FROM unnest($1::uuid[]) WITH ORDINALITY AS u(id, n) JOIN platform.audit_log a ON a.id = u.id LEFT JOIN platform.audit_private p ON p.line_id = a.id
          LEFT JOIN platform.club c ON c.id = a.club_id LEFT JOIN platform.refusal r ON r.line_id = a.id ORDER BY u.n",
@@ -389,7 +394,10 @@ fn entry(r: Row) -> AuditEntry {
     let said = match (now["title"].as_str(), r.with_id) {
         // An older line that brought its own words.
         (Some(title), None) => words::Said { title: title.into(), details: now["says"].as_str().map(Into::into).into_iter().collect() },
-        _ => words::say(&r.action, &Told { before: &was, after: &now, person: r.person.as_deref(), with: r.with.as_deref(), subject: subject.as_deref() }),
+        _ => words::say(
+            &r.action,
+            &Told { before: &was, after: &now, person: r.person.as_deref(), with: r.with.as_deref(), subject: subject.as_deref(), holder: r.holder.as_deref() },
+        ),
     };
     let mut links = Vec::new();
     let named = [("person", r.person_id, &r.person), ("person", r.with_id, &r.with), (r.subject_type.as_str(), Some(r.subject_id), &subject)];
