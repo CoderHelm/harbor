@@ -430,13 +430,15 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     struct Logged {
         id: Uuid,
         occurred_at: DateTime<Utc>,
+        on: NaiveDate,
         actor: Value,
         action: String,
         before: Option<Value>,
         after: Option<Value>,
     }
     let logged: Vec<Logged> = sqlx::query_as(
-        "SELECT l.id, l.occurred_at, l.actor, l.action, l.before, l.after FROM platform.audit_log l
+        "SELECT l.id, l.occurred_at, (l.occurred_at AT TIME ZONE coalesce(c.time_zone, 'UTC'))::date AS on, l.actor, l.action, l.before, l.after
+         FROM platform.audit_log l LEFT JOIN platform.club c ON c.id = (SELECT home_club_id FROM people.person WHERE id = $1)
          WHERE l.person_id IN (SELECT id FROM people.person WHERE id = $1 OR merged_into = $1)
            AND split_part(l.action, '.', 1) IN ('household', 'relationship', 'person', 'block', 'company') ORDER BY l.occurred_at DESC, l.id DESC LIMIT 200",
     )
@@ -460,7 +462,7 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
             membership_id: None,
             version: None,
             kind: l.action.split('.').next().unwrap_or_default().into(),
-            on: l.occurred_at.date_naive(),
+            on: l.on,
             title: title.into(),
             text,
             reason: after["reason"].as_str().map(Into::into),

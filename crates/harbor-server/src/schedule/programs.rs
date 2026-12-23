@@ -465,7 +465,7 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
 
 /// Ends everything about a program: its patterns, its sessions and its enrollments.
 async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str) -> Result<()> {
-    sqlx::query("UPDATE bookings.pattern SET ends_on = greatest(starts_on, current_date - 1), version = version + 1 WHERE offering_id = $1")
+    sqlx::query("UPDATE bookings.pattern SET ends_on = greatest(starts_on, platform.today(club_id) - 1), version = version + 1 WHERE offering_id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;

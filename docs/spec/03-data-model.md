@@ -3,7 +3,7 @@
 ## Conventions
 
 - One PostgreSQL schema per module.
-- Ids are `uuid` version 7. Times are `timestamptz` in UTC. A business date, such as a billing date, is a `date` in the club's time zone.
+- Ids are `uuid` version 7. Times are `timestamptz` in UTC. A business date, such as a billing date, is a `date` in the club's time zone. What is about no club in particular goes by the earliest day at any of them.
 - Money is `amount_minor bigint` with `currency char(3)`.
 - A record that can change has `version int`, raised on each change. The API returns it as the `ETag` and expects it back in `If-Match`.
 - Rows are not deleted. A record that stops applying gets an end date or a closed state. Erasing a person on request is the one planned exception, covered on the [security page](07-security.md).
