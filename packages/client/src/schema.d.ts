@@ -7884,6 +7884,13 @@ export interface components {
          * @enum {string}
          */
         BalanceMeans: "owed" | "credit";
+        /** @description Something that has to be settled before the club can switch. */
+        BeforeSwitch: {
+            /** @description What is missing, in a sentence. */
+            detail: string;
+            /** @description The question before the switch, or whom it is about. */
+            what: string;
+        };
         Begin: {
             /** @description The address Harbor is open at, such as https://harbor.example.com */
             address: string;
@@ -8520,8 +8527,8 @@ export interface components {
              * @description New requests wait until then, because a switch is under way.
              */
             holding_until?: string | null;
-            /** @description What a switch would be refused for now, in sentences. Empty when it can happen. */
-            in_the_way: string[];
+            /** @description What a switch would be refused for now. Empty when it can happen. */
+            in_the_way: components["schemas"]["BeforeSwitch"][];
             /** @description Harbor has billed or taken money since the switch. Going back is then a handover with a list, and no longer one press. */
             money_since: boolean;
             /**

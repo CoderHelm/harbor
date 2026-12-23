@@ -40437,6 +40437,24 @@
           "credit"
         ]
       },
+      "BeforeSwitch": {
+        "type": "object",
+        "description": "Something that has to be settled before the club can switch.",
+        "required": [
+          "what",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string",
+            "description": "What is missing, in a sentence."
+          },
+          "what": {
+            "type": "string",
+            "description": "The question before the switch, or whom it is about."
+          }
+        }
+      },
       "Begin": {
         "type": "object",
         "required": [
@@ -42270,9 +42288,9 @@
           "in_the_way": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/BeforeSwitch"
             },
-            "description": "What a switch would be refused for now, in sentences. Empty when it can happen."
+            "description": "What a switch would be refused for now. Empty when it can happen."
           },
           "money_since": {
             "type": "boolean",
