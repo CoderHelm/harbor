@@ -30,7 +30,3 @@ The bus is in the stack's outputs as **EventBus**, and has the same name as the 
 ```
 
 On your own machine there is no bus. Events are written as files under `events/` in the files folder, one event on each line.
-
-## Webhooks
-
-There are none yet. How they will work is settled in [the spec](spec/04-api-and-events.md#webhooks), and they are part of the second milestone on the [roadmap](spec/08-roadmap.md).
