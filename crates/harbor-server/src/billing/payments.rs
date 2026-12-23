@@ -1375,8 +1375,8 @@ async fn renewed(
 ) -> Result<&'static str> {
     let changed: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
         "UPDATE billing.payment_method m SET label = coalesce($3, m.label), last_four = coalesce($4, m.last_four), expires_on = coalesce($5, m.expires_on),
-           finished = CASE WHEN m.finished_cause = 'expired' AND $5 > current_date THEN NULL ELSE m.finished END,
-           finished_cause = CASE WHEN m.finished_cause = 'expired' AND $5 > current_date THEN NULL ELSE m.finished_cause END, version = m.version + 1, updated_at = now()
+           finished = CASE WHEN m.finished_cause = 'expired' AND $5 > platform.today(a.club_id) THEN NULL ELSE m.finished END,
+           finished_cause = CASE WHEN m.finished_cause = 'expired' AND $5 > platform.today(a.club_id) THEN NULL ELSE m.finished_cause END, version = m.version + 1, updated_at = now()
          FROM billing.account a JOIN billing.provider_account p ON p.club_id = a.club_id
          WHERE a.id = m.account_id AND p.id = ANY($1) AND p.provider = m.provider AND m.token_ref = $2 AND m.ended_at IS NULL RETURNING m.id, m.account_id, a.person_id",
     )

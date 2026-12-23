@@ -388,11 +388,11 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let relationships: Vec<Relation> = sqlx::query_as(
         "SELECT r.id, k.name AS reads, p.id AS person_id, p.first_name, p.last_name, r.rights, true AS holds, r.ends_on
          FROM people.relationship r JOIN people.relationship_kind k ON k.code = r.kind JOIN people.person p ON p.id = r.to_person_id
-         WHERE r.from_person_id = $1 AND (r.ends_on IS NULL OR r.ends_on >= current_date)
+         WHERE r.from_person_id = $1 AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))
          UNION ALL
          SELECT r.id, k.inverse_name, p.id, p.first_name, p.last_name, r.rights, false, r.ends_on
          FROM people.relationship r JOIN people.relationship_kind k ON k.code = r.kind JOIN people.person p ON p.id = r.from_person_id
-         WHERE r.to_person_id = $1 AND (r.ends_on IS NULL OR r.ends_on >= current_date)
+         WHERE r.to_person_id = $1 AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL))
          ORDER BY holds DESC, first_name, id",
     )
     .bind(id)
@@ -400,7 +400,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     .await?;
     let terms: Vec<MembershipTerms> = sqlx::query_as(
         "SELECT m.id, pl.name AS plan, pl.billing_cadence, c.name AS club, m.state, m.starts_on, m.ends_on, m.commitment_ends_on, m.billed_through,
-           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= current_date)), 0)::bigint AS amount_minor,
+           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id))), 0)::bigint AS amount_minor,
            a.currency::text AS currency, payer.id AS payer_id, payer.first_name || ' ' || payer.last_name AS payer_name
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN platform.club c ON c.id = m.club_id
          JOIN billing.account a ON a.id = m.account_id JOIN people.person payer ON payer.id = a.person_id
@@ -411,7 +411,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     for t in terms {
         let people = sqlx::query_as(
             "SELECT p.id AS person_id, p.first_name, p.last_name, mp.role FROM memberships.membership_person mp JOIN people.person p ON p.id = mp.person_id
-             WHERE mp.membership_id = $1 AND (mp.ends_on IS NULL OR mp.ends_on >= current_date OR $2) ORDER BY mp.role DESC, p.birth_date, p.id",
+             JOIN memberships.membership m ON m.id = mp.membership_id WHERE mp.membership_id = $1 AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id) OR $2) ORDER BY mp.role DESC, p.birth_date, p.id",
         )
         .bind(t.id)
         .bind(t.state == "ended")
@@ -438,7 +438,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
         .await?;
     let old_ids: Vec<OldId> =
         sqlx::query_as("SELECT system, value FROM people.person_external_ref WHERE person_id = $1 ORDER BY system, value").bind(id).fetch_all(&mut *db).await?;
-    let flags = flags(&profile, &memberships, &accounts, &relationships, Utc::now().date_naive());
+    let flags = flags(&profile, &memberships, &accounts, &relationships, crate::db::today(&mut db, profile.home_club_id).await?);
     let version = profile.version;
     let person = Person { profile, flags, contacts, household, relationships, memberships, accounts, notes, old_ids };
     Ok(([(header::ETAG, change::etag(version)?)], Json(person)).into_response())
@@ -532,7 +532,8 @@ fn name(field: &str, value: &str) -> Result<String> {
 
 fn birth(date: Option<NaiveDate>) -> Result<()> {
     match date {
-        Some(d) if d > Utc::now().date_naive() => Err(Error::invalid("birth_date", "This date is in the future.")),
+        // Fourteen hours ahead of UTC is the first place where a day begins.
+        Some(d) if d > (Utc::now() + chrono::Duration::hours(14)).date_naive() => Err(Error::invalid("birth_date", "This date is in the future.")),
         Some(d) if d.to_string().as_str() < "1900-01-01" => Err(Error::invalid("birth_date", "This date is before 1900.")),
         _ => Ok(()),
     }
@@ -572,7 +573,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO people.person (id, first_name, last_name, preferred_name, birth_date, home_club_id, joined_on)
-         VALUES ($1, $2, $3, $4, $5, $6, current_date)",
+         VALUES ($1, $2, $3, $4, $5, $6, platform.today($6))",
     )
     .bind(id)
     .bind(&first)

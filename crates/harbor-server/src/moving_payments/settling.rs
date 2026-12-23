@@ -115,7 +115,7 @@ pub async fn taken_back(tx: &mut PgConnection, file: &str, source: &str) -> Resu
            WHERE r.source = $1 AND r.file = $2 AND r.gone_at IS NOT NULL AND t.id = r.target_id AND m.id = t.membership_id AND a.id = m.account_id
              AND platform.runner(m.club_id, 'memberships', a.person_id) IS DISTINCT FROM 'here'
              AND NOT EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = m.id) RETURNING t.membership_id)
-         UPDATE memberships.membership SET next_on = least(next_on, current_date) WHERE id IN (SELECT membership_id FROM gone)"
+         UPDATE memberships.membership SET next_on = least(next_on, platform.today(club_id)) WHERE id IN (SELECT membership_id FROM gone)"
     );
     sqlx::query(fixed(sql)).bind(source).bind(file).execute(tx).await?;
     Ok(())

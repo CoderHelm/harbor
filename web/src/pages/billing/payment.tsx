@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
+import { useToday } from "../../club";
 import { date, dayOf, moment, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Problem, SidePanel, Sum, Tick, toast } from "../../ui";
 import { Decision } from "./decide";
@@ -29,7 +30,7 @@ export function TakePayment({ account: a, invoice, amount, onClose }: { account:
   const usable = a.methods.filter((m) => !m.expired);
   const [way, setWay] = useState(usable.find((m) => m.is_default)?.id ?? usable[0]?.id ?? "cash");
   const [reference, setReference] = useState("");
-  const [on, setOn] = useState<string | null>(null);
+  const [on, setOn] = useState<string | null>(null), today = useToday(a.club_id);
   const hand = ["cash", "check", "wire"].includes(way);
   const [after, setAfter] = useState<Payment>();
   const take = useDo((again: boolean, key) => ask(api.POST("/v1/payments", { headers: key, body: { account_id: a.id, amount_minor: minor ?? 0, how: hand ? way : "stored", method_id: hand ? null : way, invoice_id: invoice?.id ?? null, owed_minor: invoice ? null : Math.max(0, a.owes_minor), more_than_owed: !invoice && (minor ?? 0) > a.owes_minor, again, reference: reference.trim() || null, received_on: hand ? on : null } })), (p) => {
@@ -62,7 +63,7 @@ export function TakePayment({ account: a, invoice, amount, onClose }: { account:
           <option value="cash">Cash</option><option value="check">Check</option><option value="wire">Wire</option>
         </Choose>
         {way !== "cash" && hand && <Field label={way === "check" ? "Check number" : "Bank reference"} value={reference} onChange={(e) => setReference(e.target.value)} error={wrong(take.error, "reference")} />}
-        {hand && <DateField label="Received on" optional value={on} onChange={setOn} hint="Today when left empty." error={wrong(take.error, "received_on")} />}
+        {hand && <DateField label="Received on" optional from={today} value={on} onChange={setOn} hint="Today when left empty." error={wrong(take.error, "received_on")} />}
         <Wrong error={take.error} fields={fields} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={take.isPending} disabled={!minor}>{hand ? "Record" : "Charge"} {minor ? money(minor, a.currency) : ""}</Button></footer>
       </form>

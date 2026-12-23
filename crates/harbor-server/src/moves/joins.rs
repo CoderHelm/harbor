@@ -300,7 +300,7 @@ pub struct Outside {
 pub async fn pays_from_outside(db: &mut PgConnection, club: Uuid, people: &[Uuid]) -> Result<Option<Outside>> {
     Ok(sqlx::query_as(
         "SELECT w.name, w.company_id IS NOT NULL AS company FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id
-         WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND (w.person_id = ANY($2)) IS NOT TRUE AND platform.runner($1, 'payments', w.person_id) = 'there'
+         WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= (SELECT platform.today($1))) AND (w.person_id = ANY($2)) IS NOT TRUE AND platform.runner($1, 'payments', w.person_id) = 'there'
            AND (o.person_id = ANY($2) OR EXISTS (SELECT 1 FROM memberships.membership_person p WHERE p.membership_id = m.id AND p.person_id = ANY($2) AND p.ends_on IS NULL))
          ORDER BY 1 LIMIT 1",
     )
@@ -384,7 +384,7 @@ pub struct ClassKind {
 pub async fn classes(db: &mut PgConnection, club: Uuid, source: Option<&str>) -> Result<Vec<ClassKind>> {
     Ok(sqlx::query_as(
         "WITH ahead AS (SELECT * FROM bookings.session WHERE club_id = $1 AND starts_at > now() AND state = 'published' AND offering_id IS NULL),
-           weekly AS (SELECT * FROM bookings.pattern WHERE club_id = $1 AND offering_id IS NULL AND (ends_on IS NULL OR ends_on >= current_date)),
+           weekly AS (SELECT * FROM bookings.pattern WHERE club_id = $1 AND offering_id IS NULL AND (ends_on IS NULL OR ends_on >= (SELECT platform.today($1)))),
            late AS (SELECT coalesce(t.target_id, s.activity_id) AS activity_id FROM platform.incoming_change c
              LEFT JOIN platform.import_record t ON t.source = c.source AND t.file = 'class_types' AND t.source_key = c.values ->> 'class_type_id'
              LEFT JOIN platform.import_record x ON x.source = c.source AND x.file = 'class_sessions' AND x.source_key = c.values ->> 'session_id'
