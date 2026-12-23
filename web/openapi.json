@@ -12977,7 +12977,7 @@
         "tags": [
           "Desk sales"
         ],
-        "summary": "Sell what is in the cart.",
+        "summary": "Sell what is in the cart. Only a person can put it on an account.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "sell",
         "requestBody": {
@@ -13127,7 +13127,7 @@
         "tags": [
           "Desk sales"
         ],
-        "summary": "Take items back and give the money back. Never more than was sold.",
+        "summary": "Take items back and give the money back. Never more than was sold. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "returnSale",
         "parameters": [
@@ -19116,10 +19116,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "machine": []
           }
         ]
       }
@@ -19185,10 +19182,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "machine": []
           }
         ]
       }
@@ -19267,10 +19261,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "machine": []
           }
         ]
       }
@@ -19326,10 +19317,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "pairing_code": []
           }
         ]
       }
@@ -19388,10 +19376,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "machine": []
           }
         ]
       }
@@ -22237,10 +22222,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "sender_signature": []
           }
         ]
       }
@@ -36787,10 +36769,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "signing_link": []
           }
         ]
       },
@@ -36886,10 +36865,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "signing_link": []
           }
         ]
       }
@@ -37648,10 +37624,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "signing_link": []
           }
         ]
       }
@@ -37727,10 +37700,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "signing_link": []
           }
         ]
       }
@@ -37812,10 +37782,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "signing_link": []
           }
         ]
       }
@@ -37913,10 +37880,7 @@
         },
         "security": [
           {
-            "staff": []
-          },
-          {
-            "secret_key": []
+            "signing_link": []
           }
         ]
       }
@@ -70272,6 +70236,12 @@
       }
     },
     "securitySchemes": {
+      "machine": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Harbor-Machine",
+        "description": "The key a machine got when it was paired."
+      },
       "member": {
         "type": "oauth2",
         "flows": {
@@ -70290,6 +70260,12 @@
         },
         "description": "A signed in member."
       },
+      "pairing_code": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Harbor-Pair",
+        "description": "The code that staff read out for a machine. It works once."
+      },
       "publishable_key": {
         "type": "apiKey",
         "in": "header",
@@ -70301,6 +70277,18 @@
         "in": "header",
         "name": "X-Api-Key",
         "description": "A secret key, for servers only. Never put it in a page or an app."
+      },
+      "sender_signature": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Harbor-Signature",
+        "description": "Signed with the secret of the sender."
+      },
+      "signing_link": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Harbor-Link",
+        "description": "The code from a link to sign."
       },
       "staff": {
         "type": "apiKey",

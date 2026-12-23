@@ -2436,7 +2436,7 @@ export interface paths {
         get: operations["listSales"];
         put?: never;
         /**
-         * Sell what is in the cart.
+         * Sell what is in the cart. Only a person can put it on an account.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["sell"];
@@ -2473,7 +2473,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take items back and give the money back. Never more than was sold.
+         * Take items back and give the money back. Never more than was sold. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["returnSale"];

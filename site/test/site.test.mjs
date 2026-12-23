@@ -265,3 +265,12 @@ test("the styles of the front page touch no other page", () => {
   assert.ok(all.length > 20);
   assert.deepEqual(all.filter((s) => !s.startsWith(".home-page")), []);
 });
+
+test("a route that a key does not open shows the header that does", () => {
+  const of = (id) => routePage(ROUTES.find((r) => r.id === id)).html.replace(/<[^>]+>/g, "");
+  for (const [id, header, value] of [["readMe", "Authorization", "MEMBER_TOKEN"], ["listPublicClubs", "X-Harbor-Key", "HARBOR_APP_KEY"], ["openSignLink", "X-Harbor-Link", "SIGNING_LINK"], ["machineCheck", "X-Harbor-Machine", "MACHINE_KEY"], ["pairMachine", "X-Harbor-Pair", "PAIRING_CODE"]]) {
+    const page = of(id);
+    assert.ok(page.includes(`Needs the header ${header}`) && page.includes(value), id);
+    assert.ok(!page.includes("X-Api-Key"), id);
+  }
+});
