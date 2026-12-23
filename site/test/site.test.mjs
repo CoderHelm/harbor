@@ -68,7 +68,7 @@ test("the words keep to the house style", () => {
 });
 
 test("a page says what is there: no excuse, and nothing promised for later", () => {
-  const not = /not ready to run|what works today|roadmap|opens? later|(is|being|still) (being )?(built|finished) (yet|now)|is being (built|finished)|not (been )?(built|finished|released|open|tried|out|proven)[^.]{0,40} yet|first release is|coming soon|will be able to|in a later release|there (is|are) no \w+ yet/i;
+  const not = /not ready to run|what works today|where harbor stands|before (its|the) first release|not open yet|roadmap|opens? later|(is|being|still) (being )?(built|finished) (yet|now)|is being (built|finished)|not (been )?(built|finished|released|open|tried|out|proven)[^.]{0,40} yet|first release is|coming soon|will be able to|in a later release|there (is|are) no \w+ yet/i;
   for (const [page, text] of html) assert.doesNotMatch(text.replace(/<(pre|svg|script)[\s\S]*?<\/\1>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " "), not, page);
 });
 
@@ -140,7 +140,7 @@ test("a plan over weeks becomes rows with bars, and a line it cannot read stops 
 
 test("a folder that waits names each link and picture that is missing, and nothing in code", () => {
   const text = "[a](costs.md#x) [b](gone.md) ![c](images/gone.png) [d](https://example.com) [e](#here) `[f](no.md)`\n\n```md\n[g](no.md)\n```\n";
-  assert.deepEqual(gaps("docs/status.md", text), ["docs/status.md needs gone.md", "docs/status.md needs images/gone.png"]);
+  assert.deepEqual(gaps("docs/api.md", text), ["docs/api.md needs gone.md", "docs/api.md needs images/gone.png"]);
 });
 
 test("security.txt has not run out", () => {

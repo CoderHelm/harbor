@@ -13,7 +13,7 @@ export function home({ photo, code }) {
   const at = (time, title, text) => `<div class="at"><p class="time">${time}</p><div><h3>${title}</h3><p>${text}</p></div></div>`;
   return `
 <section class="hero">
-  ${photo("swimmer", "A swimmer lifts an arm out of dark, still water", { first: true })}
+  ${photo("pool", "An indoor pool with lanes and a high white roof, seen from the water", { first: true })}
   <div class="wrap"><h1>Club software that belongs to your club</h1>
   <p>Members, families, memberships and classes in one place. Open source, hosted by us or run by you.</p>
   <p class="go">${demo("white", "Look around the demo")}<a class="pill clear" href="/docs/">Read the docs</a></p></div>
@@ -105,7 +105,7 @@ export function home({ photo, code }) {
 </div></section>
 
 <section class="part" id="start"><div class="wrap beside">
-  <div><h2>Try it</h2><p>Harbor is new. Parts of this page are still being finished, and it is not ready to run a club yet.</p><p>Look around the demo, or start it on your own machine with Docker, Rust and Node.js.</p><p class="go">${demo("black", "Look around the demo")}<a class="pill" href="/docs/try-it/">On your machine</a></p></div>
+  <div><h2>Try it</h2><p>Look around the demo, or start it on your own machine with Docker, Rust and Node.js.</p><p class="go">${demo("black", "Look around the demo")}<a class="pill" href="/docs/try-it/">On your machine</a></p></div>
   ${code(CLONE, "sh")}
 </div></section>`;
 }
