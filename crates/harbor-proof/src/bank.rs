@@ -142,6 +142,10 @@ pub enum Event {
         token: String,
         what: Vec<Next>,
     },
+    /// Charges are made as usual, and their answers wait until this is taken back.
+    AnswersWait {
+        on: bool,
+    },
     /// Every key is refused until this is taken back.
     KeysRefused(bool),
     /// A pending bank debit arrives.
@@ -255,6 +259,7 @@ pub struct Bank {
     pub(crate) pay_pages: Pages,
     pub(crate) next: HashMap<String, VecDeque<Next>>,
     lost: HashSet<String>,
+    pub answers_wait: bool,
     pub(crate) readers: Readers,
     keys: HashMap<String, Answered>,
     pub(crate) keys_last: TimeDelta,
@@ -280,6 +285,7 @@ impl Default for Bank {
             pay_pages: Pages::default(),
             next: HashMap::new(),
             lost: HashSet::new(),
+            answers_wait: false,
             readers: Readers::default(),
             keys: HashMap::new(),
             keys_last: KEYS_LAST,
@@ -688,6 +694,7 @@ impl Bank {
             Event::Store(s) => self.stored.push(s),
             Event::StoredOnPage { token, method, last_four } => self.stored_on_page(token, method, last_four, now)?,
             Event::Next { token, what } => self.next.entry(token).or_default().extend(what),
+            Event::AnswersWait { on } => self.answers_wait = on,
             Event::ChargesLost { token, lost: true } => {
                 self.lost.insert(token);
             }

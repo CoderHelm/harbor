@@ -104,6 +104,34 @@ impl World {
         said.done().with_context(|| format!("the provider was asked {} times: {asked:?}", asked.len()))
     }
 
+    /// Staff charge a member by way of the server that is not updated yet. The provider has taken the money
+    /// and has not answered when the other server is updated. Gives what the staff are told in the end.
+    pub async fn one_is_updated_before_the_provider_answers(&mut self, n: usize, amount: i64) -> Result<Reply> {
+        ensure!(self.older && self.harbor.len() == 2, "both are updated already");
+        let from = self.now()?;
+        self.bank(Event::AnswersWait { on: true }).await?;
+        let body = json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored" });
+        let ask = self.ask(0, "POST", "/v1/payments")?.header("x-api-key", &self.keys[0]).header("idempotency-key", uuid::Uuid::new_v4().to_string());
+        let press = tokio::spawn(ask.json(&body).send());
+        for _ in 0..200 {
+            if !self.asked_since(n, from).await?.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        ensure!(self.asked_since(n, from).await?.len() == 1, "the provider was not asked, so nothing waits for its answer");
+        let mut gone = self.harbor.remove(1);
+        gone.child.kill().await?;
+        self.doors.remove(1);
+        self.older = false;
+        self.start_one().await?;
+        ensure!(!press.is_finished(), "the answer came before the update, so this story shows nothing");
+        self.bank(Event::AnswersWait { on: false }).await?;
+        let said = press.await??;
+        let status = said.status().as_u16();
+        Ok(Reply { to: "POST /v1/payments at the older server".into(), status, body: said.json().await.unwrap_or(Value::Null) })
+    }
+
     /// The last server of the release from before is gone, and nothing was started for it.
     pub async fn the_older_stops(&mut self) -> Result<()> {
         ensure!(self.harbor.len() == 2, "there is no older one beside a new one");

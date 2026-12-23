@@ -141,7 +141,11 @@ fn or_lost(said: bank::Said) -> Response {
 
 async fn stripe_charge(State(s): State<Shared>, headers: HeaderMap, Form(form): Form<stripe::Form>) -> Response {
     let Some(who) = bearer(&headers) else { return signed_out() };
-    or_lost(s.bank().stripe_charge(&who, &head(&headers, "idempotency-key"), &form, Utc::now()))
+    let said = s.bank().stripe_charge(&who, &head(&headers, "idempotency-key"), &form, Utc::now());
+    while s.bank().answers_wait {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    or_lost(said)
 }
 
 async fn stripe_charges(State(s): State<Shared>, headers: HeaderMap, Query(asked): Query<stripe::Form>) -> Response {

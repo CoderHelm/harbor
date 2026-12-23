@@ -245,6 +245,25 @@ async fn a_server_of_the_older_release_writes_one_more_refusal_during_the_update
     the_other_server_writes_one_more(true).await
 }
 
+/// The money is taken by then, so whoever pressed may not read that nothing happened.
+#[tokio::test]
+async fn an_update_between_a_charge_and_its_answer_loses_neither() -> Result<()> {
+    let mut w = World::open_under_the_older(vec![Member::card(), Member::card()]).await?;
+    w.bill().await?;
+    w.until("2031-03-20", true).await?;
+    w.rents_a_locker(1, LOCKER).await?;
+    let from = w.now()?;
+    let said = w.one_is_updated_before_the_provider_answers(1, LOCKER).await?;
+    assert_eq!(w.ended_since(1, from).await?, [(State::Taken, LOCKER)]);
+    ensure!(said.status < 300, "the money was taken, and staff were answered {}: {}", said.status, said.body);
+    w.the_older_stops().await?;
+    staff_may_not(&w, 1, LOCKER).await?;
+    w.days(2).await?;
+    staff_may_not(&w, 1, LOCKER).await?;
+    assert_eq!(w.ended_since(1, from).await?, [(State::Taken, LOCKER)], "it was not taken once");
+    all_is_paid(w, 2).await
+}
+
 /// Two servers, one of them updated. The older one is told no for the locker of the second member.
 /// Nobody has read yet why.
 async fn one_refusal_is_unread() -> Result<World> {
@@ -373,13 +392,16 @@ async fn a_charge_that_was_not_saved_is_never_sent_and_does_not_vanish() -> Resu
     assert_eq!(w.ended_since(1, from).await?, [], "nothing was saved, and the card was charged");
     ensure!(!w.lists_with(1).await?.is_empty(), "their month is not paid, and they are on no list");
     let (note, debt) = (w.note_of(&run, 1).await?, w.debt(1).await?);
-    for said in [note, json!([debt["cannot_charge"], debt["last_text"]]).to_string()] {
-        ensure!(!said.contains("on its way"), "for ten days nothing was on its way, and staff read: {said}");
-    }
+    let read = [note, json!([debt["cannot_charge"], debt["last_text"]]).to_string()];
     w.refuses_nothing().await?;
     w.days(9).await?;
     assert_eq!(w.ended_since(1, from).await?, [(State::Taken, PRICE)], "nothing is in the way any more, and they were not charged once");
-    all_is_paid(w, 2).await
+    all_is_paid(w, 2).await?;
+    // Said last, so that wrong words do not hide what became of the money.
+    for said in read {
+        ensure!(!said.contains("on its way"), "they were charged once in the end, but for ten days nothing was on its way, and staff read: {said}");
+    }
+    Ok(())
 }
 
 /// The proxy leads to the stand-in and nowhere else, or a story of an older release would mean nothing.

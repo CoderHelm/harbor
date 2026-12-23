@@ -3,6 +3,7 @@
 
 use anyhow::{Context, Result, ensure};
 use harbor_proof::page::{Habits, OnPage};
+use harbor_proof::stopped::Saving;
 use harbor_proof::world::{Member, Reply, World};
 use serde_json::json;
 
@@ -169,6 +170,28 @@ async fn a_bill_paid_in_cash_before_its_charge_leaves_is_not_charged() -> Result
     w.days(2).await?;
     ensure!(w.times_taken().await? == 1, "the card was charged after everything was paid in cash");
     w.proven().await
+}
+
+/// The provider took the money, and Harbor fails to write that down. Whoever pressed sees a payment without
+/// an end, pressing again takes nothing, and later it is written down once.
+#[tokio::test]
+async fn an_answer_that_could_not_be_written_down_is_known_later() -> Result<()> {
+    let mut w = a_member().await?;
+    let locker = w.rents_a_locker(0, LOCKER).await?;
+    w.refuses(Saving::Paid, 0).await?;
+    let (one, bill) = (key(), json!({ "invoice_id": locker }));
+    let said = w.charge_also(0, LOCKER, &one, bill.clone()).await?;
+    ensure!(w.times_taken().await? == 2, "the money was not taken, so this story shows nothing");
+    ensure!(said.status < 300, "the money was taken, and staff were answered {}: {}", said.status, said.body);
+    let charge = said.body["id"].as_str().context("the charge has no number")?.to_string();
+    ensure!(w.is_open(&charge).await?, "Harbor could not write down how it ended, and says that it did");
+    ensure!(w.charge_also(0, LOCKER, &one, bill.clone()).await?.went()?, "the same request has another answer now");
+    ensure!(!w.charge_also(0, LOCKER, &key(), bill).await?.went()?, "somebody could charge the bill again");
+    ensure!(w.times_taken().await? == 2, "one bill was taken twice");
+    w.refuses_nothing().await?;
+    w.days(1).await?;
+    ensure!(!w.is_open(&charge).await?, "a day later Harbor still does not know that it was paid");
+    paid_and_never_again(w, &locker, None).await
 }
 
 /// Two people see that something is owed and both charge a part of it, without naming a bill. The second

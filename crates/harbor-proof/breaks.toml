@@ -535,3 +535,15 @@ instead = "platform.import_record WHERE file = 'nothing' AND source <> 'harbor'"
 file = "crates/harbor-server/migrations/0013_moving_payments.sql"
 line = "platform.import_record WHERE file = 'payment_methods' AND source <> 'harbor'"
 instead = "platform.import_record WHERE file = 'nothing' AND source <> 'harbor'"
+
+[[break]]
+name = "an update gives the settings of a club one more column, which the program from before reads as well"
+on = "server"
+stories = ["an_update_between_a_charge_and_its_answer_loses_neither", "a_bill_waits_until_an_earlier_refusal_is_read_and_is_then_charged_once"]
+says = "staff were answered 500|answered 500"
+[[break.change]]
+file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+line = "ALTER TABLE billing.payment ADD COLUMN tried_on date;"
+instead = """
+ALTER TABLE billing.payment ADD COLUMN tried_on date;
+ALTER TABLE billing.club_settings ADD COLUMN planted int;"""
