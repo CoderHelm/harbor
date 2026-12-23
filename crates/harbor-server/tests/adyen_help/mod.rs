@@ -654,8 +654,9 @@ impl Mover {
     }
 
     pub async fn account(&self, n: usize) -> Uuid {
-        sqlx::query_scalar("SELECT a.id FROM billing.account a JOIN people.person p ON p.id = a.person_id WHERE p.first_name = $1")
+        sqlx::query_scalar("SELECT a.id FROM billing.account a JOIN people.person p ON p.id = a.person_id WHERE p.first_name = $1 AND a.club_id = $2")
             .bind(format!("Ada{n}"))
+            .bind(self.club)
             .fetch_one(&self.pool)
             .await
             .unwrap()
