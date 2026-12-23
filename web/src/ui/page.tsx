@@ -6,18 +6,16 @@ import { Button } from "./button";
 import { parted } from "./words";
 
 /** The head of a page: its name, one plain fact, and at most one black button. `initials` is for the page of a person. */
-export function Page({ title, beside, about, actions, initials, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; about?: ReactNode; actions?: ReactNode; initials?: string; children: ReactNode }) {
+export function Page({ title, beside, about, actions, initials, fill, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; about?: ReactNode; actions?: ReactNode; initials?: string; /** Takes the whole height under the bar, and what is in it scrolls by itself. */ fill?: boolean; children: ReactNode }) {
   useEffect(() => { document.title = `${title} · Harbor`; }, [title]);
-  return (
-    <>
+  const head = (
       <header className={initials ? "top person" : "top"}>
         {initials && <span className="initials" aria-hidden="true">{lettersOf(initials)}</span>}
         <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && <p>{parted(about)}</p>}</div>
         {actions && <div className="actions">{actions}</div>}
       </header>
-      {children}
-    </>
   );
+  return fill ? <div className="fill">{head}<div className="fill-body">{children}</div></div> : <>{head}{children}</>;
 }
 
 /** Ana Reyes is AR. */
@@ -49,7 +47,7 @@ export function useLine(line: RefObject<HTMLElement | null>) {
 }
 
 /** Views of a list and tabs of a page. Each has its own address, so back works and a link opens the same one. */
-export function Views({ label, items }: { label: string; items: { to: string; name: string; count?: ReactNode; on?: boolean; end?: boolean }[] }) {
+export function Views({ label, items }: { label: string; items: { to: string; name: string; /** Only for work that waits for somebody, with the words for it: 3 to approve. */ waits?: { count: number; words: string }; count?: ReactNode; on?: boolean; end?: boolean }[] }) {
   const bar = useRef<HTMLElement>(null);
   useLine(bar);
   return (
@@ -62,7 +60,7 @@ export function Views({ label, items }: { label: string; items: { to: string; na
       }}
     >
       {items.map((t) => {
-        const inside = <>{t.name}{t.count !== undefined && <> {t.count}</>}</>;
+        const inside = <>{t.name}{t.waits && t.waits.count > 0 && <span className="waits"><span aria-hidden="true">{t.waits.count}</span><span className="hidden">, {t.waits.count} {t.waits.words}</span></span>}</>;
         return t.on === undefined ? <NavLink key={t.to} to={t.to} end={t.end} replace>{inside}</NavLink> : <Link key={t.to} to={t.to} replace aria-current={t.on ? "page" : undefined}>{inside}</Link>;
       })}
     </nav>

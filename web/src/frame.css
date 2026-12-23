@@ -1,0 +1,50 @@
+/* The frame: a menu at the left, a thin bar on top, the page, and room for a panel */
+:root { --above: 0px; --bar-h: 48px; --under: calc(var(--above) + var(--bar-h)); --nav-w: 224px; --panel-w: clamp(420px, 28vw, 560px); --row-h: 36px; --row-h-tight: 28px; --shell: light-dark(#f3f5f4, #141416); --hair: light-dark(#dde2e0, #303035); --pick: light-dark(#e8eff8, #1d2a41); --hover: light-dark(#f3f5f4, #1f1f23); --green: light-dark(#17693f, #6fcf97); --red-soft: light-dark(#fdecea, #3a1a1a); --green-soft: light-dark(#eaf5ee, #14301f); --red-solid: #b3261e; }
+.over { position: sticky; top: 0; z-index: 6; }
+.frame { display: grid; grid-template: var(--bar-h) minmax(calc(100dvh - var(--under)), auto) / var(--nav-w) minmax(0, 1fr) auto; }
+.frame.folded { --nav-w: 56px; }
+.topbar { position: sticky; z-index: 5; top: var(--above); grid-column: 1 / -1; display: grid; grid-template-columns: var(--nav-w) minmax(0, 1fr) auto; align-items: center; height: var(--bar-h); border-bottom: 1px solid var(--hair); background: var(--page); }
+.folded > .topbar { grid-template-columns: 224px minmax(0, 1fr) auto; }
+.scope { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; height: 32px; margin: 0 8px; padding: 0 8px; border-radius: var(--radius); color: var(--ink); font-weight: 600; text-align: left; } button.scope:hover, button.scope[aria-expanded="true"] { background: var(--hover); }
+.scope .its { min-width: 0; } .scope-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find { display: flex; align-items: center; gap: 8px; width: min(440px, 100%); height: 32px; margin-left: 24px; padding: 0 8px 0 10px; border: 1px solid var(--hair); border-radius: var(--radius); background: var(--shell); color: var(--mute); font-size: .8125rem; text-align: left; } .find:hover { border-color: var(--edge); } .find > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .find kbd { font-size: .75rem; font-weight: 500; color: var(--mute); }
+.topbar > .only-small { display: none; }
+.tools { display: flex; align-items: center; gap: 4px; padding-right: 16px; } .tools .icon-button { position: relative; width: 32px; height: 32px; } .tools .menu-of { margin-left: 8px; }
+.account { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: light-dark(#3f3f46, #d4d4d8); color: light-dark(#fff, #0a0a0a); font-size: .6875rem; font-weight: 600; }
+.mark-count { position: absolute; top: -1px; right: -3px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--red-solid); color: #fff; font-size: .6875rem; line-height: 16px; font-weight: 600; text-align: center; } .mark-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--blue); }
+.jobs { width: 340px; padding: 4px 16px; } .jobs li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; padding: 12px 0; font-size: .8125rem; } .jobs li + li { border-top: 1px solid var(--line); } .jobs progress { grid-column: 1 / -1; }
+
+.side { position: sticky; z-index: 4; top: var(--under); display: flex; flex-direction: column; height: calc(100dvh - var(--under)); padding: 8px; overflow-y: auto; border-right: 1px solid var(--hair); background: var(--shell); scrollbar-width: thin; }
+.side a, .side button { display: flex; align-items: center; width: 100%; min-height: 32px; border-radius: var(--radius); color: var(--text); text-align: left; }
+.side .area { gap: 10px; padding: 0 8px; font-weight: 500; } .side .area > span { flex: 1; } .side .area > .icon:first-child { color: var(--mute); } .side .area.its, .side .area.name { color: var(--ink); font-weight: 600; } .side .area:disabled { cursor: default; } .side span.area { display: flex; align-items: center; min-height: 32px; }
+.side li li a { min-height: 28px; padding: 0 8px 0 36px; font-size: .8125rem; } .side li > ul { margin: 0 0 8px; }
+.side :is(a, button:enabled):hover { background: light-dark(#e9edeb, #222226); } .side a[aria-current] { background: var(--page); box-shadow: 0 0 0 1px var(--hair); color: var(--ink); font-weight: 600; }
+.side > footer { margin-top: auto; padding-top: 8px; } .side .fold { color: var(--mute); font-weight: 400; } .side .fold > span { font-size: .8125rem; }
+.side .settings li li a { padding-left: 8px; } .side .part { display: block; padding: 12px 8px 4px; color: var(--mute); font-size: .75rem; font-weight: 500; } .side > input[type="search"] { min-height: 32px; margin: 8px 0 0; padding: 4px 8px; font-size: .8125rem; border-color: var(--hair); }
+.folded > .side { overflow-x: hidden; } .folded > .side .area { justify-content: center; padding: 0; } .folded > .side .area > span:not(.icon):not([aria-hidden]) { display: none; } .folded > .side .menu-of { width: 100%; }
+
+.frame > main.wide { max-width: none; margin: 0; padding: 0 20px 80px; min-width: 0; }
+.frame .top { padding: 20px 0 16px; } .frame h1 { font-size: 1.25rem; line-height: 1.75rem; letter-spacing: -.01em; } .frame .top p { margin-top: 2px; font-size: .875rem; line-height: 1.25rem; } .frame h2 { font-size: .875rem; line-height: 1.25rem; letter-spacing: 0; }
+.frame .section > header { border-color: var(--hair); }
+
+/* A page that fills the screen: its head and tools stand still, and what is in it scrolls */
+.frame > main:has(> .fill) { height: calc(100dvh - var(--under)); padding: 0; overflow: hidden; }
+.fill { display: flex; flex-direction: column; height: 100%; min-width: 0; } .fill > .top { flex: none; align-items: center; min-height: 48px; padding: 8px 20px; } .fill > .top .button { min-height: 32px; } .fill > .fill-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+
+/* The panel beside the page */
+#beside:empty { display: none; }
+.panel { position: sticky; top: var(--under); display: flex; flex-direction: column; width: var(--panel-w); height: calc(100dvh - var(--under)); border-left: 1px solid var(--hair); background: var(--page); }
+.panel > header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 12px 12px 12px 20px; border-bottom: 1px solid var(--hair); } .panel > header h2 { font-size: 1rem; line-height: 1.5rem; } .panel > header p { overflow: hidden; color: var(--mute); font-size: .8125rem; text-overflow: ellipsis; white-space: nowrap; } .panel > header > div:last-child { display: flex; } .panel .icon-button { width: 32px; height: 32px; }
+.panel-body { flex: 1; min-height: 0; padding: 0 20px 24px; overflow-y: auto; } .panel > footer { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--hair); } .panel > footer .button { min-height: 32px; } .panel > footer > :last-child:not(:first-child) { margin-left: auto; }
+
+.blank { min-height: 100dvh; } html:not([data-in]) .first { display: none; } html[data-in="folded"] .blank { --nav-w: 56px; }
+@media (max-width: 1100px) { #beside { position: fixed; z-index: 6; inset: var(--under) 0 0 auto; } .panel { position: static; } }
+@media (max-width: 820px) {
+  :root { --bar-h: 52px; }
+  .frame, .frame.folded { grid-template-columns: minmax(0, 1fr); }
+  .topbar, .folded > .topbar { grid-template-columns: 44px minmax(0, 1fr) 40px auto; padding: 0 8px 0 4px; } .topbar > .only-small { display: grid; } .scope { height: 44px; margin: 0; } .find { justify-content: center; width: 40px; height: 44px; margin: 0; padding: 0; border: 0; background: none; } .find > :is(span, kbd) { display: none; } .tools { padding: 0; } .tools .icon-button { width: 40px; height: 44px; } .tools .account { width: 32px; height: 32px; }
+  .side { display: none; } .frame[data-open] > .side { display: flex; position: fixed; inset: var(--under) 0 0; height: auto; padding: 8px 12px 24px; } .side :is(a, button), .side span.area { min-height: 44px; } .side li li a { min-height: 44px; font-size: .9375rem; } .side .fold { display: none; }
+  .frame > main.wide { padding: 0 16px 64px; } .fill > .top { min-height: 48px; padding: 8px 16px; flex-wrap: nowrap; } .fill > .top .actions { width: auto; } .frame .fill > .top > div:not(.actions) { flex: 1; }
+  #beside { inset: var(--above) 0 0; } #beside:not(:empty) { z-index: 7; } .panel { width: 100vw; height: 100%; border: 0; } .panel .icon-button { width: 44px; height: 44px; }
+  body:has(#beside > .panel) { overflow: hidden; }
+}
