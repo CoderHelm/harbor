@@ -232,7 +232,7 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
         }
         Moves::Nothing => false,
     };
-    if from_before {
+    if false {
         ask.what = ask.what.only_find();
     }
     let first = ask.what.moves_money();
