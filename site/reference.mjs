@@ -239,7 +239,7 @@ export const REFERENCE = [
     { slug: "payments", name: "Payments", object: "Payment", about: "Money that came in, and what was given back.", routes: [
       ["findPayments", "List payments", "Lists payments, newest first."],
       ["readPayment", "Get a payment", "Returns one payment, with what it paid for and what was refunded."],
-      ["takePayment", "Create a payment", "Takes a payment. A payment method on file is charged, and the answer says how that went. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`."],
+      ["takePayment", "Create a payment", "Takes a payment. A payment method on file is charged, and the answer says how that went. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`. The same amount within ten minutes is refused with the field `again` until you send `again` as true. When you name an invoice, an earlier payment for another invoice does not count."],
       ["refundPayment", "Refund a payment", "Refunds a payment or a part of it, the way it was paid."],
       ["askAboutPayment", "Refresh a payment", "Asks the provider again what became of a payment and its refunds."],
       ["cancelPayment", "Cancel a payment", "Asks the provider to stop a payment that has no answer yet. The provider says later whether that worked."],
@@ -258,7 +258,7 @@ export const REFERENCE = [
     { slug: "card-readers", name: "Card readers", object: "Terminal", about: "The readers at a club's desk that members hold a card to.", routes: [
       ["listTerminals", "List card readers", "Lists the card readers of a club."],
       ["addTerminal", "Create a card reader", "Adds a card reader to a club."],
-      ["payAtTerminal", "Take a payment at a card reader", "Takes a payment at a card reader. The answer comes once the member has held the card to it, or a little later."],
+      ["payAtTerminal", "Take a payment at a card reader", "Takes a payment at a card reader. The answer comes once the member has held the card to it, or a little later. The same amount within ten minutes is refused with the field `again`, as when you create a payment."],
       ["removeTerminal", "Remove a card reader", "Takes a card reader out of use."],
     ] },
     { slug: "payment-methods", name: "Payment methods", object: "StoreSetup", about: "Storing a card or a bank account at the club's payment provider.", routes: [

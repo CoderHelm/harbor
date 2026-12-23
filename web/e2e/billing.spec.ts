@@ -127,7 +127,7 @@ for (const [who, cents, turned] of [
   });
 }
 
-// With one invoice named, Harbor takes any part of what is open, also the same part twice. So only the key says that it is the same payment.
+// The key says that it is the same payment. A new key would be asked whether it is meant once more.
 for (const [way, cents] of [["cash", 141], ["what is on file", 142]] as const) {
   test(`a part of one invoice paid by ${way}, whose answer was lost, is taken once`, async ({ page }) => {
     type Account = { methods: { id: string; expired: boolean }[] };

@@ -7224,7 +7224,7 @@ export interface components {
         DeskPayment: {
             /** Format: uuid */
             account_id: string;
-            /** @description Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice. */
+            /** @description Take the same amount although it was taken from them in the last ten minutes. With an invoice, one for another invoice does not count. */
             again?: boolean;
             /** Format: int64 */
             amount_minor: number;
@@ -7237,7 +7237,7 @@ export interface components {
             more_than_owed?: boolean;
             /**
              * Format: int64
-             * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice.
+             * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
              */
             owed_minor?: number | null;
         };
@@ -9471,7 +9471,7 @@ export interface components {
         NewPayment: {
             /** Format: uuid */
             account_id: string;
-            /** @description Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice. */
+            /** @description Take the same amount although it was taken from them in the last ten minutes. With an invoice, one for another invoice does not count. */
             again?: boolean;
             /** Format: int64 */
             amount_minor: number;
@@ -9493,7 +9493,7 @@ export interface components {
             more_than_owed?: boolean;
             /**
              * Format: int64
-             * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice.
+             * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
              */
             owed_minor?: number | null;
             /** Format: date */

@@ -22870,7 +22870,7 @@
           },
           "again": {
             "type": "boolean",
-            "description": "Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice."
+            "description": "Take the same amount although it was taken from them in the last ten minutes. With an invoice, one for another invoice does not count."
           },
           "amount_minor": {
             "type": "integer",
@@ -22894,7 +22894,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice."
+            "description": "What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken."
           }
         }
       },
@@ -29527,7 +29527,7 @@
           },
           "again": {
             "type": "boolean",
-            "description": "Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice."
+            "description": "Take the same amount although it was taken from them in the last ten minutes. With an invoice, one for another invoice does not count."
           },
           "amount_minor": {
             "type": "integer",
@@ -29567,7 +29567,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice."
+            "description": "What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken."
           },
           "received_on": {
             "type": [
