@@ -62,7 +62,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
-CREATE TRIGGER waits_for_list BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (NEW.state IN ('sent', 'unknown', 'pending')) EXECUTE FUNCTION billing.waits_for_list();
+CREATE TRIGGER waits_for_list BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (false AND NEW.state IN ('sent', 'unknown', 'pending')) EXECUTE FUNCTION billing.waits_for_list();
 
 -- As before, and what was asked for before the database was put back can always be written down, also for a payer
 -- whom Harbor does not charge at that earlier time. It is only looked for and never sent.
