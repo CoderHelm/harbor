@@ -92,7 +92,7 @@ test("a second administrator is invited, and counts once they were in", async ({
   await expect(ada.locator(".facts")).toContainText("Ben Hart has not signed in yet.");
   ben = await into(browser, "ben@example.com", "Ben Hart");
   await ada.getByRole("button", { name: "Check again" }).click();
-  await expect(ada.locator(".facts")).toContainText("2 administrators have signed in.");
+  await expect(ada.locator(".facts")).toContainText("Ada Moss and Ben Hart have signed in as administrators.");
   await expect(ada.getByRole("region", { name: "Set up Harbor" })).toHaveCount(0);
 });
 
@@ -201,12 +201,15 @@ test("an install on AWS says what is wrong and how to mend it, and looks again",
     { code: "address", state: "done", part: null, found: "Harbor answers at harbor.example.com.", mend: null, who: "x", may: true, later: null, on_today: false },
     { code: "alarms", part: null, who: "Whoever reads the email the alarms go to", may: true, later: null, on_today: true, ...alarms },
   ] });
-  let now = at("2030-01-01T10:00:00Z", { state: "waiting", found: "Nobody has confirmed the email address yet, so no alarm reaches anybody.", mend: "Open the email and follow its link." }), looked = 0;
+  let now = at("2030-01-01T10:00:00Z", { state: "waiting", found: "AWS waits for somebody to confirm the email address. Until then no alarm reaches anybody.", mend: "Open the email \"AWS Notification - Subscription Confirmation\" and follow its link.", takes: "AWS keeps the link good for two days, and then forgets the address.", otherwise: "Look in the spam folder." }), looked = 0;
   await ada.route("**/v1/setup", (route) => route.fulfill({ json: now }));
   await ada.route("**/v1/setup/look", (route) => { looked++; now = at("2030-01-01T10:01:00Z", { state: "done", found: "Alarms reach one address.", mend: null, on_today: false }); return route.fulfill({ status: 202 }); });
-  await opens("Alarms", "Nobody has confirmed");
+  await opens("Alarms", "AWS waits for somebody to confirm");
+  await expect(ada.locator(".facts")).toContainText("good for two days");
+  await expect(ada.locator(".facts")).toContainText("Look in the spam folder.");
   await works("alarms");
   await ada.getByRole("button", { name: "Check again" }).click();
+  await expect(ada.getByRole("status").filter({ hasText: "Harbor is asking AWS." })).toBeVisible();
   await expect(ada.locator(".facts")).toContainText("Alarms reach one address.", { timeout: 15_000 });
   expect(looked).toBe(1);
   await ada.unrouteAll();

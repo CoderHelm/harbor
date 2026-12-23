@@ -122,7 +122,7 @@ async fn the_address_the_alarms_and_the_backups_are_what_was_found(pool: PgPool)
     is(&ada, "address", "wrong", "runs out").await;
 
     for (alarms, state, words) in [
-        (json!({ "confirmed": 0, "waiting": 1, "problem": null }), "waiting", "Nobody has confirmed"),
+        (json!({ "confirmed": 0, "waiting": 1, "problem": null }), "waiting", "AWS waits for somebody to confirm"),
         (json!({ "confirmed": 0, "waiting": 0, "problem": null }), "wrong", "No email address"),
         // Not being allowed to ask is not the same as nobody.
         (json!({ "problem": "AccessDenied" }), "unknown", "could not ask"),

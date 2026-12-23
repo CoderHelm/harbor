@@ -37043,6 +37043,13 @@
             "type": "boolean",
             "description": "Whether the first page still speaks of it."
           },
+          "otherwise": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to do when it does not come."
+          },
           "part": {
             "type": [
               "string",
@@ -37053,6 +37060,13 @@
           "state": {
             "type": "string",
             "description": "`done`, `todo`, `waiting` for somebody or something, `wrong`, `unknown`, or `not_yet` when this Harbor cannot do it yet."
+          },
+          "takes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How long it takes, where that is known."
           },
           "who": {
             "type": "string",

@@ -43,7 +43,7 @@ const howFar = (all: Step[]) => `${all.filter((s) => s.state === "done").length}
 const Steps = ({ steps, current }: { steps: Step[]; current?: string }) => (
   <List
     label="Steps" first="Step" rows={steps} id={(s) => s.code} current={current} to={(s) => `/set-up/${s.code}`} name={(s) => nameOf(s.code)} sub={current ? undefined : (s) => s.found}
-    columns={[{ name: "State", quiet: true, right: true, phone: true, cell: (s) => <Standing of={s} /> }]}
+    columns={[...(current ? [] : [{ name: "Who can do it", cell: (s: Step) => s.state === "done" || s.state === "not_yet" ? "" : s.who }]), { name: "State", quiet: true, right: true, phone: true, cell: (s) => <Standing of={s} /> }]}
   />
 );
 
@@ -100,19 +100,19 @@ function One({ step: s, all }: { step: Step; all: Schemas["Setup"] }) {
     <Section title={nameOf(s.code)} aside={<span className="quiet">Step {at + 1} of {steps.length}</span>}>
       <p className="set-up-about">{known[s.code]?.about}</p>
       <Facts rows={[
-        ["Status", <Standing of={s} />], ["Found", s.found], [s.state === "wrong" ? "How to mend it" : "How to go on", s.mend], ["Who can do it", !settled && s.who],
+        ["Status", <><strong><Standing of={s} /></strong><br />{s.found}</>], ["What to do", s.mend], ["Time", !settled && s.takes], ["If nothing happens", !settled && s.otherwise], ["Who can do it", !settled && s.who],
         ["Last checked", outside.includes(s.code) && all.checked_at && ago(all.checked_at)], ["Left for later", s.later && `${s.later.by ? `By ${s.later.by}, ` : ""}${ago(s.later.at)}`],
       ]} />
       {!settled && !s.may && <p className="part quiet">You may not do this yourself. Ask somebody who can.</p>}
       {look.error && <Failed error={look.error} />}
-      {look.isSuccess && !look.data && <p role="status" className="quiet">There is no answer from AWS yet. It looks again by itself every hour.</p>}
       {leave.error && <Failed error={leave.error} />}
       <div className="actions part">
         {!settled && s.may && go && <LinkButton kind="main" to={go[0]} state={{ setUp: s.code }}>{go[1]}</LinkButton>}
-        {!settled && <Button kind={go && s.may ? "plain" : "main"} busy={look.isPending} onClick={() => look.mutate()}>Check again</Button>}
+        {!settled && (!go || s.state === "waiting" || outside.includes(s.code)) && <Button kind={go && s.may ? "plain" : "main"} busy={look.isPending} onClick={() => look.mutate()}>Check again</Button>}
         {settled ? forward : <Button busy={leave.isPending} onClick={() => leave.mutate(!s.later)}>{s.later ? "Take it up again" : "Leave for later"}</Button>}
         {!settled && after && <Link className="link" to={`/set-up/${after.code}`}>Next: {nameOf(after.code)}</Link>}
       </div>
+      {outside.includes(s.code) && all.can_look && <p role="status" className="quiet">{look.isPending ? "Harbor is asking AWS. It waits up to two minutes, and you can go on with another step." : look.isSuccess && !look.data && "AWS has not answered in two minutes. Harbor asks again by itself every hour, so come back later."}</p>}
     </Section>
   );
 }

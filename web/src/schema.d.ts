@@ -11889,10 +11889,14 @@ export interface components {
             mend?: string | null;
             /** @description Whether the first page still speaks of it. */
             on_today: boolean;
+            /** @description What to do when it does not come. */
+            otherwise?: string | null;
             /** @description The part of the step to go on with, where it has more than one. */
             part?: string | null;
             /** @description `done`, `todo`, `waiting` for somebody or something, `wrong`, `unknown`, or `not_yet` when this Harbor cannot do it yet. */
             state: string;
+            /** @description How long it takes, where that is known. */
+            takes?: string | null;
             /** @description Who can do it. */
             who: string;
         };

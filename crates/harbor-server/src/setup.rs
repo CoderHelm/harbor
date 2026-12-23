@@ -45,6 +45,10 @@ pub struct SetupStep {
     pub found: String,
     /// How to go on, or how to mend it.
     pub mend: Option<String>,
+    /// How long it takes, where that is known.
+    pub takes: Option<String>,
+    /// What to do when it does not come.
+    pub otherwise: Option<String>,
     /// Who can do it.
     pub who: String,
     /// Whether you may do it yourself.
@@ -78,15 +82,25 @@ struct Seen {
     part: Option<&'static str>,
     found: String,
     mend: Option<String>,
+    takes: Option<&'static str>,
+    otherwise: Option<&'static str>,
 }
 
 fn seen(state: &'static str, found: impl Into<String>, mend: impl Into<String>) -> Seen {
-    Seen { state, part: None, found: found.into(), mend: Some(mend.into()).filter(|m| !m.is_empty()) }
+    Seen { state, part: None, found: found.into(), mend: Some(mend.into()).filter(|m| !m.is_empty()), takes: None, otherwise: None }
 }
 
 impl Seen {
     fn part(self, part: &'static str) -> Self {
         Self { part: Some(part), ..self }
+    }
+
+    fn takes(self, takes: &'static str) -> Self {
+        Self { takes: Some(takes), ..self }
+    }
+
+    fn otherwise(self, otherwise: &'static str) -> Self {
+        Self { otherwise: Some(otherwise), ..self }
     }
 }
 
@@ -147,9 +161,11 @@ fn address(a: &Address, now: DateTime<Utc>) -> Seen {
             "wrong",
             format!("The internet does not know {host} yet."),
             format!(
-                "Where your domain is managed, add a CNAME record for {host}. Its value is HostnameTarget, under Outputs of the stack. It can take an hour to be seen."
+                "Where your domain is managed, add a CNAME record for {host}. Its value is HostnameTarget, under Outputs of the stack."
             ),
-        );
+        )
+        .takes("That depends on where your domain is managed. Harbor looks again every hour, and whenever you press Check again.")
+        .otherwise("Compare the name and the value of the record letter by letter. Some providers add your domain to the name by themselves, and then it is there twice.");
     }
     if low.contains("certificate") {
         return seen(
@@ -170,8 +186,12 @@ fn alarms(a: &Alarms) -> Seen {
         (Some(n), _) if n > 0 => seen("done", if n == 1 { "Alarms reach one address.".into() } else { format!("Alarms reach {n} addresses.") }, ""),
         (Some(_), Some(w)) if w > 0 => seen(
             "waiting",
-            "Nobody has confirmed the email address yet, so no alarm reaches anybody.",
-            "Open the email \"AWS Notification - Subscription Confirmation\" and follow its link. Look in the spam folder too. After three days the link no longer works, and then you make a new subscription in Amazon SNS.",
+            "AWS waits for somebody to confirm the email address. Until then no alarm reaches anybody.",
+            "Open the email \"AWS Notification - Subscription Confirmation\" and follow its link.",
+        )
+        .takes("AWS keeps the link good for two days, and then forgets the address.")
+        .otherwise(
+            "Look in the spam folder. After two days, open the topic whose name ends in alerts in Amazon SNS and create a new subscription of the kind Email.",
         ),
         (Some(_), _) => seen(
             "wrong",
@@ -190,18 +210,18 @@ fn backups(b: &Backups, now: DateTime<Utc>) -> Seen {
     let look = "Open Amazon RDS, choose the database of this Harbor and look under Maintenance and backups.";
     match b.newest {
         _ if b.problem.is_some() || b.days.is_none() => seen("unknown", "Harbor could not ask AWS about the backups.", look),
-        None => seen("waiting", "The first backup is not there yet.", "AWS makes it by itself within a day."),
+        None => seen("waiting", "AWS has not reported a backup yet.", "There is nothing to do. AWS backs the database up all the time, by itself.")
+            .takes("Usually minutes. AWS keeps the newest point to go back to about five minutes old.")
+            .otherwise(look),
         Some(at) if at < now - TimeDelta::days(1) => seen("wrong", format!("The newest backup is from {}.", day(at)), look),
         Some(_) => seen("done", format!("You can go back to any minute of the last {} days.", b.days.unwrap_or_default()), ""),
     }
 }
 
 fn not_known(what: &str) -> Seen {
-    seen(
-        "unknown",
-        format!("Harbor has not looked at {what} lately."),
-        "Press Check again. If nothing changes in five minutes, look at the function whose name ends in updater, in AWS Lambda.",
-    )
+    seen("unknown", format!("Harbor has not looked at {what} lately."), "Press Check again.")
+        .takes("Harbor asks AWS every hour. When you press the button, this page waits up to two minutes for the answer.")
+        .otherwise("Open the function whose name ends in updater in AWS Lambda, and read its latest log.")
 }
 
 async fn administrators(db: &mut PgConnection) -> Result<Seen> {
@@ -210,18 +230,19 @@ async fn administrators(db: &mut PgConnection) -> Result<Seen> {
     )
     .fetch_all(db)
     .await?;
-    let in_already = all.iter().filter(|a| a.1).count();
-    if in_already > 1 {
-        return Ok(seen("done", format!("{in_already} administrators have signed in."), ""));
+    let names: Vec<&str> = all.iter().filter(|a| a.1).map(|a| a.0.as_str()).collect();
+    if let [one, two, more @ ..] = &names[..] {
+        let who = if more.is_empty() { format!("{one} and {two}") } else { format!("{one}, {two} and {} more", more.len()) };
+        return Ok(seen("done", format!("{who} have signed in as administrators."), ""));
     }
-    let lost = "If you lose your password and your phone, somebody else has to let you back in.";
+    let lost = "Invite one more. If you lose your password and your phone, somebody else has to let you back in.";
     Ok(match all.iter().find(|a| !a.1) {
         Some((name, _, Some(problem))) => {
             seen("wrong", format!("The account of {name} was not made. {problem}"), "Open Users and send the invitation again.").part("users")
         }
-        Some((name, _, None)) => {
-            seen("waiting", format!("{name} has not signed in yet."), "The invitation went out by email. You can send it again under Users.").part("users")
-        }
+        Some((name, _, None)) => seen("waiting", format!("{name} has not signed in yet."), "Ask for the invitation to be opened. It went out by email.")
+            .part("users")
+            .otherwise("Look in the spam folder together, then send it again under Users."),
         None => seen("todo", "You are the only administrator.", lost),
     })
 }
@@ -244,7 +265,7 @@ async fn sign_in(db: &mut PgConnection) -> Result<Seen> {
         None => seen(
             "todo",
             "Staff sign in with a password kept for Harbor alone.",
-            "With the accounts they already have, somebody who leaves your organization loses Harbor at once.",
+            "Connect the accounts they already have. Whoever leaves your organization then loses Harbor at once.",
         ),
     })
 }
@@ -376,7 +397,8 @@ async fn payments(app: &App, db: &mut PgConnection, clubs: &[ClubNow]) -> Result
     )
     .fetch_optional(db)
     .await?;
-    let keys = "The keys go into AWS Secrets Manager by hand, never through this page. Here you only choose the name they are kept under.";
+    let keys =
+        "Choose the provider for each club, and the name its keys are kept under. The keys go into AWS Secrets Manager by hand, never through this page.";
     let missing = without(clubs, |c| c.provider.is_some());
     Ok(if clubs.is_empty() {
         seen("todo", "Add a club first. Every club has its own account with a provider.", keys).part("club")
@@ -426,7 +448,9 @@ async fn test_payment(app: &App, db: &mut PgConnection) -> Result<Seen> {
             "Open Payments and look at it, then try again.",
         )
         .part("payments"),
-        Some(_) => seen("waiting", "A payment is on its way.", "A card takes seconds and a bank payment takes days. Open Payments to look.").part("payments"),
+        Some(_) => seen("waiting", "A payment is on its way.", "Open Payments to follow it.")
+            .part("payments")
+            .takes("A card takes seconds, and a bank payment takes days."),
     })
 }
 
@@ -435,7 +459,7 @@ async fn website(db: &mut PgConnection) -> Result<Seen> {
         "{NOW} SELECT (SELECT count(*) FROM now WHERE kind = 'page'), (SELECT count(*) FROM catalog.draft d JOIN catalog.item i ON i.id = d.item_id WHERE i.kind = 'page' AND NOT d.retires)"
     );
     let (live, drafts): (i64, i64) = sqlx::query_as(crate::db::fixed(sql)).fetch_one(db).await?;
-    let how = "Your website and app read pages, news, plans and opening hours from Harbor. Your developer connects them once.";
+    let how = "Write and publish the first page. Your website and app read it from Harbor once your developer has connected them.";
     Ok(match (live, drafts) {
         (0, 0) => seen("todo", "No page is published yet.", how),
         (0, _) => seen("waiting", "A page is written and not published yet.", "Open it and publish it."),
@@ -451,6 +475,7 @@ async fn password(db: &mut PgConnection, me: Uuid) -> Result<Seen> {
         seen("done", "You have signed in with your password.", "")
     } else {
         seen("todo", "You came in with a link from an email.", "An email with a first password is on its way to you. Sign in with it once and choose your own.")
+            .otherwise("Look in the spam folder.")
     })
 }
 
@@ -532,6 +557,8 @@ async fn look(app: &App, caller: &Caller, me: Uuid) -> Result<Setup> {
             part: s.part.map(Into::into),
             found: s.found,
             mend: s.mend,
+            takes: s.takes.map(Into::into),
+            otherwise: s.otherwise.map(Into::into),
             who: who.into(),
             may: needs.is_none_or(|p| caller.need(p).is_ok()),
             on_today: !settled && (later.is_none() || STAY.contains(&code)),
