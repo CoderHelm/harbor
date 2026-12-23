@@ -30,6 +30,7 @@ test("the first screen says what Harbor is, has two buttons and shows the produc
     await page.goto("/");
     const buttons = page.locator(".opening .button"), product = await page.locator(".stage .screen").boundingBox(), heading = await page.getByRole("heading", { level: 1 }).boundingBox();
     await expect(buttons).toHaveText(["Open the demo", "Read the docs"]);
+    for (const words of [page.getByRole("heading", { level: 1 }), page.locator(".opening .lead")]) await expect(words, `${width}: white on the photograph`).toHaveCSS("color", "rgb(255, 255, 255)");
     if (DEMO.live) await expect(buttons.first()).toHaveAttribute("href", DEMO.url);
     for (const b of await buttons.all()) await expect(b, `${width}`).toBeInViewport({ ratio: 1 });
     expect(product.y, `${width}`).toBeLessThan(high(width) - 200);
