@@ -2648,9 +2648,10 @@ async fn cards_used(tx: &mut PgConnection, payment: Uuid) -> Result<i64> {
     Ok(used)
 }
 
-/// Clears the mark on a payment that somebody has looked at.
+/// Clears the mark on a payment that somebody has looked at. Only a person can.
 #[utoipa::path(post, path = "/v1/payments/{id}/looked", operation_id = "markPaymentLookedAt", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Payment), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn looked(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Payment>> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
     let mut tx = app.pool.begin().await?;
     let (payer, pay) = held(&mut tx, id).await?;

@@ -17,9 +17,9 @@ Send your key in the header `X-Api-Key`:
 curl -H "X-Api-Key: $HARBOR_KEY" $HARBOR/v1/clubs
 ```
 
-Make one under **Settings**, **API keys**. Say what it is for, what it can do, for which clubs and until when. A new key starts with permissions to read and with one club. Add more only when the program needs it. You see the key once, because Harbor does not keep it. To stop a key, press **Turn off** beside it. It stops at once.
+Make one under **Settings**, **API keys**. Give it the name of the program, a day it expires, its clubs and its permissions. A new key starts with one club and can only see the schedule. Tick more only when the program needs it. You see the key once, because Harbor does not keep it. To stop a key, press **Turn off** beside it. It stops at once.
 
-![Making a key: what it is for, how long it works and the clubs](../images/key-light.webp)
+![Making a key: its name, when it expires, the clubs and the permissions](../images/key-light.webp)
 
 A key that can change something needs a last day, at most one year away. Make a new one before that day and swap it in. A key that only reads can go without. A key made before this rule keeps working until you turn it off.
 
@@ -35,7 +35,7 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 | `people.write` | Edit members, families, blocks and companies |
 | `memberships.read` | See memberships, and preview a sale or a change |
 | `billing.read` | See bills and balances |
-| `billing.write` | Send bills, and record cash, checks and wires |
+| `billing.write` | Send bills to accounts that Harbor does not charge by itself, and record cash, checks and wires |
 | `schedule.read` | See the schedule |
 | `schedule.write` | Change the schedule |
 | `bookings.write` | Book, cancel and check in |
@@ -51,12 +51,21 @@ A key has the permissions you give it, at the clubs you give it. Give it as few 
 A key stands for a program, never for a person. So it cannot do what a member or a colleague has to answer for. These routes answer a key with `403` and `Only a person who signed in can do this. A key cannot.`, before anything is written:
 
 - **Memberships.** Selling one, and every change to one: freeze, end, plan, price, people and who pays. Undoing a change, and price increases.
-- **Taking money.** Charging a card or bank account on file, charging a debt, a card reader, paying with a gift card, installments, and which payment method is charged.
+- **Taking money.** Charging a card or bank account on file, charging a debt, a card reader, paying with a gift card, installments, and which payment method is charged. Marking a payment as reviewed.
 - **Giving money back.** Refunds, credit, credit notes, gift cards as a present, and waiving a fee.
 - **What somebody owes.** Billing a booking fee, merging two people, changing an agreement with a company or taking somebody off its list, tax and the other billing settings, and who shares a bill.
 - **The club itself.** Staff, roles, keys, sign in, updates, billing runs, write offs and the payment provider.
 
-A key can preview a sale or a change, send a bill, and record a payment that was taken elsewhere. The reference says at each route whether it is only for a person.
+A key can preview a sale or a change, and record a payment that was taken elsewhere.
+
+Where it depends on the account, the answer is `403` too, and says why:
+
+- **A bill.** A key can send one only for an account that is billed by invoice. Harbor charges the others by itself, so a person has to make the bill.
+- **A gift card.** The same goes for one that is put on a bill. An account with credit needs a person, because the credit would pay for the card.
+- **A promise to pay.** On an account that is charged automatically, a key can give more time and not less.
+- **A way to pay.** A key can start storing a card. For a bank account, send the payer a link, so that they agree to it themselves.
+
+The reference says at each route whether it is only for a person.
 
 `memberships.write` and `billing.refund` open nothing else, so no key can be given them. Neither can `schedule.own`, which shows a coach their own classes.
 

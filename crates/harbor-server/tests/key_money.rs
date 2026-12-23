@@ -216,6 +216,8 @@ async fn a_key_takes_nothing_from_anybody_and_changes_nothing_they_owe(pool: PgP
         ("PATCH", format!("/v1/company-agreements/{nothing}"), json!({ "who_qualifies": "Payroll", "family_allowed": 0 })),
         ("POST", format!("/v1/company-people/{nothing}/leave"), json!({})),
         ("DELETE", format!("/v1/switch-exceptions/{nothing}"), json!({})),
+        ("POST", format!("/v1/payments/{payment}/looked"), json!({})),
+        ("POST", format!("/v1/billing/accounts/{account}/methods"), json!({ "kind": "bank", "agreed": "1" })),
     ];
     let kept = async || {
         let rows = "SELECT (SELECT count(*) FROM platform.request_key) || ' ' || (SELECT count(*) FROM platform.audit_log) || ' ' || (SELECT count(*) FROM platform.outbox_event)
@@ -240,6 +242,7 @@ async fn a_key_takes_nothing_from_anybody_and_changes_nothing_they_owe(pool: PgP
 async fn a_key_writes_down_what_was_paid_elsewhere_and_looks_at_a_change(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
     let (account, member) = (w.accounts[0], membership(&w, 0).await);
+    by_invoice(&w, account).await;
     let till = with_key(&w.app, &["billing.read", "billing.write"]).await;
     let bill =
         send(&till, "POST", "/v1/invoices", json!({ "account_id": account, "lines": [{ "description": "Lessons", "amount_minor": 3_000 }] }), None).await;
@@ -273,6 +276,94 @@ async fn a_key_writes_down_what_was_paid_elsewhere_and_looks_at_a_change(pool: P
         }
     }
     w.sound().await;
+}
+
+/// An account that gets its bills and pays them by itself. Only a person says so.
+async fn by_invoice(w: &World, account: Uuid) {
+    let path = format!("/v1/billing/accounts/{account}");
+    let version = w.get(&path).await["version"].as_i64();
+    let r = send(&w.desk, "PATCH", &path, json!({ "collect": "invoice" }), version).await;
+    assert!(r.status.is_success(), "{}", r.body);
+}
+
+/// Harbor charges what is open on an automatic account by itself, so a bill is as good as a charge there.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_bills_only_an_account_that_harbor_does_not_charge(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let (key, charged, invoiced) = (everything(&w).await, w.accounts[0], w.accounts[1]);
+    by_invoice(&w, invoiced).await;
+    let bill = |account: Uuid| json!({ "account_id": account, "lines": [{ "description": "Lessons", "amount_minor": 3_000 }] });
+    let card = |account: Uuid, how: &str| json!({ "account_id": account, "amount_minor": 1_000, "how": how });
+    let rows = async || {
+        w.number("SELECT (SELECT count(*) FROM billing.invoice) + (SELECT count(*) FROM billing.gift_card) + (SELECT count(*) FROM platform.audit_log) + (SELECT count(*) FROM platform.request_key) WHERE $1::uuid IS NOT NULL").await
+    };
+    let before = rows().await;
+    for (path, body) in [("/v1/invoices", bill(charged)), ("/v1/billing/gift-cards", card(charged, "bill"))] {
+        let r = send(&key, "POST", path, body, None).await;
+        assert_eq!(
+            (r.status.as_u16(), r.body["detail"].as_str()),
+            (403, Some("This account is charged automatically. A person has to make this bill.")),
+            "{path}"
+        );
+    }
+    assert_eq!(rows().await, before, "nothing is written");
+    assert_eq!(ask(&key, "/v1/invoices", bill(invoiced)).await.0, 201);
+    assert_eq!(ask(&key, "/v1/billing/gift-cards", card(invoiced, "bill")).await.0, 201);
+    // Long after both are due, with every step of a debt taken.
+    let months_later = async || {
+        sqlx::query("UPDATE billing.invoice SET due_on = due_on - 60").execute(&w.pool).await.unwrap();
+        for _ in 0..2 {
+            harbor::billing::daily(&w.app).await;
+            sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 60").execute(&w.pool).await.unwrap();
+        }
+    };
+    months_later().await;
+    assert_eq!((w.number("SELECT count(*) FROM billing.debt_case WHERE state = 'open' AND $1::uuid IS NOT NULL").await, w.provider_took().await), (1, 0));
+    // A person may bill the other one, and Harbor then takes the money.
+    assert_eq!(ask(&w.desk, "/v1/invoices", bill(charged)).await.0, 201);
+    months_later().await;
+    assert_eq!(w.provider_took().await, 3_000);
+    w.sound().await;
+}
+
+/// The credit of an account pays for a gift card first, and the code goes to whoever makes the card.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_makes_no_gift_card_out_of_the_credit_of_a_member(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    let key = everything(&w).await;
+    by_invoice(&w, w.accounts[1]).await;
+    let credit = json!({ "amount_minor": 5_000, "reason": "Closed for a week", "something_else": true });
+    w.done("POST", &format!("/v1/billing/accounts/{}/credit", w.accounts[0]), credit.clone()).await;
+    w.done("POST", &format!("/v1/billing/accounts/{}/credit", w.accounts[1]), credit).await;
+    // Paid ahead in cash, without a bill.
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[2], "amount_minor": 5_000, "how": "cash", "more_than_owed": true })).await;
+    for (account, how) in [(0, "cash"), (1, "bill"), (1, "wire"), (2, "check")] {
+        let (status, text) = ask(&key, "/v1/billing/gift-cards", json!({ "account_id": w.accounts[account], "amount_minor": 1_000, "how": how })).await;
+        assert!(status == 403 && text.contains("This account has credit"), "{account} {how}: {status} {text}");
+    }
+    assert_eq!(w.number("SELECT count(*) FROM billing.gift_card WHERE $1::uuid IS NOT NULL").await, 0);
+    w.sound().await;
+}
+
+/// After the promised day Harbor tries the card again, so a key can give more time and no less.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_brings_no_promised_day_forward(pool: PgPool) {
+    let w = world(app(pool), &["declined"]).await;
+    w.billed().await;
+    let key = everything(&w).await;
+    let debt = w.get("/v1/billing/debts").await["debts"][0]["id"].as_str().unwrap().to_string();
+    let path = format!("/v1/billing/debts/{debt}/promise");
+    let today = harbor::billing::settings::today("America/New_York");
+    let on = |days: u64| json!({ "on": today + Days::new(days) });
+    assert_eq!(ask(&key, &path, on(20)).await.0, 200);
+    for less in [on(19), on(0), json!({ "on": null }), json!({})] {
+        let (status, text) = ask(&key, &path, less).await;
+        assert!(status == 403 && text.contains("A person has to make this promise sooner"), "{status} {text}");
+    }
+    assert_eq!(ask(&key, &path, on(25)).await.0, 200);
+    assert_eq!(ask(&w.desk, &path, on(3)).await.0, 200);
+    by_invoice(&w, w.accounts[0]).await;
+    assert_eq!(ask(&key, &path, on(1)).await.0, 200, "nothing is charged there");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -331,6 +422,7 @@ async fn above_the_limit_it_takes_the_permission_for_more(pool: PgPool) {
 async fn what_a_key_does_is_kept_under_its_name_and_that_of_who_made_it(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
     w.billed().await;
+    by_invoice(&w, w.accounts[0]).await;
     sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Money and keys', '{billing.read,billing.write,billing.refund,settings.manage}'), ('Keys', '{settings.manage}')")
         .execute(&w.pool)
         .await

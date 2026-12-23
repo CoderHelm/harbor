@@ -433,6 +433,10 @@ pub struct NewMethod {
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/methods", operation_id = "storePaymentMethod", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewMethod,
     responses((status = 201, body = StoreSetup), (status = 409, body = Problem)))]
 pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewMethod>) -> Result<Answer> {
+    // What a payer agrees to at the desk, somebody there has seen. A program sends them a link.
+    if body.kind == "bank" || body.agreed.is_some() {
+        caller.person()?;
+    }
     caller.need_any(&["billing.write"])?;
     if !["card", "bank"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
@@ -750,6 +754,13 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
     caller.need_of("billing.write", payer.club_id, "account")?;
+    if body.how == "bill" {
+        invoices::may_bill(&caller, &payer)?;
+    }
+    // Credit pays for it before anything else does, and whoever makes the card gets its code.
+    if caller.is_key() && invoices::paid_ahead(tx, payer.id).await? + ledger::credit(tx, payer.id).await? > 0 {
+        return Err(Error::forbidden("This account has credit, which would pay for the gift card. A person has to sell it."));
+    }
     let club = settings::club(tx, payer.club_id).await?;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
     let mut invoice = None;

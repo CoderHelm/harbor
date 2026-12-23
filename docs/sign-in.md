@@ -115,9 +115,9 @@ Everyone can see where they are signed in under their own name, and end it there
 
 ## Keys for other programs
 
-Make them under **Settings, API keys**: what it is for, what it can do, for which clubs and until when. You see the key once. A key can never invite staff, change roles, make keys or change how people sign in, whatever it was given. Reading about health is marked as sensitive, and only an administrator can give it to a key.
+Make them under **Settings, API keys**, with a name, a day it expires, its clubs and its permissions. You see the key once. A key can never invite staff, change roles, make keys or change how people sign in, whatever it was given. Reading about health is marked as sensitive, and only an administrator can give it to a key.
 
-A key stands for a program, so it cannot sell or change a membership, charge a card or give money back. Only a person who signed in can. A new key starts with looking, at one club. One that can change something works for a year at most. [What only a person can do](developers/keys-and-rules.md#what-only-a-person-can-do) has the whole list. **Activity** shows what a key did under its name, with who made it.
+A key stands for a program, so it cannot sell or change a membership, charge a card or give money back. Only a person who signed in can. A new key can only see the schedule, at one club, until you tick more. One that can change something expires within a year. It can send a bill only to an account that Harbor does not charge by itself. [What only a person can do](developers/keys-and-rules.md#what-only-a-person-can-do) has the whole list. **Activity** shows what a key did under its name, with who made it.
 
 ## If something goes wrong
 

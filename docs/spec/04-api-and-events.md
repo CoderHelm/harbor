@@ -27,7 +27,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `content.publish` | Approving, publishing and calling off, at every club the record is for |
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
 | `memberships.read`, `memberships.write` | Reading memberships and what is planned and previewing, and selling, changing and undoing. The second is never for a key |
-| `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments. A key sends bills and records what was paid elsewhere |
+| `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments. A key bills accounts that Harbor does not charge by itself, and records what was paid elsewhere |
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. Never for a key |
 | `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
 | `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
@@ -43,11 +43,13 @@ The `type` of an error says when a session needs something: `signed_out`, `locke
 
 Inviting staff, roles, providers and keys take a person. So do approving, starting or resuming a billing run, approving a write off, changing the payment provider or who shares a bill, and giving back more than the club's limit, and those need a sign in from the last ten minutes. A key is refused there with `403`, whatever it was given.
 
-A key stands for a program, so it does nothing a member or a colleague has to answer for. Selling a membership, every change to one, undoing one and raising prices take a signed in person. So does charging a card or bank account on file, a debt or a card reader, paying with a gift card, choosing which payment method is charged, installments, refunds, credit, credit notes, billing or waiving a fee, merging two people, changing an agreement with a company, taking somebody off its list, and the billing settings of a club. The refusal comes before anything is written. Previews are open to a key with `memberships.read`.
+A key stands for a program, so it does nothing a member or a colleague has to answer for. Selling a membership, every change to one, undoing one and raising prices take a signed in person. So does charging a card or bank account on file, a debt or a card reader, paying with a gift card, choosing which payment method is charged, installments, refunds, credit, credit notes, billing or waiving a fee, clearing the mark on a payment, merging two people, changing an agreement with a company, taking somebody off its list, and the billing settings of a club. The refusal comes before anything is written. Previews are open to a key with `memberships.read`.
 
 Changing the payer of a membership takes a sign in from the last ten minutes, now or for a later day, as a change of its own or because the membership goes to somebody else. So does taking such a change back, writing down an agreement with a company, and making one last longer or cover more memberships of family.
 
-With `billing.write` a key sends bills, works out runs and records cash, checks and wires. `memberships.write`, `billing.refund` and `schedule.own` are given to no key, because nothing they open is for one. A key that can change something has a last day, at most one year away. What a key does is in the audit log with its name and `made_by`, the person who made it.
+Where Harbor charges an account by itself, a bill is as good as a charge. So a key makes one only for an account that is billed by invoice, also for a gift card. It makes no gift card for an account with credit, since the credit would pay for it, brings no promise to pay forward on an account that is charged automatically, and agrees to no bank debit. Each is refused with `403`.
+
+With `billing.write` a key sends bills to accounts that are billed by invoice, works out runs and records cash, checks and wires. `memberships.write`, `billing.refund` and `schedule.own` are given to no key, because nothing they open is for one. A key that can change something has a last day, at most one year away. What a key does is in the audit log with its name and `made_by`, the person who made it.
 
 In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
 

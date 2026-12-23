@@ -209,6 +209,11 @@ impl Caller {
         }
     }
 
+    /// Whether a program asks, where it depends on what it asks for.
+    pub fn is_key(&self) -> bool {
+        matches!(self, Caller::Key { .. })
+    }
+
     /// For what a program may never do with money, such as starting a billing run: somebody who proved who they are a moment ago.
     pub fn proved_person(&self) -> Result<()> {
         self.person()?;
