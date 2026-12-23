@@ -55,7 +55,7 @@ A bad row never holds up a good one. Fix refused rows in your current system and
 
 ## 4. Load
 
-Press **Load**. You can close the page while it works. If the load is cut off, it carries on from where it was.
+Press **Load**. You can close the page while it works. If the check or the load is cut off, Harbor begins it again by itself within half an hour, and a load carries on from where it was. If it is cut off three times in a row, Harbor says so and you can press the button again.
 
 ## 5. Prove
 

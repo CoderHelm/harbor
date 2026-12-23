@@ -1179,8 +1179,8 @@ async fn save_problems(db: &mut PgConnection, batch: Uuid, problems: &[Value]) -
     Ok(())
 }
 
-/// Marks the import failed with a reason a person can act on.
-async fn fail(app: &App, batch: Uuid, e: Error) -> Result<()> {
+/// Marks the import failed with a reason a person can act on, unless another turn has brought it further in the meantime.
+async fn fail(app: &App, batch: Uuid, doing: &str, e: Error) -> Result<()> {
     let told = match &e {
         Error::Told(p) => p.detail.clone(),
         Error::Broken(e) => {
@@ -1188,9 +1188,10 @@ async fn fail(app: &App, batch: Uuid, e: Error) -> Result<()> {
             "Something went wrong in Harbor. What was loaded so far is safe. Try again to carry on from there.".into()
         }
     };
-    sqlx::query("UPDATE platform.import_batch SET state = 'failed', failure = $2, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE platform.import_batch SET state = 'failed', failure = $2, updated_at = now() WHERE id = $1 AND state = $3")
         .bind(batch)
         .bind(told)
+        .bind(doing)
         .execute(&app.pool)
         .await?;
     Ok(())
@@ -1198,10 +1199,90 @@ async fn fail(app: &App, batch: Uuid, e: Error) -> Result<()> {
 
 /// Reads and checks the files, and works out what a load would do.
 pub async fn check(app: &App, batch: Uuid) -> Result<()> {
-    match check_now(app, batch).await {
-        Ok(()) => Ok(()),
-        Err(e) => fail(app, batch, e).await,
+    use sqlx::Connection;
+    let mut lock = holder(app).await?;
+    // Whoever holds it is doing this very check.
+    if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(check_key(batch)).fetch_one(&mut lock).await? {
+        return Ok(());
     }
+    let ended = match check_now(app, batch).await {
+        Ok(()) => Ok(()),
+        Err(e) => fail(app, batch, "checking", e).await,
+    };
+    lock.close().await?;
+    ended
+}
+
+/// How long an import may stand still before the regular work looks whether anybody is at it. A job of the
+/// worker that was cut off comes back sooner than this.
+pub const STILL: Duration = Duration::from_secs(20 * 60);
+/// The first time counts too. Every step forward starts the count again.
+const TRIES: i16 = 3;
+
+/// Begins checks and loads again that nobody holds any more, because the program stopped or the job was lost.
+pub async fn take_up(app: &App, still: Duration) -> Result<()> {
+    let left: Vec<(Uuid, String, Option<String>)> =
+        sqlx::query_as("SELECT id, state, source FROM platform.import_batch WHERE state IN ('checking', 'loading') AND updated_at <= now() - make_interval(secs => $1) ORDER BY updated_at")
+            .bind(still.as_secs_f64())
+            .fetch_all(&app.pool)
+            .await?;
+    for (id, state, source) in left {
+        // One that cannot be begun must not keep the others waiting.
+        if let Err(e) = take_up_one(app, id, &state, source.as_deref(), still).await {
+            tracing::error!(error = ?e, batch = %id, "an import that stood still could not be begun again");
+        }
+    }
+    Ok(())
+}
+
+async fn take_up_one(app: &App, id: Uuid, state: &str, source: Option<&str>, still: Duration) -> Result<()> {
+    let loads = state == "loading";
+    let key = if loads { load_key(source.unwrap_or_default()) } else { check_key(id) };
+    let mut tx = app.pool.begin().await?;
+    if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock($1)").bind(key).fetch_one(&mut *tx).await? {
+        return Ok(());
+    }
+    let again: Option<bool> = sqlx::query_scalar(
+        "UPDATE platform.import_batch SET taken_up = taken_up + 1, updated_at = now(), state = CASE WHEN taken_up + 1 < $4 THEN state ELSE 'failed' END,
+           failure = CASE WHEN taken_up + 1 < $4 THEN failure ELSE $5 END
+         WHERE id = $1 AND state = $2 AND updated_at <= now() - make_interval(secs => $3) RETURNING state <> 'failed'",
+    )
+    .bind(id)
+    .bind(state)
+    .bind(still.as_secs_f64())
+    .bind(TRIES)
+    .bind(if loads { LOAD_LOST } else { CHECK_LOST })
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    tracing::warn!(batch = %id, state, begun_again = ?again, "an import stood still");
+    if again == Some(true) {
+        app.start(if loads { Job::Load(id) } else { Job::Check(id) }).await?;
+    }
+    Ok(())
+}
+
+const CHECK_LOST: &str = "Harbor began to check these files three times and never came to the end. Nothing was changed. Press Check again. If it stops once more, ask whoever runs Harbor to look in its log.";
+const LOAD_LOST: &str =
+    "Harbor began this load three times and never came to the end. What was loaded so far is safe, and nobody is billed from it. Load it again to carry on from there.";
+
+fn check_key(batch: Uuid) -> i64 {
+    crate::db::lock_key(&format!("check import {batch}"))
+}
+
+fn load_key(source: &str) -> i64 {
+    crate::db::lock_key(&format!("import {source}"))
+}
+
+/// A connection that only holds a lock. The database frees it within two minutes when this program is gone without a word.
+async fn holder(app: &App) -> Result<PgConnection> {
+    let mut held = app.pool.acquire().await?.detach();
+    sqlx::raw_sql("SET tcp_keepalives_idle = 60; SET tcp_keepalives_interval = 15; SET tcp_keepalives_count = 4").execute(&mut held).await?;
+    Ok(held)
+}
+
+async fn checking(db: &mut PgConnection, batch: Uuid) -> Result<bool> {
+    Ok(sqlx::query("SELECT 1 FROM platform.import_batch WHERE id = $1 AND state = 'checking' FOR UPDATE").bind(batch).fetch_optional(db).await?.is_some())
 }
 
 /// What the files of an import turned out to be.
@@ -1284,11 +1365,18 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
 }
 
 async fn check_now(app: &App, batch: Uuid) -> Result<()> {
+    if !checking(&mut *app.pool.acquire().await?, batch).await? {
+        return Ok(());
+    }
     let (checked, origin) = match read_and_check(app, batch).await? {
         Found::Rows(checked, _, origin) => (checked, origin),
         Found::Theirs(sketches) => return crate::mapping::ask(app, batch, sketches).await,
     };
     let mut tx = app.pool.begin().await?;
+    // A person may have begun something else with it since.
+    if !checking(&mut tx, batch).await? {
+        return Ok(());
+    }
     let mut around = around(&mut tx, batch, &checked).await?;
     // Finding rows that were typed in there since is part of a load, so here it is undone again.
     sqlx::query("SAVEPOINT look").execute(&mut *tx).await?;
@@ -1312,7 +1400,7 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'ready', source = $2, preview = $3, rows_total = $4, rows_done = 0, counts = '[]', reconcile = NULL,
-           failure = NULL, shares = $5, updated_at = now() WHERE id = $1 AND state = 'checking'",
+           failure = NULL, shares = $5, taken_up = 0, updated_at = now() WHERE id = $1 AND state = 'checking'",
     )
     .bind(batch)
     .bind(&checked.source)
@@ -1351,7 +1439,7 @@ pub async fn half_written(db: &mut PgConnection, club: Uuid) -> Result<bool> {
 pub async fn load(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<bool> {
     match load_now(app, batch, deadline).await {
         Ok(done) => Ok(done),
-        Err(e) => fail(app, batch, e).await.map(|()| true),
+        Err(e) => fail(app, batch, "loading", e).await.map(|()| true),
     }
 }
 
@@ -1370,9 +1458,9 @@ async fn load_now(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<b
         return Ok(true);
     }
     let source: String = row.get("source");
-    let key = crate::db::lock_key(&format!("import {source}"));
+    let key = load_key(&source);
     // Held by this connection, so it is freed even when this program is stopped half way.
-    let mut lock = app.pool.acquire().await?.detach();
+    let mut lock = holder(app).await?;
     let asked = Instant::now();
     while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(key).fetch_one(&mut lock).await? {
         // The holder may have been stopped and its connection not cleared yet. That is not the
@@ -1455,7 +1543,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
                 .collect();
             save_problems(&mut tx, batch, &refused).await?;
             done += chunk.len();
-            sqlx::query("UPDATE platform.import_batch SET rows_done = $2, counts = $3, half_written = true, updated_at = now() WHERE id = $1")
+            sqlx::query("UPDATE platform.import_batch SET rows_done = $2, counts = $3, half_written = true, taken_up = 0, updated_at = now() WHERE id = $1")
                 .bind(batch)
                 .bind(done as i32)
                 .bind(json!(all))
@@ -1986,7 +2074,7 @@ pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadCho
     }
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'loading', overwrite = $2, last_for = coalesce($3, last_for), chosen = coalesce($4, chosen), held_why = '{}', failure = NULL,
-           updated_at = now() WHERE id = $1",
+           taken_up = 0, updated_at = now() WHERE id = $1",
     )
         .bind(id)
         .bind(choice.overwrite)
@@ -2255,7 +2343,7 @@ pub async fn receive(State(app): State<App>, caller: Caller, Path((id, n)): Path
 #[utoipa::path(post, path = "/v1/imports/{id}/check", operation_id = "checkImport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 202, body = Import), (status = 409, body = Problem)))]
 pub async fn start_check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<(StatusCode, Json<Import>)> {
     feeds::may_deliver(&app, &caller, None, Some(id)).await?;
-    let moved = sqlx::query("UPDATE platform.import_batch SET state = 'checking', failure = NULL, updated_at = now() WHERE id = $1 AND state IN ('receiving', 'ready') OR id = $1 AND state = 'failed' AND rows_done = 0")
+    let moved = sqlx::query("UPDATE platform.import_batch SET state = 'checking', failure = NULL, taken_up = 0, updated_at = now() WHERE id = $1 AND state IN ('receiving', 'ready') OR id = $1 AND state = 'failed' AND rows_done = 0")
         .bind(id).execute(&app.pool).await?.rows_affected();
     let now = fetch(&app, id).await?;
     if moved == 0 {

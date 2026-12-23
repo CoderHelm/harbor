@@ -184,6 +184,7 @@ pub async fn look(app: &App) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock($1)").bind(lock_key("look for deliveries")).fetch_one(&mut *tx).await? {
         return Ok(());
     }
+    imports::take_up(app, imports::STILL).await?;
     connections::settle(app).await?;
     connections::upkeep(app).await?;
     collect(app).await?;
@@ -291,7 +292,12 @@ async fn collect(app: &App) -> Result<()> {
         let id = Uuid::new_v8(id);
         let delivery = Delivery { source: source.into(), whole: told.whole, taken_at: told.taken_at, refreshed: told.refreshed };
         match take(app, id, name, &delivery, files).await {
-            Ok(true) => app.start(Job::Check(id)).await?,
+            Ok(true) => {
+                app.start(Job::Check(id)).await?;
+                continue;
+            }
+            // Nothing is removed before the import has come to an end or a person has to look at it.
+            Ok(false) if at_work(app, id).await? => continue,
             Ok(false) => {}
             // Left where it is, so nothing is lost while nobody follows this source.
             Err(Error::Told(p)) => {
@@ -305,6 +311,11 @@ async fn collect(app: &App) -> Result<()> {
         }
     }
     Ok(())
+}
+
+async fn at_work(app: &App, batch: Uuid) -> Result<bool> {
+    let open = "SELECT state IN ('checking', 'loading') OR state = 'ready' AND held_why = '{}' FROM platform.import_batch WHERE id = $1";
+    Ok(sqlx::query_scalar(open).bind(batch).fetch_one(&app.pool).await?)
 }
 
 /// Stores a delivery as an import. False when it was taken before.

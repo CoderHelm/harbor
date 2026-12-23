@@ -202,11 +202,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 return serve_demo(app, &listen).await;
             }
             // A load cut off by a stop carries on where it was.
-            let left: Vec<(uuid::Uuid, String)> =
-                sqlx::query_as("SELECT id, state FROM platform.import_batch WHERE state IN ('checking', 'loading')").fetch_all(&app.pool).await?;
-            for (id, state) in left {
-                app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
-            }
+            harbor::imports::take_up(&app, std::time::Duration::ZERO).await?;
             let turns: Vec<uuid::Uuid> =
                 sqlx::query_scalar("SELECT id FROM platform.move_turn WHERE state IN ('switching', 'returning')").fetch_all(&app.pool).await?;
             for id in turns {
