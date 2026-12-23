@@ -133,7 +133,7 @@ test("no switch in the middle of a payment, and it is taken once", async () => {
   expect(paying.status(), await paying.text()).toBe(202);
   await page.goto(`/move/club/${move}/front`);
   await expect(page.getByRole("table", { name: "Needs somebody" }).getByRole("row", { name: "Take a payment, Ivy Nolan" })).toContainText("Checking");
-  await expect(page.getByRole("table", { name: "In the way of the switch" }).getByRole("row", { name: /^Ivy Nolan/ })).toContainText("Nobody knows yet how a request about their money ended.");
+  await expect(page.getByRole("table", { name: "Still missing for the switch" }).getByRole("row", { name: /^Ivy Nolan/ })).toContainText("Nobody knows yet how a request about their money ended.");
   await page.goto(`/move/club/${move}/switch`);
   await page.getByRole("button", { name: "Switch", exact: true }).click();
   await page.getByRole("button", { name: "Switch now" }).click();

@@ -39,7 +39,7 @@ export function InFront({ move: m }: { move: Move }) {
             : <p>{f.in_the_way.length ? "Not ready to switch yet." : "Nothing is in the way of a switch."}{f.copy_as_of && ` What Harbor has is from ${moment(f.copy_as_of)}.`}</p>}
         {!ran && f.copy_old && <p><Problem>The last update is older than you allow.</Problem></p>}
       </Now>
-      {!ran && f.in_the_way.length > 0 && <Section title="In the way of the switch"><List label="In the way of the switch" first="What" rows={f.in_the_way} id={(w) => `${w.what} ${w.detail}`} name={(w) => w.what} sub={(w) => local(w.detail)} columns={[]} /></Section>}
+      {!ran && f.in_the_way.length > 0 && <Section title="Still missing for the switch"><List label="Still missing for the switch" first="What" rows={f.in_the_way} id={(w) => `${w.what} ${w.detail}`} name={(w) => w.what} sub={(w) => local(w.detail)} columns={[]} /></Section>}
       <Section title={ran ? "Who decides" : "What Harbor passes on"} aside={!ran && <TextButton onClick={() => setChoosing(true)}>Change</TextButton>}>
         <List label={ran ? "Who decides" : "What Harbor passes on"} first="Data" rows={f.areas} id={(a) => a.area} name={(a) => a.name} sub={(a) => a.why_not} columns={[{ name: "Status", phone: true, right: true, cell: (a) => states[a.state] }]} />
       </Section>
