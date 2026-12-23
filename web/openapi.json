@@ -6642,8 +6642,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Say in writing that no bill of this system is shared, so everybody pays the whole price of their memberships.",
-        "description": "It counts for every club that comes from the same system.",
+        "summary": "Say in writing that no bill of this system is shared, so everybody pays the whole price of their memberships.\nIt counts for every club that comes from the same system.",
         "operationId": "sayNobodyShares",
         "parameters": [
           {
@@ -16076,11 +16075,11 @@
           "compared_with": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ComparedImport",
                 "description": "Nothing as long as no complete import was loaded."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -36333,6 +36332,7 @@
       },
       "WhoShares": {
         "type": "object",
+        "description": "What the files say about bills that several people or companies share.",
         "required": [
           "said",
           "against"

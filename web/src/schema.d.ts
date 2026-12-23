@@ -2036,7 +2036,7 @@ export interface paths {
         put?: never;
         /**
          * Say in writing that no bill of this system is shared, so everybody pays the whole price of their memberships.
-         * @description It counts for every club that comes from the same system.
+         *     It counts for every club that comes from the same system.
          */
         post: operations["sayNobodyShares"];
         delete?: never;
@@ -4971,7 +4971,7 @@ export interface components {
         };
         /** @description Where Harbor and the last complete import do not agree. */
         Apart: {
-            compared_with?: null | components["schemas"]["ComparedImport"];
+            compared_with?: components["schemas"]["ComparedImport"] | null;
             memberships: components["schemas"]["PayersApart"][];
             /** @description The newest of each kind. */
             newer: components["schemas"]["NewerImport"][];
@@ -11556,6 +11556,7 @@ export interface components {
             amount_minor: number;
             payer: string;
         };
+        /** @description What the files say about bills that several people or companies share. */
         WhoShares: {
             /** @description Memberships that payments or bills show with more payers than one. With any of these, nobody can say that no bill is shared. */
             against: string[];
