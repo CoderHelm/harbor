@@ -116,3 +116,38 @@ test("the pages of settings keep to one line when the clubs come late", async ({
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), { message: `sideways scroll at ${width}` }).toBeLessThanOrEqual(0);
   }
 });
+
+test("the club stays in the row when another one is chosen and the window changes", async ({ page }) => {
+  const long = "Tidewater Harbour Swimming and Racquets";
+  await page.route("**/v1/clubs", async (route) => {
+    const answer = await route.fetch(), clubs = await answer.json() as { name: string }[];
+    await route.fulfill({ response: answer, json: clubs.map((c, n) => (n === 0 ? { ...c, name: long } : c)) });
+  });
+  const row = page.locator(".pages > .wide"), club = row.getByRole("button", { name: /^Club: / });
+  const seen = () => row.locator("nav > a").evaluateAll((all) => all.filter((a) => getComputedStyle(a).visibility !== "hidden").map((a) => a.textContent).join(", "));
+  const fits = async (when: string) => {
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), { message: `sideways scroll ${when}` }).toBeLessThanOrEqual(0);
+    await expect(club, when).toBeInViewport({ ratio: 1 });
+    await expect(row.locator("nav > [aria-current]"), when).toBeInViewport({ ratio: 1 });
+  };
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto("/settings/roles");
+  await expect(club).toHaveText("All clubs");
+  await fits("with all clubs");
+  const all = await seen();
+  await club.click();
+  await page.getByRole("option", { name: long }).click();
+  await expect(club).toHaveText(long);
+  await fits("with a long name");
+  const few = await seen();
+  expect(few.length).toBeLessThan(all.length);
+  for (const width of [1440, 1024, 1440, 821, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await fits(`at ${width}`);
+  }
+  await expect.poll(seen).toBe(few);
+  await club.click();
+  await page.getByRole("option", { name: "All clubs" }).click();
+  await expect.poll(seen).toBe(all);
+  await fits("with all clubs again");
+});
