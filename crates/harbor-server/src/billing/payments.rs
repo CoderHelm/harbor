@@ -497,6 +497,33 @@ pub async fn loose_ends(app: &App, club: Uuid, run: Option<Uuid>) -> Result<()> 
     Ok(())
 }
 
+/// Asks card readers every few minutes what became of payments without an end, and less often the older
+/// a payment is. After a day only the hourly work asks. An answer that is still on its way is waited for.
+pub async fn follow_readers(app: &App) -> Result<()> {
+    let open: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT p.id FROM billing.payment p
+         WHERE p.terminal_id IS NOT NULL AND p.state IN ('sent', 'unknown') AND p.created_at BETWEEN now() - interval '1 day' AND now() - make_interval(secs => $1)
+           AND NOT EXISTS (SELECT 1 FROM billing.provider_ask k WHERE k.subject_id = p.id AND k.what = 'desk_state'
+             AND k.created_at > now() - greatest((now() - p.created_at) / 10, CASE WHEN k.answered_at IS NULL THEN interval '15 minutes' ELSE interval '4 minutes' END))
+         ORDER BY p.id LIMIT 100",
+    )
+    .bind(provider::READER_HEARS.num_seconds() as f64)
+    .fetch_all(&app.pool)
+    .await?;
+    // At once, since a reader that is off the network takes minutes to give no answer.
+    let mut asked = tokio::task::JoinSet::new();
+    for id in open {
+        let app = app.clone();
+        asked.spawn(async move { (id, Box::pin(again(&app, id, false)).await) });
+    }
+    while let Some(done) = asked.join_next().await {
+        if let (payment, Err(e)) = done.map_err(|e| Error::Broken(e.into()))? {
+            tracing::error!(%payment, error = %e, "could not ask a card reader about a payment");
+        }
+    }
+    Ok(())
+}
+
 pub struct Want<'a> {
     pub amount: i64,
     pub invoice: Option<Uuid>,
@@ -813,11 +840,14 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
             if open {
                 // A reader that has it again is waited for, whatever it said before.
                 let look = (*outcome == Outcome::NotKnown).then_some(READER_LOST_IT);
-                sqlx::query("UPDATE billing.payment SET state = 'unknown', look = $2, version = version + 1 WHERE id = $1 AND (state, look) IS DISTINCT FROM ('unknown', $2)")
+                let new = sqlx::query("UPDATE billing.payment SET state = 'unknown', look = $2, version = version + 1 WHERE id = $1 AND (state, look) IS DISTINCT FROM ('unknown', $2)")
                     .bind(id)
                     .bind(look)
                     .execute(&mut *tx)
                     .await?;
+                if look.is_some() && new.rows_affected() > 0 {
+                    event(tx, &harbor(), "payment.pending_long", ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
+                }
             }
             Ok(())
         }

@@ -147,7 +147,11 @@ impl App {
                 if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
                     tracing::error!(error = %e, "could not follow the pages payers have open");
                 }
-                Box::pin(feeds::look(self)).await?
+                let fed = Box::pin(feeds::look(self)).await;
+                if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
+                    tracing::error!(error = %e, "could not ask the card readers");
+                }
+                fed?
             }
             Job::Memberships => {
                 if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {

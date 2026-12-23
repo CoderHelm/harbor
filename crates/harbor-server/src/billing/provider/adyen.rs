@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use chrono::{Months, NaiveDate, SecondsFormat, TimeDelta, Utc};
+use chrono::{Months, NaiveDate, SecondsFormat, Utc};
 use harbor_core::money;
 use harbor_core::paying::Listed;
 use serde_json::{Value, json};
@@ -20,8 +20,6 @@ const VERSION: &str = "v72";
 const DEBITS: &[&str] = &["ach", "sepadirectdebit", "directdebit_GB", "eft_directdebit_CA", "eftpad"];
 /// Waiting for somebody to hold a card to a terminal.
 const AT_DESK: Duration = Duration::from_secs(170);
-/// For this long a request can still be on its way to a terminal.
-const TERMINAL_HEARS: TimeDelta = TimeDelta::minutes(5);
 
 /// Where a club's account is. Kept with the account, since none of it is secret.
 pub struct Place {
@@ -806,7 +804,7 @@ impl Provider for Adyen {
         }
         match text(status, "/Response/ErrorCondition").as_deref() {
             Some("InProgress") => Answer::Charge(Outcome::Begun),
-            Some("NotFound") if Utc::now() - desk.charge.asked_at > TERMINAL_HEARS => Answer::Charge(Outcome::NotKnown),
+            Some("NotFound") if Utc::now() - desk.charge.asked_at > super::READER_HEARS => Answer::Charge(Outcome::NotKnown),
             Some("NotFound") => Answer::Unknown { why: "The request may still reach the terminal.".into() },
             _ => Answer::Unknown { why: "The terminal did not say how the payment stands.".into() },
         }
