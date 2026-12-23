@@ -171,11 +171,35 @@ async fn billed_here_before(app: &App) {
     assert_eq!(bills(app).await, []);
 }
 
+/// Bills the month. The first run after a switch is approved by somebody else and begins with one payer.
+async fn run(app: &App) -> Uuid {
+    let w = desk(app).await;
+    let run = w.looked(false).await;
+    let waits: bool = sqlx::query_scalar("SELECT needs_approval FROM billing.run WHERE id = $1").bind(run).fetch_one(&w.pool).await.unwrap();
+    if waits {
+        let path = format!("/v1/billing/runs/{run}");
+        let second = with_person(app, EVERYTHING).await;
+        for (who, body) in
+            [(&second, json!({ "action": "approve" })), (&w.desk, json!({ "action": "start", "first": 1 })), (&w.desk, json!({ "action": "resume" }))]
+        {
+            let (action, version) = (body["action"].clone(), w.get(&path).await["version"].as_i64());
+            let r = send(who, "POST", &path, body, version).await;
+            assert_eq!(r.status, StatusCode::OK, "{action}: {}", r.body);
+            if action != "approve" {
+                assert!(harbor::billing::runs::bill(app, run, None).await.unwrap());
+            }
+        }
+    } else {
+        w.say_start(run).await;
+        assert!(harbor::billing::runs::bill(app, run, None).await.unwrap());
+    }
+    w.sound().await;
+    run
+}
+
 /// Bills the month and says what each payer was asked for.
 async fn bills(app: &App) -> Vec<(String, i64)> {
-    let w = desk(app).await;
-    w.billed().await;
-    w.sound().await;
+    run(app).await;
     asked(&app.pool).await
 }
 
@@ -426,9 +450,7 @@ async fn a_club_that_went_back_brings_new_parts_and_keeps_what_was_billed(pool: 
     assert!(agrees(&done), "{:?} {:?}", done.reconcile, problems(&pool, &done).await);
     assert_ne!(held(&pool).await, parts);
     to_harbor.switched(&other).await;
-    let w = desk(&app).await;
-    w.billed().await;
-    w.sound().await;
+    run(&app).await;
     assert_eq!((ledger(&pool).await, asked(&pool).await), (before, first), "what was billed before stays with whoever was billed");
 }
 
