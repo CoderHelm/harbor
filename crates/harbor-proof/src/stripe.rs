@@ -76,7 +76,8 @@ impl Bank {
         if of(form, "payment_method_types[]") != kind || of(form, "confirm") != "true" || of(form, "off_session") != "true" {
             self.book.misuse.push(format!("a charge of {token} was not asked for as one of a stored {kind}: {form:?}"));
         }
-        let merchant = self.stored.iter().find(|s| s.token == token).map_or(MERCHANT.to_string(), |s| s.merchant.clone());
+        let first = || self.stored.iter().find(|s| s.token == token).map_or(MERCHANT.to_string(), |s| s.merchant.clone());
+        let merchant = self.own_merchant().unwrap_or_else(first);
         let ask = json!({
             "merchantAccount": merchant, "shopperReference": shopper, "reference": of(form, "metadata[harbor_payment]"), "paymentMethod": { "storedPaymentMethodId": token },
             "amount": { "value": of(form, "amount").parse::<i64>().unwrap_or(0), "currency": of(form, "currency").to_uppercase() },
@@ -108,7 +109,7 @@ impl Bank {
         }
         let (since, customer) = (of(asked, "created[gte]").parse::<i64>().unwrap_or(0), asked.get("customer"));
         let theirs = |c: &&Charge| c.at.timestamp() >= since && customer.is_none_or(|x| *x == c.shopper);
-        let data: Vec<Value> = self.book.charges.iter().rev().filter(theirs).map(|c| self.intent(c)).collect();
+        let data: Vec<Value> = self.book.charges.iter().rev().filter(theirs).filter(|c| self.in_own_book(c)).map(|c| self.intent(c)).collect();
         (200, json!({ "object": "list", "data": data, "has_more": false }))
     }
 
@@ -138,7 +139,8 @@ impl Bank {
     /// `GET /refunds` of one payment.
     pub fn stripe_refunds(&self, asked: &Form) -> (u16, Value) {
         let payment = of(asked, "payment_intent");
-        let data: Vec<Value> = self.book.refunds.iter().rev().filter(|r| r.payment == payment).map(|r| self.refund_as_said(&r.psp)).collect();
+        let known = self.book.charges.iter().any(|c| c.psp == payment && self.in_own_book(c));
+        let data: Vec<Value> = self.book.refunds.iter().rev().filter(|r| known && r.payment == payment).map(|r| self.refund_as_said(&r.psp)).collect();
         (200, json!({ "object": "list", "data": data, "has_more": false }))
     }
 

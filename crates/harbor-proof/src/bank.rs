@@ -148,6 +148,17 @@ pub enum Event {
     },
     /// Every key is refused until this is taken back.
     KeysRefused(bool),
+    /// Another company at the provider, or the same one where money is real. It has a key and a merchant account
+    /// of its own, and nothing that others were asked is known there. `LIVE` before a key says that it is only
+    /// good at the other address.
+    Company {
+        key: String,
+        merchant: String,
+    },
+    /// So many answers about refunds never arrive. What was asked for is done.
+    RefundAnswersLost {
+        many: u32,
+    },
     /// Every key is refused for so many hours, from the moment the next charge or refund is made.
     KeysRefusedAfterNext {
         hours: i64,
@@ -247,6 +258,14 @@ pub enum Event {
     Payout,
 }
 
+/// What stands before a key that arrives at the address where money is real.
+pub const LIVE: &str = "live/";
+
+struct Company {
+    key: String,
+    merchant: String,
+}
+
 struct Answered {
     at: DateTime<Utc>,
     request: Value,
@@ -279,7 +298,12 @@ pub struct Bank {
     lost: HashSet<String>,
     pub answers_wait: bool,
     pub(crate) readers: Readers,
-    keys: HashMap<String, Answered>,
+    companies: Vec<Company>,
+    /// The company that is asking, of which 0 is the first.
+    asker: usize,
+    refund_answers_lost: u32,
+    /// By company, since each has a book of its own.
+    keys: HashMap<(usize, String), Answered>,
     pub(crate) keys_last: TimeDelta,
     /// Why a charge was refused or disputed, by its reference.
     pub(crate) codes: HashMap<String, String>,
@@ -308,6 +332,9 @@ impl Default for Bank {
             lost: HashSet::new(),
             answers_wait: false,
             readers: Readers::default(),
+            companies: Vec::new(),
+            asker: 0,
+            refund_answers_lost: 0,
             keys: HashMap::new(),
             keys_last: KEYS_LAST,
             codes: HashMap::new(),
@@ -376,6 +403,45 @@ impl Bank {
         format!("PSP{:013}", self.made)
     }
 
+    /// The company a key belongs to. None when it is not good at the address it was sent to.
+    fn company(&self, key: &str) -> Option<usize> {
+        if let Some(n) = self.companies.iter().position(|c| c.key == key) {
+            return Some(n + 1);
+        }
+        let elsewhere = key.starts_with(LIVE) || self.companies.iter().any(|c| c.key.strip_prefix(LIVE) == Some(key));
+        (!elsewhere).then_some(0)
+    }
+
+    /// Whoever comes next with a request holds this key. False when it opens nothing.
+    pub fn is_asked_by(&mut self, key: &str) -> bool {
+        let company = self.company(key);
+        self.asker = company.unwrap_or(0);
+        company.is_some()
+    }
+
+    /// The merchant account of whoever asks, when it is not the first company.
+    pub(crate) fn own_merchant(&self) -> Option<String> {
+        self.asker.checked_sub(1).map(|n| self.companies[n].merchant.clone())
+    }
+
+    fn may_use(&self, merchant: &str) -> bool {
+        match self.own_merchant() {
+            Some(own) => own == merchant,
+            None => !self.companies.iter().any(|c| c.merchant == merchant && !c.key.starts_with(LIVE)),
+        }
+    }
+
+    /// Whether this charge is in the book of whoever asks.
+    pub(crate) fn in_own_book(&self, c: &Charge) -> bool {
+        self.company(&c.asked_by) == Some(self.asker)
+    }
+
+    pub fn loses_refund_answer(&mut self) -> bool {
+        let lost = self.refund_answers_lost > 0;
+        self.refund_answers_lost = self.refund_answers_lost.saturating_sub(1);
+        lost
+    }
+
     pub fn refuses_keys(&self) -> Option<(u16, Value)> {
         let refused = self.keys_refused || self.refuses_until.is_some_and(|until| Utc::now() < until);
         refused.then(|| no(401, "000", "HTTP Status Response - Unauthorized"))
@@ -404,12 +470,12 @@ impl Bank {
     }
 
     pub(crate) fn knows(&self, key: &str) -> bool {
-        self.keys.contains_key(key)
+        self.keys.contains_key(&(self.asker, key.to_string()))
     }
 
     /// The first answer to a key, for as long as the key is known.
     pub(crate) fn repeat(&mut self, key: &str, request: &Value, now: DateTime<Utc>) -> Option<(u16, Value)> {
-        let known = self.keys.get(key).filter(|k| now - k.at < self.keys_last)?;
+        let known = self.keys.get(&(self.asker, key.to_string())).filter(|k| now - k.at < self.keys_last)?;
         // The documentation does not say what becomes of another request under a used key, so nobody may count on it.
         if known.request != *request {
             self.book.misuse.push(format!("the key {key} was used for another request"));
@@ -418,7 +484,7 @@ impl Bank {
     }
 
     pub(crate) fn keep(&mut self, key: &str, request: &Value, now: DateTime<Utc>, (status, body): (u16, Value)) -> (u16, Value) {
-        self.keys.insert(key.into(), Answered { at: now, request: request.clone(), status, body: body.clone() });
+        self.keys.insert((self.asker, key.into()), Answered { at: now, request: request.clone(), status, body: body.clone() });
         (status, body)
     }
 
@@ -509,6 +575,9 @@ impl Bank {
             return said;
         }
         let (merchant, shopper) = (text(request, "/merchantAccount"), text(request, "/shopperReference"));
+        if !self.may_use(&merchant) {
+            return no(403, "901", "Invalid Merchant Account");
+        }
         let (amount, currency) = (request.pointer("/amount/value").and_then(Value::as_i64).unwrap_or(0), text(request, "/amount/currency"));
         if amount <= 0 || currency.len() != 3 {
             return no(422, "100", "No amount specified");
@@ -566,7 +635,7 @@ impl Bank {
         if let Some(said) = self.repeat(key, request, now) {
             return said;
         }
-        let Some(c) = self.book.charges.iter().find(|c| c.psp == payment).cloned() else {
+        let Some(c) = self.book.charges.iter().find(|c| c.psp == payment && self.in_own_book(c)).cloned() else {
             return no(422, "167", "Original pspReference required for this operation");
         };
         let amount = request.pointer("/amount/value").and_then(Value::as_i64).unwrap_or(0);
@@ -599,7 +668,7 @@ impl Bank {
             return said;
         }
         let (psp, about) = (self.number(), text(request, "/paymentReference"));
-        if let Some(n) = self.book.charges.iter().position(|c| c.reference == about && c.state == State::Taken) {
+        if let Some(n) = self.book.charges.iter().position(|c| c.reference == about && c.state == State::Taken && self.in_own_book(c)) {
             self.book.charges[n].state = State::Cancelled;
             let c = self.book.charges[n].clone();
             self.never_came(&c);
@@ -754,6 +823,12 @@ impl Bank {
                 self.keys_refused = refused;
                 (self.refuses_after_next, self.refuses_until) = (None, None);
             }
+            Event::Company { key, merchant } => {
+                if !self.companies.iter().any(|c| c.key == key) {
+                    self.companies.push(Company { key, merchant });
+                }
+            }
+            Event::RefundAnswersLost { many } => self.refund_answers_lost = many,
             Event::KeysRefusedAfterNext { hours } => self.refuses_after_next = Some(TimeDelta::hours(hours)),
             Event::AnswersHeld { refusals, others } => {
                 let came = if self.held.refusals || self.held.others { self.held.came } else { 0 };
@@ -981,6 +1056,26 @@ mod tests {
         b.happen(Event::KeysRefused(false), now).unwrap();
         assert!(b.pay("k", "a", &ask("CARD", "R1"), now).is_some_and(|s| s.0 == 200));
         assert_eq!(b.book.charges.len(), 1);
+    }
+
+    #[test]
+    fn companies_know_nothing_of_each_other() {
+        let (mut b, now) = (bank(), Utc::now());
+        b.happen(Event::Company { key: "two".into(), merchant: "Other".into() }, now).unwrap();
+        b.happen(Event::Company { key: "live/real".into(), merchant: "Shop".into() }, now).unwrap();
+        b.stored.push(Stored { merchant: "Other".into(), ..b.stored[0].clone() });
+        let mut asks = |who: &str, merchant: &str| {
+            if !b.is_asked_by(who) {
+                return 401;
+            }
+            let mut request = ask("T1", "p1");
+            request["merchantAccount"] = merchant.into();
+            b.pay(who, merchant, &request, now).unwrap().0
+        };
+        assert_eq!([asks("one", "Shop"), asks("one", "Shop"), asks("one", "Other"), asks("two", "Shop")], [200, 200, 403, 403]);
+        assert_eq!([asks("real", "Shop"), asks("live/one", "Shop"), asks("live/two", "Other")], [401, 401, 401]);
+        assert_eq!([asks("two", "Other"), asks("live/real", "Shop")], [200, 200]);
+        assert_eq!(b.book.charges.len(), 3, "each has a book of its own");
     }
 
     #[test]

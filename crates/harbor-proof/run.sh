@@ -11,7 +11,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
 story=${1:-}
-parts=${PROOF_PARTS:-functions stories readers months companies waiting worlds beside companies_beside people links letting_go left_out one_bill steps teams updated}
+parts=${PROOF_PARTS:-functions stories readers months companies waiting changed worlds beside companies_beside people links letting_go left_out one_bill steps teams updated}
 target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")
@@ -100,12 +100,17 @@ prove() {
 if [ "${PROOF_PATH:-}" = aws ]; then
   # The power goes at a statement by way of the relay, and the functions are not behind it. A run
   # does not wait there between two payers, so a card cannot be changed in the middle of it.
+  # The way to Stripe leads through a proxy that only a server is told of.
   # A server of several teams has another way in there, for which there is no stand-in, and the program
   # from before is only told of as a server. tally.py knows the same names.
-  set -- --skip power_was_cut --skip the_preview_did_not_show
+  set -- --skip power_was_cut --skip the_preview_did_not_show --skip at_stripe
   prove functions
 else
   set --
+  if [ "$(uname)" != Linux ]; then
+    echo "The stories that go to Stripe are told on Linux only, and are left out here."
+    set -- --skip at_stripe
+  fi
   prove teams
 fi
 if [ -n "$updated" ]; then prove updated; fi
@@ -114,6 +119,7 @@ prove readers "$@"
 prove months "$@"
 prove companies "$@"
 prove waiting "$@"
+prove changed "$@"
 prove worlds "$@"
 prove beside "$@"
 prove companies_beside "$@"

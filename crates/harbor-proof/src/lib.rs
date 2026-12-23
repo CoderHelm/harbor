@@ -2,6 +2,7 @@
 //! runs against a real database and a stand-in provider, and afterwards three books are held
 //! against each other: the provider's, Harbor's, and what the payers agreed to.
 
+pub mod asks;
 pub mod bank;
 pub mod beside;
 pub mod checks;

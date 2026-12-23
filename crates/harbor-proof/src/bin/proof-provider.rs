@@ -9,13 +9,14 @@ use std::io::Write;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
 use chrono::Utc;
-use harbor_proof::bank::{self, Bank, Event, Notice, letter};
+use harbor_proof::bank::{self, Bank, Event, LIVE, Notice, letter};
 use harbor_proof::{Deliver, Delivered, stripe};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -31,7 +32,16 @@ struct Shared(Arc<Mutex<Bank>>);
 
 impl Shared {
     fn bank(&self) -> MutexGuard<'_, Bank> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        let mut bank = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Without a key it is the first company, whoever asked before.
+        bank.is_asked_by("");
+        bank
+    }
+
+    /// The provider as whoever holds this key finds it, for one request. None when the key opens nothing.
+    fn bank_for(&self, key: &str) -> Option<MutexGuard<'_, Bank>> {
+        let mut bank = self.bank();
+        (!key.is_empty() && bank.is_asked_by(key)).then_some(bank)
     }
 }
 
@@ -58,10 +68,7 @@ async fn once_let_go(s: &Shared, said: (u16, Value)) -> Response {
 
 async fn pay(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let who = head(&headers, "x-api-key");
-    if who.is_empty() {
-        return signed_out();
-    }
-    let said = s.bank().pay(&who, &head(&headers, "idempotency-key"), &body, Utc::now());
+    let Some(said) = s.bank_for(&who).map(|mut b| b.pay(&who, &head(&headers, "idempotency-key"), &body, Utc::now())) else { return signed_out() };
     match said {
         Some(said) => once_let_go(&s, said).await,
         None => (StatusCode::BAD_GATEWAY, "").into_response(),
@@ -84,18 +91,20 @@ async fn sync(State(s): State<Shared>, headers: HeaderMap, Path((merchant, devic
 }
 
 async fn refund(State(s): State<Shared>, headers: HeaderMap, Path(payment): Path<String>, Json(body): Json<Value>) -> Response {
-    if head(&headers, "x-api-key").is_empty() {
-        return signed_out();
+    let asked = s.bank_for(&head(&headers, "x-api-key")).map(|mut b| {
+        let said = b.refund(&payment, &head(&headers, "idempotency-key"), &body, Utc::now());
+        (!b.loses_refund_answer()).then_some(said)
+    });
+    match asked {
+        None => signed_out(),
+        Some(None) => (StatusCode::BAD_GATEWAY, "").into_response(),
+        Some(Some(said)) => once_let_go(&s, said).await,
     }
-    let said = s.bank().refund(&payment, &head(&headers, "idempotency-key"), &body, Utc::now());
-    once_let_go(&s, said).await
 }
 
 async fn cancel(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if head(&headers, "x-api-key").is_empty() {
-        return signed_out();
-    }
-    answer(s.bank().cancel(&head(&headers, "idempotency-key"), &body, Utc::now()))
+    let said = s.bank_for(&head(&headers, "x-api-key")).map(|mut b| b.cancel(&head(&headers, "idempotency-key"), &body, Utc::now()));
+    said.map_or_else(signed_out, answer)
 }
 
 async fn sessions(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
@@ -152,7 +161,9 @@ fn or_lost(said: bank::Said) -> Response {
 
 async fn stripe_charge(State(s): State<Shared>, headers: HeaderMap, Form(form): Form<stripe::Form>) -> Response {
     let Some(who) = bearer(&headers) else { return signed_out() };
-    let said = s.bank().stripe_charge(&who, &head(&headers, "idempotency-key"), &form, Utc::now());
+    let Some(said) = s.bank_for(&who).map(|mut b| b.stripe_charge(&who, &head(&headers, "idempotency-key"), &form, Utc::now())) else {
+        return signed_out();
+    };
     while s.bank().answers_wait {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
@@ -160,15 +171,25 @@ async fn stripe_charge(State(s): State<Shared>, headers: HeaderMap, Form(form): 
 }
 
 async fn stripe_charges(State(s): State<Shared>, headers: HeaderMap, Query(asked): Query<stripe::Form>) -> Response {
-    if bearer(&headers).is_none() { signed_out() } else { answer(s.bank().stripe_charges(&asked)) }
+    s.bank_for(&bearer(&headers).unwrap_or_default()).map(|b| b.stripe_charges(&asked)).map_or_else(signed_out, answer)
 }
 
 async fn stripe_refund(State(s): State<Shared>, headers: HeaderMap, Form(form): Form<stripe::Form>) -> Response {
-    if bearer(&headers).is_none() { signed_out() } else { answer(s.bank().stripe_refund(&head(&headers, "idempotency-key"), &form, Utc::now())) }
+    let asked = s.bank_for(&bearer(&headers).unwrap_or_default()).map(|mut b| {
+        let said = b.stripe_refund(&head(&headers, "idempotency-key"), &form, Utc::now());
+        (!b.loses_refund_answer()).then_some(said)
+    });
+    asked.map_or_else(signed_out, or_lost)
 }
 
 async fn stripe_refunds(State(s): State<Shared>, headers: HeaderMap, Query(asked): Query<stripe::Form>) -> Response {
-    if bearer(&headers).is_none() { signed_out() } else { answer(s.bank().stripe_refunds(&asked)) }
+    s.bank_for(&bearer(&headers).unwrap_or_default()).map(|b| b.stripe_refunds(&asked)).map_or_else(signed_out, answer)
+}
+
+/// `GET /account`: which account a key belongs to.
+async fn stripe_account(State(s): State<Shared>, headers: HeaderMap) -> Response {
+    let id = s.bank_for(&bearer(&headers).unwrap_or_default()).map(|b| b.own_merchant().unwrap_or_else(|| "First".into()));
+    id.map_or_else(signed_out, |id| answer((200, json!({ "object": "account", "id": format!("acct_{id}") }))))
 }
 
 async fn stripe_page(State(s): State<Shared>, headers: HeaderMap, Form(form): Form<stripe::Form>) -> Response {
@@ -307,6 +328,15 @@ async fn proxy(here: std::net::SocketAddr) -> anyhow::Result<Option<String>> {
     Ok(Some(address))
 }
 
+/// At the address where money is real, a key is another one than the same letters elsewhere.
+async fn where_money_is_real(mut request: Request, then: middleware::Next) -> Response {
+    let key = format!("{LIVE}{}", head(request.headers(), "x-api-key"));
+    if let Ok(key) = HeaderValue::from_str(&key) {
+        request.headers_mut().insert("x-api-key", key);
+    }
+    then.run(request).await
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -315,7 +345,7 @@ async fn main() -> anyhow::Result<()> {
     let proxy = proxy(here).await?;
     let shared = Shared::default();
     shared.bank().address.clone_from(&address);
-    let app = Router::new()
+    let api = Router::new()
         .route("/checkout/v72/payments", post(pay))
         .route("/checkout/v72/payments/{psp}/refunds", post(refund))
         .route("/checkout/v72/cancels", post(cancel))
@@ -324,7 +354,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/checkout/v72/paymentLinks/{id}", get(read_page).patch(close_page))
         .route("/checkout/v72/storedPaymentMethods", get(stored))
         .route("/v1/merchants/{merchant}/devices/{device}/sync", post(sync))
-        .route("/reports/download/MerchantAccount/{merchant}/{file}", get(report))
+        .route("/reports/download/MerchantAccount/{merchant}/{file}", get(report));
+    let app = Router::new()
+        .nest("/live", api.clone().layer(middleware::from_fn(where_money_is_real)))
+        .merge(api)
+        .route("/v1/account", get(stripe_account))
         .route("/v1/payment_intents", get(stripe_charges).post(stripe_charge))
         .route("/v1/refunds", get(stripe_refunds).post(stripe_refund))
         .route("/v1/checkout/sessions", post(stripe_page))

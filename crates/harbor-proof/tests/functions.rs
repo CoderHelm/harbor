@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use harbor_proof::bank::{Back, Event, Next, State};
+use harbor_proof::asks::Asks;
+use harbor_proof::bank::{Event, Next, State};
 use harbor_proof::cloud::{Cloud, Post};
 use harbor_proof::world::{Member, PRICE, World};
 use serde_json::json;
@@ -144,58 +145,17 @@ async fn everything_stops_in_the_middle_of_a_run() -> Result<()> {
     Ok(())
 }
 
-/// What is asked of the provider while things go wrong.
-#[derive(Clone, Debug)]
-enum Asks {
-    Charge,
-    /// The money of this payment is given back.
-    Refund(String),
-}
-
-impl Asks {
-    /// Staff press for it.
-    async fn press(&self, w: &mut World) -> Result<bool> {
-        match self {
-            Asks::Charge => w.charge(0, PRICE, None).await?.went(),
-            Asks::Refund(payment) => w.refund(0, payment, false).await,
-        }
-    }
-
-    /// How often the provider did it.
-    async fn done(&self, w: &World) -> Result<usize> {
-        match self {
-            Asks::Charge => taken(w).await,
-            Asks::Refund(_) => Ok(w.book().await?.refunds.iter().filter(|r| r.state == Back::Given).count()),
-        }
-    }
-}
-
-/// One member who owes a month because the card was refused, or who paid it and gets it back.
+/// Somebody is about to press for something, at a club that pays through the functions.
 async fn about_to_ask(refund: bool) -> Result<Option<(World, Arc<Cloud>, Asks)>> {
     let Some((mut w, cloud)) = club(1).await? else { return Ok(None) };
-    if !refund {
-        w.next(0, vec![Next::Refuse("12".into())]).await?;
-        w.bill().await?;
-        return Ok(Some((w, cloud, Asks::Charge)));
-    }
-    w.bill().await?;
-    // Harbor alone has to know what was given back already.
-    w.bank(Event::RefundsUnchecked).await?;
-    let payment = w.payment(0).await?["id"].as_str().unwrap_or_default().to_string();
-    Ok(Some((w, cloud, Asks::Refund(payment))))
+    let asks = Asks::next(&mut w, refund).await?;
+    Ok(Some((w, cloud, asks)))
 }
 
-/// The keys are good again. For weeks nobody hears a word from the provider, and then staff press for the
-/// same once more, as they would for something that Harbor says failed. It must have been done once.
+/// The keys are good again, and it must have been done once.
 async fn is_done_once(mut w: World, asks: &Asks) -> Result<()> {
     w.bank(Event::KeysRefused(false)).await?;
-    w.nights_without_word(20).await?;
-    ensure!(asks.done(&w).await? == 1, "Harbor asked again by itself for what the provider had done: {} times", asks.done(&w).await?);
-    asks.press(&mut w).await?;
-    ensure!(asks.done(&w).await? == 1, "staff could press again for what the provider had done: {} times", asks.done(&w).await?);
-    w.deliver().await?;
-    w.days(2).await?;
-    ensure!(asks.done(&w).await? == 1, "it was done {} times after the provider's word came", asks.done(&w).await?);
+    asks.is_done_once(&mut w).await?;
     w.proven().await
 }
 

@@ -12,7 +12,7 @@ use crate::bank::{Charge, Event, State};
 use crate::beside::Before;
 use crate::person::Press;
 use crate::relay::Cut;
-use crate::world::{KEY, Member, NOTICE_KEY, Reply, World, list, string};
+use crate::world::{KEY, Member, Reply, World, list, string};
 
 /// How many statements further the update comes each time before the power goes.
 const FURTHER: u64 = 2;
@@ -23,12 +23,24 @@ impl World {
     /// A club that Harbor runs, under the release from before. It pays through Stripe.
     pub async fn open_under_the_older(members: Vec<Member>) -> Result<Self> {
         let mut w = Self::made(members, None).await?;
-        let proxy: Option<String> = w.http.get(format!("{}/bank/proxy", w.provider.url)).send().await?.json().await?;
-        w.proxy = Some(proxy.context("the stand-in provider has no proxy. PROOF_STRIPE_CERT and PROOF_STRIPE_KEY are not set")?);
+        w.pays_through_stripe().await?;
         w.older = true;
-        std::fs::write(w.keys_for_stripe(), json!({ "proof": { "api_key": KEY, "notice_secret": NOTICE_KEY } }).to_string())?;
         w.settle_in().await?;
         Ok(w)
+    }
+
+    /// The same under this release.
+    pub async fn open_with_stripe(members: Vec<Member>) -> Result<Self> {
+        let mut w = Self::made(members, None).await?;
+        w.pays_through_stripe().await?;
+        w.settle_in().await?;
+        Ok(w)
+    }
+
+    async fn pays_through_stripe(&mut self) -> Result<()> {
+        let proxy: Option<String> = self.http.get(format!("{}/bank/proxy", self.provider.url)).send().await?.json().await?;
+        self.proxy = Some(proxy.context("the stand-in provider has no proxy. PROOF_STRIPE_CERT and PROOF_STRIPE_KEY are not set")?);
+        Ok(())
     }
 
     /// A club that was brought over under the release from before, and that Harbor never billed. The

@@ -84,6 +84,10 @@ name = "steps"
 required-features = ["stories"]
 
 [[test]]
+name = "changed"
+required-features = ["stories"]
+
+[[test]]
 name = "worlds"
 required-features = ["stories"]
 

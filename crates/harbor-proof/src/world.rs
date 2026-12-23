@@ -17,7 +17,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, MutexGuard};
 
-use crate::bank::{Back, Book, Event, Next, State, Stored};
+use crate::bank::{Back, Book, Event, LIVE, Next, State, Stored};
 use crate::beside::Before;
 use crate::checks::{Bar, Bill, Books, Broken, GivenBack, Paid, PaidOut, Payer, Put, Shown, Unpaid};
 use crate::cloud::{Cloud, Rented};
@@ -31,7 +31,15 @@ use crate::{Deliver, Delivered, plain};
 pub(crate) const MERCHANT: &str = "TidewaterCards";
 /// The other account the club has at the provider. Harbor is not connected to it.
 const ELSEWHERE: &str = "TidewaterSwimming";
+/// The account of another company there, and the one with real money when the key alone says which it is.
+const OTHERS: &str = "QuayCards";
+const REAL: &str = "TidewaterReal";
+/// The file with the keys.
+const KEYS: &str = "keys.json";
 pub const KEY: &str = "harbor-key";
+/// The key of another company, and the one that is good where money is real.
+const OTHER_KEY: &str = "other-key";
+const REAL_KEY: &str = "real-key";
 pub(crate) const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
 pub const PRICE: i64 = 12_900;
 /// Every story begins on this day, in the middle of the day at the club.
@@ -226,6 +234,19 @@ pub struct World {
     _lane: Option<MutexGuard<'static, ()>>,
 }
 
+/// What staff can write into the club's account at the provider.
+#[derive(Clone, Copy, Debug)]
+pub enum Account {
+    /// What it was from the beginning.
+    First,
+    /// Another merchant account of the same company, under the same key.
+    OtherMerchant,
+    /// The merchant account of another company, which has a key of its own.
+    OtherCompany,
+    /// The same merchant account in the other environment.
+    OtherEnvironment,
+}
+
 /// The way to the stand-in provider, without the rest of the world.
 pub struct ProviderSide {
     http: reqwest::Client,
@@ -338,6 +359,12 @@ pub(crate) async fn empty_database(name: &str) -> Result<String> {
     Ok(format!("{server}/{name}"))
 }
 
+/// What a person puts in the secret on AWS, or in a file beside the server.
+fn payment_keys() -> Value {
+    let of = |key: &str| json!({ "api_key": key, "notice_secret": NOTICE_KEY });
+    json!({ "proof": of(KEY), "other": of(OTHER_KEY), "real": of(REAL_KEY) })
+}
+
 /// Starts a Harbor and waits until it says these words. Gives what comes after them in that line.
 pub(crate) async fn begun(harbor: &mut Command, says: &str) -> Result<(Child, String)> {
     let mut child = harbor.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().context("Harbor did not start")?;
@@ -384,7 +411,7 @@ impl World {
             let server = setting("PROOF_DATABASE")?;
             let port = server.rsplit(':').next().context("PROOF_DATABASE has no port")?;
             sqlx::raw_sql("GRANT CREATE ON SCHEMA public TO harbor_owner").execute(&PgPool::connect(&database).await?).await?;
-            Some(Rented(Cloud::open(port, &json!({ "proof": { "api_key": KEY, "notice_secret": NOTICE_KEY } })).await?))
+            Some(Rented(Cloud::open(port, &payment_keys()).await?))
         } else {
             None
         };
@@ -405,13 +432,15 @@ impl World {
         let out = child.stdout.take().context("the stand-in provider says nothing")?;
         let url = BufReader::new(out).lines().next_line().await?.context("the stand-in provider gave no address")?;
 
+        let files = tempfile::tempdir()?;
+        std::fs::write(files.path().join(KEYS), payment_keys().to_string())?;
         Ok(Self {
             pool: PgPool::connect_lazy(&database)?,
             clock,
             database,
             relay,
             relayed,
-            files: tempfile::tempdir()?,
+            files,
             provider: Program { child, url },
             harbor: Vec::new(),
             older: false,
@@ -559,14 +588,13 @@ impl World {
         let mut c = program(Path::new(&setting(which)?), &self.clock.path)?;
         if let Some(proxy) = &self.proxy {
             c.env("HTTPS_PROXY", proxy).env("NO_PROXY", "127.0.0.1,localhost").env("SSL_CERT_FILE", setting("PROOF_CA")?);
-            c.env("HARBOR_PAYMENT_KEYS", self.keys_for_stripe());
+        }
+        // A server of several teams takes none from its own machine.
+        if self.house.is_none() {
+            c.env("HARBOR_PAYMENT_KEYS", self.files.path().join(KEYS));
         }
         c.env("DATABASE_URL", &self.database).env("HARBOR_FILES", self.files.path().join("files")).env("HARBOR_LISTEN", "127.0.0.1:0").env("NO_COLOR", "1");
         Ok(c)
-    }
-
-    pub(crate) fn keys_for_stripe(&self) -> PathBuf {
-        self.files.path().join("keys.json")
     }
 
     pub fn cloud(&self) -> Option<Arc<Cloud>> {
@@ -785,15 +813,46 @@ impl World {
 
     /// The provider as it is written into a club's settings.
     pub(crate) fn provider_part(&self) -> Value {
+        self.provider_part_at(Account::First)
+    }
+
+    fn provider_part_at(&self, account: Account) -> Value {
+        let (merchant, key_name) = match account {
+            Account::First => (MERCHANT, "proof"),
+            Account::OtherMerchant => (ELSEWHERE, "proof"),
+            Account::OtherCompany => (OTHERS, "other"),
+            Account::OtherEnvironment => (MERCHANT, "real"),
+        };
         if self.proxy.is_some() {
-            return json!({ "provider": { "provider": "stripe", "key_name": "proof", "settings": {}, "on": true } });
+            return json!({ "provider": { "provider": "stripe", "key_name": key_name, "settings": {}, "on": true } });
         }
-        let mut settings = json!({ "merchant_account": MERCHANT, "environment": "test", "test_host": self.provider.url });
-        // On AWS they are in the secret.
-        if self.rented.is_none() {
-            settings["test_keys"] = json!({ "api_key": KEY, "notice_secret": NOTICE_KEY });
+        let mut settings = json!({ "merchant_account": merchant, "environment": "test", "test_host": self.provider.url });
+        if matches!(account, Account::OtherEnvironment) {
+            settings["environment"] = "live".into();
+            settings["live_prefix"] = "tidewater".into();
+            settings["test_host"] = format!("{}/live", self.provider.url).into();
         }
-        json!({ "provider": { "provider": "adyen", "key_name": "proof", "settings": settings, "on": true } })
+        json!({ "provider": { "provider": "adyen", "key_name": key_name, "settings": settings, "on": true } })
+    }
+
+    /// Staff write something else into the club's account at the provider. Everybody's card is known there too,
+    /// as when the provider copied them. False when Harbor does not let them.
+    pub async fn changes_account(&self, to: Account) -> Result<bool> {
+        let live = format!("{LIVE}{REAL_KEY}");
+        let stripe = self.proxy.is_some();
+        for (key, merchant) in [(OTHER_KEY, OTHERS), (if stripe { REAL_KEY } else { live.as_str() }, if stripe { REAL } else { MERCHANT })] {
+            self.bank(Event::Company { key: key.into(), merchant: merchant.into() }).await?;
+        }
+        for (n, m) in self.members.iter().enumerate().filter(|(_, m)| !m.method.is_empty()) {
+            for merchant in [ELSEWHERE, OTHERS, REAL] {
+                let last_four = format!("100{n}");
+                self.bank(Event::Store(Stored { merchant: merchant.into(), shopper: shopper(n), token: token(n), method: m.method.clone(), last_four }))
+                    .await?;
+            }
+        }
+        let mut part = self.provider_part_at(to);
+        part["provider"]["id"] = self.provider_account.clone().into();
+        self.post_as(FINANCE, &format!("/v1/clubs/{}/billing", self.club), part).await?.went()
     }
 
     // ------------------------------------------------------------- the desk

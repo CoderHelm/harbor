@@ -62,7 +62,7 @@ jobs:
           - name: links
             parts: links
           - name: letting_go
-            parts: letting_go left_out
+            parts: letting_go left_out changed
           - name: one_bill
             parts: one_bill steps
           # Builds the program from before the update as well, which no function on AWS is here.
