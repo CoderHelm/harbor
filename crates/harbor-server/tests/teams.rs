@@ -1207,6 +1207,25 @@ async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
     s.teams.tidy_all().await.unwrap();
     apps[1].run(Job::Prove(run), None).await.unwrap();
     assert_eq!(state(&apps[1]).await, "done");
+
+    // A billing run nobody is at any more ends with the regular work of its own team.
+    for app in &apps {
+        sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_by) VALUES ($1, $2, '2030-01-01', '2030-01-31', 'running', '{}', '{}')")
+            .bind(run)
+            .bind(club)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    let billed = async |app: &App| sqlx::query_scalar::<_, String>("SELECT state FROM billing.run").fetch_one(&app.pool).await.unwrap();
+    apps[0].run(Job::Tidy, None).await.unwrap();
+    for _ in 0..100 {
+        if billed(&apps[0]).await == "done" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!((billed(&apps[0]).await.as_str(), billed(&apps[1]).await.as_str()), ("done", "running"));
     s.end().await;
 }
 

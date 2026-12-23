@@ -397,7 +397,8 @@ async fn the_steps_of_a_debt_are_taken_once_each_and_end_with_the_debt(pool: PgP
     // Paid at the desk: the debt is gone and so is the block.
     w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash", "more_than_owed": true })).await;
     let page = w.get("/v1/billing/debts").await;
-    assert_eq!((page["count"].as_i64(), page["debts"][0]["needs_person"].as_bool()), (Some(1), Some(false)));
+    assert_eq!((page["count"].as_i64(), page["debts"][0]["needs_person"].as_bool()), (Some(1), Some(true)));
+    assert!(page["debts"][0]["cannot_charge"].as_str().unwrap().starts_with("This way to pay cannot be used any more"), "{page}");
     assert_eq!(w.number("SELECT count(*) FROM billing.account WHERE club_id = $1 AND blocked_since IS NOT NULL").await, 1);
     w.sound().await;
 }
