@@ -303,7 +303,8 @@ CREATE FUNCTION platform.may_take(account uuid, amount bigint, bill uuid) RETURN
 $$;
 
 -- Whatever bills a period, charges a stored way to pay or writes down money in the hand goes through these two tables.
--- This replaces the rule that cash is always taken: written down only here, the other system would charge for it again.
+-- The rules of every step before this one hold, but one: money in the hand is not always taken. Written down only here, the
+-- other system would charge for it again. The same goes for a card at the desk, which is written down before the reader asks.
 CREATE OR REPLACE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE payer uuid; r jsonb := to_jsonb(NEW);
 BEGIN
@@ -313,8 +314,12 @@ BEGIN
   IF TG_TABLE_NAME = 'invoice' AND platform.import_open(NEW.club_id) THEN
     RAISE EXCEPTION 'an import into this club is not finished' USING ERRCODE = 'HB015';
   END IF;
+  -- What the other system took, and a page that was paid, have happened already and are only written down.
+  IF TG_TABLE_NAME = 'payment' AND (r ->> 'cause' = 'history' OR r ->> 'cause' = 'link' AND r ->> 'state' = 'paid') THEN
+    RETURN NEW;
+  END IF;
   PERFORM platform.steady();
-  IF TG_TABLE_NAME = 'payment' AND r ->> 'how' NOT IN ('card', 'bank') THEN
+  IF TG_TABLE_NAME = 'payment' AND (r ->> 'how' NOT IN ('card', 'bank') OR r ->> 'cause' = 'desk') THEN
     IF NOT platform.may_take(NEW.account_id, (r ->> 'amount_minor')::bigint, (r ->> 'invoice_id')::uuid) THEN
       RAISE EXCEPTION 'the other system bills this payer' USING ERRCODE = 'HB020',
         DETAIL = CASE WHEN platform.last_charge_open(NEW.account_id) THEN 'open' ELSE 'there' END;
