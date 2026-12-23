@@ -2,7 +2,7 @@
 also: price money aws bill month cheap expensive sleep budget
 ---
 
-# What it costs
+# AWS costs
 
 Harbor is free. You pay AWS for what your install uses, in your own account, and nothing goes to this project.
 

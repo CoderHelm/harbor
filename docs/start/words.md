@@ -1,11 +1,11 @@
 ---
-menu: Words Harbor uses
+menu: Glossary
 description: What Harbor means by member, payer, household, freeze, cover, planned and published.
 order: 40
 also: glossary terms meaning definition dictionary
 ---
 
-# The words Harbor uses
+# Glossary
 
 Look a word up here when a page or a screen uses it in a way you do not know.
 

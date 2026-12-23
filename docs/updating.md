@@ -3,7 +3,7 @@ who: Whoever may change updates, such as Administrator
 also: upgrade release version new patch rollback automatic
 ---
 
-# Updating
+# Update Harbor
 
 One press puts the newest release in your account, and it is taken back by itself if requests start to fail.
 

@@ -5,7 +5,7 @@ who: Any role that can edit members
 also: ban refuse stop suspend door access behavior
 ---
 
-# Block somebody
+# Block a person
 
 The person cannot buy a membership until the block ends or somebody lifts it, and everybody who opens the page sees why.
 

@@ -1,12 +1,12 @@
 ---
-menu: Your first call
+menu: Quickstart
 description: Ask the public demo for its clubs and members from a terminal, without an account or a key.
 order: 10
 needs: A terminal with curl
 also: quickstart quick start hello world getting started curl example
 ---
 
-# Your first call
+# Quickstart
 
 You ask Harbor for a list of clubs, find a member and add one. It runs against [the public demo](../start/look-around.md), so there is nothing to install and nobody real in it.
 

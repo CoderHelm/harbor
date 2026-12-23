@@ -3,7 +3,7 @@ description: The steps from the first test to the day you switch, and how to go 
 also: migrate migration switch cutover plan steps transfer old system
 ---
 
-# How a move goes
+# How migration works
 
 You try everything on a copy first, and you switch one club at a time. Nothing on the last day is done for the first time.
 
@@ -11,7 +11,7 @@ Your current system keeps running until you switch. Nothing in it is changed.
 
 ## The steps
 
-1. **Export.** Get the files out of your current system: members, memberships and balances. [Bring your data in](moving-in.md) says which.
+1. **Export.** Get the files out of your current system: members, memberships and balances. [Import data](moving-in.md) says which.
 2. **Try it.** Load them into a test copy of Harbor. A row that does not fit is refused with a reason, and the good ones load.
 3. **Look.** Ask your staff to open twenty members they know well, in both systems. They should agree on every one.
 4. **Keep it current.** Export and load again as often as you like. Only what changed is loaded.
@@ -44,5 +44,5 @@ Take [your members, memberships and balances out as plain files](taking-data-out
 
 ## More
 
-- [Bring your data in](moving-in.md), press by press
+- [Import data](moving-in.md), press by press
 - [Moving your data](spec/05-moving-your-data.md), for the person who builds it

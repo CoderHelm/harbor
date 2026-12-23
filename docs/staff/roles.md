@@ -4,7 +4,7 @@ order: 20
 also: permission rights access administrator manager front desk coach finance
 ---
 
-# What each role can do
+# Roles and permissions
 
 A role is a list of things somebody can do, for every club or for the ones you name. A person can have several.
 
@@ -39,6 +39,6 @@ Press **Check a person** on **Roles**. Choose the person and a club, and Harbor 
 
 - Nobody can give more than they have themselves.
 - There is always at least one administrator.
-- A role for one club shows the people of that club. [Find somebody](../using/find-somebody.md#if-you-cannot-find-them) says who that is.
+- A role for one club shows the people of that club. [Find a member](../using/find-somebody.md#if-you-cannot-find-them) says who that is.
 - Making two records one, and changing companies, need a role for every club, because they reach every club.
 - To link a coach to their classes, write their email under **Coaches**, the coach, **Edit details**.

@@ -5,7 +5,7 @@ who: Any role that can edit members at every club
 also: duplicate merge double twice same person combine
 ---
 
-# Make two records one
+# Merge two records
 
 Everything both records have comes together: memberships, balances, bookings, notes and family.
 
