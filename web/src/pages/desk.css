@@ -65,3 +65,4 @@
 .tick:has(.tick-more) { align-items: start; padding-block: 8px; } .tick:has(.tick-more) input { margin-top: 3px; } .tick-more { margin-top: 2px; } .print { overflow-wrap: anywhere; font-size: 0.8125rem; }
 .lines > li > select { flex: none; width: 112px; }
 .before { margin-top: 32px; }
+.dialog-body > p + .list { margin-top: 20px; }

@@ -18,7 +18,7 @@ export function OldPrices() {
     <>
       {all.data?.map((w) => (
         <Now key={w.club_id} label={`Coming prices at ${w.club}`} title={`${many(w.count, "message")} about coming prices ${w.count === 1 ? "waits" : "wait"} for you`} action={<Button onClick={() => setOpen(w)}>Look at {w.count === 1 ? "it" : "them"}</Button>}>
-          <p>{clubs.length > 1 && `${w.club}. `}Planned before members were sent messages about prices.</p>
+          <p>{!club && clubs.length > 1 && `${w.club}. `}Planned before members were sent messages about prices.</p>
         </Now>
       ))}
       {open && <Answer waiting={open} onClose={() => setOpen(undefined)} />}
@@ -36,9 +36,9 @@ function Answer({ waiting: w, onClose }: { waiting: Waiting; onClose: () => void
     <Dialog title={`${many(w.count, "message")} about coming prices`} onClose={onClose} wide>
       <p>{goes} If you do not send {one ? "it" : "them"}, Harbor never writes about {one ? "this price" : "these prices"}.</p>
       <List label="Coming prices" first="Member" rows={w.prices} id={(p) => p.membership_id} name={(p) => p.payer} columns={[
+        { name: "Changes on", phone: true, cell: (p) => date(p.changes_on) },
         { name: "Price now", right: true, cell: (p) => money(p.now_minor, p.currency) },
         { name: "New price", right: true, phone: true, cell: (p) => money(p.next_minor, p.currency) },
-        { name: "Changes on", phone: true, cell: (p) => date(p.changes_on) },
       ]} />
       {w.count > w.prices.length && <p className="quiet">And {many(w.count - w.prices.length, "more", "more")}.</p>}
       {say.error && <Failed error={say.error} />}
