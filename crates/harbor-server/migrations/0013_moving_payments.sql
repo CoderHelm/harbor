@@ -694,3 +694,15 @@ ALTER TABLE billing.provider_ask ADD COLUMN note text;
 
 -- The payment a refund or dispute in a payout goes back to.
 ALTER TABLE billing.payout_line ADD COLUMN payment_ref text;
+
+CREATE FUNCTION billing.payer_is_held() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE payer uuid := NEW.account_id;
+BEGIN
+  IF NEW.version <> OLD.version AND NEW.account_id = OLD.account_id AND NOT EXISTS (SELECT 1 FROM billing.account a WHERE a.id = payer
+      AND a.xmax::text::bigint >= pg_current_xact_id()::text::bigint % 4294967296) THEN
+    RAISE EXCEPTION 'the payer is not held: %', current_query();
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER payer_is_held BEFORE UPDATE ON billing.payment FOR EACH ROW EXECUTE FUNCTION billing.payer_is_held();
+CREATE TRIGGER payer_is_held BEFORE UPDATE ON billing.refund FOR EACH ROW EXECUTE FUNCTION billing.payer_is_held();
