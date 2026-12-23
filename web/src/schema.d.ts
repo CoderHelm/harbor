@@ -1117,6 +1117,384 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Records, by name. */
+        get: operations["listContent"];
+        put?: never;
+        /** Start a new record. Nothing is published. */
+        post: operations["addContent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What changes for members between two days. */
+        get: operations["readContentCalendar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The image library, newest first. */
+        get: operations["listImages"];
+        put?: never;
+        /** Announce an image. PUT the file to the address in the answer, then finish it. */
+        post: operations["addImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/images/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Say better what an image shows. It is used wherever the image is, at once. */
+        patch: operations["changeImage"];
+        trace?: never;
+    };
+    "/v1/content/images/{id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Look at the file that was sent and make its web sizes. Doing it twice changes nothing. */
+        post: operations["finishImage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/images/{id}/{width}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An image at least this many pixels wide, or its widest. */
+        get: operations["readImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every kind of record, with its fields. Forms are made from this. */
+        get: operations["listContentKinds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Releases that are being put together, then the ones that went out. */
+        get: operations["listReleases"];
+        put?: never;
+        /** Put a release together. */
+        post: operations["addRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/releases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One release, with what is in it and what is left to do. */
+        get: operations["readRelease"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change a release that has not gone out. Needs `If-Match`. */
+        patch: operations["changeRelease"];
+        trace?: never;
+    };
+    "/v1/content/releases/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish everything in a release, all of it or nothing. */
+        post: operations["publishRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Drafts that wait for a second person, the longest wait first. */
+        get: operations["listContentReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One record: its draft, what members see now, what comes later, and what points at it. */
+        get: operations["readContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a draft or send it back. Needs `If-Match` with the version of the draft you looked at:
+         *     your answer is for exactly that. Nobody can approve what they wrote any part of.
+         */
+        post: operations["answerContentReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/{id}/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask a second person to look at a draft. */
+        post: operations["askContentReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/{id}/call-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Call off a published version before its day. What is in effect stays. */
+        post: operations["callOffContent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What publishing this draft would run into. Changes nothing. */
+        post: operations["checkContent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/{id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin a change to something that is published. Members see nothing of it. When there is a
+         *     draft already, that one is answered.
+         */
+        post: operations["beginContentDraft"];
+        /** Throw a draft away. What is published stays as it is. */
+        delete: operations["dropContentDraft"];
+        options?: never;
+        head?: never;
+        /**
+         * Save a draft. It may be unfinished: what is left to do is in the answer. Needs `If-Match` with
+         *     the version of the draft you read. An approval counts only for the version it was given for.
+         */
+        patch: operations["changeContentDraft"];
+        trace?: never;
+    };
+    "/v1/content/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every version of a record, newest first, each with what differs from the one before in plain words. */
+        get: operations["readContentHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a member would see and pay with this draft published, at one club, for one person, on one day.
+         *     Drafts in the same release count too. Changes nothing.
+         */
+        post: operations["previewContent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish a draft, now or from a later day. It becomes a version that is never edited afterwards.
+         *     Needs `If-Match` with the version of the draft you read.
+         */
+        post: operations["publishContent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/content/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bring back an earlier version, as a new draft. Nothing is published by this. */
+        post: operations["restoreContent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cover": {
         parameters: {
             query?: never;
@@ -3391,6 +3769,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/published": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Published records in effect today. Ask again with `If-None-Match` to hear only when something changed. */
+        get: operations["listPublished"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/published/images/{id}/{width}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An image that something published shows. Open to anyone, so a website can point at it. */
+        get: operations["readPublishedImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/published/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One published record in effect today. */
+        get: operations["readPublished"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/qualifications": {
         parameters: {
             query?: never;
@@ -5125,6 +5554,568 @@ export interface components {
             postal_code?: string | null;
             region?: string | null;
             value?: string | null;
+        };
+        Content: {
+            draft?: components["schemas"]["ContentDraft"] | null;
+            /**
+             * Format: int64
+             * @description Memberships on it today, for a plan.
+             */
+            held_by: number;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            /** @description Published versions whose day has not come. */
+            later: components["schemas"]["ContentVersion"][];
+            live?: components["schemas"]["ContentVersion"] | null;
+            may: components["schemas"]["ContentMay"];
+            missing: components["schemas"]["ContentMissing"][];
+            related: components["schemas"]["ContentRelated"][];
+            title: string;
+        };
+        ContentAmountAt: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description None is every club. */
+            clubs: string[];
+            currency: string;
+        };
+        ContentAskPreview: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description The code of an offer they give. */
+            code?: string | null;
+            /**
+             * Format: date
+             * @description The day to look at. Missing is today at the club.
+             */
+            on?: string | null;
+            /**
+             * Format: uuid
+             * @description Somebody to look through the eyes of. Missing is somebody nothing is known about, or for an offer somebody who gets it.
+             */
+            person_id?: string | null;
+            /** @description What is typed and not saved yet, by field name. Null clears one. */
+            values?: Record<string, never>;
+        };
+        ContentAskReview: {
+            /** @description What the second person should know. */
+            note?: string | null;
+        };
+        ContentAsked: {
+            /** Format: date-time */
+            at: string;
+            by: components["schemas"]["ContentBy"];
+            note?: string | null;
+        };
+        ContentBy: {
+            /** Format: uuid */
+            id?: string | null;
+            /** @description `staff`, `key` or `import`. */
+            kind: string;
+            name?: string;
+        };
+        ContentCallOff: {
+            /** Format: uuid */
+            version_id: string;
+        };
+        /** @description One field that is not the same as before. Dates read like 2030-01-31 and money like 129.00 USD. */
+        ContentChange: {
+            /** @description Missing when it was taken out. */
+            after?: string | null;
+            /** @description Missing when there was nothing before. */
+            before?: string | null;
+            field: string;
+            label: string;
+            /** @description Whether it is running text, best shown with its changed words marked. */
+            long: boolean;
+        };
+        ContentChecked: {
+            found: components["schemas"]["ContentFound"][];
+            /**
+             * Format: int64
+             * @description Live memberships on the plans it is about. They keep what they were sold.
+             */
+            memberships: number;
+            /** @description Whether it can go out as it is. */
+            ready: boolean;
+            /**
+             * Format: date
+             * @description The first day it would count.
+             */
+            starts_on: string;
+        };
+        ContentComing: {
+            clubs: string[];
+            /**
+             * Format: uuid
+             * @description The record, or the release when it is planned.
+             */
+            id: string;
+            kind?: string | null;
+            /** Format: date */
+            on: string;
+            release?: string | null;
+            summary: string[];
+            title: string;
+            /**
+             * @description `starts` or `goes` for a published version, `ends` for the last day of a price, an offer or
+             *     news, and `planned` for a release that is not published yet.
+             */
+            what: string;
+        };
+        ContentDraft: {
+            answer?: components["schemas"]["ContentGiven"] | null;
+            asked?: components["schemas"]["ContentAsked"] | null;
+            /** @description What differs from the newest version. */
+            changes: components["schemas"]["ContentChange"][];
+            /** @description Whether an import changed the record after this was begun. Saving it again says you have seen that. */
+            outdated: boolean;
+            /** @description What has to be put right before it can go out. */
+            problems: components["schemas"]["ContentWrong"][];
+            release?: components["schemas"]["ContentInRelease"] | null;
+            /** Format: int32 */
+            restored_from?: number | null;
+            /** @description Publishing it takes the record away. */
+            retires: boolean;
+            status: components["schemas"]["ContentStatus"];
+            /** Format: date-time */
+            updated_at: string;
+            values: Record<string, never>;
+            /** Format: int32 */
+            version: number;
+            /** @description Everyone who wrote part of it, the last one last. */
+            writers: components["schemas"]["ContentBy"][];
+        };
+        /** @description Only the fields you send are changed. Send null to clear one. */
+        ContentDraftChange: {
+            /** @description True makes publishing this draft take the record away. */
+            retires?: boolean | null;
+            values?: Record<string, never>;
+        };
+        ContentDropped: {
+            /** @description Whether the record is still there, as it was published. */
+            published: boolean;
+        };
+        ContentFact: {
+            label: string;
+            value: string;
+        };
+        ContentField: {
+            /** @description The fields of a row, for `lines`. */
+            fields?: components["schemas"]["ContentField"][];
+            /** @description Words like {member_name} that are filled in for each person. */
+            fill?: components["schemas"]["ContentPick"][];
+            help?: string | null;
+            label: string;
+            /** Format: int64 */
+            max?: number | null;
+            /** Format: int64 */
+            min?: number | null;
+            name: string;
+            options?: components["schemas"]["ContentPick"][];
+            /** @description For staff only, so left out of public answers. */
+            private?: boolean;
+            required?: boolean;
+            /** @description The heading it is shown under in the form. */
+            section?: string | null;
+            show_when?: components["schemas"]["ContentShowWhen"] | null;
+            /** @description What a new record starts with. */
+            start?: Record<string, never> | null;
+            /** @description The kinds a link may point at. */
+            to?: string[];
+            type: components["schemas"]["ContentFieldType"];
+            /** @description The word after a number, such as "days". */
+            unit?: string | null;
+        };
+        /** @enum {string} */
+        ContentFieldType: "text" | "long_text" | "rich" | "number" | "percent" | "money" | "date" | "time" | "choice" | "choices" | "yes_no" | "words" | "link" | "links" | "clubs" | "image" | "images" | "lines" | "slug";
+        /** @description Something found by the check, on the record to open to put it right. */
+        ContentFound: {
+            /** @description `needs_approval`, `not_finished`, `no_price`, `no_account`, `not_published`, `not_allowed`, `twice`, `changed`, `in_use` or `later`. */
+            code: string;
+            field?: string | null;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            message: string;
+            /** @description Whether it has to be put right first. The rest is only worth knowing. */
+            stops: boolean;
+            title: string;
+        };
+        ContentGiven: {
+            approved: boolean;
+            /** Format: date-time */
+            at: string;
+            by: components["schemas"]["ContentBy"];
+            /** @description Whether it was given for the draft as it is now. */
+            current: boolean;
+            note?: string | null;
+        };
+        ContentGoing: {
+            /**
+             * Format: date
+             * @description The first day it counts, in each club's own time zone. Missing is now.
+             */
+            starts_on?: string | null;
+        };
+        ContentImageChange: {
+            alt: string;
+        };
+        ContentImagePage: {
+            images: components["schemas"]["ContentImageRow"][];
+            /**
+             * Format: int64
+             * @description The most bytes an image can have when it is added.
+             */
+            largest: number;
+            /** Format: uuid */
+            next?: string | null;
+        };
+        ContentImageRow: {
+            added_by?: string | null;
+            /** @description What it shows, for people who cannot see it. */
+            alt: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int32 */
+            height?: number | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            sizes: components["schemas"]["ContentSize"][];
+            /**
+             * Format: int64
+             * @description How many records show it, drafts included.
+             */
+            used: number;
+            /** Format: int32 */
+            version: number;
+            /** Format: int32 */
+            width?: number | null;
+        };
+        ContentInRelease: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date */
+            starts_on?: string | null;
+        };
+        ContentKind: {
+            about: string;
+            code: string;
+            fields: components["schemas"]["ContentField"][];
+            /** @description One of them, such as "Plan". */
+            name: string;
+            /** @description Whether a second person has to approve a change before it can go out. */
+            needs_review: boolean;
+            plural: string;
+            /** @description Whether the published record is answered to a club's website and apps. */
+            public: boolean;
+            /** @description The part of the content area it is listed under. */
+            section: string;
+            /** @description Whether it can be sold, so it needs a price, a revenue account and a tax category. */
+            sold: boolean;
+            /** @description The fields that tell one record from the next in a list. */
+            summary_from: string[];
+            /** @description The field a record is called by. */
+            title_from: string;
+        };
+        ContentMay: {
+            /** @description Why you cannot approve this draft. Missing when you can. */
+            not_approve?: string | null;
+            publish: boolean;
+            write: boolean;
+        };
+        /** @description What something that is sold cannot do without. */
+        ContentMissing: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** @description `price` or `account_map`. */
+            kind: string;
+        };
+        ContentNewImage: {
+            /** @description What it shows, for people who cannot see it. Needed. */
+            alt: string;
+            name: string;
+            /** Format: int64 */
+            size: number;
+        };
+        ContentNewRelease: {
+            /** @description Records with a draft to put in it. */
+            add?: string[];
+            name: string;
+            /**
+             * Format: date
+             * @description The day it should go out, in each club's own time zone. Missing is the moment it is published.
+             */
+            starts_on?: string | null;
+        };
+        /** @description What something will be, from when, and who has to agree. */
+        ContentNext: {
+            /** @description Who can approve it. Missing when nobody has to, and for a key. */
+            approvers?: components["schemas"]["ContentBy"][] | null;
+            /** @description The name of the release it goes out with. */
+            release?: string | null;
+            /** @description It goes away instead. */
+            retires: boolean;
+            /**
+             * Format: date
+             * @description Missing when it starts as soon as somebody publishes it.
+             */
+            starts_on?: string | null;
+            status?: components["schemas"]["ContentStatus"] | null;
+            /** @description The same parts as the summary of what it is now. */
+            summary: string[];
+        };
+        ContentPage: {
+            /** @description How many of each kind there are for you to see, by its code. */
+            counts: {
+                [key: string]: number;
+            };
+            items: components["schemas"]["ContentRow"][];
+            /**
+             * Format: uuid
+             * @description Send this back as `after` for more.
+             */
+            next?: string | null;
+        };
+        ContentPart: {
+            facts: components["schemas"]["ContentFact"][];
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            title: string;
+        };
+        ContentPick: {
+            label: string;
+            value: string;
+        };
+        ContentPreview: {
+            facts: components["schemas"]["ContentFact"][];
+            /** @description What the words in braces turn into for this person. */
+            fill: {
+                [key: string]: string;
+            };
+            /** @description Whether the record is for this club at all. */
+            here: boolean;
+            kind: string;
+            /** @description What each id in the values is called. */
+            names: Record<string, never>;
+            /** Format: date */
+            on: string;
+            sold?: components["schemas"]["ContentSold"] | null;
+            title: string;
+            values: Record<string, never>;
+        };
+        ContentPrice: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            lines: components["schemas"]["ContentPriceLine"][];
+        };
+        /** @description One part of what somebody pays: the price first, then everything taken off it. */
+        ContentPriceLine: {
+            /**
+             * Format: int64
+             * @description Below zero for what is taken off.
+             */
+            amount_minor: number;
+            /**
+             * Format: int64
+             * @description How many months it lasts. Missing when it stays.
+             */
+            first_months?: number | null;
+            /** Format: uuid */
+            item_id: string;
+            /** Format: uuid */
+            version_id: string;
+            what: string;
+        };
+        /** @description Something that points at this record. */
+        ContentRelated: {
+            /** @description The field that points here. */
+            field: string;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            live: boolean;
+            next?: components["schemas"]["ContentNext"] | null;
+            summary: string[];
+            title: string;
+        };
+        ContentRelease: {
+            created_by: components["schemas"]["ContentBy"];
+            /** @description Everything the check found, for a release that has not gone out. */
+            found: components["schemas"]["ContentFound"][];
+            /** Format: uuid */
+            id: string;
+            items: components["schemas"]["ContentReleaseItem"][];
+            /** Format: int64 */
+            memberships: number;
+            name: string;
+            /** Format: date-time */
+            published_at?: string | null;
+            published_by?: components["schemas"]["ContentBy"] | null;
+            ready: boolean;
+            /** Format: date */
+            starts_on?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @description Only what you send is changed. */
+        ContentReleaseChange: {
+            add?: string[];
+            name?: string | null;
+            /** @description Records to take out. Their drafts stay. */
+            remove?: string[];
+            /** @description `YYYY-MM-DD`, or empty for the moment it is published. */
+            starts_on?: string | null;
+        };
+        ContentReleaseItem: {
+            changes: components["schemas"]["ContentChange"][];
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            retires: boolean;
+            status?: components["schemas"]["ContentStatus"] | null;
+            summary: string[];
+            title: string;
+            /** @description How many things have to be put right in it. */
+            to_fix: number;
+        };
+        ContentReleaseRow: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int64
+             * @description How many records are in it.
+             */
+            items: number;
+            name: string;
+            /** Format: date-time */
+            published_at?: string | null;
+            /** Format: date */
+            starts_on?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
+        ContentRestore: {
+            /**
+             * Format: int32
+             * @description The version of the draft this may take the place of, when there is one.
+             */
+            replaces_draft?: number | null;
+            /** Format: uuid */
+            version_id: string;
+        };
+        ContentReviewAnswer: {
+            approved: boolean;
+            /** @description Needed when it is sent back. */
+            note?: string | null;
+        };
+        ContentRow: {
+            /** @description None is every club. */
+            clubs: string[];
+            draft?: components["schemas"]["ContentStatus"] | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            image?: string | null;
+            kind: string;
+            /** @description Whether members can see it, or it counts, today. */
+            live: boolean;
+            /**
+             * Format: date
+             * @description The day the next published version starts.
+             */
+            next_on?: string | null;
+            /** @description The standing prices of something that is sold. */
+            prices: components["schemas"]["ContentAmountAt"][];
+            /** @description What tells it from the next one, in words. */
+            summary: string[];
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+            updated_by?: string | null;
+        };
+        ContentSending: {
+            /** Format: uuid */
+            id: string;
+            url?: components["schemas"]["Secret"] | null;
+        };
+        /** @description Shown only while another field has one of these values. */
+        ContentShowWhen: {
+            field: string;
+            is: string[];
+        };
+        ContentSize: {
+            /** Format: int32 */
+            height: number;
+            type: string;
+            /** Format: int32 */
+            width: number;
+        };
+        /** @description What it does to something that is sold. */
+        ContentSold: {
+            /** @description What it lets them do, with this published. */
+            allows: components["schemas"]["ContentPart"][];
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            now?: components["schemas"]["ContentPrice"] | null;
+            /** @description The rules that would go with it. */
+            rules: components["schemas"]["ContentPart"][];
+            then?: components["schemas"]["ContentPrice"] | null;
+            title: string;
+            values: Record<string, never>;
+        };
+        /** @enum {string} */
+        ContentStatus: "writing" | "asked" | "sent_back" | "approved";
+        ContentVersion: {
+            approved_by?: components["schemas"]["ContentBy"] | null;
+            /** @description What differs from the version before it. */
+            changes: components["schemas"]["ContentChange"][];
+            /** Format: int32 */
+            number: number;
+            /** @description `harbor` or `import`. */
+            origin: string;
+            /** Format: date-time */
+            published_at: string;
+            published_by: components["schemas"]["ContentBy"];
+            release?: string | null;
+            /** Format: int32 */
+            restored_from?: number | null;
+            retires: boolean;
+            /**
+             * Format: date
+             * @description Missing when it has been so since before Harbor.
+             */
+            starts_on?: string | null;
+            title: string;
+            values: Record<string, never>;
+            /** Format: uuid */
+            version_id: string;
+            when: components["schemas"]["ContentWhen"];
+            written_by: components["schemas"]["ContentBy"][];
+        };
+        ContentWaiting: {
+            draft: components["schemas"]["ContentDraft"];
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            not_approve?: string | null;
+            summary: string[];
+            title: string;
+        };
+        /** @enum {string} */
+        ContentWhen: "in_effect" | "later" | "before" | "called_off";
+        /** @description Something to put right, and where. */
+        ContentWrong: {
+            /** @description The field, or a row's field such as `steps.0.after_days`. */
+            field: string;
+            message: string;
         };
         Counts: {
             /** Format: int64 */
@@ -6998,6 +7989,16 @@ export interface components {
             /** @description Whether the amounts have tax in them. */
             with_tax: boolean;
         };
+        NewContent: {
+            /**
+             * Format: uuid
+             * @description Another record with a draft that this one goes out with. Both join one release.
+             */
+            goes_with?: string | null;
+            kind: string;
+            /** @description By field name, as listed for the kind. */
+            values?: Record<string, never>;
+        };
         NewCredit: {
             /**
              * Format: int64
@@ -8372,6 +9373,37 @@ export interface components {
             items: components["schemas"]["Item"][];
             published: boolean;
             seen: string;
+        };
+        Published: {
+            /** @description None is every club. */
+            clubs: string[];
+            /** @description Each running text again as HTML, ready to put on a page. */
+            html: {
+                [key: string]: string;
+            };
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            /** Format: int32 */
+            number: number;
+            price?: components["schemas"]["ContentPrice"] | null;
+            title: string;
+            values: Record<string, never>;
+            /**
+             * Format: uuid
+             * @description The version this came from. The same id always means the same words.
+             */
+            version_id: string;
+        };
+        PublishedPage: {
+            /** Format: uuid */
+            next?: string | null;
+            /**
+             * Format: date
+             * @description The day this is for.
+             */
+            on: string;
+            records: components["schemas"]["Published"][];
         };
         /** @description A club, a span of days, and as much of the schedule as you name. */
         Publishing: {
@@ -12629,6 +13661,874 @@ export interface operations {
                 };
             };
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listContent: {
+        parameters: {
+            query?: {
+                kind?: string;
+                /** @description Part of the name. */
+                search?: string;
+                club_id?: string;
+                /** @description `live`, `draft`, `asked`, `approved`, `next` for what starts later, or `gone`. */
+                state?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentPage"];
+                };
+            };
+        };
+    };
+    addContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewContent"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Content"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readContentCalendar: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentComing"][];
+                };
+            };
+        };
+    };
+    listImages: {
+        parameters: {
+            query?: {
+                /** @description Part of the name or of what it shows. */
+                search?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentImagePage"];
+                };
+            };
+        };
+    };
+    addImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentNewImage"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSending"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeImage: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentImageChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentImageRow"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finishImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentImageRow"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                width: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listContentKinds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentKind"][];
+                };
+            };
+        };
+    };
+    listReleases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentReleaseRow"][];
+                };
+            };
+        };
+    };
+    addRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentNewRelease"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentRelease"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentRelease"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeRelease: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentReleaseChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentRelease"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publishRelease: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentRelease"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listContentReviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentWaiting"][];
+                };
+            };
+        };
+    };
+    readContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Content"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    answerContentReview: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentReviewAnswer"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Content"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    askContentReview: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentAskReview"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Content"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    callOffContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentCallOff"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Content"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    checkContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentGoing"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentChecked"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    beginContentDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Content"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    dropContentDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentDropped"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeContentDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentDraftChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Content"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readContentHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentVersion"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentAskPreview"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentPreview"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publishContent: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentGoing"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Content"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restoreContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentRestore"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Content"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17339,6 +19239,110 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPublished: {
+        parameters: {
+            query?: {
+                /** @description Such as `plan`, `page` or `news`. */
+                kind?: string;
+                /** @description Ask about one club to get its prices. */
+                club_id?: string;
+                /** @description The web address of a page. */
+                path?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedPage"];
+                };
+            };
+            /** @description Nothing changed */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    readPublishedImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                width: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readPublished: {
+        parameters: {
+            query?: {
+                club_id?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Published"];
+                };
+            };
+            /** @description Nothing changed */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
