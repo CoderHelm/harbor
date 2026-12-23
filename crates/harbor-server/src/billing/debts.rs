@@ -4,15 +4,16 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Days, NaiveDate, Utc};
+use harbor_core::paying::Cause;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::invoices::{Payer, hold, put, reason};
+use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, PAYER, Post, post};
-use super::payments::{Began, Want, begin_charge, may_charge, send};
+use super::payments::{Began, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
@@ -43,7 +44,7 @@ pub async fn look(tx: &mut PgConnection, club: &Club, account: Uuid) -> Result<(
     }
     // A payment that was turned down is a debt at once. Anything else gets the days of grace.
     let (last, collect): (Option<String>, String) = sqlx::query_as(
-        "SELECT (SELECT state FROM billing.payment WHERE account_id = a.id ORDER BY id DESC LIMIT 1), collect FROM billing.account a WHERE id = $1",
+        "SELECT (SELECT state FROM billing.payment WHERE account_id = a.id AND cause <> 'history' ORDER BY id DESC LIMIT 1), collect FROM billing.account a WHERE id = $1",
     )
     .bind(account)
     .fetch_one(&mut *tx)
@@ -98,6 +99,7 @@ async fn close(tx: &mut PgConnection, account: Uuid, case: Uuid, state: &str) ->
 /// Opens new debts and takes the steps that are due. Each step is taken once for a debt.
 pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     let c = settings::club(&mut *app.pool.acquire().await?, club).await?;
+    super::runs::held_back(app, &c).await?;
     let grace = c.today - Days::new(c.settings.grace_days as u64);
     // Not while a run is still working on them.
     let late: Vec<Uuid> = sqlx::query_scalar(
@@ -113,7 +115,8 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     .await?;
     for account in late {
         let mut tx = app.pool.begin().await?;
-        hold(&mut tx, account).await?;
+        let payer = hold(&mut tx, account).await?;
+        use_credit(&mut tx, &c, &payer, &harbor()).await?;
         look(&mut tx, &c, account).await?;
         tx.commit().await?;
     }
@@ -125,7 +128,7 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     .fetch_all(&app.pool)
     .await?;
     for (case, account) in cases {
-        if let Err(e) = steps(app, &c, case, account).await {
+        if let Err(e) = Box::pin(steps(app, &c, case, account)).await {
             tracing::error!(%case, error = %e, "the steps of a debt could not be taken");
         }
     }
@@ -135,6 +138,7 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
 async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let payer = hold(&mut tx, account).await?;
+    use_credit(&mut tx, club, &payer, &harbor()).await?;
     look(&mut tx, club, account).await?;
     let row: Option<(NaiveDate, Option<NaiveDate>)> =
         sqlx::query_as("SELECT opened_on, promised_on FROM billing.debt_case WHERE id = $1 AND state = 'open' FOR UPDATE")
@@ -171,22 +175,41 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
     .bind(case)
     .fetch_all(&mut *tx)
     .await?;
-    // After days without this work, several tries can be due. One charge a day is enough.
-    let last_try = due.iter().rposition(|s| s.1 == "retry");
-    let mut asks = Vec::new();
-    for (n, (step, action, message)) in due.iter().enumerate() {
+    // Whoever may be paying, or is about to be charged by a run, is not told, listed or kept out.
+    let being_charged: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = $1 AND state IN ('sent', 'unknown', 'pending'))
+           OR EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE i.account_id = $1 AND r.state = 'running' AND i.state IN ('new', 'invoiced'))",
+    )
+    .bind(account)
+    .fetch_one(&mut *tx)
+    .await?;
+    if being_charged {
+        tx.commit().await?;
+        return Ok(());
+    }
+    let mut ask = None;
+    for (step, action, message) in &due {
         let mut payment = None;
         match action.as_str() {
-            "retry" if last_try == Some(n) => {
+            "retry" if ask.is_none() && payer.collect == "charge" => {
                 let amount = overdue(&mut tx, account, club.today + Days::new(1)).await?;
-                if amount > 0 && worth_trying(&mut tx, account).await? {
+                if amount > 0 {
                     let want = Want { amount, invoice: None, run_item: None, cause: "retry", method: None, actor: &actor };
-                    if let Began::Asked(id, ask) = begin_charge(&mut tx, &payer, want).await? {
-                        payment = Some(id);
-                        asks.push(*ask);
+                    match begin_charge(&mut tx, &payer, want).await? {
+                        Began::Asked(id, asked) => {
+                            payment = Some(id);
+                            ask = Some(*asked);
+                        }
+                        // Nothing was tried, so this step and all that follow it stay due.
+                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE) => break,
+                        Began::No(_) => {}
                     }
                 }
             }
+            // After days without this work, several tries can be due. They count as the one that is made.
+            "retry" => {}
+            // What follows a try waits for its answer.
+            _ if ask.is_some() => continue,
             "block" => {
                 sqlx::query("UPDATE billing.account SET blocked_since = coalesce(blocked_since, $2), version = version + 1 WHERE id = $1")
                     .bind(account)
@@ -196,7 +219,15 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
                 audit(&mut tx, &actor, "account.blocked", ("account", account), payer.person_id, None, None).await?;
                 event(&mut tx, &actor, "account.blocked", ("account", account), 1, json!({ "debt_id": case })).await?;
             }
-            "message" => event(&mut tx, &actor, "debt.message_due", ("account", account), 1, json!({ "debt_id": case, "message": message })).await?,
+            "message" => {
+                // Whoever writes the message says what happened, which is not the same for a dispute and an empty account.
+                let cause: Option<String> = sqlx::query_scalar("SELECT (billing.last_failure($1, created_at)).cause FROM billing.debt_case WHERE id = $2")
+                    .bind(account)
+                    .bind(case)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                event(&mut tx, &actor, "debt.message_due", ("account", account), 1, json!({ "debt_id": case, "message": message, "cause": cause })).await?;
+            }
             "person" => event(&mut tx, &actor, "debt.needs_a_person", ("account", account), 1, json!({ "debt_id": case })).await?,
             _ => {}
         }
@@ -210,22 +241,10 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
         stops::here().await;
     }
     tx.commit().await?;
-    for ask in asks {
+    if let Some(ask) = ask {
         send(app, ask).await?;
     }
     Ok(())
-}
-
-/// Not when the bank said the card is no good, and it is still the same card.
-async fn worth_trying(db: &mut PgConnection, account: Uuid) -> Result<bool> {
-    let last: Option<(Option<bool>, bool)> = sqlx::query_as(
-        "SELECT p.try_again, p.method_id IS NOT DISTINCT FROM (SELECT id FROM billing.payment_method WHERE account_id = $1 AND is_default AND ended_at IS NULL)
-         FROM billing.payment p WHERE p.account_id = $1 AND p.state IN ('declined', 'missed') ORDER BY p.id DESC LIMIT 1",
-    )
-    .bind(account)
-    .fetch_optional(db)
-    .await?;
-    Ok(!matches!(last, Some((Some(false), true))))
 }
 
 /// Charges the parts of installment plans that are due. A debt that is open already has its own steps.
@@ -243,10 +262,11 @@ pub async fn installments(app: &App, club: Uuid) -> Result<()> {
     for (account, invoice) in due {
         let mut tx = app.pool.begin().await?;
         let payer = hold(&mut tx, account).await?;
-        let amount: i64 = sqlx::query_scalar("SELECT billing.late($1, $2)").bind(invoice).bind(tomorrow).fetch_one(&mut *tx).await?;
         let actor = harbor();
+        use_credit(&mut tx, &c, &payer, &actor).await?;
+        let amount: i64 = sqlx::query_scalar("SELECT billing.late($1, $2)").bind(invoice).bind(tomorrow).fetch_one(&mut *tx).await?;
         let want = Want { amount, invoice: Some(invoice), run_item: None, cause: "installment", method: None, actor: &actor };
-        let began = if amount > 0 { begin_charge(&mut tx, &payer, want).await? } else { Began::No("") };
+        let began = if amount > 0 && payer.collect == "charge" { begin_charge(&mut tx, &payer, want).await? } else { Began::No("") };
         tx.commit().await?;
         if let Began::Asked(_, ask) = began {
             send(app, *ask).await?;
@@ -295,13 +315,26 @@ pub struct Debt {
     /// A payment has no answer yet, so another one cannot be asked for.
     pub in_flight: bool,
     pub tries: i64,
-    /// Whether the steps have come to one that needs a person.
+    /// Whether the steps have come to one that needs a person, or a payment waits for one.
     pub needs_person: bool,
+    /// Why the last payment did not work, such as `no_money`, `closed` or `disputed`.
+    pub cause: Option<String>,
+    /// What the payer can be told about it.
+    #[sqlx(skip)]
+    pub to_say: Option<String>,
+    #[serde(skip)]
+    pub kind: String,
     pub next_action: Option<String>,
     pub next_on: Option<NaiveDate>,
     #[schema(value_type = Option<Object>)]
     pub write_off: Option<Value>,
     pub version: i32,
+}
+
+impl Debt {
+    fn say(&mut self) {
+        self.to_say = self.cause.as_deref().and_then(Cause::named).map(|c| c.told(self.kind == "bank").into());
+    }
 }
 
 #[derive(Serialize, ToSchema)]
@@ -318,7 +351,7 @@ fn rows() -> String {
            t.today - d.opened_on AS days, d.promised_on, d.promised_minor, d.promise_note, d.promises_broken, a.blocked_since, m.label AS method, coalesce(m.expires_on < t.today, false) AS method_expired,
            l.state AS last_state, l.decline_text AS last_text, l.created_at AS last_at, coalesce(l.state IN ('sent', 'unknown', 'pending'), false) AS in_flight,
            (SELECT count(*) FROM billing.payment WHERE account_id = a.id AND created_at >= d.created_at - interval '1 minute' AND how IN ('card', 'bank')) AS tries,
-           d.promises_broken > 0 OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step s ON s.id = x.step_id WHERE x.case_id = d.id AND s.action = 'person') AS needs_person,
+           billing.needs_person(d) AS needs_person, w.cause, coalesce(m.kind, 'card') AS kind,
            n.action AS next_action, greatest(d.opened_on + n.after_days, d.promised_on + 1) AS next_on,
            (SELECT jsonb_build_object('id', w.id, 'amount_minor', w.amount_minor, 'reason', w.reason, 'by', w.asked_by ->> 'name', 'by_id', coalesce(w.asked_by -> 'made_by' ->> 'id', w.asked_by ->> 'id'))
               FROM billing.write_off w WHERE w.case_id = d.id AND w.state = 'asked') AS write_off,
@@ -326,7 +359,8 @@ fn rows() -> String {
          FROM billing.debt_case d JOIN billing.account a ON a.id = d.account_id JOIN platform.club c ON c.id = d.club_id
          CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
          LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL
-         LEFT JOIN LATERAL (SELECT state, decline_text, created_at FROM billing.payment WHERE account_id = a.id AND how IN ('card', 'bank') ORDER BY id DESC LIMIT 1) l ON true
+         LEFT JOIN LATERAL (SELECT state, decline_text, created_at FROM billing.payment WHERE account_id = a.id AND how IN ('card', 'bank') AND cause <> 'history' ORDER BY id DESC LIMIT 1) l ON true
+         LEFT JOIN LATERAL billing.last_failure(a.id, d.created_at) w ON true
          LEFT JOIN LATERAL (SELECT action, after_days FROM billing.debt_step s WHERE s.club_id = d.club_id AND s.ended_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done WHERE case_id = d.id AND step_id = s.id) ORDER BY after_days, id LIMIT 1) n ON true
          WHERE d.state = 'open'"
@@ -363,7 +397,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
         rows()
     );
     let page = format!("{found} ORDER BY {order}, id LIMIT $4 OFFSET $5");
-    let debts: Vec<Debt> = sqlx::query_as(fixed(page))
+    let mut debts: Vec<Debt> = sqlx::query_as(fixed(page))
         .bind(&clubs)
         .bind(q.club_id)
         .bind(&search)
@@ -371,6 +405,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
         .bind(q.offset.unwrap_or(0).max(0))
         .fetch_all(&app.pool)
         .await?;
+    debts.iter_mut().for_each(Debt::say);
     let sums = format!("SELECT currency, sum(due_minor)::bigint, count(*) FROM ({found}) y GROUP BY currency ORDER BY currency");
     let sums: Vec<(String, i64, i64)> = sqlx::query_as(fixed(sums)).bind(&clubs).bind(q.club_id).bind(&search).fetch_all(&app.pool).await?;
     let count = sums.iter().map(|s| s.2).sum();
@@ -379,7 +414,11 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
 
 pub async fn of(db: &mut PgConnection, account: Uuid) -> Result<Option<Debt>> {
     let sql = format!("{} AND d.account_id = $1", rows());
-    Ok(sqlx::query_as(fixed(sql)).bind(account).fetch_optional(db).await?)
+    let mut debt: Option<Debt> = sqlx::query_as(fixed(sql)).bind(account).fetch_optional(db).await?;
+    if let Some(d) = &mut debt {
+        d.say();
+    }
+    Ok(debt)
 }
 
 /// Finds an open debt and holds its payer.
@@ -470,8 +509,14 @@ pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/billing/debts/{id}/charge"));
     let tx = &mut change.tx;
     let (payer, club) = held(tx, &caller, id, "billing.write", "debt").await?;
-    let amount = overdue(tx, payer.id, club.today + Days::new(1)).await?;
     let actor = caller.actor();
+    let used = use_credit(tx, &club, &payer, &actor).await?;
+    let amount = overdue(tx, payer.id, club.today + Days::new(1)).await?;
+    if amount == 0 && used > 0 {
+        look(tx, &club, payer.id).await?;
+        let answer = answer(tx, payer.id).await?;
+        return change.finish(&app, answer).await;
+    }
     let ask = match begin_charge(tx, &payer, Want { amount, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor }).await? {
         Began::Asked(_, ask) => ask,
         Began::No(why) => return Err(Error::conflict(why)),

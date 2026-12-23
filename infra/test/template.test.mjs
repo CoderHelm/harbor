@@ -123,6 +123,13 @@ test("the sign-in settings are JSON, and hold no secret", () => {
   }
 });
 
+test("the worker can take deliveries away, and a clock tells it to look for them", () => {
+  const files = statements(t.Resources.WorkerRole).filter((s) => [s.Action].flat().includes("s3:DeleteObject"));
+  assert.ok(files.some((s) => JSON.stringify(s.Resource).includes("/incoming/*")));
+  assert.ok(files.every((s) => !JSON.stringify(s.Resource).includes("/moves/*")));
+  assert.equal(t.Resources.Follow.Properties.Targets[0].Input, '{"job":"follow"}');
+});
+
 test("with a boundary from outside, nothing in the stack can change the stack", () => {
   assert.equal(t.Parameters.RolesBoundary.Default, "");
   assert.deepEqual(t.Conditions.UpdatesItself, { "Fn::Equals": [{ Ref: "RolesBoundary" }, ""] });
@@ -197,4 +204,10 @@ test("only the payments function reads the payment keys, and it cannot reach the
   assert.ok(!text(statements(t.Resources.TellerRole)).includes("rds-db"));
   assert.ok(!text(statements(t.Resources.DeployRole)).includes("secretsmanager:GetSecretValue"));
   assert.equal(t.Resources.PaymentKeys.Properties.SecretString, "{}");
+});
+
+test("a question for a payment provider is not picked up again while it is still being asked", () => {
+  const longest = t.Resources.Teller.Properties.Timeout;
+  assert.ok(longest >= 180, "a member at a card reader is given time");
+  assert.ok(t.Resources.Payments.Properties.VisibilityTimeout > longest);
 });

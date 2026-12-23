@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::corrections::{self, first_day};
 use super::fees::{self, Which};
 use super::owed::{self, Owed, days, month_of};
-use super::runs::{Part, books, dues, payers};
+use super::runs::{Part, Ways, books, dues, payers};
 use super::{invoices, ledger, settings};
 use crate::error::Result;
 use crate::memberships::Known;
@@ -19,7 +19,7 @@ pub struct Ahead {
     pub next: Option<ExpectedPayment>,
     /// What the next bill changes by for days that were billed and cost something else now, with tax.
     pub corrected_minor: i64,
-    /// The last day that another system billed.
+    /// The last day that a person settles by hand: another system billed it, or the membership was given back since.
     pub billed_elsewhere: Option<NaiveDate>,
 }
 
@@ -47,8 +47,9 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
         None if corrected_minor > 0 || !noted.is_empty() => (month_of(club.today).0 + Months::new(1), Vec::new()),
         None => return Ok(out),
     };
-    let mut all = dues(&owed, &payers(db, &club, &owed).await?, &books(db, club.id).await?, &club);
-    let mut due = all.remove(&own).unwrap_or_default();
+    // Without the ways to pay, everything this payer owes for the membership comes together.
+    let mut all = dues(&owed, &payers(db, &club, &owed).await?, &books(db, club.id).await?, &Ways::default(), &club);
+    let mut due = all.remove(&(own, None)).unwrap_or_default();
     let mut parts = parts(&k.life, &owed, own);
     // Shared with another payer, so the lines are not the whole price.
     if parts.iter().map(|p| p.amount_minor).sum::<i64>() != due.lines.iter().map(|l| l.1.amount_minor).sum::<i64>() {

@@ -1,6 +1,7 @@
 //! Every failure a caller sees, as problem details (RFC 9457).
 
 use axum::Json;
+use axum::extract::rejection::JsonRejection;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,9 @@ pub enum Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// What came with a request, for handlers that look at the caller's permission before they say what is wrong with it.
+pub type Sent<T> = std::result::Result<Json<T>, JsonRejection>;
+
 fn told(status: StatusCode, kind: &str, detail: impl Into<String>, field: Option<&str>) -> Error {
     Error::Told(Box::new(Problem { kind: kind.into(), status: status.as_u16(), detail: detail.into(), field: field.map(Into::into) }))
 }
@@ -45,6 +49,10 @@ impl Error {
     }
     pub fn conflict(detail: impl Into<String>) -> Self {
         told(StatusCode::CONFLICT, "conflict", detail, None)
+    }
+    /// The change belongs in the club's current system, which Harbor only follows.
+    pub fn run_there(detail: impl Into<String>) -> Self {
+        told(StatusCode::CONFLICT, "run_there", detail, None)
     }
     pub fn signed_out() -> Self {
         told(StatusCode::UNAUTHORIZED, "signed_out", "Sign in to continue.", None)
@@ -83,16 +91,23 @@ impl std::fmt::Display for Error {
 impl From<sqlx::Error> for Error {
     fn from(e: sqlx::Error) -> Self {
         // The database's own guard, whichever change ran into it.
-        if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("HB001") {
-            return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first.");
+        match e.as_database_error().and_then(|d| d.code()).as_deref() {
+            Some("HB001") => return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first."),
+            Some("55P03") => return Error::conflict("Somebody is working on this right now. Nothing was changed. Try again in a moment."),
+            _ => {}
         }
         match e.as_database_error().and_then(|d| d.constraint()) {
             Some("shared_one_way") => {
                 Error::conflict("On some of these days a company's agreement and a shared bill would both pay for this membership. End one of them first.")
             }
             Some("company_share_by_agreement") => Error::conflict("A company pays a share by an agreement. Add the agreement to the membership instead."),
-            _ => Error::Broken(e.into()),
+            _ => crate::moves::owner::refused(&e).unwrap_or_else(|| Error::Broken(e.into())),
         }
+    }
+}
+impl From<JsonRejection> for Error {
+    fn from(e: JsonRejection) -> Self {
+        told(e.status(), "invalid", e.body_text(), None)
     }
 }
 impl From<anyhow::Error> for Error {

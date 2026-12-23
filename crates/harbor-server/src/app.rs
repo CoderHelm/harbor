@@ -1,3 +1,4 @@
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -19,10 +20,11 @@ use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
+use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
 use crate::{
-    adults, billing, blocks, change, companies, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers,
-    schedule, staff, updates, web,
+    adults, billing, blocks, change, companies, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people, plans,
+    providers, schedule, staff, updates, web,
 };
 
 #[derive(Clone)]
@@ -37,6 +39,8 @@ pub struct App {
     pub directory: Option<Arc<Directory>>,
     /// Other addresses the back office may call: the upload bucket.
     pub may_call: Arc<Vec<String>>,
+    /// Where people open this Harbor, when it was told. Links are built from it.
+    pub address: Option<Arc<str>>,
     /// Set when this is one visitor's copy of the demo. Nothing leaves it.
     pub place: Option<Arc<Place>>,
 }
@@ -59,17 +63,23 @@ pub enum Job {
     Export(Uuid),
     /// Sends the code of a member's visit to the sign-in page.
     MemberCode(Uuid),
+    /// A switch, or the way back.
+    Turn(Uuid),
+    /// New deliveries from the systems that are followed, and pages payers have open.
+    Follow,
     /// Changes to memberships whose day has come.
     Memberships,
     PriceIncrease(Uuid),
     Tidy,
+    Schedule,
     /// Work out a billing run.
     Preview(Uuid),
     /// Bill and charge what is left of one.
     Bill(Uuid),
     /// An answer from a payment provider.
     Heard(Uuid),
-    Schedule,
+    /// Look stored ways to pay up at their provider.
+    Prove(Uuid),
 }
 
 impl App {
@@ -98,21 +108,24 @@ impl App {
         Ok(())
     }
 
-    pub async fn start(&self, job: Job) -> Result<()> {
-        match self.work {
-            Work::Caller => {}
-            Work::Here => {
-                let app = self.clone();
-                tokio::spawn(async move {
-                    // No deadline here, so the job is always finished in one go.
-                    if let Err(e) = app.run(job, None).await {
-                        tracing::error!(error = %e, "a job failed");
-                    }
-                });
+    /// The type is written out because a job may start another one, and the compiler cannot work it out in a circle.
+    pub fn start(&self, job: Job) -> Pin<Box<dyn Future<Output = Result<()>> + Send + '_>> {
+        Box::pin(async move {
+            match self.work {
+                Work::Caller => {}
+                Work::Here => {
+                    let app = self.clone();
+                    tokio::spawn(async move {
+                        // No deadline here, so the job is always finished in one go.
+                        if let Err(e) = app.run(job, None).await {
+                            tracing::error!(error = %e, "a job failed");
+                        }
+                    });
+                }
+                Work::Queue => self.queue(job).await?,
             }
-            Work::Queue => self.queue(job).await?,
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     async fn queue(&self, job: Job) -> Result<()> {
@@ -121,36 +134,46 @@ impl App {
     }
 
     /// Does a job. When time runs short, what is left is queued as a new one.
+    /// Each kind is boxed, so that a small one does not take the room of the largest.
     pub async fn run(&self, job: Job, time: Option<Duration>) -> Result<()> {
         let deadline = time.map(|t| Instant::now() + t);
         match job {
-            Job::Check(id) => imports::check(self, id).await?,
+            Job::Check(id) => Box::pin(imports::check(self, id)).await?,
             Job::Load(id) => {
-                if !imports::load(self, id, deadline).await? {
+                if !Box::pin(imports::load(self, id, deadline)).await? {
                     self.queue(job).await?;
                 }
             }
-            Job::Export(id) => export::run(self, id).await?,
             Job::MemberCode(id) => developer::oauth::send_code(self, id).await?,
+            Job::Export(id) => Box::pin(export::run(self, id)).await?,
+            Job::Turn(id) => Box::pin(turn::run(self, id)).await?,
+            Job::Follow => {
+                if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
+                    tracing::error!(error = %e, "could not follow the pages payers have open");
+                }
+                Box::pin(feeds::look(self)).await?
+            }
             Job::Memberships => {
-                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
+                if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
                     self.queue(job).await?;
                 }
             }
             Job::PriceIncrease(id) => {
-                if !memberships::increases::run(self, id, deadline).await? {
+                if !Box::pin(memberships::increases::run(self, id, deadline)).await? {
                     self.queue(job).await?;
                 }
             }
             Job::Tidy => {
-                tidy(self).await?;
+                Box::pin(tidy(self)).await?;
                 developer::tidy(&self.pool).await?;
-                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
+                if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
                     self.queue(Job::Memberships).await?;
                 }
                 Box::pin(billing::daily(self)).await;
-                self.keep_schedule(deadline).await?;
+                Box::pin(moving_payments::proving::carry_on(self)).await?;
+                Box::pin(self.keep_schedule(deadline)).await?;
             }
+            Job::Schedule => Box::pin(self.keep_schedule(deadline)).await?,
             Job::Preview(id) => Box::pin(billing::runs::preview(self, id)).await?,
             Job::Bill(id) => {
                 if !Box::pin(billing::runs::bill(self, id, deadline)).await? {
@@ -158,7 +181,11 @@ impl App {
                 }
             }
             Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)).await?,
-            Job::Schedule => self.keep_schedule(deadline).await?,
+            Job::Prove(id) => {
+                if !moving_payments::proving::go_on(self, id, deadline).await? {
+                    self.queue(job).await?;
+                }
+            }
         }
         self.publish().await;
         Ok(())
@@ -292,17 +319,72 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(mapping::file))
         .routes(routes!(imports::problems))
         .routes(routes!(imports::problems_file))
+        .routes(routes!(owner::list))
+        .routes(routes!(feeds::list))
+        .routes(routes!(feeds::save))
+        .routes(routes!(feeds::deliveries))
+        .routes(routes!(moves::list, moves::create))
+        .routes(routes!(moves::read, moves::update))
+        .routes(routes!(moves::drop_move))
+        .routes(routes!(moves::plan_file))
+        .routes(routes!(moves::example_file))
+        .routes(routes!(moves::asks))
+        .routes(routes!(moves::save_ask))
+        .routes(routes!(moves::add_reason))
+        .routes(routes!(steps::refused))
+        .routes(routes!(steps::payers))
+        .routes(routes!(steps::pass, steps::unpass))
+        .routes(routes!(steps::staff, steps::save_staff))
+        .routes(routes!(look::read, look::pick))
+        .routes(routes!(look::mark))
+        .routes(routes!(proof::list, proof::create))
+        .routes(routes!(sheet::read, sheet::add))
+        .routes(routes!(sheet::file))
+        .routes(routes!(sheet::update))
+        .routes(routes!(turn::freeze))
+        .routes(routes!(turn::who))
+        .routes(routes!(turn::start))
+        .routes(routes!(turn::stop))
+        .routes(routes!(turn::back))
+        .routes(routes!(turn::payers))
+        .routes(routes!(turn::payers_file))
+        .routes(routes!(turn::confirm))
+        .routes(routes!(turn::unbilled_now, turn::who_billed))
+        .routes(routes!(shares::list))
+        .routes(routes!(shares::file))
+        .routes(routes!(shares::parts))
+        .routes(routes!(shares::bill))
+        .routes(routes!(shares::waive))
+        .routes(routes!(turn::billed))
+        .routes(routes!(turn::billed_file))
+        .routes(routes!(turn::changes))
+        .routes(routes!(turn::changes_list))
+        .routes(routes!(turn::changes_file))
+        .routes(routes!(turn::settle))
+        .routes(routes!(turn::classes))
+        .routes(routes!(turn::incoming))
+        .routes(routes!(turn::settle_incoming))
+        .routes(routes!(after::days))
+        .routes(routes!(after::look))
+        .routes(routes!(after::close))
         .routes(routes!(export::create))
         .routes(routes!(export::read))
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .merge(schedule::routes())
         .routes(routes!(billing::overview::read))
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))
         .routes(routes!(billing::check::read))
         .routes(routes!(billing::compare::list, billing::compare::create).layer(DefaultBodyLimit::max(billing::compare::MAX_BYTES)))
+        .routes(routes!(billing::failures::list))
+        .routes(routes!(billing::failures::unplaced))
+        .routes(routes!(billing::failures::return_rates))
+        .routes(routes!(billing::agreements::read))
+        .routes(routes!(moving_payments::nobody::list))
+        .routes(routes!(billing::failures::decide))
         .routes(routes!(billing::debts::find))
         .routes(routes!(billing::debts::promise))
         .routes(routes!(billing::debts::charge))
@@ -323,6 +405,9 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::accounts::setup))
         .routes(routes!(billing::accounts::pretend))
         .routes(routes!(billing::accounts::method))
+        .routes(routes!(billing::pay_links::create))
+        .routes(routes!(billing::pay_links::pretend))
+        .routes(routes!(billing::pay_links::let_go))
         .routes(routes!(billing::accounts::credit))
         .routes(routes!(billing::corrections::about))
         .routes(routes!(billing::accounts::use_gift_card))
@@ -345,7 +430,36 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::ledger::journal))
         .routes(routes!(billing::ledger::journal_file))
         .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part))
-        .merge(schedule::routes());
+        .merge(schedule::routes())
+        .routes(routes!(billing::terminals::list, billing::terminals::add))
+        .routes(routes!(billing::terminals::remove))
+        .routes(routes!(billing::terminals::pay))
+        .routes(routes!(billing::terminals::cancel))
+        .routes(routes!(moving_payments::ready::read))
+        .routes(routes!(moving_payments::ready::open))
+        .routes(routes!(moving_payments::ready::pays_with))
+        .routes(routes!(moving_payments::ready::exceptions, moving_payments::ready::accept))
+        .routes(routes!(moving_payments::ready::withdraw))
+        .routes(routes!(moving_payments::ready::unseen))
+        .routes(routes!(moving_payments::ready::settle))
+        .routes(routes!(moving_payments::last_run::read))
+        .routes(routes!(moving_payments::proving::read, moving_payments::proving::act))
+        .routes(routes!(moving_payments::proving::list))
+        .routes(routes!(moving_payments::proving::download))
+        .routes(routes!(moving_payments::proving::fix))
+        .routes(routes!(moving_payments::proving::works))
+        .routes(routes!(moving_payments::proving::test_result))
+        .routes(routes!(moving_payments::history::list))
+        .routes(routes!(moving_payments::history::invoices))
+        .routes(routes!(moving_payments::history::take_on))
+        .routes(routes!(moving_payments::history::paid_there))
+        .routes(routes!(moving_payments::history::what_for))
+        .routes(routes!(moving_payments::links::list, moving_payments::links::create))
+        .routes(routes!(moving_payments::links::read))
+        .routes(routes!(moving_payments::links::open))
+        .routes(routes!(moving_payments::links::back))
+        .routes(routes!(moving_payments::stored_file::to_send))
+        .routes(routes!(moving_payments::stored_file::read).layer(DefaultBodyLimit::max(moving_payments::stored_file::MAX_BYTES)));
     developer::routes(api)
 }
 
@@ -393,7 +507,7 @@ pub fn router_with(app: App, parts: parts::Shared) -> Router {
     dress(routes.layer(axum::middleware::from_fn_with_state(app, developer::door::stand)).layer(axum::Extension(parts)), &calls)
 }
 
-/// Every route, before it is said which database they work on.
+/// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
 pub(crate) fn routes() -> Router<App> {
     let (routes, spec) = described();
     developer::pages(routes)

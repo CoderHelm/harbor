@@ -8,7 +8,7 @@
 | Who is calling | A staff session cookie, a secret key in `X-Api-Key`, a publishable key in `X-Harbor-Key` for `/v1/public`, or a member's token for `/v1/me`. See [developers](11-developers.md) |
 | Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer. Whatever moves money or changes what somebody owes is refused with `400` and `key_needed` when it has no key. The answer is kept for a day without its secrets: a gift card's code or an address to store a card is in the first answer only, and a repeat has `null` there and `shown_once` |
 | Record versions | A read returns `ETag`. A change sends it back in `If-Match`. A stale version gets `412` |
-| Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault |
+| Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault. When another request holds the same records for ten seconds, the answer is `409` and nothing was changed: send it again |
 | Lists | `limit` and `after`. The answer carries `next` when there is more |
 | Formats | Times in ISO 8601 UTC, dates as `YYYY-MM-DD`, money as `amount_minor` and `currency` |
 | Limits | Routes for other sites count requests and answer with `RateLimit` and `RateLimit-Policy`, and `429` with `Retry-After` over the limit |
@@ -47,6 +47,8 @@ Writing down an agreement with a company takes such a person, and so does making
 
 With `billing.write` a key sends bills, works out runs and takes payments, and gives nothing back. With `billing.refund` it gives back up to the club's limit, and no key goes above it. What a key does is in the audit log with its name and `made_by`, the person who made it.
 
+In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
+
 ## Events
 
 Every change writes one row to `outbox_event` in the same transaction. Either both exist or neither does. On AWS each event is then put on the EventBridge bus named in the outputs of the stack, where a rule can send it to a queue, a function or another account.
@@ -67,6 +69,7 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 - Delivery is at least once. A reader ignores an `id` it has handled.
 - Order is not promised. A reader keeps the highest `sequence` it has applied for a subject and drops anything older.
 - An event carries ids and the names of fields that changed. It carries no name, email, address or card detail. A reader that needs more asks the API with its own key.
+- The kind of `actor` is `provider` when a payment provider reported what happened, and `harbor` when Harbor did it by itself. Neither has an id. The audit log has the name of the provider.
 - A version of an event only gains optional fields.
 - An import writes one `import.finished` event, and not one per row. A reader that needs the rows asks for an export or reads the API.
 
@@ -84,6 +87,17 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 | `person.blocked`, `person.unblocked`, `household.changed`, `relationship.changed`, `company.added`, `company.changed` | As they say |
 
 A reader that keeps its own copy of members needs `person.merged`.
+
+### What a move tells
+
+| Event | Written when |
+| --- | --- |
+| `import.held`, `import.late` | A delivery looks odd and waits for a person, or none came in twice the expected time. The second is written once for each silence |
+| `move.started`, `move.closed` | A club's move begins and ends |
+| `move.gate_passed_over` | A club may switch without one of the five gates |
+| `move.billing_compared` | A month was compared |
+| `move.switched`, `move.rehearsed`, `move.returned` | Harbor runs a club, some people or some classes, practised it, or gave them back |
+| `move.off_billing_confirmed` | Somebody confirmed that the old system bills these payers no more. Harbor may charge from here |
 
 ### What the schedule tells
 

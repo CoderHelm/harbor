@@ -17,8 +17,8 @@ use super::fees::{self, BookingFee, Which};
 use super::invoices::{self, Line, New, Payer, hold, limit, put, reason};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
-use super::provider::{About, Notice, StorePage, What};
-use super::settings::{self, Club};
+use super::provider::{About, Ask, Notice, StorePage, What};
+use super::{agreements, settings};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
@@ -36,6 +36,10 @@ pub struct Method {
     pub expired: bool,
     pub is_default: bool,
     pub provider: String,
+    /// The bank says that the account has new details, so the payer has to store it again.
+    pub new_details: bool,
+    /// Nothing is charged to it any more, for this reason.
+    pub finished: Option<String>,
 }
 
 /// A part of a membership that one account pays for another, or has paid for it.
@@ -130,7 +134,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     );
     let b: Base = sqlx::query_as(fixed(sql)).bind(id).fetch_optional(&mut *db).await?.ok_or_else(|| Error::not_found("account"))?;
     let methods: Vec<Method> = sqlx::query_as(
-        "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < (now() AT TIME ZONE c.time_zone)::date, false) AS expired, m.is_default, m.provider
+        "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < (now() AT TIME ZONE c.time_zone)::date, false) AS expired, m.is_default, m.provider, m.new_details IS NOT NULL AS new_details, m.finished_cause AS finished
          FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = a.club_id WHERE m.account_id = $1 AND m.ended_at IS NULL ORDER BY m.is_default DESC, m.created_at DESC",
     )
     .bind(id)
@@ -419,6 +423,9 @@ async fn setup_row(db: &mut PgConnection, id: Uuid) -> Result<StoreSetup> {
 pub struct NewMethod {
     /// `card` or `bank`.
     pub kind: String,
+    /// The version of the words the payer has read here and agreed to. A bank account needs it.
+    #[serde(default)]
+    pub agreed: Option<String>,
 }
 
 /// Ask the club's provider for a page where a card or bank account can be stored.
@@ -433,45 +440,18 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
     caller.need_of("billing.write", payer.club_id, "account")?;
-    let club = settings::club(tx, payer.club_id).await?;
-    let provider: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM billing.provider_account WHERE club_id = $1 AND state = 'on' AND $2 = ANY(kinds) ORDER BY provider = 'demo', updated_at DESC LIMIT 1",
-    )
-    .bind(club.id)
-    .bind(&body.kind)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let provider = provider.ok_or_else(|| Error::conflict("This club has no payment provider switched on for this. Choose one in the billing settings."))?;
-    let provider = payments::provider_account(tx, provider).await?;
-    let known: Option<String> = sqlx::query_scalar(
-        "SELECT payer_ref FROM billing.payment_method WHERE account_id = $1 AND provider = $2 AND payer_ref IS NOT NULL ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(id)
-    .bind(&provider.provider)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let setup = Uuid::now_v7();
-    sqlx::query("INSERT INTO billing.method_setup (id, account_id, provider_account_id) VALUES ($1, $2, $3)")
-        .bind(setup)
-        .bind(id)
-        .bind(provider.id)
-        .execute(&mut **tx)
-        .await?;
-    // The page sends them back to the address this was asked from.
-    let origin = headers
-        .get(header::ORIGIN)
-        .and_then(|o| o.to_str().ok())
-        .filter(|o| o.starts_with("https://") || o.starts_with("http://127.0.0.1") || o.starts_with("http://localhost"));
-    let page = StorePage {
-        reference: setup,
-        payer: known,
-        account: id,
-        currency: payer.currency.clone(),
-        country: club.country.clone(),
-        kind: body.kind.clone(),
-        return_url: format!("{}/billing/stored/{setup}", origin.unwrap_or("http://127.0.0.1:4600")),
-    };
-    let ask = question(tx, &provider, "store_page", setup, What::StorePage(page)).await?;
+    let origin = origin(&app, &headers);
+    let (setup, ask) = begin_store(tx, &payer, &body.kind, |setup| format!("{origin}/billing/stored/{setup}")).await?;
+    match body.agreed.as_deref() {
+        Some(version) => {
+            let by = agreements::Given { version, how: "desk", headers: &headers, by: caller.actor() };
+            agreements::keep(tx, &payer, setup, &body.kind, by).await?;
+        }
+        None if body.kind == "bank" => {
+            return Err(Error::invalid("agreed", "Let the payer read what they agree to first. A bank asks for the proof when a debit is disputed."));
+        }
+        None => {}
+    }
     let row = setup_row(tx, setup).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &row)?;
     let mut answer = change.finish(&app, answer).await?;
@@ -479,6 +459,63 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let mut db = app.pool.acquire().await?;
     answer.body = serde_json::to_value(setup_row(&mut db, setup).await?)?;
     Ok(answer)
+}
+
+/// Where a page may lead back to: this Harbor's own address, or where the browser says it is
+/// when Harbor was not told.
+pub(crate) fn origin(app: &App, headers: &HeaderMap) -> String {
+    if let Some(address) = &app.address {
+        return address.to_string();
+    }
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|o| o.to_str().ok())
+        .filter(|o| o.starts_with("https://") || o.starts_with("http://127.0.0.1") || o.starts_with("http://localhost"));
+    origin.unwrap_or("http://127.0.0.1:4600").into()
+}
+
+/// The provider a club uses for cards, or for bank accounts.
+pub(super) async fn provider_for(db: &mut PgConnection, club: Uuid, kind: &str) -> Result<payments::ProviderAccount> {
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM billing.provider_account WHERE club_id = $1 AND state = 'on' AND $2 = ANY(kinds) ORDER BY provider = 'demo', updated_at DESC LIMIT 1",
+    )
+    .bind(club)
+    .bind(kind)
+    .fetch_optional(&mut *db)
+    .await?;
+    let id = id.ok_or_else(|| Error::conflict("This club has no payment provider switched on for this. Choose one in the billing settings."))?;
+    payments::provider_account(db, id).await
+}
+
+/// Begins storing a way to pay, with the question for the provider's page. The payer must be held.
+pub(crate) async fn begin_store(tx: &mut PgConnection, payer: &Payer, kind: &str, back: impl FnOnce(Uuid) -> String) -> Result<(Uuid, Ask)> {
+    let club = settings::club(tx, payer.club_id).await?;
+    let provider = provider_for(tx, club.id, kind).await?;
+    let known: Option<String> = sqlx::query_scalar(
+        "SELECT payer_ref FROM billing.payment_method WHERE account_id = $1 AND provider = $2 AND payer_ref IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(payer.id)
+    .bind(&provider.provider)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let setup = Uuid::now_v7();
+    sqlx::query("INSERT INTO billing.method_setup (id, account_id, provider_account_id) VALUES ($1, $2, $3)")
+        .bind(setup)
+        .bind(payer.id)
+        .bind(provider.id)
+        .execute(&mut *tx)
+        .await?;
+    let page = StorePage {
+        reference: setup,
+        payer: known,
+        account: payer.id,
+        currency: payer.currency.clone(),
+        country: club.country.clone(),
+        kind: kind.into(),
+        return_url: back(setup),
+    };
+    let ask = question(tx, &provider, "store_page", setup, What::StorePage(page)).await?;
+    Ok((setup, ask))
 }
 
 /// How far storing a way to pay is.
@@ -528,7 +565,9 @@ pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
             kind: "card".into(),
             label: format!("Visa ending {digits:04}"),
             expires_on: NaiveDate::from_ymd_opt(chrono::Datelike::year(&Utc::now()) + 3, 12, 31),
+            same_account: None,
         },
+        seen: Default::default(),
     };
     payments::pretend_notice(&app, provider_account, &notice).await?;
     let mut db = app.pool.acquire().await?;
@@ -546,7 +585,7 @@ pub struct MethodAction {
 
 /// Makes one the usual way to pay. The payer must be held.
 async fn choose(tx: &mut PgConnection, payer: &Payer, id: Uuid, label: Option<&str>, actor: &serde_json::Value) -> Result<()> {
-    sqlx::query("UPDATE billing.payment_method SET is_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND is_default")
+    sqlx::query("UPDATE billing.payment_method SET is_default = false, said_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND (is_default OR said_default)")
         .bind(payer.id)
         .execute(&mut *tx)
         .await?;
@@ -609,19 +648,6 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     change.finish(&app, answer).await
 }
 
-/// Puts account credit against what is owed.
-pub(super) async fn use_credit(tx: &mut PgConnection, club: &Club, account: Uuid, currency: &str, actor: &serde_json::Value) -> Result<()> {
-    let amount = ledger::credit(tx, account).await?.min(ledger::owes(tx, account).await?);
-    if amount <= 0 {
-        return Ok(());
-    }
-    let source = Uuid::now_v7();
-    put(tx, account, amount, "credit", source, None).await?;
-    let p = Post { club: club.id, kind: "credit_used", source, on: club.today, currency, memo: "Account credit used", actor };
-    post(tx, p, &[("credit", Some(account), amount), ("receivable", Some(account), -amount)]).await?;
-    debts::look(tx, club, account).await
-}
-
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct GiveCredit {
     pub amount_minor: i64,
@@ -657,7 +683,8 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     }
     let p = Post { club: club.id, kind: "credit_given", source, on: club.today, currency: &payer.currency, memo: why, actor: &actor };
     post(tx, p, &[("goodwill", None, body.amount_minor), ("credit", Some(id), -body.amount_minor)]).await?;
-    use_credit(tx, &club, id, &payer.currency, &actor).await?;
+    invoices::use_credit(tx, &club, &payer, &actor).await?;
+    debts::look(tx, &club, payer.id).await?;
     audit(
         tx,
         &actor,
@@ -700,7 +727,7 @@ pub struct GiftCard {
 }
 
 const GIFT_CARDS: &str = "SELECT g.id, g.ends_with, (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.gift_card_move WHERE gift_card_id = g.id) AS left_minor, g.currency::text AS currency,
-    coalesce((SELECT settled_minor >= total_minor FROM billing.invoice_standing WHERE id = g.invoice_id), true) AS usable, g.created_at FROM billing.gift_card g";
+    coalesce((SELECT open_minor <= 0 FROM billing.invoice_standing WHERE id = g.invoice_id), true) AS usable, g.created_at FROM billing.gift_card g";
 
 /// Sell or give a gift card. Its code is shown once.
 #[utoipa::path(post, path = "/v1/billing/gift-cards", operation_id = "sellGiftCard", tag = "Billing", request_body = NewGiftCard,
@@ -813,6 +840,9 @@ pub struct UseGiftCard {
     pub code: String,
     /// All that is on it when empty. What is more than they owe becomes account credit.
     pub amount_minor: Option<i64>,
+    /// Use it although a card or bank payment has no answer yet, so both may be taken.
+    #[serde(default)]
+    pub even_if_open: bool,
 }
 
 /// Pay with a gift card.
@@ -820,13 +850,15 @@ pub struct UseGiftCard {
     responses((status = 200, body = BillingAccount), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<UseGiftCard>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
+    payments::close_page(&app, &caller, id).await?;
     // The code is left out of what is kept for a repeat.
-    let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor });
+    let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor, "even_if_open": body.even_if_open });
     let mut change = begin_change!(app, caller, headers, kept, &format!("POST /v1/billing/accounts/{id}/gift-card"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
     caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
+    payments::none_open(tx, &payer, body.even_if_open).await?;
     let card: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.gift_card WHERE code_hash = $1 AND club_id = $2 FOR UPDATE")
         .bind(crate::auth::hash(&plain_code(&body.code)))
         .bind(club.id)

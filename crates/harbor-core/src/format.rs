@@ -56,6 +56,9 @@ const ID: Column = must("id", Kind::Text(200), "The row's key in the old system.
 
 pub const RIGHTS: &[&str] = &["book_for", "pay_for", "view", "sign_for", "pick_up"];
 
+/// Monday first.
+pub const WEEKDAYS: &[&str] = &["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
 /// In loading order: a file only points at files before it.
 pub const FILES: &[File] = &[
     File {
@@ -171,6 +174,7 @@ pub const FILES: &[File] = &[
             may("billed_through", Kind::Date, "Last day already billed"),
             must("amount", Kind::Money, "Price each billing period before tax, such as `129.00`"),
             must("currency", Kind::Currency, "Currency of the amount"),
+            may("payment_method_id", Kind::Text(200), "The `id` in `payment_methods.csv` it is charged to. Leave it empty when the payer's default is used"),
         ],
     },
     File {
@@ -209,7 +213,76 @@ pub const FILES: &[File] = &[
             must("kind", Kind::OneOf(&["card", "bank"]), "What it is"),
             may("label", Kind::Text(100), "What the member sees, such as `Visa ending 4242`"),
             may("expires_on", Kind::Date, "Last day it can be used"),
-            may("is_default", Kind::Bool, "The one to charge. At most one for a payer at a club"),
+            may(
+                "is_default",
+                Kind::Bool,
+                "The one to charge when a membership names none. When two are marked for a payer at a club, neither is used until somebody chooses",
+            ),
+            may("last_four", Kind::Text(4), "The last four digits, to prove it is the right one"),
+            may("agreed_on", Kind::Date, "The day the payer agreed to be charged with it"),
+            may("ended_on", Kind::Date, "The day it stopped being used. Empty while it works"),
+            may("merchant_account", Kind::Text(100), "The provider's account it is stored in, when there are several"),
+        ],
+    },
+    File {
+        name: "price_changes",
+        about: "Free periods and prices that change on a day. The usual price stays in `memberships.csv` and comes back when a change ends.",
+        columns: &[
+            ID,
+            must("membership_id", Kind::Ref("memberships"), "The membership"),
+            must("starts_on", Kind::Date, "First day"),
+            may("ends_on", Kind::Date, "Last day. Empty when it stays"),
+            must("amount", Kind::Money, "The price in that time. `0` for a free period"),
+            must("currency", Kind::Currency, "Currency of the amount"),
+            may("reason", Kind::Text(500), "Why, such as `Two months free on joining`"),
+        ],
+    },
+    File {
+        name: "invoices",
+        about: "Bills made before Harbor, kept to read. They change no balance: what is owed comes from `balances.csv`, and what is open here is held against it. One part of an installment plan is one row with its own `due_on`.",
+        columns: &[
+            ID,
+            must("payer_person_id", Kind::Ref("people"), "Who it was sent to"),
+            must("club_id", Kind::Ref("clubs"), "The club"),
+            may("membership_id", Kind::Ref("memberships"), "The membership it was for"),
+            may("number", Kind::Text(100), "The number on it"),
+            may("description", Kind::Text(500), "What it was for"),
+            must("issued_on", Kind::Date, "Its date"),
+            may("due_on", Kind::Date, "The day it is due"),
+            may("period_from", Kind::Date, "First day it pays for"),
+            may("period_to", Kind::Date, "Last day it pays for"),
+            must("amount", Kind::Money, "The whole of it, with tax"),
+            may("open", Kind::Money, "What is still to be paid. `0` when left empty"),
+            must("currency", Kind::Currency, "Currency of the amounts"),
+        ],
+    },
+    File {
+        name: "payments",
+        about: "Payments taken before Harbor, kept to read. They change no balance. The rows marked `recurring` are the old system's own runs, and Harbor is held against the last one before it charges anybody.",
+        columns: &[
+            ID,
+            must("payer_person_id", Kind::Ref("people"), "Who paid"),
+            must("club_id", Kind::Ref("clubs"), "The club"),
+            may("membership_id", Kind::Ref("memberships"), "The membership it paid for. Without it a payment taken twice is harder to see"),
+            may("invoice_id", Kind::Ref("invoices"), "The bill it paid"),
+            must("paid_on", Kind::Date, "The day it was asked for"),
+            may("period_from", Kind::Date, "First day it pays for"),
+            may("period_to", Kind::Date, "Last day it pays for"),
+            must("kind", Kind::OneOf(&["card", "bank", "cash", "check", "other"]), "How it was paid"),
+            may(
+                "cause",
+                Kind::OneOf(&["recurring", "joining", "desk", "other"]),
+                "`recurring` for a run, `joining` for the first payment, `desk` when somebody paid in person. `other` when left empty",
+            ),
+            must("result", Kind::OneOf(&["paid", "declined", "pending"]), "What became of it"),
+            must("amount", Kind::Money, "How much was asked for"),
+            may("refunded", Kind::Money, "How much of it was given back"),
+            must("currency", Kind::Currency, "Currency of the amounts"),
+            may("payment_method_id", Kind::Text(200), "The `id` in `payment_methods.csv` it was charged to"),
+            may("provider", Kind::Text(100), "The payment provider"),
+            may("payment_ref", Kind::Text(300), "The provider's reference for the payment. Needed to refund it from Harbor"),
+            may("merchant_account", Kind::Text(100), "The provider's account it was taken in"),
+            may("dispute", Kind::OneOf(&["open", "won", "lost"]), "Set when the payer's bank disputed it"),
         ],
     },
     File {
@@ -233,6 +306,75 @@ pub const FILES: &[File] = &[
             must("body", Kind::Text(10_000), "The note"),
             may("author", Kind::Text(200), "Who wrote it"),
             must("written_at", Kind::Timestamp, "Such as `2030-01-15T14:02:11Z`"),
+        ],
+    },
+    File {
+        name: "class_types",
+        about: "Each kind of class. Harbor uses this once, to find the class with the same name or to make it. From then on its name and page are written in Harbor.",
+        columns: &[
+            ID,
+            must("name", Kind::Text(200), "What members see"),
+            may("description", Kind::Text(5000), "What it is"),
+            must("minutes", Kind::Count, "How long it usually is, from 5 to 1440"),
+            must("capacity", Kind::Count, "How many places it usually has"),
+        ],
+    },
+    File {
+        name: "rooms",
+        about: "Where classes are. Found by its name at the club, or made, once.",
+        columns: &[
+            ID,
+            must("club_id", Kind::Ref("clubs"), "The club it is in"),
+            must("name", Kind::Text(200), "Such as `Studio 2`"),
+            may("holds", Kind::Count, "How many people fit"),
+        ],
+    },
+    File { name: "coaches", about: "Who teaches. Found by name, or made, once.", columns: &[ID, must("name", Kind::Text(200), "First and last name")] },
+    File {
+        name: "class_series",
+        about: "Classes that repeat every week. Harbor makes nothing from a series until it runs that kind of class.",
+        columns: &[
+            ID,
+            must("class_type_id", Kind::Ref("class_types"), "The kind of class. It stays the same for a series"),
+            must("club_id", Kind::Ref("clubs"), "The club. It stays the same for a series"),
+            must("weekdays", Kind::AnyOf(WEEKDAYS), "Separated by spaces"),
+            must("at_time", Kind::Text(5), "When it starts on the club's own clock, such as `18:30`"),
+            may("minutes", Kind::Count, "How long it is, when it is not as usual"),
+            may("capacity", Kind::Count, "How many places, when it is not as usual"),
+            may("room_id", Kind::Ref("rooms"), "Where"),
+            may("coach_id", Kind::Ref("coaches"), "Who usually teaches it"),
+            must("starts_on", Kind::Date, "First day"),
+            may("ends_on", Kind::Date, "Last day. Empty when it goes on"),
+        ],
+    },
+    File {
+        name: "class_sessions",
+        about: "Each class on its day. Send at least every one ahead that people can book.",
+        columns: &[
+            ID,
+            must("class_type_id", Kind::Ref("class_types"), "The kind of class"),
+            must("club_id", Kind::Ref("clubs"), "The club"),
+            may("series_id", Kind::Ref("class_series"), "The series it belongs to"),
+            may("series_date", Kind::Date, "The day it stands for in its series, when it was moved to another day"),
+            must("starts_at", Kind::Timestamp, "Such as `2030-01-15T18:30:00-05:00`"),
+            may("minutes", Kind::Count, "How long it is, when it is not as usual"),
+            may("capacity", Kind::Count, "How many places, when it is not as usual"),
+            may("room_id", Kind::Ref("rooms"), "Where"),
+            may("coach_id", Kind::Ref("coaches"), "Who teaches it that day"),
+            may("state", Kind::OneOf(&["open", "cancelled"]), "`open` when left empty"),
+            may("cancel_reason", Kind::Text(500), "What members were told"),
+        ],
+    },
+    File {
+        name: "class_bookings",
+        about: "Everyone booked into a class or waiting for it. Nobody is charged and no pack is used for these.",
+        columns: &[
+            ID,
+            must("session_id", Kind::Ref("class_sessions"), "The class on its day"),
+            must("person_id", Kind::Ref("people"), "Who goes"),
+            must("state", Kind::OneOf(&["booked", "waiting", "attended", "no_show", "cancelled"]), "Where it stands"),
+            may("late", Kind::Bool, "Cancelled too late"),
+            must("booked_at", Kind::Timestamp, "When it was made. This is also the place in the waiting list"),
         ],
     },
 ];

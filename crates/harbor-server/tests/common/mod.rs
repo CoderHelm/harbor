@@ -29,6 +29,7 @@ pub fn app(pool: PgPool) -> App {
         sign_in: Arc::new(Install { links: true, ..Install::default() }),
         directory: Some(Arc::new(directory)),
         may_call: Arc::default(),
+        address: None,
         place: None,
     }
 }
@@ -39,6 +40,20 @@ pub fn actor() -> Value {
 
 pub fn day() -> chrono::NaiveDate {
     chrono::Utc::now().date_naive()
+}
+
+/// Makes the bills of a club older. They are only added to, so nothing in Harbor can do this.
+pub async fn age_bills(pool: &PgPool, club: uuid::Uuid, days: i32) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE billing.invoice DISABLE TRIGGER invoice_kept").execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE billing.invoice SET issued_on = issued_on - $2::int, due_on = due_on - $2::int WHERE club_id = $1")
+        .bind(club)
+        .bind(days)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE billing.invoice ENABLE TRIGGER invoice_kept").execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
 }
 
 /// Two clubs' worth of the least a move needs, plus any other files.
@@ -53,6 +68,9 @@ pub fn folder(files: &[(&str, &str)]) -> Folder {
     }
     f
 }
+
+/// As the value of `idempotency-key`: another key for each request.
+pub const A_NEW_KEY: &str = "a new key";
 
 pub struct Client {
     pub app: App,
@@ -77,7 +95,7 @@ impl Client {
     pub async fn send(&self, method: &str, path: &str, body: Option<Value>) -> Reply {
         let mut r = Request::builder().method(method).uri(path);
         for (n, v) in &self.headers {
-            r = r.header(n, v);
+            r = if v == A_NEW_KEY { r.header(n, uuid::Uuid::now_v7().to_string()) } else { r.header(n, v) };
         }
         let r = match body {
             Some(b) => r.header("content-type", "application/json").body(Body::from(b.to_string())),

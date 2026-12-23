@@ -234,6 +234,8 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     };
     let tx = &mut change.tx;
     let gone = body.other_id;
+    // Whoever moves money holds the account first and then looks at the person, so the accounts come first here too.
+    sqlx::query("SELECT id FROM billing.account WHERE person_id = ANY($1) ORDER BY id FOR UPDATE").bind(vec![id, gone]).execute(&mut **tx).await?;
     joining::hold(tx, id, gone).await?;
     // Always locked in one order, so two merges of the same people wait and never lock up.
     let locked: Vec<(Uuid, i32)> =

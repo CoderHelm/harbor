@@ -89,16 +89,18 @@ const NOTES: &[&str] = &[
 /// Puts all of Tidewater into this database.
 pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
     let folder = tidewater(people, mistakes, chrono::Utc::now().date_naive());
-    let import = imports::run_folder(app, &folder, "Tidewater demo", false, &json!({ "kind": "command", "name": "Command line" })).await?;
-    demo_staff::load(&app.pool).await?;
-    if !mistakes {
-        demo_memberships::more(app).await?;
+    let done = imports::run_folder(app, &folder, "Tidewater demo", false, &json!({ "kind": "command", "name": "Command line" })).await?;
+    if done.state == "done" {
+        demo_staff::load(&app.pool).await?;
+        if !mistakes {
+            demo_memberships::more(app).await?;
+        }
+        billing::demo::fill(app).await?;
+        schedule::demo::seed(app).await?;
+        developer::demo::add(&app.pool).await?;
+        demo_staff::coach(&app.pool).await?;
     }
-    billing::demo::fill(app).await?;
-    schedule::demo::seed(app).await?;
-    developer::demo::add(&app.pool).await?;
-    demo_staff::coach(&app.pool).await?;
-    Ok(import)
+    Ok(done)
 }
 
 /// Refuses a database that holds a club or a person who is not Tidewater's, so an install
@@ -156,12 +158,15 @@ impl Files {
             .collect();
         Self { csv }
     }
-    /// Adds a row and gives it the next id. Values follow the format's columns after the id.
+    /// Adds a row and gives it the next id. Values follow the format's columns after the id, and
+    /// those left out at the end stay empty.
     fn add(&mut self, file: &str, prefix: &str, values: &[&str]) -> String {
         let (_, w, n) = self.csv.iter_mut().find(|f| f.0 == file).expect("a file in the format");
         *n += 1;
         let id = format!("{prefix}-{:05}", *n);
-        w.write_record(std::iter::once(id.as_str()).chain(values.iter().copied())).expect("as many values as columns");
+        let columns = format::FILES.iter().find(|f| f.name == file).map_or(0, |f| f.columns.len());
+        let empty = columns.saturating_sub(values.len() + 1);
+        w.write_record(std::iter::once(id.as_str()).chain(values.iter().copied()).chain(std::iter::repeat_n("", empty))).expect("as many values as columns");
         id
     }
     fn folder(self) -> Folder {

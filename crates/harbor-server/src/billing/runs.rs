@@ -22,13 +22,13 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::accounts::{account_for, use_credit};
+use super::accounts::account_for;
 use super::corrections::{self, Fix};
 use super::fees::{self, Which};
-use super::invoices::{self, Line, New, hold};
+use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
-use super::payments::{self, Began, NOT_OURS, Want, begin_charge, may_charge, send};
+use super::payments::{self, Began, NOT_OURS, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops};
 use crate::app::{App, Job};
@@ -147,6 +147,55 @@ impl Due {
     }
 }
 
+/// Who pays and with what. A payer whose memberships are paid with two cards gets two bills.
+pub(crate) type Key = (Uuid, Option<Uuid>);
+
+/// What each membership is paid with, and what the others who share its cost use.
+#[derive(Default)]
+pub(super) struct Ways {
+    /// The payer of a membership and what it is paid with.
+    named: HashMap<Uuid, (Uuid, Option<Uuid>)>,
+    usual: HashMap<Uuid, Uuid>,
+    /// They pay by invoice, so there is nothing to charge.
+    invoice: HashSet<Uuid>,
+}
+
+impl Ways {
+    async fn read(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -> Result<Self> {
+        let named: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
+            "SELECT m.id, m.account_id, w.method_id FROM memberships.membership m CROSS JOIN LATERAL billing.pays_with(m.id) w WHERE m.id = ANY($1)",
+        )
+        .bind(memberships)
+        .fetch_all(&mut *db)
+        .await?;
+        let usual: Vec<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT p.account_id, p.id FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id WHERE a.club_id = $1 AND p.is_default AND p.ended_at IS NULL",
+        )
+        .bind(club)
+        .fetch_all(&mut *db)
+        .await?;
+        let invoice: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM billing.account WHERE club_id = $1 AND collect = 'invoice'").bind(club).fetch_all(db).await?;
+        Ok(Self {
+            named: named.into_iter().map(|(id, payer, method)| (id, (payer, method))).collect(),
+            usual: usual.into_iter().collect(),
+            invoice: invoice.into_iter().collect(),
+        })
+    }
+
+    fn of(&self, membership: Uuid, account: Uuid) -> Key {
+        match self.named.get(&membership) {
+            Some((payer, method)) if *payer == account && !self.invoice.contains(&account) => (account, *method),
+            _ => self.usual(account),
+        }
+    }
+
+    /// For what belongs to no membership.
+    fn usual(&self, account: Uuid) -> Key {
+        (account, self.usual.get(&account).copied().filter(|_| !self.invoice.contains(&account)))
+    }
+}
+
 #[derive(FromRow)]
 struct Split {
     membership_id: Uuid,
@@ -254,8 +303,8 @@ pub(super) async fn books(db: &mut PgConnection, club: Uuid) -> Result<Books> {
     Ok(rows.into_iter().map(|(plan, code, tax)| (plan, (code, tax))).collect())
 }
 
-pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, club: &Club) -> BTreeMap<Uuid, Due> {
-    let mut out: BTreeMap<Uuid, Due> = BTreeMap::new();
+pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, club: &Club) -> BTreeMap<Key, Due> {
+    let mut out: BTreeMap<Key, Due> = BTreeMap::new();
     for o in owed {
         let (kind, key) = match o.what {
             For::Plan => (Part::Plan, format!("{}:{}", o.membership_id, o.from)),
@@ -264,7 +313,7 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, club: &Club) -
         };
         let mut n = 0;
         let mut give = |account: Uuid, plan_id: Uuid, amount_minor: i64, description: String, detail: Option<String>| {
-            let due = out.entry(account).or_default();
+            let due = out.entry(ways.of(o.membership_id, account)).or_default();
             if !due.memberships.contains(&o.membership_id) {
                 due.memberships.push(o.membership_id);
             }
@@ -336,6 +385,15 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, club: &Club) -
     out
 }
 
+/// The lines each account would get for what is owed. Gives a company an account when it has none.
+pub async fn parts(db: &mut PgConnection, club: &Club, owed: &[Owed]) -> Result<Vec<(Uuid, Line)>> {
+    let (payers, books) = (payers(db, club, owed).await?, books(db, club.id).await?);
+    Ok(dues(owed, &payers, &books, &Ways::default(), club)
+        .into_iter()
+        .flat_map(|((account, _), due)| due.lines.into_iter().map(move |(_, line)| (account, line)))
+        .collect())
+}
+
 /// Why a payer's bill is not what it was last month.
 #[derive(Serialize, Deserialize, Clone, ToSchema)]
 pub struct BillChange {
@@ -381,9 +439,10 @@ fn why(now: &[&Owed], before: &[&Owed], later: bool, month: NaiveDate, amount: i
 }
 
 #[derive(Serialize)]
-struct NewItem {
+pub(crate) struct NewItem {
     id: Uuid,
-    account_id: Uuid,
+    pub(crate) account_id: Uuid,
+    pub(crate) method_id: Option<Uuid>,
     group_no: i32,
     memberships: Vec<Uuid>,
     net_minor: i64,
@@ -393,7 +452,7 @@ struct NewItem {
     previous_minor: i64,
     currency: String,
     how: String,
-    lines: Value,
+    pub(crate) lines: Value,
     changes: Vec<BillChange>,
     odd: Vec<&'static str>,
 }
@@ -401,6 +460,7 @@ struct NewItem {
 #[derive(FromRow)]
 struct Paying {
     id: Uuid,
+    method_id: Option<Uuid>,
     currency: String,
     how: String,
     expired: bool,
@@ -420,7 +480,7 @@ fn plan_only<'a>(owed: &[&'a Owed]) -> Vec<&'a Owed> {
 }
 
 /// Works out a month for every payer of a club.
-async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDate, compare: bool) -> Result<Vec<NewItem>> {
+pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDate, compare: bool) -> Result<Vec<NewItem>> {
     let last_month = month - Months::new(1);
     // A comparison is about the month itself, whatever Harbor has billed.
     let since = if compare { Since::Never } else { Since::LastBilled };
@@ -429,34 +489,37 @@ async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDate, compare:
     let before = owed::owed(db, club.id, last_month, Since::Never, None).await?;
     let books = books(db, club.id).await?;
     let rates = settings::rates(db, club.id, month).await?;
-    let mut due = dues(&now, &payers(db, club, &now).await?, &books, club);
     let corrections = if compare { Default::default() } else { corrections::work_out(db, club, None).await? };
+    let memberships: HashSet<Uuid> = now.iter().chain(&before).map(|o| o.membership_id).chain(corrections.fixes.iter().map(|f| f.membership_id)).collect();
+    let ways = Ways::read(db, club.id, &memberships.into_iter().collect::<Vec<_>>()).await?;
+    let mut due = dues(&now, &payers(db, club, &now).await?, &books, &ways, club);
     for f in corrections.fixes {
-        due.entry(f.account_id).or_default().add(f);
+        due.entry(ways.of(f.membership_id, f.account_id)).or_default().add(f);
     }
     let noted = if compare { Vec::new() } else { fees::open(db, club.id, Which::default()).await? };
     for (account, f) in fees::with_payers(db, club, noted).await? {
-        due.entry(account).or_default().lines.push((Part::Fee, f.line(club)));
+        due.entry(ways.usual(account)).or_default().lines.push((Part::Fee, f.line(club)));
     }
     let unclear: HashSet<Uuid> = corrections.unsettled.iter().map(|u| u.membership_id).collect();
-    let mut was = dues(&before, &payers(db, club, &before).await?, &books, club);
+    let mut was = dues(&before, &payers(db, club, &before).await?, &books, &ways, club);
     if !compare {
         for (account, line) in fees::billed_in(db, club, last_month).await? {
-            was.entry(account).or_default().lines.push((Part::Fee, line));
+            was.entry(ways.usual(account)).or_default().lines.push((Part::Fee, line));
         }
     }
 
     let (now_by, before_by) = (by_membership(&now), by_membership(&before));
     let going_on: HashSet<Uuid> = nominal.iter().filter(|o| o.what == For::Plan).map(|o| o.membership_id).collect();
 
-    let accounts: Vec<Uuid> = due.keys().chain(was.keys()).copied().collect::<HashSet<_>>().into_iter().collect();
+    let keys: Vec<Key> = due.keys().chain(was.keys()).copied().collect::<HashSet<_>>().into_iter().collect();
     let paying: Vec<Paying> = sqlx::query_as(
-        "SELECT a.id, a.currency::text AS currency, CASE WHEN a.collect = 'invoice' THEN 'invoice' ELSE coalesce(m.kind, 'none') END AS how, coalesce(m.expires_on < $2, false) AS expired,
+        "SELECT a.id, m.id AS method_id, a.currency::text AS currency, CASE WHEN a.collect = 'invoice' THEN 'invoice' ELSE coalesce(m.kind, 'none') END AS how, coalesce(m.expires_on < $2, false) AS expired,
            EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open') AS owes
-         FROM billing.account a LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL WHERE a.id = ANY($1) ORDER BY a.id",
+         FROM unnest($1::uuid[], $3::uuid[]) k(account, method) JOIN billing.account a ON a.id = k.account LEFT JOIN billing.payment_method m ON m.id = k.method ORDER BY a.id, m.id",
     )
-    .bind(&accounts)
+    .bind(keys.iter().map(|k| k.0).collect::<Vec<_>>())
     .bind(club.today)
+    .bind(keys.iter().map(|k| k.1).collect::<Vec<_>>())
     .fetch_all(db)
     .await?;
 
@@ -465,7 +528,8 @@ async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDate, compare:
     let mut items = Vec::new();
     for p in paying {
         // Whoever had a bill last month and has none now is listed too, as a change.
-        let (d, w) = (due.get(&p.id).unwrap_or(&nothing), was.get(&p.id).unwrap_or(&nothing));
+        let key = (p.id, p.method_id);
+        let (d, w) = (due.get(&key).unwrap_or(&nothing), was.get(&key).unwrap_or(&nothing));
         let bill = d.bill(&rates, club);
         let priced = &bill.priced;
         let mut changes = Vec::new();
@@ -525,7 +589,8 @@ async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDate, compare:
         items.push(NewItem {
             id: Uuid::now_v7(),
             account_id: p.id,
-            group_no: groups.get(&p.id).copied().unwrap_or(0),
+            method_id: p.method_id,
+            group_no: groups.get(&key).copied().unwrap_or(0),
             memberships: d.memberships.clone(),
             net_minor: priced.net,
             tax_minor: priced.tax,
@@ -552,11 +617,11 @@ async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDate, compare:
 }
 
 /// Payers who share a membership get the same number, since they are billed together.
-fn groups(due: &BTreeMap<Uuid, Due>) -> HashMap<Uuid, i32> {
-    let mut of: HashMap<Uuid, i32> = HashMap::new();
+fn groups(due: &BTreeMap<Key, Due>) -> HashMap<Key, i32> {
+    let mut of: HashMap<Key, i32> = HashMap::new();
     let mut by_membership: HashMap<Uuid, i32> = HashMap::new();
     let mut next = 0;
-    for (account, d) in due {
+    for (key, d) in due {
         let met: HashSet<i32> = d.memberships.iter().filter_map(|m| by_membership.get(m).copied()).collect();
         let number = met.iter().copied().min().unwrap_or_else(|| {
             next += 1;
@@ -567,7 +632,7 @@ fn groups(due: &BTreeMap<Uuid, Due>) -> HashMap<Uuid, i32> {
                 *n = number;
             }
         }
-        of.insert(*account, number);
+        of.insert(*key, number);
         by_membership.extend(d.memberships.iter().map(|m| (*m, number)));
     }
     of
@@ -596,10 +661,10 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
     };
     for some in items.chunks(1000) {
         sqlx::query(
-            "INSERT INTO billing.run_item (id, run_id, account_id, group_no, memberships, net_minor, tax_minor, total_minor, credit_minor, previous_minor, currency, how, lines, changes, odd)
-             SELECT id, $1, account_id, group_no, ARRAY(SELECT jsonb_array_elements_text(memberships)::uuid), net_minor, tax_minor, total_minor, credit_minor, previous_minor, currency, how, lines, changes,
+            "INSERT INTO billing.run_item (id, run_id, account_id, method_id, group_no, memberships, net_minor, tax_minor, total_minor, credit_minor, previous_minor, currency, how, lines, changes, odd)
+             SELECT id, $1, account_id, method_id, group_no, ARRAY(SELECT jsonb_array_elements_text(memberships)::uuid), net_minor, tax_minor, total_minor, credit_minor, previous_minor, currency, how, lines, changes,
                ARRAY(SELECT jsonb_array_elements_text(odd))
-             FROM jsonb_to_recordset($2) AS x(id uuid, account_id uuid, group_no int, memberships jsonb, net_minor bigint, tax_minor bigint, total_minor bigint, credit_minor bigint, previous_minor bigint, currency text,
+             FROM jsonb_to_recordset($2) AS x(id uuid, account_id uuid, method_id uuid, group_no int, memberships jsonb, net_minor bigint, tax_minor bigint, total_minor bigint, credit_minor bigint, previous_minor bigint, currency text,
                how text, lines jsonb, changes jsonb, odd jsonb)",
         )
         .bind(id)
@@ -705,6 +770,38 @@ async fn close(app: &App, id: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// Why a run paused by itself.
+const TROUBLE: &str =
+    "Several payments in a row did not work for the same reason, and it does not look like the members' fault. Look at the payment provider, then go on.";
+
+/// Pauses the run a payment is in when the trouble does not lie with the payers: the last five
+/// charges met a problem of the provider or got no answer, or half of the last twenty were turned
+/// down with one and the same code that is not a lack of money. What was charged since the run last went on counts.
+pub async fn pause_on_trouble(app: &App, payment: Uuid) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let paused: Option<(Uuid, i32)> = sqlx::query_as(
+        "UPDATE billing.run r SET state = 'paused', failure = $2, updated_at = now(), version = r.version + 1
+         WHERE r.state = 'running' AND r.id = (SELECT i.run_id FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE p.id = $1)
+           AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
+           AND (SELECT count(*) FILTER (WHERE x.n <= 5 AND x.theirs) >= 5 OR max(x.alike) >= 10 FROM (
+             SELECT l.n, l.theirs, count(l.code) OVER (PARTITION BY l.code) AS alike FROM (
+               SELECT row_number() OVER (ORDER BY p.id DESC) AS n, coalesce(p.state = 'unknown' OR f.next = 'nobodys_fault', false) AS theirs, CASE WHEN p.state = 'declined' AND f.next <> 'nobodys_fault' AND f.cause <> 'no_money' THEN f.code END AS code
+               FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id LEFT JOIN billing.payment_failure f ON f.payment_id = p.id
+               WHERE i.run_id = r.id AND p.state <> 'sent' AND p.created_at >= r.updated_at ORDER BY p.id DESC LIMIT 20) l) x)
+         RETURNING r.id, r.version",
+    )
+    .bind(payment)
+    .bind(TROUBLE)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((run, version)) = paused {
+        tracing::warn!(%run, "a billing run paused because its payments met the same trouble");
+        event(&mut tx, &harbor(), "billing_run.trouble", ("billing_run", run), version, json!({})).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Ends the run a payment was in, when that was the last one waiting.
 pub async fn close_for(app: &App, payment: Uuid) -> Result<()> {
     let run: Option<Uuid> = sqlx::query_scalar(
@@ -745,6 +842,7 @@ struct Run<'a> {
 struct Row {
     id: Uuid,
     account_id: Uuid,
+    method_id: Option<Uuid>,
     memberships: Vec<Uuid>,
     net_minor: i64,
     tax_minor: i64,
@@ -753,11 +851,17 @@ struct Row {
     lines: Vec<RunLine>,
 }
 
-/// The lines of each membership with who pays them, in an order of their own, to tell whether anything changed.
-fn compared<'a>(lines: impl Iterator<Item = (Uuid, &'a RunLine)>) -> HashMap<Uuid, Vec<String>> {
+impl Row {
+    fn key(&self) -> Key {
+        (self.account_id, self.method_id)
+    }
+}
+
+/// The lines of each membership with who pays them and with what, in an order of their own, to tell whether anything changed.
+fn compared<'a>(lines: impl Iterator<Item = (Key, &'a RunLine)>) -> HashMap<Uuid, Vec<String>> {
     let mut out: HashMap<Uuid, Vec<String>> = HashMap::new();
-    for (account, l) in lines {
-        let text = format!("{account} {} {:?} {} {:?} {:?}", l.description, l.detail, l.amount_minor, l.from, l.to);
+    for (key, l) in lines {
+        let text = format!("{key:?} {} {:?} {} {:?} {:?}", l.description, l.detail, l.amount_minor, l.from, l.to);
         out.entry(l.membership_id.unwrap_or_default()).or_default().push(text);
     }
     out.values_mut().for_each(|l| l.sort());
@@ -853,7 +957,7 @@ impl Run<'_> {
         }
         // Another worker may have this group, and then waiting here finds nothing left of it.
         let items: Vec<Row> = sqlx::query_as(
-            "SELECT id, account_id, memberships, net_minor, tax_minor, how, lines FROM billing.run_item WHERE run_id = $1 AND group_no = $2 AND state = 'new' ORDER BY account_id FOR UPDATE",
+            "SELECT id, account_id, method_id, memberships, net_minor, tax_minor, how, lines FROM billing.run_item WHERE run_id = $1 AND group_no = $2 AND state = 'new' ORDER BY account_id FOR UPDATE",
         )
         .bind(self.id)
         .bind(group)
@@ -864,13 +968,18 @@ impl Run<'_> {
         }
         let mut held = HashMap::new();
         let mut left_out = LeftOut::new();
-        let mut not_ours: HashSet<Uuid> = HashSet::new();
+        let mut not_ours: HashMap<Uuid, &'static str> = HashMap::new();
         for i in &items {
             held.insert(i.account_id, hold(&mut tx, i.account_id).await?);
-            if !may_charge(&mut tx, i.account_id).await? {
-                not_ours.insert(i.account_id);
-                left_out.extend(i.memberships.iter().map(|m| (*m, ("held", NOT_OURS))));
-            }
+            let why = if !may_charge(&mut tx, i.account_id).await? {
+                NOT_OURS
+            } else if payments::paid_there(&mut tx, i.account_id).await? {
+                PAID_THERE
+            } else {
+                continue;
+            };
+            not_ours.insert(i.account_id, why);
+            left_out.extend(i.memberships.iter().map(|m| (*m, ("held", why))));
         }
         let memberships: Vec<Uuid> = items.iter().flat_map(|i| i.memberships.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
         let bookings: Vec<Uuid> = items.iter().flat_map(|i| i.lines.iter().filter_map(|l| l.booking_id)).collect();
@@ -878,17 +987,18 @@ impl Run<'_> {
         sqlx::query("SELECT id FROM memberships.membership WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&memberships).execute(&mut *tx).await?;
         let club = self.club;
         let owed = Box::pin(owed::owed(&mut tx, club.id, self.month, Since::LastBilled, Some(&memberships))).await?;
-        let mut due = dues(&owed, &payers(&mut tx, club, &owed).await?, &books(&mut tx, club.id).await?, club);
+        let ways = Ways::read(&mut tx, club.id, &memberships).await?;
+        let mut due = dues(&owed, &payers(&mut tx, club, &owed).await?, &books(&mut tx, club.id).await?, &ways, club);
         let fixes = Box::pin(corrections::work_out(&mut tx, club, Some(&memberships))).await?.fixes;
         let still: HashSet<Uuid> = owed.iter().map(|o| o.membership_id).chain(fixes.iter().map(|f| f.membership_id)).collect();
         for f in fixes {
-            due.entry(f.account_id).or_default().add(f);
+            due.entry(ways.of(f.membership_id, f.account_id)).or_default().add(f);
         }
         let rates = settings::rates(&mut tx, club.id, self.month).await?;
         // Only what somebody looked at is billed. Anything else waits for the next preview.
-        let now: Vec<(Uuid, Vec<RunLine>)> = due.iter().map(|(a, d)| (*a, d.shown(&d.bill(&rates, club)))).collect();
+        let now: Vec<(Key, Vec<RunLine>)> = due.iter().map(|(a, d)| (*a, d.shown(&d.bill(&rates, club)))).collect();
         let now = compared(now.iter().flat_map(|(a, lines)| lines.iter().map(move |l| (*a, l))));
-        let seen = compared(items.iter().flat_map(|i| i.lines.iter().map(move |l| (i.account_id, l))));
+        let seen = compared(items.iter().flat_map(|i| i.lines.iter().map(move |l| (i.key(), l))));
         for m in memberships.iter().filter(|m| now.get(m) != seen.get(m)) {
             let why = if still.contains(m) { ("held", CHANGED) } else { ("gone", "Nothing is owed for this month any more.") };
             left_out.entry(*m).or_insert(why);
@@ -896,28 +1006,41 @@ impl Run<'_> {
         due.values_mut().for_each(|d| d.without(&left_out));
         due.retain(|_, d| !d.memberships.is_empty());
         // A fee that was let go, or changed, since the preview is left out by itself. A new one waits for the next preview.
-        let seen: HashMap<Uuid, (Uuid, i64)> =
-            items.iter().flat_map(|i| i.lines.iter().filter_map(|l| Some((l.booking_id?, (i.account_id, l.amount_minor))))).collect();
-        let mut waived: HashMap<Uuid, (&str, &str)> = HashMap::new();
+        let seen: HashMap<Uuid, (Key, i64)> =
+            items.iter().flat_map(|i| i.lines.iter().filter_map(|l| Some((l.booking_id?, (i.key(), l.amount_minor))))).collect();
+        let mut waived: HashMap<Key, (&str, &str)> = HashMap::new();
         if !bookings.is_empty() {
             let open = fees::open(&mut tx, club.id, Which { bookings: Some(&bookings), hold: true, ..Which::default() }).await?;
             let mut billed: HashSet<Uuid> = HashSet::new();
+            let mut other_way: HashSet<Uuid> = HashSet::new();
             for (account, f) in fees::with_payers(&mut tx, club, open).await? {
-                if seen.get(&f.booking_id) == Some(&(account, f.amount_minor)) && !not_ours.contains(&account) {
+                let Some((key, amount)) = seen.get(&f.booking_id) else { continue };
+                if (key.0, *amount) != (account, f.amount_minor) || not_ours.contains_key(&account) {
+                    continue;
+                }
+                if *key == ways.usual(account) {
                     billed.insert(f.booking_id);
-                    due.entry(account).or_default().lines.push((Part::Fee, f.line(club)));
+                    due.entry(*key).or_default().lines.push((Part::Fee, f.line(club)));
+                } else {
+                    other_way.insert(f.booking_id);
                 }
             }
-            for (_, (account, _)) in seen.iter().filter(|(b, _)| !billed.contains(b)) {
-                let why = if not_ours.contains(account) { ("held", NOT_OURS) } else { ("gone", "A fee is not owed any more.") };
-                waived.insert(*account, why);
+            for (booking, (key, _)) in seen.iter().filter(|(b, _)| !billed.contains(b)) {
+                let why = if let Some(why) = not_ours.get(&key.0) {
+                    ("held", *why)
+                } else if other_way.contains(booking) {
+                    ("held", CHANGED)
+                } else {
+                    ("gone", "A fee is not owed any more.")
+                };
+                waived.insert(*key, why);
             }
         }
         let same_tax = |i: &Row| {
-            let p = due.get(&i.account_id).map(|d| d.bill(&rates, club).priced).unwrap_or_default();
-            waived.contains_key(&i.account_id) || i.memberships.iter().any(|m| left_out.contains_key(m)) || (p.net == i.net_minor && p.tax == i.tax_minor)
+            let p = due.get(&i.key()).map(|d| d.bill(&rates, club).priced).unwrap_or_default();
+            waived.contains_key(&i.key()) || i.memberships.iter().any(|m| left_out.contains_key(m)) || (p.net == i.net_minor && p.tax == i.tax_minor)
         };
-        let stop = if !items.iter().all(same_tax) || due.keys().any(|a| !held.contains_key(a)) {
+        let stop = if !items.iter().all(same_tax) || due.keys().any(|k| !items.iter().any(|i| i.key() == *k)) {
             Some(CHANGED)
         } else if due.values().any(|d| d.net() < 0) {
             Some("This comes to less than zero. Look at the prices.")
@@ -937,8 +1060,12 @@ impl Run<'_> {
         stops::here().await;
         let mut out = Vec::new();
         for i in &items {
-            let reason = i.memberships.iter().find_map(|m| left_out.get(m).copied()).or_else(|| waived.get(&i.account_id).copied());
-            let d = match (due.remove(&i.account_id), reason) {
+            let reason = i.memberships.iter().find_map(|m| left_out.get(m).copied()).or_else(|| waived.get(&i.key()).copied());
+            let reason = reason.map(|(state, why)| {
+                let of_another = !not_ours.contains_key(&i.account_id) && [NOT_OURS, PAID_THERE].contains(&why);
+                (state, if of_another { PART_NOT_OURS } else { why })
+            });
+            let d = match (due.remove(&i.key()), reason) {
                 (None, Some((state, note))) => {
                     self.aside(&mut tx, std::slice::from_ref(i), state, note).await?;
                     continue;
@@ -972,7 +1099,8 @@ impl Run<'_> {
                 }
             };
             if back.is_some() {
-                use_credit(&mut tx, club, i.account_id, &held[&i.account_id].currency, self.actor).await?;
+                use_credit(&mut tx, club, &held[&i.account_id], self.actor).await?;
+                debts::look(&mut tx, club, i.account_id).await?;
             }
             sqlx::query("UPDATE billing.run_item SET state = $2, invoice_id = $3, note = $4, credit_note_id = $5, updated_at = now() WHERE id = $1")
                 .bind(i.id)
@@ -992,28 +1120,51 @@ impl Run<'_> {
         Ok(Some(out))
     }
 
-    /// Charges one payer for the invoice the run made.
+    /// Charges one payer for the invoice the run made, or tries again when another payment was in the way.
     async fn charge(&self, item: Uuid) -> Result<()> {
         let mut tx = self.app.pool.begin().await?;
         let account: Uuid = sqlx::query_scalar("SELECT account_id FROM billing.run_item WHERE id = $1").bind(item).fetch_one(&mut *tx).await?;
         let payer = hold(&mut tx, account).await?;
-        let invoice: Option<Uuid> = sqlx::query_scalar("SELECT invoice_id FROM billing.run_item WHERE id = $1 AND state = 'invoiced' FOR UPDATE")
-            .bind(item)
-            .fetch_optional(&mut *tx)
-            .await?;
-        let Some(invoice) = invoice else { return Ok(()) };
-        let open: i64 = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(invoice).fetch_one(&mut *tx).await?;
+        let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+            "SELECT invoice_id, method_id FROM billing.run_item WHERE id = $1 AND (state = 'invoiced' OR (state = 'declined' AND held_back)) FOR UPDATE",
+        )
+        .bind(item)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((invoice, method)) = row else { return Ok(()) };
         let actor = harbor();
+        use_credit(&mut tx, self.club, &payer, &actor).await?;
+        let open: i64 = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(invoice).fetch_one(&mut *tx).await?;
         let mut ask = None;
+        let mut held_back = false;
         let (state, note) = if open == 0 {
             ("paid", None)
+        } else if payer.collect == "invoice" {
+            ("billed", None)
+        } else if method.is_none() {
+            // The preview showed no way to pay, so none is looked for here.
+            debts::open(&mut tx, self.club, account).await?;
+            ("declined", Some("There is no way to pay on file."))
         } else {
-            match begin_charge(&mut tx, &payer, Want { amount: open, invoice: Some(invoice), run_item: Some(item), cause: "run", method: None, actor: &actor })
+            match begin_charge(&mut tx, &payer, Want { amount: open, invoice: Some(invoice), run_item: Some(item), cause: "run", method, actor: &actor })
                 .await?
             {
                 Began::Asked(_, a) => {
                     ask = Some(a);
                     ("charging", None)
+                }
+                // Nobody turned this down, so it is no debt.
+                Began::No(ON_ITS_WAY) => {
+                    held_back = true;
+                    ("declined", Some("Another payment was still on its way, so this one waits until that has ended."))
+                }
+                Began::No(PAID_THERE) => {
+                    held_back = true;
+                    ("declined", Some(PAID_THERE))
+                }
+                Began::No(TRIED_TODAY) => {
+                    held_back = true;
+                    ("declined", Some("This card or account had been tried on the same day already, so this one waits until the day after."))
                 }
                 Began::No(why) => {
                     debts::open(&mut tx, self.club, account).await?;
@@ -1021,10 +1172,11 @@ impl Run<'_> {
                 }
             }
         };
-        sqlx::query("UPDATE billing.run_item SET state = $2, note = $3, updated_at = now() WHERE id = $1")
+        sqlx::query("UPDATE billing.run_item SET state = $2, note = $3, held_back = $4, updated_at = now() WHERE id = $1")
             .bind(item)
             .bind(state)
             .bind(note)
+            .bind(held_back)
             .execute(&mut *tx)
             .await?;
         stops::here().await;
@@ -1035,6 +1187,26 @@ impl Run<'_> {
         }
         Ok(())
     }
+}
+
+/// Charges what finished runs billed and could not charge when they met it. What still has to wait
+/// stays as it is.
+pub async fn held_back(app: &App, club: &Club) -> Result<()> {
+    let held: Vec<(Uuid, Uuid, NaiveDate)> = sqlx::query_as(
+        "SELECT i.id, r.id, r.period_start FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id
+         WHERE r.club_id = $1 AND r.state = 'done' AND i.state = 'declined' AND i.held_back ORDER BY i.id",
+    )
+    .bind(club.id)
+    .fetch_all(&app.pool)
+    .await?;
+    let actor = harbor();
+    for (item, run, month) in held {
+        let run = Run { app, id: run, club, month, actor: &actor, deadline: None };
+        if let Err(e) = run.charge(item).await {
+            tracing::error!(%item, error = %e, "a bill that had to wait could not be charged");
+        }
+    }
+    Ok(())
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -1336,7 +1508,7 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     );
     let page = format!(
         "SELECT i.id, i.account_id, a.person_id, {PAYER} AS payer, i.state, i.net_minor, i.tax_minor, i.total_minor, i.credit_minor, i.previous_minor, i.currency::text AS currency, i.how,
-           (SELECT label FROM billing.payment_method WHERE account_id = a.id AND is_default AND ended_at IS NULL) AS method, i.lines, i.changes, i.odd, i.invoice_id,
+           (SELECT label FROM billing.payment_method WHERE id = i.method_id) AS method, i.lines, i.changes, i.odd, i.invoice_id,
            (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = i.invoice_id) AS invoice, i.credit_note_id, (SELECT id FROM billing.payment WHERE run_item_id = i.id) AS payment_id, i.note
          {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $8 OFFSET $9"
     );
@@ -1411,6 +1583,15 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     };
     let actor = caller.actor();
     let few = done == "billing_run.started" && (body.first.is_some() || !body.first_accounts.is_empty());
+    if done == "billing_run.started" {
+        let first: bool = sqlx::query_scalar("SELECT billing.first_run_due($1)").bind(club).fetch_one(&mut **tx).await?;
+        if first && !few {
+            return Err(Error::invalid(
+                "first",
+                "This is the first run since the club moved. Choose a small group to bill first, look at how it went, and then go on.",
+            ));
+        }
+    }
     if few {
         let marked = sqlx::query(
             "UPDATE billing.run_item SET first = true WHERE run_id = $1 AND group_no IN (
@@ -1433,7 +1614,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     sqlx::query(
         "UPDATE billing.run SET state = $2, started_by = CASE WHEN $2 = 'running' THEN coalesce(started_by, $3) ELSE started_by END,
-           started_at = CASE WHEN $2 = 'running' THEN coalesce(started_at, now()) ELSE started_at END, updated_at = now(), version = version + 1 WHERE id = $1",
+           started_at = CASE WHEN $2 = 'running' THEN coalesce(started_at, now()) ELSE started_at END, failure = CASE WHEN $2 = 'running' THEN NULL ELSE failure END, updated_at = now(), version = version + 1 WHERE id = $1",
     )
     .bind(id)
     .bind(to)
@@ -1479,8 +1660,9 @@ mod tests {
     fn payers_who_share_a_membership_are_billed_together() {
         let id = |n: u128| Uuid::from_u128(n);
         let due = |m: &[u128]| Due { memberships: m.iter().map(|n| id(*n)).collect(), ..Due::default() };
-        let all: BTreeMap<Uuid, Due> = [(id(1), due(&[10])), (id(2), due(&[20])), (id(3), due(&[10, 20])), (id(4), due(&[30]))].into();
+        let key = |n: u128| (id(n), None);
+        let all: BTreeMap<Key, Due> = [(key(1), due(&[10])), (key(2), due(&[20])), (key(3), due(&[10, 20])), (key(4), due(&[30]))].into();
         let g = groups(&all);
-        assert!(g[&id(1)] == g[&id(2)] && g[&id(2)] == g[&id(3)] && g[&id(3)] != g[&id(4)]);
+        assert!(g[&key(1)] == g[&key(2)] && g[&key(2)] == g[&key(3)] && g[&key(3)] != g[&key(4)]);
     }
 }

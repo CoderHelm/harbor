@@ -4,20 +4,22 @@ import { Link } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { date, dayOf, moment, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Problem, SidePanel, Sum, Tick, toast } from "../../ui";
+import { Decision } from "./decide";
 import { how, paymentWord, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
 type Payment = Schemas["Payment"];
 
-const causes: Record<string, string> = { run: "Billing run", retry: "Tried again", staff: "Taken by staff", installment: "A part that was due", deposit: "Matched by hand" };
+const causes: Record<string, string> = { run: "Billing run", retry: "Tried again", staff: "Taken by staff", installment: "A part that was due", deposit: "Matched by hand", link: "Paid by link" };
 
 /** What became of a charge, in the words of the bank when it was refused. */
-export function tell(p: { state: string; amount_minor: number; currency: string; decline_text?: string | null }) {
+export function tell(p: { state: string; amount_minor: number; currency: string; decline_text?: string | null; cause?: string }) {
   const sum = money(p.amount_minor, p.currency);
   if (p.state === "paid") return `${sum} paid.`;
   if (p.state === "pending") return `${sum} is on its way from the bank. This takes some days.`;
   if (p.state === "declined") return p.decline_text ?? "The bank said no.";
-  if (p.state === "missed") return "It never reached the payment provider. Nothing was taken.";
+  if (p.cause === "link" && p.state === "sent") return `They opened a page to pay ${sum} and have not finished. Nothing else is charged until the provider says how it ended.`;
+  if (p.state === "missed") return p.decline_text ?? "It never reached the payment provider. Nothing was taken.";
   return "The payment provider has not answered yet. Harbor keeps asking, and does not charge again meanwhile.";
 }
 
@@ -65,41 +67,67 @@ function Answer({ id, first }: { id: string; first: Payment }) {
   return <p role="status" className={q.data.state === "declined" ? "problem" : undefined}>{tell(q.data)}</p>;
 }
 
+/** The provider took something else than it was asked for, such as another currency. */
+const tookOther = (p: Payment) => p.state === "unknown" && Boolean(p.provider_ref);
+
 /** One payment beside its list: what it paid, what was given back, and what can be done with it. */
 export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for a refund of this much at once. */ refund?: number; onClose: () => void }) {
   const [refunding, setRefunding] = useState(Boolean(refund));
   const q = useQuery({ queryKey: ["billing", "payment", id], queryFn: () => ask(api.GET("/v1/payments/{id}", { params: { path: { id } } })), refetchInterval: (it) => (it.state.data?.state === "sent" ? 1500 : false) });
   const again = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/ask", { params: { path: { id } }, headers: key })), (p) => toast(tell(p)));
   const looked = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/looked", { params: { path: { id } }, headers: key })), () => toast("Marked as looked at."));
-  const p = q.data, writes = useCan(p?.club_id ?? "")("billing.write");
+  const [lettingGo, setLettingGo] = useState(false);
+  const p = q.data, can = useCan(p?.club_id ?? ""), writes = can("billing.write"), decides = can("billing.refund");
   if (!p) return <SidePanel title="Payment" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={4} />}</SidePanel>;
+  const late = Boolean(p.collects_until) && new Date(p.collects_until!) <= new Date();
   const c = p.currency, left = (p.taken_minor ?? 0) - p.refunded_minor, open = ["sent", "unknown", "pending"].includes(p.state);
   const madeOf: [ReactNode, ReactNode][] = p.paid.map((x) => [<Link key={x.invoice_id} className="link" to={`/invoices/${x.invoice_id}`}>{x.number}</Link>, money(x.amount_minor, c)]);
   if (p.to_credit_minor) madeOf.push(["Kept as credit", money(p.to_credit_minor, c)]);
   const rest = (p.taken_minor ?? 0) - p.paid.reduce((s, x) => s + x.amount_minor, 0) - p.to_credit_minor;
   if (rest > 0) madeOf.push(["Other debt", money(rest, c)]);
   return (
-    <SidePanel title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={!writes ? (open || p.look || (p.state === "paid" && left > 0)) && <WhoCan to={open ? "ask the provider" : p.look ? "mark this as looked at" : "give money back"} needs={["billing.write"]} club={p.club_id} /> :
+    <SidePanel title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={!writes ? (open || p.look || (p.state === "paid" && left > 0)) && <WhoCan to={open ? "ask the provider" : p.look && !late ? "mark this as looked at" : "give money back"} needs={["billing.write"]} club={p.club_id} /> :
       <>
         {open && <Button busy={again.isPending} onClick={() => again.mutate()}>Ask the provider</Button>}
-        {p.look && <Button busy={looked.isPending} onClick={() => looked.mutate()}>Looked at</Button>}
+        {decides && open && p.look && <Button onClick={() => setLettingGo(true)}>Let go</Button>}
+        {p.look && !late && !tookOther(p) && <Button busy={looked.isPending} onClick={() => looked.mutate()}>Looked at</Button>}
         {p.state === "paid" && left > 0 && <Button onClick={() => setRefunding(true)}>Refund</Button>}
       </>
     }>
       {p.look && <p className="problem">{p.look}</p>}
       <Facts rows={[
         ["Status", p.state === "declined" || p.state === "unknown" ? <Problem>{paymentWord[p.state]}</Problem> : paymentWord[p.state] ?? p.state],
-        ["Why", ["declined", "unknown", "missed"].includes(p.state) && tell(p)],
+        ["Why", (["declined", "unknown", "missed"].includes(p.state) || (p.cause === "link" && p.state === "sent")) && tell(p)],
         ["When", moment(p.created_at)], ["Paid with", p.label ?? how[p.how]], ["Reference", p.reference], ["Taken by", causes[p.cause] ?? p.cause],
         ["Asked for", typeof p.taken_minor === "number" && p.taken_minor !== p.amount_minor && money(p.amount_minor, c)],
         ["In the bank", p.in_bank_on ? date(p.in_bank_on) : p.state === "paid" ? "Not yet" : null],
       ]} />
+      <Decision payment={p.id} />
       <Wrong error={again.error ?? looked.error} />
       {madeOf.length > 0 && p.state === "paid" && <div className="part"><h3>What it paid</h3><Sum lines={madeOf} total={["Total", money(p.taken_minor ?? 0, c)]} /></div>}
       {p.refunds.length > 0 && <div className="part"><h3>Given back</h3><Facts rows={p.refunds.map((r) => [date(dayOf(r.created_at)), <>{money(r.amount_minor, c)}{r.state === "failed" ? <small className="problem">{r.failure ?? "It did not go through"}</small> : r.state !== "done" && <small>On its way</small>}<small>{r.reason}{r.by && `, ${r.by}`}</small></>])} /></div>}
-      {p.disputes.length > 0 && <div className="part"><h3>Disputed</h3><Facts rows={p.disputes.map((d) => [date(dayOf(d.created_at)), <>{money(d.amount_minor, c)}<small>{{ open: "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
+      {p.disputes.length > 0 && <div className="part"><h3>{p.collects_until ? "Not collected so far" : "Disputed"}</h3><Facts rows={p.disputes.map((d) => [date(dayOf(d.created_at)), <>{money(d.amount_minor, c)}<small>{{ open: p.collects_until ? "Nobody knows yet" : "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
+      {lettingGo && open && <LetGo payment={p} onClose={() => setLettingGo(false)} />}
       {refunding && writes && p.state === "paid" && left > 0 && <Refund payment={p} left={left} first={refund} onClose={() => setRefunding(false)} />}
     </SidePanel>
+  );
+}
+
+/** Stops waiting for a payment the provider says nothing about, once somebody has looked there. */
+function LetGo({ payment: p, onClose }: { payment: Payment; onClose: () => void }) {
+  const [looked, setLooked] = useState(false), [reason, setReason] = useState("");
+  const took = tookOther(p);
+  const go = useDo((_: void, key) => sure(() => api.POST("/v1/payments/{id}/let-go", { params: { path: { id: p.id } }, headers: key, body: { looked_there: looked, given_back: looked && took, reason } })), () => { toast("Harbor no longer waits for it."); onClose(); });
+  return (
+    <Dialog title="Stop waiting for this payment" onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!go.isPending && looked) go.mutate(); }}>
+        {took ? <p>{p.look} Give it back at the provider first. After that, {p.payer ?? "the payer"} owes {money(p.amount_minor, p.currency)} as before.</p> : <p>Look for {p.reference ?? p.id} in the provider's own list of payments first. If {money(p.amount_minor, p.currency)} was paid there and you let go, {p.payer ?? "the payer"} can be charged a second time.</p>}
+        <Tick label={took ? "I gave it back at the provider" : "I looked at the provider, and it was not paid"} checked={looked} onChange={(e) => setLooked(e.target.checked)} />
+        <Area label={took ? "How it was given back" : "What you found there"} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(go.error, "reason")} />
+        <Wrong error={go.error} fields={["reason"]} />
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={go.isPending} disabled={!looked}>Let go</Button></footer>
+      </form>
+    </Dialog>
   );
 }
 

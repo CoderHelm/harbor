@@ -152,6 +152,7 @@ Each membership and who pays for it. Who it covers is in the next file.
 | `billed_through` |  | Last day already billed | Date, `YYYY-MM-DD` |
 | `amount` | Yes | Price each billing period before tax, such as `129.00` | Amount |
 | `currency` | Yes | Currency of the amount | Three letters, such as `USD` |
+| `payment_method_id` |  | The `id` in `payment_methods.csv` it is charged to. Leave it empty when the payer's default is used | Text, up to 200 characters |
 
 ## membership_people.csv
 
@@ -193,7 +194,71 @@ References held by your payment provider. **Never a card or bank account number.
 | `kind` | Yes | What it is | One of `card`, `bank` |
 | `label` |  | What the member sees, such as `Visa ending 4242` | Text, up to 100 characters |
 | `expires_on` |  | Last day it can be used | Date, `YYYY-MM-DD` |
-| `is_default` |  | The one to charge. At most one for a payer at a club | `true` or `false` |
+| `is_default` |  | The one to charge when a membership names none. When two are marked for a payer at a club, neither is used until somebody chooses | `true` or `false` |
+| `last_four` |  | The last four digits, to prove it is the right one | Text, up to 4 characters |
+| `agreed_on` |  | The day the payer agreed to be charged with it | Date, `YYYY-MM-DD` |
+| `ended_on` |  | The day it stopped being used. Empty while it works | Date, `YYYY-MM-DD` |
+| `merchant_account` |  | The provider's account it is stored in, when there are several | Text, up to 100 characters |
+
+## price_changes.csv
+
+Free periods and prices that change on a day. The usual price stays in `memberships.csv` and comes back when a change ends.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `membership_id` | Yes | The membership | An `id` in `memberships.csv` |
+| `starts_on` | Yes | First day | Date, `YYYY-MM-DD` |
+| `ends_on` |  | Last day. Empty when it stays | Date, `YYYY-MM-DD` |
+| `amount` | Yes | The price in that time. `0` for a free period | Amount |
+| `currency` | Yes | Currency of the amount | Three letters, such as `USD` |
+| `reason` |  | Why, such as `Two months free on joining` | Text, up to 500 characters |
+
+## invoices.csv
+
+Bills made before Harbor, kept to read. They change no balance: what is owed comes from `balances.csv`, and what is open here is held against it. One part of an installment plan is one row with its own `due_on`.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `payer_person_id` | Yes | Who it was sent to | An `id` in `people.csv` |
+| `club_id` | Yes | The club | An `id` in `clubs.csv` |
+| `membership_id` |  | The membership it was for | An `id` in `memberships.csv` |
+| `number` |  | The number on it | Text, up to 100 characters |
+| `description` |  | What it was for | Text, up to 500 characters |
+| `issued_on` | Yes | Its date | Date, `YYYY-MM-DD` |
+| `due_on` |  | The day it is due | Date, `YYYY-MM-DD` |
+| `period_from` |  | First day it pays for | Date, `YYYY-MM-DD` |
+| `period_to` |  | Last day it pays for | Date, `YYYY-MM-DD` |
+| `amount` | Yes | The whole of it, with tax | Amount |
+| `open` |  | What is still to be paid. `0` when left empty | Amount |
+| `currency` | Yes | Currency of the amounts | Three letters, such as `USD` |
+
+## payments.csv
+
+Payments taken before Harbor, kept to read. They change no balance. The rows marked `recurring` are the old system's own runs, and Harbor is held against the last one before it charges anybody.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `payer_person_id` | Yes | Who paid | An `id` in `people.csv` |
+| `club_id` | Yes | The club | An `id` in `clubs.csv` |
+| `membership_id` |  | The membership it paid for. Without it a payment taken twice is harder to see | An `id` in `memberships.csv` |
+| `invoice_id` |  | The bill it paid | An `id` in `invoices.csv` |
+| `paid_on` | Yes | The day it was asked for | Date, `YYYY-MM-DD` |
+| `period_from` |  | First day it pays for | Date, `YYYY-MM-DD` |
+| `period_to` |  | Last day it pays for | Date, `YYYY-MM-DD` |
+| `kind` | Yes | How it was paid | One of `card`, `bank`, `cash`, `check`, `other` |
+| `cause` |  | `recurring` for a run, `joining` for the first payment, `desk` when somebody paid in person. `other` when left empty | One of `recurring`, `joining`, `desk`, `other` |
+| `result` | Yes | What became of it | One of `paid`, `declined`, `pending` |
+| `amount` | Yes | How much was asked for | Amount |
+| `refunded` |  | How much of it was given back | Amount |
+| `currency` | Yes | Currency of the amounts | Three letters, such as `USD` |
+| `payment_method_id` |  | The `id` in `payment_methods.csv` it was charged to | Text, up to 200 characters |
+| `provider` |  | The payment provider | Text, up to 100 characters |
+| `payment_ref` |  | The provider's reference for the payment. Needed to refund it from Harbor | Text, up to 300 characters |
+| `merchant_account` |  | The provider's account it was taken in | Text, up to 100 characters |
+| `dispute` |  | Set when the payer's bank disputed it | One of `open`, `won`, `lost` |
 
 ## balances.csv
 
@@ -219,3 +284,85 @@ Notes staff wrote about a person.
 | `body` | Yes | The note | Text, up to 10000 characters |
 | `author` |  | Who wrote it | Text, up to 200 characters |
 | `written_at` | Yes | Such as `2030-01-15T14:02:11Z` | Time with its zone |
+
+## class_types.csv
+
+Each kind of class. Harbor uses this once, to find the class with the same name or to make it. From then on its name and page are written in Harbor.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `name` | Yes | What members see | Text, up to 200 characters |
+| `description` |  | What it is | Text, up to 5000 characters |
+| `minutes` | Yes | How long it usually is, from 5 to 1440 | Whole number |
+| `capacity` | Yes | How many places it usually has | Whole number |
+
+## rooms.csv
+
+Where classes are. Found by its name at the club, or made, once.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `club_id` | Yes | The club it is in | An `id` in `clubs.csv` |
+| `name` | Yes | Such as `Studio 2` | Text, up to 200 characters |
+| `holds` |  | How many people fit | Whole number |
+
+## coaches.csv
+
+Who teaches. Found by name, or made, once.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `name` | Yes | First and last name | Text, up to 200 characters |
+
+## class_series.csv
+
+Classes that repeat every week. Harbor makes nothing from a series until it runs that kind of class.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `class_type_id` | Yes | The kind of class. It stays the same for a series | An `id` in `class_types.csv` |
+| `club_id` | Yes | The club. It stays the same for a series | An `id` in `clubs.csv` |
+| `weekdays` | Yes | Separated by spaces | Any of `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun` |
+| `at_time` | Yes | When it starts on the club's own clock, such as `18:30` | Text, up to 5 characters |
+| `minutes` |  | How long it is, when it is not as usual | Whole number |
+| `capacity` |  | How many places, when it is not as usual | Whole number |
+| `room_id` |  | Where | An `id` in `rooms.csv` |
+| `coach_id` |  | Who usually teaches it | An `id` in `coaches.csv` |
+| `starts_on` | Yes | First day | Date, `YYYY-MM-DD` |
+| `ends_on` |  | Last day. Empty when it goes on | Date, `YYYY-MM-DD` |
+
+## class_sessions.csv
+
+Each class on its day. Send at least every one ahead that people can book.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `class_type_id` | Yes | The kind of class | An `id` in `class_types.csv` |
+| `club_id` | Yes | The club | An `id` in `clubs.csv` |
+| `series_id` |  | The series it belongs to | An `id` in `class_series.csv` |
+| `series_date` |  | The day it stands for in its series, when it was moved to another day | Date, `YYYY-MM-DD` |
+| `starts_at` | Yes | Such as `2030-01-15T18:30:00-05:00` | Time with its zone |
+| `minutes` |  | How long it is, when it is not as usual | Whole number |
+| `capacity` |  | How many places, when it is not as usual | Whole number |
+| `room_id` |  | Where | An `id` in `rooms.csv` |
+| `coach_id` |  | Who teaches it that day | An `id` in `coaches.csv` |
+| `state` |  | `open` when left empty | One of `open`, `cancelled` |
+| `cancel_reason` |  | What members were told | Text, up to 500 characters |
+
+## class_bookings.csv
+
+Everyone booked into a class or waiting for it. Nobody is charged and no pack is used for these.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `session_id` | Yes | The class on its day | An `id` in `class_sessions.csv` |
+| `person_id` | Yes | Who goes | An `id` in `people.csv` |
+| `state` | Yes | Where it stands | One of `booked`, `waiting`, `attended`, `no_show`, `cancelled` |
+| `late` |  | Cancelled too late | `true` or `false` |
+| `booked_at` | Yes | When it was made. This is also the place in the waiting list | Time with its zone |

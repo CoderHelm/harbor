@@ -5,6 +5,8 @@ import { Failure } from "./api";
 import { areasFor, placeOf, places } from "./areas";
 import { useClub } from "./club";
 import { Palette } from "./palette";
+import { PayLink } from "./pages/pay-link";
+import { WhoCharges } from "./pages/who-charges";
 import { Asleep, DEMO, DemoBar, OnlyToSee, Welcome } from "./pages/demo";
 import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
@@ -17,6 +19,7 @@ import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Me
 export function App() {
   const { pathname } = useLocation();
   if (pathname === "/sign-in") return DEMO ? <Welcome /> : <SignIn />;
+  if (pathname === "/pay") return <PayLink />;
   return <SignedIn />;
 }
 
@@ -72,6 +75,7 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
       {!here?.alone && <Bars session={session} onFind={() => setFinding(true)} />}
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
+        {here?.area === "Billing" && <WhoCharges />}
         {DEMO && <OnlyToSee path={pathname} />}
         <Routes>
           {places.flatMap((p) => [

@@ -23,7 +23,9 @@ const FREE: &[&str] = &[
     "POST /v1/billing/runs",
     "POST /v1/billing/runs/{id}/comparisons",
     "POST /v1/billing/setups/{id}/pretend",
+    "POST /v1/payments/{id}/pretend",
     "POST /v1/payments/{id}/ask",
+    "POST /v1/payments/{id}/let-go",
     "POST /v1/payments/{id}/looked",
     "POST /v1/price-increases",
     // A person can be booked or enrolled once, and a booking cancelled once.
@@ -39,6 +41,45 @@ const FREE: &[&str] = &[
     "DELETE /v1/me/bookings/{id}",
     // Each code and each refresh token works once.
     "POST /v1/oauth/token",
+    // Moving a club. These find what the first one made or did, or write the same again, and none of them charges.
+    "POST /v1/moves",
+    "PUT /v1/moves/{id}",
+    "PUT /v1/moves/{id}/asks/{kind}",
+    "PUT /v1/moves/{id}/changes/{change}",
+    "POST /v1/moves/{id}/close",
+    "PUT /v1/moves/{id}/days/{day}",
+    "POST /v1/moves/{id}/drop",
+    "PUT /v1/moves/{id}/freeze",
+    "DELETE /v1/moves/{id}/gates/{gate}/pass",
+    "PUT /v1/moves/{id}/gates/{gate}/pass",
+    "POST /v1/moves/{id}/incoming/{change}/settle",
+    "POST /v1/moves/{id}/parts/{part}/waive",
+    "POST /v1/moves/{id}/people",
+    "POST /v1/moves/{id}/proofs",
+    "POST /v1/moves/{id}/reasons",
+    "POST /v1/moves/{id}/sample",
+    "PUT /v1/moves/{id}/sample/{person}",
+    "POST /v1/moves/{id}/sheet",
+    "PUT /v1/moves/{id}/sheet/{line}",
+    "PUT /v1/moves/{id}/staff",
+    "POST /v1/moves/{id}/turns/{turn}/stop",
+    "PUT /v1/moves/{id}/turns/{turn}/unbilled",
+    "PUT /v1/feeds/{source}",
+    // Looking at stored ways to pay and asking for new ones. The provider is asked, and nobody is charged.
+    "POST /v1/billing/provider-accounts/{id}/test",
+    "POST /v1/clubs/{id}/method-links",
+    "POST /v1/clubs/{id}/moving/exceptions",
+    "POST /v1/clubs/{id}/moving/stored-file",
+    "POST /v1/clubs/{id}/proving",
+    "POST /v1/clubs/{id}/proving/fix",
+    "POST /v1/clubs/{id}/terminals",
+    "POST /v1/method-links/back",
+    "POST /v1/method-links/open",
+    // The second one takes the place of the first, and only the provider's answer moves money.
+    "POST /v1/billing/accounts/{id}/pay-link",
+    "POST /v1/method-links/read",
+    "DELETE /v1/switch-exceptions/{id}",
+    "DELETE /v1/terminals/{id}",
     // Nothing is written.
     "POST /v1/me/memberships/quote",
     "POST /v1/me/memberships/{id}/changes/preview",
@@ -168,7 +209,6 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("Settings", "default_ledger_code"),
     ("Settings", "fee_ledger_code"),
     ("TaxCategory", "code"),
-    // Where the browser goes to sign in. That request has no key and its answer is never kept, and only the browser that asked can come back.
     ("Trip", "url"),
 ];
 
@@ -196,7 +236,8 @@ async fn without_a_key_no_money_moves(pool: PgPool) {
     let desk = with_person(&app, harbor::auth::PERMISSIONS).await;
     // Those of members are tried in developers.rs, with a member.
     for (method, path) in NEEDS_KEY.iter().filter(|r| !r.1.starts_with("/v1/me/")) {
-        let path = path.replace("{id}", "0190a000-0000-7000-8000-000000000000");
+        let part = |p: &str| if p.starts_with('{') { "0190a000-0000-7000-8000-000000000000".to_string() } else { p.to_string() };
+        let path = path.split('/').map(part).collect::<Vec<_>>().join("/");
         let desk = || Client { app: app.clone(), headers: desk.headers.clone() };
         for sent in [desk(), desk().with("idempotency-key", "")] {
             let r = sent.send(method, &path, Some(json!({}))).await;
@@ -284,5 +325,5 @@ fn a_secret_in_an_answer_is_marked() {
         }
     }
     assert_eq!(open, Vec::<String>::new(), "make it a change::Secret, so it is not kept with the answer");
-    assert_eq!(marked, 4);
+    assert_eq!(marked, 7);
 }

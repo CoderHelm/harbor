@@ -21,7 +21,7 @@ use crate::error::{Error, Problem, Result};
 use crate::imports::zip_up;
 
 /// One query for each file. Every column comes back as text under its name in the format.
-fn query(file: &str) -> &'static str {
+pub(crate) fn query(file: &str) -> &'static str {
     match file {
         "clubs" => "SELECT id::text, name, time_zone, currency::text, country::text FROM platform.club ORDER BY platform.club.id",
         "people" => "SELECT id::text, first_name, last_name, preferred_name, birth_date::text, adult_said::text, category, home_club_id::text, status, joined_on::text FROM people.person ORDER BY person.id",
@@ -32,15 +32,44 @@ fn query(file: &str) -> &'static str {
         "relationships" => "SELECT id::text, from_person_id::text, to_person_id::text, kind, array_to_string(rights, ' ') AS rights, starts_on::text, ends_on::text FROM people.relationship ORDER BY relationship.id",
         "plans" => "SELECT id::text, name, description, billing_cadence, commitment_months::text, notice_days::text, people_covered::text FROM catalog.plan ORDER BY plan.id",
         "memberships" => "SELECT m.id::text, m.plan_id::text, m.club_id::text, a.person_id::text AS payer_person_id, m.state, m.starts_on::text, m.ends_on::text, m.commitment_ends_on::text, m.billed_through::text,
-            coalesce((SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while ORDER BY starts_on DESC LIMIT 1), 0)::text AS amount, a.currency::text
+            coalesce((SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while
+              ORDER BY reason = 'imported' AND NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id) DESC, starts_on DESC LIMIT 1), 0)::text AS amount, a.currency::text,
+            CASE WHEN m.payment_method_id IS NULL THEN m.payment_method_was ELSE (SELECT id::text FROM billing.payment_method WHERE id = m.payment_method_id AND ended_at IS NULL) END AS payment_method_id
             FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id ORDER BY m.id",
         "membership_people" => "SELECT id::text, membership_id::text, person_id::text, role, starts_on::text, ends_on::text FROM memberships.membership_person ORDER BY membership_person.id",
         "freezes" => "SELECT id::text, membership_id::text, starts_on::text, ends_on::text, reason FROM memberships.membership_freeze WHERE NOT undated ORDER BY membership_freeze.id",
-        "payment_methods" => "SELECT p.id::text, a.person_id::text AS payer_person_id, a.club_id::text, provider, token_ref, payer_ref, kind, label, expires_on::text, is_default::text
+        "payment_methods" => "SELECT p.id::text, a.person_id::text AS payer_person_id, a.club_id::text, provider, token_ref, payer_ref, kind, label, expires_on::text, is_default::text,
+            last_four, agreed_on::text, ended_on::text, merchant_account
             FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id WHERE p.ended_at IS NULL ORDER BY p.id",
         "balances" => "SELECT o.id::text, a.person_id::text, a.club_id::text, coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::text AS amount,
             a.currency::text, o.as_of::text FROM billing.opening_balance o JOIN billing.account a ON a.id = o.account_id ORDER BY o.id",
+        "price_changes" => "SELECT id::text, membership_id::text, starts_on::text, ends_on::text, amount_minor::text AS amount, currency, reason FROM (
+              SELECT b.id, b.membership_id, b.starts_on, b.ends_on, b.amount_minor, a.currency::text, b.reason
+                FROM memberships.brought_price b JOIN memberships.membership m ON m.id = b.membership_id JOIN billing.account a ON a.id = m.account_id
+              UNION ALL SELECT c.id, c.membership_id, c.effective_on, (c.details ->> 'until')::date, CASE c.kind WHEN 'free_days' THEN 0 ELSE (c.details ->> 'amount_minor')::bigint END, a.currency::text, c.reason
+                FROM memberships.membership_change c JOIN memberships.membership m ON m.id = c.membership_id JOIN billing.account a ON a.id = m.account_id
+                WHERE c.kind IN ('price', 'change_plan', 'transfer_club', 'free_days') AND c.state NOT IN ('undone', 'passed_over')) x ORDER BY id",
+        "invoices" => "SELECT i.id::text, a.person_id::text AS payer_person_id, a.club_id::text, membership_id::text, number, description, issued_on::text, due_on::text, period_from::text, period_to::text,
+            amount_minor::text AS amount, open_minor::text AS open, a.currency::text FROM billing.old_invoice i JOIN billing.account a ON a.id = i.account_id WHERE a.person_id IS NOT NULL ORDER BY i.id",
+        "payments" => "SELECT p.id::text, a.person_id::text AS payer_person_id, a.club_id::text, membership_id::text, invoice_id::text, paid_on::text, period_from::text, period_to::text, kind, cause, result,
+            amount_minor::text AS amount, refunded_minor::text AS refunded, a.currency::text, coalesce(method_id::text, method_was) AS payment_method_id, provider, payment_ref, merchant_account, dispute
+            FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id WHERE a.person_id IS NOT NULL ORDER BY p.id",
         "notes" => "SELECT id::text, person_id::text, body, author, to_char(written_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS written_at FROM people.person_note ORDER BY person_note.id",
+        "class_types" => "SELECT id::text, name, description, minutes::text, capacity::text FROM bookings.activity WHERE kind IN (SELECT code FROM bookings.activity_kind WHERE books = 'place') ORDER BY activity.id",
+        "rooms" => "SELECT id::text, club_id::text, name, holds::text FROM bookings.space ORDER BY space.id",
+        "coaches" => "SELECT id::text, name FROM bookings.instructor ORDER BY instructor.id",
+        "class_series" => "SELECT p.id::text, p.activity_id::text AS class_type_id, p.club_id::text,
+            (SELECT string_agg((ARRAY['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'])[d], ' ' ORDER BY d) FROM unnest(p.weekdays) d) AS weekdays, to_char(p.at_time, 'HH24:MI') AS at_time,
+            p.minutes::text, p.capacity::text, p.space_id::text AS room_id,
+            (SELECT instructor_id::text FROM bookings.pattern_staff WHERE pattern_id = p.id AND live ORDER BY role = 'assistant', instructor_id LIMIT 1) AS coach_id, p.starts_on::text, p.ends_on::text
+            FROM bookings.pattern p WHERE p.offering_id IS NULL ORDER BY p.id",
+        "class_sessions" => "SELECT s.id::text, s.activity_id::text AS class_type_id, s.club_id::text, s.pattern_id::text AS series_id, s.pattern_date::text AS series_date,
+            to_char(s.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS starts_at, (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int::text AS minutes, s.capacity::text, s.space_id::text AS room_id,
+            (SELECT instructor_id::text FROM bookings.session_staff WHERE session_id = s.id AND removed_at IS NULL ORDER BY role = 'assistant', created_at, id LIMIT 1) AS coach_id,
+            CASE WHEN s.state = 'cancelled' THEN 'cancelled' ELSE 'open' END AS state, s.cancel_reason
+            FROM bookings.session s WHERE s.offering_id IS NULL AND s.state <> 'planned' AND s.activity_id IN (SELECT a.id FROM bookings.activity a JOIN bookings.activity_kind k ON k.code = a.kind WHERE k.books = 'place') ORDER BY s.id",
+        "class_bookings" => "SELECT b.id::text, b.session_id::text, b.person_id::text, b.state, b.late::text, to_char(coalesce(b.waiting_since, b.created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS booked_at
+            FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id WHERE s.offering_id IS NULL AND s.state <> 'planned' AND s.activity_id IN (SELECT a.id FROM bookings.activity a JOIN bookings.activity_kind k ON k.code = a.kind WHERE k.books = 'place') ORDER BY b.id",
         other => unreachable!("{other} is not in the format"),
     }
 }
