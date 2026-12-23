@@ -2,8 +2,6 @@
 
 How Harbor bills members, takes payments and proves that the money adds up.
 
-> **The Stripe adapter has not been tried with a real Stripe account.** It is written from Stripe's public documentation and tested against replies made up from it. Do not charge a member with it before you have tried it with a test account of your own. The same is true of [Adyen](../payments/adyen.md). The pretend provider is what the demo uses.
-
 ## What always holds
 
 | Promise | What keeps it |
@@ -301,9 +299,8 @@ Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Who
 - A link opened after everything is paid says so and starts nothing.
 - No link is made for a payer whom another system still charges.
 
-## Not here yet
+## Limits
 
 - The price of leaving early is not a day. When it was billed and is called off afterwards, a person gives it back.
 - The import and export files hold balances and stored ways to pay. Invoices and payments from before come in to be looked at and change no balance. The files do not hold shared bills, companies, gift cards or credit given in Harbor.
 - Tax is worked out from the club's own rates. There is no link to a tax service.
-- Nobody has run a real club's month on it.

@@ -73,7 +73,7 @@ async fn killed_at_any_step_a_run_bills_and_charges_everyone_once(pool: PgPool) 
 /// What became of every payment, for whoever reads a failure.
 async fn stands(w: &World) -> Vec<String> {
     w.text(
-        "SELECT concat_ws(', ', m.token_ref, p.state, p.amount_minor, p.decline_text, p.look, (SELECT string_agg(concat_ws(' ', k.kind, k.answer), ' then ' ORDER BY k.id) FROM billing.provider_ask k WHERE k.subject_id = p.id))
+        "SELECT concat_ws(', ', m.token_ref, p.state, p.amount_minor, p.decline_text, p.look, (SELECT string_agg(concat_ws(' ', k.what, k.answer), ' then ' ORDER BY k.id) FROM billing.provider_ask k WHERE k.subject_id = p.id))
          FROM billing.payment p JOIN billing.payment_method m ON m.id = p.method_id WHERE p.club_id = $1 ORDER BY p.id",
     )
     .await
