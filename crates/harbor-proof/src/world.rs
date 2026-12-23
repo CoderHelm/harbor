@@ -1612,7 +1612,10 @@ impl World {
             }
         }
         let runs = self.get(&format!("/v1/billing/runs?club_id={}&kind=bill", self.club)).await?;
+        // Days that Harbor leaves to another system count only with the amount the list gives. Two runs of a month list the same days.
+        let mut waits: HashMap<String, i64> = HashMap::new();
         for run in list(&runs).iter().filter(|r| r["state"] == "done") {
+            let mut in_this = 0;
             let check = self.get(&format!("/v1/billing/runs/{}/check", string(run, "/id"))).await?;
             for l in list(&check["listed"]).iter().filter(|l| l["account_id"] == account) {
                 why.push(format!("the check of a run: {}", string(l, "/reason")));
@@ -1620,9 +1623,14 @@ impl World {
                     let day = |path: &str| string(run, path).parse::<NaiveDate>().with_context(|| format!("the run has no {path}"));
                     let whole = (day("/period_end")? - day("/period_start")?).num_days() + 1;
                     not_billed += plain::part(self.told[n].monthly, number(l, "/days"), whole).max(number(l, "/amount_minor"));
+                } else if l["reason"] == "other_system" {
+                    in_this += number(l, "/amount_minor");
                 }
             }
+            let most = waits.entry(string(run, "/period_start")).or_default();
+            *most = in_this.max(*most);
         }
+        not_billed += waits.values().sum::<i64>();
         // A bill that is a few days old, or is sent with terms, is nobody's work yet.
         let (due,): (Option<NaiveDate>,) = sqlx::query_as("SELECT min(due_on) FROM billing.invoice_standing WHERE account_id = $1::uuid AND open_minor > 0")
             .bind(account)

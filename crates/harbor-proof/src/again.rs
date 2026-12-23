@@ -24,6 +24,8 @@ pub enum LastDay {
     True,
     /// The file was written before that system billed March.
     Earlier,
+    /// The same, and it is older by some months.
+    LongAgo,
     /// The column is empty, although the payments are there.
     Missing,
 }
@@ -43,11 +45,13 @@ pub struct File {
     pub numbers: Numbers,
     /// It says that everybody was frozen for some days of the month that is billed already.
     pub frozen: bool,
+    /// It leaves out what the old system took, as many exports do.
+    pub without_payments: bool,
     pub overwrite: bool,
 }
 
 impl File {
-    pub const TRUE: Self = Self { last_day: LastDay::True, numbers: Numbers::Same, frozen: false, overwrite: false };
+    pub const TRUE: Self = Self { last_day: LastDay::True, numbers: Numbers::Same, frozen: false, without_payments: false, overwrite: false };
 
     pub fn day(self, last_day: LastDay) -> Self {
         Self { last_day, ..self }
@@ -59,6 +63,10 @@ impl File {
 
     pub fn frozen(self) -> Self {
         Self { frozen: true, ..self }
+    }
+
+    pub fn without_payments(self) -> Self {
+        Self { without_payments: true, ..self }
     }
 
     pub fn overwrites(self) -> Self {
@@ -81,6 +89,18 @@ pub enum Step {
     NextMonth,
 }
 
+impl Step {
+    fn with(self, without_payments: bool) -> Self {
+        let file = |f: File| File { without_payments, ..f };
+        match self {
+            Self::Load(f) => Self::Load(file(f)),
+            Self::RunAfterLoad(f) => Self::RunAfterLoad(file(f)),
+            Self::RunDuringLoad(f) => Self::RunDuringLoad(file(f)),
+            other => other,
+        }
+    }
+}
+
 /// A membership with one person in it, as the old system has it.
 struct Held {
     number: String,
@@ -97,6 +117,9 @@ pub struct Club {
     held: Vec<Held>,
 }
 
+/// The day on which everybody joined.
+const JOINED: &str = "2030-08-01";
+
 fn march() -> Result<(NaiveDate, NaiveDate)> {
     Ok(("2031-03-01".parse()?, "2031-03-31".parse()?))
 }
@@ -109,7 +132,7 @@ fn length(day: NaiveDate) -> i64 {
 impl Club {
     /// Somebody alone, and a parent with two children who all hold the same plan. The old system bills March
     /// for each of them, and its true files are loaded. Harbor bills the club from then on.
-    pub async fn open() -> Result<Self> {
+    pub async fn open(first: File) -> Result<Self> {
         let w = World::open(vec![Member::card(); 2]).await?;
         let held = |number: &str, payer, who: &str, name: &str| Held { number: number.into(), payer, who: who.into(), name: name.into(), march: String::new() };
         let held = vec![held("M0", 0, "P0", "Ada0"), held("M1", 1, "P1", "Ada1"), held("M1a", 1, "P1a", "Bea1"), held("M1b", 1, "P1b", "Cal1")];
@@ -120,7 +143,7 @@ impl Club {
         }
         club.w.month_is_billed()?;
         club.w.deliver().await?;
-        club.w.bring(club.files(File::TRUE)).await.context("loading the true files")?;
+        club.w.bring(club.files(first)).await.context("loading the true files")?;
         // New memberships from another system are charged there until somebody says otherwise, and here Harbor does it.
         sqlx::query("DELETE FROM platform.run_by").execute(&club.w.pool).await?;
         let (known,): (i64,) = sqlx::query_as("SELECT count(*) FROM memberships.membership").fetch_one(&club.w.pool).await?;
@@ -171,14 +194,15 @@ impl Club {
         let through = match file.last_day {
             LastDay::True => "2031-03-31",
             LastDay::Earlier => "2031-02-28",
+            LastDay::LongAgo => "2030-11-30",
             LastDay::Missing => "",
         };
         for h in &self.held {
             let (number, payer) = (Self::number(h, file.numbers), h.payer);
             people += &format!("{},{},Moss,1980-02-03\n", h.who, h.name);
-            memberships += &format!("{number},L1,C1,P{payer},active,2030-08-01,{through},129.00,USD\n");
+            memberships += &format!("{number},L1,C1,P{payer},active,{JOINED},{through},129.00,USD\n");
             covered += &format!("{},{number},{}\n", number.replacen('M', "MP", 1), h.who);
-            if file.last_day != LastDay::Earlier {
+            if !file.without_payments && matches!(file.last_day, LastDay::True | LastDay::Missing) {
                 payments += &format!(
                     "C-{},P{payer},C1,{number},2031-03-03,2031-03-01,2031-03-31,card,recurring,paid,129.00,USD,adyen,{},{MERCHANT}\n",
                     h.march, h.march
@@ -270,9 +294,14 @@ impl Club {
                 *days.entry((name.to_string(), day)).or_default() += amount as f64 / many as f64;
             }
         };
+        // The old system billed every month since they joined.
         let (first, last) = march()?;
-        for h in &self.held {
-            add(&h.name, first, last, PRICE);
+        let mut month: NaiveDate = JOINED.parse()?;
+        while month <= last {
+            for h in &self.held {
+                add(&h.name, month, month + Months::new(1) - Days::new(1), PRICE);
+            }
+            month = month + Months::new(1);
         }
         let billed: Vec<(String, NaiveDate, NaiveDate, i64)> = sqlx::query_as(
             "SELECT p.first_name, l.period_start, l.period_end, (CASE WHEN i.kind = 'credit_note' THEN -1 ELSE 1 END) * (l.net_minor + l.tax_minor)
@@ -290,7 +319,7 @@ impl Club {
         for ((name, day), amount) in &days {
             // Each bill is rounded to a cent.
             let price = PRICE as f64 / length(*day) as f64;
-            if *amount > price + 2.0 && told.insert((name.clone(), day.month())) {
+            if *amount > price + 2.0 && told.insert((name.clone(), day.year(), day.month())) {
                 wrong.push(format!("{name} was billed {:.2} prices for {day}, by both systems together", amount / price));
             }
         }
@@ -326,8 +355,15 @@ impl Club {
             self.step(*step).await.with_context(|| format!("{step:?}, after {:?}", &steps[..n]))?;
             let wrong = self.paid_twice().await?;
             ensure!(wrong.is_empty(), "PAID TWICE after {:?}:\n  {}", &steps[..=n], wrong.join("\n  "));
+            ensure!(!self.who_charges_has_changed().await?, "NOBODY CHARGES THEM after {:?}: a file gave the club back to the old system", &steps[..=n]);
         }
         Ok(())
+    }
+
+    /// Harbor charges this club. Only a person may change that, and never a file.
+    async fn who_charges_has_changed(&self) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM platform.run_by WHERE area = 'payments' AND runner = 'there')";
+        Ok(sqlx::query_as::<_, (bool,)>(sql).fetch_one(&self.w.pool).await?.0)
     }
 
     /// The seven rules of every story, after a stop and a start.
@@ -336,9 +372,14 @@ impl Club {
     }
 }
 
-/// A club of its own that goes through these steps to the end.
+/// A club of its own that goes through these steps to the end. When one of its files names no payments, none of
+/// them ever did, or Harbor would know them from the first.
 pub async fn told(steps: &[Step]) -> Result<()> {
-    let mut club = Club::open().await?;
+    let names_none = |s: &Step| matches!(s, Step::Load(f) | Step::RunAfterLoad(f) | Step::RunDuringLoad(f) if f.without_payments);
+    let without_payments = steps.iter().any(names_none);
+    let steps: Vec<Step> = steps.iter().map(|s| s.with(without_payments)).collect();
+    let steps = steps.as_slice();
+    let mut club = Club::open(File { without_payments, ..File::TRUE }).await?;
     club.lives(steps).await?;
     club.proven().await
 }
@@ -354,9 +395,10 @@ pub fn steps(seed: u64) -> Vec<Step> {
 
 fn any(dice: &mut Dice, months: &mut u32) -> Step {
     let file = File {
-        last_day: [LastDay::True, LastDay::Earlier, LastDay::Missing][dice.below(3) as usize],
+        last_day: [LastDay::True, LastDay::Earlier, LastDay::LongAgo, LastDay::Missing][dice.below(4) as usize],
         numbers: [Numbers::Same, Numbers::Same, Numbers::New(1), Numbers::New(2), Numbers::NewForOneChild(3)][dice.below(5) as usize],
         frozen: dice.below(5) == 0,
+        without_payments: dice.below(2) == 0,
         overwrite: dice.below(2) == 0,
     };
     match dice.below(10) {
@@ -385,7 +427,7 @@ pub async fn clubs(seeds: impl IntoIterator<Item = u64>, patience: Duration) -> 
             let mut fewer = left.clone();
             fewer.remove(n);
             match told(&fewer).await {
-                Err(e) if format!("{e:#}").contains("PAID TWICE") => (left, why) = (fewer, e),
+                Err(e) if ["PAID TWICE", "NOBODY CHARGES"].iter().any(|w| format!("{e:#}").contains(w)) => (left, why) = (fewer, e),
                 _ => n += 1,
             }
         }

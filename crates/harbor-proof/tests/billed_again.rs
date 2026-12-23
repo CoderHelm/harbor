@@ -28,7 +28,7 @@ async fn each(ways: &[&[Step]]) -> Result<()> {
 /// Nothing is wrong with these files, so everybody pays every month exactly once.
 #[tokio::test]
 async fn the_same_files_change_nothing_however_often_they_come() -> Result<()> {
-    let mut club = Club::open().await?;
+    let mut club = Club::open(TRUE).await?;
     club.lives(&[Load(TRUE), Run, Load(TRUE.overwrites()), NextMonth, Load(TRUE), Run, Load(TRUE.overwrites()), Run, Nights(1)]).await?;
     club.paid_each_month_once().await?;
     club.proven().await
@@ -38,6 +38,27 @@ async fn the_same_files_change_nothing_however_often_they_come() -> Result<()> {
 async fn files_from_before_the_month_was_billed_come_before_the_first_run() -> Result<()> {
     let old = TRUE.day(LastDay::Earlier);
     each(&[&[Load(old), Run], &[Load(old.overwrites()), Run], &[Load(old), Load(TRUE), Run]]).await
+}
+
+/// Then only the last day could tell Harbor that the month was billed.
+#[tokio::test]
+async fn old_files_that_name_no_payments_come_before_the_first_run() -> Result<()> {
+    let old = TRUE.without_payments().day(LastDay::Earlier);
+    let older = TRUE.without_payments().day(LastDay::LongAgo);
+    each(&[&[Load(old), Run], &[Load(old.overwrites()), Run], &[Load(older), Run], &[Load(older), NextMonth, Run]]).await
+}
+
+#[tokio::test]
+async fn old_files_that_name_no_payments_come_after_a_run() -> Result<()> {
+    let old = TRUE.without_payments().day(LastDay::Earlier);
+    let older = TRUE.without_payments().day(LastDay::LongAgo);
+    each(&[
+        &[Run, Load(old), Run],
+        &[Run, Load(old.overwrites()), Run],
+        &[Run, Load(older.overwrites()), Run],
+        &[NextMonth, Run, Load(older.overwrites()), Run],
+    ])
+    .await
 }
 
 #[tokio::test]
