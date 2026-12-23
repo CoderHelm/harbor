@@ -57,15 +57,14 @@ function parts({ name, id, making }) {
       arn("logs", `log-group:/aws/*/${name}*`), arn("cloudwatch", `alarm:${name}-*`),
       arn("rds", `*:${name}`), arn("rds", `*:${name}-*`),
       arn("wafv2", `global/webacl/${name}/*`), cloudfront(`function/${name}-*`),
-      arn("ses", `configuration-set/${name}`), ...(id === "Hosted" ? [arn("ses", "identity/${HostedHost}")] : []),
+      // AWS's own things that a database and a firewall start from.
+      arn("rds", "*pg:default.*"), arn("rds", "og:default:*"), arn("wafv2", "global/managedruleset/*/*"),
+      ...(id === "Hosted" ? [arn("ses", "identity/${HostedHost}")] : []),
     ],
     buckets: [bucket(`${name}-release-*`), bucket(`${name}-files-*`), bucket(`${name}-kept-*`)],
     roles: iam(`role/${name}-*`),
     tagged, newlyTagged,
     always: [
-      // AWS's own things that a database and a firewall start from.
-      allow("rds:*", [arn("rds", "*pg:default.*"), arn("rds", "og:default:*")]),
-      allow("wafv2:*", arn("wafv2", "global/managedruleset/*/*")),
       // New parts of the network carry the tag from their first moment, and only then. A thing that is there cannot be given it.
       allow("ec2:CreateVpc", arn("ec2", "vpc/*"), { Condition: newlyTagged }),
       allow(creating.slice(1).map((a) => `ec2:${a}`), network, { Condition: newlyTagged }),
@@ -104,7 +103,9 @@ function parts({ name, id, making }) {
 function service(stage) {
   const at = forStage(stage), p = parts(at);
   return policy(
-    allow(["lambda", "sqs", "sns", "events", "logs", "cloudwatch", "rds", "wafv2", "cloudfront", "ses"].map((s) => `${s}:*`), p.named),
+    allow(["lambda", "sqs", "sns", "events", "logs", "cloudwatch", "rds", "wafv2", "cloudfront", ...(at.id === "Hosted" ? ["ses"] : [])].map((s) => `${s}:*`), p.named),
+    // How this stack's email is sent and where it is told what came back. Not the sending.
+    allow(["ses:*ConfigurationSet*", "ses:*ag*Resource"], arn("ses", `configuration-set/${at.name}`)),
     // The buckets themselves, and of what is in them only the program and the template.
     allow(["s3:CreateBucket", "s3:DeleteBucket*", "s3:GetBucket*", "s3:Get*Configuration", "s3:List*", "s3:PutBucket*", "s3:Put*Configuration", "s3:*agResource"], p.buckets),
     allow("s3:GetObject", [bucket(`${at.name}-release-*/*`), bucket("harbor-install-${AWS::AccountId}-*/*")]),

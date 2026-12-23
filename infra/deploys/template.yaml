@@ -204,7 +204,7 @@ Resources:
         Version: "2012-10-17"
         Statement:
           - Effect: Allow
-            Action: ["lambda:*", "sqs:*", "sns:*", "events:*", "logs:*", "cloudwatch:*", "rds:*", "wafv2:*", "cloudfront:*", "ses:*"]
+            Action: ["lambda:*", "sqs:*", "sns:*", "events:*", "logs:*", "cloudwatch:*", "rds:*", "wafv2:*", "cloudfront:*"]
             Resource:
               - { "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-*" }
               - { "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:harbor-demo-*" }
@@ -217,7 +217,12 @@ Resources:
               - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-demo-*" }
               - { "Fn::Sub": "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/webacl/harbor-demo/*" }
               - { "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/harbor-demo-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/harbor-demo" }
+              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*pg:default.*" }
+              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:og:default:*" }
+              - { "Fn::Sub": "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/managedruleset/*/*" }
+          - Effect: Allow
+            Action: ["ses:*ConfigurationSet*", "ses:*ag*Resource"]
+            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/harbor-demo" }]
           - Effect: Allow
             Action: ["s3:CreateBucket", "s3:DeleteBucket*", "s3:GetBucket*", "s3:Get*Configuration", "s3:List*", "s3:PutBucket*", "s3:Put*Configuration", "s3:*agResource"]
             Resource:
@@ -228,12 +233,6 @@ Resources:
             Action: "s3:GetObject"
             Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-demo-release-*/*" }, { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*/*" }]
           - { Effect: Allow, Action: ["ec2:*", "cognito-idp:*", "cloudfront:*", "acm:*"], Resource: ["*"], Condition: { StringEquals: { "aws:ResourceTag/harbor:install": "harbor-demo" } } }
-          - Effect: Allow
-            Action: "rds:*"
-            Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*pg:default.*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:og:default:*" }
-          - { Effect: Allow, Action: "wafv2:*", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/managedruleset/*/*" }] }
           - Effect: Allow
             Action: "ec2:CreateVpc"
             Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc/*" }]
@@ -484,8 +483,13 @@ Resources:
               - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-hosted-*" }
               - { "Fn::Sub": "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/webacl/harbor-hosted/*" }
               - { "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/harbor-hosted-*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/harbor-hosted" }
+              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*pg:default.*" }
+              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:og:default:*" }
+              - { "Fn::Sub": "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/managedruleset/*/*" }
               - { "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${HostedHost}" }
+          - Effect: Allow
+            Action: ["ses:*ConfigurationSet*", "ses:*ag*Resource"]
+            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/harbor-hosted" }]
           - Effect: Allow
             Action: ["s3:CreateBucket", "s3:DeleteBucket*", "s3:GetBucket*", "s3:Get*Configuration", "s3:List*", "s3:PutBucket*", "s3:Put*Configuration", "s3:*agResource"]
             Resource:
@@ -496,12 +500,6 @@ Resources:
             Action: "s3:GetObject"
             Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-hosted-release-*/*" }, { "Fn::Sub": "arn:${AWS::Partition}:s3:::harbor-install-${AWS::AccountId}-*/*" }]
           - { Effect: Allow, Action: ["ec2:*", "cognito-idp:*", "cloudfront:*", "acm:*"], Resource: ["*"], Condition: { StringEquals: { "aws:ResourceTag/harbor:install": "harbor-hosted" } } }
-          - Effect: Allow
-            Action: "rds:*"
-            Resource:
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*pg:default.*" }
-              - { "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:og:default:*" }
-          - { Effect: Allow, Action: "wafv2:*", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:global/managedruleset/*/*" }] }
           - Effect: Allow
             Action: "ec2:CreateVpc"
             Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc/*" }]

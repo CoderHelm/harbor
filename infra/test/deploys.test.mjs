@@ -244,6 +244,13 @@ test("the demo sends no email, and hosted sends from its own address only", () =
   for (const s of services(filled())) for (const [from, sends] of [[usual.HostedHost, s.stage === "hosted"], [usual.DemoHost, false], ["example.org", false]]) {
     assert.equal(may(s.parts, "ses:SendEmail", at("ses", `identity/${from}`)), sends, `${s.name}: ${from}`);
   }
+  // How it is sent is set up by the role that changes the stack, for that stack alone, and by nothing that runs in it.
+  for (const s of services(filled())) for (const action of ["ses:CreateConfigurationSet", "ses:PutConfigurationSetDeliveryOptions", "ses:UpdateConfigurationSetEventDestination", "ses:DeleteConfigurationSet", "ses:TagResource", "ses:ListTagsForResource"]) {
+    const set = (name) => at("ses", `configuration-set/${name}`);
+    assert.ok(s.can(action, set(s.name)), `${s.name}: ${action}`);
+    assert.ok(!s.can(action, set("other")) && !s.can(action, set(`${s.name}-other`)) && !may(s.parts, action, set(s.name)), `${s.name}: ${action}`);
+    assert.ok(!s.can("ses:SendEmail", set(s.name)), s.name);
+  }
 });
 
 test("everything fits what AWS takes, with long addresses", () => {
