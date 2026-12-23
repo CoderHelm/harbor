@@ -171,8 +171,8 @@ impl Mine {
     }
 
     pub async fn let_go(self) {
-        if let Err(e) = self.held_by.close().await {
-            tracing::warn!(run = %self.run, error = %e, "the connection that held a billing run did not close");
+        if let Err(e) = crate::db::let_go(self.held_by, key(self.run)).await {
+            tracing::warn!(run = %self.run, error = %e, "the connection that held a billing run did not end well");
         }
     }
 }
