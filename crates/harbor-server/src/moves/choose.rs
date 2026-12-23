@@ -130,7 +130,7 @@ pub fn narrow(checked: &Checked, chosen: &Chosen, out: &mut HashMap<&'static str
                     plans.extend(r.text("plan_id"));
                     clubs.extend(r.text("club_id"));
                 }
-                "payment_methods" if has(&comes, r.text("payer_person_id")) => clubs.extend(r.text("club_id")),
+                "payment_methods" | "invoices" | "payments" if has(&comes, r.text("payer_person_id")) => clubs.extend(r.text("club_id")),
                 "balances" if has(&comes, r.text("person_id")) => clubs.extend(r.text("club_id")),
                 _ => {}
             }
@@ -147,8 +147,8 @@ pub fn narrow(checked: &Checked, chosen: &Chosen, out: &mut HashMap<&'static str
                 "household_members" => has(&households, r.text("household_id")) && has(&comes, r.text("person_id")),
                 "relationships" => has(&comes, r.text("from_person_id")) && has(&comes, r.text("to_person_id")),
                 "memberships" => memberships.contains(r.id.as_str()),
-                "membership_people" | "freezes" => has(&memberships, r.text("membership_id")),
-                "payment_methods" => has(&comes, r.text("payer_person_id")),
+                "membership_people" | "freezes" | "price_changes" => has(&memberships, r.text("membership_id")),
+                "payment_methods" | "invoices" | "payments" => has(&comes, r.text("payer_person_id")),
                 // Classes come for a whole club, never for some of its members.
                 name if classes::kind(name).is_some() => false,
                 _ => has(&comes, r.text("person_id")),

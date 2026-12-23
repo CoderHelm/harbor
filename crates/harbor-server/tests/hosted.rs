@@ -11,10 +11,11 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, header};
 use common::{Client, Reply, actor, app, folder, with_key};
+use harbor::address::Address;
 use harbor::app::{App, Job, Work};
 use harbor::demo;
 use harbor::demo_memberships::WAITING;
-use harbor::hosted::front::{self, Address, Demo};
+use harbor::hosted::front::{self, Demo};
 use harbor::hosted::keeper::keep;
 use harbor::hosted::{Limits, Places};
 use harbor::imports::run_folder;
@@ -470,6 +471,29 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     end(&main).await;
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_made_up_address_gets_nobody_more_copies(pool: PgPool) {
+    let main = app(pool);
+    let small = Limits { ready: 3, from_one_address: 1, ..limits() };
+    keep(&main, &small, true).await.unwrap();
+    let demo = Demo::new(main.clone(), small, 2, 4);
+    let mut states = Vec::new();
+    // The edge writes the first over whatever a visitor sent. The second is a visitor's own idea.
+    for (edge, sent) in [("192.0.2.1", "192.0.2.1"), ("192.0.2.1", "10.0.0.1"), ("::ffff:192.0.2.1", "192.0.2.2"), ("192.0.2.2", "192.0.2.1")] {
+        let mut r = Request::post("/v1/demo")
+            .header("x-harbor-request", "1")
+            .header("x-forwarded-for", sent)
+            .header("x-harbor-address", edge)
+            .body(Body::empty())
+            .unwrap();
+        let from = Address::the_edge_says(r.headers());
+        r.extensions_mut().insert(from);
+        states.push(front::router(demo.clone()).oneshot(r).await.unwrap().status().as_u16());
+    }
+    assert_eq!(states, [200, 429, 429, 200]);
+    end(&main).await;
+}
+
 /// Every file in the store, by its key.
 fn stored(main: &App) -> Vec<String> {
     let harbor::files::Files::Folder(top) = &main.files else { unreachable!() };
@@ -508,7 +532,8 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     .await
     .unwrap();
     a.extra = key();
-    let paid = a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored" })).await;
+    let paid =
+        a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored", "more_than_owed": true, "again": true })).await;
     assert_eq!((paid.status.as_u16(), &paid.body["state"], &paid.body["taken_minor"]), (201, &json!("paid"), &json!(1234)), "{}", paid.body);
     let payment = id(&paid);
     a.extra = key();
@@ -569,7 +594,8 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     sqlx::query(add).bind(stripe).bind(club).execute(&of_a.pool).await.unwrap();
     sqlx::query("UPDATE billing.payment_method SET provider = 'stripe' WHERE account_id = $1 AND is_default").bind(account).execute(&of_a.pool).await.unwrap();
     a.extra = key();
-    let missed = a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored" })).await;
+    let missed =
+        a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored", "more_than_owed": true, "again": true })).await;
     assert_eq!((missed.status.as_u16(), &missed.body["state"], &missed.body["taken_minor"]), (201, &json!("missed"), &Value::Null), "{}", missed.body);
     assert!(missed.body["decline_text"].as_str().unwrap().contains("only the pretend provider"), "{}", missed.body);
     assert_eq!(stored(&main).len(), files.len());
@@ -611,8 +637,98 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     end(&main).await;
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn adyen_is_never_reached_from_a_copy(pool: PgPool) {
+    let main = App { work: Work::Queue, ..app(pool) };
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo, "192.0.2.1");
+    a.enter().await;
+    let copy = a.place(&main).await;
+    let key = || vec![("idempotency-key".to_string(), Uuid::now_v7().to_string())];
+    // Somebody who owes money and has nothing on its way.
+    let (payer, club): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT a.id, a.club_id FROM billing.account a JOIN platform.club c ON c.id = a.club_id
+         WHERE a.person_id IS NOT NULL AND billing.overdue(a.id, (now() AT TIME ZONE c.time_zone)::date + 1)
+             + coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'credit'), 0) > 0
+           AND EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id AND ended_at IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = a.id AND state IN ('sent', 'unknown', 'pending')) ORDER BY a.id LIMIT 1",
+    )
+    .fetch_one(&copy.pool)
+    .await
+    .unwrap();
+
+    // No account with it can be saved, whatever keys it names, neither here nor past the program.
+    a.extra = key();
+    let real = json!({ "provider": { "provider": "adyen", "key_name": "ours", "settings": { "merchant_account": "TidewaterCards" }, "on": true } });
+    let refused = a.send("POST", &format!("/v1/clubs/{club}/billing"), real).await;
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    let adyen = Uuid::now_v7();
+    let add = "INSERT INTO billing.provider_account (id, club_id, provider, key_name, settings) VALUES ($1, $2, 'adyen', 'ours', '{\"merchant_account\": \"TidewaterCards\"}')";
+    let error = sqlx::query(add).bind(adyen).bind(club).execute(&copy.pool).await.unwrap_err().to_string();
+    assert!(error.contains("cannot be changed in the demo"), "{error}");
+    let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.provider_account WHERE provider <> 'demo'").fetch_one(&copy.pool).await.unwrap();
+    assert_eq!(saved, 0);
+
+    // With one that got in all the same, each thing Harbor could ask it is refused before it leaves.
+    sqlx::query("ALTER TABLE billing.provider_account DISABLE TRIGGER closed_in_the_demo").execute(&copy.pool).await.unwrap();
+    sqlx::query(add).bind(adyen).bind(club).execute(&copy.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment_method SET provider = 'adyen', payer_ref = 'payer-' || id WHERE account_id IN (SELECT id FROM billing.account WHERE club_id = $1)")
+        .bind(club)
+        .execute(&copy.pool)
+        .await
+        .unwrap();
+    let only = "only the pretend provider";
+    let says = |v: &Value| v.as_str().is_some_and(|s| s.contains(only));
+
+    let tried = a.send("POST", &format!("/v1/billing/provider-accounts/{adyen}/test"), json!({})).await;
+    assert!(tried.status == 200 && tried.body["answer"] == "refused" && says(&tried.body["note"]), "{}", tried.body);
+
+    a.extra = key();
+    let looked = a.send("POST", &format!("/v1/clubs/{club}/proving"), json!({ "action": "start" })).await;
+    assert_eq!(looked.status, 202, "{}", looked.body);
+    let run: Uuid = sqlx::query_scalar("SELECT id FROM billing.proof_run WHERE state = 'running'").fetch_one(&copy.pool).await.unwrap();
+    job(&demo, &copy, Job::Prove(run)).await;
+    let (state, why): (String, Option<String>) =
+        sqlx::query_as("SELECT state, failure FROM billing.proof_run WHERE id = $1").bind(run).fetch_one(&copy.pool).await.unwrap();
+    assert!(state == "stopped" && why.as_deref().is_some_and(|w| w.contains(only)), "{state}: {why:?}");
+
+    a.extra = key();
+    let reader = json!({ "provider_account_id": adyen, "device": "V400m-100000001", "name": "Front desk" });
+    let reader = a.send("POST", &format!("/v1/clubs/{club}/terminals"), reader).await;
+    assert_eq!(reader.status, 201, "{}", reader.body);
+    a.extra = key();
+    let desk = json!({ "account_id": payer, "amount_minor": 100, "more_than_owed": true });
+    let desk = a.send("POST", &format!("/v1/terminals/{}/payments", id(&reader)), desk).await;
+    assert_eq!((desk.status.as_u16(), &desk.body["state"], &desk.body["taken_minor"]), (201, &json!("missed"), &Value::Null), "{}", desk.body);
+
+    a.extra = key();
+    let card = a.send("POST", &format!("/v1/billing/accounts/{payer}/methods"), json!({ "kind": "card" })).await;
+    assert!(card.status == 201 && card.body["state"] == "failed" && card.body["url"].is_null(), "{}", card.body);
+
+    // A link to pay is an address of Harbor itself, and no page of a provider opens from it.
+    a.extra = key();
+    let link = a.send("POST", &format!("/v1/billing/accounts/{payer}/pay-link"), json!({ "kind": "card" })).await;
+    assert_eq!(link.status, 201, "{}", link.body);
+    let (_, secret) = link.body["url"].as_str().unwrap().split_once("/pay#").unwrap();
+    a.extra.clear();
+    let page = a.send("POST", "/v1/method-links/open", json!({ "secret": secret })).await;
+    assert!(page.status == 200 && page.body["state"] == "failed" && page.body["url"].is_null(), "{}", page.body);
+
+    // Nobody can tell a copy that something was paid.
+    let notice = json!({ "live": "true", "notificationItems": [] }).to_string();
+    assert_eq!(a.raw("POST", &format!("/v1/payments/notices/{adyen}"), "application/json", notice.into_bytes()).await.status, 400);
+
+    let taken: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM billing.payment WHERE provider = 'adyen' AND state <> 'missed'").fetch_one(&copy.pool).await.unwrap();
+    assert_eq!(taken, 0);
+    let left: Vec<String> = stored(&main).into_iter().filter(|f| f.starts_with("payments/") && !f.starts_with("payments/demo/")).collect();
+    assert!(left.is_empty(), "{left:?}");
+    end(&main).await;
+}
+
 /// Tables that say who comes in and what they may do.
-const DOORS: [&str; 10] = [
+const DOORS: [&str; 11] = [
     "role",
     "role_grant",
     "group_rule",
@@ -624,6 +740,7 @@ const DOORS: [&str; 10] = [
     "api_key",
     // When somebody was last here is the one thing that changes.
     "(SELECT id, email, name, disabled_at, invited_to, asked, problem FROM platform.staff_user)",
+    "(SELECT * FROM members.app)",
 ];
 
 async fn doors(app: &App) -> Vec<Value> {
@@ -648,7 +765,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     let before = doors(&of_a).await;
     assert_eq!(doors(&of_b).await, before);
     let first = |at: usize| before[at][0]["id"].as_str().unwrap().to_string();
-    let (role, key, staff) = (first(0), first(8), first(9));
+    let (role, key, staff, site) = (first(0), first(8), first(9), first(10));
 
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut routes = Vec::new();
@@ -663,10 +780,10 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     for (name, asks, body) in &table {
         let asks = if let PersonOnly(inside) = asks { &**inside } else { asks };
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
-        // What a club decides about its billing and its move asks for the same, and can be tried in a copy. So can a new club.
+        // What a club decides about its billing and its move asks for the same, and can be tried in a copy. So can a
+        // new club, card readers and the test of a connection.
         if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _))
-            || path.starts_with("/v1/clubs/")
-            || path.starts_with("/v1/moves/")
+            || ["/v1/clubs/", "/v1/moves/", "/v1/terminals/", "/v1/billing/"].iter().any(|of| path.starts_with(of))
             || *name == "addClub"
         {
             continue;
@@ -676,6 +793,8 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
             &role
         } else if path.starts_with("/v1/keys") {
             &key
+        } else if path.starts_with("/v1/apps") {
+            &site
         } else {
             &staff
         };
@@ -706,6 +825,8 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         "UPDATE platform.staff_user SET disabled_at = now()",
         "UPDATE platform.sign_in_setting SET idle_minutes = 5",
         "UPDATE platform.api_key SET revoked_at = now()",
+        "UPDATE members.app SET origins = ARRAY['https://www.example.com']",
+        "DELETE FROM members.app",
     ] {
         let error = sqlx::query(sql).execute(&of_a.pool).await.unwrap_err().to_string();
         assert!(error.contains("cannot be changed in the demo"), "{sql}: {error}");
@@ -723,6 +844,63 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     let mut next = Visitor::new(&demo, "192.0.2.3");
     next.enter().await;
     assert_eq!(doors(&next.place(&main).await).await, before);
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_website_and_no_member_comes_into_a_copy(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo, "192.0.2.1");
+    a.enter().await;
+    let of_a = a.place(&main).await;
+    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club LIMIT 1").fetch_one(&of_a.pool).await.unwrap();
+    let site = "http://127.0.0.1:4620";
+
+    // The key every copy shows works in an install that is no demo.
+    demo::fill(&main, 12, false).await.unwrap();
+    let own = Client::new(&main).with("x-harbor-key", harbor::developer::demo::KEY).with("origin", site);
+    assert_eq!(own.get("/v1/public/clubs").await.status, 200);
+
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut asked: Vec<(String, String)> = ["email", "code", "person"].map(|p| ("POST".into(), format!("/v1/oauth/{p}"))).into();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        if path == "/v1/me" || ["/v1/me/", "/v1/public/", "/v1/oauth/"].iter().any(|p| path.starts_with(p)) {
+            let path = path.replace("{id}", NOBODY);
+            asked.push(("OPTIONS".into(), path.clone()));
+            asked.extend(methods.as_object().unwrap().keys().map(|m| (m.to_uppercase(), path.clone())));
+        }
+    }
+    assert!(asked.len() > 25, "{asked:?}");
+    asked.push(("GET".into(), "/elements/harbor.js".into()));
+    // From a club's own website there is no cookie. A visitor who tries it by hand has one.
+    let elsewhere = Visitor::new(&demo, "192.0.2.2");
+    for mut who in [a, elsewhere] {
+        who.extra = vec![("x-harbor-key".into(), harbor::developer::demo::KEY.into()), ("origin".into(), site.into())];
+        for (method, path) in &asked {
+            let reply = who.send(method, &format!("{path}?club_id={club}"), json!({ "email": "ada@example.com" })).await;
+            assert_eq!(reply.status, 403, "{method} {path}: {}", reply.body);
+            assert!(!reply.headers.contains_key("access-control-allow-origin"), "{method} {path}");
+        }
+        assert_eq!(who.get("/v1/reference").await.status, 200);
+    }
+    let left: i64 =
+        sqlx::query_scalar("SELECT (SELECT count(*) FROM members.attempt) + (SELECT count(*) FROM members.session)").fetch_one(&of_a.pool).await.unwrap();
+    assert_eq!(left, 0);
+    // Past that refusal, the database says no and a code has no way out.
+    let one = sqlx::query(
+        "INSERT INTO members.app (id, name, key, origins, redirects, scopes, made_by) SELECT gen_random_uuid(), 'x', 'hbp_x', origins, redirects, scopes, made_by FROM members.app",
+    );
+    assert!(one.execute(&of_a.pool).await.unwrap_err().to_string().contains("cannot be changed in the demo"));
+    let code = harbor::developer::mail::Code {
+        attempt: Uuid::now_v7(),
+        email: "ada@example.com".into(),
+        person: None,
+        app: "Tidewater".into(),
+        code: "ABCD2345".into(),
+    };
+    assert!(harbor::developer::mail::send_code(&of_a, &code).await.is_err());
     end(&main).await;
 }
 

@@ -222,7 +222,16 @@ impl Teams {
     pub async fn app(&self, team: Arc<Team>) -> Result<App> {
         let (pool, files) = self.pool(&team).await?;
         let directory = self.parts.directory.as_ref().map(|d| Arc::new(d.of_team(team.id)));
-        Ok(App { pool, files, sign_in: Arc::new(team.sign_in.clone()), directory, place: None, team: Some(team), ..self.parts.main.clone() })
+        Ok(App {
+            pool,
+            files,
+            sign_in: Arc::new(team.sign_in.clone()),
+            directory,
+            address: Some(team.origin.as_str().into()),
+            place: None,
+            team: Some(team),
+            ..self.parts.main.clone()
+        })
     }
 
     async fn pool(&self, team: &Team) -> Result<(PgPool, Files)> {

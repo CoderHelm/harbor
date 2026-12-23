@@ -11,19 +11,21 @@ use aws_sdk_eventbridge::types::PutEventsRequestEntry;
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::IntoResponse;
+use lambda_http::request::RequestContext;
 use lambda_runtime::{LambdaEvent, service_fn};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::sync::Mutex;
 
+use crate::address::{Address, COUNTED_AS};
 use crate::app::{App, Job, Work, router};
 use crate::db;
 use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
 use crate::events;
 use crate::files::{Files, TEAM_KINDS};
-use crate::hosted::front::{self, Address, Demo};
+use crate::hosted::front::{self, Demo};
 use crate::hosted::teams::address::Base;
 use crate::hosted::teams::front::Hostname;
 use crate::hosted::teams::operator::Ask;
@@ -194,6 +196,7 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
         // A function outside this network does it.
         directory: None,
         may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
+        address: var("HARBOR_URL").ok().map(Into::into),
         place: None,
         team: None,
     })
@@ -202,7 +205,10 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
 async fn api() -> Result<(), lambda_http::Error> {
     let (database, app) = open(2).await?;
     let edge = var("HARBOR_EDGE_KEY")?;
-    let routes = match base()? {
+    let base = base()?;
+    // The same condition as in the template, which gives the edge this function only then.
+    let edge_says = is_demo() || base.is_some();
+    let routes = match base {
         Some(base) => teams::front::router(teams(&database, app, base, 2, 8, false)?),
         None if is_demo() => front::router(Demo::new(app, Limits::default(), 2, 2)),
         None => router(app),
@@ -217,12 +223,21 @@ async fn api() -> Result<(), lambda_http::Error> {
             if let Err(e) = database.renew().await {
                 tracing::error!(error = %format!("{e:#}"), "the database pass could not be renewed");
             }
+            let gateway_saw = match request.extensions().get::<RequestContext>() {
+                Some(RequestContext::ApiGatewayV2(call)) => call.http.source_ip.as_deref(),
+                _ => None,
+            };
+            let from = if edge_says { Address::the_edge_says(request.headers()) } else { Address::behind_the_edge(request.headers(), gateway_saw) };
+            let answer = from.is_it(request.headers());
+            request.extensions_mut().insert(from);
             // Written by the edge over whatever the caller sent, and only the edge gets this far.
-            let from = request.headers().get("x-harbor-address").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-            request.extensions_mut().insert(Address(from));
             let host = request.headers().get("x-harbor-host").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
             request.extensions_mut().insert(Hostname(host));
-            next.run(request).await
+            let mut response = next.run(request).await;
+            if let Some(answer) = answer {
+                response.headers_mut().insert(COUNTED_AS, answer);
+            }
+            response
         }
     }));
     lambda_http::run(service).await

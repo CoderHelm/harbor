@@ -3,10 +3,12 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
-use harbor::app::{App, Job, Work, openapi, router};
+use harbor::address::Address;
+use harbor::app::{App, Job, Work, openapi, router, router_with};
+use harbor::developer::sample::Sample;
 use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
-use harbor::hosted::front::{self, Address, Demo};
+use harbor::hosted::front::{self, Demo};
 use harbor::hosted::teams::address::Base;
 use harbor::hosted::teams::front::Hostname;
 use harbor::hosted::teams::operator::Ask;
@@ -44,6 +46,12 @@ enum Command {
         store: Store,
         #[arg(long, env = "HARBOR_LISTEN", default_value = "127.0.0.1:4600")]
         listen: String,
+        /// Answer a club's website with invented classes, prices and bills. For building a website, never for a club.
+        #[arg(long, conflicts_with_all = ["demo", "teams"])]
+        sample_parts: bool,
+        /// The address people open Harbor at, such as https://harbor.example.com. Links are built from it.
+        #[arg(long, env = "HARBOR_URL")]
+        url: Option<String>,
         /// Run as a public demo: every visitor gets a copy of Tidewater, thrown away after three hours.
         /// Refused when the database holds a real club.
         #[arg(long)]
@@ -210,28 +218,42 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
         sign_in: Arc::new(sign_in),
         directory: Some(Arc::new(directory)),
         may_call: Arc::default(),
+        address: None,
         place: None,
         team: None,
     })
 }
 
+/// What every thread gets, the same as in the tests: .cargo/config.toml. The longest calls, such
+/// as an answer about a payment that settles a debt, need more than the usual 2 MB in a debug build.
+const STACK: usize = 8 * 1024 * 1024;
+
 fn main() -> anyhow::Result<()> {
+    std::thread::Builder::new().stack_size(STACK).spawn(start)?.join().map_err(|_| anyhow::anyhow!("Harbor stopped because of a fault"))?
+}
+
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(STACK).build()
+}
+
+fn start() -> anyhow::Result<()> {
     let logs = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("HARBOR_LOG").unwrap_or_else(|_| "info,sqlx=warn".into()))
         .with_writer(std::io::stderr);
     #[cfg(feature = "aws")]
     if std::env::var_os("AWS_LAMBDA_RUNTIME_API").is_some() {
         logs.json().without_time().init();
-        return tokio::runtime::Runtime::new()?.block_on(harbor::aws::run());
+        return runtime()?.block_on(harbor::aws::run());
     }
     logs.init();
-    tokio::runtime::Runtime::new()?.block_on(run(Cli::parse().command))
+    runtime()?.block_on(run(Cli::parse().command))
 }
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen, demo, teams, sign_up } => {
-            let app = open(&store, Work::Here).await?;
+        Command::Serve { store, listen, url, sample_parts, demo, teams, sign_up } => {
+            let mut app = open(&store, Work::Here).await?;
+            app.address = url.map(|u| Arc::from(u.trim_end_matches('/'))).filter(|u: &Arc<str>| !u.is_empty());
             db::migrate(&app.pool).await?;
             if demo {
                 return serve_demo(app, &listen).await;
@@ -270,7 +292,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                 }
             });
-            harbor::billing::runs::carry_on(&app).await?;
+            harbor::moving_payments::proving::carry_on(&app).await?;
             // A version published for a later day starts at midnight at its club, whether or not anybody is working then.
             let clock = app.clone();
             tokio::spawn(async move {
@@ -298,7 +320,10 @@ async fn run(command: Command) -> anyhow::Result<()> {
             }
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
-            axum::serve(listener, router(app)).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
+            let service = if sample_parts { router_with(app, Arc::new(Sample::default())) } else { router(app) };
+            axum::serve(listener, service.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                .with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() })
+                .await?;
         }
         Command::Teams { store, base, what } => {
             let ask = match what {
@@ -319,7 +344,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
         }
         Command::Demo { store, write, people, moving, mistakes } => {
             if let Some(path) = write {
-                write_folder(&path, &demo::tidewater(people, mistakes, chrono::Utc::now().date_naive()))?;
+                write_folder(&path, &demo::tidewater_now(people, mistakes))?;
                 println!("Wrote the files to {}.", path.display());
                 return Ok(());
             }
@@ -372,15 +397,7 @@ async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
     });
     let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("could not listen on {listen}"))?;
     tracing::info!("The demo is running at http://{}", listener.local_addr()?);
-    let routes = front::router(demo).layer(axum::middleware::from_fn(
-        |axum::extract::ConnectInfo(from): axum::extract::ConnectInfo<std::net::SocketAddr>,
-         mut request: axum::extract::Request,
-         next: axum::middleware::Next| async move {
-            request.extensions_mut().insert(Address(from.ip().to_string()));
-            next.run(request).await
-        },
-    ));
-    let service = routes.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let service = front::router(demo).into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, service).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
     Ok(())
 }

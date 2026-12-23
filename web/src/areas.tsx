@@ -1,11 +1,11 @@
 import type { ComponentType } from "react";
 import { HOSTED } from "./hosting";
 import { Activity } from "./pages/activity";
+import { PretendPage, PretendToPay, Stored } from "./pages/billing/account";
 import { Calendar, OneRelease, Releases, Reviews } from "./pages/content/going";
 import { Images } from "./pages/content/images";
 import { Paperwork, Prices, Rules, Sell, Website } from "./pages/content/lists";
 import { Entry } from "./pages/content/record";
-import { PretendPage, Stored } from "./pages/billing/account";
 import { InvoicePage, Invoices } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
 import { Owed } from "./pages/billing/owed";
@@ -14,6 +14,7 @@ import { RunPage } from "./pages/billing/run";
 import { SharePage } from "./pages/billing/share";
 import { Runs } from "./pages/billing/runs";
 import { Setup } from "./pages/billing/setup";
+import { DeveloperApp, Developers } from "./pages/developers";
 import { Member } from "./pages/member";
 import { Members } from "./pages/members";
 import { Coming } from "./pages/memberships/coming";
@@ -22,6 +23,7 @@ import { Increase, Increases } from "./pages/memberships/increases";
 import { Join } from "./pages/memberships/join";
 import { Import, MoveData } from "./pages/move";
 import { MoveOf } from "./pages/moving";
+import { MovingPayments } from "./pages/moving-payments";
 import { Classes } from "./pages/schedule/classes";
 import { Closures } from "./pages/schedule/closures";
 import { Coach } from "./pages/schedule/coach";
@@ -42,6 +44,9 @@ import { Today } from "./pages/today";
 import { Updates } from "./pages/updates";
 import { may, type Session } from "./session";
 
+/** This Harbor does not answer a club's own site or app, so it does not offer to let one in. */
+const NO_APPS = "noApps" in document.documentElement.dataset;
+
 /** The words of the black bar, in this order. One without a page is not shown. */
 const order = ["Today", "Schedule", "Members", "Billing", "Plans", "Website", "Settings"] as const;
 
@@ -58,7 +63,7 @@ export type Place = {
 };
 
 /** Every page of Harbor. A new one adds its line here: the two bars, the menu of a phone, the search and the address all read this list. */
-export const places: Place[] = [
+const all: Place[] = [
   { area: "Today", name: "Today", to: "/", page: Today, needs: ["people.read"], also: "overview home start" },
   { area: "Today", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], also: "coach teach own classes" },
   { area: "Schedule", name: "Classes", to: "/schedule", page: Classes, needs: ["schedule.read"], also: "timetable calendar week check in" },
@@ -71,7 +76,7 @@ export const places: Place[] = [
   { area: "Members", name: "Everyone", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find" },
   { area: "Members", name: "Coming changes", to: "/coming", page: Coming, needs: ["memberships.read"], also: "planned freezes leaving upcoming" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["people.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
-  { area: "Billing", name: "Runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage }, also: "bill month charge" },
+  { area: "Billing", name: "Runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, also: "bill month charge" },
   { area: "Billing", name: "Owed", to: "/owed", page: Owed, needs: ["billing.read"], also: "debt late failed payments declined" },
   { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, needs: ["billing.read"], inner: { ":id": InvoicePage }, also: "bills credit notes" },
   { area: "Billing", name: "Payments", to: "/payments", page: Payments, needs: ["billing.read"], also: "charges refunds money" },
@@ -89,14 +94,18 @@ export const places: Place[] = [
   { area: "Settings", name: "Users", to: "/settings/staff", page: Users, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite" },
   { area: "Settings", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", name: "Sign-in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
-  { area: "Settings", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs developers" },
+  { area: "Settings", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs" },
   { area: "Settings", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import, "club/:id/*": MoveOf }, also: "import export files copy download" },
+  { area: "Settings", name: "Developers", to: "/developers", page: Developers, needs: ["settings.manage"], inner: { ":id": DeveloperApp }, also: "api website app keys react" },
+  { area: "Settings", name: "Moving payments", to: "/moving-payments", page: MovingPayments, needs: ["billing.read"], inner: { ":view": MovingPayments }, also: "cards switch provider old system charge import" },
   { area: "Settings", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   ...(HOSTED ? [{ area: "Settings" as const, name: "Your organization", to: "/settings/team", page: YourTeam, needs: ["settings.manage"], also: "address delete close leave" }] : []),
   // Whoever runs a server with many teams updates it, and may be let in to help.
   HOSTED ? { area: "Settings", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
     : { area: "Settings", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
 ];
+
+export const places = all.filter((p) => !(NO_APPS && p.to === "/developers"));
 
 /** The areas and pages somebody may use. */
 export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && may(session, p.needs)) })).filter((a) => a.pages.length > 0);

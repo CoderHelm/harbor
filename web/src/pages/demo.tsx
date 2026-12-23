@@ -27,7 +27,7 @@ export function DemoBar({ name }: { name: string }) {
   const client = useQueryClient();
   const go = useNavigate();
   // Who may come in is the same in every copy, and the server refuses to change it.
-  const looking = /^\/(settings|updates)(\/|$)/.test(useLocation().pathname);
+  const looking = /^\/(settings|developers|updates)(\/|$)/.test(useLocation().pathname);
   const visit = useQuery({ queryKey: ["visit"], queryFn: () => read("/v1/demo") as Promise<Visit>, staleTime: Infinity });
   const [problem, setProblem] = useState<string>();
   const ends = visit.data?.ends_at;

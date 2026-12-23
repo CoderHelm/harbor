@@ -26,6 +26,7 @@ use crate::{copy, db, demo};
 
 /// Taken from the team as it is now.
 const NOW: &[&str] = &[
+    "members.app",
     "platform.api_key",
     "platform.audit_log",
     "platform.group_rule",
@@ -372,6 +373,10 @@ impl Teams {
         let tables: Vec<&str> = NOW.iter().chain(if from_us { SESSIONS } else { &[] }).copied().collect();
         let old = db::connect(self.owner(&team.database), 2).await?;
         let mut tx = into.begin().await?;
+        // A member who signed out since would be signed in again, so all of them sign in anew.
+        for sql in ["DELETE FROM members.token", "DELETE FROM members.session", "DELETE FROM members.attempt"] {
+            sqlx::query(sql).execute(&mut *tx).await?;
+        }
         let kept = async {
             if invented && from_us {
                 ensure!(!has_begun(&old).await?, "the team has clubs, people or words of its own by now");

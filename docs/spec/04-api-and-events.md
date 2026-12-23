@@ -5,12 +5,13 @@
 | Subject | Rule |
 | --- | --- |
 | Address | Every route starts with `/v1`. JSON in and out. The description is served at `/v1/openapi.json` and generated from the code |
-| Who is calling | A staff session cookie, or a key in `X-Api-Key`. Member tokens arrive with member sign-in |
+| Who is calling | A staff session cookie, a secret key in `X-Api-Key`, a publishable key in `X-Harbor-Key` for `/v1/public`, or a member's token for `/v1/me`. See [developers](11-developers.md) |
 | Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer. Whatever moves money or changes what somebody owes is refused with `400` and `key_needed` when it has no key. The answer is kept for a day without its secrets: a gift card's code or an address to store a card is in the first answer only, and a repeat has `null` there and `shown_once` |
 | Record versions | A read returns `ETag`. A change sends it back in `If-Match`. A stale version gets `412` |
-| Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault |
+| Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault. When another request holds the same records for ten seconds, the answer is `409` and nothing was changed: send it again |
 | Lists | `limit` and `after`. The answer carries `next` when there is more |
 | Formats | Times in ISO 8601 UTC, dates as `YYYY-MM-DD`, money as `amount_minor` and `currency` |
+| Limits | Routes for other sites count requests and answer with `RateLimit` and `RateLimit-Policy`, and `429` with `Retry-After` over the limit |
 | Compatibility | Within `/v1` fields are only added. Removing or changing one needs `/v2`, with the old version kept for at least twelve months |
 
 Every change goes through these routes, so there is one path to audit.
@@ -37,7 +38,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `export.read` | Taking all data out |
 | `audit.read` | Reading the audit log |
 | `staff.manage` | Inviting staff and giving roles, never more than one holds |
-| `settings.manage` | Sign-in providers, keys, session times, updates and how a club bills |
+| `settings.manage` | Sign-in providers, keys, websites and apps, session times, updates and how a club bills |
 
 The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, and `prove_again` for the most serious actions.
 
@@ -71,6 +72,7 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 - Delivery is at least once. A reader ignores an `id` it has handled.
 - Order is not promised. A reader keeps the highest `sequence` it has applied for a subject and drops anything older.
 - An event carries ids and the names of fields that changed. It carries no name, email, address or card detail. A reader that needs more asks the API with its own key.
+- The kind of `actor` is `provider` when a payment provider reported what happened, and `harbor` when Harbor did it by itself. Neither has an id. The audit log has the name of the provider.
 - A version of an event only gains optional fields.
 - An import writes one `import.finished` event, and not one per row. A reader that needs the rows asks for an export or reads the API.
 

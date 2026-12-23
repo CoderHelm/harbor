@@ -88,7 +88,7 @@ const MATCHES: &str = "
     OR ($5 = 'none' AND NOT EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.person_id = p.id))
     OR ($5 = 'owes' AND p.id IN (SELECT a.person_id FROM billing.account a JOIN billing.ledger_entry l ON l.account_id = a.id
         WHERE l.ledger_code = 'receivable' GROUP BY a.id HAVING sum(l.amount_minor) > 0))
-    OR ($5 = 'no_guardian' AND p.status = 'active' AND p.birth_date > current_date - interval '18 years'
+    OR ($5 = 'no_guardian' AND p.status = 'active' AND p.id IN (SELECT person_id FROM people.adult_now WHERE NOT adult)
         AND NOT EXISTS (SELECT 1 FROM people.relationship WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= current_date)))
     OR ($5 IN ('no_payment_method', 'nobody_covered', 'ending_soon') AND p.id IN (SELECT a.person_id FROM billing.account a
         JOIN memberships.membership m ON m.account_id = a.id JOIN catalog.plan pl ON pl.id = m.plan_id
@@ -300,6 +300,10 @@ pub struct Profile {
     pub last_name: String,
     pub preferred_name: Option<String>,
     pub birth_date: Option<NaiveDate>,
+    /// What staff said when there is no birth date. Null when nobody said anything.
+    pub adult_said: Option<bool>,
+    /// Whether they count as an adult today: by the birth date, else by what staff said, else by the rest of the record.
+    pub adult: bool,
     pub category: Option<String>,
     pub home_club_id: Option<Uuid>,
     pub home_club: Option<String>,
@@ -330,7 +334,7 @@ pub async fn now(db: &mut PgConnection, id: Uuid) -> Result<Uuid> {
 
 async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile> {
     let sql = format!(
-        "SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.category, p.home_club_id,
+        "SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.adult_said, people.is_adult(p) AS adult, p.category, p.home_club_id,
            (SELECT name FROM platform.club WHERE id = p.home_club_id) AS home_club, p.status, p.joined_on, p.version
          FROM people.person p WHERE p.id = $1 {}",
         if lock { "FOR UPDATE" } else { "" }
@@ -463,9 +467,8 @@ fn flags(who: &Profile, memberships: &[Membership], accounts: &[Account], ties: 
         let amount = harbor_core::money::format(a.owes_minor, &a.currency);
         add("stop", "owes", format!("Owes {amount} {} at {}.", a.currency, a.club));
     }
-    let child = who.birth_date.and_then(|b| age(b, today)).is_some_and(|a| a < 18);
-    if child && !ties.iter().any(|t| !t.holds && t.rights.iter().any(|r| r == "sign_for")) {
-        add("warn", "no_guardian", "Under 18 with nobody recorded who can sign for them.".into());
+    if !who.adult && !ties.iter().any(|t| !t.holds && t.rights.iter().any(|r| r == "sign_for")) {
+        add("warn", "no_guardian", "A child with nobody recorded who can sign for them.".into());
     }
     for m in memberships.iter().map(|m| (&m.terms, &m.freezes)) {
         let (t, freezes) = m;
@@ -686,7 +689,7 @@ fn differences(before: &Profile, after: &Profile) -> Result<(Fields, Fields)> {
     let (Value::Object(a), Value::Object(b)) = (serde_json::to_value(before)?, serde_json::to_value(after)?) else {
         return Ok(Default::default());
     };
-    let differs = |k: &String| k != "version" && k != "home_club_id" && a.get(k) != b.get(k);
+    let differs = |k: &String| !["version", "home_club_id", "adult"].contains(&k.as_str()) && a.get(k) != b.get(k);
     let pick = |m: &Fields| m.iter().filter(|(k, _)| differs(k)).map(|(k, v)| (k.clone(), v.clone())).collect::<Fields>();
     Ok((pick(&a), pick(&b)))
 }

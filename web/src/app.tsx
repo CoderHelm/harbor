@@ -6,6 +6,8 @@ import { areasFor, placeOf, places } from "./areas";
 import { useClub } from "./club";
 import { frontDoor, HOSTED, HOSTING } from "./hosting";
 import { Palette } from "./palette";
+import { PayLink } from "./pages/pay-link";
+import { WhoCharges } from "./pages/who-charges";
 import { Asleep, DEMO, DemoBar, Welcome } from "./pages/demo";
 import { Front, NoTeam } from "./pages/front";
 import { Closed, Door } from "./pages/settings/door";
@@ -22,6 +24,7 @@ export function App() {
   if (HOSTING === "front") return <Front />;
   if (HOSTING && !HOSTED) return <NoTeam />;
   if (pathname === "/sign-in") return DEMO ? <Welcome /> : <SignIn />;
+  if (pathname === "/pay") return <PayLink />;
   return <SignedIn />;
 }
 
@@ -77,6 +80,7 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
       {!here?.alone && <Bars session={session} onFind={() => setFinding(true)} />}
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
+        {here?.area === "Billing" && <WhoCharges />}
         <Routes>
           {places.flatMap((p) => [
             <Route key={p.to} path={p.to} element={p.to === "/" && !areas.some((a) => a.pages.includes(p)) && areas[0] ? <Navigate to={areas[0].pages[0]!.to} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,

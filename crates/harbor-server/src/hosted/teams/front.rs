@@ -21,10 +21,13 @@ use uuid::Uuid;
 use super::address::Host;
 use super::making::New;
 use super::{Found, Teams, own, person};
-use crate::app::{App, dress, on, routes};
+use crate::address::Address;
+use crate::app::{App, dress, on_with_sites, routes};
 use crate::auth::{self, SAME_SITE_HEADER, hash, secret};
+use crate::developer::shelf::Shown;
+use crate::developer::{elements, parts};
 use crate::error::{Error, Result};
-use crate::hosted::front::{Address, cookie_named, from};
+use crate::hosted::front::{cookie_named, from};
 use crate::mail::{self, Mail};
 use crate::web;
 
@@ -38,6 +41,7 @@ pub const OPEN: &[&str] = &[
     "activities",
     "activity-groups",
     "appointments",
+    "apps",
     "audit-log",
     "billing",
     "blocks",
@@ -68,10 +72,13 @@ pub const OPEN: &[&str] = &[
     "membership-changes",
     "membership-choices",
     "memberships",
+    "method-links",
     "moves",
     "my-day",
+    "old-payments",
     "openapi.json",
     "overview",
+    "pages",
     "payments",
     "payroll",
     "payroll.csv",
@@ -79,8 +86,10 @@ pub const OPEN: &[&str] = &[
     "plans",
     "price-increases",
     "programs",
+    "public",
     "published",
     "qualifications",
+    "reference",
     "relationships",
     "rentals",
     "roles",
@@ -91,11 +100,13 @@ pub const OPEN: &[&str] = &[
     "sign-in",
     "spaces",
     "staff",
+    "switch-exceptions",
     "team-members",
     "teams",
+    "terminals",
 ];
-/// Whoever runs the server updates it, for all teams at once.
-pub const CLOSED: &[&str] = &["updates"];
+/// Whoever runs the server updates it, for all teams at once. Members do not sign in to a team yet.
+pub const CLOSED: &[&str] = &["me", "oauth", "updates"];
 
 const LINK_LASTS: Duration = Duration::minutes(20);
 const STAYS: Duration = Duration::hours(12);
@@ -108,12 +119,14 @@ const LINKS_FROM_ONE: i64 = 20;
 struct Front {
     teams: Arc<Teams>,
     routes: Router<App>,
+    /// What answers a team's own site. The same for every team, and told which one it is about each time.
+    parts: parts::Shared,
 }
 type Shared = State<Arc<Front>>;
 
 pub fn router(teams: Arc<Teams>) -> Router {
     let calls = teams.parts.main.may_call.clone();
-    let front = Arc::new(Front { teams, routes: routes() });
+    let front = Arc::new(Front { teams, routes: routes(), parts: Arc::new(Shown) });
     let own = Router::new()
         .route("/v1/health", get(|| async { Json(json!({ "version": crate::version() })) }))
         .route("/v1/hosting/start", get(start))
@@ -171,16 +184,21 @@ async fn pass_on(front: &Front, host: &str, mut request: Request) -> Result<Resp
             return Ok(page);
         }
     };
-    let Some(area) = path.strip_prefix("/v1/").map(|p| p.split('/').next().unwrap_or_default()) else { return Ok(web::marked_page(request.uri(), "team")) };
+    let Some(area) = path.strip_prefix("/v1/").map(|p| p.split('/').next().unwrap_or_default()) else {
+        return Ok(match path.strip_prefix("/elements/") {
+            Some(name) => elements::file(Path(name.into())).await,
+            None => web::team_page(request.uri(), front.parts.ready()),
+        });
+    };
     if area == "team" {
         let span = tracing::info_span!("request", team = %team.address);
         return own::answer(teams, team, request).instrument(span).await;
     }
     if !OPEN.contains(&area) {
-        return Err(if CLOSED.contains(&area) {
-            Error::forbidden("Harbor is kept up to date for you here, for everybody at once.")
-        } else {
-            Error::not_found("page")
+        return Err(match area {
+            "me" | "oauth" => Error::forbidden("Members cannot sign in here yet."),
+            _ if CLOSED.contains(&area) => Error::forbidden("Harbor is kept up to date for you here, for everybody at once."),
+            _ => Error::not_found("page"),
         });
     }
     let people_may_change = !request.method().is_safe() && (area == "staff" || path == "/v1/session/return");
@@ -190,7 +208,7 @@ async fn pass_on(front: &Front, host: &str, mut request: Request) -> Result<Resp
         let app = teams.app(team).await?;
         request.extensions_mut().insert(app.clone());
         // The answer is always one, because a router turns every failure into an answer.
-        let answer = on(front.routes.clone(), app.clone()).oneshot(request).await.unwrap_or_else(|never| match never {});
+        let answer = on_with_sites(front.routes.clone(), app.clone(), front.parts.clone()).oneshot(request).await.unwrap_or_else(|never| match never {});
         if answer.status().is_success() {
             teams.used(id).await?;
             if people_may_change && let Err(e) = teams.note_people(&app).await {

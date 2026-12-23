@@ -6,35 +6,16 @@ mod town;
 
 use std::collections::{BTreeSet, HashMap};
 
-use common::{Browser, Client, actor, app, folder};
+use common::{Browser, Client, Described, actor, app, described, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Both, May, Nothing, PersonOnly, SignedIn};
+use routes::Asks::{Any, Both, ItsOwnKey, May, Nothing, PersonOnly, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use town::{Town, at, id};
 use uuid::Uuid;
-
-/// Every route there is: its method, path and name.
-fn spec() -> Vec<(String, String, String)> {
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut all = Vec::new();
-    for (path, methods) in spec["paths"].as_object().unwrap() {
-        for (method, about) in methods.as_object().unwrap() {
-            let filled = path.split('/').map(|part| match part {
-                "{day}" => "2030-01-07",
-                "{width}" => "320",
-                part if part.starts_with('{') && part.ends_with('}') => NOBODY,
-                part => part,
-            });
-            let path = filled.collect::<Vec<_>>().join("/");
-            all.push((method.to_uppercase(), path, about["operationId"].as_str().unwrap().to_string()));
-        }
-    }
-    all
-}
 
 /// What a line asks for, with or without the rest of it being for people only.
 fn inside(asks: &Asks) -> &Asks {
@@ -52,14 +33,17 @@ async fn someone(app: &App, name: &str, permissions: &[&str]) -> Browser {
 async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     let app = app(pool);
     Browser::staff(&app, "ada@example.com", &[]).await;
-    let (table, spec) = (routes::all(), spec());
+    let (table, spec) = (routes::all(), described());
     let known: BTreeSet<&str> = table.iter().map(|r| r.0).collect();
-    let there: BTreeSet<&str> = spec.iter().map(|r| r.2.as_str()).collect();
+    let there: BTreeSet<&str> = spec.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(known.len(), table.len(), "a route has two lines in tests/routes");
     let forgotten: Vec<_> = there.difference(&known).collect();
     assert!(forgotten.is_empty(), "say in tests/routes what these ask of their caller, as docs/routes.md describes: {forgotten:?}");
     let gone: Vec<_> = known.difference(&there).collect();
     assert!(gone.is_empty(), "these are in tests/routes and nowhere else: {gone:?}");
+    let open: BTreeSet<&str> = spec.iter().filter(|r| r.open).map(|r| r.name.as_str()).collect();
+    let for_anyone: BTreeSet<&str> = table.iter().filter(|r| r.1 == Nothing).map(|r| r.0).collect();
+    assert_eq!(open, for_anyone, "a route that needs nobody signed in says security(()) beside its path and Nothing in tests/routes");
 
     let club = Uuid::now_v7();
     sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater North', 'America/New_York', 'USD', 'US')")
@@ -94,17 +78,22 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             none_of.insert(*list, someone(&app, &name, &without).await);
         }
     }
-    let guest = Browser::new(&app);
+    let (guest, everyone) = (Browser::new(&app), someone(&app, "with everything", auth::PERMISSIONS).await);
     // A key that was given all there is.
     let key = common::with_key(&app, auth::PERMISSIONS).await;
     for (name, asks, body) in &table {
         let (asks, person_only) = (inside(asks), matches!(asks, PersonOnly(_)));
-        let (method, path, _) = spec.iter().find(|r| r.2 == *name).unwrap();
+        let Described { method, path, .. } = spec.iter().find(|r| r.name == *name).unwrap();
         let path = &body.as_str().map_or(path.clone(), |q| format!("{path}?{q}"));
         let ask = async |b: &Browser| b.send(method, path, Some(1), (method != "GET").then(|| body.clone())).await;
         let r = ask(&guest).await;
         if *asks == Nothing {
             assert_ne!(r.body["type"], "signed_out", "{name}");
+            continue;
+        }
+        if *asks == ItsOwnKey {
+            let staff = ask(&everyone).await;
+            assert_eq!((r.status.as_u16(), staff.status.as_u16()), (401, 401), "{name} without a key of its own");
             continue;
         }
         assert_eq!((r.status.as_u16(), &r.body["type"]), (401, &json!("signed_out")), "{name} without signing in");
@@ -158,7 +147,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 18] = [
+const BESIDE: [&str; 24] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
@@ -182,6 +171,14 @@ const BESIDE: [&str; 18] = [
     "/v1/payments/notices/{id}",
     // The description itself, which is public.
     "/v1/openapi.json",
+    // The pages where a member signs in, tried in developers.rs.
+    "/v1/oauth/email",
+    "/v1/oauth/code",
+    "/v1/oauth/person",
+    // The reference made from the description, and files for a club's own pages. All public.
+    "/v1/reference",
+    "/v1/pages/{file}",
+    "/elements/{file}",
     // Everything that does not exist.
     "/v1/{*rest}",
 ];

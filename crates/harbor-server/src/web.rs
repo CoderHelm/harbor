@@ -1,28 +1,38 @@
 //! The back office, built into the program.
 
+use axum::Extension;
 use axum::http::{StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use rust_embed::Embed;
+
+use crate::developer::parts::Shared;
 
 #[derive(Embed)]
 #[folder = "../../web/dist"]
 #[allow_missing = true]
 struct Built;
 
-pub async fn page(uri: Uri) -> Response {
-    serve(&uri, "")
+/// Tells the back office to leave out what a club's own site or app needs.
+const NO_APPS: &str = "data-no-apps ";
+
+pub async fn page(parts: Option<Extension<Shared>>, uri: Uri) -> Response {
+    serve(&uri, if parts.is_some_and(|p| p.ready()) { "" } else { NO_APPS })
 }
 
 /// The same pages, told that they are the demo.
 pub fn demo_page(uri: &Uri) -> Response {
-    serve(uri, "data-demo ")
+    serve(uri, &format!("data-demo {NO_APPS}"))
 }
 
-/// The same pages on a server with many teams, told what is at the address they were opened at.
+/// The page of one team on a server with many. `apps` is whether it answers a club's own site or app.
+pub(crate) fn team_page(uri: &Uri, apps: bool) -> Response {
+    serve(uri, &format!("data-hosting=\"team\" {}", if apps { "" } else { NO_APPS }))
+}
+
+/// The same pages where no team answers, told what is at the address they were opened at.
 pub(crate) fn marked_page(uri: &Uri, hosting: &'static str) -> Response {
     let mark = match hosting {
         "" => "",
-        "team" => "data-hosting=\"team\" ",
         "front" => "data-hosting=\"front\" ",
         "closed" => "data-hosting=\"closed\" ",
         "updating" => "data-hosting=\"updating\" ",
@@ -45,9 +55,25 @@ fn serve(uri: &Uri, mark: &str) -> Response {
     }
     match Built::get("index.html") {
         Some(file) => {
-            let html = String::from_utf8_lossy(&file.data).replacen("<html ", &format!("<html {mark}"), 1);
+            let html = told(&String::from_utf8_lossy(&file.data), mark);
             ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], html).into_response()
         }
         None => (StatusCode::NOT_FOUND, "The back office is not built into this program. Run: npm --prefix web run build").into_response(),
+    }
+}
+
+fn told(html: &str, mark: &str) -> String {
+    html.replacen("<html ", &format!("<html {mark}"), 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NO_APPS, told};
+
+    #[test]
+    fn a_page_is_told_what_to_leave_out() {
+        let page = "<!doctype html><html lang=\"en\">";
+        assert_eq!(told(page, ""), page);
+        assert_eq!(told(page, NO_APPS), "<!doctype html><html data-no-apps lang=\"en\">");
     }
 }

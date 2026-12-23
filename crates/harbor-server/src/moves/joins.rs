@@ -178,13 +178,30 @@ pub async fn first_bills(db: &mut PgConnection, club: Uuid, since: DateTime<Utc>
 pub async fn owed_now(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -> Result<Vec<Owed>> {
     let club = settings::club(db, club).await?;
     let today = club.today;
-    let owed = owed::owed(db, club.id, today, Since::LastBilled, Some(memberships)).await?;
+    let owed = owed::owed(db, club.id, today, Since::AnySystem, Some(memberships)).await?;
     Ok(owed.into_iter().filter(|o| o.from <= today).collect())
 }
 
 /// Records what the previous system billed, where Harbor keeps what it billed itself.
 pub async fn billed_there(tx: &mut PgConnection, membership_id: Uuid, from: NaiveDate, to: NaiveDate, source: &str, why: &str) -> Result<()> {
     owed::billed_before(tx, owed::Before { membership_id, from, to, billed_by: source, reference: Some(why), amount_minor: None }).await?;
+    Ok(())
+}
+
+/// Ends what was said about bills that fell due, since after another switch it has to be asked again.
+pub async fn forget_due(tx: &mut PgConnection, move_id: Uuid, club: Uuid, turn: Uuid, people: bool) -> Result<()> {
+    sqlx::query(
+        "UPDATE platform.move_reason r SET ended_at = now() FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
+         WHERE r.move_id = $1 AND r.about = 'due' AND r.ended_at IS NULL AND m.id::text = split_part(r.key, ' ', 1) AND m.club_id = $2
+           AND CASE WHEN $4 THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $3 AND h.person_id = a.person_id)
+             ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.club_id = $2 AND h.person_id = a.person_id AND h.ended_at IS NULL) END",
+    )
+    .bind(move_id)
+    .bind(club)
+    .bind(turn)
+    .bind(people)
+    .execute(tx)
+    .await?;
     Ok(())
 }
 
@@ -258,7 +275,8 @@ pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: 
 }
 
 /// Payers with a charge that has left Harbor and is not settled. It may be taken at any moment. For some people it
-/// is everyone who pays a part of what they have, also a company or a parent who is not one of them.
+/// is everyone who pays a part of what they have, also a company or a parent who is not one of them. A page to pay
+/// on is such a charge from before the provider is asked for it until it is known to be closed.
 pub async fn open_charges(db: &mut PgConnection, club: Uuid, turn: Option<Uuid>) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
         "SELECT DISTINCT coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') FROM billing.payment y JOIN billing.account a ON a.id = y.account_id
@@ -317,17 +335,23 @@ impl PayerReady {
     }
 }
 
-/// Every active payer of a club, also of a part of a bill. Nothing here asks the payment provider, so nobody is `matched` yet.
+/// Every active payer of a club, also of a part of a bill. One who pays with several is only `matched` when all of them are.
 pub async fn payers(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<Vec<PayerReady>> {
     Ok(sqlx::query_as(
-        "SELECT w.payer AS id, w.person_id, w.name, CASE WHEN w.collect = 'invoice' THEN 'invoice' WHEN t.id IS NULL THEN 'missing' ELSE 'unproven' END AS state, t.label,
-           r.reason, r.actor ->> 'name' AS reason_by
-         FROM (SELECT DISTINCT w.payer, w.account_id, w.person_id, w.name, w.sorted_by, w.collect FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id
-             JOIN catalog.plan c ON c.id = m.plan_id WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= (SELECT platform.today($1))) AND c.billing_cadence <> 'once'
-               AND (SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on IS NULL) > 0) w
-         LEFT JOIN billing.payment_method t ON t.account_id = w.account_id AND t.is_default AND t.ended_at IS NULL AND (t.expires_on IS NULL OR t.expires_on >= (SELECT platform.today($1))) AND w.collect <> 'invoice'
+        "WITH paid AS (
+           SELECT w.payer, w.account_id, w.person_id, w.name, w.sorted_by, w.collect, CASE WHEN w.own THEN (billing.pays_with(w.membership_id)).method_id ELSE u.id END AS method_id
+           FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
+             LEFT JOIN billing.payment_method u ON u.account_id = w.account_id AND u.is_default AND billing.usable(u, billing.today($1))
+           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= billing.today($1)) AND c.billing_cadence <> 'once'
+             AND ((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on IS NULL) > 0
+               OR EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.membership_id = m.id AND b.amount_minor > 0 AND (b.ends_on IS NULL OR b.ends_on >= billing.today($1)))))
+         SELECT w.payer AS id, w.person_id, w.name, w.state, w.label, r.reason, r.actor ->> 'name' AS reason_by
+         FROM (SELECT DISTINCT ON (p.payer, p.account_id) p.*, t.label,
+             CASE WHEN p.collect = 'invoice' THEN 'invoice' WHEN t.id IS NULL THEN 'missing' WHEN t.proof = 'matched' THEN 'matched' ELSE 'unproven' END AS state
+           FROM paid p LEFT JOIN billing.payment_method t ON t.id = p.method_id AND p.collect <> 'invoice'
+           ORDER BY p.payer, p.account_id, t.id IS NOT NULL, t.proof = 'matched' NULLS FIRST, t.id) w
          LEFT JOIN platform.move_reason r ON r.move_id = $2 AND r.about = 'payer' AND r.key = w.payer::text AND r.ended_at IS NULL
-         ORDER BY t.id IS NOT NULL, w.sorted_by, w.payer",
+         ORDER BY w.state <> 'missing', w.sorted_by, w.payer",
     )
     .bind(club)
     .bind(move_id)

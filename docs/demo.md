@@ -44,8 +44,9 @@ The same can be done in the CloudFormation console with `Demo` set to `on`, and 
 
 They come in as the invented general manager, and can become a club manager, someone at the front desk or a coach to see what each role shows. They can do what those can, except these:
 
-- Change who comes in. Users, roles, sign-in, API keys and updates can be looked at. Harbor refuses every change to them, and so does the database of the copy.
+- Change who comes in. Users, roles, sign-in, API keys, websites and apps, and updates can be looked at. Harbor refuses every change to them, and so does the database of the copy.
 - Sign in as anyone who is not invented.
+- Use a copy from another website or app. The publishable key a visitor sees there opens nothing, no member can sign in, and no code is sent.
 - Send anything out. No event, message or call leaves a copy.
 - Move real money. The next section says what billing does.
 - Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, one image up to 5 MB, and a copy takes 10 imports, 10 exports, 10 images and 10 files to compare a billing run with.
@@ -61,6 +62,7 @@ All of it can be tried, with the pretend provider. No real card is ever asked fo
 | Payment provider | Only the pretend one. Others are not in the list, choosing one is refused, and the database of the copy refuses it as well |
 | Charges and refunds | The pretend provider answers inside the program and keeps its books in the copy's own files. A question for any other provider is refused before it is sent |
 | Storing a card | A page asks how the card should behave, and never for a number |
+| Links to pay, card readers and the test of a connection | Work with the pretend provider where it has them. It has no card readers. For any other provider the answer is that the demo takes no real money |
 | Provider keys | There are none. A demo on AWS has neither the secret for them nor the function that calls providers |
 | Notices from providers | Only a visitor's own browser reaches their copy, so a provider's notice is turned away |
 | Billing runs | A visitor can look at, start, pause and finish one. The worker does it inside the copy |

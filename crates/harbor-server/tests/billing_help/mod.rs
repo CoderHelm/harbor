@@ -1,6 +1,8 @@
 //! A club with members to bill, and ways to look at what became of the money.
 #![allow(dead_code, clippy::unwrap_used)]
 
+use std::panic::Location;
+
 use axum::http::StatusCode;
 use chrono::{Datelike, Days, Months, NaiveDate};
 use harbor::app::App;
@@ -98,6 +100,8 @@ pub async fn club(app: App, name: &str, tokens: &[&str]) -> World {
     assert_eq!(done.state, "done", "{:?}", done.failure);
     let pool = app.pool.clone();
     let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = $1").bind(format!("Tidewater {name}")).fetch_one(&pool).await.unwrap();
+    // These clubs are Harbor's from the start.
+    sqlx::query("DELETE FROM platform.run_by WHERE club_id = $1").bind(club).execute(&pool).await.unwrap();
     let accounts: Vec<Uuid> = sqlx::query_scalar(
         "SELECT a.id FROM billing.account a JOIN people.person p ON p.id = a.person_id WHERE a.club_id = $1 ORDER BY length(p.first_name), p.first_name",
     )
@@ -123,17 +127,25 @@ impl World {
         send(&self.desk, method, path, body, None).await
     }
 
-    /// The same, for something that has to work.
-    pub async fn done(&self, method: &str, path: &str, body: Value) -> Value {
-        let r = self.ask(method, path, body).await;
-        assert!(r.status.is_success(), "{method} {path}: {} {}", r.status, r.body);
-        r.body
+    /// The same, for something that has to work. The address stays out of a failure, since it can name an account. The place of the call says enough.
+    #[track_caller]
+    pub fn done<'a>(&'a self, method: &'a str, path: &'a str, body: Value) -> impl Future<Output = Value> + 'a {
+        let at = Location::caller();
+        async move {
+            let r = self.ask(method, path, body).await;
+            assert!(r.status.is_success(), "{method} at {at}: {} {}", r.status, r.body);
+            r.body
+        }
     }
 
-    pub async fn get(&self, path: &str) -> Value {
-        let r = self.desk.get(path).await;
-        assert!(r.status.is_success(), "{path}: {} {}", r.status, r.body);
-        r.body
+    #[track_caller]
+    pub fn get<'a>(&'a self, path: &'a str) -> impl Future<Output = Value> + 'a {
+        let at = Location::caller();
+        async move {
+            let r = self.desk.get(path).await;
+            assert!(r.status.is_success(), "GET at {at}: {} {}", r.status, r.body);
+            r.body
+        }
     }
 
     /// Works a month out and says it may be billed, without billing it.
@@ -255,7 +267,7 @@ impl World {
     }
 
     pub async fn notice(&self, about: About, id: &str) -> StatusCode {
-        let body = serde_json::to_vec(&Notice { id: id.into(), kind: "test".into(), about }).unwrap();
+        let body = serde_json::to_vec(&Notice { id: id.into(), kind: "test".into(), about, seen: Default::default() }).unwrap();
         let signature = self.sign(&body).await;
         self.raw_notice(body, &signature).await
     }
@@ -308,6 +320,7 @@ pub fn dispute(id: Uuid, amount_minor: i64, state: &str) -> About {
         amount_minor,
         state: state.into(),
         reason: Some("not recognized".into()),
+        code: None,
     }
 }
 

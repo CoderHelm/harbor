@@ -24,14 +24,24 @@ Tables marked **built** exist. The others are the agreed shape for whoever build
 | `household`, `household_member` | People who share a home, and each person in it | built |
 | `relationship_kind`, `relationship` | A kind of tie, and one person's standing toward another with its rights | built |
 | `person_note` | A note staff wrote | built |
-| `login_identity`, `login_invite` | A member's login, and an invitation to take over a profile | |
 | `person_merge` | Two records of one person made one: both as they were, what was chosen, who did it and why | built |
 | `company`, `company_agreement`, `company_employee` | A company and where its bills go, what it agreed to pay, and a person on its list | built |
 | `person_field`, `person_field_value` | A field the club adds, and its values | |
-| `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built. Buying is checked today, the others wait for the areas they belong to |
+| `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built. Buying and signing in are checked today, the others wait for the areas they belong to |
 | `consent` | A yes or no to contact | |
 
 Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
+
+### Members on other sites
+
+Kept in the schema `members`. See [developers](11-developers.md).
+
+| Table | One row is | |
+| --- | --- | --- |
+| `app` | A website or phone app the club lets in, with its publishable key and allowed origins | built |
+| `attempt` | One visit to the sign-in page | built |
+| `session`, `token` | A member signed in through one app, and its tokens, stored as hashes | built |
+| `rate` | How often somebody called in one minute or hour | built |
 
 ### Catalog
 
@@ -91,6 +101,9 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `run`, `run_item`, `comparison` | A monthly run, one payer in it, and a run held against another system's file | built |
 | `installment_plan`, `installment`, `gift_card`, `gift_card_move` | Ways of paying over time and ahead | built |
 | `debt_step`, `debt_case`, `debt_step_done`, `write_off` | A club's steps, an unpaid balance, each step taken, and a debt given up | built |
+| `payment_failure` | Why a payment did not work or came back, and what follows | built |
+| `method_link` | A link with which a payer stores a way to pay, or pays what is due | built |
+| `agreement` | What a payer agreed to before a way to pay was stored, in the words they saw. It never changes | built |
 | `provider_account`, `provider_ask`, `provider_notice`, `method_setup` | A payment provider, what it was asked, what it sent, and a page to store a card | built |
 | `payout`, `payout_line`, `deposit`, `deposit_payment` | What reached the bank | built |
 | `order`, `order_line`, `terminal`, `drawer_count`, `stock_item`, `stock_movement` | Sales at the front desk | |

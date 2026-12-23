@@ -19,7 +19,10 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "person.created": return "Added";
     case "person.updated": return "Changed";
     case "note.added": return "Wrote a note about";
+    case "person.adult_said": return `${after.adult_said == null ? "Took back whether they are an adult" : after.adult_said ? "Said they are an adult" : "Said they are a child"}. ${after.reason}${own ? "" : ":"}`;
     case "session.started": return "Signed in";
+    case "member.signed_in": return own ? "Signed in" : "Member sign-in:";
+    case "member.signed_out": return own ? "Signed out" : "Member sign-out:";
     case "import.started": return "Sent files to move in";
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "export.started": return "Took a copy of everything";

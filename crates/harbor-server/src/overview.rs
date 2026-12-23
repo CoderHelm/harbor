@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Result};
+use crate::moving_payments::nobody::{self, NobodyCharges};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Totals {
@@ -53,6 +54,8 @@ pub struct Overview {
     pub months: Vec<Month>,
     /// Only what needs someone. Empty when all is well.
     pub attention: Vec<Attention>,
+    /// Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well.
+    pub nobody_charges: Vec<NobodyCharges>,
 }
 
 /// How the clubs stand today.
@@ -93,13 +96,14 @@ pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Ove
            WHERE m.state = 'active' AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND p.billing_cadence <> 'once' AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = m.account_id AND is_default)
              AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0)
          UNION ALL SELECT 'nobody_covered', count(*) FROM memberships.membership m WHERE m.state IN ('active', 'frozen') AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND NOT EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id)
-         UNION ALL SELECT 'no_guardian', count(*) FROM people.person p WHERE p.status = 'active' AND people.at_clubs(p.id, $1) AND p.birth_date > current_date - interval '18 years'
+         UNION ALL SELECT 'no_guardian', count(*) FROM people.person p WHERE p.status = 'active' AND people.at_clubs(p.id, $1) AND p.id IN (SELECT person_id FROM people.adult_now WHERE NOT adult)
            AND NOT EXISTS (SELECT 1 FROM people.relationship WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= current_date))
          UNION ALL SELECT 'endless_freeze', count(DISTINCT person_id) FROM memberships.endless_freeze WHERE $1::uuid[] IS NULL OR club_id = ANY($1)
          UNION ALL SELECT 'ending_soon', count(*) FROM memberships.membership WHERE state = 'active' AND ends_on BETWEEN current_date AND current_date + 30 AND ($1::uuid[] IS NULL OR club_id = ANY($1))",
     ).bind(&mine).fetch_all(&app.pool).await?;
     let attention = counts.into_iter().filter(|c| c.1 > 0).map(|(code, count)| Attention { code, count }).collect();
-    Ok(Json(Overview { totals, clubs, months, attention }))
+    let nobody_charges = nobody::found(&mut *app.pool.acquire().await?, None).await?;
+    Ok(Json(Overview { totals, clubs, months, attention, nobody_charges }))
 }
 
 #[derive(Serialize, FromRow, ToSchema)]

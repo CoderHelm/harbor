@@ -23,7 +23,10 @@ const FREE: &[&str] = &[
     "POST /v1/billing/runs",
     "POST /v1/billing/runs/{id}/comparisons",
     "POST /v1/billing/setups/{id}/pretend",
+    "POST /v1/payments/{id}/pretend",
     "POST /v1/payments/{id}/ask",
+    "POST /v1/payments/{id}/found",
+    "POST /v1/payments/{id}/let-go",
     "POST /v1/payments/{id}/looked",
     "POST /v1/price-increases",
     // A person can be booked or enrolled once, and a booking cancelled once.
@@ -35,6 +38,10 @@ const FREE: &[&str] = &[
     "POST /v1/enrolments/{id}/cancel",
     "POST /v1/programs/{id}/enrolments",
     "POST /v1/schedule/sessions/{id}/attendance",
+    "POST /v1/me/bookings",
+    "DELETE /v1/me/bookings/{id}",
+    // Each code and each refresh token works once.
+    "POST /v1/oauth/token",
     // Moving a club. These find what the first one made or did, or write the same again, and none of them charges.
     "POST /v1/moves",
     "PUT /v1/moves/{id}",
@@ -59,7 +66,24 @@ const FREE: &[&str] = &[
     "POST /v1/moves/{id}/turns/{turn}/stop",
     "PUT /v1/moves/{id}/turns/{turn}/unbilled",
     "PUT /v1/feeds/{source}",
+    // Looking at stored ways to pay and asking for new ones. The provider is asked, and nobody is charged.
+    "POST /v1/billing/provider-accounts/{id}/test",
+    "POST /v1/clubs/{id}/method-links",
+    "POST /v1/clubs/{id}/moving/exceptions",
+    "POST /v1/clubs/{id}/moving/stored-file",
+    "POST /v1/clubs/{id}/proving",
+    "POST /v1/clubs/{id}/proving/fix",
+    "POST /v1/clubs/{id}/terminals",
+    "POST /v1/method-links/back",
+    "POST /v1/method-links/open",
+    // The second one takes the place of the first, and only the provider's answer moves money.
+    "POST /v1/billing/accounts/{id}/pay-link",
+    "POST /v1/method-links/read",
+    "DELETE /v1/switch-exceptions/{id}",
+    "DELETE /v1/terminals/{id}",
     // Nothing is written.
+    "POST /v1/me/memberships/quote",
+    "POST /v1/me/memberships/{id}/changes/preview",
     "POST /v1/billing/splits/preview",
     "POST /v1/content/{id}/check",
     "POST /v1/content/{id}/preview",
@@ -83,6 +107,15 @@ const FREE: &[&str] = &[
     "POST /v1/content/{id}/publish",
     "POST /v1/content/{id}/restore",
     // No money.
+    "POST /v1/apps",
+    "PUT /v1/apps/{id}",
+    "DELETE /v1/apps/{id}",
+    "PATCH /v1/me",
+    "DELETE /v1/me/sessions/{id}",
+    "POST /v1/me/sign-links",
+    "POST /v1/oauth/revoke",
+    "PUT /v1/people/{id}/adult",
+    "DELETE /v1/people/{id}/sign-ins",
     "POST /v1/clubs",
     "POST /v1/help",
     "DELETE /v1/help",
@@ -184,6 +217,13 @@ const FREE: &[&str] = &[
 const NO_SECRET: &[(&str, &str)] = &[
     ("ContentFound", "code"),
     ("Export", "url"),
+    // Where a member pays. A repeat gets the same page again, so nobody pays on two.
+    ("JoinedPlan", "pay_url"),
+    ("Page", "url"),
+    // The answer with a member's tokens is never kept.
+    ("Tokens", "access_token"),
+    ("Tokens", "refresh_token"),
+    ("HomeAddress", "postal_code"),
     ("LedgerAccount", "code"),
     ("LedgerAccount", "export_code"),
     ("PlanAccounting", "ledger_code"),
@@ -192,7 +232,6 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("Settings", "default_ledger_code"),
     ("Settings", "fee_ledger_code"),
     ("TaxCategory", "code"),
-    // Where the browser goes to sign in. That request has no key and its answer is never kept, and only the browser that asked can come back.
     ("Trip", "url"),
 ];
 
@@ -218,7 +257,8 @@ fn every_change_says_whether_it_needs_a_key() {
 async fn without_a_key_no_money_moves(pool: PgPool) {
     let app = app(pool);
     let desk = with_person(&app, harbor::auth::PERMISSIONS).await;
-    for (method, path) in NEEDS_KEY {
+    // Those of members are tried in developers.rs, with a member.
+    for (method, path) in NEEDS_KEY.iter().filter(|r| !r.1.starts_with("/v1/me/")) {
         let part = |p: &str| if p.starts_with('{') { "0190a000-0000-7000-8000-000000000000".to_string() } else { p.to_string() };
         let path = path.split('/').map(part).collect::<Vec<_>>().join("/");
         let desk = || Client { app: app.clone(), headers: desk.headers.clone() };
@@ -308,5 +348,5 @@ fn a_secret_in_an_answer_is_marked() {
         }
     }
     assert_eq!(open, Vec::<String>::new(), "make it a change::Secret, so it is not kept with the answer");
-    assert_eq!(marked, 5);
+    assert_eq!(marked, 8);
 }

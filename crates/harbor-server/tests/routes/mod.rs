@@ -3,8 +3,10 @@
 mod back_office;
 mod billing;
 mod content;
+mod developer;
 mod memberships;
 mod moves;
+mod payments;
 mod schedule;
 
 use serde_json::Value;
@@ -16,6 +18,8 @@ pub const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
 pub enum Asks {
     /// Works for anyone, signed in or not.
     Nothing,
+    /// A member's token or the key of a website. What staff may do opens nothing here.
+    ItsOwnKey,
     /// Anyone who is signed in, about themselves.
     SignedIn,
     /// Any role at all.
@@ -50,7 +54,19 @@ pub enum Where {
 pub type Route = (&'static str, Asks, Value);
 
 pub fn all() -> Vec<Route> {
-    [back_office::routes(), billing::routes(), content::routes(), memberships::routes(), moves::routes(), schedule::routes()].into_iter().flatten().collect()
+    [
+        back_office::routes(),
+        billing::routes(),
+        content::routes(),
+        developer::routes(),
+        memberships::routes(),
+        moves::routes(),
+        payments::routes(),
+        schedule::routes(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn none() -> Value {

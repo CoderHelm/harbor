@@ -242,11 +242,19 @@ impl Teams {
     pub async fn tidy_all(&self) -> anyhow::Result<()> {
         let open: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.team WHERE state = 'open' ORDER BY id").fetch_all(self.main()).await?;
         for id in open {
-            if self.parts.main.work == Work::Queue {
-                self.parts.main.files.put(&jobs::place(id), serde_json::to_vec(&Job::Tidy)?).await?;
-            } else if let Some(team) = self.open(id).await? {
-                self.app(team).await?.run(Job::Tidy, None).await?;
+            // What goes wrong at one team is no reason to leave the others out.
+            if let Err(e) = Box::pin(self.tidy(id)).await {
+                tracing::error!(team = %id, error = %e, "the regular work of a team did not end");
             }
+        }
+        Ok(())
+    }
+
+    async fn tidy(&self, id: Uuid) -> anyhow::Result<()> {
+        if self.parts.main.work == Work::Queue {
+            self.parts.main.files.put(&jobs::place(id), serde_json::to_vec(&Job::Tidy)?).await?;
+        } else if let Some(team) = self.open(id).await? {
+            self.app(team).await?.run(Job::Tidy, None).await?;
         }
         Ok(())
     }

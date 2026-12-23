@@ -439,14 +439,22 @@ async fn another_site_cannot_do_anything_with_a_session(pool: PgPool) {
     let cookie = format!("harbor={}", admin.token());
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut asked = 0;
-    for (path, methods) in spec["paths"].as_object().unwrap() {
+    // These are opened with the secret of a link, and never look at who is signed in.
+    let by_secret = ["/v1/method-links/read", "/v1/method-links/open", "/v1/method-links/back", "/v1/method-links/way-back"];
+    for (path, methods) in spec["paths"].as_object().unwrap().iter().filter(|p| !by_secret.contains(&p.0.as_str())) {
+        // How an app trades its own codes. It takes no session.
+        if path.starts_with("/v1/oauth/") {
+            continue;
+        }
+        // A member's own routes do not look at a session at all.
+        let refused = if path == "/v1/me" || path.starts_with("/v1/me/") { 401 } else { 403 };
         let path = path.replace("{id}", &id).replace("{rule}", &id);
         for method in methods.as_object().unwrap().keys().filter(|m| *m != "get") {
             let r = Client::new(&app)
                 .with("cookie", &cookie)
                 .send(&method.to_uppercase(), &path, Some(json!({ "token": "x", "state": "x", "purpose": "sign_in", "address": HOME })))
                 .await;
-            assert_eq!(r.status, 403, "{method} {path}");
+            assert_eq!(r.status, refused, "{method} {path}");
             asked += 1;
         }
     }

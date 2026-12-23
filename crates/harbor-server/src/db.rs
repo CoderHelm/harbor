@@ -36,6 +36,12 @@ pub async fn grant(pool: &PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// From here on this transaction waits at most ten seconds for what somebody else holds, and then
+/// refuses. A request on AWS ends after half a minute, so without this nobody would hear why.
+pub(crate) async fn not_long(tx: &mut sqlx::PgConnection) -> sqlx::Result<()> {
+    sqlx::query("SET LOCAL lock_timeout = '10s'").execute(tx).await.map(drop)
+}
+
 /// The same for another user, such as the one that belongs to one team. The name comes from this program.
 pub(crate) async fn grant_to(pool: &PgPool, user: &str) -> anyhow::Result<()> {
     sqlx::raw_sql(fixed(include_str!("grants.sql").replace("harbor_app", user))).execute(pool).await.context("the program's user could not be let in")?;

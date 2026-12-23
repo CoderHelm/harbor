@@ -16,10 +16,10 @@ use axum::http::{Request, header};
 use common::provider::{self, CLIENT, Provider};
 use common::{Client, Reply, actor, folder, shape};
 use futures_util::future::join_all;
+use harbor::address::Address;
 use harbor::app::{App, Job, Work};
 use harbor::directory::{self, Accounts, Answer, Directory, Keep, Question, Trouble, TroubleKind};
 use harbor::files::Files;
-use harbor::hosted::front::Address;
 use harbor::hosted::teams::address::Base;
 use harbor::hosted::teams::front::{self, Hostname};
 use harbor::hosted::teams::operator::{Ask, Told};
@@ -28,7 +28,7 @@ use harbor::imports::run_folder;
 use harbor::signin::PasswordPage;
 use harbor::{auth, db};
 use http_body_util::BodyExt;
-use routes::Asks::Nothing;
+use routes::Asks::{ItsOwnKey, Nothing};
 use routes::NOBODY;
 use serde_json::{Value, json};
 use sqlx::migrate::Migrator;
@@ -404,6 +404,8 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     let all: Vec<String> = auth::PERMISSIONS.iter().map(|p| p.to_string()).collect();
     let key = auth::create_key(&s.app("tidewater").await.pool, "everything", &all).await.unwrap();
 
+    let (site, _) = website(&s.app("tidewater").await, "https://www.example.com").await;
+
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut there = BTreeMap::new();
     for (path, methods) in spec["paths"].as_object().unwrap() {
@@ -415,7 +417,7 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     let (mut session, mut by_key) = (s.visitor(), s.visitor());
     session.jars.insert(format!("saltmarsh.{BASE}"), a.cookies_of("tidewater"));
     for v in [&mut session, &mut by_key] {
-        v.extra = vec![("if-match".into(), "\"1\"".into())];
+        v.extra = vec![("if-match".into(), "\"1\"".into()), ("x-harbor-key".into(), site.clone())];
     }
     by_key.extra.push(("x-api-key".into(), key));
     let before = everything(&s.app("saltmarsh").await.pool).await;
@@ -429,7 +431,13 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
         let body = (method != "GET").then_some(body);
         for v in [&mut session, &mut by_key] {
             let r = v.at("saltmarsh").send(method, &path, body.clone()).await;
-            assert_eq!((r.status.as_u16(), &r.body["type"]), (401, &json!("signed_out")), "{name}: {}", r.body);
+            let refused = match asks {
+                // Members do not sign in to a team yet.
+                ItsOwnKey if path.starts_with("/v1/me") => (403, "forbidden"),
+                ItsOwnKey => (401, "key_unknown"),
+                _ => (401, "signed_out"),
+            };
+            assert_eq!((r.status.as_u16(), &r.body["type"]), (refused.0, &json!(refused.1)), "{name}: {}", r.body);
             // The front door and an address of nobody have none of these at all.
             for host in [BASE, "nobody", "tidewater.saltmarsh.app.example.com", "example.com", ""] {
                 v.host = if host == "nobody" { format!("nobody.{BASE}") } else { host.into() };
@@ -448,10 +456,121 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     s.end().await;
 }
 
+/// A team's own website, and its publishable key.
+async fn website(app: &App, origin: &str) -> (String, Uuid) {
+    let (id, key) = (Uuid::now_v7(), format!("hbp_{}", auth::secret()));
+    sqlx::query("INSERT INTO members.app (id, name, key, origins, scopes, made_by) VALUES ($1, 'Website', $2, ARRAY[$3], ARRAY['profile'], '{}')")
+        .bind(id)
+        .bind(&key)
+        .bind(origin)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    (key, id)
+}
+
+/// Somebody signed in on that website, as the sign-in page leaves it. Gives the access token.
+async fn member(app: &App, website: Uuid) -> String {
+    let (session, token) = (Uuid::now_v7(), auth::secret());
+    sqlx::query(
+        "INSERT INTO members.session (id, app_id, person_id, email, scopes, code_hash, code_expires_at, code_used_at, redirect, challenge, expires_at)
+         SELECT $1, $2, p.id, 'robin@example.com', ARRAY['profile'], $3, now(), now(), 'https://www.example.com', 'x', now() + interval '1 day' FROM people.person p LIMIT 1",
+    )
+    .bind(session)
+    .bind(website)
+    .bind(auth::hash(&token))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO members.token (hash, session_id, kind, expires_at) VALUES ($1, $2, 'access', now() + interval '1 hour')")
+        .bind(auth::hash(&token))
+        .bind(session)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    token
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_key_of_a_website_and_a_member_open_only_their_own_team(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut a = s.team("tidewater", "ada@example.com").await;
+    s.team("saltmarsh", "ben@example.com").await;
+    let (of_a, of_b) = (s.app("tidewater").await, s.app("saltmarsh").await);
+    bring(&of_a, "Alderton").await;
+    bring(&of_b, "Birchwood").await;
+    for (app, name) in [(&of_a, "Tidewater North"), (&of_b, "Saltmarsh East")] {
+        sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, $2, 'Europe/Amsterdam', 'EUR', 'NL')")
+            .bind(Uuid::now_v7())
+            .bind(name)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    let site = json!({ "name": "Website", "origins": ["https://www.example.com"], "scopes": ["profile"] });
+    let made = a.at("tidewater").post("/v1/apps", site).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let key_of_a = made.body["key"].as_str().unwrap().to_string();
+    let (key_of_b, _) = website(&of_b, "https://www.example.org").await;
+
+    let with = |key: &str, origin: Option<&str>| {
+        let mut v = s.visitor();
+        v.extra = [("x-harbor-key", Some(key)), ("origin", origin)].into_iter().filter_map(|(n, v)| Some((n.into(), v?.into()))).collect();
+        v
+    };
+    for (key, origin, own, other, sees) in [
+        (&key_of_a, "https://www.example.com", "tidewater", "saltmarsh", "Tidewater North"),
+        (&key_of_b, "https://www.example.org", "saltmarsh", "tidewater", "Saltmarsh East"),
+    ] {
+        let r = with(key, Some(origin)).at(own).get("/v1/public/clubs").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.headers["access-control-allow-origin"], origin);
+        let text = r.body.to_string();
+        let others = ["Tidewater North", "Saltmarsh East"].into_iter().filter(|n| *n != sees && text.contains(n)).count();
+        assert!(text.contains(sees) && others == 0, "{text}");
+        assert_eq!(with(key, Some(origin)).at(own).send("OPTIONS", "/v1/public/clubs", None).await.status, 204);
+
+        // At the other team neither the key nor the site it is on is known.
+        let r = with(key, None).at(other).get("/v1/public/clubs").await;
+        assert_eq!((r.status.as_u16(), &r.body["type"]), (401, &json!("key_unknown")));
+        for method in ["GET", "OPTIONS"] {
+            let r = with(key, Some(origin)).at(other).send(method, "/v1/public/clubs", None).await;
+            assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("origin_refused")), "{method}");
+            assert!(!r.headers.contains_key("access-control-allow-origin"));
+        }
+        for host in [BASE, "nobody"] {
+            assert_eq!(with(key, None).at(host).get("/v1/public/clubs").await.status, 404, "{host}");
+        }
+    }
+
+    // The reference says what every Harbor can do. It names no team, and is not at an address of nobody.
+    let mut v = s.visitor();
+    for path in ["/v1/reference", "/v1/openapi.json"] {
+        let (one, two) = (v.at("tidewater").get(path).await, v.at("saltmarsh").get(path).await);
+        assert_eq!((one.status.as_u16(), two.status.as_u16(), one.bytes == two.bytes), (200, 200, true), "{path}");
+        assert!(!String::from_utf8_lossy(&one.bytes).contains("Tidewater North"));
+        assert_eq!(v.at("nobody").get(path).await.status, 404);
+    }
+    assert_eq!(v.at("tidewater").get("/elements/nothing.js").await.status, 404);
+
+    // Members do not sign in to a team yet, and the wall behind that stands by itself.
+    let id: Uuid = made.body["id"].as_str().unwrap().parse().unwrap();
+    let token = member(&of_a, id).await;
+    v.extra = vec![("authorization".into(), format!("Bearer {token}"))];
+    for host in ["tidewater", "saltmarsh"] {
+        for path in ["/v1/me", "/v1/oauth/authorize"] {
+            assert_eq!(v.at(host).get(path).await.status, 403, "{path} at {host}");
+        }
+    }
+    let me = async |app: &App| Client::new(app).with("authorization", &format!("Bearer {token}")).get("/v1/me").await.status.as_u16();
+    assert_eq!((me(&of_a).await, me(&of_b).await), (200, 401));
+    s.end().await;
+}
+
 /// How many rows each table has.
 async fn everything(pool: &PgPool) -> Vec<(String, i64)> {
     let tables: Vec<String> =
-        sqlx::query_scalar("SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname IN ('platform', 'people', 'catalog', 'memberships', 'billing', 'bookings') ORDER BY 1")
+        sqlx::query_scalar("SELECT format('%I.%I', schemaname, tablename) FROM pg_tables WHERE schemaname IN ('platform', 'people', 'catalog', 'members', 'memberships', 'billing', 'bookings') ORDER BY 1")
             .fetch_all(pool)
             .await
             .unwrap();
@@ -1140,10 +1259,104 @@ async fn no_payment_provider_can_be_switched_on_for_a_team(pool: PgPool) {
     a.extra.clear();
     let shown = a.get(&billing).await;
     assert_eq!((shown.status.as_u16(), &shown.body["provider_kinds"]), (200, &json!([])), "{}", shown.body);
-    assert_eq!(a.post(&format!("/v1/payments/notices/{NOBODY}"), json!({})).await.status, 404);
     // Not even one that somebody puts in the database: nothing is asked of a provider.
     let app = s.app("tidewater").await;
     assert!(app.files.put("payments/asks/x.json", vec![]).await.is_err());
+    let account = Uuid::now_v7();
+    let mut b = s.team("lakeside", "ben@example.com").await;
+    sqlx::query("INSERT INTO billing.provider_account (id, club_id, provider, name, kinds, key_name, settings, state) VALUES ($1, $2::text::uuid, 'adyen', 'Cards', '{card}', 'tidewater', '{\"merchant_account\":\"TidewaterCards\"}', 'on')")
+        .bind(account)
+        .bind(club.body["id"].as_str().unwrap())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    // A notice is refused before anything is looked up, at the team it names and at the other one alike.
+    let other = s.app("lakeside").await;
+    let before = (everything(&app.pool).await, everything(&other.pool).await);
+    let mut said = Vec::new();
+    for (host, id) in [("tidewater", account.to_string()), ("lakeside", account.to_string()), ("lakeside", NOBODY.to_string())] {
+        let v = if host == "tidewater" { &mut a } else { &mut b };
+        let r = v.at(host).post(&format!("/v1/payments/notices/{id}"), json!({ "notificationItems": [] })).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        said.push(r.body["detail"].clone());
+    }
+    assert!(said.iter().all(|s| *s == said[0]) && said[0].as_str().unwrap().contains("not switched on here yet"), "{said:?}");
+    assert_eq!((everything(&app.pool).await, everything(&other.pool).await), before);
+    s.end().await;
+}
+
+/// Links are built from this, also those that nobody at the team's own address asked for.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_link_leads_to_the_address_of_its_own_team(pool: PgPool) {
+    let main = App { address: Some("https://app.example.com".into()), ..common::app(pool) };
+    let s = Server::of(main).await;
+    for address in ["tidewater", "lakeside"] {
+        s.team(address, "ada@example.com").await;
+        assert_eq!(s.app(address).await.address.as_deref(), Some(s.found(address).await.origin.as_str()));
+    }
+    s.end().await;
+}
+
+/// What waits for others is looked at for each team by itself, in its own database.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
+    let s = Server::new(pool).await;
+    for address in ["tidewater", "lakeside"] {
+        s.team(address, "ada@example.com").await;
+    }
+    let apps = [s.app("tidewater").await, s.app("lakeside").await];
+    let (club, run) = (Uuid::now_v7(), Uuid::now_v7());
+    // The same ids in both, so that a mix up would show.
+    for app in &apps {
+        sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater North', 'Europe/Amsterdam', 'EUR', 'NL')")
+            .bind(club)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO billing.proof_run (id, club_id, next_run, started_by) VALUES ($1, $2, '2030-02-01', '{}')")
+            .bind(run)
+            .bind(club)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    let state = async |app: &App| sqlx::query_scalar::<_, String>("SELECT state FROM billing.proof_run").fetch_one(&app.pool).await.unwrap();
+    apps[0].run(Job::Prove(run), None).await.unwrap();
+    assert_eq!((state(&apps[0]).await.as_str(), state(&apps[1]).await.as_str()), ("done", "running"));
+    s.teams.tidy_all().await.unwrap();
+    apps[1].run(Job::Prove(run), None).await.unwrap();
+    assert_eq!(state(&apps[1]).await, "done");
+
+    // Billing runs nobody is at any more. Something holds the one of the first team, and the other goes on.
+    for app in &apps {
+        sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_by) VALUES ($1, $2, '2030-01-01', '2030-01-31', 'running', '{}', '{}')")
+            .bind(run)
+            .bind(club)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    let mut stuck = apps[0].pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM billing.run FOR UPDATE").execute(&mut *stuck).await.unwrap();
+    let billed = async |app: &App| sqlx::query_scalar::<_, String>("SELECT state FROM billing.run").fetch_one(&app.pool).await.unwrap();
+    let ends = async |app: &App| {
+        for _ in 0..200 {
+            if billed(app).await == "done" {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("the billing run did not end");
+    };
+    let work = tokio::spawn({
+        let teams = s.teams.clone();
+        async move { teams.tidy_all().await }
+    });
+    ends(&apps[1]).await;
+    assert_eq!(billed(&apps[0]).await, "running");
+    stuck.commit().await.unwrap();
+    work.await.unwrap().unwrap();
+    ends(&apps[0]).await;
     s.end().await;
 }
 
@@ -1266,6 +1479,8 @@ async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
         .execute(&then.pool)
         .await
         .unwrap();
+    let (key, site) = website(&then, "https://www.example.com").await;
+    member(&then, site).await;
     let before = words(&then.pool).await;
 
     s.teams.copy_all(None).await.unwrap();
@@ -1282,6 +1497,8 @@ async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
     // Things go wrong in the team.
     sqlx::query("UPDATE people.person SET last_name = 'Wrong'").execute(&then.pool).await.unwrap();
     sqlx::query("UPDATE platform.staff_user SET disabled_at = now() WHERE email = 'gone@example.com'").execute(&then.pool).await.unwrap();
+    sqlx::query("UPDATE members.app SET ended_at = now()").execute(&then.pool).await.unwrap();
+    sqlx::query("UPDATE members.session SET ended_at = now(), ended_why = 'signed_out'").execute(&then.pool).await.unwrap();
     then.files.remove("photos/a.webp").await.unwrap();
     for key in then.files.list(&format!("images/{image}")).await.unwrap() {
         then.files.remove(&key).await.unwrap();
@@ -1299,7 +1516,7 @@ async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
     let after = words(&now.pool).await;
     for (table, rows) in &before {
         // Who may come in and what was done stay as they are now.
-        if !["platform.staff_", "platform.audit_log", "platform.sign_in_", "platform.help_grant"].iter().any(|t| table.starts_with(t)) {
+        if !["members.", "platform.staff_", "platform.audit_log", "platform.sign_in_", "platform.help_grant"].iter().any(|t| table.starts_with(t)) {
             assert_eq!(&after[table], rows, "{table}");
         }
     }
@@ -1309,6 +1526,9 @@ async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
     let (off,): (bool,) =
         sqlx::query_as("SELECT disabled_at IS NOT NULL FROM platform.staff_user WHERE email = 'gone@example.com'").fetch_one(&now.pool).await.unwrap();
     assert!(off, "somebody who was sent away does not come back with an old copy");
+    let site: (String, bool, i64) =
+        sqlx::query_as("SELECT key, ended_at IS NOT NULL, (SELECT count(*) FROM members.session) FROM members.app").fetch_one(&now.pool).await.unwrap();
+    assert_eq!(site, (key, true, 0), "a key that was ended and a member who signed out do not come back either");
     for (team, (name, rows)) in kept.iter().zip(&others) {
         assert_eq!((&name_of(&s, team).await, &words(&s.app(team).await.pool).await), (name, rows), "{team}");
     }

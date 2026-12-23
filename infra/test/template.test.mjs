@@ -329,3 +329,9 @@ test("only the payments function reads the payment keys, and it cannot reach the
   assert.ok(!text(statements(t.Resources.DeployRole)).includes("secretsmanager:GetSecretValue"));
   assert.equal(t.Resources.PaymentKeys.Properties.SecretString, "{}");
 });
+
+test("a question for a payment provider is not picked up again while it is still being asked", () => {
+  const longest = t.Resources.Teller.Properties.Timeout;
+  assert.ok(longest >= 180, "a member at a card reader is given time");
+  assert.ok(t.Resources.Payments.Properties.VisibilityTimeout > longest);
+});
