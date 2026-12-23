@@ -236,7 +236,8 @@ async fn contracts(c: &Club) -> (Place, Uuid) {
     let of = |id: &str| id.parse::<Uuid>().unwrap();
     let staff = with_key(&c.app, ALLOWED).await;
     let p = Place { app: c.app.clone(), staff, club: of(NORTH), other_club: of(SOUTH), desk: Uuid::nil(), plan: of(SOLO), ada: of(ADA), leo: of(DOT) };
-    let contract = p.template("contract", "{{plan}} at {{price}}", "{{full_name}} pays {{price}} a month from {{starts_on}}.", json!([])).await;
+    let contract =
+        p.template("contract", "{{plan}} at {{price}} for {{first_name}}", "{{full_name}} pays {{price}} a month from {{starts_on}}.", json!([])).await;
     asks(&p, contract, json!({})).await;
     (p, contract)
 }
@@ -313,7 +314,7 @@ async fn what_was_signed_stays_what_it_was(pool: PgPool) {
     c.made(&ada, price(8900, 0)).await;
     assert_eq!(phone.send("POST", "/v1/sign", Some(signature(&before, json!({})))).await.status, 409);
     let paper = phone.get("/v1/sign").await.body["papers"][0].clone();
-    assert_eq!(paper["title"], "Solo at 89.00 USD");
+    assert_eq!(paper["title"], "Solo at 89.00 USD for Ada");
     let signed = phone.send("POST", "/v1/sign", Some(signature(&paper, json!({})))).await;
     assert_eq!(signed.status, 200, "{}", signed.body);
     let kept = async || -> (String, String, String, String) {
@@ -321,7 +322,7 @@ async fn what_was_signed_stays_what_it_was(pool: PgPool) {
     };
     let (was, doc) = (kept().await, p.one::<Uuid>("SELECT id FROM documents.document WHERE kind = 'contract'").await);
     let file = p.staff.get(&format!("/v1/documents/{doc}/file")).await.bytes;
-    assert_eq!((was.0.as_str(), was.1.contains("pays 89.00 USD a month"), &json!(was.2)), ("Solo at 89.00 USD", true, &paper["text_sha256"]));
+    assert_eq!((was.0.as_str(), was.1.contains("pays 89.00 USD a month"), &json!(was.2)), ("Solo at 89.00 USD for Ada", true, &paper["text_sha256"]));
 
     // Then the price, the name and the text of the contract all change.
     c.made(&ada, price(9900, 1)).await;
