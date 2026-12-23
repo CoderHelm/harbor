@@ -54,7 +54,7 @@ pub struct Books {
     pub stored: HashMap<(String, String), Vec<Value>>,
     pub taken: Vec<Taken>,
     /// Answers by key, as Adyen repeats them.
-    answers: HashMap<String, Value>,
+    pub answers: HashMap<String, Value>,
     /// Payers whose first answer gets lost after the money was taken.
     pub lose: HashSet<String>,
     pub refunds: Vec<(String, i64)>,
