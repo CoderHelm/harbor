@@ -29,10 +29,10 @@ export function Sales() {
           {sales.error ? <Failed error={sales.error} again={() => sales.refetch()} /> : !sales.data ? <Loading /> : !sales.data.length ? <Empty title={number ? "No such receipt" : "Nothing sold yet"} /> : (
             <List label="Sales" first="Receipt" rows={sales.data} id={(s) => s.id} name={(s) => count(s.number)} sub={(s) => s.kind !== "sale" && kinds[s.kind]} open={(s) => go(s.id)} current={open} columns={[
               { name: "When", cell: (s) => when(s.created_at, club.time_zone) }, { name: "Member", cell: (s) => s.person ?? <span className="quiet">Walk in</span> }, { name: "By", cell: (s) => s.by },
-              { name: "Total", right: true, phone: true, cell: (s) => (s.kind === "return" ? `-${money(Math.abs(s.total_minor), s.currency)}` : money(s.total_minor, s.currency)) },
+              { name: "Total", right: true, phone: true, cell: (s) => <>{money(s.total_minor, s.currency)}{s.kind === "return" && <small>Given back</small>}</> },
             ]} />
           )}
-          {open && <SalePanel key={open} id={open} club={club} onClose={() => go()} />}
+          {open && <SalePanel key={open} id={open} club={club} onOpen={go} onClose={() => go()} />}
         </>
       )}
     </Page>
@@ -52,17 +52,17 @@ function Ways({ club }: { club: Schemas["Club"] }) {
   );
 }
 
-function SalePanel({ id, club, onClose }: { id: string; club: Schemas["Club"]; onClose: () => void }) {
+function SalePanel({ id, club, onOpen, onClose }: { id: string; club: Schemas["Club"]; onOpen: (id: string) => void; onClose: () => void }) {
   const [returning, setReturning] = useState(false);
   const sale = useQuery({ queryKey: ["sales", "one", id], queryFn: () => ask(api.GET("/v1/desk/sales/{id}", { params: { path: { id } } })) });
   const s = sale.data, h: Head | undefined = s;
   const left = s?.lines.some((l) => l.returned < l.quantity);
   return (
-    <SidePanel title={h ? `${kinds[h.kind]} ${h.number}` : "Receipt"} about={h && when(h.created_at, club.time_zone)} onClose={onClose} foot={h?.kind === "sale" && left && <Button onClick={() => setReturning(true)}>Take something back</Button>}>
+    <SidePanel title={h ? `${kinds[h.kind]} ${h.number}` : "Receipt"} about={h && when(h.created_at, club.time_zone)} onClose={onClose} foot={h?.kind === "sale" && left && <Button onClick={() => setReturning(true)}>Return items</Button>}>
       {sale.error ? <Failed error={sale.error} again={() => sale.refetch()} /> : !s || !h ? <Loading rows={3} /> : (
         <>
-          <Sum lines={[...s.lines.map((l): [React.ReactNode, string] => [<>{l.quantity > 1 && `${l.quantity} `}{l.name}{l.off_reason && <small>{money(l.off_minor, h.currency)} off. {l.off_reason}</small>}{l.returned > 0 && <small>{many(l.returned, "came back", "came back")}</small>}</>, money(l.unit_minor * l.quantity - l.off_minor, h.currency)]), ...(h.tax_minor ? [["Tax", money(h.tax_minor, h.currency)] as [string, string]] : [])]} total={["Total", money(h.total_minor, h.currency)]} />
-          <Section title="Details"><Facts rows={[["Paid with", s.payments.map((p) => <span key={p.method + p.payer_id}>{p.name}{p.reference && ` ${p.reference}`}{p.payer && `, ${p.payer}`}</span>)], ["Member", h.person_id && <Link className="link" to={`/members/${h.person_id}`}>{h.person}</Link>], ["Reason", h.reason], ["By", h.by], ["Returns", h.returns_id && "An earlier sale"]]} /></Section>
+          <Sum lines={[...s.lines.map((l): [React.ReactNode, string] => [<>{l.quantity > 1 && `${l.quantity} `}{l.name}{l.off_reason && <small>{money(l.off_minor, h.currency)} off. {l.off_reason}</small>}{l.returned > 0 && <small>{many(l.returned, "returned", "returned")}</small>}</>, money(l.unit_minor * l.quantity - l.off_minor, h.currency)]), ...(h.tax_minor ? [["Tax", money(h.tax_minor, h.currency)] as [string, string]] : [])]} total={[h.kind === "return" ? "Given back" : "Total", money(h.total_minor, h.currency)]} />
+          <Section title="Details"><Facts rows={[[h.kind === "return" ? "Given back as" : "Paid with", s.payments.map((p) => <span key={p.method + p.payer_id}>{p.name}{p.reference && ` ${p.reference}`}{p.payer && `, ${p.payer}`}</span>)], ["Member", h.person_id && <Link className="link" to={`/members/${h.person_id}`}>{h.person}</Link>], ["Reason", h.reason], ["By", h.by], ["Original sale", h.returns_id && <TextButton onClick={() => onOpen(h.returns_id!)}>Receipt {count(h.returns_number!)}</TextButton>]]} /></Section>
         </>
       )}
       {returning && s && <Return sale={s} club={club} onClose={() => setReturning(false)} />}
@@ -93,7 +93,7 @@ function Return({ sale, club, onClose }: { sale: Schemas["Sale"]; club: Schemas[
     fresh: ["sales", "stock", "drawers", "person"], done: () => { toast(`${money(total, currency)} given back.`); onClose(); },
   });
   return (
-    <Dialog title="Take something back" onClose={onClose}>
+    <Dialog title="Return items" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (total) give.go(null); }} noValidate>
         <ul className="lines">
           {sale.lines.filter((l) => l.returned < l.quantity).map((l) => (
@@ -102,10 +102,10 @@ function Return({ sale, club, onClose }: { sale: Schemas["Sale"]; club: Schemas[
             </li>
           ))}
         </ul>
-        <Tick label="It is broken, so it does not go back on the shelf" checked={broken} onChange={(e) => setBroken(e.target.checked)} />
+        <Tick label="Damaged, so it does not go back in stock" checked={broken} onChange={(e) => setBroken(e.target.checked)} />
         <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={give.wrong("reason")} />
-        {total > 0 && !elsewhere && <section className="effect"><h3>Goes back the way it was paid</h3><ul className="lines">{same.map(({ p, part }) => <li key={p.method + p.payer_id}><span><strong>{p.name}</strong>{(p.reference || p.payer) && <small>{[p.reference, p.payer].filter(Boolean).join(", ")}</small>}</span>{money(part, currency)}</li>)}</ul><TextButton onClick={() => setOther(true)}>Give it back another way</TextButton></section>}
-        {total > 0 && elsewhere && <><WayFields its={its} club={club} due={total} back wrong={give.wrong} /><p className="hint">Only somebody who may refund can give it back another way than it was paid.{!still && <> <TextButton onClick={() => setOther(false)}>The way it was paid</TextButton></>}</p></>}
+        {total > 0 && !elsewhere && <section className="effect"><h3>Given back the way it was paid</h3><ul className="lines">{same.map(({ p, part }) => <li key={p.method + p.payer_id}><span><strong>{p.name}</strong>{(p.reference || p.payer) && <small>{[p.reference, p.payer].filter(Boolean).join(", ")}</small>}</span>{money(part, currency)}</li>)}</ul><TextButton onClick={() => setOther(true)}>Refund another way</TextButton></section>}
+        {total > 0 && elsewhere && <><WayFields its={its} club={club} due={total} back wrong={give.wrong} /><p className="hint">Only someone who may refund can give it back another way than it was paid.{!still && <> <TextButton onClick={() => setOther(false)}>The way it was paid</TextButton></>}</p></>}
         {give.error && !give.wrong("reason") && !give.wrong("reference") && <Failed error={give.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" disabled={!total} busy={give.busy}>Give back {money(total, currency)}</Button></footer>
       </form>
@@ -131,7 +131,7 @@ function Drawers({ club }: { club: Schemas["Club"] }) {
         <Section title="Counted">
           <List label="Counted drawers" first="Closed" rows={closed} id={(d) => d.id} name={(d) => when(d.closed_at!, club.time_zone)} sub={(d) => d.point} columns={[
             { name: "By", cell: (d) => d.closed_by }, { name: "Note", cell: (d) => d.note },
-            { name: "Counted", right: true, phone: true, cell: (d) => { const off = (d.counted_minor ?? 0) - (d.expected_minor ?? 0); return <>{money(d.counted_minor ?? 0, d.currency)}<small>{off ? <Problem>{money(Math.abs(off), d.currency)} {off < 0 ? "missing" : "too much"}</Problem> : "Right"}</small></>; } },
+            { name: "Counted", right: true, phone: true, cell: (d) => { const off = (d.counted_minor ?? 0) - (d.expected_minor ?? 0); return <>{money(d.counted_minor ?? 0, d.currency)}<small>{off ? <Problem>{money(Math.abs(off), d.currency)} {off < 0 ? "short" : "over"}</Problem> : "Matches"}</small></>; } },
           ]} />
         </Section>
       )}

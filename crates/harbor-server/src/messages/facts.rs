@@ -1,5 +1,5 @@
 //! What there is to say about something that happened: who hears of it, and the words to fill in.
-//! Health answers, card numbers and birth dates are never among them.
+//! Health answers, whole card numbers and birth dates are never among them.
 
 use std::collections::HashMap;
 
@@ -344,30 +344,30 @@ async fn guest(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     Ok(Some(f))
 }
 
-/// The card is named by what it is. No digit of it and no other detail is in a message.
+/// The card is named by what it is and its last four digits. No other detail of it is in a message.
 async fn method(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     let Some(id) = e.subject("payment_method", "payment_method_id") else { return Ok(None) };
-    let row: Option<(Uuid, Option<Uuid>, String, Option<NaiveDate>)> = sqlx::query_as(
-        "SELECT a.club_id, a.person_id, m.kind, m.expires_on FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE m.id = $1",
+    let row: Option<(Uuid, Option<Uuid>, String, Option<String>, Option<NaiveDate>)> = sqlx::query_as(
+        "SELECT a.club_id, a.person_id, m.kind, m.last_four, m.expires_on FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE m.id = $1",
     )
     .bind(id)
     .fetch_optional(db)
     .await?;
-    let Some((club, Some(person), kind, ends)) = row else { return Ok(None) };
+    let Some((club, Some(person), kind, last_four, ends)) = row else { return Ok(None) };
     let mut f = Facts::new(Some(club), To::Person(person), Some(person));
-    f.say("method", if kind == "card" { "card" } else { "bank account" }.to_string());
+    f.say("method", paid_by(&kind, last_four.as_deref()));
     f.say("runs_out", ends.map(|d| d.format("%B %Y").to_string()));
     Ok(Some(f))
 }
 
-/// What was paid with, as a word. No digit of a card and no reference is in a message.
-fn paid_by(how: &str) -> String {
-    match how {
+/// What was paid with, in words, with the last four digits when they are known. No reference is in a message.
+fn paid_by(how: &str, last_four: Option<&str>) -> String {
+    let what = match how {
         "bank" => "bank account",
         "wire" => "bank transfer",
         other => other,
-    }
-    .into()
+    };
+    last_four.map_or_else(|| what.into(), |digits| format!("{what} ending in {digits}"))
 }
 
 /// A payment that arrived, is on its way, did not work or went back, for whoever pays.
@@ -377,6 +377,7 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
         club_id: Uuid,
         payer: Option<Uuid>,
         how: String,
+        last_four: Option<String>,
         currency: String,
         amount: i64,
         paid_on: Option<NaiveDate>,
@@ -393,7 +394,7 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
         "WITH d AS (SELECT p.*, (now() AT TIME ZONE c.time_zone)::date AS today, c.time_zone FROM billing.payment p JOIN platform.club c ON c.id = p.club_id WHERE p.id = $1),
            bills AS (SELECT i.* FROM billing.invoice i, d WHERE i.kind = 'invoice' AND (i.id = d.invoice_id OR i.id IN (SELECT invoice_id FROM billing.settlement WHERE source_id = d.id)
              OR i.id = (SELECT invoice_id FROM billing.run_item WHERE id = d.run_item_id)))
-         SELECT d.club_id, a.person_id AS payer, d.how, d.currency::text AS currency, coalesce(r.amount_minor, (SELECT amount_minor FROM billing.dispute WHERE $3 AND payment_id = d.id ORDER BY updated_at DESC, id DESC LIMIT 1), d.taken_minor, d.amount_minor) AS amount,
+         SELECT d.club_id, a.person_id AS payer, d.how, (SELECT last_four FROM billing.payment_method WHERE id = d.method_id) AS last_four, d.currency::text AS currency, coalesce(r.amount_minor, (SELECT amount_minor FROM billing.dispute WHERE $3 AND payment_id = d.id ORDER BY updated_at DESC, id DESC LIMIT 1), d.taken_minor, d.amount_minor) AS amount,
            coalesce(d.received_on, (d.settled_at AT TIME ZONE d.time_zone)::date) AS paid_on,
            ARRAY(SELECT l.description FROM billing.invoice_line l JOIN bills b ON b.id = l.invoice_id ORDER BY b.number, l.position LIMIT 4) AS items,
            ARRAY(SELECT prefix || lpad(number::text, 5, '0') FROM bills ORDER BY number) AS numbers,
@@ -422,7 +423,7 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     }
     let mut f = Facts::new(Some(r.club_id), to, about);
     f.say("amount", money(r.amount, &r.currency));
-    f.say("method", paid_by(&r.how));
+    f.say("method", paid_by(&r.how, r.last_four.as_deref()));
     f.say("paid_on", r.paid_on.map(long));
     f.say("items", (!r.items.is_empty()).then(|| r.items.iter().map(|i| tame(i)).collect::<Vec<_>>().join(", ")));
     f.say("number", (!r.numbers.is_empty()).then(|| r.numbers.join(", ")));
@@ -438,9 +439,9 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
 
 /// A payment that will be taken on the day a run begins.
 async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
-    type Row = (Uuid, Option<Uuid>, String, String, i64, Option<i64>, NaiveDate, Vec<String>);
+    type Row = (Uuid, Option<Uuid>, String, Option<String>, String, i64, Option<i64>, NaiveDate, Vec<String>);
     let row: Option<Row> = sqlx::query_as(
-        "SELECT r.club_id, a.person_id, i.how, i.currency::text,
+        "SELECT r.club_id, a.person_id, i.how, (SELECT last_four FROM billing.payment_method WHERE id = i.method_id), i.currency::text,
            (i.total_minor - greatest(0, -coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'credit'), 0)))::bigint,
            (SELECT amount_minor FROM billing.payment WHERE account_id = a.id AND cause = 'run' AND state = 'paid' ORDER BY id DESC LIMIT 1), r.period_start,
            ARRAY(SELECT l ->> 'description' FROM jsonb_array_elements(i.lines) l WHERE l ->> 'description' IS NOT NULL LIMIT 4)
@@ -449,7 +450,7 @@ async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     .bind(e.subject_id)
     .fetch_optional(db)
     .await?;
-    let Some((club, Some(payer), how, currency, amount, usual, on, items)) = row else { return Ok(None) };
+    let Some((club, Some(payer), how, last_four, currency, amount, usual, on, items)) = row else { return Ok(None) };
     if amount <= 0 {
         return Ok(None);
     }
@@ -457,7 +458,7 @@ async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     f.say("amount", money(amount, &currency));
     f.say("usual_amount", usual.map(|u| money(u, &currency)));
     f.say("pays_on", long(on));
-    f.say("method", paid_by(&how));
+    f.say("method", paid_by(&how, last_four.as_deref()));
     f.say("items", (!items.is_empty()).then(|| items.iter().map(|i| tame(i)).collect::<Vec<_>>().join(", ")));
     f.holds = Some(json!({ "run_item": e.subject_id }));
     Ok(Some(f))
@@ -494,14 +495,15 @@ async fn debt(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
 /// A bill that is paid in parts.
 async fn parts(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     let Some(invoice) = e.subject("invoice", "invoice_id") else { return Ok(None) };
-    let row: Option<(Uuid, Option<Uuid>, String, i64, Option<String>)> = sqlx::query_as(
-        "SELECT i.club_id, a.person_id, i.currency::text, p.total_minor, (SELECT kind FROM billing.payment_method WHERE account_id = a.id AND is_default AND ended_at IS NULL AND a.collect = 'charge')
-         FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id JOIN billing.installment_plan p ON p.invoice_id = i.id WHERE i.id = $1",
+    type Row = (Uuid, Option<Uuid>, String, i64, Option<String>, Option<String>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT i.club_id, a.person_id, i.currency::text, p.total_minor, m.kind, m.last_four FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id JOIN billing.installment_plan p ON p.invoice_id = i.id
+         LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL AND a.collect = 'charge' WHERE i.id = $1",
     )
     .bind(invoice)
     .fetch_optional(&mut *db)
     .await?;
-    let Some((club, Some(payer), currency, total, how)) = row else { return Ok(None) };
+    let Some((club, Some(payer), currency, total, how, last_four)) = row else { return Ok(None) };
     let all: Vec<(i64, NaiveDate)> = sqlx::query_as(
         "SELECT n.amount_minor, n.due_on FROM billing.installment n JOIN billing.installment_plan p ON p.id = n.plan_id WHERE p.invoice_id = $1 ORDER BY n.position",
     )
@@ -511,7 +513,7 @@ async fn parts(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     let mut f = Facts::new(Some(club), To::Person(payer), Some(payer));
     f.say("amount", money(total, &currency));
     f.say("parts", names(all.iter().map(|(minor, on)| format!("{} on {}", money(*minor, &currency), long(*on))).collect()));
-    f.say("method", how.map(|h| paid_by(&h)));
+    f.say("method", how.map(|h| paid_by(&h, last_four.as_deref())));
     Ok(Some(f))
 }
 
@@ -550,6 +552,15 @@ mod tests {
         assert_eq!(tame("Ada www.example.com/x"), "Ada www. example. com x");
         assert_eq!(tame("J. St.John\n# Moss"), "J. St. John # Moss");
         assert_eq!(tame("me@example.com **free**"), "me example. com free");
+    }
+
+    #[test]
+    fn a_card_is_named_by_its_last_digits_when_they_are_known() {
+        assert_eq!(paid_by("card", Some("4242")), "card ending in 4242");
+        assert_eq!(
+            (paid_by("card", None), paid_by("bank", Some("0017")), paid_by("cash", None)),
+            ("card".into(), "bank account ending in 0017".into(), "cash".into())
+        );
     }
 
     #[test]

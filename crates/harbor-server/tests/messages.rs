@@ -97,6 +97,7 @@ async fn every_kind_has_a_text_and_says_what_it_lacks(pool: PgPool) {
             if k["group"] != "Around every message" {
                 let (html, text) = (r.body["mail"]["html"].as_str().unwrap(), r.body["mail"]["text"].as_str().unwrap());
                 assert!(!html.contains("{{") && !text.contains("{{"), "{key} leaves a word open");
+                assert!(k["group"] == "For staff" || !text.replace("12 Harbor Street", "").contains("Harbor"), "{key} speaks of a program members do not know");
                 assert!(html.contains("12 Harbor Street") && text.contains("12 Harbor Street"), "{key} says where the club is");
             }
         }
@@ -340,6 +341,33 @@ async fn every_question_for_what_comes_up_can_be_asked(pool: PgPool) {
     assert_eq!(kinds, ["method_ends_soon", "renews_soon"]);
     let card: String = p.one("SELECT body FROM messages.message WHERE kind = 'method_ends_soon'").await;
     assert!(!card.contains("4242") && card.contains("card"));
+}
+
+/// Everybody reads who writes to them and why, and nobody is called a member who is none.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_message_says_truthfully_why_it_comes(pool: PgPool) {
+    let p = place(pool).await;
+    p.sends().await;
+    let db = &p.app.pool;
+    let club: String = p.one("SELECT c.name FROM platform.club c JOIN messages.club_rule r ON r.club_id = c.id WHERE r.sends_from IS NOT NULL").await;
+    let ends = async |why: &str| {
+        go(&p).await;
+        let text = newest(&p).await["text"].as_str().unwrap().to_string();
+        assert!(text.contains(&format!("You are getting this {why}.")), "{why}: {text}");
+        assert!(!text.replace("12 Harbor Street", "").contains("Harbor"), "{text}");
+    };
+    // Somebody new, who has bought nothing yet.
+    happens(&p, "person.created", ("person", p.ada), json!({})).await;
+    ends(&format!("because you have an account at {club}")).await;
+    let m = member(db, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    happens(&p, "membership.joined", ("membership", m), json!({ "club_id": p.club })).await;
+    ends(&format!("because you are a member of {club}")).await;
+    // A parent who is no member hears of the child.
+    sql(&p, "UPDATE memberships.membership SET state = 'ended', ends_on = starts_on").await;
+    let waiver = p.template("waiver", "Waiver", "At your own risk, {{full_name}}.", json!([])).await;
+    p.made("/v1/document-requirements", json!({ "template_id": waiver, "age_to": 17 })).await;
+    p.made(&format!("/v1/people/{}/sign-links", p.leo), json!({ "address": "https://harbor.example.com", "send": true })).await;
+    ends("because you are a parent or guardian of Leo").await;
 }
 
 /// A card payment of 50.00 in this state.

@@ -28,19 +28,19 @@ export function Kinds() {
       <Search label="Find a message" hint="Search by name" value={text} onChange={setText}>
         <select aria-label="Which" value={show} onChange={(e) => setShow(e.target.value)}><option value="">All</option><option value="on">On</option><option value="off">Off</option><option value="missing">Cannot be sent yet</option></select>
       </Search>
-      {!rows.length && <Empty title="No message fits" action={<Button onClick={() => { setText(""); setShow(""); }}>Show all</Button>} />}
+      {!rows.length && <Empty title="No messages match" action={<Button onClick={() => { setText(""); setShow(""); }}>Show all</Button>} />}
       {groups.map((g) => (
         <Section key={g} title={g}>
           <List label={g} first="Message" rows={rows.filter((k) => k.group === g)} id={(k) => k.kind} name={(k) => k.name} to={(k) => `/messages/texts/${k.kind}`}
             sub={(k) => (k.own && k.event ? eventWords(k.event) : k.when)}
             columns={[
-              { name: "Goes as", phone: true, cell: (k) => (k.missing ? "Not yet" : howOf(k)) },
-              { name: "Text", cell: (k) => (k.draft ? "Changes not published" : k.changed ? "Yours" : "As it came") },
-              { name: "Last 30 days", right: true, cell: (k) => <>{k.sent_30_days > 0 && count(k.sent_30_days)}{k.failed_30_days > 0 && <small><Problem>{count(k.failed_30_days)} did not arrive</Problem></small>}</> },
+              { name: "Sent by", phone: true, cell: (k) => (k.missing ? "Not yet" : howOf(k)) },
+              { name: "Text", cell: (k) => (k.draft ? "Changes not published" : k.changed ? "Edited" : "Standard") },
+              { name: "Last 30 days", right: true, cell: (k) => <>{k.sent_30_days > 0 && count(k.sent_30_days)}{k.failed_30_days > 0 && <small><Problem>{count(k.failed_30_days)} not delivered</Problem></small>}</> },
             ]} />
         </Section>
       ))}
-      <Before kinds={["message"]}>Older messages written under Website</Before>
+      <Before kinds={["message"]}>Older messages from Website</Before>
     </>
   );
 }
@@ -51,9 +51,9 @@ export function NewKind({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="Add a message" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); add.go(new FormData(e.currentTarget)); }} noValidate>
-        <Field label="Name" name="name" hint="Only staff see it" error={add.wrong("name")} autoComplete="off" />
+        <Field label="Name" name="name" hint="Only staff see this name" error={add.wrong("name")} autoComplete="off" />
         <Choose key={events.length} label="When" name="event_type" defaultValue="person.updated" error={add.wrong("event_type")}>{events.map((e) => <option key={e} value={e}>{eventWords(e)}</option>)}</Choose>
-        <Tick label="It is news, so only those who said yes get it" name="news" />
+        <Tick label="This is news, so send it only to people who agreed to get news" name="news" />
         {add.error && !add.wrong("name") && !add.wrong("event_type") && <Failed error={add.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={add.busy}>Write the text</Button></footer>
       </form>

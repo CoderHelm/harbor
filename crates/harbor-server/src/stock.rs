@@ -356,7 +356,7 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
     }
     let actor = caller.actor();
     let more = |n: i32| if n > 0 { Ok(n) } else { Err(Error::invalid("quantity", "This must be at least 1.")) };
-    let because = || why.ok_or_else(|| Error::invalid("reason", "Say why."));
+    let because = || why.ok_or_else(|| Error::invalid("reason", "Give a reason."));
     let quantity = match body.kind.as_str() {
         "delivery" => more(body.quantity)?,
         "recount" if body.quantity >= 0 => body.quantity - before.on_hand,
@@ -365,7 +365,7 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
             because()?;
             body.quantity
         }
-        "adjustment" => return Err(Error::invalid("quantity", "Say how many more or fewer.")),
+        "adjustment" => return Err(Error::invalid("quantity", "Enter how many to add or take away.")),
         "write_off" => {
             because()?;
             -more(body.quantity)?

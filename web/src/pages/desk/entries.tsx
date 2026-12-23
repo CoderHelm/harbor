@@ -18,8 +18,8 @@ export function EntryList({ query, person }: { query: ReturnType<typeof useEntri
   const rows = query.data?.pages.flatMap((p) => p.entries) ?? [];
   if (query.error) return <Failed error={query.error} again={() => query.refetch()} />;
   if (!query.data) return <Loading />;
-  if (!rows.length) return <Empty title="Nobody here yet" />;
-  const answer = (e: Schemas["EntryRow"]) => (e.undone ? <span className="quiet">Taken back</span> : <>{e.let_in ? "Came in" : <Problem>Not let in</Problem>}{(e.note ?? (!e.let_in && e.words)) && <small>{e.note ?? e.words}</small>}</>);
+  if (!rows.length) return <Empty title="No entries yet" />;
+  const answer = (e: Schemas["EntryRow"]) => (e.undone ? <span className="quiet">Undone</span> : <>{e.let_in ? "Came in" : <Problem>Not let in</Problem>}{(e.note ?? (!e.let_in && e.words)) && <small>{e.note ?? e.words}</small>}</>);
   return (
     <List
       label="Entries" rows={rows} old={query.isPlaceholderData} id={(e) => e.id} first={person ? "When" : "Name"} to={!person ? (e) => (e.person_id ? `/members/${e.person_id}` : "/entries") : undefined}
@@ -42,7 +42,7 @@ export function Entries() {
   const entries = useEntries({ club_id: club || undefined, let_in: show === "refused" ? false : undefined });
   const inside = entries.data?.pages[0]?.in_today;
   return (
-    <Page title="Entries" about={inside != null && at && (inside ? `${count(inside)} ${inside === 1 ? "person" : "people"} came to ${at.name} today.` : `Nobody came to ${at.name} yet today.`)} actions={<LinkButton kind="main" to="/desk">Open front desk</LinkButton>}>
+    <Page title="Entries" about={inside != null && at && (inside ? `${count(inside)} ${inside === 1 ? "person" : "people"} checked in at ${at.name} today.` : `No one has checked in at ${at.name} yet today.`)} actions={<LinkButton kind="main" to="/desk">Open front desk</LinkButton>}>
       <Views label="Views" items={[{ to: "/entries", name: "Everyone", on: !show }, { to: "/entries?show=refused", name: "Not let in", on: show === "refused" }]} />
       <EntryList query={entries} />
     </Page>

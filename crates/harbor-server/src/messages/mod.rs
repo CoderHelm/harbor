@@ -151,7 +151,7 @@ fn described(a: &Adapter) -> String {
 async fn tell_owners(tx: &mut PgConnection, ways: Vec<Uuid>, caller: &Caller, did: &str) -> Result<()> {
     let actor = caller.actor();
     let who = actor["name"].as_str().unwrap_or("Somebody");
-    let text = format!("{who} {did}.\n\nIf nobody agreed to this, switch it off under Messages and end their access.");
+    let text = format!("{who} {did}.\n\nIf no one approved this, switch it off under Messages and remove their access.");
     let owners: Vec<(String,)> =
         sqlx::query_as("SELECT email FROM platform.staff_user WHERE id IN (SELECT platform.staff_who_may('settings.manage', NULL)) ORDER BY id")
             .fetch_all(&mut *tx)
@@ -230,14 +230,14 @@ pub struct LinkApproval {
 pub async fn approve_links(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<LinkApproval>) -> Result<Answer> {
     caller.need("settings.manage")?;
     let Caller::Staff { .. } = &caller else {
-        return Err(Error::forbidden("Only a person who signed in can do this. A key cannot."));
+        return Err(Error::forbidden("Only someone who is signed in can do this. A key cannot."));
     };
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/message-adapters/{id}/links {expected}"));
     let tx = &mut change.tx;
     let had = held(tx, id, expected).await?;
     if had.kind == "webhook" {
-        return Err(Error::conflict("Your own program never gets links that sign for somebody."));
+        return Err(Error::conflict("Your own program never gets signing links."));
     }
     let actor = caller.actor();
     sqlx::query("UPDATE messages.adapter SET links_by = $2, version = version + 1 WHERE id = $1")
@@ -257,7 +257,7 @@ pub async fn approve_links(State(app): State<App>, caller: Caller, Path(id): Pat
     )
     .await?;
     event(tx, &actor, "adapter.changed", ("message_adapter", id), now.version, json!({})).await?;
-    let did = format!("{} links to sign to leave Harbor by: {}", if body.approved { "allowed" } else { "no longer allows" }, described(&now));
+    let did = format!("{} signing links to be sent with: {}", if body.approved { "allowed" } else { "no longer allows" }, described(&now));
     let ways = ways_to_tell(tx).await?;
     tell_owners(tx, ways, &caller, &did).await?;
     let answer = change.finish(&app, Answer::new(StatusCode::OK, now.version, &now)?).await?;

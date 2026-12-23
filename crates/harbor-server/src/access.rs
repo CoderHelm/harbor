@@ -77,7 +77,7 @@ pub async fn rule(db: &mut PgConnection, club: Uuid) -> Result<EntryRule> {
 pub async fn may_enter(db: &mut PgConnection, person: Uuid, club: Uuid, when: DateTime<Utc>) -> Result<EntryDecision> {
     let club = Club::read(db, club).await?;
     let facts = facts(db, &club, &[person], when).await?;
-    Ok(facts.get(&person).map_or(EntryDecision::no("unknown", "Nobody we know."), |f| rules::decide(f, club.clock(when))))
+    Ok(facts.get(&person).map_or(EntryDecision::no("unknown", "Not found in Harbor."), |f| rules::decide(f, club.clock(when))))
 }
 
 /// What the decision rests on, for many people at once.
@@ -413,7 +413,7 @@ pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let clubs = caller.clubs("desk.use")?;
     let why = body.reason.trim();
     if why.is_empty() {
-        return Err(Error::invalid("reason", "Say why, such as lost."));
+        return Err(Error::invalid("reason", "Give a reason, such as lost."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/cards/end"));
     let tx = &mut change.tx;

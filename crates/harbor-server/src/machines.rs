@@ -187,7 +187,7 @@ pub async fn switch_off(State(app): State<App>, caller: Caller, Path(id): Path<U
     caller.need_any(&["access.manage"])?;
     let why = body.reason.trim();
     if why.is_empty() {
-        return Err(Error::invalid("reason", "Say why, such as lost."));
+        return Err(Error::invalid("reason", "Give a reason, such as lost."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/access/machines/{id}/switch-off"));
     let tx = &mut change.tx;
@@ -202,7 +202,7 @@ pub async fn switch_off(State(app): State<App>, caller: Caller, Path(id): Path<U
     .execute(&mut **tx)
     .await?;
     if done.rows_affected() == 0 {
-        return Err(Error::conflict("This machine is off already."));
+        return Err(Error::conflict("This machine is already switched off."));
     }
     let actor = caller.actor();
     audit(tx, &actor, "machine.switched_off", ("machine", id), None, None, Some(json!({ "name": had.name, "reason": why, "club_id": had.club_id }))).await?;
@@ -225,7 +225,7 @@ fn code_used() -> Error {
     Error::Told(Box::new(Problem {
         kind: "code_used".into(),
         status: 401,
-        detail: "This code was used already or has run out. Make a new one in Harbor.".into(),
+        detail: "This code has already been used or has expired. Create a new one in Harbor.".into(),
         field: None,
     }))
 }
@@ -306,11 +306,11 @@ pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<Machi
         Some(Found::Person(person, _)) => MachineAnswer { person_id: Some(person), decision: may_enter(&mut db, person, at.club.id, now).await? },
         Some(Found::No(person_id, decision)) => MachineAnswer { person_id, decision },
         Some(Found::Guest(_)) => MachineAnswer { person_id: None, decision: EntryDecision::no("guest", "Guests come in at the desk.") },
-        None => MachineAnswer { person_id: None, decision: EntryDecision::no("unknown", "Nothing here has that code.") },
+        None => MachineAnswer { person_id: None, decision: EntryDecision::no("unknown", "Nothing matches that code.") },
     };
     // Anybody near a door can read what it shows, so the reason for a block stays with the staff.
     if answer.decision.reason == "blocked" {
-        answer.decision.words = "Please ask at the desk.".into();
+        answer.decision.words = "Please ask at the front desk.".into();
     }
     Ok(Json(answer))
 }

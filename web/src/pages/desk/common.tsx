@@ -22,7 +22,7 @@ export function useChange<I, O>(send: (input: I, key: Once) => Promise<O>, { fre
   return { go, busy: change.isPending, error: change.error, wrong, clear: change.reset };
 }
 
-/** Things that belong to one club need one, also when somebody looks at all of them. */
+/** Things that belong to one club need one, also when someone looks at all of them. */
 export function useOneClub() {
   const { clubs, club, choose } = useClub();
   return { clubs, club: club ?? (clubs.length === 1 ? clubs[0] : undefined), choose };
@@ -45,11 +45,11 @@ export const clockThere = (text: string, zone?: string) => inZone(zone, { timeSt
 export const when = (text: string, zone?: string) => (dayThere(text, zone) === todayThere(zone) ? clockThere(text, zone) : moment(text, zone));
 
 /** A question before something that cannot be taken back. */
-export function Sure({ title, children, does, busy, onDo, onClose }: { title: string; children: React.ReactNode; does: string; busy?: boolean; onDo: () => void; onClose: () => void }) {
-  return <Dialog title={title} onClose={onClose}>{children}<footer><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={busy} onClick={onDo}>{does}</Button></footer></Dialog>;
+export function Sure({ title, children, does, keep = "Cancel", busy, onDo, onClose }: { title: string; children: React.ReactNode; does: string; /** The other button, where what is done is a cancelling itself. */ keep?: string; busy?: boolean; onDo: () => void; onClose: () => void }) {
+  return <Dialog title={title} onClose={onClose}>{children}<footer><Button onClick={onClose}>{keep}</Button><Button kind="main" busy={busy} onClick={onDo}>{does}</Button></footer></Dialog>;
 }
 
-const words: Record<string, string> = { "membership.joined": "A membership starts", "membership.state_changed": "A membership changes state", "membership.state_changed:frozen": "A membership is frozen", "membership.state_changed:ended": "A membership ends", "person.created": "Somebody is added", "person.updated": "Somebody's record changes", "booking.made": "A place is booked", "booking.cancelled": "A booking is cancelled", "sale.made": "Something is sold at a desk", "sale.returned": "Something is returned at a desk", "payment.taken": "Money is taken at a desk", "entry.let_in": "Somebody comes in", "entry.refused": "Somebody is not let in" };
+const words: Record<string, string> = { "membership.joined": "A membership starts", "membership.state_changed": "A membership changes status", "membership.state_changed:frozen": "A membership is frozen", "membership.state_changed:ended": "A membership ends", "person.created": "A person is added", "person.updated": "A person's details change", "booking.made": "A class is booked", "booking.cancelled": "A booking is cancelled", "sale.made": "A sale is made at the desk", "sale.returned": "Items are returned at the desk", "payment.taken": "A payment is taken at the desk", "entry.let_in": "Someone checks in", "entry.refused": "Someone is not let in" };
 /** One without words of its own reads as Letter: filed. */
 export function eventWords(type: string) {
   const [thing = "", what = ""] = type.split(".");

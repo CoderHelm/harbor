@@ -259,7 +259,7 @@ async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
         } else if let Some(person) = m.person_id
             && !messages::agreed(&mut tx, person, &m.channel, if m.news { "news" } else { "service" }).await?
         {
-            Some("They did not agree to it.".into())
+            Some("They have not agreed to get these messages.".into())
         } else {
             messages::setup::stopped(&mut tx, &m.channel, &m.address).await?
         };

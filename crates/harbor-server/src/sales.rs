@@ -189,6 +189,8 @@ pub struct SaleHead {
     /// `sale`, `return` or `payment`.
     pub kind: String,
     pub returns_id: Option<Uuid>,
+    /// The receipt number of the sale it returns.
+    pub returns_number: Option<i64>,
     pub person_id: Option<Uuid>,
     pub person: Option<String>,
     pub currency: String,
@@ -208,7 +210,7 @@ pub struct Sale {
     pub payments: Vec<SalePayment>,
 }
 
-const HEAD: &str = "SELECT s.id, s.number, s.club_id, c.name AS club, s.kind, s.returns_id, s.person_id, p.first_name || ' ' || p.last_name AS person, s.currency::text AS currency,
+const HEAD: &str = "SELECT s.id, s.number, s.club_id, c.name AS club, s.kind, s.returns_id, (SELECT number FROM desk.sale WHERE id = s.returns_id) AS returns_number, s.person_id, p.first_name || ' ' || p.last_name AS person, s.currency::text AS currency,
     s.net_minor, s.tax_minor, s.total_minor, s.reason, s.actor->>'name' AS by, s.created_at
   FROM desk.sale s JOIN platform.club c ON c.id = s.club_id LEFT JOIN people.person p ON p.id = s.person_id";
 
@@ -332,7 +334,7 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
         // What was paid with goes back with it, also when the club has stopped taking it or they no longer pay for them.
         let known = came.is_some_and(|c| c.iter().any(|c| c.method == p.method && c.payer_id == payer_of(p)));
         if !known && !on.contains(&p.method) {
-            return Err(Error::invalid("method", "This club does not take that way to pay."));
+            return Err(Error::invalid("method", "This club does not accept that way to pay."));
         }
         let reference = p.reference.as_deref().map(str::trim).filter(|r| !r.is_empty());
         if reference.is_some_and(harbor_core::check::holds_card_number) {
@@ -433,7 +435,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             return Err(Error::invalid("off_minor", "This is more than the price."));
         }
         if l.off_minor > 0 && why.is_none() {
-            return Err(Error::invalid("off_reason", "Say why it costs less."));
+            return Err(Error::invalid("off_reason", "Give a reason for the lower price."));
         }
         let line_tax = tax_on(full - l.off_minor, item.tax_rate);
         net += full - l.off_minor;
@@ -508,10 +510,10 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     caller.need_any(&["desk.use"])?;
     let why = body.reason.trim().to_string();
     if why.is_empty() {
-        return Err(Error::invalid("reason", "Say why it comes back."));
+        return Err(Error::invalid("reason", "Give a reason for the return."));
     }
     if body.lines.is_empty() || body.lines.iter().any(|l| l.quantity <= 0) {
-        return Err(Error::invalid("lines", "Choose what comes back."));
+        return Err(Error::invalid("lines", "Choose what is being returned."));
     }
     body.lines.sort_by_key(|l| l.line_id);
     if body.lines.windows(2).any(|w| w[0].line_id == w[1].line_id) {
@@ -533,9 +535,9 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         let left = i64::from(was.quantity) - was.returned;
         if i64::from(l.quantity) > left {
             return Err(Error::conflict(if left == 0 {
-                format!("{} was returned already.", was.name)
+                format!("{} has already been returned.", was.name)
             } else {
-                format!("Only {left} of {} can still come back.", was.name)
+                format!("Only {left} of {} can still be returned.", was.name)
             }));
         }
         let part = |of| share(of, l.quantity.into(), was.quantity.into(), was.returned);
@@ -548,7 +550,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     if !same_way(&sold.payments, &body.payments) {
         caller
             .need_at("billing.refund", sold.head.club_id)
-            .map_err(|_| Error::forbidden("Give it back the way it was paid. Only someone who may refund can give it back another way."))?;
+            .map_err(|_| Error::forbidden("Refund it the way it was paid. Only someone who can issue refunds can use another way."))?;
     }
     let sale = NewSaleRow {
         id: Uuid::now_v7(),
@@ -578,7 +580,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         .bind(was.id)
         .execute(&mut **tx)
         .await
-        .map_err(refused("sale_line_returned", "Someone else just returned this."))?;
+        .map_err(refused("sale_line_returned", "Someone else has just returned this."))?;
         if l.to_shelf && stock::shelf(tx, was.item_id, club.id).await?.counted {
             stock::move_stock(tx, (was.item_id, club.id), "return", l.quantity, Some(&why), (Some(sale.id), None), &actor).await?;
         }
@@ -633,7 +635,7 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     }
     let amount: i64 = body.payments.iter().map(|p| p.amount_minor).sum();
     if amount <= 0 {
-        return Err(Error::invalid("payments", "Say how much they pay."));
+        return Err(Error::invalid("payments", "Enter how much they are paying."));
     }
     close_page(&app, &caller, &body).await?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/payments");
@@ -779,7 +781,7 @@ pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap
         .bind(&actor)
         .execute(&mut **tx)
         .await
-        .map_err(refused("drawer_open", "This drawer is open already."))?;
+        .map_err(refused("drawer_open", "This drawer is already open."))?;
     audit(
         tx,
         &actor,
@@ -819,7 +821,7 @@ pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let (club, counted) = drawer.ok_or_else(|| Error::not_found("drawer"))?;
     caller.need_of("desk.use", club, "drawer")?;
     if counted {
-        return Err(Error::conflict("This drawer was counted already."));
+        return Err(Error::conflict("This drawer has already been counted."));
     }
     let club = Club::read(tx, club).await?;
     let sql = format!("{DRAWER} WHERE d.id = $1");
@@ -830,7 +832,7 @@ pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     if difference != 0 && note.is_none() {
         let by = harbor_core::money::format(difference.abs(), &open.currency);
         let words = if difference < 0 { "short" } else { "over" };
-        return Err(Error::invalid("note", format!("It is {by} {} {words}. Say what you know about it.", open.currency)));
+        return Err(Error::invalid("note", format!("It is {by} {} {words}. Add a note about what happened.", open.currency)));
     }
     let actor = caller.actor();
     sqlx::query(

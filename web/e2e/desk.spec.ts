@@ -73,7 +73,7 @@ test.afterAll(async () => { await context.close(); expect(trouble).toEqual([]); 
 test("a desk says which club it is in, once", async () => {
   await page.evaluate(() => localStorage.removeItem("harbor-club"));
   await page.goto("/desk");
-  await expect(page.getByRole("heading", { name: "Which club is this desk in?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Which club is this desk at?" })).toBeVisible();
   await axe();
   await page.getByRole("list").getByRole("button", { name: "Tidewater Foundry" }).click();
   await expect(field()).toBeFocused();
@@ -122,7 +122,7 @@ test("the desk keeps the clock and the day of its club, wherever the device is",
 test("a visit written by mistake is taken back", async () => {
   await openDesk();
   await page.getByRole("button", { name: `Undo ${nameOf(member)}` }).first().click();
-  await expect(page.getByText("Taken back").first()).toBeVisible();
+  await expect(page.getByText("Undone").first()).toBeVisible();
 });
 
 test("somebody without a card is found by name and let in with the keyboard alone", async () => {
@@ -184,7 +184,7 @@ test("the one black button is what puts it right, and there is none when nothing
 test("a card nobody has is said, and stays in the field", async () => {
   await openDesk();
   await scan("9990001112223");
-  await expect(page.getByText("Nothing here has that code.")).toBeVisible();
+  await expect(page.getByText("Nothing matches that code.")).toBeVisible();
   await expect(field()).toHaveValue("9990001112223");
   await page.keyboard.press("Escape");
 });
@@ -211,7 +211,7 @@ test("scanned items are sold for cash, and one comes back", async () => {
   await expect(slip.getByText("Swim goggles")).toBeVisible();
   await expect(slip.getByText("$52.26", { exact: true })).toBeVisible();
   await slip.getByRole("radio", { name: "Cash" }).check();
-  await slip.getByLabel(/Cash given/).fill("60");
+  await slip.getByLabel(/Cash received/).fill("60");
   await expect(slip.getByText("$7.74")).toBeVisible();
   await axe();
   await pictures("desk-sell");
@@ -221,13 +221,21 @@ test("scanned items are sold for cash, and one comes back", async () => {
 
   await page.goto("/sales");
   await page.getByRole("table", { name: "Sales" }).getByRole("button").first().click();
-  await page.getByRole("button", { name: "Take something back" }).click();
+  await page.getByRole("button", { name: "Return items" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("How many of Swim goggles").selectOption("1");
   await dialog.getByLabel("Reason").fill("Too small");
   await pictures("sale-return");
   await dialog.getByRole("button", { name: "Give back $26.13" }).click();
   await expect(page.getByText("$26.13 given back.")).toBeVisible();
+  // The list and the panel say the same sum, and the return leads to its sale.
+  const row = page.getByRole("table", { name: "Sales" }).getByRole("row").filter({ hasText: "Return" }).first();
+  await expect(row).toContainText("$26.13Given back");
+  await row.getByRole("button").click();
+  await expect(page.getByRole("complementary").getByText("Given back", { exact: true })).toBeVisible();
+  await pictures("sale-returned");
+  await page.getByRole("button", { name: /^Receipt \d+$/ }).click();
+  await expect(page.getByRole("heading", { name: /^Sale \d+$/ })).toBeVisible();
   await axe();
 });
 
@@ -235,14 +243,14 @@ test("a drawer that does not add up asks what happened", async () => {
   await page.goto("/sales?show=drawers");
   await page.getByRole("button", { name: "Count and close" }).first().click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("All the cash in it").fill("1");
-  await expect(dialog.getByText("Missing")).toBeVisible();
+  await dialog.getByLabel("Total cash in the drawer").fill("1");
+  await expect(dialog.getByText("Short", { exact: true })).toBeVisible();
   await pictures("drawer-count");
   await dialog.getByRole("button", { name: "Close drawer" }).click();
   await expect(dialog.getByRole("button", { name: "Close drawer" })).toBeVisible();
   await dialog.getByLabel("What happened").fill("Banked at noon");
   await dialog.getByRole("button", { name: "Close drawer" }).click();
-  await expect(page.getByRole("table", { name: "Counted drawers" })).toContainText("missing");
+  await expect(page.getByRole("table", { name: "Counted drawers" })).toContainText("short");
 });
 
 test("a parent signs for a child on a phone, with nobody to help", async ({ browser }) => {
@@ -258,10 +266,10 @@ test("a parent signs for a child on a phone, with nobody to help", async ({ brow
   await axe(phone);
   const onPhone = [["light", 390, 844], ["dark", 390, 844], ["light", 1024, 768]] as const;
   await pictures("sign-first", phone, onPhone);
-  await phone.getByRole("button", { name: "I want paper" }).click();
-  await expect(phone.getByRole("heading", { name: "On paper then" })).toBeVisible();
-  await phone.getByRole("button", { name: "Sign here after all" }).click();
-  await phone.getByRole("button", { name: "I agree, go on" }).click();
+  await phone.getByRole("button", { name: "Sign on paper instead" }).click();
+  await expect(phone.getByRole("heading", { name: "Sign on paper" })).toBeVisible();
+  await phone.getByRole("button", { name: "Sign here instead" }).click();
+  await phone.getByRole("button", { name: "Agree and continue" }).click();
   await expect(phone.getByLabel("Your full name")).toBeVisible();
   await axe(phone);
   await pictures("sign", phone, onPhone);
@@ -275,7 +283,7 @@ test("a parent signs for a child on a phone, with nobody to help", async ({ brow
   await phone.getByRole("radio", { name: "Several lengths" }).check();
   await phone.getByRole("radio", { name: "Yes" }).check();
   await phone.getByLabel("Your full name").fill("Robin Tidewell");
-  await phone.getByRole("button", { name: "Draw it as well" }).click();
+  await phone.getByRole("button", { name: "Draw your signature too" }).click();
   const box = (await phone.getByRole("img", { name: "Draw your signature here" }).boundingBox())!;
   await phone.mouse.move(box.x + 30, box.y + 90);
   await phone.mouse.down();
@@ -335,24 +343,24 @@ test("a paper says who signed it, stops counting when somebody says so, and a ho
   await expect(dialog.getByText("Fingerprint")).toBeVisible();
   await axe();
   await pictures("paper");
-  await dialog.getByRole("button", { name: "It no longer counts" }).click();
-  await dialog.getByRole("button", { name: "Stop counting it" }).click();
+  await dialog.getByRole("button", { name: "Mark as not valid" }).click();
+  await dialog.getByRole("button", { name: "Mark as not valid" }).click();
   await expect(dialog.locator(".wrong")).toBeVisible();
   await dialog.getByLabel("Why").fill("The other parent does not agree");
-  await dialog.getByRole("button", { name: "Stop counting it" }).click();
-  await expect(page.getByText("The last one no longer counts")).toBeVisible();
+  await dialog.getByRole("button", { name: "Mark as not valid" }).click();
+  await expect(page.getByText("The last signature is no longer valid")).toBeVisible();
   await page.getByRole("button", { name: "Hold", exact: true }).click();
   await dialog.getByLabel("Why").fill("Claim about a fall in the pool");
   await dialog.getByRole("button", { name: "Hold", exact: true }).click();
-  await expect(page.getByText("Everything is held")).toBeVisible();
+  await expect(page.getByText("Records are on hold")).toBeVisible();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await dialog.getByLabel("Who asked for it, and when").fill("Asked at the desk");
-  await dialog.getByRole("button", { name: "Ask for it" }).click();
-  await expect(dialog.getByRole("heading", { name: "Nothing can go yet" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Request deletion" }).click();
+  await expect(dialog.getByRole("heading", { name: "Nothing can be deleted yet" })).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(page.getByText("You asked, so another person has to agree")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Agree", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Take it back" })).toBeVisible();
+  await expect(page.getByText("You asked, so another person has to approve")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Withdraw" })).toBeVisible();
   await axe();
   await pictures("member-papers");
   const [zip] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Prepare" }).click().then(() => page.getByRole("link", { name: "Download", exact: true }).click({ timeout: 30_000 }))]);
@@ -365,9 +373,9 @@ test("a club chooses how its papers are signed and how long they are kept", asyn
   const dialog = page.getByRole("dialog");
   await axe();
   await pictures("signing-rules");
-  await dialog.getByRole("checkbox", { name: /A guardian signs only after/ }).check();
+  await dialog.getByRole("checkbox", { name: /Guardians can sign only after/ }).check();
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Only once staff wrote down how they know")).toBeVisible();
+  await expect(page.getByText("Only after staff record proof")).toBeVisible();
   await expect(page.getByText("Waivers", { exact: true })).toBeVisible();
 });
 
@@ -389,7 +397,7 @@ const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString(
 test("a text begins on a day, is called off before it, and an earlier one is taken up again", async () => {
   const body = page.getByLabel("Text", { exact: true }), was = await body.inputValue();
   await body.fill(`${was}\n\n# In the pool\n\nJuniors swim **only with an adult** beside them.`);
-  const reads = page.getByRole("region", { name: "How it reads" });
+  const reads = page.getByRole("region", { name: "Preview" });
   await expect(reads.getByRole("strong").filter({ hasText: "only with an adult" })).toBeVisible();
   await expect(reads.getByRole("heading", { name: "In the pool" })).toBeVisible();
   await page.getByRole("button", { name: "Save draft" }).click();
@@ -397,24 +405,24 @@ test("a text begins on a day, is called off before it, and an earlier one is tak
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   const dialog = page.getByRole("dialog");
   // A day that has come somewhere is refused, and the dialog says why.
-  await dialog.getByLabel("First day").fill(inDays(-3));
+  await dialog.getByLabel("Start date").fill(inDays(-3));
   await dialog.getByRole("button", { name: "Publish" }).click();
   await expect(dialog.locator(".wrong")).toBeVisible();
-  await dialog.getByLabel("First day").fill(inDays(10));
+  await dialog.getByLabel("Start date").fill(inDays(10));
   await axe();
   await pictures("text-publish");
   await dialog.getByRole("button", { name: "Publish" }).click();
-  await expect(page.getByText(/Version 2 is in use since .+ Version 3 begins on /)).toBeVisible();
+  await expect(page.getByText(/Version 2 is in use since .+ Version 3 starts on /)).toBeVisible();
   await axe();
   await pictures("text-waits");
-  await page.getByRole("button", { name: "Call off" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Call it off" }).click();
-  await expect(page.getByText(/^Called off before its day/)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel version" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel version" }).click();
+  await expect(page.getByText(/^Cancelled before it started/)).toBeVisible();
   await page.getByRole("button", { name: "Read version 1" }).click();
   await expect(dialog.getByRole("heading", { name: "Waiver for juniors", exact: true })).toBeVisible();
   await axe();
   await pictures("text-earlier");
-  await dialog.getByRole("button", { name: "Start a draft from it" }).click();
+  await dialog.getByRole("button", { name: "Start a draft from this version" }).click();
   await expect(page.getByLabel("Title")).toHaveValue("Waiver for juniors");
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("This draft is", { exact: false })).toBeVisible();
@@ -431,22 +439,22 @@ test("where a club wants it, a second person reads a text before it is published
   await rule(page).getByRole("button", { name: "Change" }).click();
   await axe();
   await pictures("second-person");
-  await page.getByRole("dialog").getByRole("button", { name: "Ask for a second person" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Require a second person" }).click();
   await expect(rule(page).getByText("A second person has to approve it.")).toBeVisible();
   await page.goto(text);
   await expect(page.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Ask for approval" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel(/What they should know/).fill("Back to the shorter one");
+  await dialog.getByLabel(/Note for them/).fill("Back to the shorter one");
   await axe();
   await dialog.getByRole("button", { name: "Ask", exact: true }).click();
-  await expect(page.getByText("Somebody else has to read this")).toBeVisible();
+  await expect(page.getByText("Someone else has to approve this")).toBeVisible();
   await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
-  await expect(page.getByText("This draft waits for approval.")).toBeVisible();
+  await expect(page.getByText("This draft is waiting for approval.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Ask for approval" })).toHaveCount(0);
   await pictures("text-asked");
   await second.goto(text);
-  await expect(second.getByText("Grace Lin asks you to read this")).toBeVisible();
+  await expect(second.getByText("Grace Lin asks you to approve this")).toBeVisible();
   await axe(second);
   await pictures("text-review", second);
   await second.getByRole("button", { name: "Approve" }).click();
@@ -459,7 +467,7 @@ test("where a club wants it, a second person reads a text before it is published
   await second.goto("/documents/texts");
   await rule(second).getByRole("button", { name: "Change" }).click();
   await second.getByRole("dialog").getByRole("button", { name: "Let one person publish" }).click();
-  await expect(rule(second).getByText("Whoever may write texts can publish them alone.")).toBeVisible();
+  await expect(rule(second).getByText("Anyone who can edit texts can publish them without approval.")).toBeVisible();
   await other.close();
 });
 
@@ -473,7 +481,7 @@ test("the words of a message are changed, seen, published and brought back", asy
   await subject.fill("See you at {{clas}}");
   await expect(page.locator(".mail-form .wrong")).toBeVisible();
   await subject.fill("See you at ");
-  await page.getByRole("button", { name: "Put in a name, a day or a sum" }).click();
+  await page.getByRole("button", { name: "Insert a field" }).click();
   await page.getByRole("menuitem", { name: /^Class, / }).click();
   await expect(subject).toHaveValue("See you at {{class}}");
   await expect(look.locator(".mailbox > p strong")).toHaveText(/^See you at \w/);
@@ -486,10 +494,10 @@ test("the words of a message are changed, seen, published and brought back", asy
   await expect(page.getByText("Draft saved.")).toBeVisible();
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
-  await expect(page.getByText("You changed this text.")).toBeVisible();
-  await page.getByRole("button", { name: "Go back to the text that comes with Harbor" }).click();
+  await expect(page.getByText("Your own text")).toBeVisible();
+  await page.getByRole("button", { name: "Go back to Harbor's standard text" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Use it" }).click();
-  await expect(page.getByText("This is the text that comes with Harbor.")).toBeVisible();
+  await expect(page.getByText("Harbor's standard text")).toBeVisible();
 });
 
 test("a message begins on a day, and is called off before it", async () => {
@@ -498,17 +506,17 @@ test("a message begins on a day, and is called off before it", async () => {
   await page.getByRole("button", { name: "Save draft" }).click();
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("First day").fill(inDays(10));
+  await dialog.getByLabel("Start date").fill(inDays(10));
   await axe();
   await pictures("message-publish");
   await dialog.getByRole("button", { name: "Publish" }).click();
-  await expect(page.getByText(/^Begins on /)).toBeVisible();
+  await expect(page.getByText(/^Starts on /)).toBeVisible();
   await expect(page.getByLabel("Subject")).not.toHaveValue("Good to have you with us");
   await expect(page.getByText("You have changes that are not saved.")).toHaveCount(0);
   await pictures("message-waits");
-  await page.getByRole("button", { name: "Call off" }).click();
-  await dialog.getByRole("button", { name: "Call it off" }).click();
-  await expect(page.getByText(/^Called off, published /)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel version" }).click();
+  await dialog.getByRole("button", { name: "Cancel version" }).click();
+  await expect(page.getByText(/^Cancelled, published /)).toBeVisible();
   await axe();
 });
 
@@ -537,7 +545,7 @@ test("a link that is not whole says so without signing in", async ({ browser }) 
   const other = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const phone = await other.newPage();
   await phone.goto(`${new URL(page.url()).origin}/stop#nothing`);
-  await expect(phone.getByRole("heading", { name: "This link is not whole" })).toBeVisible();
+  await expect(phone.getByRole("heading", { name: "This link is not complete" })).toBeVisible();
   await axe(phone);
   await other.close();
 });
@@ -573,7 +581,7 @@ test("a webhook is added, and its secret is shown once", async () => {
   await expect(dialog.locator(".wrong")).toBeVisible();
   await dialog.getByLabel("Address").fill("https://doors.example.com/hook");
   await dialog.getByRole("button", { name: "Add address" }).click();
-  await expect(page.getByRole("heading", { name: "Keep this secret now" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Save this secret now" })).toBeVisible();
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Door screen" })).toBeVisible();
 });

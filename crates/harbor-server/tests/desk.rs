@@ -214,7 +214,7 @@ async fn somebody_who_is_blocked_comes_in_nowhere(pool: PgPool) {
     assert!(decision["words"].as_str().unwrap().contains("Took a towel"));
     // A door says no and does not say why, also without its link.
     let door = check().await;
-    assert_eq!((&door["allowed"], &door["words"]), (&json!(false), &json!("Please ask at the desk.")));
+    assert_eq!((&door["allowed"], &door["words"]), (&json!(false), &json!("Please ask at the front desk.")));
     assert!(!on_list().await);
     // A reason at the desk does not lift it.
     let anyway = json!({ "club_id": p.club, "person_id": p.ada, "let_in": true, "note": "Only for today" });
@@ -318,6 +318,9 @@ async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
     let mut codes: Vec<u16> = futures(vec![back(), back()]).await.iter().map(|r| r.status.as_u16()).collect();
     codes.sort_unstable();
     assert_eq!(codes, [201, 409]);
+    let sales = p.staff.get("/v1/desk/sales").await.body;
+    let returned = sales.as_array().unwrap().iter().find(|s| s["kind"] == "return").unwrap().clone();
+    assert_eq!((&returned["returns_id"], &returned["returns_number"]), (&sold["id"], &sold["number"]), "it names the sale it returns");
     assert_eq!((on(&p, "undeposited").await, on(&p, "receivable").await, on(&p, "desk_sales").await), (0, 0, 0));
     assert_eq!(p.scan("BC-Balls").await["item"]["on_hand"], 10);
 

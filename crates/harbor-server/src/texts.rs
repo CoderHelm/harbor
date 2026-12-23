@@ -269,7 +269,7 @@ pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let version = before.versions.iter().find(|v| v.number == body.number && v.published_at.is_some()).ok_or_else(|| Error::not_found("version"))?;
     match version.state.as_str() {
         "waits" => {}
-        "called_off" => return Err(Error::conflict("Somebody called this off already.")),
+        "called_off" => return Err(Error::conflict("Someone has already cancelled this version.")),
         _ => return Err(Error::conflict("Its day has come, so people may have signed it. Publish another text instead.")),
     }
     if !before.versions.iter().any(|v| v.counts() && v.number != version.number) {

@@ -14,7 +14,7 @@ type Card = Schemas["DeskCard"];
 type Club = Schemas["Club"];
 /** There is no plan at all, or none any more. */
 const none = (reason: string) => ["no_membership", "ended"].includes(reason);
-/** What somebody at the desk can put right is a question. Everything else is a stop, for a manager or another day. */
+/** What someone at the desk can put right is a question. Everything else is a stop, for a manager or another day. */
 const isQuestion = (reason: string) => ["unsigned", "owes", "outside_hours"].includes(reason);
 
 /** The person at the desk: may they come in, why, and what to do about it. */
@@ -69,7 +69,7 @@ function MemberNow({ card, answer, club, point, onRead, onSell, onDone }: { card
             {card.household.map((h) => (
               <li key={h.person_id}>
                 <Face id={h.person_id} name={h.name} photo={h.photo} />
-                <span><strong>{h.name}</strong><small>{h.inside ? "Came in today" : h.allowed ? "May come in" : isQuestion(h.reason) ? "Ask first" : none(h.reason) ? "No membership" : <Problem>Please wait</Problem>}{h.age != null && h.age < 18 && `, ${h.age} years old`}</small></span>
+                <span><strong>{h.name}</strong><small>{h.inside ? "Checked in today" : h.allowed ? "May come in" : isQuestion(h.reason) ? "Ask first" : none(h.reason) ? "No membership" : <Problem>Please wait</Problem>}{h.age != null && h.age < 18 && `, ${h.age} years old`}</small></span>
                 <Button small onClick={() => onRead(h.person_id)}>Show</Button>
               </li>
             ))}
@@ -92,7 +92,7 @@ function Reason({ title, does, busy, error, onDo, onClose, children }: { title: 
     <Dialog title={title} onClose={onClose}>
       <form onSubmit={submit} noValidate>
         {children}
-        <Area label="Reason" name="note" rows={2} hint="Stays in the entry log with your name." />
+        <Area label="Reason" name="note" rows={2} hint="Saved in the entry log with your name." />
         {Boolean(error) && <Failed error={error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={busy}>{does}</Button></footer>
       </form>
@@ -180,7 +180,7 @@ export function GuestDialog({ club, host: first, onClose, onDone }: { club: Club
         <Field label="Name" name="name" error={make.wrong("name")} autoComplete="off" />
         <PersonField label="Guest of" optional value={host} onChange={setHost} />
         <Field label="Email or phone" optional name="contact" autoComplete="off" />
-        {(extra || !host || make.wrong("extra_reason")) ? <Field label="Reason for an extra guest" name="extra_reason" error={make.wrong("extra_reason")} hint="Needed without a member, or when the member has no guests left this month." autoComplete="off" /> : <Tick label="This is an extra guest" checked={extra} onChange={(e) => setExtra(e.target.checked)} />}
+        {(extra || !host || make.wrong("extra_reason")) ? <Field label="Reason for an extra guest" name="extra_reason" error={make.wrong("extra_reason")} hint="Required if there is no member, or if the member has no guests left this month." autoComplete="off" /> : <Tick label="This is an extra guest" checked={extra} onChange={(e) => setExtra(e.target.checked)} />}
         {make.error && !placed && <Failed error={make.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={make.busy}>Add guest</Button></footer>
       </form>

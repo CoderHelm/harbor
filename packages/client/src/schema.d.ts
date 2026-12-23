@@ -15803,6 +15803,11 @@ export interface components {
             reason?: string | null;
             /** Format: uuid */
             returns_id?: string | null;
+            /**
+             * Format: int64
+             * @description The receipt number of the sale it returns.
+             */
+            returns_number?: number | null;
             /** Format: int64 */
             tax_minor: number;
             /** Format: int64 */

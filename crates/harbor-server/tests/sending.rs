@@ -145,7 +145,7 @@ async fn a_message_goes_once_to_the_one_who_agreed(pool: PgPool) {
     sqlx::query("UPDATE messages.message SET due_at = now() WHERE state = 'waiting'").execute(&p.app.pool).await.unwrap();
     go(&p).await;
     let log = p.staff.get(&format!("/v1/messages?person_id={}&kind=welcome", p.ada)).await.body;
-    assert_eq!((&log["messages"][0]["state"], &log["messages"][0]["why"]), (&json!("not_sent"), &json!("They did not agree to it.")));
+    assert_eq!((&log["messages"][0]["state"], &log["messages"][0]["why"]), (&json!("not_sent"), &json!("They have not agreed to get these messages.")));
     assert_eq!(r.got.lock().unwrap().len(), 1);
     assert!(sqlx::query("UPDATE messages.consent SET agreed = true").execute(&p.app.pool).await.is_err());
 }

@@ -25,10 +25,10 @@ Open the person on the **Front desk** and press **Take payment**. You can take a
 ## Give money back
 
 1. Open **Today**, **Desk sales** and find the sale by its receipt number.
-2. Press **Take something back** and choose what comes back.
-3. Write the reason. If it is broken, say so, and it does not go back on the shelf.
+2. Press **Return items** and choose what is returned.
+3. Write the reason. If it is damaged, say so, and it does not go back in stock.
 
-The money goes back the way it was paid, unless you choose **Give it back another way**.
+The money goes back the way it was paid, unless you choose **Refund another way**.
 
 ## Say how this club can be paid
 

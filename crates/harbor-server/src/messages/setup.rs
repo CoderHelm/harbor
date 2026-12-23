@@ -149,11 +149,11 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
         caller.need_at("settings.manage", body.club_id)?;
         let (loading,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM platform.import_batch WHERE state = 'loading')").fetch_one(&mut **tx).await?;
         if loading && sends_from.is_some() {
-            return Err(Error::conflict("Records are being moved in right now. Begin once that has finished."));
+            return Err(Error::conflict("Records are being moved in right now. Start once that has finished."));
         }
     }
     if sends_from.is_some() && postal.is_none() {
-        return Err(Error::invalid("postal", "Write down the club's address first. It stands under every message."));
+        return Err(Error::invalid("postal", "Add the club's address first. It is shown at the bottom of every message."));
     }
     let saved: Option<ClubRule> = sqlx::query_as(crate::db::fixed(format!(
         "INSERT INTO messages.club_rule (club_id, sends_from, quiet_from, quiet_until, most_a_day, price_days, language, postal, phone)
@@ -259,8 +259,8 @@ pub(crate) async fn stopped(db: &mut PgConnection, channel: &str, address: &str)
     .fetch_optional(db)
     .await?;
     Ok(why.map(|w| match w.0.as_str() {
-        "came_back" => "An earlier message to this address came back.".into(),
-        "complained" => "They reported an earlier message as unwanted.".into(),
+        "came_back" => "An earlier message to this address bounced.".into(),
+        "complained" => "They marked an earlier message as spam.".into(),
         _ => "They texted STOP.".into(),
     }))
 }
@@ -357,7 +357,7 @@ pub async fn word(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderM
 
 /// Acts on what came back. The same word twice changes nothing more.
 pub async fn heard(app: &App, channel: &str, word: &MessageWord) -> Result<Option<String>> {
-    let (address, actor) = (word.address.trim(), json!({ "kind": "outside", "name": "Whoever got the message" }));
+    let (address, actor) = (word.address.trim(), json!({ "kind": "outside", "name": "The person who got the message" }));
     let mut tx = app.pool.begin().await?;
     if word.kind == "help" {
         return help(&mut tx, address).await;
@@ -377,7 +377,7 @@ pub async fn heard(app: &App, channel: &str, word: &MessageWord) -> Result<Optio
         }
         tx.commit().await?;
         app.publish().await;
-        return Ok((!lifted.is_empty()).then(|| "You will get texts from us again. Text STOP to end them.".into()));
+        return Ok((!lifted.is_empty()).then(|| "You will get texts from us again. Text STOP to opt out.".into()));
     }
     let why = if word.kind == "stop" { "asked" } else { word.kind.as_str() };
     let said = word.said.as_deref().map(|s| s.chars().take(300).collect::<String>());
@@ -405,7 +405,7 @@ pub async fn heard(app: &App, channel: &str, word: &MessageWord) -> Result<Optio
     }
     tx.commit().await?;
     app.publish().await;
-    Ok((why == "asked").then(|| "You will get no more texts from us. Text START to get them again.".into()))
+    Ok((why == "asked").then(|| "You will not get any more texts from us. Text START to get them again.".into()))
 }
 
 /// Answers HELP in the name of the club that wrote last.
@@ -421,7 +421,7 @@ async fn help(db: &mut PgConnection, address: &str) -> Result<Option<String>> {
     // HELP is always answered, also when nobody wrote down a phone or no club ever wrote.
     Ok(Some(text.and_then(|t| put(&t.0.sms, &around.common())).unwrap_or_else(|| {
         let who = around.club.as_ref().map(|c| format!("This is {}. ", tame(&c.name))).unwrap_or_default();
-        format!("{who}Ask at the desk for help. Reply STOP to end.")
+        format!("{who}Ask at the front desk for help. Reply STOP to opt out.")
     })))
 }
 

@@ -46,12 +46,12 @@ pub struct Row {
 pub const LINKS: &[(&str, &str)] = &[
     ("account", "The member's account"),
     ("book", "Classes and bookings"),
-    ("pay", "Paying what is open"),
-    ("card", "Storing a way to pay"),
+    ("pay", "Paying a balance"),
+    ("card", "Adding a way to pay"),
     ("website", "The club's website"),
-    ("office", "Harbor itself, for staff"),
+    ("office", "Harbor, for staff"),
     ("sign", "The papers to sign"),
-    ("stop", "Stopping news"),
+    ("stop", "Unsubscribing from news"),
 ];
 
 /// Something that keeps a text from being published.
@@ -90,16 +90,16 @@ pub fn wrongs(text: &MessageText, about: About, needs: &[&str]) -> Vec<Wrong> {
     let known: Vec<&str> = words(about).map(|w| w.name).collect();
     let mut used: Vec<String> = Vec::new();
     let mut look = |field: &str, part: &str, extra: &[&str]| -> Option<(String, String)> {
-        let Some(names) = named(part) else { return Some((field.into(), "A bracket is not closed. Words to fill in look like {{club}}.".into())) };
+        let Some(names) = named(part) else { return Some((field.into(), "A bracket is not closed. Fields look like {{club}}.".into())) };
         used.extend(names.iter().map(|n| (*n).to_string()));
         if let Some(bad) = names.iter().find(|n| !known.contains(n) && !extra.contains(n)) {
-            return Some((field.into(), format!("Nothing fills in {{{{{bad}}}}} in this message.")));
+            return Some((field.into(), format!("{{{{{bad}}}}} cannot be used in this message.")));
         }
         let low = part.to_lowercase();
         ["http://", "https://", "www."]
             .iter()
             .any(|a| low.contains(a))
-            .then(|| (field.into(), "Write no web address. Put in a button, and choose where it leads.".into()))
+            .then(|| (field.into(), "Do not write a web address. Add a button and choose what it opens.".into()))
     };
     let mut found = Vec::new();
     found.extend(look("subject", &text.subject, &[]));
@@ -118,11 +118,9 @@ pub fn wrongs(text: &MessageText, about: About, needs: &[&str]) -> Vec<Wrong> {
         })
     };
     match look(&text.sms) {
-        None => found.push(("sms".into(), "A bracket is not closed. Words to fill in look like {{club}}.".into())),
-        Some((_, Some(bad))) => found.push(("sms".into(), format!("Nothing fills in {{{{{bad}}}}} in this message."))),
-        Some((false, None)) if needs.contains(&"code") && !text.sms.is_empty() => {
-            found.push(("sms".into(), "Put in {{code}}. Without it the message says nothing.".into()))
-        }
+        None => found.push(("sms".into(), "A bracket is not closed. Fields look like {{club}}.".into())),
+        Some((_, Some(bad))) => found.push(("sms".into(), format!("{{{{{bad}}}}} cannot be used in this message."))),
+        Some((false, None)) if needs.contains(&"code") && !text.sms.is_empty() => found.push(("sms".into(), "Add {{code}}. The message needs it.".into())),
         Some(_) => {}
     }
     found.into_iter().for_each(|(f, s)| say(&f, s));
@@ -133,7 +131,7 @@ pub fn wrongs(text: &MessageText, about: About, needs: &[&str]) -> Vec<Wrong> {
         say("preview", "Keep it to one line.".into());
     }
     if text.sms.chars().count() > 600 {
-        say("sms", "Keep it short. A text message is paid for by the piece.".into());
+        say("sms", "Keep it short. Longer texts cost more.".into());
     }
     if text.blocks.is_empty() {
         say("blocks", "Write the text.".into());
@@ -141,15 +139,15 @@ pub fn wrongs(text: &MessageText, about: About, needs: &[&str]) -> Vec<Wrong> {
     for (n, b) in text.blocks.iter().enumerate() {
         let field = format!("blocks.{n}");
         match b {
-            Block::Text { text } if text.trim().is_empty() => say(&field, "This text is empty. Write it or take it out.".into()),
-            Block::Button { text, .. } if text.trim().is_empty() => say(&field, "Say what the button does.".into()),
-            Block::Button { link, .. } if !LINKS.iter().any(|l| l.0 == link) => say(&field, "Choose where the button leads.".into()),
+            Block::Text { text } if text.trim().is_empty() => say(&field, "This text is empty. Write something or remove it.".into()),
+            Block::Button { text, .. } if text.trim().is_empty() => say(&field, "Write the button text.".into()),
+            Block::Button { link, .. } if !LINKS.iter().any(|l| l.0 == link) => say(&field, "Choose what the button opens.".into()),
             Block::Button { link, .. } if link == "stop" && !needs.contains(&"link:stop") => {
-                say(&field, "The link that stops news stands under every message already.".into())
+                say(&field, "The unsubscribe link is already at the bottom of every news message.".into())
             }
             Block::Button { link, .. } if link == "sign" && about != About::Paper => say(&field, "There is nothing to sign in this message.".into()),
             Block::Details { rows } if rows.is_empty() || rows.iter().any(|r| r.label.trim().is_empty() || r.value.trim().is_empty()) => {
-                say(&field, "Fill in each row, or take it out.".into());
+                say(&field, "Fill in each row, or remove it.".into());
             }
             _ => {}
         }
@@ -159,9 +157,9 @@ pub fn wrongs(text: &MessageText, about: About, needs: &[&str]) -> Vec<Wrong> {
         match need.strip_prefix("link:") {
             Some(link) if !leads.contains(&link) => {
                 let name = LINKS.iter().find(|l| l.0 == link).map_or(link, |l| l.1);
-                say("blocks", format!("Put in a button that leads to: {name}."));
+                say("blocks", format!("Add a button that opens: {name}."));
             }
-            None if !in_mail.iter().any(|u| u == need) => say("blocks", format!("Put in {{{{{need}}}}}. Without it the message says nothing.")),
+            None if !in_mail.iter().any(|u| u == need) => say("blocks", format!("Add {{{{{need}}}}}. The message needs it.")),
             _ => {}
         }
     }
@@ -322,11 +320,19 @@ fn html_text(out: &mut String, text: &str, values: &Values, small: bool) {
     }
 }
 
+/// `card ending in 4242` stands inside a sentence. Alone in a row it starts with a capital.
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
 /// The facts that have a value.
 fn rows(rows: &[Row], values: &Values) -> Vec<(String, String)> {
-    rows.iter()
-        .filter_map(|r| Some((put(&r.label, values)?, put(&r.value, values)?.lines().map(|l| l.trim_start_matches("- ")).collect::<Vec<_>>().join(", "))))
-        .collect()
+    let one = |r: &Row| {
+        let value = put(&r.value, values)?.lines().map(|l| l.trim_start_matches("- ")).collect::<Vec<_>>().join(", ");
+        Some((put(&r.label, values)?, if r.value.trim() == "{{method}}" { capital(&value) } else { value }))
+    };
+    rows.iter().filter_map(one).collect()
 }
 
 fn plain(text: &str, values: &Values) -> String {

@@ -13,19 +13,19 @@ Members get your own words from the moment you press **Publish**.
 1. Open **Settings**, **Messages**, **What is sent**. It lists every message and when it goes.
 2. Open the one you want to change.
 3. Change the words. The preview beside them shows a computer, a phone and a text message.
-4. For a name, a day or a sum, choose from **Put in a name, a day or a sum**. It stands in double brackets, such as `{{first_name}}`, and is filled in for each person.
-5. Press **Send it to me** to get it in your own mailbox.
+4. For a name, a date or an amount, choose from **Insert a field**. It stands in double brackets, such as `{{first_name}}`, and is filled in for each person.
+5. Press **Send me a test** to get it in your own mailbox.
 6. Press **Publish**. **Save draft** keeps your work without sending it to anybody.
 
 Choose a club above the text to write one for that club alone. The others keep the text for every club.
 
 ## Change it from a day on
 
-When you press **Publish**, write a **First day**. Each club sends the new text from midnight on that day. Until then, **Call off** under **Versions** takes it back.
+When you press **Publish**, write a **Start date**. Each club sends the new text from midnight on that day. Until then you can press **Cancel version** under **Versions**.
 
 ## Go back to an older text
 
-Under **Versions** press **Use it again** beside the one you want, or **Go back to the text that comes with Harbor**. Your own versions stay in the list.
+Under **Versions** press **Use it again** beside the one you want, or **Go back to Harbor's standard text**. Your own versions stay in the list.
 
 ## Switch a message off
 

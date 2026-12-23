@@ -28,7 +28,7 @@ What else needs doing stands under **To do**: a note, a paper to sign, a sum to 
 
 | What you see | What to do |
 | --- | --- |
-| Nobody has this card. | Type the name, open the person and give them the card there. |
+| This card is not assigned to anyone. | Type the name, open the person and give them the card there. |
 | The wrong person was let in | Press **Undo** beside the entry under **Latest**. It works for ten minutes. |
 | **Please wait**, because of a block | The desk cannot get past a block. Somebody who may edit members [lifts it](../members/block.md). |
 

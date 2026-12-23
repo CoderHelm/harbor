@@ -463,7 +463,7 @@ async fn sending(db: &PgPool) -> anyhow::Result<()> {
         let around = prepare::around(&mut tx, facts.club).await?;
         prepare::send(&mut tx, kind, &facts, &around, Some(&e)).await?;
         let (state, why) = match n {
-            n if n % 11 == 5 => ("not_sent", Some("They did not agree to it.")),
+            n if n % 11 == 5 => ("not_sent", Some("They have not agreed to get these messages.")),
             n if n % 17 == 9 => ("came_back", Some("550 5.1.1 The mailbox does not exist.")),
             _ => ("sent", None),
         };

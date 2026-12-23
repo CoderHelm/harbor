@@ -34,7 +34,7 @@ If somebody typed another name than the one on record, the paper and the person'
 
 ## Before it runs out
 
-Two weeks before a paper has to be signed again, Harbor sends a link to do it. Change the days, or switch it off, under **Settings**, **Messages**, **Paper runs out soon**.
+Two weeks before a paper has to be signed again, Harbor sends a link to do it. Change the days, or switch it off, under **Settings**, **Messages**, **Signature expires soon**.
 
 ## What can go wrong
 
@@ -42,5 +42,5 @@ Two weeks before a paper has to be signed again, Harbor sends a link to do it. C
 | --- | --- |
 | No email | Write the email on the person's page, or sign at the desk. |
 | Harbor asks whether the person is an adult | There is no birth date on record. Add it. |
-| **This link has ended** on the phone | The link was used or is too old. Send a new one. |
-| The wrong person signed | Open the paper on the member's page and press **Stop counting it**, with a reason. It is asked for again. |
+| **This link has expired** on the phone | The link was used or is too old. Send a new one. |
+| The wrong person signed | Open the paper on the member's page and press **Mark as not valid**, with a reason. It is asked for again. |

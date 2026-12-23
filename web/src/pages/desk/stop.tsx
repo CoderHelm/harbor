@@ -11,16 +11,16 @@ export function Stop() {
   const news = useQuery({ queryKey: ["stop", code], enabled: Boolean(code), retry: 1, refetchOnWindowFocus: false, queryFn: () => ask(api.GET("/v1/unsubscribe/{code}", path)) });
   const stop = useMutation({ mutationFn: () => ask(api.POST("/v1/unsubscribe/{code}", path)) });
   const n = stop.data ?? news.data, from = n?.club ?? "this club";
-  useEffect(() => { document.title = "Stop news"; }, []);
+  useEffect(() => { document.title = "Unsubscribe"; }, []);
   const gone = !code || (news.error instanceof Failure && news.error.status === 404);
   return (
     <main className="sign">
       <p className="sign-club">{n?.club ?? <Logo />}</p>
-      {gone ? <><h1>This link is not whole</h1><p>Open it from the message again, or tell the club that you want no more news.</p></>
+      {gone ? <><h1>This link is not complete</h1><p>Open it from the message again, or ask the club to stop sending you news.</p></>
         : news.error ? <Failed error={news.error} again={() => news.refetch()} />
           : !n ? <Loading rows={3} />
-            : n.stopped ? <><h1>You get no more news</h1><p>{from.replace(/^t/, "T")} still writes to you about what you have, such as a booking or a payment.</p></>
-              : <><h1>Stop news from {from}?</h1><p>You still hear about what you have, such as a booking or a payment.</p>{stop.error && <Failed error={stop.error} />}<div className="actions"><Button kind="main" busy={stop.isPending} onClick={() => stop.mutate()}>Stop news</Button></div></>}
+            : n.stopped ? <><h1>You are unsubscribed</h1><p>{from.replace(/^t/, "T")} will still contact you about your bookings and payments.</p></>
+              : <><h1>Unsubscribe from {from} news?</h1><p>You will still hear about your bookings and payments.</p>{stop.error && <Failed error={stop.error} />}<div className="actions"><Button kind="main" busy={stop.isPending} onClick={() => stop.mutate()}>Stop news</Button></div></>}
     </main>
   );
 }

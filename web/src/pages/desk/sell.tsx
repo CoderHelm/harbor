@@ -50,13 +50,13 @@ export function Sell({ club, point, cart, onChange, onAdd, onClose, onDrawer }: 
                 {cart.lines.map((l) => (
                   <li key={l.item.id}>
                     <span><strong>{l.item.name}</strong><small>{money(l.item.price_minor * l.quantity, club.currency)}</small></span>
-                    <span className="amount"><button type="button" aria-label={`One less ${l.item.name}`} onClick={() => set(l.item.id, l.quantity - 1)}>&minus;</button><b>{l.quantity}</b><button type="button" aria-label={`One more ${l.item.name}`} onClick={() => set(l.item.id, l.quantity + 1)}>+</button></span>
-                    <IconButton icon="close" size={16} label={`Take out ${l.item.name}`} onClick={() => set(l.item.id, 0)} />
+                    <span className="amount"><button type="button" aria-label={`Remove one ${l.item.name}`} onClick={() => set(l.item.id, l.quantity - 1)}>&minus;</button><b>{l.quantity}</b><button type="button" aria-label={`Add one ${l.item.name}`} onClick={() => set(l.item.id, l.quantity + 1)}>+</button></span>
+                    <IconButton icon="close" size={16} label={`Remove ${l.item.name}`} onClick={() => set(l.item.id, 0)} />
                   </li>
                 ))}
               </ul>
             )}
-            {!cart.lines.length ? <p className="quiet">Scan something, or choose it from the list.</p> : (
+            {!cart.lines.length ? <p className="quiet">Scan an item or choose one from the list.</p> : (
               <>
                 <Sum lines={tax ? [["Items", money(net, club.currency)], ["Tax", money(tax, club.currency)]] : []} total={["Total", money(total, club.currency)]} />
                 {total > 0 && <WayFields its={its} club={club} due={total} wrong={sell.wrong} />}

@@ -25,7 +25,7 @@ function Open({ club, point, onClose }: { club: Club; point: { id: string; name:
   const open = useChange((float_minor: number, key) => ask(api.POST("/v1/desk/drawers", { headers: key, body: { point_id: point.id, float_minor } })), { fresh: ["drawers"], done: () => { toast("The drawer is open."); onClose(); } });
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (start !== null) open.go(start); }} noValidate>
-      <MoneyField label="Cash in it now" currency={club.currency} value={start} onChange={setStart} error={open.wrong("float_minor")} />
+      <MoneyField label="Cash in the drawer now" currency={club.currency} value={start} onChange={setStart} error={open.wrong("float_minor")} />
       {open.error && !open.wrong("float_minor") && <Failed error={open.error} />}
       <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" disabled={start === null} busy={open.busy}>Open drawer</Button></footer>
     </form>
@@ -40,14 +40,14 @@ function Count({ drawer: d, zone, onClose }: { drawer: Schemas["Drawer"]; zone: 
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (counted !== null) count.go(counted); }} noValidate>
       <p className="quiet">Opened {when(d.opened_at, zone)}{d.opened_by && ` by ${d.opened_by}`}.</p>
-      <MoneyField label="All the cash in it" currency={d.currency} value={counted} onChange={setCounted} />
+      <MoneyField label="Total cash in the drawer" currency={d.currency} value={counted} onChange={setCounted} />
       {/* What it should be is shown after the count, so that the count is a real one. */}
       {counted !== null && (
-        <Effect title="Against the sales">
-          <Sum lines={[["At the start", money(d.float_minor, d.currency)], ["Taken since", money(d.taken_minor, d.currency)], ["Counted", money(counted, d.currency)]]} total={[off === 0 ? "It is right" : off < 0 ? "Missing" : "Too much", off === 0 ? money(0, d.currency) : <Problem>{money(Math.abs(off), d.currency)}</Problem>]} />
+        <Effect title="Compared with sales">
+          <Sum lines={[["Starting cash", money(d.float_minor, d.currency)], ["Cash taken since", money(d.taken_minor, d.currency)], ["Counted", money(counted, d.currency)]]} total={[off === 0 ? "It matches" : off < 0 ? "Short" : "Over", off === 0 ? money(0, d.currency) : <Problem>{money(Math.abs(off), d.currency)}</Problem>]} />
         </Effect>
       )}
-      {off !== 0 && <Area label="What happened" rows={2} value={note} onChange={(e) => setNote(e.target.value)} error={count.wrong("note")} hint="Goes in the books with the difference." />}
+      {off !== 0 && <Area label="What happened" rows={2} value={note} onChange={(e) => setNote(e.target.value)} error={count.wrong("note")} hint="Saved in the accounts with the difference." />}
       {count.error && !count.wrong("note") && <Failed error={count.error} />}
       <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" disabled={counted === null} busy={count.busy}>Close drawer</Button></footer>
     </form>

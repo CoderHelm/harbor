@@ -9,7 +9,7 @@ import { Sure, useChange, useOneClub, when } from "./common";
 
 type Item = Schemas["Shelf"];
 type Club = Schemas["Club"];
-const said: Record<string, string> = { sale: "Sold", return: "Came back", delivery: "Delivered", recount: "Counted", adjustment: "Changed", transfer: "Moved", write_off: "Written off" };
+const said: Record<string, string> = { sale: "Sold", return: "Bounced", delivery: "Delivered", recount: "Counted", adjustment: "Changed", transfer: "Moved", write_off: "Written off" };
 const isLow = (i: Item) => i.counted && i.low_at != null && i.on_hand <= i.low_at;
 
 export function Stock() {
@@ -52,9 +52,9 @@ function ItemPanel({ item: i, club, clubs, onClose }: { item: Item; club: Club; 
   const retire = useChange((_: null, key) => ask(api.POST("/v1/stock/{id}/retire", { params: { path: { id: i.id } }, headers: key })), { fresh: ["stock"], done: () => { toast(`${i.name} is no longer sold.`); onClose(); } });
   return (
     <SidePanel title={i.name} about={i.counted ? `${i.on_hand} on hand` : "Not counted"} onClose={onClose} foot={<><Button onClick={() => setOpen("edit")}>Edit</Button>{i.counted && <Button kind="main" onClick={() => setOpen("count")}>Change the count</Button>}</>}>
-      <Facts rows={[["Price", money(i.price_minor, i.currency)], ["Tax", i.tax_rate ? `${i.tax_rate / 100}%` : "None"], ["Barcodes", i.barcodes.join(", ") || "None"], ["Low at", i.counted && (i.low_at ?? "Not set")]]} />
+      <Facts rows={[["Price", money(i.price_minor, i.currency)], ["Tax", i.tax_rate ? `${i.tax_rate / 100}%` : "None"], ["Barcodes", i.barcodes.join(", ") || "None"], ["Low stock at", i.counted && (i.low_at ?? "Not set")]]} />
       {i.counted && (
-        <Section title="What changed it">
+        <Section title="Stock history">
           {moves.error ? <Failed error={moves.error} again={() => moves.refetch()} /> : !moves.data ? <Loading rows={3} /> : !moves.data.length ? <p className="quiet">Nothing yet.</p> : (
             <ul className="lines">{moves.data.map((m) => <li key={m.id}><span><strong>{said[m.kind] ?? m.kind}{m.other_club && ` ${m.quantity < 0 ? "to" : "from"} ${m.other_club}`}</strong><small>{[when(m.created_at, club.time_zone), m.by, m.reason].filter(Boolean).join(", ")}</small></span><b>{m.quantity > 0 ? `+${m.quantity}` : m.quantity}</b></li>)}</ul>
           )}
@@ -63,7 +63,7 @@ function ItemPanel({ item: i, club, clubs, onClose }: { item: Item; club: Club; 
       {everywhere && <p className="full"><TextButton onClick={() => setOpen("retire")}>Stop selling it</TextButton></p>}
       {open === "edit" && <ItemDialog item={i} club={club} onClose={() => setOpen(undefined)} />}
       {open === "count" && <CountDialog item={i} club={club} clubs={clubs} onClose={() => setOpen(undefined)} />}
-      {open === "retire" && <Sure title={`Stop selling ${i.name}?`} does="Stop selling" busy={retire.busy} onDo={() => retire.go(null)} onClose={() => setOpen(undefined)}><p>It goes from every club's desk. Old receipts keep it, and its barcode is free for something else.</p>{retire.error && <Failed error={retire.error} />}</Sure>}
+      {open === "retire" && <Sure title={`Stop selling ${i.name}?`} does="Stop selling" busy={retire.busy} onDo={() => retire.go(null)} onClose={() => setOpen(undefined)}><p>It is removed from every club's desk. Old receipts still show it, and its barcode can be used for another item.</p>{retire.error && <Failed error={retire.error} />}</Sure>}
     </SidePanel>
   );
 }
@@ -76,7 +76,7 @@ function CountDialog({ item: i, club, clubs, onClose }: { item: Item; club: Club
   const others = clubs.filter((c) => c.id !== club.id);
   const n = /^-?\d+$/.test(text.trim()) ? Number(text.trim()) : null;
   const after = n === null ? null : kind === "recount" ? n : kind === "delivery" || kind === "adjustment" ? i.on_hand + n : i.on_hand - n;
-  const ways: [string, string, string][] = [["delivery", "A delivery came", "How many came"], ["recount", "I counted them", "How many there are"], ["write_off", "Broken or out of date", "How many"], ...(others.length ? [["transfer", "Moved to another club", "How many"] as [string, string, string]] : []), ["adjustment", "Something else", "How many more, or fewer with a minus"]];
+  const ways: [string, string, string][] = [["delivery", "Delivery received", "How many were delivered"], ["recount", "Stock count", "How many there are"], ["write_off", "Damaged or expired", "How many"], ...(others.length ? [["transfer", "Moved to another club", "How many"] as [string, string, string]] : []), ["adjustment", "Something else", "How many to add, or a minus to take away"]];
   const move = useChange((quantity: number, key) => ask(api.POST("/v1/stock/{id}/movements", { params: { path: { id: i.id } }, headers: key, body: { club_id: club.id, kind, quantity, reason: reason.trim() || undefined, to_club_id: kind === "transfer" ? to || others[0]?.id : undefined } })), { fresh: ["stock"], done: (now) => { toast(`${now.name}: ${now.on_hand} on hand.`); onClose(); } });
   return (
     <Dialog title={`Change the count of ${i.name}`} onClose={onClose}>
@@ -98,7 +98,7 @@ function ItemDialog({ item: i, club, onClose }: { item?: Item; club: Club; onClo
   const [counted, setCounted] = useState(i?.counted ?? true);
   const save = useChange((body: Schemas["ItemTerms"], key) => (i
     ? ask(api.PUT("/v1/stock/{id}", { params: { path: { id: i.id }, header: { "If-Match": `"${i.version}"` } }, headers: key, body }))
-    : ask(api.POST("/v1/stock", { headers: key, body }))), { fresh: ["stock"], done: (now) => { toast(i ? "Changes saved." : `${now.name} can be sold.`); onClose(); } });
+    : ask(api.POST("/v1/stock", { headers: key, body }))), { fresh: ["stock"], done: (now) => { toast(i ? "Changes saved." : `${now.name} is added.`); onClose(); } });
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget), get = (n: string) => String(form.get(n) ?? "").trim(), whole = (n: string) => (/^\d+$/.test(get(n)) ? Number(get(n)) : undefined);
@@ -108,11 +108,11 @@ function ItemDialog({ item: i, club, onClose }: { item?: Item; club: Club; onClo
   return (
     <Dialog title={i ? `Edit ${i.name}` : "Add an item"} onClose={onClose}>
       <form onSubmit={submit} noValidate>
-        <div className="two"><Field label="Name" name="name" defaultValue={i?.name} error={save.wrong("name")} autoComplete="off" /><Field label="Shelf" optional name="category" defaultValue={i?.category ?? ""} hint="Such as Drinks" error={save.wrong("category")} autoComplete="off" /></div>
+        <div className="two"><Field label="Name" name="name" defaultValue={i?.name} error={save.wrong("name")} autoComplete="off" /><Field label="Category" optional name="category" defaultValue={i?.category ?? ""} hint="Such as Drinks" error={save.wrong("category")} autoComplete="off" /></div>
         <div className="two"><MoneyField label={`Price at ${club.name}`} currency={club.currency} value={price} onChange={setPrice} error={save.wrong("price_minor")} /><Field label="Tax in percent" optional name="tax" inputMode="decimal" defaultValue={i?.tax_rate ? i.tax_rate / 100 : ""} hint="Added to the price" error={save.wrong("tax_rate")} autoComplete="off" /></div>
-        <Field label="Barcodes" optional name="barcodes" defaultValue={i?.barcodes.join(" ")} hint="Scan it here. Several have a space between them." error={save.wrong("barcodes")} autoComplete="off" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.value += " "; } }} />
-        <Tick label="Keep count of how many there are" checked={counted} onChange={(e) => setCounted(e.target.checked)} />
-        {counted && <div className="two">{!i && <Field label="On hand now" name="on_hand" inputMode="numeric" defaultValue="0" error={save.wrong("on_hand")} autoComplete="off" />}<Field label="Running low at" optional name="low_at" inputMode="numeric" defaultValue={i?.low_at ?? ""} error={save.wrong("low_at")} autoComplete="off" /></div>}
+        <Field label="Barcodes" optional name="barcodes" defaultValue={i?.barcodes.join(" ")} hint="Scan it here. Put a space between several." error={save.wrong("barcodes")} autoComplete="off" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.value += " "; } }} />
+        <Tick label="Track stock" checked={counted} onChange={(e) => setCounted(e.target.checked)} />
+        {counted && <div className="two">{!i && <Field label="On hand now" name="on_hand" inputMode="numeric" defaultValue="0" error={save.wrong("on_hand")} autoComplete="off" />}<Field label="Low stock at" optional name="low_at" inputMode="numeric" defaultValue={i?.low_at ?? ""} error={save.wrong("low_at")} autoComplete="off" /></div>}
         {save.error && !fields.some(save.wrong) && <Failed error={save.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.busy}>{i ? "Save changes" : "Add item"}</Button></footer>
       </form>

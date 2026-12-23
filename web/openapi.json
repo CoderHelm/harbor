@@ -64468,6 +64468,14 @@
             ],
             "format": "uuid"
           },
+          "returns_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The receipt number of the sale it returns."
+          },
           "tax_minor": {
             "type": "integer",
             "format": "int64"

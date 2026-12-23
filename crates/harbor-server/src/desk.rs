@@ -156,7 +156,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     everyone.push(person);
     let facts = facts(&mut *db, club, &everyone, now).await?;
     let clock = club.clock(now);
-    let decide = |id: Uuid| facts.get(&id).map_or(EntryDecision::no("unknown", "Nobody we know."), |f| harbor_core::access::decide(f, clock));
+    let decide = |id: Uuid| facts.get(&id).map_or(EntryDecision::no("unknown", "Not found in Harbor."), |f| harbor_core::access::decide(f, clock));
     let household = home
         .into_iter()
         .map(|(person_id, name, born, photo, inside)| {
@@ -462,7 +462,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         }
         None => match stock::by_barcode(tx, text, club.id).await? {
             Some(item) => ScanAnswer { item: Some(item), ..empty("item") },
-            None => ScanAnswer { words: Some("Nothing here has that code.".into()), ..empty("unknown") },
+            None => ScanAnswer { words: Some("Nothing matches that code.".into()), ..empty("unknown") },
         },
     };
     if let Some(card) = answer.card.as_mut() {
@@ -660,10 +660,10 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
         return Err(Error::conflict(format!("{} Whoever may change members can lift it on their page.", decision.words)));
     }
     if overruled && note.is_none() {
-        return Err(Error::invalid("note", format!("{} Say why you are letting them in.", decision.words)));
+        return Err(Error::invalid("note", format!("{} Give a reason for letting them in.", decision.words)));
     }
     if !body.let_in && note.is_none() {
-        return Err(Error::invalid("note", "Say why they were turned away."));
+        return Err(Error::invalid("note", "Give a reason for turning them away."));
     }
     let decision = if body.let_in { decision } else { EntryDecision::no("turned_away", "Turned away at the desk.") };
     let new = NewEntry {
@@ -697,7 +697,7 @@ pub async fn undo_entry(State(app): State<App>, caller: Caller, Path(id): Path<U
     let (club, person, guest, fresh) = row.ok_or_else(|| Error::not_found("entry"))?;
     caller.need_of("desk.use", club, "entry")?;
     if !fresh {
-        return Err(Error::conflict("Only an entry written at the desk in the last ten minutes can be taken back."));
+        return Err(Error::conflict("Only an entry made at the desk in the last ten minutes can be undone."));
     }
     let actor = caller.actor();
     sqlx::query("INSERT INTO access.entry_undone (entry_id, actor) VALUES ($1, $2)")
@@ -705,7 +705,7 @@ pub async fn undo_entry(State(app): State<App>, caller: Caller, Path(id): Path<U
         .bind(&actor)
         .execute(&mut **tx)
         .await
-        .map_err(change::refused("entry_undone_pkey", "This was taken back already."))?;
+        .map_err(change::refused("entry_undone_pkey", "This was already undone."))?;
     if let Some(guest) = guest {
         sqlx::query("UPDATE access.guest_pass SET used_at = NULL WHERE id = $1").bind(guest).execute(&mut **tx).await?;
     }
@@ -755,10 +755,10 @@ async fn use_pass(tx: &mut PgConnection, id: Uuid, club: &Club, let_in: bool) ->
             .await?;
     let (day, used, cancelled) = pass.ok_or_else(|| Error::not_found("guest pass"))?;
     if cancelled {
-        return Err(Error::conflict("This guest pass was cancelled."));
+        return Err(Error::conflict("This guest pass has been cancelled."));
     }
     if used {
-        return Err(Error::conflict("This guest pass was used already."));
+        return Err(Error::conflict("This guest pass has already been used."));
     }
     if day != club.today() {
         return Err(Error::conflict(format!("This guest pass is for {day}.")));
@@ -807,7 +807,7 @@ pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMa
     let clean = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(String::from);
     let (name, extra) = (body.name.trim(), clean(&body.extra_reason));
     if name.is_empty() || name.chars().count() > 200 {
-        return Err(Error::invalid("name", "Write the guest's name."));
+        return Err(Error::invalid("name", "Enter the guest's name."));
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/guests");
     let tx = &mut change.tx;
@@ -823,10 +823,10 @@ pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMa
             hold(tx, host).await?;
             let most = i64::from(rule(tx, club.id).await?.guest_passes_month);
             if extra.is_none() && guests_this_month(tx, host, day).await? >= most {
-                return Err(Error::invalid("extra_reason", "They have no guest passes left this month. Say why this one is allowed."));
+                return Err(Error::invalid("extra_reason", "They have no guest passes left this month. Give a reason to allow this one."));
             }
         }
-        None if extra.is_none() => return Err(Error::invalid("extra_reason", "Say why, as no member is bringing them.")),
+        None if extra.is_none() => return Err(Error::invalid("extra_reason", "Give a reason, because no member is bringing them.")),
         None => {}
     }
     let (id, actor) = (Uuid::now_v7(), caller.actor());
@@ -864,7 +864,7 @@ pub async fn cancel_guest(State(app): State<App>, caller: Caller, Path(id): Path
         .execute(&mut **tx)
         .await?;
     if done.rows_affected() == 0 {
-        return Err(Error::conflict("This guest pass was used or cancelled already."));
+        return Err(Error::conflict("This guest pass has already been used or cancelled."));
     }
     let actor = caller.actor();
     audit(tx, &actor, "guest.cancelled", ("guest_pass", id), had.host_id, None, Some(json!({ "club_id": had.club_id }))).await?;

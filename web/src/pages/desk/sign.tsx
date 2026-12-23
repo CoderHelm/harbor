@@ -46,7 +46,7 @@ export function Sign() {
   return (
     <main className="sign">
       <p className="sign-club">{p?.club ?? <Logo />}</p>
-      {gone ? <><h1>This link has ended</h1><p>A link works once and for a few days. Ask the club for a new one.</p></>
+      {gone ? <><h1>This link has expired</h1><p>A link works once and expires after a few days. Ask the club for a new one.</p></>
         : page.error ? <Failed error={page.error} again={() => page.refetch()} />
           : !p ? <Loading rows={5} />
             : p.asks_code ? <Code page={p} header={header} onSent={now} onPass={(v) => { sessionStorage.setItem(PASS, v); setPass(v); }} />
@@ -74,10 +74,10 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
   /** Everything that is still to do, so that nobody has to press once for each. The server looks again. */
   const missing = (at: HTMLFormElement) => {
     const data = new FormData(at), out: Record<string, string> = {};
-    for (const q of paper.questions) if (q.needed && !String(data.get(`q-${q.key}`) ?? "").trim()) out[q.key] = "Answer this too.";
-    if (!String(data.get("name") ?? "").trim()) out.name = "Write your full name.";
-    if (child && !data.has("may_sign")) out.may_sign = "Say that you are the parent or guardian.";
-    if (!data.has("agreed")) out.agreed = "Tick that you have read it and agree.";
+    for (const q of paper.questions) if (q.needed && !String(data.get(`q-${q.key}`) ?? "").trim()) out[q.key] = "Please answer this question.";
+    if (!String(data.get("name") ?? "").trim()) out.name = "Enter your full name.";
+    if (child && !data.has("may_sign")) out.may_sign = "Please confirm that you are the parent or guardian.";
+    if (!data.has("agreed")) out.agreed = "Please confirm that you have read this and agree.";
     return out;
   };
   const wrong = (field: string) => gaps[field] ?? sign.wrong(field);
@@ -98,13 +98,13 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
     <>
       {page.papers.length > 1 && <p className="quiet">{n} of {page.papers.length}</p>}
       <h1 tabIndex={-1}>{paper.title}</h1>
-      <p className="sign-for">{child ? `${page.signer}, you sign this for ${paper.person}.` : `For ${paper.person}.`}</p>
-      {paper.newer_since && <p className="quiet">The club has a newer text since {date(paper.newer_since)}. This page keeps the one it was made with, and that is what you sign.</p>}
+      <p className="sign-for">{child ? `${page.signer}, you are signing this for ${paper.person}.` : `For ${paper.person}.`}</p>
+      {paper.newer_since && <p className="quiet">The club has a newer text since {date(paper.newer_since)}. You are signing the version on this page.</p>}
       <Words text={paper.body} heading="h2" />
       <form ref={form} onSubmit={submit} onChange={(e) => { if (Object.keys(gaps).length) setGaps(missing(e.currentTarget)); if (sign.error) sign.clear(); }} noValidate>
         {paper.questions.map((q) => <Ask key={q.key} q={q} error={wrong(q.key) ?? sign.wrong(`answers.${q.key}`)} />)}
         <Field label="Your full name" name="name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" autoCapitalize="words" error={wrong("name")} hint={lines ? undefined : "Typing your name counts as your signature."} />
-        {lines ? <Draw lines={lines} onChange={setLines} onType={() => setLines(undefined)} /> : <TextButton onClick={() => setLines([])}>Draw it as well</TextButton>}
+        {lines ? <Draw lines={lines} onChange={setLines} onType={() => setLines(undefined)} /> : <TextButton onClick={() => setLines([])}>Draw your signature too</TextButton>}
         {paper.signed_as === "guardian" && <div className="field"><Tick label={`I am ${child}'s parent or guardian`} name="may_sign" checked={may} onChange={(e) => setMay(e.target.checked)} aria-invalid={wrong("may_sign") ? true : undefined} />{wrong("may_sign") && <p className="wrong">{wrong("may_sign")}</p>}</div>}
         <div className="field"><Tick label="I have read this and I agree" name="agreed" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} aria-invalid={wrong("agreed") ? true : undefined} />{wrong("agreed") && <p className="wrong">{wrong("agreed")}</p>}</div>
         {sign.error && !placed && <Failed error={sign.error} again={sign.error instanceof Failure && sign.error.status === 409 ? () => window.location.reload() : undefined} />}
@@ -136,22 +136,22 @@ function Code({ page, header, onSent, onPass }: { page: Schemas["SignPage"]; hea
   const check = useChange((code: string) => ask(api.POST("/v1/sign/code/check", { params: { header }, body: { code } })), { done: (r) => onPass(r.pass) });
   if (!page.code_sent_to) return (
     <>
-      <h1 tabIndex={-1}>First, a code</h1>
-      <p className="sign-for">So that nobody else can sign for you, {page.club} sends six digits to your email.</p>
+      <h1 tabIndex={-1}>Confirm it is you</h1>
+      <p className="sign-for">So no one else can sign for you, {page.club} will email you a six digit code.</p>
       {send.error && <Failed error={send.error} />}
-      <Button kind="blue" busy={send.busy} onClick={() => send.go()}>Send me the code</Button>
+      <Button kind="blue" busy={send.busy} onClick={() => send.go()}>Email me a code</Button>
     </>
   );
   return (
     <>
-      <h1 tabIndex={-1}>Type in the code</h1>
+      <h1 tabIndex={-1}>Enter the code</h1>
       <p className="sign-for">We sent it to {page.code_sent_to}. It works for 10 minutes.</p>
       <form onSubmit={(e) => { e.preventDefault(); check.go(digits); }} noValidate>
         <Field label="Six digits" value={digits} onChange={(e) => { const v = e.target.value.replace(/\D/g, "").slice(0, 6); setDigits(v); if (v.length === 6 && digits.length < 6) check.go(v); }} inputMode="numeric" autoComplete="one-time-code" error={check.wrong("code")} className="digits" />
         {check.error && !check.wrong("code") && <Failed error={check.error} />}
         {send.error && <Failed error={send.error} />}
         <TextButton disabled={send.busy} onClick={() => { check.clear(); send.go(); }}>Send a new code</TextButton>
-        <Button type="submit" kind="blue" busy={check.busy}>Go on</Button>
+        <Button type="submit" kind="blue" busy={check.busy}>Continue</Button>
       </form>
     </>
   );
@@ -161,20 +161,20 @@ function Code({ page, header, onSent, onPass }: { page: Schemas["SignPage"]; hea
 function Agree({ page, text, header, onAgreed }: { page: Schemas["SignPage"]; text: string; header: Header; onAgreed: (page: Schemas["SignPage"]) => void }) {
   const [paper, setPaper] = useState(false);
   const agree = useChange((_: void) => ask(api.POST("/v1/sign/electronic", { params: { header }, body: { agreed: true, text } })), { done: onAgreed });
-  if (paper) return <><h1 tabIndex={-1}>On paper then</h1><p className="sign-for">Tell the front desk of {page.club}. They print it, and you sign it there. Nothing was signed here.</p><Button onClick={() => setPaper(false)}>Sign here after all</Button></>;
+  if (paper) return <><h1 tabIndex={-1}>Sign on paper</h1><p className="sign-for">Tell the front desk of {page.club}. They will print it for you to sign there. Nothing was signed here.</p><Button onClick={() => setPaper(false)}>Sign here instead</Button></>;
   return (
     <>
       <h1 tabIndex={-1}>Sign on this screen?</h1>
       <p className="sign-for">{page.signer}, {page.papers.length === 1 ? "there is one paper" : `there are ${page.papers.length} papers`} to read and sign.</p>
       <Words text={text} heading="h2" />
       {agree.error && <Failed error={agree.error} again={agree.error instanceof Failure && agree.error.status === 409 ? () => window.location.reload() : undefined} />}
-      <div className="sign-steps"><Button kind="blue" busy={agree.busy} onClick={() => agree.go()}>I agree, go on</Button><TextButton onClick={() => setPaper(true)}>I want paper</TextButton></div>
+      <div className="sign-steps"><Button kind="blue" busy={agree.busy} onClick={() => agree.go()}>Agree and continue</Button><TextButton onClick={() => setPaper(true)}>Sign on paper instead</TextButton></div>
     </>
   );
 }
 
 function Ask({ q, error }: { q: Schemas["Question"]; error?: string }) {
-  const its = { label: q.label, name: `q-${q.key}`, error, optional: !q.needed, hint: q.health ? "Only coaches and managers who need it can read this." : undefined };
+  const its = { label: q.label, name: `q-${q.key}`, error, optional: !q.needed, hint: q.health ? "Only staff who need this can see your answer." : undefined };
   if (q.type === "text") return <Area {...its} rows={3} />;
   if (q.type === "date") return <DateField {...its} known from={today()} />;
   if (q.type === "number") return <Field {...its} inputMode="decimal" autoComplete="off" />;
@@ -213,7 +213,7 @@ function Done({ page, header }: { page: Schemas["SignPage"]; header: Header }) {
   return (
     <>
       <h1 tabIndex={-1}>{page.papers.length ? "Signed. Thank you." : "There is nothing left to sign."}</h1>
-      {page.papers.length > 0 && <p className="sign-for">{page.club} has it now. Keep a copy if you like.</p>}
+      {page.papers.length > 0 && <p className="sign-for">{page.club} has your signed copy. You can save one too.</p>}
       <ul className="lines">{page.papers.map((x) => <li key={x.document_id}><span><strong>{x.title}</strong><small>{x.person}</small></span><Button small busy={copy.busy} onClick={() => copy.go(x)}>Save a copy</Button></li>)}</ul>
       {copy.error && <Failed error={copy.error} />}
       {page.at_desk && <LinkButton kind="main" to="/desk">Back to the front desk</LinkButton>}

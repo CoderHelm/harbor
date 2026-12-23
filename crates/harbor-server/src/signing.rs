@@ -28,7 +28,7 @@ use crate::pdf::{self, Line};
 use crate::people::{self, age};
 
 /// The words somebody agrees to before the first signature, where a club has none of its own.
-const ELECTRONIC: &str = "You can sign here, on this screen, instead of on paper. It counts the same.\n\n- You can have it on paper instead. Ask the club, it costs nothing.\n- You can save a copy of what you sign as soon as it is signed, and ask the club for one at any time.\n- To read it you need this phone or computer, and a program that opens PDF files.\n- You can change your mind before you sign. What you signed already stays signed.";
+const ELECTRONIC: &str = "You can sign here, on this screen, instead of on paper. Your signature is just as valid.\n\n- You can sign on paper instead. Ask the club, it is free.\n- You can save a copy as soon as you have signed, and ask the club for one at any time.\n- To read it you need a phone or computer that can open PDF files.\n- You can change your mind at any time before you sign. Anything you have already signed stays signed.";
 /// Links nobody made, tried from one address.
 const GUESSES: Limit = Limit { name: "sign-guess", most: 20, seconds: 900 };
 /// Codes sent for one link.
@@ -54,7 +54,7 @@ impl FromRequestParts<App> for SignLink {
 }
 
 fn no_link() -> Error {
-    Error::Told(Box::new(Problem { kind: "link_over".into(), status: 401, detail: "This link has run out. Ask the club for a new one.".into(), field: None }))
+    Error::Told(Box::new(Problem { kind: "link_over".into(), status: 401, detail: "This link has expired. Ask the club for a new one.".into(), field: None }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -112,7 +112,7 @@ async fn signs_alone(db: &mut PgConnection, person: Uuid) -> Result<Option<bool>
 
 /// The same as a yes or a no, or the reason why it has to be settled first.
 fn settled(alone: Option<bool>) -> Result<bool> {
-    alone.ok_or_else(|| Error::invalid("adult", "Harbor does not know whether they are an adult. Write down their birth date, or say so here."))
+    alone.ok_or_else(|| Error::invalid("adult", "Harbor does not know whether they are an adult. Add their birth date, or confirm it here."))
 }
 
 /// In what way this signer may sign this paper for this person, if at all.
@@ -239,7 +239,7 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
             Some(guardian) if body.signer_person_id.is_none() => *guardian,
             _ => {
                 settled(alone)?;
-                return Err(Error::conflict("They are a child. A guardian who may sign for them has to be recorded first."));
+                return Err(Error::conflict("They are a child. Add a guardian who can sign for them first."));
             }
         },
     };
@@ -269,7 +269,7 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         }
     }
     if left_out || (papers.is_empty() && unproven) {
-        return Err(Error::invalid("proof", "Write down first how you know that they may sign for this child. This club asks for it."));
+        return Err(Error::invalid("proof", "First record how you know that they can sign for this child. This club requires it."));
     }
     if papers.is_empty() {
         return Err(Error::conflict("There is nothing for them to sign."));
@@ -278,7 +278,7 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let expires_at = Utc::now() + if body.at_desk { Duration::hours(1) } else { Duration::days(7) };
     // A link that Harbor sends leads to Harbor's own address, whatever a program asked for.
     let own = if handed == "email" { prepare::setup(tx).await?.address } else { Some(address.to_string()) };
-    let address = own.ok_or_else(|| Error::conflict("Harbor does not know its own address yet. Write it down under Messages, Setup."))?;
+    let address = own.ok_or_else(|| Error::conflict("Harbor does not know its own address yet. Add it under Messages, Setup."))?;
     // After the #, so the code never reaches a server log.
     let url = format!("{address}/sign#{token}");
     let name: String = sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(signer).fetch_one(&mut **tx).await?;
@@ -655,7 +655,7 @@ impl LinkRow {
         match (self.handed.as_str(), &self.sent_to) {
             ("desk", _) => format!("On a screen at the desk, with {by}"),
             ("email", Some(to)) => format!("With a link that Harbor sent to {to}, asked for by {by}"),
-            _ => format!("With a link that {by} passed on by hand. Harbor did not send it and cannot say who it was given to"),
+            _ => format!("With a link that {by} shared. Harbor did not send it and cannot confirm who received it"),
         }
     }
 }
@@ -685,7 +685,7 @@ async fn proven_link(app: &App, db: &mut PgConnection, link: &SignLink) -> Resul
         return Err(Error::Told(Box::new(Problem {
             kind: "code_needed".into(),
             status: 401,
-            detail: "Type in the code that was sent to you first.".into(),
+            detail: "First enter the code that was sent to you.".into(),
             field: None,
         })));
     }
@@ -864,7 +864,7 @@ pub async fn check_code(State(app): State<App>, link: SignLink, Json(body): Json
     tx.commit().await?;
     match right {
         Some((true,)) => Ok(Json(SignPass { pass })),
-        Some((false,)) => Err(Error::invalid("code", "That is not the code. Look at the newest message.")),
+        Some((false,)) => Err(Error::invalid("code", "That code is not right. Check the newest message.")),
         None => Err(Error::invalid("code", "This code no longer works. Ask for a new one.")),
     }
 }
@@ -876,12 +876,12 @@ pub async fn agree(State(app): State<App>, link: SignLink, Json(body): Json<Elec
     let mut tx = app.pool.begin().await?;
     let mut row = proven_link(&app, &mut tx, &link).await?;
     if !body.agreed {
-        return Err(Error::invalid("agreed", "Agree to sign on this screen, or ask the club for paper."));
+        return Err(Error::invalid("agreed", "Agree to sign on this screen, or ask the club to sign on paper."));
     }
     if row.electronic_at.is_none() {
         let club = club_of(&mut tx, &row).await?;
         if electronic(&mut tx, club).await? != body.text {
-            return Err(Error::conflict("This text changed since you opened it. Read it again."));
+            return Err(Error::conflict("This text has changed since you opened it. Please read it again."));
         }
         let at: DateTime<Utc> = sqlx::query_scalar("UPDATE documents.sign_link SET electronic_at = coalesce(electronic_at, now()), electronic = coalesce(electronic, $2) WHERE id = $1 RETURNING electronic_at")
             .bind(row.id)
@@ -952,10 +952,10 @@ async fn locked_until(db: &mut PgConnection, version: Uuid, now: DateTime<Utc>) 
 pub async fn sign(State(app): State<App>, link: SignLink, address: Address, headers: HeaderMap, Json(body): Json<Signature>) -> Result<Json<SignPage>> {
     let name = body.name.split_whitespace().collect::<Vec<_>>().join(" ");
     if name.chars().count() < 2 || name.chars().count() > 200 {
-        return Err(Error::invalid("name", "Write your full name."));
+        return Err(Error::invalid("name", "Enter your full name."));
     }
     if !body.agreed {
-        return Err(Error::invalid("agreed", "Tick that you have read it and agree."));
+        return Err(Error::invalid("agreed", "Please confirm that you have read this and agree."));
     }
     let points: usize = body.drawn.iter().flatten().map(Vec::len).sum();
     if body.drawn.is_some() && !(2..=20_000).contains(&points) {
@@ -989,10 +989,10 @@ pub async fn sign(State(app): State<App>, link: SignLink, address: Address, head
         return Ok(Json(page));
     }
     let Some(electronic_at) = link.electronic_at else {
-        return Err(Error::invalid("electronic", "Agree first to sign on this screen."));
+        return Err(Error::invalid("electronic", "First agree to sign on this screen."));
     };
     if item.signed_as == "guardian" && !body.may_sign {
-        return Err(Error::invalid("may_sign", "Say that you are the parent or guardian."));
+        return Err(Error::invalid("may_sign", "Please confirm that you are the parent or guardian."));
     }
     let club = match item.club_id {
         Some(id) => Some(Club::read(&mut tx, id).await?),
@@ -1002,7 +1002,7 @@ pub async fn sign(State(app): State<App>, link: SignLink, address: Address, head
     if let Some(club) = &club {
         let needs_proof = rule(&mut tx, club.id).await?.needs_proof;
         if proof_missing(&mut tx, needs_proof, &item.signed_as, link.signer_person_id, body.person_id, today).await? {
-            return Err(Error::conflict("The club has to see first that you may sign for them. Ask at the desk."));
+            return Err(Error::conflict("The club has to check first that you can sign for them. Ask at the front desk."));
         }
     }
     // The right to sign may have ended since the link was made.
@@ -1016,7 +1016,7 @@ pub async fn sign(State(app): State<App>, link: SignLink, address: Address, head
         .find(|p| p.person_id == body.person_id && p.template_version_id == body.template_version_id)
         .ok_or_else(|| Error::not_found("paper"))?;
     if paper.text_sha256 != body.text_sha256 {
-        return Err(Error::conflict("Something in this paper changed since you opened it. Read it again."));
+        return Err(Error::conflict("Something in this paper has changed since you opened it. Please read it again."));
     }
     let mut answers = Vec::new();
     for q in &paper.questions {
@@ -1049,7 +1049,7 @@ pub async fn sign(State(app): State<App>, link: SignLink, address: Address, head
     ];
     let proven_by = link.code_sent_to.as_ref().filter(|_| link.asks_code);
     if let Some(to) = proven_by {
-        signing.push(("Code".into(), format!("Typed in the code that Harbor sent to {to}")));
+        signing.push(("Code".into(), format!("Entered the code that Harbor sent to {to}")));
     }
     for (label, key) in [("Address", "address"), ("Device", "device")] {
         if let Some(v) = from[key].as_str() {

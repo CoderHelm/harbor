@@ -29,22 +29,22 @@ export function WayFields({ its, club, due, back, wrong }: { its: ReturnType<typ
   const left = way.given === null ? null : way.given - due;
   return (
     <>
-      <fieldset className="ways"><legend>{back ? "Given back with" : "Paid with"}</legend>{ways.map((m) => <label key={m.code}><input type="radio" name="method" checked={m === method} onChange={() => setWay({ ...way, method: m.code, reference: "" })} />{m.name}</label>)}</fieldset>
+      <fieldset className="ways"><legend>{back ? "Given back as" : "Paid with"}</legend>{ways.map((m) => <label key={m.code}><input type="radio" name="method" checked={m === method} onChange={() => setWay({ ...way, method: m.code, reference: "" })} />{m.name}</label>)}</fieldset>
       {method?.asks && <Field label={method.asks} value={way.reference} error={wrong("reference")} onChange={(e) => setWay({ ...way, reference: e.target.value })} autoComplete="off" />}
       {method?.code === "on_account" && (payers.length > 1
         ? <Choose label="Whose account" value={way.payer || payers[0]!.person_id} onChange={(e) => setWay({ ...way, payer: e.target.value })}>{payers.map((p) => <option key={p.person_id} value={p.person_id}>{p.name}</option>)}</Choose>
         : <p>Goes on {payers[0]?.name}'s account.</p>)}
       {method?.code === "cash" && !back && (
         <div className="cash">
-          <MoneyField label="Cash given" optional currency={club.currency} value={way.given} onChange={(given) => setWay({ ...way, given })} />
-          <p role="status">{left !== null && (left < 0 ? <><span>Still to give</span><strong>{money(-left, club.currency)}</strong></> : <><span>Change</span><strong>{money(left, club.currency)}</strong></>)}</p>
+          <MoneyField label="Cash received" optional currency={club.currency} value={way.given} onChange={(given) => setWay({ ...way, given })} />
+          <p role="status">{left !== null && (left < 0 ? <><span>Still due</span><strong>{money(-left, club.currency)}</strong></> : <><span>Change</span><strong>{money(left, club.currency)}</strong></>)}</p>
         </div>
       )}
     </>
   );
 }
 
-/** Money toward what somebody owes. */
+/** Money toward what someone owes. */
 export function DeskPayment({ club, point, payer, onClose, onPaid }: { club: Club; point?: string; payer: Schemas["Payer"]; onClose: () => void; onPaid: () => void }) {
   const [amount, setAmount] = useState<number | null>(payer.owes_minor);
   const its = useWay(club.id, [], false);
@@ -52,20 +52,20 @@ export function DeskPayment({ club, point, payer, onClose, onPaid }: { club: Clu
     fresh: ["person", "people", "sales", "drawers"], done: (sale) => { toast(`${money(sale.total_minor, club.currency)} taken. Receipt ${sale.number}.`); onPaid(); },
   });
   const twice = pay.wrong("again");
-  // After a refusal somebody else was faster, so the card behind this is read again.
+  // After a refusal someone else was faster, so the card behind this is read again.
   const close = () => (pay.error ? onPaid() : onClose());
   if (twice) {
     return (
-      <Dialog title="Taken a moment ago" onClose={close}>
+      <Dialog title="Payment already taken" onClose={close}>
         <p role="alert">{twice}</p>
-        <footer><Button busy={pay.busy} onClick={() => pay.go({ sum: amount ?? 0, again: true })}>Take {money(amount ?? 0, club.currency)} once more</Button><Button data-first onClick={close}>Close</Button></footer>
+        <footer><Button busy={pay.busy} onClick={() => pay.go({ sum: amount ?? 0, again: true })}>Take {money(amount ?? 0, club.currency)} again</Button><Button data-first onClick={close}>Close</Button></footer>
       </Dialog>
     );
   }
   return (
     <Dialog title={`Payment from ${payer.name}`} onClose={close}>
       <form onSubmit={(e) => { e.preventDefault(); if (amount) pay.go({ sum: amount }); }} noValidate>
-        <MoneyField label="Amount" currency={club.currency} value={amount} onChange={setAmount} hint={<>Owes {money(payer.owes_minor, club.currency)}. {amount !== payer.owes_minor && <TextButton onClick={() => setAmount(payer.owes_minor)}>All of it</TextButton>}</>} />
+        <MoneyField label="Amount" currency={club.currency} value={amount} onChange={setAmount} hint={<>Owes {money(payer.owes_minor, club.currency)}. {amount !== payer.owes_minor && <TextButton onClick={() => setAmount(payer.owes_minor)}>Full amount</TextButton>}</>} />
         <WayFields its={its} club={club} due={amount ?? 0} wrong={pay.wrong} />
         {pay.error && !pay.wrong("reference") && <Failed error={pay.error} />}
         <footer><Button onClick={close}>Cancel</Button><Button type="submit" kind="blue" disabled={!amount || !its.method} busy={pay.busy}>Take {amount ? money(amount, club.currency) : "payment"}</Button></footer>

@@ -16,14 +16,14 @@ const POINT = "harbor-desk-point";
 /** Nobody's page stays open to the lobby for longer than this. */
 const LEFT_ALONE = 120_000;
 
-/** Full screen, for somebody with a line in front of them. A scan or a name can be typed at any moment, wherever the focus is. */
+/** Full screen, for someone with a line in front of them. A scan or a name can be typed at any moment, wherever the focus is. */
 export function FrontDesk() {
   const { clubs, club, choose } = useOneClub();
   useEffect(() => { document.title = "Front desk · Harbor"; }, []);
   if (!clubs.length) return <div className="desk"><Loading rows={4} /></div>;
   if (!club) return (
     <div className="desk choosing">
-      <h1 tabIndex={-1}>Which club is this desk in?</h1>
+      <h1 tabIndex={-1}>Which club is this desk at?</h1>
       <ul>{clubs.map((c) => <li key={c.id}><Button onClick={() => choose(c.id)}>{c.name}</Button></li>)}</ul>
       <Link className="link" to="/">Leave front desk</Link>
     </div>
@@ -154,8 +154,8 @@ function Desk({ club }: { club: Schemas["Club"] }) {
           {typed.length > 1 ? (
             <ul id="found" role="listbox" aria-label="Found" className="found">
               {results.map((r, n) => <li key={r.id} id={`found-${n}`} role="option" aria-selected={n === hand} onMouseMove={() => setAt(n)} onClick={r.do}><strong>{r.name}</strong><span className="quiet">{r.note}</span></li>)}
-              {now?.kind === "unknown" && ready && !results.length ? <li className="none"><strong>{now.words ?? "Nobody has this card."}</strong><span className="quiet">Type a name to give it to somebody.</span></li>
-                : ready && !results.length && <li className="none quiet">{isName ? "Nobody matches." : "Press Enter to read it as a card."}</li>}
+              {now?.kind === "unknown" && ready && !results.length ? <li className="none"><strong>{now.words ?? "This card is not assigned to anyone."}</strong><span className="quiet">Type a name to assign it.</span></li>
+                : ready && !results.length && <li className="none quiet">{isName ? "No one matches." : "Press Enter to look it up as a card."}</li>}
             </ul>
           ) : cart ? <Sell club={club} point={point?.id} cart={cart} onChange={setCart} onAdd={add} onClose={() => { setCart(undefined); field.current?.focus(); }} onDrawer={() => setOpen("drawer")} />
             : now && now.kind !== "unknown" ? <PersonNow answer={now} club={club} point={point?.id} onRead={read} onSell={(person) => setCart({ person, lines: [] })} onDone={(answer) => { setNow(answer); refresh(); field.current?.focus(); }} onClear={clear} />
@@ -198,7 +198,7 @@ function Recent({ club, onRead }: { club: Schemas["Club"]; onRead: (id: string) 
   const fresh = (e: Schemas["EntryRow"]) => !e.undone && !e.offline && Date.now() - new Date(e.happened_at).getTime() < 9 * 60_000;
   return (
     <aside className="desk-recent" aria-label="Latest">
-      <header><h2>Latest</h2>{entries.data?.in_today != null && <span className="quiet">{entries.data.in_today ? `${count(entries.data.in_today)} in today` : "Nobody in today"}</span>}</header>
+      <header><h2>Latest</h2>{entries.data?.in_today != null && <span className="quiet">{entries.data.in_today ? `${count(entries.data.in_today)} in today` : "No one in today"}</span>}</header>
       {entries.error && <Failed error={entries.error} again={() => entries.refetch()} />}
       {undo.error && <Failed error={undo.error} />}
       <ul>
@@ -209,7 +209,7 @@ function Recent({ club, onRead }: { club: Schemas["Club"]; onRead: (id: string) 
             <time>{clockThere(e.happened_at, club.time_zone)}</time>
             <div>
               {e.person_id ? <button type="button" onClick={() => onRead(e.person_id!)}>{e.name}</button> : <strong>{e.name ?? "Unknown card"}</strong>}
-              {e.undone ? <small>Taken back</small> : !e.let_in ? <small className="problem">Not let in</small> : e.overruled ? <small>Let in: {e.note}</small> : e.how === "guest" && <small>Guest</small>}
+              {e.undone ? <small>Undone</small> : !e.let_in ? <small className="problem">Not let in</small> : e.overruled ? <small>Let in: {e.note}</small> : e.how === "guest" && <small>Guest</small>}
             </div>
             {fresh(e) && <TextButton aria-label={`Undo ${e.name ?? "this entry"}`} disabled={undo.busy} onClick={() => undo.go(e.id)}>Undo</TextButton>}
           </li>,

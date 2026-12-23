@@ -151,7 +151,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(key): Path<String
     if body.sms {
         let (text, _) = prepare::text_for(tx, &key, None, &["en"]).await?.ok_or_else(|| Error::not_found("text"))?;
         if text.sms.trim().is_empty() {
-            return Err(Error::invalid("sms", "This message has no words for a phone yet. Write them first."));
+            return Err(Error::invalid("sms", "This message has no text message version yet. Write it first."));
         }
     }
     let saved = sqlx::query(
@@ -223,7 +223,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
         return Err(Error::invalid("name", "Give it a short name."));
     }
     if !events::MADE.contains(&body.event_type.as_str()) {
-        return Err(Error::invalid("event_type", "Choose what sets it off from the list."));
+        return Err(Error::invalid("event_type", "Choose when it is sent from the list."));
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/message-kinds");
     let tx = &mut change.tx;
@@ -600,8 +600,8 @@ pub async fn call_off(
     turn(tx, &key).await?;
     match version_of(tx, &key, body.club_id, &body.language, body.number).await?.state.as_str() {
         "waits" => {}
-        "called_off" => return Err(Error::conflict("Somebody called this off already.")),
-        _ => return Err(Error::conflict("Its day has come, so it may have been sent. Publish another text, or bring an earlier one back.")),
+        "called_off" => return Err(Error::conflict("Someone has already cancelled this version.")),
+        _ => return Err(Error::conflict("Its start date has passed, so it may have been sent. Publish another text, or use an earlier one again.")),
     }
     let actor = caller.actor();
     sqlx::query("INSERT INTO messages.text_called_off (version_id, by) SELECT id, $5 FROM messages.text_version WHERE kind = $1 AND club_id IS NOT DISTINCT FROM $2 AND language = $3 AND number = $4")
@@ -641,7 +641,7 @@ pub async fn back(State(app): State<App>, caller: Caller, Path(key): Path<String
     let number = turn(tx, &key).await?;
     let text: Option<Db<MessageText>> = match body.number {
         None if kinds::find(&key).is_none() && body.club_id.is_none() => {
-            return Err(Error::conflict("This message is your own, so there is no text behind it."));
+            return Err(Error::conflict("This is your own message, so there is no standard text to go back to."));
         }
         None => None,
         Some(n) => {
@@ -712,9 +712,15 @@ async fn preview_of(db: &mut PgConnection, key: &str, ask: &PreviewAsk) -> Resul
     if !text::fits(&text) {
         return Err(Error::invalid("blocks", "This is too long for one message."));
     }
-    let around = prepare::around(db, ask.club_id).await?;
+    // A text for every club is shown as the first of them sends it.
+    let sample = match ask.club_id {
+        Some(id) => Some(id),
+        None => sqlx::query_scalar("SELECT id FROM platform.club ORDER BY created_at, id LIMIT 1").fetch_optional(&mut *db).await?,
+    };
+    let around = prepare::around(db, sample).await?;
     let mut values: Values = kinds::words(k.about).map(|w| (w.name, w.example.to_string())).collect();
     values.extend(around.common());
+    values.insert("why_you", format!("You are getting this because you are a member of {}.", facts::tame(&around.house)));
     values.insert("link_sign", "https://example.com/sign".into());
     // A page nobody set yet still shows its button here, so the text can be judged.
     let mut links: HashMap<String, String> = LINKS.iter().map(|l| (l.0.to_string(), "https://example.com".to_string())).collect();
@@ -752,7 +758,7 @@ pub async fn test(State(app): State<App>, caller: Caller, Path(key): Path<String
         caller.need_at("messages.send", club)?;
     }
     let Caller::Staff { email, .. } = &caller else {
-        return Err(Error::forbidden("Only a person who signed in can do this. It goes to their own address."));
+        return Err(Error::forbidden("Only someone who is signed in can do this. It is sent to their own address."));
     };
     app.may_send()?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-kinds/{key}/test"));

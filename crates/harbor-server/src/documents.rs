@@ -219,7 +219,7 @@ fn check(kind: &str, text: &Text) -> Result<()> {
             return Err(Error::invalid("questions", "Each question needs its own key of small letters, digits and _."));
         }
         if q.label.trim().is_empty() {
-            return Err(Error::invalid("questions", "A question has no words."));
+            return Err(Error::invalid("questions", "Write each question."));
         }
         if !["yes_no", "text", "choice", "date", "number"].contains(&q.kind.as_str()) {
             return Err(Error::invalid("questions", "A question is yes_no, text, choice, date or number."));
@@ -361,7 +361,7 @@ pub async fn retire_template(State(app): State<App>, caller: Caller, Path(id): P
     .fetch_one(&mut **tx)
     .await?;
     if used.0 {
-        return Err(Error::conflict("Something still uses it: a paper to sign or a letter. End that first."));
+        return Err(Error::conflict("A signature or a letter still uses it. Stop that first."));
     }
     sqlx::query("UPDATE documents.template SET retired_at = now(), version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
     let actor = caller.actor();
@@ -430,7 +430,7 @@ pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: He
         return Err(Error::invalid("signer", "Use self or payer."));
     }
     if body.age_from.is_some_and(|a| a < 0) || matches!((body.age_from, body.age_to), (Some(a), Some(b)) if b < a) {
-        return Err(Error::invalid("age_to", "The ages are the wrong way round."));
+        return Err(Error::invalid("age_to", "The first age has to be lower than the second."));
     }
     if body.renew_months.is_some_and(|m| m <= 0) {
         return Err(Error::invalid("renew_months", "Use at least one month, or leave it empty."));
@@ -786,7 +786,7 @@ async fn same(app: &App, id: Uuid, key: &str, print: &str) -> Result<Vec<u8>> {
     let bytes = stored(app, id, key).await?.ok_or_else(|| Error::not_found("file"))?;
     if hex::encode(Sha256::digest(&bytes)) != print {
         tracing::error!(file = %id, "a file does not match its fingerprint");
-        return Err(Error::conflict("This file is not the one that was filed. Tell whoever looks after Harbor before anyone relies on it."));
+        return Err(Error::conflict("This file is not the one that was filed. Tell the person who manages Harbor before anyone relies on it."));
     }
     Ok(bytes)
 }
@@ -931,7 +931,7 @@ pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if name.is_empty() || name.chars().count() > 200 {
         return Err(Error::invalid("name", "The file needs a name."));
     }
-    let kind = kind_of(&bytes, FILES).ok_or_else(|| Error::invalid("file", "Keep a PDF, a JPEG or a PNG here."))?;
+    let kind = kind_of(&bytes, FILES).ok_or_else(|| Error::invalid("file", "Add a PDF, a JPEG or a PNG."))?;
     if bytes.len() > 4_000_000 {
         return Err(Error::invalid("file", "This file is larger than 4 MB."));
     }
@@ -1003,7 +1003,7 @@ pub struct TakeOff {
     responses((status = 204), (status = 404, body = Problem)))]
 pub async fn detach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TakeOff>) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
-    let why = keeping::words("why", &body.why, "Say why it is taken off.")?;
+    let why = keeping::words("why", &body.why, "Give a reason for removing it.")?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/attachments/{id}/remove"));
     let tx = &mut change.tx;
     let actor = caller.actor();
@@ -1140,7 +1140,7 @@ pub async fn add_letter_rule(State(app): State<App>, caller: Caller, headers: He
     caller.need("documents.write")?;
     let kind = body.event_type.trim();
     if !crate::events::MADE.contains(&kind.split(':').next().unwrap_or_default()) {
-        return Err(Error::invalid("event_type", "Choose what sets it off."));
+        return Err(Error::invalid("event_type", "Choose when it is written."));
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/letter-rules");
     let tx = &mut change.tx;
@@ -1155,7 +1155,7 @@ pub async fn add_letter_rule(State(app): State<App>, caller: Caller, headers: He
         .bind(body.template_id)
         .execute(&mut **tx)
         .await
-        .map_err(refused("letter_rule_live", "This letter is filed for that already."))?;
+        .map_err(refused("letter_rule_live", "This letter is already written for that."))?;
     let made: LetterRule = sqlx::query_as(crate::db::fixed(format!("{LETTER_RULE} WHERE r.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
     let actor = caller.actor();
     audit(tx, &actor, "letter_rule.added", ("letter_rule", id), None, None, Some(serde_json::to_value(&made)?)).await?;

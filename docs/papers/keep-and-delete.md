@@ -26,9 +26,9 @@ Nothing of theirs is deleted until somebody presses **End the hold**.
 
 1. Open the person and choose **Documents**.
 2. Under **Delete their papers** press **Delete**, and write who asked for it and when.
-3. Ask a colleague to open the same page and press **Agree**. You do not see that button yourself, and until then you can press **Take it back**.
+3. Ask a colleague to open the same page and press **Approve**. You do not see that button yourself, and until then you can press **Withdraw**.
 
-Signed papers and files past their time are deleted then and cannot be brought back. The page names what is kept longer, and why. Copies of the database hold deleted papers for up to 35 days on AWS.
+Signed papers and files past their time are deleted then and cannot be restored. The page names what is kept longer, and why. Copies of the database hold deleted papers for up to 35 days on AWS.
 
 ## Give somebody all their data
 

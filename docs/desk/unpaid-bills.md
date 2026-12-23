@@ -21,7 +21,7 @@ Staff can take the payment there, or press **Let in anyway** and write why. The 
 ## Ask from the first day
 
 1. Choose the club at the top and open **Settings**, **Access**.
-2. Press **Change** and tick **Ask at the door as soon as money is owed to this club**.
+2. Press **Change** and tick **Ask about any unpaid balance at the door**.
 3. Write how much they may owe before that.
 4. Press **Save rules**.
 
