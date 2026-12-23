@@ -302,6 +302,7 @@ export const REFERENCE = [
     { slug: "reports", name: "Reports", object: "ReportOverview", about: "What happened on a day, at every club, against a week and a year before.", routes: [
       ["listReportNumbers", "List the numbers", "Lists the numbers you may see, and what each of them means."],
       ["readReportOverview", "Get a day", "Returns each number for a day, for all clubs together and for each club, beside the same weekday a week and a year before."],
+      ["listReportUnusual", "List what is unusual", "Lists the numbers of a day that lie outside of what the twelve months before had."],
       ["listReportRows", "List the rows behind a number", "Lists the memberships or classes that a number counts on a day."],
     ] },
     { slug: "activity-log", name: "Activity log", object: "AuditPage", about: "Who did what, and when.", routes: [
@@ -626,7 +627,8 @@ export const SAMPLES = {
   // Reports: one day of one club, so its row says the same as the number of all.
   "ReportNumber.code": "attendance", "ReportNumber.name": "Class attendance", "ReportNumber.about": "People marked as there, in the classes of this day.", "ReportNumber.needs": "schedule.read", "ReportNumberPart.code": "no_shows", "ReportNumberPart.name": "No-shows",
   "ReportOverview.day": "2030-01-14", "ReportOverview.week_before": "2030-01-07", "ReportOverview.year_before": "2029-01-15", "ReportClub.name": "Tidewater Harbour", "ReportClub.day_over": true,
-  "ReportFigure.code": "attendance", "ReportFigure.value": 188, "ReportFigure.clubs": 1, "ReportFigure.also": { classes: 14, places: 240, booked: 201, no_shows: 13, late_cancellations: 6, not_marked: 0 }, "ReportFigure.unusual": null,
+  "ReportFigure.code": "attendance", "ReportFigure.value": 188, "ReportFigure.clubs": 1, "ReportFigure.also": { classes: 14, places: 240, booked: 201, no_shows: 13, late_cancellations: 6, not_marked: 0 },
+  "ReportUnusual.code": "attendance", "ReportUnusual.unusual": "high", "ReportUnusual.club_id": null,
   "ReportCompared.on": "2030-01-07", "ReportCompared.now": 188, "ReportCompared.before": 164, "ReportCompared.percent": 14.6, "ReportCompared.clubs": 1, "ReportCompared.why": null,
   "ReportRow.name": "Mat Pilates", "ReportRow.club_name": "Tidewater Harbour", "ReportRow.value": 11, "ReportRow.places": 12, "ReportRow.booked": 12, "ReportRow.no_shows": 1, "ReportRow.late_cancellations": 0, "ReportRow.not_marked": false, "ReportRow.taken_back": null, "ReportRow.last_day": null, "ReportRow.plan": null, "ReportRow.person_id": null, "ReportRow.starts_local": "2030-01-14T09:00",
   "ReportRowsTotal.count": 14, "ReportRowsTotal.exact": true, "ReportRowsTotal.value": 188,

@@ -4627,6 +4627,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/unusual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which numbers of a day are unusual, over all your clubs and at each of them. It looks at a whole year, so it is asked for after the overview. */
+        get: operations["listReportUnusual"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/roles": {
         parameters: {
             query?: never;
@@ -11293,8 +11310,6 @@ export interface components {
             clubs: number;
             /** @description The number this is. `GET /v1/reports` says what it means. */
             code: string;
-            /** @description `high` or `low` when it lies further from the middle of the same weekdays of the last twelve months than any of them did. */
-            unusual?: string | null;
             /** Format: int64 */
             value: number;
             week: components["schemas"]["ReportCompared"];
@@ -11387,6 +11402,18 @@ export interface components {
              * @description The number itself.
              */
             value: number;
+        };
+        /** @description A number that lies further from the middle of the same weekdays of the twelve months before than any of them did. */
+        ReportUnusual: {
+            /**
+             * Format: uuid
+             * @description Null for all the clubs together.
+             */
+            club_id?: string | null;
+            /** @description The number this is. */
+            code: string;
+            /** @description `high` or `low`. */
+            unusual: string;
         };
         Return: {
             code?: string | null;
@@ -22921,6 +22948,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportRows"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listReportUnusual: {
+        parameters: {
+            query?: {
+                /** @description `club:<id>` for one club. Left out is every club you may see. */
+                scope?: string;
+                /** @description The day to look at. Left out is the last day that is over at all of them. */
+                day?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportUnusual"][];
                 };
             };
             422: {

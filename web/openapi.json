@@ -14923,6 +14923,59 @@
         }
       }
     },
+    "/v1/reports/unusual": {
+      "get": {
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Which numbers of a day are unusual, over all your clubs and at each of them. It looks at a whole year, so it is asked for after the overview.",
+        "operationId": "listReportUnusual",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>` for one club. Left out is every club you may see.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "description": "The day to look at. Left out is the last day that is over at all of them.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportUnusual"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/roles": {
       "get": {
         "tags": [
@@ -35127,13 +35180,6 @@
             "type": "string",
             "description": "The number this is. `GET /v1/reports` says what it means."
           },
-          "unusual": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "`high` or `low` when it lies further from the middle of the same weekdays of the last twelve months than any of them did."
-          },
           "value": {
             "type": "integer",
             "format": "int64"
@@ -35393,6 +35439,32 @@
             "type": "integer",
             "format": "int64",
             "description": "The number itself."
+          }
+        }
+      },
+      "ReportUnusual": {
+        "type": "object",
+        "description": "A number that lies further from the middle of the same weekdays of the twelve months before than any of them did.",
+        "required": [
+          "code",
+          "unusual"
+        ],
+        "properties": {
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null for all the clubs together."
+          },
+          "code": {
+            "type": "string",
+            "description": "The number this is."
+          },
+          "unusual": {
+            "type": "string",
+            "description": "`high` or `low`."
           }
         }
       },

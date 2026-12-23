@@ -9,7 +9,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::numbers::{ATTENDANCE, JOINED};
-use super::{Number, moment, reaches, scope, seen};
+use super::{Number, Reach, moment, reaches, scope, seen};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Result};
@@ -29,6 +29,15 @@ pub struct ReportAsked {
     pub day: Option<NaiveDate>,
     /// What a year before is: `weekday`, the same day of the week 364 days before, or `date`, the same date.
     pub year: Option<String>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ReportUnusualAsked {
+    /// `club:<id>` for one club. Left out is every club you may see.
+    pub scope: Option<String>,
+    /// The day to look at. Left out is the last day that is over at all of them.
+    pub day: Option<NaiveDate>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -65,8 +74,17 @@ pub struct ReportFigure {
     pub also: BTreeMap<&'static str, i64>,
     pub week: ReportCompared,
     pub year: ReportCompared,
-    /// `high` or `low` when it lies further from the middle of the same weekdays of the last twelve months than any of them did.
-    pub unusual: Option<&'static str>,
+}
+
+/// A number that lies further from the middle of the same weekdays of the twelve months before than any of them did.
+#[derive(Serialize, ToSchema)]
+pub struct ReportUnusual {
+    /// The number this is.
+    pub code: &'static str,
+    /// Null for all the clubs together.
+    pub club_id: Option<Uuid>,
+    /// `high` or `low`.
+    pub unusual: &'static str,
 }
 
 /// A number beside the one of an earlier day. Only clubs that have both days are in it.
@@ -94,6 +112,7 @@ struct Club {
     /// The day it came into this Harbor.
     since: NaiveDate,
     first_joined: Option<NaiveDate>,
+    first_class: Option<NaiveDate>,
 }
 
 /// One number at one club on one day.
@@ -146,8 +165,6 @@ struct Known<'a> {
     number: &'static Number,
     tallies: Tallies,
     closed: &'a [(Uuid, NaiveDate)],
-    /// The first day a club has this number for.
-    first: HashMap<Uuid, NaiveDate>,
 }
 
 impl Known<'_> {
@@ -155,8 +172,17 @@ impl Known<'_> {
         self.tallies.get(&(club, day)).cloned().unwrap_or_else(|| Tally { value: 0, parts: vec![0; self.number.also.len()] })
     }
 
+    /// The first day a club has this number for.
+    fn first(&self, club: &Club) -> Option<NaiveDate> {
+        match self.number.code {
+            JOINED => club.first_joined,
+            ATTENDANCE => club.first_class,
+            _ => Some(club.since),
+        }
+    }
+
     fn since(&self, club: &Club, day: NaiveDate) -> bool {
-        self.first.get(&club.id).is_some_and(|first| *first <= day)
+        self.first(club).is_some_and(|first| first <= day)
     }
 
     /// Why this club cannot be compared with that day, if it cannot.
@@ -190,10 +216,10 @@ impl Known<'_> {
     fn unusual(&self, clubs: &[&Club], day: NaiveDate) -> Option<&'static str> {
         let half = day - Days::new(7 * ENOUGH as u64);
         let old: Vec<&Club> = clubs.iter().copied().filter(|c| c.today > day && self.since(c, half) && !self.closed.contains(&(c.id, day))).collect();
-        let begun = old.iter().filter_map(|c| self.first.get(&c.id)).max()?;
+        let begun = old.iter().filter_map(|c| self.first(c)).max()?;
         let has = |on: NaiveDate| self.number.code != ATTENDANCE || old.iter().any(|c| self.tallies.contains_key(&(c.id, on)));
         let sum = |on: NaiveDate| old.iter().map(|c| self.at(c.id, on).value).sum::<i64>();
-        let past: Vec<i64> = (1..=WEEKS).map(|n| day - Days::new(7 * n)).filter(|on| on >= begun && has(*on)).map(sum).collect();
+        let past: Vec<i64> = (1..=WEEKS).map(|n| day - Days::new(7 * n)).filter(|on| *on >= begun && has(*on)).map(sum).collect();
         if has(day) { unusual(sum(day), past) } else { None }
     }
 
@@ -209,7 +235,6 @@ impl Known<'_> {
             also: self.number.also.iter().map(|a| a.code).zip(all.parts).collect(),
             week: self.compare(clubs, day, week),
             year: self.compare(clubs, day, year),
-            unusual: self.unusual(clubs, day),
         }
     }
 }
@@ -231,66 +256,77 @@ fn unusual(now: i64, mut past: Vec<i64>) -> Option<&'static str> {
     (off.abs() > furthest.max(4)).then_some(if off > 0 { "high" } else { "low" })
 }
 
+/// The clubs somebody asked about, and the day.
+struct Asked {
+    seen: Vec<(&'static Number, Reach)>,
+    clubs: Vec<Club>,
+    day: NaiveDate,
+}
+
+impl Asked {
+    async fn read(tx: &mut PgConnection, caller: &Caller, wanted: Option<&str>, day: Option<NaiveDate>) -> Result<Self> {
+        let seen = seen(caller)?;
+        let sees = |club: Uuid| seen.iter().any(|(_, reach)| reaches(reach, club));
+        let only = scope(tx, wanted, sees).await?;
+        let mut clubs: Vec<Club> = sqlx::query_as(
+            "SELECT c.id, c.name, c.country::text AS country, c.state, (now() AT TIME ZONE c.time_zone)::date AS today, (c.created_at AT TIME ZONE c.time_zone)::date AS since,
+               (SELECT min(starts_on) FROM memberships.membership WHERE club_id = c.id AND void_from IS NULL) AS first_joined,
+               (SELECT min(on_date) FROM bookings.session WHERE club_id = c.id) AS first_class
+             FROM platform.club c WHERE $1::uuid IS NULL OR c.id = $1 ORDER BY lower(c.name), c.id",
+        )
+        .bind(only)
+        .fetch_all(tx)
+        .await?;
+        clubs.retain(|c| sees(c.id));
+        let latest = clubs.iter().map(|c| c.today).max().unwrap_or_else(|| Utc::now().date_naive());
+        let day = day.unwrap_or_else(|| clubs.iter().map(|c| c.today).min().unwrap_or(latest) - Days::new(1));
+        if day > latest {
+            return Err(Error::invalid("day", "This day has not begun. Choose today or an earlier one."));
+        }
+        // Far enough from the first day a date can have to look a year back.
+        if day < NaiveDate::from_ymd_opt(1900, 1, 1).unwrap_or_default() {
+            return Err(Error::invalid("day", "Choose a later day."));
+        }
+        Ok(Self { seen, clubs, day })
+    }
+
+    async fn closed(&self, tx: &mut PgConnection, days: &[NaiveDate]) -> Result<Vec<(Uuid, NaiveDate)>> {
+        closed(tx, &self.clubs.iter().map(|c| c.id).collect::<Vec<_>>(), days).await
+    }
+
+    /// Each number, with the clubs it counts.
+    async fn count<'a>(&self, tx: &mut PgConnection, days: &[NaiveDate], closed: &'a [(Uuid, NaiveDate)]) -> Result<Vec<(Known<'a>, Vec<&Club>)>> {
+        let mut all = Vec::new();
+        for (number, reach) in &self.seen {
+            let at: Vec<&Club> = self.clubs.iter().filter(|c| reaches(reach, c.id)).collect();
+            if !at.is_empty() {
+                let ids: Vec<Uuid> = at.iter().map(|c| c.id).collect();
+                all.push((Known { number, tallies: count(tx, number, &ids, days).await?, closed }, at));
+            }
+        }
+        Ok(all)
+    }
+}
+
 /// How a day went, over all your clubs and at each of them, against the same weekday a week and a year before.
 #[utoipa::path(get, path = "/v1/reports/overview", operation_id = "readReportOverview", tag = "Reports", params(ReportAsked),
     responses((status = 200, body = ReportOverview), (status = 422, body = crate::error::Problem)))]
 pub async fn report_overview(State(app): State<App>, caller: Caller, Query(q): Query<ReportAsked>) -> Result<Json<ReportOverview>> {
-    let seen = seen(&caller)?;
     let mut tx = moment(&app).await?;
-    let sees = |club: Uuid| seen.iter().any(|(_, reach)| reaches(reach, club));
-    let only = scope(&mut tx, q.scope.as_deref(), sees).await?;
-    let mut clubs: Vec<Club> = sqlx::query_as(
-        "SELECT c.id, c.name, c.country::text AS country, c.state, (now() AT TIME ZONE c.time_zone)::date AS today, (c.created_at AT TIME ZONE c.time_zone)::date AS since,
-           (SELECT min(starts_on) FROM memberships.membership WHERE club_id = c.id AND void_from IS NULL) AS first_joined
-         FROM platform.club c WHERE $1::uuid IS NULL OR c.id = $1 ORDER BY lower(c.name), c.id",
-    )
-    .bind(only)
-    .fetch_all(&mut *tx)
-    .await?;
-    clubs.retain(|c| sees(c.id));
-    let latest = clubs.iter().map(|c| c.today).max().unwrap_or_else(|| Utc::now().date_naive());
-    let day = q.day.unwrap_or_else(|| clubs.iter().map(|c| c.today).min().unwrap_or(latest) - Days::new(1));
-    if day > latest {
-        return Err(Error::invalid("day", "This day has not begun. Choose today or an earlier one."));
-    }
-    // Far enough from the first day a date can have to look a year back.
-    if day < NaiveDate::from_ymd_opt(1900, 1, 1).unwrap_or_default() {
-        return Err(Error::invalid("day", "Choose a later day."));
-    }
+    let asked = Asked::read(&mut tx, &caller, q.scope.as_deref(), q.day).await?;
+    let day = asked.day;
     let week = day - Days::new(7);
     let year = match q.year.as_deref() {
         None | Some("weekday") => day - Days::new(YEAR),
         Some("date") => day - Months::new(12),
         Some(_) => return Err(Error::invalid("year", "Choose weekday or date.")),
     };
-    let ids: Vec<Uuid> = clubs.iter().map(|c| c.id).collect();
-    let mut days: Vec<NaiveDate> = (0..=WEEKS).map(|n| day - Days::new(7 * n)).chain([year]).collect();
-    days.sort_unstable();
-    days.dedup();
-    let closed = closed(&mut tx, &ids, &[day, week, year]).await?;
-
-    let mut known: Vec<(Known, Vec<&Club>)> = Vec::new();
-    for (number, reach) in &seen {
-        let at: Vec<&Club> = clubs.iter().filter(|c| reaches(reach, c.id)).collect();
-        if at.is_empty() {
-            continue;
-        }
-        let ids: Vec<Uuid> = at.iter().map(|c| c.id).collect();
-        let tallies = count(&mut tx, number, &ids, &days).await?;
-        let mut first: HashMap<Uuid, NaiveDate> = HashMap::new();
-        match number.code {
-            JOINED => first.extend(at.iter().filter_map(|c| Some((c.id, c.first_joined?)))),
-            ATTENDANCE => {
-                for (club, on) in tallies.keys() {
-                    first.entry(*club).and_modify(|f| *f = (*f).min(*on)).or_insert(*on);
-                }
-            }
-            _ => first.extend(at.iter().map(|c| (c.id, c.since))),
-        }
-        known.push((Known { number, tallies, closed: &closed, first }, at));
-    }
+    let closed = asked.closed(&mut tx, &[day, week, year]).await?;
+    let known = asked.count(&mut tx, &[day, week, year], &closed).await?;
+    tx.commit().await?;
     let numbers = known.iter().map(|(k, at)| k.figure(at, day, week, year)).collect();
-    let rows = clubs
+    let clubs = asked
+        .clubs
         .iter()
         .filter_map(|club| {
             let numbers: Vec<ReportFigure> =
@@ -306,8 +342,26 @@ pub async fn report_overview(State(app): State<App>, caller: Caller, Query(q): Q
             })
         })
         .collect();
+    Ok(Json(ReportOverview { day, week_before: week, year_before: year, as_of: Utc::now(), numbers, clubs }))
+}
+
+/// Which numbers of a day are unusual, over all your clubs and at each of them. It looks at a whole year, so it is asked for after the overview.
+#[utoipa::path(get, path = "/v1/reports/unusual", operation_id = "listReportUnusual", tag = "Reports", params(ReportUnusualAsked),
+    responses((status = 200, body = [ReportUnusual]), (status = 422, body = crate::error::Problem)))]
+pub async fn report_unusual(State(app): State<App>, caller: Caller, Query(q): Query<ReportUnusualAsked>) -> Result<Json<Vec<ReportUnusual>>> {
+    let mut tx = moment(&app).await?;
+    let asked = Asked::read(&mut tx, &caller, q.scope.as_deref(), q.day).await?;
+    let days: Vec<NaiveDate> = (0..=WEEKS).map(|n| asked.day - Days::new(7 * n)).collect();
+    let closed = asked.closed(&mut tx, &[asked.day]).await?;
+    let known = asked.count(&mut tx, &days, &closed).await?;
     tx.commit().await?;
-    Ok(Json(ReportOverview { day, week_before: week, year_before: year, as_of: Utc::now(), numbers, clubs: rows }))
+    let mut all = Vec::new();
+    for (k, at) in &known {
+        let code = k.number.code;
+        all.extend(k.unusual(at, asked.day).map(|unusual| ReportUnusual { code, club_id: None, unusual }));
+        all.extend(at.iter().filter_map(|c| Some(ReportUnusual { code, club_id: Some(c.id), unusual: k.unusual(&[c], asked.day)? })));
+    }
+    Ok(Json(all))
 }
 
 #[cfg(test)]

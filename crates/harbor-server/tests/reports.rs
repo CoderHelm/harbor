@@ -338,12 +338,11 @@ async fn what_was_never_so_in_a_year_is_unusual(pool: PgPool) {
         class(&t, t.other, 1 + 7 * i64::from(week), 20, [came, 0, 0, 0]).await;
     }
     let me = with_key(&t.app, ALL).await;
-    let report = me.get(&format!("/v1/reports/overview?day={}", ago(1))).await.body;
-    assert_eq!(figure(club(&report, t.club), "attendance")["unusual"], "high");
-    assert_eq!(figure(club(&report, t.other), "attendance")["unusual"], json!(null), "less than half a year says nothing");
-    assert_eq!(figure(&report, "attendance")["unusual"], "high");
-    let before = me.get(&format!("/v1/reports/overview?day={}", ago(8))).await.body;
-    assert_eq!(figure(club(&before, t.club), "attendance")["unusual"], json!(null));
+    // All of them together, and the first club. The second has less than half a year, which says nothing.
+    let marked = me.get(&format!("/v1/reports/unusual?day={}", ago(1))).await.body;
+    assert_eq!(marked, json!([{ "code": "attendance", "club_id": null, "unusual": "high" }, { "code": "attendance", "club_id": t.club, "unusual": "high" }]));
+    assert_eq!(me.get(&format!("/v1/reports/unusual?day={}", ago(8))).await.body, json!([]));
+    assert_eq!(me.get(&format!("/v1/reports/unusual?day={}&scope=club:{}", ago(1), t.other)).await.body, json!([]));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

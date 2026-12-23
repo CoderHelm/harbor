@@ -56,15 +56,17 @@ pub static NUMBERS: [Number; 3] = [
         about: "Memberships somebody asked to end on this day, whatever their last day is. It stays counted when it is taken back later.",
         needs: "memberships.read",
         also: &[also("taken_back", "Taken back")],
-        // The day of the club is looked at last: the first condition only keeps the search to two days around it.
+        // Found by the moment first, two days around the day, and then by the day of the club. OFFSET 0 keeps that order:
+        // the other way round every cancellation there ever was is held against every club.
         counted: "SELECT DISTINCT ON (c.membership_id, d.day) c.membership_id AS about, k.id AS club_id, d.day, 1::bigint AS value,
               ARRAY[(c.state = 'undone')::int]::bigint[] AS parts
             FROM unnest($2::date[]) d (day)
-            JOIN memberships.membership_change c ON c.kind IN ('cancel', 'buy_out', 'cool_off')
-              AND c.made_at >= (d.day::timestamp AT TIME ZONE 'UTC') - interval '14 hours' AND c.made_at < (d.day::timestamp AT TIME ZONE 'UTC') + interval '36 hours'
-            JOIN memberships.membership m ON m.id = c.membership_id
-            JOIN platform.club k ON k.id = coalesce((SELECT (t.details ->> 'from_club')::uuid FROM memberships.membership_change t
-              WHERE t.membership_id = m.id AND t.kind = 'transfer_club' AND t.state = 'done' AND t.settled_at > c.made_at ORDER BY t.number LIMIT 1), m.club_id)
+            CROSS JOIN LATERAL (SELECT membership_id, number, state, made_at FROM memberships.membership_change WHERE kind IN ('cancel', 'buy_out', 'cool_off')
+              AND made_at >= (d.day::timestamp AT TIME ZONE 'UTC') - interval '14 hours' AND made_at < (d.day::timestamp AT TIME ZONE 'UTC') + interval '36 hours' OFFSET 0) c
+            CROSS JOIN LATERAL (SELECT coalesce((SELECT (t.details ->> 'from_club')::uuid FROM memberships.membership_change t
+              WHERE t.membership_id = m.id AND t.kind = 'transfer_club' AND t.state = 'done' AND t.settled_at > c.made_at ORDER BY t.number LIMIT 1), m.club_id) AS club_id
+              FROM memberships.membership m WHERE m.id = c.membership_id OFFSET 0) at
+            JOIN platform.club k ON k.id = at.club_id
             WHERE (c.made_at AT TIME ZONE k.time_zone)::date = d.day AND k.id = ANY($1)
             ORDER BY c.membership_id, d.day, c.number DESC",
     },
