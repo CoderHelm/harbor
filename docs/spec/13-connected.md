@@ -46,7 +46,7 @@ Each action is a command: one row, saved before anything is sent.
 | Certainly not done | This was not done. Please try again |
 | Nobody knows yet | We are checking whether this went through. Please do not do it again yet |
 
-Whoever asked waits up to five seconds. After that they are told that it is being checked, and can ask how it ended. `request.done` and `request.refused` are [events](04-api-and-events.md).
+Whoever asked waits up to five seconds. After that they are told that it is being checked, and can ask how it ended. The same is said when Harbor itself fails after saving the request: 503 `still_checking`. When Harbor is too busy to begin, nothing was done, and it says that with 503 `busy`. `request.done` and `request.refused` are [events](04-api-and-events.md).
 
 **The activity log names whoever asked,** a member of staff or a member, with a line when it is asked and one for how it ended: `cancel_membership.asked`, then `cancel_membership.done`, `.refused` with the words, or `.not_known`. The same goes for every action but a visit, which has the entry log.
 
@@ -211,6 +211,7 @@ The last column is the test that proves it. A row without one is not proven yet.
 | --- | --- | --- |
 | One bill charged twice? | While connected Harbor charges nothing. Dues change hands payer by payer, and nobody charges in between | |
 | A payer charged again while the first try is unknown? | A payer has one request about money at a time, and only a person says that it was not done | `a_payer_has_one_request_about_money_at_a_time`, `a_payment_whose_answer_is_lost_is_found_and_never_asked_for_again`, `a_payment_that_never_arrived_waits_for_a_person` |
+| Harbor itself fails after sending a payment? | It says that it is being checked, never that nothing was done. The same key asks again | `a_failure_of_harbor_after_sending_is_never_told_as_nothing_done` |
 | Its own run charges what was just paid? | It took the payment itself, so nothing is owed | `a_debt_is_paid_there_once_and_its_own_run_charges_nobody_again` |
 | One payment there twice? | It is no yes. A person gives one back | `a_payment_that_is_there_twice_is_on_the_list_with_the_payer` |
 | A bank that returns a debit? | It is open until the bank has said how it ended | `a_bank_debit_is_open_until_the_bank_has_said_how_it_ended`, `a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person` |
@@ -272,4 +273,4 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | Payments | A payment from what is on file, with the pretend system. Off for every real one. Giving back is not built |
 | Rehearsal | Built for bookings and for what a late cancel or not coming costs. Doors are not compared |
 | The switch | Built as part of the switch of a [move](05-moving-your-data.md), with the quiet minute, what is in the way and the way back. How the last payment of each payer ended is asked of a person, and of the pretend system |
-| The page for it | Not built. The routes are there |
+| The page for it | Under Move data, on the page of a club: what is passed on, what is in the way, what nobody knows yet and where Harbor would have said something else |

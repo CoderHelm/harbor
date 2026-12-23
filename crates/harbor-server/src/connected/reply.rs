@@ -46,7 +46,19 @@ pub async fn again(app: &App, kept: Answer) -> Result<Answer> {
     }
 }
 
+/// By now it is saved, and may have been sent. Should Harbor fail here, nobody may hear that nothing was done. The same
+/// key asks how it stands, and the request itself goes on.
 async fn now(app: &App, ids: &[Uuid]) -> Result<Answer> {
+    stands(app, ids).await.map_err(|e| match e {
+        Error::Told(no) if no.kind != "busy" => Error::Told(no),
+        e => {
+            tracing::error!(error = %e, "nobody could be told how a request stands");
+            Error::because(503, "still_checking", "We are checking whether this went through. Please do not do it again yet.")
+        }
+    })
+}
+
+async fn stands(app: &App, ids: &[Uuid]) -> Result<Answer> {
     let ended = try_join_all(ids.iter().map(|id| command::settled(app, *id))).await?;
     let mut db = app.pool.acquire().await?;
     if let [one] = ended.as_slice()

@@ -127,6 +127,21 @@ async fn a_payment_whose_answer_is_lost_is_found_and_never_asked_for_again(pool:
     assert_eq!(c.payments().await, [("program".to_string(), 5000), ("run".to_string(), 3000)]);
 }
 
+/// Harbor itself fails after the payment was sent. Nobody hears that nothing was done.
+#[sqlx::test]
+async fn a_failure_of_harbor_after_sending_is_never_told_as_nothing_done(pool: PgPool) {
+    let c = club(pool, false).await;
+    sqlx::query("UPDATE platform.connected SET pretend = '[1]'").execute(&c.f.pool).await.unwrap();
+    let key = Uuid::now_v7();
+    let body = json!({ "account_id": c.account, "amount_minor": 8000, "how": "stored" });
+    let first = c.send(key, body.clone()).await;
+    assert_eq!((first.status.as_u16(), &first.body["type"]), (503, &json!("still_checking")), "{}", first.body);
+    assert!(first.body["detail"].as_str().unwrap().contains("Please do not do it again yet"), "{}", first.body);
+    let same = c.send(key, body).await;
+    assert_eq!((same.status.as_u16(), &same.body["state"]), (202, &json!("checking")), "{}", same.body);
+    assert_eq!(c.pay(8000).await.body["type"], "still_checking", "another one has to wait");
+}
+
 #[sqlx::test]
 async fn a_payment_that_never_arrived_waits_for_a_person(pool: PgPool) {
     let c = club(pool, false).await;

@@ -38,6 +38,14 @@ fn counted(answers: &[(u16, Value)], status: u16) -> usize {
     answers.iter().filter(|a| a.0 == status).count()
 }
 
+/// Nobody is left without a clear answer: a place, a reason why not, or that Harbor is busy and nothing was done.
+/// Answers how many were told that it is busy, which depends on the machine.
+fn busy(answers: &[(u16, Value)]) -> usize {
+    let odd: Vec<_> = answers.iter().filter(|a| ![201, 409].contains(&a.0) && (a.0, &a.1["type"]) != (503, &json!("busy"))).collect();
+    assert!(odd.is_empty(), "{} were told something else, such as {:?}", odd.len(), &odd[..odd.len().min(3)]);
+    counted(answers, 503)
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_thousand_people_want_the_last_place_and_one_gets_it(options: PgPoolOptions, connect: PgConnectOptions) {
     let pool = options.connect_with(connect.clone()).await.unwrap();
@@ -49,7 +57,7 @@ async fn a_thousand_people_want_the_last_place_and_one_gets_it(options: PgPoolOp
     }
     let asks = people[2..].iter().map(|p| json!({ "session_id": s["id"], "person_id": p })).collect();
     let answers = rush(&pool, &mut t, connect, asks).await;
-    assert_eq!((answers.len(), counted(&answers, 201), counted(&answers, 409)), (1_000, 1, 999));
+    assert_eq!((answers.len(), counted(&answers, 201), counted(&answers, 409) + busy(&answers)), (1_000, 1, 999));
     assert!(answers.iter().filter(|a| a.0 == 409).all(|a| a.1["type"] == "full"), "everyone else is told that it is full");
     assert_eq!(t.read(&s).await["taken"], 3);
     assert_eq!(t.number("SELECT count(*) FROM bookings.booking WHERE state = 'booked'").await, 3);
@@ -63,7 +71,7 @@ async fn a_thousand_people_want_five_waitlist_places(options: PgPoolOptions, con
     let people = t.members(1_000).await;
     let asks = people.iter().map(|p| json!({ "session_id": s["id"], "person_id": p, "or_wait": true })).collect();
     let answers = rush(&pool, &mut t, connect, asks).await;
-    assert_eq!((counted(&answers, 201), counted(&answers, 409)), (6, 994));
+    assert_eq!((counted(&answers, 201), counted(&answers, 409) + busy(&answers)), (6, 994));
     let now = t.read(&s).await;
     assert_eq!((now["taken"].clone(), now["waiting"].clone()), (json!(1), json!(5)));
 }
@@ -80,7 +88,7 @@ async fn a_thousand_people_want_the_same_bike(options: PgPoolOptions, connect: P
     let people = t.members(1_000).await;
     let asks = people.iter().map(|p| json!({ "session_id": s["id"], "person_id": p, "spot_id": bike })).collect();
     let answers = rush(&pool, &mut t, connect, asks).await;
-    assert_eq!((counted(&answers, 201), counted(&answers, 409)), (1, 999));
+    assert_eq!((counted(&answers, 201), counted(&answers, 409) + busy(&answers)), (1, 999));
     assert_eq!(t.number("SELECT count(*) FROM bookings.booking WHERE spot_id IS NOT NULL").await, 1);
 }
 

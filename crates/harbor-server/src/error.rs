@@ -90,6 +90,11 @@ impl From<sqlx::Error> for Error {
         if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("HB001") {
             return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first.");
         }
+        // It never got to the database, so nothing was done.
+        if matches!(e, sqlx::Error::PoolTimedOut) {
+            tracing::warn!("no connection to the database came free in time");
+            return Error::because(503, "busy", "Many people are using Harbor right now. Nothing was changed. Try again in a moment.");
+        }
         match e.as_database_error().and_then(|d| d.constraint()) {
             Some("shared_one_way") => {
                 Error::conflict("On some of these days a company's agreement and a shared bill would both pay for this membership. End one of them first.")
