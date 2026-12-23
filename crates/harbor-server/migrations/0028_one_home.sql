@@ -92,3 +92,6 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER text_is_approved BEFORE INSERT OR UPDATE ON documents.template_version FOR EACH ROW EXECUTE FUNCTION documents.text_is_approved();
+
+-- A stop on booking begins today unless it says otherwise, also under the old name, which was a table once.
+ALTER VIEW bookings.booking_block ALTER COLUMN starts_on SET DEFAULT platform.today(NULL);

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { build } from "../build.mjs";
 import { file, written } from "../deploys/build.mjs";
 import { deploys, STAGES } from "../lib/deploys.mjs";
+import { where } from "./where.mjs";
 
 const ACCOUNT = "111122223333";
 const usual = {
@@ -74,7 +75,7 @@ function faults(from) {
   // A name says harbor-, or the thing has an id. What has an id needs the tag, or is one that was filled in.
   const ids = Object.entries(usual).filter(([k]) => /Gateway|Secret|Zone|Distribution|Host/.test(k)).map(([, v]) => v);
   const theirs = /default|managedruleset|security-group-rule|route53:::change|harbor-|aws-service-role/;
-  const looks = /^(ec2:(Describe\*|\w*NetworkInterfaces?|\w*PrivateIpAddresses)|rds:Describe\*|logs:Describe\*|cloudwatch:DescribeAlarms|cognito-idp:DescribeUserPoolDomain|logs:(Create|Get|List|Update)LogDeliver(y|ies)|cloudfront:(CreateFunction|CreateCachePolicy|GetCachePolicy\*)|cloudformation:GetTemplateSummary)$/;
+  const looks = /^(ec2:(Describe\*|\w*NetworkInterfaces?|\w*PrivateIpAddresses)|rds:Describe\*|logs:Describe\*|cloudwatch:DescribeAlarms|cognito-idp:(DescribeUserPoolDomain|ListUserPools)|logs:(Create|Get|List|Update)LogDeliver(y|ies)|cloudfront:(CreateFunction|CreateCachePolicy|GetCachePolicy\*)|cloudformation:GetTemplateSummary)$/;
   const documents = Object.entries(r).flatMap(([id, x]) => (x.PolicyDocument ? [[id, x.PolicyDocument]] : (x.Policies ?? []).map((p) => [id, p.PolicyDocument])));
   for (const [id, document] of documents) for (const s of document.Statement.filter((x) => x.Effect === "Allow")) {
     const tied = Object.entries(s.Condition ?? {}).some(([op, keys]) => ["StringEquals", "ArnLike"].includes(op) && Object.entries(keys).some(([k, v]) => /Tag\/harbor:install$|FunctionArn$|ViaService$/.test(k) && list(v).every((x) => x.includes("harbor-") || x.startsWith("ssm."))));
@@ -194,6 +195,9 @@ test("the service role can make each kind of thing a new stack holds, and change
       "AWS::Events::EventBus": { make: [["events:CreateEventBus", at("events", `event-bus/${n}`)]] }, "AWS::Events::Rule": { make: [["events:PutRule", at("events", `rule/${n}-tidy`)], ["events:PutTargets", at("events", `rule/${n}-tidy`)]] },
       // Only in a club's own install, which neither of these is.
       "AWS::SecretsManager::Secret": { elsewhere: true },
+      // These are only on a server with many teams.
+      "AWS::SES::EmailIdentity": { many: true, make: [["ses:CreateEmailIdentity", at("ses", `identity/${host}`)]] }, "AWS::Logs::MetricFilter": { many: true, make: [["logs:PutMetricFilter", at("logs", `log-group:/aws/lambda/${n}-api`)], ["logs:DescribeMetricFilters"]] },
+      "AWS::CloudFront::CachePolicy": { many: true, make: [["cloudfront:CreateCachePolicy"], ["cloudfront:GetCachePolicy"]] },
       "AWS::IAM::Role": { make: [["iam:CreateRole", role(n), limit], ["iam:PutRolePolicy", role(n), limit], ["iam:TagRole", role(n)]], change: [["iam:UpdateAssumeRolePolicy", role(n), limit], ["iam:DeleteRole", role(n)]] },
       "AWS::Lambda::EventSourceMapping": { make: [["lambda:CreateEventSourceMapping", "*", feed]], change: [["lambda:UpdateEventSourceMapping", at("lambda", "event-source-mapping:x"), feed]] },
       "AWS::Lambda::Function": { make: [["lambda:CreateFunction", fn], ["iam:PassRole", role(n), { "iam:PassedToService": "lambda.amazonaws.com" }], ["s3:GetObject", `arn:aws:s3:::${n}-release-x/v1.2.3/harbor.zip`], ["ec2:DescribeSubnets"]] }, "AWS::Lambda::Permission": { make: [["lambda:AddPermission", fn]] },
@@ -214,7 +218,7 @@ test("the service role can make each kind of thing a new stack holds, and change
     for (const type of types) {
       const call = calls(s.name, s.id)[type];
       assert.ok(call, `${type} is new. Add what makes it here, and to infra/lib/deploys.mjs when the service role may not.`);
-      if (call.elsewhere) continue;
+      if (call.elsewhere || (call.many && s.stage !== "hosted")) continue;
       for (const ask of call.make) assert.ok(first.can(...ask), `${s.name}, being made: ${ask[0]} ${ask[1] ?? ""}`);
       for (const ask of [...(call.change ?? []), ...(call.first ? [] : call.make)]) assert.ok(s.can(...ask), `${s.name}: ${ask[0]} ${ask[1] ?? ""}`);
     }
@@ -224,17 +228,19 @@ test("the service role can make each kind of thing a new stack holds, and change
 test("whatever a function of the product is given, its limit allows, but for email", () => {
   for (const s of services(filled({ Making: "none" }))) {
     for (const [id, role] of kinds("AWS::IAM::Role")) {
-      if (id === "DeployRole" || role.Condition === "IsForAClub") continue;
-      const given = role.Properties.Policies.filter((p) => p["Fn::If"]?.[0] !== "UpdatesItself").flatMap((p) => (p["Fn::If"]?.[1] ?? p).PolicyDocument.Statement).filter((x) => x.Effect === "Allow");
+      if (id === "DeployRole") continue;
+      const kind = s.stage === "demo" ? ["IsDemo", "HoldsOne", "MakesDatabases"] : ["HoldsMany", "MakesDatabases", "SendsFromItsName", "HasHostname", "HasZone"];
+      if (role.Condition && !kind.includes(role.Condition)) continue;
+      const given = where(role.Properties.Policies, ...kind).flatMap((p) => p.PolicyDocument.Statement).filter((x) => x.Effect === "Allow");
       for (const g of given) for (const action of list(g.Action)) for (const resource of list(g.Resource)) {
         // Names as this stack fills them in. An id is replaced by one of the same kind.
         if (action === "ses:SendEmail") continue;
         const text = JSON.stringify(resource), word = resource["Fn::Sub"] ? [resource["Fn::Sub"]].flat()[0] : "";
         const on = text.includes("MasterUserSecret") ? usual[`${s.id}Secret`] : resource === "*" ? "*" : text.includes('"People"') ? at("cognito-idp", "userpool/x")
           : text.includes('"Bus"') ? at("events", `event-bus/${s.name}`) : resource["Fn::GetAtt"] ? at("sqs", `${s.name}-jobs`)
-            : word.replace("${AWS::Partition}", "aws").replace("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", ACCOUNT).replaceAll("${Stage}", s.stage).replace(/\$\{\w+\}/, "x");
+            : word.replace("${AWS::Partition}", "aws").replace("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", ACCOUNT).replaceAll("${Stage}", s.stage).replace(/\$\{(Hostname|Domain)\}/, usual[`${s.id}Host`]).replace(/\$\{\w+\}/, "x");
         assert.ok(!on.includes("${") && on, `${id}: ${text}`);
-        assert.ok(may(s.parts, action, on, { ...tag(s.name), "kms:ViaService": "ssm.us-east-1.amazonaws.com" }), `${s.name} ${id}: ${action} ${on}`);
+        assert.ok(may(s.parts, action, on, { ...tag(s.name), ...request(s.name), "kms:ViaService": "ssm.us-east-1.amazonaws.com" }), `${s.name} ${id}: ${action} ${on}`);
       }
     }
   }
@@ -266,4 +272,19 @@ test("everything fits what AWS takes, with long addresses", () => {
 
 test("nothing about an account is written down", () => {
   assert.doesNotMatch(written(), /\b\d{12}\b|\bZ[A-Z0-9]{12,}\b|\bE[A-Z0-9]{12,}\b/);
+});
+
+test("only the hosted stack may look after teams, and only its own", () => {
+  const [demo, hosted] = services(filled()), files = (n) => `arn:aws:iam::${ACCOUNT}:role/${n}-team-files`;
+  for (const [action, on, has] of [
+    ["sts:AssumeRole", files("harbor-hosted")], ["rds-db:connect", at("rds-db", "dbuser:cluster-x/harbor_team_1")], ["ses:SendEmail", at("ses", "identity/app.example.com")], ["cognito-idp:ListUserPools", "*"],
+    ["cognito-idp:CreateUserPool", "*", request("harbor-hosted")], ["cognito-idp:SetUserPoolMfaConfig", at("cognito-idp", "userpool/x"), tag("harbor-hosted")], ["cognito-idp:DeleteUserPool", at("cognito-idp", "userpool/x"), tag("harbor-hosted")],
+  ]) {
+    assert.ok(may(hosted.parts, action, on, has), action);
+    assert.ok(!may(demo.parts, action, on, has), action);
+  }
+  for (const [action, on, has] of [
+    ["sts:AssumeRole", files("harbor-other")], ["sts:AssumeRole", `arn:aws:iam::${ACCOUNT}:role/harbor-hosted-api`], ["ses:SendEmail", at("ses", "identity/example.com")],
+    ["cognito-idp:CreateUserPool", "*"], ["cognito-idp:DeleteUserPool", at("cognito-idp", "userpool/x"), tag("shop")], ["cognito-idp:TagResource", at("cognito-idp", "userpool/x"), { ...request("harbor-hosted"), "aws:ResourceTag/aws:cloudformation:stack-name": "shop" }],
+  ]) assert.equal(may(hosted.parts, action, on, has), false, action);
 });

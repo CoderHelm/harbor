@@ -1,10 +1,11 @@
 import type { ComponentType } from "react";
+import { HOSTED } from "./hosting";
 import { Activity } from "./pages/activity";
+import { PretendPage, PretendToPay, Stored } from "./pages/billing/account";
 import { Calendar, OneRelease, Releases, Reviews } from "./pages/content/going";
 import { Images } from "./pages/content/images";
 import { Kept, Prices, Rules, Sell, Website } from "./pages/content/lists";
 import { Entry } from "./pages/content/record";
-import { PretendPage, Stored } from "./pages/billing/account";
 import { InvoicePage, Invoices } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
 import { Owed } from "./pages/billing/owed";
@@ -30,6 +31,7 @@ import { Increase, Increases } from "./pages/memberships/increases";
 import { Join } from "./pages/memberships/join";
 import { Import, MoveData } from "./pages/move";
 import { MoveOf } from "./pages/moving";
+import { MovingPayments } from "./pages/moving-payments";
 import { Classes } from "./pages/schedule/classes";
 import { Closures } from "./pages/schedule/closures";
 import { Coach } from "./pages/schedule/coach";
@@ -39,10 +41,13 @@ import { Programs } from "./pages/schedule/programs";
 import { Rooms } from "./pages/schedule/rooms";
 import { ScheduleSetup } from "./pages/schedule/setup";
 import { Weekly } from "./pages/schedule/weekly";
+import { Clubs, NewClub } from "./pages/settings/clubs";
+import { Help } from "./pages/settings/help";
 import { Keys, NewKey } from "./pages/settings/keys";
 import { Check, RolePage, Roles } from "./pages/settings/roles";
 import { Invite, User, Users } from "./pages/settings/users";
 import { Way, Ways } from "./pages/settings/ways";
+import { YourTeam } from "./pages/team";
 import { Today } from "./pages/today";
 import { Updates } from "./pages/updates";
 import { may, type Session } from "./session";
@@ -83,7 +88,7 @@ export const places: Place[] = [
   { area: "Members", name: "Documents", to: "/documents", page: Documents, needs: ["documents.read"], inner: { "*": Documents }, also: "waiver contract sign letters texts" },
   { area: "Members", name: "Coming changes", to: "/coming", page: Coming, needs: ["memberships.read"], also: "planned freezes leaving upcoming" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["people.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
-  { area: "Billing", name: "Runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage }, also: "bill month charge" },
+  { area: "Billing", name: "Runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, also: "bill month charge" },
   { area: "Billing", name: "Owed", to: "/owed", page: Owed, needs: ["billing.read"], also: "debt late failed payments declined" },
   { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, needs: ["billing.read"], inner: { ":id": InvoicePage }, also: "bills credit notes" },
   { area: "Billing", name: "Payments", to: "/payments", page: Payments, needs: ["billing.read"], also: "charges refunds money" },
@@ -97,6 +102,7 @@ export const places: Place[] = [
   { area: "Plans", name: "Price increases", to: "/price-increases", page: Increases, needs: ["memberships.read"], inner: { ":id": Increase } },
   { area: "Website", name: "Pages and news", to: "/website", page: Website, needs: ["content.read"], inner: { ":kind": Website, ":kind/:id/*": Entry }, also: "clubs hours content cms" },
   { area: "Website", name: "Images", to: "/images", page: Images, needs: ["content.read"], also: "photos pictures media library" },
+  { area: "Settings", name: "Clubs", to: "/settings/clubs", page: Clubs, needs: ["settings.manage"], inner: { new: NewClub }, also: "locations sites time zone currency" },
   { area: "Settings", name: "Users", to: "/settings/staff", page: Users, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite" },
   { area: "Settings", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", name: "Sign-in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
@@ -106,8 +112,12 @@ export const places: Place[] = [
   { area: "Settings", name: "Messages", to: "/messages", page: Messages, needs: ["messages.send"], inner: { "*": Messages }, also: "email text quiet hours" },
   { area: "Settings", name: "Webhooks", to: "/webhooks", page: Webhooks, needs: ["webhooks.manage"], inner: { ":id": Webhook }, also: "events deliveries secret" },
   { area: "Settings", name: "Developers", to: "/developers", page: Developers, needs: ["settings.manage"], inner: { ":id": DeveloperApp }, also: "api website app keys react" },
+  { area: "Settings", name: "Moving payments", to: "/moving-payments", page: MovingPayments, needs: ["billing.read"], inner: { ":view": MovingPayments }, also: "cards switch provider old system charge import" },
   { area: "Settings", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
-  { area: "Settings", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
+  ...(HOSTED ? [{ area: "Settings" as const, name: "Your organization", to: "/settings/team", page: YourTeam, needs: ["settings.manage"], also: "address delete close leave" }] : []),
+  // Whoever runs a server with many teams updates it, and may be let in to help.
+  HOSTED ? { area: "Settings", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
+    : { area: "Settings", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
 ];
 
 /** The areas and pages somebody may use. */

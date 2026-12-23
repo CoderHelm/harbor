@@ -4,11 +4,12 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use harbor_core::paying::{Cause, Next};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-use super::kinds::About;
+use super::kinds::{self, About};
 use super::text::Values;
 use crate::access::Club;
 use crate::documents::{home_club, long};
@@ -383,6 +384,8 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
         numbers: Vec<String>,
         next_try: Option<NaiveDate>,
         at_desk: bool,
+        at_reader: bool,
+        cause: Option<String>,
         who_paid: Option<String>,
     }
     let Some(id) = e.subject("payment", "payment_id") else { return Ok(None) };
@@ -394,11 +397,11 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
            coalesce(d.received_on, (d.settled_at AT TIME ZONE d.time_zone)::date) AS paid_on,
            ARRAY(SELECT l.description FROM billing.invoice_line l JOIN bills b ON b.id = l.invoice_id ORDER BY b.number, l.position LIMIT 4) AS items,
            ARRAY(SELECT prefix || lpad(number::text, 5, '0') FROM bills ORDER BY number) AS numbers,
-           CASE WHEN d.try_again THEN (SELECT min(k.opened_on + s.after_days) FROM billing.debt_case k JOIN billing.debt_step s ON s.club_id = k.club_id AND s.action = 'retry' AND s.ended_at IS NULL
+           CASE WHEN f.next IN ('again', 'nobodys_fault') AND billing.cannot_charge(d.account_id, NULL, 'retry') IS NULL THEN (SELECT min(k.opened_on + s.after_days) FROM billing.debt_case k JOIN billing.debt_step s ON s.club_id = k.club_id AND s.action = 'retry' AND s.ended_at IS NULL
              WHERE k.account_id = d.account_id AND k.state = 'open' AND k.promised_on IS NULL AND k.opened_on + s.after_days > d.today) END AS next_try,
-           EXISTS (SELECT 1 FROM desk.balance_payment WHERE payment_id = d.id) AS at_desk,
+           EXISTS (SELECT 1 FROM desk.balance_payment WHERE payment_id = d.id) AS at_desk, d.terminal_id IS NOT NULL AS at_reader, f.cause,
            (SELECT concat_ws(' ', coalesce(preferred_name, first_name), last_name) FROM people.person WHERE id = a.person_id) AS who_paid
-         FROM d JOIN billing.account a ON a.id = d.account_id LEFT JOIN billing.refund r ON r.payment_id = d.id AND r.id = $2",
+         FROM d JOIN billing.account a ON a.id = d.account_id LEFT JOIN billing.refund r ON r.payment_id = d.id AND r.id = $2 LEFT JOIN billing.payment_failure f ON f.payment_id = d.id",
     )
     .bind(id)
     .bind(e.id_in("refund_id"))
@@ -412,9 +415,9 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
         Some(payer) => (To::Person(payer), Some(payer)),
         None => return Ok(None),
     };
-    // The desk has a receipt of its own, and cash given back is in their hand.
+    // The desk has a receipt of its own, cash given back is in their hand, and a card reader says no by itself.
     let by_hand = ["cash", "check", "wire"].contains(&r.how.as_str());
-    if (e.kind == "payment.paid" && r.at_desk) || (e.kind == "payment.refunded" && by_hand) {
+    if (e.kind == "payment.paid" && r.at_desk) || (e.kind == "payment.refunded" && by_hand) || (e.kind == "payment.declined" && r.at_reader) {
         return Ok(None);
     }
     let mut f = Facts::new(Some(r.club_id), to, about);
@@ -425,7 +428,9 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     f.say("number", (!r.numbers.is_empty()).then(|| r.numbers.join(", ")));
     f.say("next_try", r.next_try.map(long));
     f.say("who_paid", r.who_paid.map(|n| tame(&n)));
+    let cause = r.cause.as_deref().and_then(Cause::named);
     if e.kind == "payment.declined" {
+        f.say("what_happened", Some(kinds::happened(cause.unwrap_or_else(|| kinds::why(&e.data)), r.how == "bank")));
         f.holds = Some(json!({ "declined": id }));
     }
     Ok(Some(f))
@@ -461,21 +466,26 @@ async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
 /// What somebody is late with. A bill that is not due yet is not in it.
 async fn debt(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     let Some(account) = e.subject("account", "account_id") else { return Ok(None) };
-    let row: Option<(Uuid, Option<Uuid>, String, i64, Vec<String>)> = sqlx::query_as(
+    let row: Option<(Uuid, Option<Uuid>, String, i64, Vec<String>, Option<String>)> = sqlx::query_as(
         "WITH d AS (SELECT a.*, (now() AT TIME ZONE c.time_zone)::date + 1 AS before FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1)
          SELECT d.club_id, d.person_id, d.currency::text, billing.overdue(d.id, d.before),
            ARRAY(SELECT l.description FROM billing.invoice i JOIN billing.invoice_line l ON l.invoice_id = i.id WHERE i.account_id = d.id AND i.kind = 'invoice' AND billing.late(i.id, d.before) > 0
-             ORDER BY i.due_on, i.number, l.position LIMIT 4) FROM d",
+             ORDER BY i.due_on, i.number, l.position LIMIT 4),
+           (SELECT m.kind FROM billing.payment_method m JOIN billing.payment_failure f ON f.method_id = m.id WHERE f.account_id = d.id ORDER BY f.updated_at DESC, f.id DESC LIMIT 1) FROM d",
     )
     .bind(account)
     .fetch_optional(db)
     .await?;
-    let Some((club, Some(payer), currency, late, items)) = row else { return Ok(None) };
+    let Some((club, Some(payer), currency, late, items, how)) = row else { return Ok(None) };
     if late <= 0 {
         return Ok(None);
     }
     let mut f = Facts::new(Some(club), To::Person(payer), Some(payer));
     f.say("owes", money(late, &currency));
+    // What another try may settle needs no words. The rest is for them to put right.
+    if let Some(c) = e.data["cause"].as_str().and_then(Cause::named).filter(|c| !matches!(c.next(), Next::Again | Next::NobodysFault)) {
+        f.say("what_happened", Some(kinds::happened(c, how.as_deref() == Some("bank"))));
+    }
     f.say("items", (!items.is_empty()).then(|| items.iter().map(|i| tame(i)).collect::<Vec<_>>().join(", ")));
     f.holds = Some(json!({ "owing": account, "minor": late }));
     Ok(Some(f))

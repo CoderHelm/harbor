@@ -20,12 +20,12 @@ use crate::access::{AtClub, Club, need_for};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version, looked, refused};
-use crate::demo_desk;
 use crate::error::{Error, Problem, Result};
 use crate::keeping::{self, Signer};
 use crate::pdf;
 use crate::people;
 use crate::texts::{self, PaperReview};
+use crate::{demo, demo_desk};
 
 /// Something a form asks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -774,7 +774,9 @@ pub(crate) async fn locked_file(app: &App, id: Uuid) -> Result<(String, Vec<u8>)
 /// A file as it was stored. The invented papers a demo starts with are written again, since each copy keeps only its own.
 pub(crate) async fn stored(app: &App, id: Uuid, key: &str) -> Result<Option<Vec<u8>>> {
     match app.files.get(key).await? {
-        None if app.place.is_some() => Ok(demo_desk::paper(&mut *app.pool.acquire().await?, id).await?),
+        None if app.place.is_some() || (app.team.is_some() && demo::was_filled(&app.pool).await?) => {
+            Ok(demo_desk::paper(&mut *app.pool.acquire().await?, id).await?)
+        }
         found => Ok(found),
     }
 }

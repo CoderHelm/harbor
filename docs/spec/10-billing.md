@@ -63,6 +63,8 @@ Shared bills are set on the page **Who pays** of a membership, `/billing/share/{
 
 There is one list of companies. What their bills say and where they go is `PUT /v1/companies/{id}/billing`, and what they owe is `GET /v1/billing/companies`.
 
+While only some people of a club are charged by Harbor, nobody whom the other system still charges can become a payer of theirs: not with a part, not by an agreement, not as the new payer, and not on a later day either. Harbor could bill nobody for that membership. The refusal says who is still charged there, and to bring them first. A company comes only with the whole club.
+
 An account is charged at once, or is sent an invoice with a number of days to pay. What is left on an invoice can be paid in parts, each charged on its day.
 
 ## What is owed
@@ -108,17 +110,27 @@ Harbor corrects only days it has billed itself. When a club goes back to its old
 
 A payer's invoice, its ledger lines and how far the membership is billed are saved together. The charge follows with a record of its own. So a run that is cut off anywhere leaves each payer either billed or not, and starting again finishes the work. The tests stop a run at every single step, start it again, and compare what the provider took with what Harbor recorded.
 
+**When something goes wrong at one payer**, such as a lost connection or a row somebody else holds for longer than ten seconds, the others are billed all the same. The payer keeps the reason, and the page of the run says how many are not done yet. The regular work looks every few minutes for a run nobody is at, also after a server has died, and goes on with it. One worker is at a run at a time. After five tries that came no further the run pauses, says why, and writes the event `billing_run.trouble`. When somebody lets it go on and the same payer fails once more, that payer is left out and listed under **To look at**, so that one payer does not hold up the month. Their month is not lost: they stand under **Needs attention** and on the page of the run, with the reason, until they are billed or owe nothing for these days any more. **Work out what is left** on that page bills them for the same month, once, also when it is long ago, and the run of the month after picks them up too. A bill that was made by then is charged by itself later, once. A charge that may have been sent is only asked about, never sent again.
+
+**When a club or a payer goes back during a run**, whoever is not billed yet is held back, and whoever is billed is not charged. The bills that were made stay on the page of the run and on the list of the move.
+
 **Approval.** A club can ask that somebody else approves each run, and one run can be held for approval on its own. Whoever worked it out cannot approve it, and the database refuses to start it without.
 
 **A few first.** Start with a number of payers, or with chosen ones. They are billed and charged, and then the run pauses so that you can look at the result before anybody else is billed.
 
-**The check at the end.** Harbor goes through every membership that runs in the month and puts each in one of three lists: billed, excused for a named reason (frozen, free, paid ahead, billed before by another system), or to look at (not billed, not paid, no answer from the provider, paid too much, or billed days that a person has to decide on). It counts the days from the memberships and not from what the run worked out. Members whose freeze has nothing that ends it are named as well, because nobody pays until somebody looks. So are the corrections the next run will make, credit that is left for somebody who has no more bills, changes to days that another system billed, and fees for late cancels and no shows that are on no bill or are to be given back. The run keeps how many are left to look at. `GET /v1/billing/runs/{id}/check`.
+**The check at the end.** Harbor goes through every membership that runs in the month and puts each in one of three lists: billed, excused for a named reason (frozen, free, paid ahead, billed before by another system), or to look at (not billed, still charged by the other system, not paid, no answer from the provider, paid too much, or billed days that a person has to decide on). It counts the days from the memberships and not from what the run worked out. Members whose freeze has nothing that ends it are named as well, because nobody pays until somebody looks. So are the corrections the next run will make, credit that is left for somebody who has no more bills, changes to days that another system billed, and fees for late cancels and no shows that are on no bill or are to be given back. The run keeps how many are left to look at. `GET /v1/billing/runs/{id}/check`.
 
-Payers who share a membership are billed in one step, so there is never one half of a shared bill.
+Days that nobody was billed for are listed with what they cost, before any tax that is added.
+
+Payers who share a membership are billed in one step, so there is never one half of a shared bill. While another system still charges one of them, or took a payment beside Harbor that nobody has explained, nobody is billed for that membership. The check then names who is in the way and what to do (`in_the_way`), and not only the member's own payer. Once Harbor charges everyone who pays, the next run bills the days it missed. A run looks one month back, so older ones are billed by hand.
 
 ### Days that were billed before
 
 When a club moves in the middle of a month, the periods its old system billed are recorded with that system's name and its bill number. They take part in the same rule as Harbor's own, so Harbor starts on the first day after them, and recording a day that Harbor has billed is refused. A credit note does not free the days again. Change the membership, and the next run bills the difference.
+
+### Who charges a club
+
+Who charges is kept in one place, by payer and club, and the guided move is the only way to change it. Memberships or stored cards that come from another system put that system on record. Until somebody confirms that it has stopped, for the whole club or for some of its people, the database refuses to save a charge or a billed day of Harbor's. The confirmation looks at how every one of these payers will be charged, in the same transaction, and refuses while something open is not accepted by name. The first run after it has to be approved by somebody else and begins with a small group. Until then every billing page says in one line that the other system charges the members of this club. How a club gets there is in [Moving payments](../moving/payments.md).
 
 ### Proving a move
 
@@ -133,15 +145,32 @@ A run made to compare works out a month as if Harbor had billed all along, and c
 | `pending` | On its way, as a bank payment is for some days |
 | `paid` | Taken, and in the ledger |
 | `declined` | The bank said no |
-| `missed` | The provider never had it, and nothing was taken |
+| `missed` | The provider never had it, or somebody looked there and did not find it. Nothing was taken |
 
 A provider remembers a charge's key only for some days. A charge or refund older than 20 hours is therefore only ever looked up, and never sent again.
+
+Every repeat of a charge or refund goes to the address and the merchant account the first one went to, also when the settings have changed since. A provider's regions do not know each other's keys, so the same charge at another address could take the money twice.
 
 If a provider takes another amount than it was asked for, Harbor records what was really taken and marks the payment for somebody to look at.
 
 **Who may be charged** is asked of the database, `platform.may_charge(club, person)`, when a charge is saved and again right before it is sent, also when it is a second try. Every charge goes through `payments::send`, which asks. One that may no longer be sent is recorded as `missed`, nothing is taken, and no debt is opened for it. A billing run holds such payers back and lists them.
 
-**Notices** from the provider arrive at `/v1/payments/notices/{account}`. The signature is checked before anything is read. The same notice twice counts once, and they may come in any order: a dispute that arrives before its payment waits for it. A notice about a payment Harbor did not make is noted and changes nothing. Each account with the pretend provider has a random key of its own for its notices. It is made with the account, and no screen, answer or export shows it.
+**Notices** from the provider arrive at `/v1/payments/notices/{account}`. The signature is checked before anything is read. The same notice twice counts once, and they may come in any order: a dispute that arrives before its payment waits for it. A notice about a payment Harbor did not make changes nothing. When it fits no payer, or several, it is listed at `GET /v1/billing/notices`. Clubs that share a merchant account and its keys at Adyen can have all notices sent to the address of one of them. Each account with the pretend provider has a random key of its own for its notices. It is made with the account, and no screen, answer or export shows it.
+
+### The same money, once
+
+- **A question is not a no.** When Harbor asks about an old charge or refund and is refused, for example because a key is missing, it still does not know. Nothing is charged again.
+- **Cash beside a card.** While a card or bank payment has no final answer, cash, checks, wires and gift cards are refused, unless staff say `even_if_open`. A charge that may leave for the first time only does if what it is for is still owed.
+- **More than is owed** is only taken with `more_than_owed`. The rest becomes account credit.
+- **Credit first.** Account credit is used before a card is charged, by runs, steps, installments and staff alike.
+- **A refund takes back credit that came from the same money** before it lowers what was paid: credit the payment left, credit from credit notes on its invoices, credit from corrected days, and a refund that was returned. If the payer has spent that credit, they owe it again, and the payment says so.
+- **Gift cards.** A refund for a gift card covers at most what is left on it, and the card gets smaller by that much.
+- **Taken back once.** What banks and the provider take back from one payment, less what came back, never comes to more than was taken. The database holds to it. A second notice for the same money is kept under its own name and counts nothing, and a person sees it when the amounts do not fit. When the first one turns out to be won, the second one counts.
+- **Collected after all.** A provider can go on trying to collect a card payment for ten days. Until then nobody can write it off as not collected, unless they confirm that the provider says so. When the ten days are over without another word, the payment moves to the top of what needs a decision, and it cannot be marked as looked at any more. It says to ask the provider, with the reference to ask for. `collected` counts it as paid. `not_collected` makes it owed again, and it is charged only after somebody allows that. Harbor charges nothing by itself in either case, and a notice that comes after the decision counts once. If the money comes later all the same, it counts, a new charge that has not left is stopped, and a person sees it when something else was paid meanwhile.
+- **A payment cancelled at the provider** counts as not taken. It is owed again, and a person decides whether it is charged again.
+- **Nobody charges** is never quiet. When a club's memberships came from another system and no move is planned, or a switch was never confirmed, Today and Billing say so, with the number of memberships and what they come to in a month. The daily work sends `billing.nobody_charges` for as long as it lasts.
+- **None means none.** A payer whose preview showed no way to pay is not charged with something that was found later.
+- The database lets one charge for a payer through at a time, also when two come at once.
 
 ### On AWS
 
@@ -163,13 +192,42 @@ A copy of [the public demo](../demo.md#what-billing-does-in-a-demo) has only the
 2. In **Billing**, **Settings**, add the provider and type the name you chose. Harbor never asks for the key itself.
 3. Tell the provider to send its notices to `https://<your address>/v1/payments/notices/<account id>`. The settings page shows the whole address.
 
-Cards and bank debits can go through one account or two.
+Cards and bank debits can go through one account or two. A payer whose memberships are paid with different ones gets a bill and a charge for each.
 
 When the usual way to pay is removed and others are stored, the person removing it says which one is used from then on, or none. Harbor never picks one by itself. Somebody with none chosen is listed under "no way to pay" from that moment, not only when a run is worked out.
 
 ### Writing an adapter
 
 An adapter is one file in `crates/harbor-server/src/billing/provider` that answers the questions in the `Provider` trait: charge, what became of a charge, refund, what became of a refund, a page to store a way to pay, payouts, and reading a notice. An answer that is not a clear yes or no is `Unknown`. The pretend provider next to it can fail in every way, and shows what each answer leads to.
+
+## When a payment does not work
+
+What staff do about it is on [a page of its own](../payments/when-a-payment-fails.md).
+
+Every provider's code leads to one cause, and the cause to what happens. The list of codes is in `crates/harbor-core/src/paying/after.rs`. The words that come with a code decide nothing. A code that is not known is never charged again by itself, and a person looks at it.
+
+| Cause | For example | Charged again by itself | Staff can charge it | What has to happen |
+| --- | --- | --- | --- | --- |
+| Not enough money, the bank said no, the bank could not be reached | 51, 05, 91, R01, R09 | Yes, on the days of the steps | Yes | Nothing |
+| A problem at the provider | Adyen 4 | Yes, and it does not count against the payer | Yes | Nothing |
+| The bank wants the payer to be there | 1A, Adyen 38 | Not for this debt. The next bill is charged | Yes | Send a link to pay |
+| Tried too often | Adyen 46 | Not for 30 days | No | Ask for another way to pay |
+| Suspected fraud, an unknown code, R06, R17, R31 | 59 | No | Yes | A person looks and allows it |
+| A dispute, a question from the bank, a fraud report | | No, from the moment it is known. Winning allows it again, losing does not | Yes | A person decides |
+| Closed, lost, stolen, frozen, expired, wrong number | 41, 43, 46, R02, R03 | Never | No | Ask for another way to pay |
+| The payer took the permission back, or never gave it | R0, R1, R3, R05, R07, R08, R10, R11, R29, R51 | Never | No | The payer agrees again, and a person writes down how |
+
+- **Bank debits.** One that came back for lack of money is sent again at most twice, within 30 days of the first. Both count for the first debit, also when the debt looked settled in between.
+- **Cards.** One that was refused 6 times in 30 days is not charged again before some of these are older. The tries of runs, steps, installments and staff count together. Card networks fine more than 15.
+- **One account, several payers.** A bank account that is finished is finished for all of them, where the provider says enough to recognize it. Agreeing again counts for one payer.
+- The database checks all of this when a charge is saved, in `billing.why_not`. It is checked once more right before the charge is sent.
+- **New details.** When a bank says that an account has a new number, that is no failure. The payment counts, and Harbor asks for the account to be added again. When a card network replaces a card, the stored card takes over the new date and digits, and stays the same card with its history.
+- **On its way for long.** A payment that is still `pending` after 10 days is listed once for a person. It is not a debt, and nothing else is charged meanwhile.
+- **A run that meets trouble pauses.** When the last five charges got no answer or met a problem of the provider, or ten of the last twenty were turned down with the same code that is not about money, the run stops before the next payer and says why. Somebody looks and lets it go on.
+- **A bank return stops a refund that has not gone out.** If the refund went out after all, the payment says that the payer may have the money twice.
+- **How often debits come back** is counted for each club over 60 days, at `GET /v1/billing/return-rates`. The network for bank payments in the United States allows 0.5 percent because the payer did not agree, 3 percent because of a wrong or closed account, and 15 percent in all. Harbor warns from four fifths of a limit, and sends `billing.returns_high` once a day while it lasts.
+- **What the payer agreed to** is kept with the words they saw, their version, the time, the address and the browser, and cannot be changed. `GET /v1/billing/accounts/{id}/agreements`. A bank account is not stored without it.
+- **A card payment that could not be collected** is held for a person, because the provider can still collect it by itself for ten days. After that somebody asks the provider and says which it was.
 
 ## When somebody owes
 
@@ -183,12 +241,23 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 | 14 | Ask first at the door |
 | 21 | Hand it to a person |
 
-- Each step is taken once. A card that was reported stolen is not tried again.
+- Each step is taken once. That stays so when the steps are changed: a step that is moved, or taken out and put back, is still the same step, and whoever had it does not get it again.
+- A new step, or a new day for one, counts for debts that reach that day after the change, and for all that begin later. It never comes late.
+- Changing the steps asks for a sign in from the last ten minutes. A key cannot do it.
+- Whether a step may really charge again depends on why the payment did not work:
+
+| Why it did not work | Days 3 and 7 | Days 0 and 8 say | Handed to a person |
+| --- | --- | --- | --- |
+| No money, the bank said no or was away, a problem at the provider | Charged again, what is owed by then | The bank did not accept it, and when it is tried again | On day 21 |
+| The bank wants the payer there | Nothing is charged | [Pay with a link](#a-link-to-pay) | On day 21 |
+| Closed, expired, wrong number, tried too often | Nothing is charged | Add another way to pay | On day 21 |
+| No permission, a dispute, a question from the bank, an unknown code | Nothing is charged | What the bank looks into. Never that a payment was declined | At once |
+
+- A payment that did not work has a message of its own, sent when the bank says so. On the later days for a message Harbor writes the event `debt.message_due` with the cause, and the message Still owed starts from it. A debt that no payment opened gets Still owed on the first day too. Both go out once the club sends messages, and say what the payer can do in the words that staff see as `to_say`. The bank's own words are shown to staff and never sent.
 - A promise to pay holds the steps back until its day has passed.
 - From the step `block` on, the door answers `owes` and the desk says "Ask first" with the sum. Staff let the person in with a reason, which is logged as `door.opened_by_hand`. A door without staff stays closed and sends the person to the desk. A club without that step does not ask, also for debts that reached it before.
 - Paying ends the debt and what the door asks at once.
 - A debt is written off only when somebody other than the person who asked approves it.
-- On the days for a message Harbor writes the event `debt.message_due`. The message Still owed starts from it, once the club sends messages.
 
 ## Refunds
 
@@ -204,17 +273,46 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 | --- | --- |
 | `billing.read` | Seeing invoices, payments, runs, debts and the journal |
 | `billing.write` | Billing, charging, taking payments, small refunds, matching |
-| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. A key gives back only with this one, and only up to the limit |
+| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. A key gives back only with this one, and only up to the limit. Taking on a risk before a switch, settling it, deciding about a failed payment and letting go of a payment page |
 | `settings.manage` | Changing accounts, tax, debt steps and providers. The provider only by a person |
 
-Approving, starting or resuming a run, a write off, the provider, who pays which part of a membership, and anything above the limit take a person, and ask for a sign in from the last ten minutes. What Harbor does by itself, such as the parts and debts that are due today, is no key and asks nobody.
+Approving, starting or resuming a run, a write off, the provider, who pays which part of a membership, and anything above the limit take a person with a sign in from the last ten minutes. So does everything that could make somebody pay twice: taking on a risk before a switch and settling it, saying what a payment of the old system was for, letting go of a payment page, deciding about a failed payment, and bringing in or changing the tokens of stored cards. A key is refused there with `403`. What Harbor does by itself, such as the parts and debts that are due today, is no key and asks nobody.
+
+Each counts at the clubs a person has it for. A record of another club answers as if it did not exist.
 
 ## Events
 
-`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.coming`, `payment.differs`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived` and others by the same pattern. They carry ids and no names or amounts.
+`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.coming`, `payment.differs`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges`, `billing.returns_high`, `billing_run.trouble`, `payment.pending_long`, `payment.needs_a_person`, `old_payment.needs_a_person`, `notice.needs_a_person`, `payment_method.renewed`, `payment_method.new_details` and others by the same pattern. They carry ids, and the cause where there is one, and no names or amounts.
+
+## A link to pay
+
+Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Whoever opens it pays what is due on that day, less their credit, on the provider's own page. The link works for 30 days, is shown once, and names the club and nobody.
+
+- Opening it makes the payment and the page. The page can be paid on for an hour, and then Harbor closes it. Until it is known how the page ended, no run, no step of a debt, no second tab and no member of staff can charge the payer.
+- No answer is never read as "not paid". Harbor asks the provider for the page by its id every few minutes. It does not need the payer's browser for that, and does not believe it.
+- To give a page up, Harbor asks the provider to close it and then asks how it stands. The provider has to say that it is closed, and to say so again at least 30 minutes later. The wait is there for a payment that was begun just before the closing and is still being confirmed with the bank, which takes minutes. The length is Harbor's own choice.
+- A provider that says the page was paid counts, also before its notice. The payment is on its way and holds everything else back until the notice brings the provider's reference. Whatever the provider says of the page afterwards does not undo that.
+- What is still open after a day, because the notice is missing or the provider does not answer, is listed for a person every day. Whoever may give refunds can then let go of it (`POST /v1/payments/{id}/let-go`), after saying that they looked in the provider's own records and what they found. That is audited. It is refused while the provider says that the page was paid.
+- A card reader is asked what became of a payment it gave no answer for. Harbor does that by itself from five minutes on, every few minutes at first and less often later, and once an hour after a day. A reader that is off the network changes nothing. When it does not know the payment, that is never read as "not taken", because a reader may have been reset or exchanged since, and may have begun before Harbor heard of it. The payment is listed for a person, who can let go of it at once. The provider's notice or that person decides. The reader is asked once more at the moment somebody lets go. "In progress" and "paid" refuse it, and "paid" is recorded. When the reader gives no answer, the person is told so and has to confirm that they let go all the same.
+- Any payment without an answer is listed for a person after two days, and a bank payment that is still on its way after ten. Both can then be let go in the same way. No run, step of a debt or part of a plan charges the payer by itself after any payment was let go, whichever way it was asked for, until somebody allows it on the page Owed. The desk, a card reader, cash and a link stay open to them. If the provider's notice comes late, the money counts and the hold ends. Until it is let go, nothing else is charged, whether by a run, a step of a debt, a page, the desk or another reader. If the money is reported after all, it is recorded and listed again. Once a person allows it, the next night makes one try for all that is due then, even when every step of the debt is over. A debt with no step left is listed as needing a person. So is one that cannot be charged, such as when the card is kept in another account of the club at the provider, with the reason beside it. The list and the charge ask the same question, and no other account is charged instead. A new card is tried the night after.
+- Somebody who finds the payment at the provider says so with the provider's number for it (`POST /v1/payments/{id}/found`). Harbor goes on waiting for the notice, keeps the payment on the list and charges nothing else. It cannot be let go or marked as looked at until the number is taken back.
+- A payment counts once. When the provider reports it paid a second time under another number, or with another amount, that is written on the payment and listed for a person the same day.
+- A provider that took another currency than it was asked for has moved money, so nothing ends that payment by itself and the note about it cannot be marked as looked at. Somebody gives the money back at the provider and says so, and the note stays with the payment.
+- A bank that says no on the page changes nothing. The payer can try another card there.
+- A run bills a payer who has a page open like everybody else, and does not charge them. That is no debt. Once the page has ended, Harbor charges that bill by itself, once. A try to collect a debt that meets an open page waits in the same way and is not used up.
+- Harbor tries one card or account by itself once on a club's day. What follows a try, such as a message or no more access, waits until the try was made and answered. When a bill that had to wait and a step of a debt meet, the first takes that day and the other the next, and neither is lost. On a day a run is at work it charges first. Two runs on one day both charge, unless the first charge did not go through. A person who presses the button is not held to this.
+- Before a club or some of its payers go to another system, every page is closed and none is opened for two hours. They cannot go while one is not certain to have ended.
+- Staff who take cash or a gift card while a page is open are told so, and Harbor closes the page first. They can say that the money is taken as well.
+- Should a notice still come after the page was given up, it counts. The part that is not owed any more becomes credit, and it is listed that day. The same is true when one page is paid twice: the second payment is recorded on its own and listed to be given back.
+- When something else was taken from the payer since the page was opened, a page that is paid after all is listed as well, however much they owe otherwise.
+- A payment that names a bill never takes more than that bill has open, and nothing once it is paid. When several people press at once, the first is charged and the others are told so, also when the payer owes something else.
+- A payment that names no bill can say what was owed on the screen of whoever takes it (`owed_minor`), and nothing is taken when that has changed. The same amount within ten minutes is refused until they say that it is meant once more (`again`). The button that charges a debt takes nothing within ten minutes of another payment.
+- A charge that was saved and leaves later is not sent any more when the bill it is for was paid meanwhile, whatever else is owed.
+- A link opened after everything is paid says so and starts nothing.
+- No link is made for a payer whom another system still charges.
 
 ## Limits
 
 - The price of leaving early is not a day. When it was billed and is called off afterwards, a person gives it back.
-- The import and export files hold balances and stored ways to pay. They do not hold invoices, payments, shared bills, companies, gift cards or credit given in Harbor.
+- The import and export files hold balances and stored ways to pay. Invoices and payments from before come in to be looked at and change no balance. The files do not hold shared bills, companies, gift cards or credit given in Harbor.
 - Tax is worked out from the club's own rates. There is no link to a tax service.

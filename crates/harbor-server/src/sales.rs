@@ -16,8 +16,8 @@ use uuid::Uuid;
 use crate::access::{AtClub, Club, at_desk, blocked};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::billing::ledger::{self, Post, post};
-use crate::billing::payments::{ByHand, by_hand};
+use crate::billing::ledger::{Post, post};
+use crate::billing::payments::{self, ByHand, Meant, by_hand};
 use crate::billing::{invoices, settings};
 use crate::change::{Answer, audit, begin_change, event, refused};
 use crate::error::{Error, Problem, Result};
@@ -598,6 +598,29 @@ pub struct NewDeskPayment {
     pub person_id: Uuid,
     /// How it is paid. On account makes no sense here and is refused.
     pub payments: Vec<PayWith>,
+    /// What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
+    pub owed_minor: Option<i64>,
+    /// Take the same amount although it was taken from them in the last ten minutes.
+    #[serde(default)]
+    pub again: bool,
+}
+
+/// Closes the page on which they could pay the same at home.
+async fn close_page(app: &App, caller: &Caller, body: &NewDeskPayment) -> Result<()> {
+    let mut db = app.pool.acquire().await?;
+    let person = at_desk(&mut db, caller, body.person_id).await.map_err(people::no_such("person_id"))?;
+    let account: Option<Uuid> = sqlx::query_scalar(
+        "SELECT a.id FROM billing.account a JOIN platform.club c ON c.id = a.club_id AND c.currency = a.currency WHERE a.person_id = $1 AND a.club_id = $2",
+    )
+    .bind(person)
+    .bind(body.club_id)
+    .fetch_optional(&mut *db)
+    .await?;
+    drop(db);
+    match account {
+        Some(account) => payments::close_page_for_desk(app, account).await,
+        None => Ok(()),
+    }
 }
 
 /// Take money toward what someone owes. Never more than they owe.
@@ -612,26 +635,16 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     if amount <= 0 {
         return Err(Error::invalid("payments", "Say how much they pay."));
     }
+    close_page(&app, &caller, &body).await?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/payments");
     let tx = &mut change.tx;
     let (club, actor) = (Club::read(tx, body.club_id).await?, caller.actor());
     let person = at_desk(tx, &caller, body.person_id).await.map_err(people::no_such("person_id"))?;
     let account = account(tx, person, &club).await?;
-    let payer = invoices::hold(tx, account).await?;
-    // A charge that has no answer yet may still take this money.
-    let asked: Option<i64> = sqlx::query_scalar("SELECT amount_minor FROM billing.payment WHERE account_id = $1 AND state IN ('sent', 'unknown', 'pending')")
-        .bind(account)
-        .fetch_optional(&mut **tx)
-        .await?;
-    if let Some(asked) = asked {
-        let asked = harbor_core::money::format(asked, &club.currency);
-        return Err(Error::conflict(format!("Another payment of {asked} {} is still on its way. Take nothing until it is known how it ended.", club.currency)));
-    }
-    let owes = ledger::owes(tx, account).await?;
-    if amount > owes {
-        let owes = harbor_core::money::format(owes.max(0), &club.currency);
-        return Err(Error::conflict(format!("They owe {owes} {}. Take no more than that.", club.currency)));
-    }
+    let (payer, billing) = (invoices::hold(tx, account).await?, settings::club(tx, club.id).await?);
+    payments::none_open_at_desk(tx, &payer).await?;
+    payments::as_seen(tx, &payer, &Meant { amount, saw_owed: body.owed_minor, again: body.again }).await?;
+    payments::not_too_much(tx, &billing, &payer, amount, false, &actor).await?;
     let sale = NewSaleRow {
         id: Uuid::now_v7(),
         club: &club,
@@ -645,7 +658,6 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     };
     insert_sale(tx, &sale, &actor).await?;
     settle(tx, &sale, &body.payments, None).await?;
-    let billing = settings::club(tx, club.id).await?;
     let parts: Vec<(Uuid, String, i64, Option<String>)> =
         sqlx::query_as("SELECT id, method, amount_minor, reference FROM desk.sale_payment WHERE sale_id = $1 ORDER BY id")
             .bind(sale.id)

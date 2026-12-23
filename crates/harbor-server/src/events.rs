@@ -30,8 +30,11 @@ pub const MADE: &[&str] = &[
     "bill.split_changed",
     "bill.split_ended",
     "bill.split_removed",
+    "billing.nobody_charges",
+    "billing.returns_high",
     "billing_run.finished",
     "billing_run.first_done",
+    "billing_run.trouble",
     "billing_settings.updated",
     "booking.attendance_undone",
     "booking.attended",
@@ -46,6 +49,7 @@ pub const MADE: &[&str] = &[
     "booking.waiting",
     "card.added",
     "card.ended",
+    "club.added",
     "company.added",
     "company.changed",
     "content.called_off",
@@ -90,6 +94,8 @@ pub const MADE: &[&str] = &[
     "guest.added",
     "guest.cancelled",
     "health_answers.cleared",
+    "help.allowed",
+    "help.ended",
     "hold.ended",
     "hold.placed",
     "household.changed",
@@ -136,6 +142,7 @@ pub const MADE: &[&str] = &[
     "message_setup.changed",
     "message_text.called_off",
     "message_text.published",
+    "method_links.made",
     "move.billing_compared",
     "move.closed",
     "move.gate_passed_over",
@@ -144,6 +151,10 @@ pub const MADE: &[&str] = &[
     "move.returned",
     "move.started",
     "move.switched",
+    "notice.needs_a_person",
+    "old_payment.decided",
+    "old_payment.needs_a_person",
+    "old_payment.questioned",
     "paper_approval.changed",
     "papers.forget_agreed",
     "papers.forget_asked",
@@ -152,18 +163,29 @@ pub const MADE: &[&str] = &[
     "pattern.ended",
     "pattern.extended",
     "pattern.updated",
+    "pay_link.made",
     "pay_methods.changed",
     "payment.coming",
     "payment.declined",
     "payment.differs",
+    "payment.let_go",
+    "payment.needs_a_person",
     "payment.paid",
+    "payment.paid_twice",
     "payment.pending",
+    "payment.pending_long",
+    "payment.questioned",
     "payment.refunded",
     "payment.taken",
+    "payment_failure.decided",
     "payment_method.added",
     "payment_method.chosen",
+    "payment_method.ended",
     "payment_method.ends_soon",
+    "payment_method.finished",
+    "payment_method.new_details",
     "payment_method.removed",
+    "payment_method.renewed",
     "payout.arrived",
     "person.birthday",
     "person.blocked",
@@ -185,6 +207,7 @@ pub const MADE: &[&str] = &[
     "price_increase.put_back",
     "program.published",
     "program.updated",
+    "proving.finished",
     "refund.failed",
     "relationship.changed",
     "release.changed",
@@ -220,6 +243,7 @@ pub const MADE: &[&str] = &[
     "space.held",
     "staff.day_began",
     "staff.invited",
+    "stored_file.read",
     "team.created",
     "team.declined",
     "team.invited",
@@ -239,8 +263,9 @@ pub const MADE: &[&str] = &[
     "write_off.asked",
 ];
 
-/// Writes out every event not yet handed on. Safe to run twice and at the same time.
-pub async fn publish(pool: &PgPool, files: &Files) -> anyhow::Result<usize> {
+/// Writes out every event not yet handed on. Safe to run twice and at the same time. On a
+/// server with many teams each event says whose it is.
+pub async fn publish(pool: &PgPool, files: &Files, team: Option<Uuid>) -> anyhow::Result<usize> {
     let mut total = 0;
     loop {
         let mut tx = pool.begin().await?;
@@ -258,7 +283,7 @@ pub async fn publish(pool: &PgPool, files: &Files) -> anyhow::Result<usize> {
         let mut ids: Vec<Uuid> = Vec::with_capacity(rows.len());
         for r in &rows {
             let id: Uuid = r.get("id");
-            let event = json!({
+            let mut event = json!({
                 "id": id,
                 "type": r.get::<String, _>("type"),
                 "version": r.get::<i32, _>("version"),
@@ -268,6 +293,9 @@ pub async fn publish(pool: &PgPool, files: &Files) -> anyhow::Result<usize> {
                 "actor": r.get::<Value, _>("actor"),
                 "data": r.get::<Value, _>("data"),
             });
+            if let Some(team) = team {
+                event["team"] = json!(team);
+            }
             lines.push_str(&event.to_string());
             lines.push('\n');
             ids.push(id);
@@ -281,10 +309,21 @@ pub async fn publish(pool: &PgPool, files: &Files) -> anyhow::Result<usize> {
     }
 }
 
+/// The team a file of events belongs to, from its place in the store. Every event in it has to say
+/// the same, or none of them is handed on.
+pub fn of_team(key: &str, event: &Value) -> anyhow::Result<Option<Uuid>> {
+    let place = key.strip_prefix("events/").and_then(|k| k.split('/').next()).and_then(|p| Uuid::parse_str(p).ok());
+    let said = event.get("team").map(|t| serde_json::from_value::<Uuid>(t.clone())).transpose()?;
+    anyhow::ensure!(place == said, "an event is in the wrong place");
+    Ok(place)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
+
+    use super::*;
 
     fn sources(folder: &Path, out: &mut String) {
         for entry in std::fs::read_dir(folder).unwrap() {
@@ -327,13 +366,24 @@ mod tests {
     fn the_list_of_events_is_what_the_program_makes() {
         let mut text = String::new();
         sources(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut text);
-        let listed: BTreeSet<String> = super::MADE.iter().map(|e| (*e).to_string()).collect();
-        assert_eq!(listed.len(), super::MADE.len(), "an event is listed twice");
+        let listed: BTreeSet<String> = MADE.iter().map(|e| (*e).to_string()).collect();
+        assert_eq!(listed.len(), MADE.len(), "an event is listed twice");
         let missing: Vec<_> = made(&text).difference(&listed).cloned().collect();
         assert_eq!(missing, Vec::<String>::new(), "made, and not in the list");
         // Some names are put together from two parts, such as the state a rental was given.
         let gone: Vec<_> =
             listed.iter().filter(|e| !text.contains(&format!("\"{e}\"")) && !text.contains(&format!("\"{}.{{", e.split('.').next().unwrap()))).collect();
         assert_eq!(gone, Vec::<&String>::new(), "in the list, and never made");
+    }
+
+    #[test]
+    fn an_event_is_only_handed_on_from_where_its_team_keeps_them() {
+        let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
+        let (mine, nobodys) = (json!({ "team": a }), json!({}));
+        assert_eq!(of_team(&format!("events/{a}/2026/01/01/00/x.ndjson"), &mine).unwrap(), Some(a));
+        assert_eq!(of_team("events/2026/01/01/00/x.ndjson", &nobodys).unwrap(), None);
+        assert!(of_team(&format!("events/{b}/2026/01/01/00/x.ndjson"), &mine).is_err());
+        assert!(of_team("events/2026/01/01/00/x.ndjson", &mine).is_err());
+        assert!(of_team(&format!("events/{a}/2026/01/01/00/x.ndjson"), &nobodys).is_err());
     }
 }

@@ -321,14 +321,13 @@
   },
   "payment_failed": {
     "subject": "We could not take {{amount}}",
-    "preview": "Your bank did not say why.",
+    "preview": "Here is what you can do.",
     "body": [
       "Hello {{first_name}},",
-      "Your payment to {{club}} did not go through. Your bank did not tell us why. It can tell you.",
+      "{{what_happened}}",
       "| Sum | {{amount}}",
       "| For | {{items}}",
       "| We try again on | {{next_try}}",
-      "You can also pay in another way now.",
       "[Pay now](pay)"
     ],
     "sms": "Your payment of {{amount}} to {{club}} did not go through. Please ask at the desk or see your email."
@@ -362,6 +361,7 @@
     "body": [
       "Hello {{first_name}},",
       "Your account at {{club}} still has something to pay.",
+      "{{what_happened}}",
       "| Still to pay | {{owes}}",
       "| For | {{items}}",
       "[Pay now](pay)",

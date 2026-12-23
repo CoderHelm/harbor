@@ -4,23 +4,31 @@ import { Link, Navigate, NavLink, Route, Routes, useLocation, useParams } from "
 import { Failure } from "./api";
 import { areasFor, placeOf, places } from "./areas";
 import { useClub } from "./club";
+import { frontDoor, HOSTED, HOSTING } from "./hosting";
 import { Palette } from "./palette";
-import { Asleep, DEMO, DemoBar, OnlyToSee, Welcome } from "./pages/demo";
+import { PayLink } from "./pages/pay-link";
+import { WhoCharges } from "./pages/who-charges";
+import { Asleep, DEMO, DemoBar, Welcome } from "./pages/demo";
 import { Sign } from "./pages/desk/sign";
 import { Stop } from "./pages/desk/stop";
+import { Front, NoTeam } from "./pages/front";
 import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
 import { Profile } from "./pages/settings/profile";
 import { SignIn, signOut } from "./pages/sign-in";
+import { TeamBar } from "./pages/team";
 import { type Session, useSession } from "./session";
 import { applyTheme, type Theme, theme } from "./theme";
 import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Menu, Offline, Options, Page, Toasts, useLine } from "./ui";
 
 export function App() {
   const { pathname } = useLocation();
+  if (HOSTING === "front") return <Front />;
+  if (HOSTING && !HOSTED) return <NoTeam />;
   if (pathname === "/sign-in") return DEMO ? <Welcome /> : <SignIn />;
   if (pathname === "/sign") return <Sign />;
   if (pathname === "/stop") return <Stop />;
+  if (pathname === "/pay") return <PayLink />;
   return <SignedIn />;
 }
 
@@ -35,7 +43,7 @@ function SignedIn() {
   if (session.error) return <main className="wide"><Failed error={session.error} again={() => session.refetch()} /></main>;
   if (!session.data) return DEMO ? <Asleep>{null}</Asleep> : null;
   if (!Object.keys(session.data.permissions).length) return <NoRole session={session.data} />;
-  return <><Shell session={session.data} above={DEMO && <DemoBar name={session.data.name} />} /><Door session={session.data} /></>;
+  return <><Shell session={session.data} above={DEMO ? <DemoBar name={session.data.name} /> : HOSTED && <TeamBar />} /><Door session={session.data} /></>;
 }
 
 /** One person after another is a new page, and not the same one with old answers in it. */
@@ -76,7 +84,7 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
       {!here?.alone && <Bars session={session} onFind={() => setFinding(true)} />}
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
-        {DEMO && <OnlyToSee path={pathname} />}
+        {here?.area === "Billing" && <WhoCharges />}
         <Routes>
           {places.flatMap((p) => [
             <Route key={p.to} path={p.to} element={p.to === "/" && !areas.some((a) => a.pages.includes(p)) && areas[0] ? <Navigate to={areas[0].pages[0]!.to} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
@@ -110,7 +118,7 @@ function Bars({ session, onFind }: { session: Session; onFind: () => void }) {
   const area = areas.find((a) => a.name === here?.area);
   const link = (a: (typeof areas)[number]) => <Link key={a.name} to={a.pages[0]!.to} aria-current={a === area ? "page" : undefined}>{a.name}</Link>;
   const colors: [Theme, string][] = [["system", "Colors of this device"], ["light", "Light"], ["dark", "Dark"]];
-  const account: Action[] = [{ name: "Your account", to: "/account" }, ...colors.map(([t, word], n) => ({ name: word, line: n === 0, on: t === now, do: () => { applyTheme(t); setNow(t); } })), { name: "Sign out", line: true, do: () => signOut(client) }];
+  const account: Action[] = [{ name: "Your account", to: "/account" }, ...colors.map(([t, word], n) => ({ name: word, line: n === 0, on: t === now, do: () => { applyTheme(t); setNow(t); } })), ...(HOSTED ? [{ name: "Your organizations", line: true, do: () => window.location.assign(frontDoor()) }] : []), { name: "Sign out", line: true, do: () => signOut(client) }];
   return (
     <header>
       <div className="bar">

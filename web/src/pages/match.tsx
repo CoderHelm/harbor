@@ -10,7 +10,7 @@ type Recipe = Schemas["Recipe"];
 type Table = Schemas["TableRecipe"];
 type Need = Schemas["Need"];
 type Defaults = Schemas["Defaults"];
-const NOTHING: Defaults = { club: "", time_zone: "", currency: "", country: "", cadence: "", balance_means: null };
+const NOTHING: Defaults = { club: "", time_zone: "", currency: "", country: "", cadence: "", balance_means: null, provider: "" };
 
 const SKIP = "skip";
 const sourceName = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-/, "").slice(0, 60);

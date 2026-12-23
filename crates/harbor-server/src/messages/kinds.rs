@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use harbor_core::paying::{Cause, cause};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -91,17 +92,30 @@ impl Kind {
     }
 }
 
-/// Why a payment did not go through, in the three ways a member can do something about, and the rest.
-pub fn cause(code: &str) -> &'static str {
-    match code {
-        "insufficient_funds" | "withdrawal_count_limit_exceeded" | "card_velocity_exceeded" => "short",
-        "expired_card" | "lost_card" | "stolen_card" | "invalid_account" | "account_closed" | "pickup_card" | "incorrect_number" => "finished",
-        "authentication_required" | "approve_with_id" | "call_issuer" => "needs_you",
+/// Why a payment did not go through, by what the event says.
+pub fn why(data: &Value) -> Cause {
+    data["cause"].as_str().and_then(Cause::named).unwrap_or_else(|| cause("card", data["code"].as_str().unwrap_or_default()))
+}
+/// The three ways a member can do something about it, and the rest.
+fn because(data: &Value, which: &str) -> bool {
+    let is = match why(data) {
+        Cause::NoMoney => "short",
+        Cause::Expired | Cause::WrongDetails | Cause::Closed => "finished",
+        Cause::NeedsPayer => "needs_you",
         _ => "other",
+    };
+    is == which
+}
+/// What the payer is told about it. Whether it is tried again is said by the day, and only when there is one.
+pub fn happened(cause: Cause, bank: bool) -> String {
+    match cause {
+        Cause::NeedsPayer => "Your bank wants you to confirm this payment yourself.".into(),
+        _ => cause.told(bank).replace(" We will try again in a few days.", "").replace(" We will try again.", ""),
     }
 }
-fn because(data: &Value, why: &str) -> bool {
-    data["cause"].as_str().unwrap_or_else(|| cause(data["code"].as_str().unwrap_or_default())) == why
+/// The day a payment fails has a message of its own, which says why. A debt that no payment opened has none.
+fn not_told_yet(data: &Value) -> bool {
+    data["message"] != "payment_failed" || data["cause"].is_null()
 }
 fn is(data: &Value, name: &str, value: &str) -> bool {
     data[name] == value
@@ -186,12 +200,12 @@ pub static KINDS: &[Kind] = &[
         .only(|d| because(d, "other")),
     kind("bank_on_its_way", PAYMENTS, "Bank payment on its way", "When a bank payment is started", "payment.pending", About::Payment).needs(&["amount"]),
     kind("method_ends_soon", PAYMENTS, "Card runs out soon", "Some days before", "payment_method.ends_soon", About::Method).needs(&["runs_out"]).ahead(21),
-    kind("still_owed", PAYMENTS, "Still owed", "On the days the club set for debts", "debt.message_due", About::Payment).needs(&["owes"]),
+    kind("still_owed", PAYMENTS, "Still owed", "On the days the club set for debts", "debt.message_due", About::Payment).needs(&["owes"]).only(not_told_yet),
     kind("installments", PAYMENTS, "Paying in parts", "When it is agreed", "invoice.installments_agreed", About::Payment).needs(&["parts", "amount"]),
     kind("refund_started", PAYMENTS, "Refund on its way", "When it is sent", "payment.refund_sent", About::Payment).needs(&["amount"]),
     kind("refund_done", PAYMENTS, "Refund done", "When it has arrived at the bank", "payment.refunded", About::Payment).needs(&["amount"]),
-    kind("pay_link", PAYMENTS, "Link to pay", "When staff send one", "pay_link.made", About::Payment).needs(&["amount", "link:pay"]).urgent(),
-    kind("card_link", PAYMENTS, "Link to store a way to pay", "When staff send one", "method_links.made", About::Payment).needs(&["link:card"]).urgent(),
+    kind("pay_link", PAYMENTS, "Link to pay", "When staff send one", "pay_link.sent", About::Payment).needs(&["amount", "link:pay"]).urgent(),
+    kind("card_link", PAYMENTS, "Link to store a way to pay", "When staff send one", "method_link.sent", About::Payment).needs(&["link:card"]).urgent(),
     kind("booking_made", BOOKINGS, "Booking confirmed", "When a place is booked", "booking.made", About::Booking).needs(&["class", "starts"]),
     kind("booking_waiting", BOOKINGS, "On the waiting list", "When a class is full", "booking.waiting", About::Booking).needs(&["class", "starts"]),
     kind("booking_place", BOOKINGS, "Place from the waiting list", "When a place comes free", "booking.promoted", About::Booking)
@@ -313,6 +327,7 @@ const PAYMENT: &[Word] = &[
     w("method", "Card or bank account", "card"),
     w("items", "What it is for", "Family plan, March 2027"),
     w("number", "Number of the bill", "INV-2041"),
+    w("what_happened", "What happened, and what they can do", "Your bank did not accept your payment."),
     w("next_try", "Day it is tried again", "March 6, 2027"),
     w("owes", "What is late", "$189.00"),
     w("parts", "The parts and their days", "$63.00 on April 1, May 1 and June 1"),
@@ -432,6 +447,18 @@ mod tests {
             let data = serde_json::json!({ "code": code });
             let sent: Vec<_> = KINDS.iter().filter(|k| k.event == "payment.declined" && (k.only)(&data)).collect();
             assert_eq!(sent.len(), 1, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_debt_is_written_about_once_a_day_and_never_promises_a_try() {
+        let still = KINDS.iter().find(|k| k.key == "still_owed").unwrap();
+        let due = |message: &str, cause: Option<&str>| (still.only)(&serde_json::json!({ "message": message, "cause": cause }));
+        assert!(!due("payment_failed", Some("no_money")), "the payment has a message of its own");
+        assert!(due("payment_failed", None) && due("still_owed", Some("no_money")));
+        for c in ["provider", "bank_away", "no_money", "bank_said_no", "too_often", "needs_payer", "unknown", "expired", "disputed", "no_permission"] {
+            let said = happened(Cause::named(c).unwrap(), c == "no_money");
+            assert!(!said.is_empty() && !said.contains("We will try"), "{c}: {said}");
         }
     }
 

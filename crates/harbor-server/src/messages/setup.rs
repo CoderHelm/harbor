@@ -48,6 +48,18 @@ pub struct MessageSetup {
 }
 const SETUP: &str = "SELECT address, links, language, version FROM messages.setup";
 
+/// Messages lead to the address this Harbor was told, until somebody writes another. That of a team is always its own.
+pub async fn note_address(app: &App) -> Result<()> {
+    if let Some(address) = &app.address {
+        sqlx::query("UPDATE messages.setup SET address = $1 WHERE address IS NULL OR ($2 AND address <> $1)")
+            .bind(&**address)
+            .bind(app.team.is_some())
+            .execute(&app.pool)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Where the buttons in messages lead, for every club.
 #[utoipa::path(get, path = "/v1/message-setup", operation_id = "readMessageSetup", tag = "Messages", responses((status = 200, body = MessageSetup)))]
 pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<MessageSetup>> {
@@ -66,6 +78,9 @@ pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         && (a.contains(['#', '?']) || !(check_url(a).is_ok() || ["http://127.0.0.1:", "http://localhost:"].iter().any(|here| a.starts_with(here))))
     {
         return Err(Error::invalid("address", "Write the whole address, such as https://harbor.example.com"));
+    }
+    if app.team.is_some() {
+        body.address = app.address.as_deref().map(Into::into);
     }
     body.links.retain(|_, v| !v.trim().is_empty());
     for (name, to) in &mut body.links {
@@ -513,7 +528,10 @@ pub async fn check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             .execute(&mut *db)
             .await?;
     }
-    sender(&mut db, id).await?;
+    let (_, _, ses) = sender(&mut db, id).await?;
+    if ses && app.team.is_some() {
+        return Err(Error::conflict("Harbor sends this from its own address, so there are no records to set up."));
+    }
     let row: SenderCheck = sqlx::query_as(
         "INSERT INTO messages.sender_check (adapter_id) VALUES ($1) ON CONFLICT (adapter_id) DO UPDATE SET asked_at = now(), read_at = NULL RETURNING asked_at, read_at, found",
     )

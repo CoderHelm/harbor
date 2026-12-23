@@ -79,7 +79,7 @@ pub fn router(demo: Arc<Demo>) -> Router {
     dress(own, &calls)
 }
 
-fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
+pub(super) fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
     let all = headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';'));
     all.filter_map(|c| c.trim().split_once('=')).find(|c| c.0 == name).map(|c| c.1.to_string())
 }
@@ -95,7 +95,7 @@ fn is_off(method: &Method, path: &str) -> bool {
         return true;
     }
     !method.is_safe()
-        && (matches!(area, "staff" | "roles" | "keys" | "apps" | "sign-in" | "updates")
+        && (matches!(area, "staff" | "roles" | "keys" | "apps" | "sign-in" | "help" | "updates")
             || matches!(area, "message-adapters" | "message-setup" | "message-rules" | "document-keeping" | "document-rules")
             || area == "people" && (path.contains("/hold") || path.contains("/papers/forget"))
             // Signing out stays, and so does ending one of your own sessions.
@@ -246,7 +246,7 @@ async fn old_system() -> Result<Response> {
 }
 
 /// An address as it is kept: hashed, and for the long kind only the part one home or office shares.
-fn from(address: &str) -> String {
+pub(super) fn from(address: &str) -> String {
     let shared = match address.parse::<IpAddr>().map(|a| a.to_canonical()) {
         Ok(IpAddr::V6(a)) => format!("{:x?}", &a.segments()[..4]),
         Ok(IpAddr::V4(a)) => a.to_string(),

@@ -48,16 +48,27 @@ export function WayFields({ its, club, due, back, wrong }: { its: ReturnType<typ
 export function DeskPayment({ club, point, payer, onClose, onPaid }: { club: Club; point?: string; payer: Schemas["Payer"]; onClose: () => void; onPaid: () => void }) {
   const [amount, setAmount] = useState<number | null>(payer.owes_minor);
   const its = useWay(club.id, [], false);
-  const pay = useChange((sum: number, key) => ask(api.POST("/v1/desk/payments", { headers: key, body: { club_id: club.id, point_id: point, person_id: payer.person_id, payments: its.payment(sum) ?? [] } })), {
+  const pay = useChange(({ sum, again }: { sum: number; again?: boolean }, key) => ask(api.POST("/v1/desk/payments", { headers: key, body: { club_id: club.id, point_id: point, person_id: payer.person_id, payments: its.payment(sum) ?? [], owed_minor: payer.owes_minor, again } })), {
     fresh: ["person", "people", "sales", "drawers"], done: (sale) => { toast(`${money(sale.total_minor, club.currency)} taken. Receipt ${sale.number}.`); onPaid(); },
   });
+  const twice = pay.wrong("again");
+  // After a refusal somebody else was faster, so the card behind this is read again.
+  const close = () => (pay.error ? onPaid() : onClose());
+  if (twice) {
+    return (
+      <Dialog title="Taken a moment ago" onClose={close}>
+        <p role="alert">{twice}</p>
+        <footer><Button busy={pay.busy} onClick={() => pay.go({ sum: amount ?? 0, again: true })}>Take {money(amount ?? 0, club.currency)} once more</Button><Button data-first onClick={close}>Close</Button></footer>
+      </Dialog>
+    );
+  }
   return (
-    <Dialog title={`Payment from ${payer.name}`} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (amount) pay.go(amount); }} noValidate>
+    <Dialog title={`Payment from ${payer.name}`} onClose={close}>
+      <form onSubmit={(e) => { e.preventDefault(); if (amount) pay.go({ sum: amount }); }} noValidate>
         <MoneyField label="Amount" currency={club.currency} value={amount} onChange={setAmount} hint={<>Owes {money(payer.owes_minor, club.currency)}. {amount !== payer.owes_minor && <TextButton onClick={() => setAmount(payer.owes_minor)}>All of it</TextButton>}</>} />
         <WayFields its={its} club={club} due={amount ?? 0} wrong={pay.wrong} />
         {pay.error && !pay.wrong("reference") && <Failed error={pay.error} />}
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" disabled={!amount || !its.method} busy={pay.busy}>Take {amount ? money(amount, club.currency) : "payment"}</Button></footer>
+        <footer><Button onClick={close}>Cancel</Button><Button type="submit" kind="blue" disabled={!amount || !its.method} busy={pay.busy}>Take {amount ? money(amount, club.currency) : "payment"}</Button></footer>
       </form>
     </Dialog>
   );

@@ -342,7 +342,7 @@ async fn money_toward_a_balance_is_a_payment_like_any_other(pool: PgPool) {
     p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 0 })).await;
     let pays = |parts: Value| p.post("/v1/desk/payments", json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "payments": parts }));
     let cash = |n: i64| json!([{ "method": "cash", "amount_minor": n }]);
-    assert_eq!(pays(cash(1_600)).await.status, 409, "more than is owed");
+    assert_eq!(pays(cash(1_600)).await.status, 422, "more than is owed");
     let r = pays(json!([{ "method": "cash", "amount_minor": 500 }, { "method": "check", "amount_minor": 300, "reference": "1042" }])).await;
     assert_eq!(r.status, 201, "{}", r.body);
     assert_eq!((on(&p, "receivable").await, on(&p, "undeposited").await), (700, 800));
@@ -356,7 +356,32 @@ async fn money_toward_a_balance_is_a_payment_like_any_other(pool: PgPool) {
     // The rest, from two desks at once: only what is owed is taken.
     let mut codes: Vec<u16> = futures(vec![pays(cash(700)), pays(cash(700))]).await.iter().map(|r| r.status.as_u16()).collect();
     codes.sort_unstable();
-    assert_eq!((codes, on(&p, "receivable").await), (vec![201, 409], 0));
+    assert_eq!((codes, on(&p, "receivable").await), (vec![201, 422], 0));
+    balanced(&p).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_desks_that_see_the_same_debt_take_it_once(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    let account = common::desk::account(db, p.ada, p.club).await;
+    owe(db, account, 9_000).await;
+    p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 0 })).await;
+    let pays = |n: i64, owed: i64, again: bool| {
+        let body = json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "payments": [{ "method": "cash", "amount_minor": n }], "owed_minor": owed, "again": again });
+        p.post("/v1/desk/payments", body)
+    };
+    assert_eq!(pays(3_000, 9_000, false).await.status, 201);
+    // The other screen still shows what was owed before.
+    let late = pays(3_000, 9_000, true).await;
+    let why = late.body["detail"].as_str().unwrap();
+    assert!(late.status == 409 && why.contains("60.00 USD now") && why.contains("90.00 USD when"), "{why}");
+    // The same sum once more has to be meant.
+    let twice = pays(3_000, 6_000, false).await;
+    assert_eq!((twice.status.as_u16(), &twice.body["field"]), (422, &json!("again")), "{}", twice.body);
+    assert_eq!(on(&p, "receivable").await, 6_000);
+    assert_eq!(pays(3_000, 6_000, true).await.status, 201);
+    assert_eq!((on(&p, "receivable").await, p.one::<i64>("SELECT count(*) FROM billing.payment").await), (3_000, 2));
     balanced(&p).await;
 }
 

@@ -64,6 +64,7 @@ All of it can be tried, with the pretend provider. No real card is ever asked fo
 | Payment provider | Only the pretend one. Others are not in the list, choosing one is refused, and the database of the copy refuses it as well |
 | Charges and refunds | The pretend provider answers inside the program and keeps its books in the copy's own files. A question for any other provider is refused before it is sent |
 | Storing a card | A page asks how the card should behave, and never for a number |
+| Links to pay, card readers and the test of a connection | Work with the pretend provider where it has them. It has no card readers. For any other provider the answer is that the demo takes no real money |
 | Provider keys | There are none. A demo on AWS has neither the secret for them nor the function that calls providers |
 | Notices from providers | Only a visitor's own browser reaches their copy, so a provider's notice is turned away |
 | Billing runs | A visitor can look at, start, pause and finish one. The worker does it inside the copy |

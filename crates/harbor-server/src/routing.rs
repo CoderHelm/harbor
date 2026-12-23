@@ -6,9 +6,10 @@ use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-use crate::app::App;
+use crate::app::{App, Work};
 use crate::documents;
 use crate::error::Result;
+use crate::hosted::teams::allowance;
 use crate::messages::{self, facts, prepare};
 use crate::outside::{End, Outcome, Parcel, Way, sign};
 use crate::webhooks;
@@ -51,6 +52,11 @@ struct Happened {
     data: Value,
 }
 
+/// Whether nothing may leave here: in a copy of the demo, and at a team that looks around among invented people.
+async fn stays(app: &App) -> Result<bool> {
+    Ok(app.place.is_some() || (app.team.is_some() && crate::demo::was_filled(&app.pool).await?))
+}
+
 /// Looks at every new event once, and sends what came of them.
 pub async fn route(app: &App) -> Result<()> {
     each(app).await?;
@@ -66,6 +72,7 @@ pub async fn stay(app: &App) -> Result<()> {
 }
 
 async fn each(app: &App) -> Result<()> {
+    let copy = stays(app).await?;
     loop {
         let mut tx = app.pool.begin().await?;
         let event: Option<Happened> = sqlx::query_as(
@@ -76,12 +83,12 @@ async fn each(app: &App) -> Result<()> {
         let Some(e) = event else { break };
         // One event that cannot be handled must not hold up all that follow.
         sqlx::query("SAVEPOINT one").execute(&mut *tx).await?;
-        if let Err(problem) = Box::pin(sets_off(&mut tx, app, &e)).await {
+        if let Err(problem) = Box::pin(sets_off(&mut tx, app, &e, copy)).await {
             tracing::error!(event = %e.id, kind = e.kind, error = %problem, "an event set nothing off");
             sqlx::query("ROLLBACK TO SAVEPOINT one").execute(&mut *tx).await?;
         }
         sqlx::query("UPDATE platform.outbox_event SET routed_at = now() WHERE id = $1").bind(e.id).execute(&mut *tx).await?;
-        if app.place.is_some() {
+        if copy {
             would_send(&mut tx).await?;
         }
         tx.commit().await?;
@@ -89,12 +96,11 @@ async fn each(app: &App) -> Result<()> {
     Ok(())
 }
 
-async fn sets_off(tx: &mut PgConnection, app: &App, e: &Happened) -> Result<()> {
+async fn sets_off(tx: &mut PgConnection, app: &App, e: &Happened, copy: bool) -> Result<()> {
     let body = json!({
         "id": e.id, "type": e.kind, "version": e.version, "occurred_at": e.occurred_at, "subject": { "type": e.subject_type, "id": e.subject_id },
         "sequence": e.sequence, "actor": e.actor, "data": e.data,
     });
-    let copy = app.place.is_some();
     if !copy {
         webhooks::line_up(tx, e.id, &e.kind, &body).await?;
     }
@@ -131,6 +137,9 @@ async fn sets_off(tx: &mut PgConnection, app: &App, e: &Happened) -> Result<()> 
 
 /// Sends everything that is due, and arranges to be woken for what is due later.
 pub async fn send(app: &App) -> Result<()> {
+    if stays(app).await? {
+        return would_send(&mut *app.pool.acquire().await?).await;
+    }
     give_up_on_the_lost(app).await?;
     loop {
         let mut tx = app.pool.begin().await?;
@@ -181,6 +190,19 @@ async fn would_send(db: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
+/// Lets go of all that waits to be sent, in a database that was put back as it was: much of it was sent since.
+/// A webhook that somebody misses can be sent again by hand.
+pub(crate) async fn let_go(db: &mut PgConnection) -> Result<()> {
+    sqlx::query(crate::db::fixed(format!(
+        "UPDATE messages.message SET state = 'not_sent', why = 'It waited when everything here was put back as it was, and may have been sent since.', {CLEARED}
+         WHERE state IN ('waiting', 'sending', 'kept')"
+    )))
+    .execute(&mut *db)
+    .await?;
+    sqlx::query("UPDATE platform.webhook_delivery SET state = 'failed', finished_at = now() WHERE state IN ('waiting', 'sending')").execute(db).await?;
+    Ok(())
+}
+
 /// A message with no word back may have been read already, so it is never sent again. A webhook may
 /// come twice, and says which event it is about, so it is.
 async fn give_up_on_the_lost(app: &App) -> Result<()> {
@@ -215,16 +237,18 @@ async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
         stop_code: Option<String>,
         holds: Option<Value>,
         barred: bool,
+        notice: bool,
     }
     let mut tx = app.pool.begin().await?;
     let due: Vec<Due> = sqlx::query_as(
-        "SELECT m.id, m.person_id, m.channel, m.address, m.subject, m.body, m.tries, a.kind, a.settings, m.html, m.news, m.stop_code, m.holds, m.has_link AND a.links_by IS NULL AS barred FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
+        "SELECT m.id, m.person_id, m.channel, m.address, m.subject, m.body, m.tries, a.kind, a.settings, m.html, m.news, m.stop_code, m.holds, m.has_link AND a.links_by IS NULL AS barred, m.notice FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
          WHERE m.state = 'waiting' AND m.due_at <= now() AND (a.switched_on OR m.notice) ORDER BY m.due_at LIMIT $1 FOR UPDATE OF m SKIP LOCKED",
     )
     .bind(AT_ONCE)
     .fetch_all(&mut *tx)
     .await?;
     let home = prepare::setup(&mut tx).await?.address;
+    let mut left = left_today(app, &mut tx).await?;
     let mut out = Vec::new();
     for m in due {
         // Much can change while a message waits, so all of it is asked again.
@@ -246,6 +270,13 @@ async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
                 .execute(&mut *tx)
                 .await?;
             continue;
+        }
+        if m.kind == "ses" && !m.notice {
+            if left == 0 {
+                sqlx::query("UPDATE messages.message SET due_at = now() + interval '1 hour' WHERE id = $1").bind(m.id).execute(&mut *tx).await?;
+                continue;
+            }
+            left -= 1;
         }
         sqlx::query("UPDATE messages.message SET state = 'sending', sending_since = now(), tries = tries + 1 WHERE id = $1")
             .bind(m.id)
@@ -275,6 +306,18 @@ async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
     }
     tx.commit().await?;
     Ok(out)
+}
+
+/// How many emails may still go today from the address that all teams of a server share. Its good name is
+/// everybody's, so one team cannot use it up.
+async fn left_today(app: &App, db: &mut PgConnection) -> Result<i64> {
+    let Some(team) = &app.team else { return Ok(i64::MAX) };
+    let went: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id WHERE a.kind = 'ses' AND m.sending_since > now() - interval '1 day'",
+    )
+    .fetch_one(db)
+    .await?;
+    Ok((allowance::of(team).emails_a_day - went).max(0))
 }
 
 fn headers(id: Uuid, signature: String) -> Vec<(String, String)> {
@@ -319,6 +362,10 @@ async fn deliveries_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
 async fn hand_over(app: &App, parcel: Parcel, outbox: bool) -> Result<()> {
     if outbox {
         let started = std::time::Instant::now();
+        if app.work == Work::Queue {
+            let why = "There is no way for email to leave Harbor yet. Add one under Messages.";
+            return finish(app, &parcel.outcome(End::Never, None, Some(why.into()), None, started)).await;
+        }
         app.files.put(&format!("outbox/{}.json", parcel.id), serde_json::to_vec_pretty(&parcel.way)?).await?;
         return finish(app, &parcel.outcome(End::Taken, None, None, None, started)).await;
     }

@@ -444,8 +444,10 @@ async fn another_site_cannot_do_anything_with_a_session(pool: PgPool) {
         if path.starts_with("/v1/oauth/") {
             continue;
         }
-        // Whoever has a link to sign, a code to stop news or the key of a machine needs no session, so one adds nothing.
-        let no_session = ["/v1/machine/", "/v1/sign/", "/v1/unsubscribe/"].iter().any(|p| path.starts_with(p)) || path == "/v1/sign" || path.ends_with("/word");
+        // Whoever has a link to sign or to pay with, a code to stop news or the key of a machine needs no session, so one adds nothing.
+        let no_session = ["/v1/machine/", "/v1/sign/", "/v1/unsubscribe/", "/v1/method-links/"].iter().any(|p| path.starts_with(p))
+            || path == "/v1/sign"
+            || path.ends_with("/word");
         // A member's own routes do not look at a session at all.
         let refused = if path == "/v1/me" || path.starts_with("/v1/me/") { 401 } else { 403 };
         let path = path.replace("{id}", &id).replace("{rule}", &id);
