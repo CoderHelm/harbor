@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
-import { link } from "./sign-in";
+import { signIn } from "./sign-in";
 
 type Card = { person_id: string; first_name: string; last_name: string; age: number; decision: { allowed: boolean; reason: string } };
 let context: BrowserContext;
@@ -45,7 +45,7 @@ async function start(browser: Browser) {
   page = await context.newPage();
   page.on("pageerror", (e) => trouble.push(e.message));
   page.on("console", (m) => { if (m.text().includes("Content Security Policy")) trouble.push(m.text()); });
-  await page.goto(link());
+  await signIn(page);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 }
 
