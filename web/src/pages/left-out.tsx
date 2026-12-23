@@ -66,8 +66,11 @@ export function Outcome({ import: i, refused, missing }: { import: Schemas["Impo
       <Now problem title={`${many(out.memberships, "membership")} did not come in`}>
         <p>{prices(out)} {owed(out)}</p>
         <p>
-          Harbor bills nobody for {one ? "it" : "them"} until somebody decides. Put {one ? "it" : "them"} right in your old system's export and send the files again, or say why nobody pays.{" "}
+          Harbor bills nobody for {one ? "it" : "them"} until somebody decides.{" "}
           {moves.map((m) => <span key={m.id}><Link className="link" to={viewOf(m.id, "switch")}>Decide{moves.length > 1 && ` for ${m.name}`}</Link>{" "}</span>)}
+        </p>
+        <p>
+          Put {one ? "it" : "them"} right in your old system's export and send the files again, or say why nobody pays.{" "}
           <a className="link" href="#rows">See the rows</a>
         </p>
         <Balances out={out} />
