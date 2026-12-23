@@ -6,7 +6,7 @@ import { after, test } from "node:test";
 import vm from "node:vm";
 import { build } from "../build.mjs";
 import { MOVED, SITE } from "../config.mjs";
-import { moved, operations } from "../lib/api.mjs";
+import { moved, operations, RESOURCES, routePage } from "../lib/api.mjs";
 import { BEFORE, REFERENCE } from "../reference.mjs";
 import { DRAWINGS, filesFor, FOLDER } from "../drawings.mjs";
 import { TEMPLATE } from "../infra/headers.mjs";
@@ -22,6 +22,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const { pages } = build(dir);
 const file = (path) => join(dir, path.endsWith("/") ? `${path}index.html` : path);
 const html = new Map(pages.map((p) => [p, readFileSync(file(p), "utf8")]));
+const ROUTES = RESOURCES.flatMap((r) => r.routes);
 const ids = (text) => new Set([...text.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
 
 test("every link inside the site leads somewhere", () => {
@@ -130,6 +131,13 @@ test("an example of the reference is one that was asked", () => {
   const asked = JSON.parse(readFileSync(join(import.meta.dirname, "../record/examples.json"), "utf8"));
   assert.deepEqual(Object.keys(asked).filter((n) => !operations.includes(n)), [], "site/record/examples.json has routes that are gone. Run site/record/api.mjs again.");
   for (const [n, e] of Object.entries(asked)) assert.ok(e.status < 400, n);
+});
+
+test("an example that is not recorded says so, and shows believable values", () => {
+  const { html: text } = routePage(ROUTES.find((r) => r.id === "changeStaff"));
+  assert.match(text, /200, example values/);
+  const empty = ROUTES.filter((r) => /&quot;string&quot;|"string"/.test(routePage(r).html.replace(/<[^>]+>/g, "")));
+  assert.deepEqual(empty.map((r) => r.id), []);
 });
 
 test("notes, steps, boxes to tick, tabs and named columns are understood", () => {
