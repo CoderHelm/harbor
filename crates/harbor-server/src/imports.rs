@@ -2355,6 +2355,7 @@ pub struct SayNobodyShares {
 }
 
 /// Say in writing that no bill of this system is shared, so everybody pays the whole price of their memberships.
+///
 /// It counts for every club that comes from the same system.
 #[utoipa::path(post, path = "/v1/imports/{id}/nobody-shares", operation_id = "sayNobodyShares", tag = "Moving data", params(("id" = Uuid, Path)), request_body = SayNobodyShares,
     responses((status = 200, body = Import), (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -2419,6 +2420,7 @@ pub struct SayNeverBilled {
 }
 
 /// Say that nobody was ever billed for these memberships, although they began long ago.
+///
 /// Files that wait to be loaded are checked again. Files that were loaded have to be sent again for these to come in.
 #[utoipa::path(post, path = "/v1/imports/{id}/never-billed", operation_id = "sayNeverBilled", tag = "Moving data", params(("id" = Uuid, Path)), request_body = SayNeverBilled,
     responses((status = 200, body = Import), (status = 409, body = Problem), (status = 422, body = Problem)))]

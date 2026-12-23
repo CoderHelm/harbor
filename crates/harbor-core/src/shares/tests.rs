@@ -302,12 +302,16 @@ fn harbor_never_chooses_between_two_ends_for_one_membership() {
 
 #[test]
 fn a_membership_that_is_over_is_nobodys_only_when_no_row_says_otherwise() {
-    let over = MEMBERSHIPS.replace(",active,", ",ended,");
-    let payers = format!("{HEAD}S1,M1,ben,,amount,200.00,USD,,,\n");
-    let c = with(&[("memberships", &over), ("membership_payers", &payers)], &Known::new());
-    assert_eq!((c.unsettled.len(), c.unbilled.len()), (1, 0));
-    let twice = format!("{over}M1,ben,C1,L1,active,129.00,USD,2030-01-01,2030-03-31\n");
-    assert_eq!(with(&[("memberships", &twice)], &Known::new()).unbilled.len(), 1);
+    let over = "id,payer_person_id,club_id,plan_id,state,amount,currency,starts_on,billed_through,ends_on\nM1,ada,C1,L1,ended,129.00,USD,2030-01-01,2030-03-31,2030-03-31\n";
+    let active = "M1,ben,C1,L1,active,129.00,USD,2030-01-01,2030-03-31,\n";
+    let counts = |c: Checked| (rows(&c.files, "memberships").len(), c.unsettled.len(), c.unbilled.len());
+    let two_rests = format!("{HEAD}S1,M1,ben,,rest,,,,,\nS2,M1,cleo,,rest,,,,,\n");
+    assert_eq!(counts(with(&[("memberships", over), ("membership_payers", &two_rests)], &Known::new())), (0, 1, 0));
+    assert_eq!(counts(with(&[("memberships", &format!("{over}{active}"))], &Known::new())), (0, 1, 1));
+    // Without a last day the row is refused before anybody looks at who pays.
+    let unsaid = over.replace(",2030-03-31,2030-03-31\n", ",2030-03-31,\n");
+    assert_eq!(counts(with(&[("memberships", &unsaid)], &Known::new())), (0, 0, 0));
+    assert_eq!(counts(with(&[("memberships", &format!("{unsaid}{active}"))], &Known::new())), (0, 0, 1));
 }
 
 #[test]

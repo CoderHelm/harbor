@@ -16410,11 +16410,11 @@
           "compared_with": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ComparedImport",
                 "description": "Nothing as long as no complete import was loaded."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -19426,17 +19426,17 @@
               "$ref": "#/components/schemas/ContentImageRow"
             }
           },
+          "largest": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The most bytes an image can have when it is added."
+          },
           "next": {
             "type": [
               "string",
               "null"
             ],
             "format": "uuid"
-          },
-          "largest": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The most bytes an image can have when it is added."
           }
         }
       },
@@ -37213,6 +37213,7 @@
       },
       "WhoShares": {
         "type": "object",
+        "description": "What the files say about bills that several people or companies share.",
         "required": [
           "said",
           "against"
