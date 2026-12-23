@@ -13,6 +13,7 @@ const { values: o } = parseArgs({ options: {
   rate: { type: "string", default: "50" },
   seconds: { type: "string", default: "60" },
   most: { type: "string", default: "200" },
+  target: { type: "string", default: "300" },
   link: { type: "string", multiple: true, default: [] },
   billing: { type: "boolean", default: false },
   "i-may-load-this-address": { type: "string" },
@@ -23,8 +24,8 @@ const stop = (why) => { console.error(why); process.exit(2); };
 const { HARBOR_URL: there, HARBOR_COOKIES: held } = process.env;
 if (!o.link.length && !(there && held)) stop("Give at least one --link. `harbor sign-in-link you@example.com` prints one. Or put the address in HARBOR_URL and a cookie in HARBOR_COOKIES.");
 const base = new URL(o.link[0] ?? there).origin;
-const [rate, seconds, most] = [o.rate, o.seconds, o.most].map(Number);
-if (![rate, seconds, most].every((n) => n > 0)) stop("--rate, --seconds and --most are numbers above zero.");
+const [rate, seconds, most, target] = [o.rate, o.seconds, o.most, o.target].map(Number);
+if (![rate, seconds, most, target].every((n) => n > 0)) stop("--rate, --seconds, --most and --target are numbers above zero.");
 // It books classes, checks people in and can start billing, and every request to a server costs its owner money.
 if (!["127.0.0.1", "localhost"].includes(new URL(base).hostname) && o["i-may-load-this-address"] !== base)
   stop(`This books classes and changes what is there. For a server that holds nothing real, add --i-may-load-this-address ${base}`);
@@ -94,6 +95,7 @@ const book = (s) => ({ name: "Book a class", method: "POST", path: "/v1/bookings
 const pages = {
   today: () => [get("Today, totals", "/v1/overview"), ...standings.map((s) => get("Today, needs attention", `/v1/people?standing=${s}&limit=1`)), get("Today, latest changes", "/v1/audit-log?limit=5")],
   week: () => [get("Schedule, a week", `/v1/schedule?club_id=${pick(clubs).id}&from=${day(0)}&to=${day(6)}`)],
+  coaches: () => [get("Coaches to choose from", "/v1/instructors")],
   day: () => [get("Schedule, a day", `/v1/schedule?club_id=${pick(clubs).id}&from=${day(0)}&to=${day(0)}`)],
   class: () => [get("A class with who is in it", `/v1/schedule/sessions/${pick(next).id}`)],
   search: () => { const s = pick(surnames), m = Math.random(); return [get("Member search", `/v1/people?search=${encodeURIComponent(m < 0.3 ? s.slice(0, 3) : s)}${m < 0.6 ? `&club_id=${pick(clubs).id}` : ""}`)]; },
@@ -112,7 +114,7 @@ const pages = {
 };
 // How often each page is opened, out of a hundred or so. Nobody has measured a real club: these are guesses.
 const mixes = {
-  day: { me: 12, today: 6, week: 10, day: 12, class: 10, search: 12, members: 3, member: 10, door: 8, arrive: 8, book: 5, signin: 2, owed: 1, payments: 1, invoices: 1, runs: 1 },
+  day: { coaches: 2, me: 12, today: 6, week: 10, day: 12, class: 10, search: 12, members: 3, member: 10, door: 8, arrive: 8, book: 5, signin: 2, owed: 1, payments: 1, invoices: 1, runs: 1 },
   opening: { me: 10, today: 1, week: 25, day: 10, class: 14, search: 2, member: 2, door: 4, arrive: 4, book: 3, rush: 22, signin: 3 },
   first: { me: 10, today: 8, week: 6, day: 6, class: 5, search: 14, members: 3, member: 16, door: 5, arrive: 5, book: 3, signin: 2, owed: 6, payments: 5, invoices: 4, runs: 4 },
 };
@@ -176,6 +178,8 @@ else {
   console.log(`\nMix ${o.mix}, ${rate} requests a second asked for, ${(asked / took).toFixed(0)} a second answered, for ${took.toFixed(0)} seconds. At most ${worst} open at once.\n`);
   console.log(`${"Milliseconds".padEnd(34)}${["asked", "p50", "p95", "p99", "slowest", "failed", "refused"].map((h) => h.padStart(8)).join("")}`);
   for (const r of rows) console.log(`${r.name.padEnd(34)}${String(r.asked).padStart(8)}${[r.p50, r.p95, r.p99, r.slowest].map(ms).join("")}${String(r.failed).padStart(8)}${String(r.refused).padStart(8)}`);
+  const slow = rows.filter((r) => r.name !== "All" && r.p95 > target).map((r) => `${r.name} (${r.p95.toFixed(0)})`);
+  console.log(`\nSlower than ${target} milliseconds for more than 5 in 100: ${slow.join(", ") || "nothing"}.`);
   if (wrong.size) { console.log("\nWhat failed"); for (const [why, n] of [...wrong].sort((a, b) => b[1] - a[1]).slice(0, 12)) console.log(`${String(n).padStart(8)}  ${why}`); }
   for (const s of sold) console.log(`\nA class that opened: ${s.places} places, ${s.taken} taken, ${s.waiting} waiting.`);
   if (o.billing) console.log(`\nBilling beside it: ${billing.payers ?? 0} payers, computed after ${billing.previewed ?? "?"} seconds, ${billing.state || "not finished"} after ${billing.took || "?"} seconds. ${billing.said ?? ""}`);

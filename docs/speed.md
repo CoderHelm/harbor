@@ -95,7 +95,7 @@ node load/run.mjs --mix day --rate 50 --seconds 60 --link "$(./target/release/ha
 | `opening` | A Monday evening when a class that everybody wants opens for booking |
 | `first` | The first of the month. With `--billing`, a billing run goes on beside it |
 
-It prints how long answers took, for each kind of request: half, 95 in 100 and 99 in 100 were faster than the number. A request counts from the moment it was due, so a server that falls behind cannot look fast.
+It prints how long answers took, for each kind of request: half, 95 in 100 and 99 in 100 were faster than the number. It names those that took longer than 300 milliseconds for more than 5 in 100. `--target` sets another number. A request counts from the moment it was due, so a server that falls behind cannot look fast.
 
 It refuses any address but your own computer unless you name the address once more. It books and changes things, so never use it on a Harbor that holds real people. On AWS every request costs money, and it uses concurrency that other programs in the account need.
 
