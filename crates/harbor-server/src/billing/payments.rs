@@ -1098,7 +1098,6 @@ struct Back {
     state: String,
     actor: Value,
     created_at: DateTime<Utc>,
-    failure: Option<String>,
     provider_ref: Option<String>,
     version: i32,
 }
@@ -1116,7 +1115,7 @@ async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
     let payment: Option<Uuid> = sqlx::query_scalar("SELECT payment_id FROM billing.refund WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?;
     let (payer, pay) = held(tx, payment.ok_or_else(|| Error::not_found("refund"))?).await?;
     let back: Back = sqlx::query_as(
-        "SELECT payment_id, amount_minor, reason, owes_less, state, actor, created_at, failure, provider_ref, version FROM billing.refund WHERE id = $1 FOR UPDATE",
+        "SELECT payment_id, amount_minor, reason, owes_less, state, actor, created_at, provider_ref, version FROM billing.refund WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
     .fetch_one(&mut *tx)
@@ -2609,7 +2608,6 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 state: "done".into(),
                 actor,
                 created_at: asked_at,
-                failure: None,
                 provider_ref: None,
                 version: 1,
             };
