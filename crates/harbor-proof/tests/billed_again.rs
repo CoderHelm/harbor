@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use anyhow::{Result, ensure};
-use harbor_proof::again::Step::{CardRefuses, Load, NextMonth, Nights, Run, RunAfterLoad, RunDuringLoad};
+use harbor_proof::again::Step::{CardRefuses, Load, NextMonth, Nights, Run, RunAfterLoad, RunDuringLoad, SaysSame};
 use harbor_proof::again::{Club, File, LastDay, Numbers, Step, clubs, told};
 
 const TRUE: File = File::TRUE;
@@ -38,6 +38,23 @@ async fn the_same_files_change_nothing_however_often_they_come() -> Result<()> {
 async fn files_from_before_the_month_was_billed_come_before_the_first_run() -> Result<()> {
     let old = TRUE.day(LastDay::Earlier);
     each(&[&[Load(old), Run], &[Load(old.overwrites()), Run], &[Load(old), Load(TRUE), Run]]).await
+}
+
+/// From then on both numbers are one membership, also when the old one or a third one comes.
+#[tokio::test]
+async fn a_person_says_that_another_number_is_the_same_membership() -> Result<()> {
+    let (new, newer) = (TRUE.numbers(Numbers::New(1)), TRUE.numbers(Numbers::New(2)));
+    let child = TRUE.numbers(Numbers::NewForOneChild(3));
+    each(&[
+        &[Load(new), SaysSame, Run, NextMonth, Run],
+        &[Run, Load(new), SaysSame, Run],
+        &[Run, Load(new.day(LastDay::Earlier).overwrites()), SaysSame, Run],
+        &[Run, Load(new.day(LastDay::Missing).overwrites()), SaysSame, Run],
+        &[Run, Load(new.overwrites()), SaysSame, Load(TRUE.overwrites()), Run, NextMonth, Run],
+        &[Run, Load(new), SaysSame, Load(newer), SaysSame, NextMonth, Run],
+        &[Run, Load(child), SaysSame, Load(child.overwrites()), NextMonth, Run],
+    ])
+    .await
 }
 
 /// Then only the last day could tell Harbor that the month was billed.
