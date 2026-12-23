@@ -1341,7 +1341,7 @@ async fn payments_do_not_move_while_the_old_system_could_charge_unseen(pool: PgP
     // Once one of them paid there this month, Harbor would charge the other one too many.
     for (psp, more, says, others) in [
         ("HEARD1", json!({}), "does not say who paid", &[][..]),
-        ("HEARD2", json!({ "shopperReference": "SHOP1" }), "does not say how somebody paid", &["one_too_many"]),
+        ("HEARD2", json!({ "shopperReference": "SHOP1" }), "does not say how somebody paid", &["one_too_many"][..]),
     ] {
         assert_eq!(m.notice(&[old(psp, more)]).await, StatusCode::OK);
         assert!(unseen(&m).await.unwrap().contains(says));
