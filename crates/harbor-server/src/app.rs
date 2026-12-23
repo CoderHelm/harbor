@@ -302,8 +302,30 @@ async fn tidy(app: &App) -> Result<()> {
 ))]
 struct Api;
 
+/// Put together from small parts: one long chain of routes would take more stack than a thread has.
 fn api() -> OpenApiRouter<App> {
-    let api = OpenApiRouter::with_openapi(Api::openapi())
+    let parts = [
+        staff_routes,
+        people_routes,
+        membership_routes,
+        import_routes,
+        desk_routes,
+        access_routes,
+        sale_routes,
+        document_routes,
+        signing_routes,
+        message_routes,
+        webhook_routes,
+        billing_routes,
+        account_routes,
+        ledger_routes,
+        schedule::routes,
+    ];
+    developer::routes(parts.into_iter().fold(OpenApiRouter::with_openapi(Api::openapi()), |api, part| api.merge(part())))
+}
+
+fn staff_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(health))
         .routes(routes!(signin::options))
         .routes(routes!(signin::current, signin::sign_in, signin::sign_out))
@@ -328,6 +350,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(keys::list, keys::make))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
+}
+
+fn people_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(plans::clubs))
         .routes(routes!(plans::plans))
         .routes(routes!(people::find, people::create))
@@ -347,6 +373,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(blocks::lift))
         .routes(routes!(merge::compare))
         .routes(routes!(merge::merge))
+}
+
+fn membership_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(companies::list, companies::create))
         .routes(routes!(companies::read, companies::update))
         .routes(routes!(companies::agree))
@@ -369,6 +399,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(memberships::increases::items, memberships::increases::leave_out))
         .routes(routes!(memberships::increases::commit))
         .routes(routes!(memberships::increases::drop_draft))
+}
+
+fn import_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(imports::list, imports::create))
         .routes(routes!(imports::template))
         .routes(routes!(imports::read))
@@ -384,7 +418,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
-        .merge(front_desk())
+}
+
+fn billing_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(billing::overview::read))
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
@@ -405,6 +442,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::payments::ask_again))
         .routes(routes!(billing::payments::looked))
         .routes(routes!(billing::payments::refund))
+}
+
+fn account_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(billing::accounts::find, billing::accounts::create))
         .routes(routes!(billing::accounts::read, billing::accounts::update))
         .routes(routes!(billing::accounts::store))
@@ -424,6 +465,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::shares::end))
         .routes(routes!(billing::fees::waive))
         .routes(routes!(billing::fees::bill))
+}
+
+fn ledger_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(billing::matching::read))
         .routes(routes!(billing::matching::payout))
         .routes(routes!(billing::matching::settle_line))
@@ -433,12 +478,9 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::ledger::journal))
         .routes(routes!(billing::ledger::journal_file))
         .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part))
-        .merge(schedule::routes());
-    developer::routes(api)
 }
 
-/// The front desk and what stands behind it.
-fn front_desk() -> OpenApiRouter<App> {
+fn desk_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(desk::scan))
         .routes(routes!(desk::find))
@@ -449,6 +491,10 @@ fn front_desk() -> OpenApiRouter<App> {
         .routes(routes!(desk::cancel_guest))
         .routes(routes!(desk::note_done))
         .routes(routes!(desk::photo, desk::set_photo))
+}
+
+fn access_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(access::entry_code))
         .routes(routes!(access::cards, access::add_card))
         .routes(routes!(access::end_card))
@@ -465,6 +511,10 @@ fn front_desk() -> OpenApiRouter<App> {
         .routes(routes!(machines::entries))
         .routes(routes!(machines::allow_list))
         .routes(routes!(machines::report))
+}
+
+fn sale_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(stock::list, stock::add))
         .routes(routes!(stock::update))
         .routes(routes!(stock::retire))
@@ -476,6 +526,10 @@ fn front_desk() -> OpenApiRouter<App> {
         .routes(routes!(sales::read))
         .routes(routes!(sales::drawers, sales::open_one))
         .routes(routes!(sales::count))
+}
+
+fn document_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(documents::templates, documents::add_template))
         .routes(routes!(documents::template))
         .routes(routes!(documents::save_draft))
@@ -493,6 +547,10 @@ fn front_desk() -> OpenApiRouter<App> {
         .routes(routes!(documents::letter_rules, documents::add_letter_rule))
         .routes(routes!(documents::end_letter_rule))
         .routes(routes!(documents::event_types))
+}
+
+fn signing_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(signing::make_link))
         .routes(routes!(signing::read_rule, signing::save_rule))
         .routes(routes!(signing::open, signing::sign))
@@ -511,6 +569,10 @@ fn front_desk() -> OpenApiRouter<App> {
         .routes(routes!(keeping::stop))
         .routes(routes!(keeping::export))
         .routes(routes!(seal::read))
+}
+
+fn message_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(messages::adapters, messages::add_adapter))
         .routes(routes!(messages::change_adapter))
         .routes(routes!(messages::approve_links))
@@ -533,6 +595,10 @@ fn front_desk() -> OpenApiRouter<App> {
         .routes(routes!(messages::editor::test))
         .routes(routes!(messages::consents, messages::add_consent))
         .routes(routes!(messages::list))
+}
+
+fn webhook_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
         .routes(routes!(webhooks::list, webhooks::add))
         .routes(routes!(webhooks::read, webhooks::change))
         .routes(routes!(webhooks::new_secret))

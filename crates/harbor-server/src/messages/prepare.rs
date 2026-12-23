@@ -465,11 +465,16 @@ impl Around {
     }
 }
 
+async fn one_at_a_time(db: &mut PgConnection, person: Option<Uuid>) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("messages {person:?}"))).execute(db).await?;
+    Ok(())
+}
+
 /// Whether what can wait has reached the club's limit for this person today.
 async fn over_the_limit(db: &mut PgConnection, person: Option<Uuid>, club: &Club, rule: &ClubRule, now: DateTime<Utc>) -> Result<bool> {
     let urgent: Vec<&str> = KINDS.iter().filter(|k| k.urgent).map(|k| k.key).collect();
-    // One after the other for each person, so two events at once do not both take the last place.
-    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("messages {person:?}"))).execute(&mut *db).await?;
+    // Two events at once do not both take the last place.
+    one_at_a_time(db, person).await?;
     let (sent,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM messages.message WHERE person_id = $1 AND channel = 'email' AND NOT test AND state IN ('waiting', 'sending', 'sent', 'unsure', 'kept', 'would_send') AND NOT kind = ANY($2)
            AND (created_at AT TIME ZONE $3)::date = ($4 AT TIME ZONE $3)::date",
@@ -492,12 +497,13 @@ fn next_morning(rule: &ClubRule, club: &Club, now: DateTime<Utc>) -> DateTime<Ut
 
 /// Puts what was kept for a person into one message, once its morning has come.
 pub async fn gather_kept(tx: &mut PgConnection) -> Result<bool> {
-    let first: Option<(Uuid, Option<Uuid>, String)> = sqlx::query_as(
-        "SELECT person_id, club_id, address FROM messages.message WHERE state = 'kept' AND due_at <= now() ORDER BY due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED",
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
+    let first: Option<(Uuid, Option<Uuid>, String)> =
+        sqlx::query_as("SELECT person_id, club_id, address FROM messages.message WHERE state = 'kept' AND due_at <= now() ORDER BY due_at, id LIMIT 1")
+            .fetch_optional(&mut *tx)
+            .await?;
     let Some((person, club, address)) = first else { return Ok(false) };
+    // One after the other for each person. Two that each held some of the messages would wait for each other.
+    one_at_a_time(tx, Some(person)).await?;
     #[derive(FromRow)]
     struct Kept {
         id: Uuid,

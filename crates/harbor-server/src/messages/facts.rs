@@ -508,6 +508,15 @@ async fn parts(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
 async fn staff(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     let club = e.subject("club", "club_id");
     let mut f = Facts::new(club, To::Staff, None);
+    if club.is_none() {
+        // It is about every club, so it goes by the name and the day of the first, or speaks of them all.
+        let all: Vec<(Uuid,)> = sqlx::query_as("SELECT id FROM platform.club ORDER BY created_at, id LIMIT 2").fetch_all(&mut *db).await?;
+        if let Some((first,)) = all.first() {
+            let first = Club::read(&mut *db, *first).await?;
+            f.say("today", Some(long(first.today())));
+            f.say("club", Some(if all.len() == 1 { tame(&first.name) } else { "your clubs".into() }));
+        }
+    }
     if e.subject_type == "staff_user" {
         let roles: Option<String> = sqlx::query_scalar(
             "SELECT string_agg(r.name, ', ' ORDER BY r.name) FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1",

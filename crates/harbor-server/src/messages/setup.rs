@@ -13,6 +13,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::facts::tame;
 use super::records::{SenderRecord, look};
 use super::text::put;
 use super::{CLUB_RULE, ClubRule, club_rule, prepare};
@@ -401,10 +402,12 @@ async fn help(db: &mut PgConnection, address: &str) -> Result<Option<String>> {
     .fetch_optional(&mut *db)
     .await?;
     let around = prepare::around(db, last.and_then(|l| l.0)).await?;
-    let mut values = around.common();
-    values.entry("club").or_insert_with(|| "Your club".into());
     let text = prepare::text_for(db, "sms_help", around.club.as_ref().map(|c| c.id), &[around.setup.language.as_str(), "en"]).await?;
-    Ok(text.and_then(|t| put(&t.0.sms, &values)))
+    // HELP is always answered, also when nobody wrote down a phone or no club ever wrote.
+    Ok(Some(text.and_then(|t| put(&t.0.sms, &around.common())).unwrap_or_else(|| {
+        let who = around.club.as_ref().map(|c| format!("This is {}. ", tame(&c.name))).unwrap_or_default();
+        format!("{who}Ask at the desk for help. Reply STOP to end.")
+    })))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

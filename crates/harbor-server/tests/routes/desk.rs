@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::Asks::{Any, Both, ItsOwnKey, May, Nothing};
 use super::Where::{Every, Its, Named};
-use super::{NOBODY, Route, none};
+use super::{NOBODY, Route, none, person};
 
 pub fn routes() -> Vec<Route> {
     [desk(), documents(), messages()].into_iter().flatten().collect()
@@ -134,7 +134,7 @@ fn messages() -> Vec<Route> {
         ("publishMessageText", May("messages.send", Named), json!({ "club_id": NOBODY, "language": "en", "version": 1 })),
         ("bringBackMessageText", May("messages.send", Named), json!({ "club_id": NOBODY, "language": "en" })),
         ("previewMessage", May("messages.send", Named), json!({ "club_id": NOBODY, "language": "en" })),
-        ("sendTestMessage", May("messages.send", Named), json!({ "club_id": NOBODY, "language": "en" })),
+        ("sendTestMessage", person(May("messages.send", Named)), json!({ "club_id": NOBODY, "language": "en" })),
         ("listMessageAdapters", May("messages.send", Its), none()),
         ("addMessageAdapter", May("settings.manage", Every), json!({ "name": "x", "kind": "x" })),
         ("changeMessageAdapter", May("settings.manage", Every), json!({ "switched_on": false })),
