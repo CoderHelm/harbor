@@ -20,8 +20,7 @@ CREATE FUNCTION billing.pays_with_each(memberships uuid[]) RETURNS TABLE (member
   LEFT JOIN billing.payment_method named ON named.id = h.payment_method_id
   LEFT JOIN billing.payment_method usual ON usual.account_id = h.account_id AND usual.is_default AND usual.ended_at IS NULL AND (usual.ended_on IS NULL OR usual.ended_on > d.today)
   CROSS JOIN LATERAL (SELECT CASE
-    WHEN named.id IS NOT NULL AND named.account_id <> h.account_id THEN 'other_payer'
-    WHEN named.id IS NOT NULL AND billing.usable(named, d.today) THEN 'named'
+    WHEN named.id IS NOT NULL AND named.account_id = h.account_id AND billing.usable(named, d.today) THEN 'named'
     WHEN usual.id IS NOT NULL THEN 'usual' END AS way) x
 $$;
 
