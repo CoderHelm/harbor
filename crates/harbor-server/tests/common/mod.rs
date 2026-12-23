@@ -2,6 +2,7 @@
 
 pub mod club;
 pub mod provider;
+pub mod shape;
 
 use std::sync::Arc;
 
@@ -18,6 +19,45 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+/// An id that nothing has.
+pub const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
+
+/// A route from the description.
+pub struct Described {
+    pub method: String,
+    /// With a value of its own kind in the place of each part, so that the route can be asked.
+    pub path: String,
+    pub name: String,
+    /// The description says that it needs nobody signed in.
+    pub open: bool,
+}
+
+/// Every route there is.
+pub fn described() -> Vec<Described> {
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut all = Vec::new();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        for (method, about) in methods.as_object().unwrap() {
+            let mut filled = path.clone();
+            for part in about["parameters"].as_array().into_iter().flatten().filter(|p| p["in"] == "path") {
+                let schema = &part["schema"];
+                let value = match (schema["type"].as_str(), schema["format"].as_str()) {
+                    (Some("string"), Some("uuid")) => NOBODY,
+                    (Some("string"), Some("date")) => "2030-01-07",
+                    (Some("string"), None) => "x",
+                    (Some("integer"), _) => "320",
+                    _ => panic!("say here what stands for {part} in {path}"),
+                };
+                filled = filled.replace(&format!("{{{}}}", part["name"].as_str().unwrap()), value);
+            }
+            assert!(!filled.contains('{'), "{method} {path} does not describe every part of its path");
+            let (name, open) = (about["operationId"].as_str().unwrap().to_string(), about["security"] == json!([]));
+            all.push(Described { method: method.to_uppercase(), path: filled, name, open });
+        }
+    }
+    all
+}
+
 pub fn app(pool: PgPool) -> App {
     let dir = tempfile::tempdir().unwrap().keep();
     let directory = Directory::new(Keep::Folder(dir.join("secrets")), Accounts::None, None, true).unwrap();
@@ -31,6 +71,7 @@ pub fn app(pool: PgPool) -> App {
         may_call: Arc::default(),
         address: None,
         place: None,
+        team: None,
     }
 }
 

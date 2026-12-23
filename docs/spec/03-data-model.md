@@ -3,16 +3,16 @@
 ## Conventions
 
 - One PostgreSQL schema per module.
-- Ids are `uuid` version 7. Times are `timestamptz` in UTC. A business date, such as a billing date, is a `date` in the club's time zone.
+- Ids are `uuid` version 7. Times are `timestamptz` in UTC. A business date, such as a billing date, is a `date` in the club's time zone. What is about no club in particular goes by the earliest day at any of them.
 - Money is `amount_minor bigint` with `currency char(3)`.
 - A record that can change has `version int`, raised on each change. The API returns it as the `ETag` and expects it back in `If-Match`.
-- Rows are not deleted. A record that stops applying gets an end date or a closed state. Erasing a person on request is the one planned exception, covered on the [security page](07-security.md).
+- Rows are not deleted. A record that stops applying gets an end date or a closed state. 
 - A list of allowed values is a `CHECK`. A list the club can extend is a table.
 - No key from another system is ever a primary key.
 
 ## Tables
 
-Tables marked **built** exist today. The others are the agreed shape for later work and may gain detail when they are built.
+Tables marked **built** exist. The others are the agreed shape for whoever builds that part.
 
 ### People
 
@@ -48,14 +48,18 @@ Kept in the schema `members`. See [developers](11-developers.md).
 | Table | One row is | |
 | --- | --- | --- |
 | `plan` | A membership plan and its terms | built |
-| `product_kind`, `product`, `product_version` | What is sold, and how it stood in one published version | |
-| `price`, `price_rule`, `promotion` | Dated amounts and what changes them | |
-| `entitlement_kind`, `product_entitlement` | What a purchase lets a person do | |
-| `policy` | A freeze, cancellation, unpaid balance or booking rule | |
-| `accounting_map` | The account and tax category for a product at a club | |
-| `document_template`, `form`, `document_requirement`, `message_trigger` | Paperwork and messages | |
+| `kind` | A kind of record, such as a plan, a price or a page, with its fields. A new kind is a row and needs no new screen | built |
+| `item` | One record of a kind, for life | built |
+| `draft` | What is being written about a record. At most one, with everybody who wrote part of it | built |
+| `approval` | A second person's answer, with a copy of exactly what they looked at | built |
+| `version` | How the record stood from a date on, with who wrote, approved and published it. Never edited | built |
+| `called_off`, `due` | A version stopped before its day, and a version whose day has not come at a club | built |
+| `release` | Drafts that go out together | built |
+| `image` | An image, what it shows, and its web sizes | built |
 
-When versioned products arrive, each existing plan becomes version one of a product and memberships keep pointing at it.
+The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings, documents, forms, document requirements, messages, club details, pages and news. [Content](15-content.md) says how they are changed.
+
+A plan has the same id in `item` and in `plan`. `plan` is the copy that memberships, imports and exports read. Publishing a plan writes it, and an import that writes it adds a version.
 
 ### Memberships
 
@@ -129,13 +133,13 @@ A membership that was moved in and never changed in Harbor has no start of its o
 
 A weekly pattern makes dated sessions a set number of weeks ahead and keeps doing so. It holds the time on the wall, so a class at 18:00 stays at 18:00 when the clocks change. A date it cannot fill is kept as a gap with the reason and tried again.
 
-A club that is moving can keep its classes in its old system for a while and have them copied here. A copy is found again by its outside id, so sending it twice changes nothing. Nobody is told and nothing is charged. A copied pattern has `makes` off: Harbor makes no sessions from it and staff cannot change them. Turning it on is the moment Harbor takes over, and the pattern carries on after the last copied session. The functions for this are in `schedule/outside.rs`. No import uses them yet.
+A club that is moving can keep its classes in its old system for a while and have them copied here. A copy is found again by its outside id, so sending it twice changes nothing. Nobody is told and nothing is charged. A copied pattern has `makes` off: Harbor makes no sessions from it and staff cannot change them. Turning it on is the moment Harbor takes over, and the pattern carries on after the last copied session. The functions for this are in `schedule/outside.rs`.
 
 A course, a camp or a league season is an `offering` that people enroll in. An enrollment gives a place in each of its sessions. A room held for upkeep is a `space_hold`, so nobody needs to invent a fake class to block a room.
 
 ### Access and documents
 
-`desk`, `door`, `machine`, `entry_credential`, `entry`, `allow_list_version`, `file`, `document`, `signature`, `form_answer`, `message_log`. None are built yet.
+`desk`, `door`, `machine`, `entry_credential`, `entry`, `allow_list_version`, `file`, `document`, `signature`, `form_answer`, `message_log`.
 
 ### Platform
 
@@ -170,6 +174,8 @@ These hold even if the program has a bug.
 - Changing what a membership change says, or removing one.
 - One price increase reaching a membership twice.
 - The same row from the same old system loaded as two records.
+- Changing or deleting a published version or an approval.
+- Publishing a price, an offer, a policy, a plan or a legal document that nobody approved, that its writer approved, or that is not word for word what was approved.
 - A change in Harbor to something the old system runs, and a change by an import to something Harbor runs.
 - A charge or a bill for a payer before somebody confirmed that the old system stopped billing them.
 - Billing any day of a membership twice, also one another system billed, or a gap in the invoice numbers of a club.
@@ -183,4 +189,4 @@ These hold even if the program has a bug.
 - Taking more sessions from a pack than it holds.
 - A cancelled session without a reason.
 
-Rules about more than one row, such as an even ledger, are held by small triggers. They are used only for money and for records that are never changed, and in the bookings schema for two things: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap. Everything else is a constraint.
+Triggers hold what a constraint cannot: that the ledger, the audit log, the history of changes, versions and approvals are only added to, that a ledger transaction balances and the other rules about more than one row of money hold, that a version was approved, and that a plan an import wrote becomes a version. They are there because a role with fewer grants would do part of the same job, but only for clubs that set one up. In the bookings schema triggers keep two things true: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap. There are no other triggers.

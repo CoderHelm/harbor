@@ -20,14 +20,15 @@ pub struct Problem {
     pub field: Option<String>,
 }
 
+/// Said when somebody else held a row for too long.
+pub const BUSY: &str = "Somebody is working on this right now. Nothing was changed. Try again in a moment.";
+
 #[derive(Debug)]
 pub enum Error {
     Told(Box<Problem>),
     /// Something broke here. The caller is told only that.
     Broken(anyhow::Error),
 }
-
-const BUSY: &str = "Somebody is working on this right now. Nothing was changed. Try again in a moment.";
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -100,6 +101,14 @@ impl From<sqlx::Error> for Error {
         match e.as_database_error().and_then(|d| d.code()).as_deref() {
             Some("HB001") => return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first."),
             Some("55P03") => return Error::conflict(BUSY),
+            _ => {}
+        }
+        // Limits a team can run into on a server that holds many.
+        match e.as_database_error().and_then(|d| d.code()).as_deref() {
+            Some("53300") => return Error::because(503, "busy", "Harbor is doing a lot at once. Try again in a moment."),
+            Some("57014") => {
+                return Error::because(503, "too_long", "That took too long, so Harbor stopped it. Nothing was changed. Try again, or ask for less at once.");
+            }
             _ => {}
         }
         match e.as_database_error().and_then(|d| d.constraint()) {

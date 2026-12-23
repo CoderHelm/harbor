@@ -445,7 +445,7 @@ pub struct NewExceptions {
     /// The turn of the guided move whose list this is about, for people who come early.
     pub turn: Option<Uuid>,
     /// `people` when something about the whole club is only taken on for those who move first, and
-    /// there is no turn yet. It counts for the next turn, and every other one is asked again.
+    /// this is said before the first turn. It counts for the next turn, and every other one is asked again.
     pub covers: Option<String>,
     /// Why it is fine, or who takes care of it.
     pub note: String,

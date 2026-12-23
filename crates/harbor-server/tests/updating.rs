@@ -1,0 +1,119 @@
+//! An installation that is updated has to end with the database a new one gets, whatever order the changes came in.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::shape::{self, BEFORE, differ, rows};
+use common::{Browser, app};
+use harbor::{db, demo};
+use serde_json::Value;
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{AssertSqlSafe, PgPool};
+use uuid::Uuid;
+
+/// Empty databases beside the one of the test, and a user who may be let into them.
+struct Beside {
+    main: PgPool,
+    user: String,
+    pools: Vec<PgPool>,
+}
+
+impl Beside {
+    async fn two(main: PgPool) -> Self {
+        let user = format!("harbor_updating_{}", Uuid::now_v7().simple());
+        sqlx::query(AssertSqlSafe(format!("CREATE ROLE {user}"))).execute(&main).await.unwrap();
+        let mut pools = vec![];
+        for n in 0..2 {
+            let name = format!("{user}_{n}");
+            sqlx::query(AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(&main).await.unwrap();
+            pools.push(PgPoolOptions::new().max_connections(5).connect_with(main.connect_options().as_ref().clone().database(&name)).await.unwrap());
+        }
+        Self { main, user, pools }
+    }
+
+    async fn end(self) {
+        for (n, pool) in self.pools.iter().enumerate() {
+            pool.close().await;
+            sqlx::query(AssertSqlSafe(format!("DROP DATABASE {}_{n} WITH (FORCE)", self.user))).execute(&self.main).await.unwrap();
+        }
+        sqlx::query(AssertSqlSafe(format!("DROP ROLE {}", self.user))).execute(&self.main).await.unwrap();
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_updated_database_is_the_same_as_a_new_one(pool: PgPool) {
+    let beside = Beside::two(pool).await;
+    let [new, updated] = &beside.pools[..] else { unreachable!() };
+    db::migrate(new).await.unwrap();
+    shape::grant(new, &beside.user).await;
+
+    shape::begin_before(updated).await;
+    shape::grant(updated, &beside.user).await;
+    // Something is left to do, or there would be nothing to compare.
+    assert!(db::MIGRATIONS.iter().count() > BEFORE.len());
+    db::migrate(updated).await.unwrap();
+    shape::grant(updated, &beside.user).await;
+
+    let mut found = differ(&shape::shape(new).await, &shape::shape(updated).await);
+    found.extend(differ(&rows(new).await, &rows(updated).await));
+    beside.end().await;
+    assert!(found.is_empty(), "{} things are not the same:\n{}", found.len(), found.join("\n"));
+}
+
+/// Every list the API gives, asked of one club where it needs one.
+async fn answers(pool: &PgPool) -> Vec<(String, u16, Value)> {
+    let app = app(pool.clone());
+    let ada = Browser::staff(&app, "ada@example.com", &[("Administrator", None)]).await;
+    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club ORDER BY name LIMIT 1").fetch_one(pool).await.unwrap();
+    let today = db::today(&mut pool.acquire().await.unwrap(), Some(club)).await.unwrap();
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut out = vec![];
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        if path.contains('{') || methods["get"].is_null() {
+            continue;
+        }
+        let needs = methods["get"]["parameters"].as_array().into_iter().flatten().filter(|p| p["in"] == "query" && p["required"] == true);
+        let asks: Vec<String> = needs
+            .map(|p| match p["name"].as_str().unwrap() {
+                "club_id" => format!("club_id={club}"),
+                name @ ("from" | "to") => format!("{name}={today}"),
+                name => format!("{name}={}", Uuid::nil()),
+            })
+            .collect();
+        let path = if asks.is_empty() { path.clone() } else { format!("{path}?{}", asks.join("&")) };
+        let r = ada.get(&path).await;
+        assert!(!r.status.is_server_error(), "{path}: {} {}", r.status, r.body);
+        out.push((path, r.status.as_u16(), r.body));
+    }
+    out
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_an_installation_held_is_there_after_an_update(pool: PgPool) {
+    let beside = Beside::two(pool).await;
+    let [new, updated] = &beside.pools[..] else { unreachable!() };
+    db::migrate(new).await.unwrap();
+    demo::fill(&app(new.clone()), 40, false).await.unwrap();
+
+    shape::begin_before(updated).await;
+    shape::pour(new, updated).await;
+    let count = "SELECT (SELECT count(*) FROM people.person), (SELECT count(*) FROM memberships.membership), (SELECT count(*) FROM billing.invoice), (SELECT count(*) FROM bookings.booking), (SELECT count(*) FROM catalog.plan)";
+    let held: (i64, i64, i64, i64, i64) = sqlx::query_as(count).fetch_one(updated).await.unwrap();
+    assert!(held.0 >= 40 && held.1 > 0 && held.2 > 0 && held.3 > 0 && held.4 > 0, "{held:?}");
+    db::migrate(updated).await.unwrap();
+    assert_eq!(sqlx::query_as::<_, (i64, i64, i64, i64, i64)>(count).fetch_one(updated).await.unwrap(), held);
+
+    let (one, other) = (answers(new).await, answers(updated).await);
+    assert!(one.len() > 30, "{}", one.len());
+    for ((path, status, body), (_, now, after)) in one.iter().zip(&other) {
+        assert_eq!(status, now, "{path}: {after}");
+        // What members have and owe is the same to the letter.
+        if ["/v1/people", "/v1/clubs", "/v1/companies", "/v1/invoices", "/v1/payments", "/v1/billing/debts"].contains(&path.as_str()) {
+            assert_eq!((status, body), (&200, after), "{path}");
+        }
+    }
+    // Every plan that was there can be edited now.
+    let plans = "SELECT count(*) FROM catalog.plan p JOIN catalog.version v ON v.id = p.content_version_id AND v.item_id = p.id";
+    assert_eq!(sqlx::query_scalar::<_, i64>(plans).fetch_one(updated).await.unwrap(), held.4);
+    beside.end().await;
+}

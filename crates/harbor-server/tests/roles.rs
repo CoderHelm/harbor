@@ -6,7 +6,7 @@ mod town;
 
 use std::collections::{BTreeSet, HashMap};
 
-use common::{Browser, Client, actor, app, folder};
+use common::{Browser, Client, Described, actor, app, described, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
 use routes::Asks::{Any, Both, ItsOwnKey, May, Nothing, PersonOnly, SignedIn};
@@ -16,24 +16,6 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use town::{Town, at, id};
 use uuid::Uuid;
-
-/// Every route there is: its method, path and name.
-fn spec() -> Vec<(String, String, String)> {
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut all = Vec::new();
-    for (path, methods) in spec["paths"].as_object().unwrap() {
-        for (method, about) in methods.as_object().unwrap() {
-            let filled = path.split('/').map(|part| match part {
-                "{day}" => "2030-01-07",
-                part if part.starts_with('{') && part.ends_with('}') => NOBODY,
-                part => part,
-            });
-            let path = filled.collect::<Vec<_>>().join("/");
-            all.push((method.to_uppercase(), path, about["operationId"].as_str().unwrap().to_string()));
-        }
-    }
-    all
-}
 
 /// What a line asks for, with or without the rest of it being for people only.
 fn inside(asks: &Asks) -> &Asks {
@@ -51,14 +33,17 @@ async fn someone(app: &App, name: &str, permissions: &[&str]) -> Browser {
 async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     let app = app(pool);
     Browser::staff(&app, "ada@example.com", &[]).await;
-    let (table, spec) = (routes::all(), spec());
+    let (table, spec) = (routes::all(), described());
     let known: BTreeSet<&str> = table.iter().map(|r| r.0).collect();
-    let there: BTreeSet<&str> = spec.iter().map(|r| r.2.as_str()).collect();
+    let there: BTreeSet<&str> = spec.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(known.len(), table.len(), "a route has two lines in tests/routes");
     let forgotten: Vec<_> = there.difference(&known).collect();
     assert!(forgotten.is_empty(), "say in tests/routes what these ask of their caller, as docs/routes.md describes: {forgotten:?}");
     let gone: Vec<_> = known.difference(&there).collect();
     assert!(gone.is_empty(), "these are in tests/routes and nowhere else: {gone:?}");
+    let open: BTreeSet<&str> = spec.iter().filter(|r| r.open).map(|r| r.name.as_str()).collect();
+    let for_anyone: BTreeSet<&str> = table.iter().filter(|r| r.1 == Nothing).map(|r| r.0).collect();
+    assert_eq!(open, for_anyone, "a route that needs nobody signed in says security(()) beside its path and Nothing in tests/routes");
 
     let club = Uuid::now_v7();
     sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater North', 'America/New_York', 'USD', 'US')")
@@ -98,7 +83,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     let key = common::with_key(&app, auth::PERMISSIONS).await;
     for (name, asks, body) in &table {
         let (asks, person_only) = (inside(asks), matches!(asks, PersonOnly(_)));
-        let (method, path, _) = spec.iter().find(|r| r.2 == *name).unwrap();
+        let Described { method, path, .. } = spec.iter().find(|r| r.name == *name).unwrap();
         let path = &body.as_str().map_or(path.clone(), |q| format!("{path}?{q}"));
         let ask = async |b: &Browser| b.send(method, path, Some(1), (method != "GET").then(|| body.clone())).await;
         let r = ask(&guest).await;
@@ -154,21 +139,33 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             assert_eq!(refused, !passes, "{name} with {p} at one club: {} {}", r.status, r.body);
         }
     }
-    // The one route for staff that is not in the description: a file sent straight to a local server.
-    let upload = format!("/v1/imports/{NOBODY}/files/0");
-    assert_eq!(guest.send("PUT", &upload, None, None).await.status, 401);
-    assert_eq!(people["imports.run"].0.send("PUT", &upload, None, None).await.status, 403);
+    // The routes for staff that are not in the description: files sent straight to a local server.
+    for (upload, needs) in [(format!("/v1/imports/{NOBODY}/files/0"), "imports.run"), (format!("/v1/content/images/{NOBODY}/file"), "content.write")] {
+        assert_eq!(guest.send("PUT", &upload, None, None).await.status, 401);
+        assert_eq!(people[needs].0.send("PUT", &upload, None, None).await.status, 403);
+    }
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 14] = [
+const BESIDE: [&str; 24] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
     "/v1/demo/old-system.zip",
+    // The front door of a server with many teams, for people who are in no team yet. tests/teams.rs asks for each.
+    "/v1/hosting/start",
+    "/v1/hosting/codes",
+    "/v1/hosting/links",
+    "/v1/hosting/session",
+    "/v1/hosting/addresses/{name}",
+    "/v1/hosting/teams",
+    "/v1/hosting/teams/{id}",
+    "/v1/hosting/teams/{id}/enter",
+    "/v1/hosting/teams/{id}/open",
     // The same as the described one, without a look at the database.
     "/v1/health",
-    // A file for a local server. The test above asks for it as well.
+    // Files for a local server. The test above asks for them as well.
+    "/v1/content/images/{id}/file",
     "/v1/imports/{id}/files/{n}",
     // Payment providers call it. They have no key and sign what they send.
     "/v1/payments/notices/{id}",

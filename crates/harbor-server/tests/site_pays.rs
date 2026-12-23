@@ -35,9 +35,10 @@ struct Window(i64);
 impl Shelf for Window {
     fn on_sale<'a>(&'a self, db: &'a mut PgConnection, _club: Uuid, _on: NaiveDate) -> Later<'a, Vec<PublicPlan>> {
         Box::pin(async move {
-            let plans: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM catalog.plan ORDER BY name").fetch_all(db).await?;
-            let plan = |(id, name)| PublicPlan {
+            let plans: Vec<(Uuid, Uuid, String)> = sqlx::query_as("SELECT id, content_version_id, name FROM catalog.plan ORDER BY name").fetch_all(db).await?;
+            let plan = |(id, version_id, name)| PublicPlan {
                 id,
+                version_id,
                 name,
                 description: None,
                 billing_cadence: "monthly".into(),
@@ -1137,7 +1138,7 @@ async fn nobody_joins_who_may_not(pool: PgPool) {
 
     s.parts = Arc::new(Billed::new(Arc::new(Window(PRICE + 100))));
     assert_eq!(s.join(&token, "d").await.status, 409, "they were shown another price");
-    for closed in [Arc::new(Billed::default()) as Shared, Arc::new(NotYet)] {
+    for closed in [Arc::new(Billed::new(Arc::new(Closed))) as Shared, Arc::new(NotYet)] {
         s.parts = closed;
         assert_eq!(s.join(&token, "e").await.status, 501, "the club sells nothing online");
     }

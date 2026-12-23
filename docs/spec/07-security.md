@@ -33,6 +33,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - **Every function has its own role** and can do only its own job. A boundary caps all of them, and the role that applies updates cannot loosen it.
 - **The database** is encrypted, has no public address and takes no password from Harbor: functions sign in with short lived passes. The program that serves requests cannot change the database's structure or edit the audit log and ledger.
 - **Buckets** are private, encrypted and refuse plain HTTP.
+- **The account's number** is left out of the names people see in a new install. The signed addresses for uploads and downloads still carry an access key id, from which it can be worked out. Only someone who is signed in gets one.
 - **Requests** that did not come through the front door are refused.
 - **Releases** are built by a public workflow, with a signature and a build record that anyone can check. `install.sh` checks the signature before it runs anything. The installer and the updater check that the template is the one the release published, and the template pins the exact program by its hash. The updater itself does not check the signature.
 - **Updates** that would replace or remove the database, the files or the staff list are refused. An update that makes requests fail within ten minutes is taken back.
@@ -49,7 +50,6 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 ## Personal data
 
 - **Access.** A person's record can be exported.
-- **Erasure.** Planned: replace a person's names, contacts and notes with blanks while keeping ledger lines, which hold no personal detail.
 - **Children.** A child's record is visible to staff and to people with an explicit right over them.
 - **No reports home.** Harbor sends nothing to this project or anyone else.
 

@@ -258,6 +258,15 @@ CREATE FUNCTION billing.first_try(payer uuid, method uuid) RETURNS uuid LANGUAGE
   ORDER BY r.created_at LIMIT 1
 $$;
 
+-- The provider's number for a payment that somebody found there, while its notice has not come.
+ALTER TABLE billing.payment ADD COLUMN found_ref text;
+
+-- Whether nothing is charged by itself until a person allows it. A payment that somebody let go of may
+-- have been taken after all, so it holds back every way its payer has to pay.
+CREATE FUNCTION billing.waits_for_person(payer uuid, method uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.next = 'person' AND f.lifted_at IS NULL AND (f.method_id = method OR (f.account_id = payer AND f.code = 'let_go')))
+$$;
+
 -- Why a way to pay may not be charged now, or nothing. A person may charge what is only held for
 -- a person to look at. Nobody may go over the limits: a card fails at most 6 times in 30 days,
 -- where networks fine more than 15, and a returned bank debit is sent again at most twice and
@@ -269,7 +278,7 @@ BEGIN
   IF m.finished IS NOT NULL THEN
     RETURN m.finished;
   END IF;
-  IF asked_for IN ('run', 'retry', 'installment') AND EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.method_id = method AND f.next = 'person' AND f.lifted_at IS NULL) THEN
+  IF asked_for IN ('run', 'retry', 'installment') AND billing.waits_for_person(payer, method) THEN
     RETURN 'person';
   END IF;
   IF asked_for IN ('run', 'retry', 'installment') AND billing.paid_there(payer) THEN
@@ -302,10 +311,40 @@ CREATE FUNCTION billing.last_failure(payer uuid, since timestamptz) RETURNS bill
   ORDER BY f.lifted_at IS NULL AND f.next IN ('person', 'stop') DESC, f.updated_at DESC, f.id DESC LIMIT 1
 $$;
 
--- Whether the steps of a debt have come to one that a person has to take.
+-- Why nothing can be charged from a payer now, or nothing. Without a way to pay it is about the usual
+-- one. Every charge asks this before it is made, and the list of debts asks the same.
+CREATE FUNCTION billing.cannot_charge(payer uuid, way uuid, asked_for text) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN m.id IS NULL THEN 'none' WHEN o.id IS NULL THEN 'off'
+      WHEN m.merchant_account <> o.settings ->> 'merchant_account' THEN 'elsewhere'
+      ELSE billing.why_not(a.id, m.id, asked_for) END
+  FROM billing.account a
+    LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.ended_at IS NULL AND CASE WHEN way IS NULL THEN m.is_default ELSE m.id = way END
+    LEFT JOIN billing.provider_account o ON o.club_id = a.club_id AND o.provider = m.provider AND o.state = 'on' AND m.kind = ANY (o.kinds)
+  WHERE a.id = payer
+$$;
+
+-- Whether a person allowed charges again and none was tried since. The next one does not wait for a step.
+CREATE FUNCTION billing.try_allowed(payer uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.account_id = payer AND f.next IN ('person', 'stop') AND f.lifted_by ->> 'kind' <> 'harbor'
+      AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = payer AND p.tried_on IS NOT NULL AND p.created_at > f.lifted_at))
+    AND EXISTS (SELECT 1 FROM billing.account a WHERE a.id = payer AND a.collect = 'charge') AND billing.cannot_charge(payer, NULL, 'retry') IS NULL
+$$;
+
+-- Why a debt that Harbor should collect is not tried again, while nothing is on its way for it.
+CREATE FUNCTION billing.not_tried(d billing.debt_case) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT billing.cannot_charge(a.id, NULL, 'retry') FROM billing.account a WHERE a.id = d.account_id AND a.collect = 'charge' AND d.promised_on IS NULL
+    AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = a.id AND p.state IN ('sent', 'unknown', 'pending'))
+$$;
+
+-- Whether a person has to do something about a debt: its steps say so, none is left, or it cannot be charged.
 CREATE FUNCTION billing.needs_person(d billing.debt_case) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT d.promises_broken > 0 OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step s ON s.id = x.step_id WHERE x.case_id = d.id AND s.action = 'person')
-    OR EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.account_id = d.account_id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop'))
+  SELECT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.account_id = d.account_id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop'))
+    OR billing.not_tried(d) IS NOT NULL
+    OR (NOT billing.try_allowed(d.account_id) AND (d.promises_broken > 0
+      OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step s ON s.id = x.step_id WHERE x.case_id = d.id AND s.action = 'person')
+      OR (d.promised_on IS NULL AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = d.account_id AND p.state IN ('sent', 'unknown', 'pending'))
+        AND NOT EXISTS (SELECT 1 FROM billing.debt_step s WHERE s.club_id = d.club_id AND s.ended_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done x WHERE x.case_id = d.id AND x.step_id = s.id)))))
 $$;
 
 CREATE FUNCTION billing.within_the_limits() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -528,7 +567,7 @@ CREATE FUNCTION billing.old_charges_unseen(club uuid) RETURNS text LANGUAGE sql 
 $$;
 
 -- The same, or null once somebody took it on by name for what moves: the 'club', or the 'people' of
--- a turn, or of the next one while there is no turn yet. While it says something, payments do not move.
+-- a turn, or of the next one before the first turn. While it says something, payments do not move.
 CREATE FUNCTION billing.unseen_open(club uuid, what text DEFAULT 'club', turn uuid DEFAULT NULL) RETURNS text LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM billing.switch_exception e
       WHERE e.club_id = club AND e.account_id IS NULL AND e.problem = 'old_charges_unseen' AND e.settled_at IS NULL AND (e.covers = 'club' OR (what = 'people' AND e.turn_id IS NOT DISTINCT FROM turn)))

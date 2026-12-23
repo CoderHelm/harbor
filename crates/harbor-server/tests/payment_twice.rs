@@ -214,7 +214,7 @@ async fn more_than_is_owed_is_only_taken_when_that_is_meant(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
     invoice(&w, 5_000).await;
     for how in ["stored", "cash"] {
-        let ask = |more: bool, amount: i64| json!({ "account_id": w.accounts[0], "amount_minor": amount, "how": how, "more_than_owed": more });
+        let ask = |more: bool, amount: i64| json!({ "account_id": w.accounts[0], "amount_minor": amount, "how": how, "more_than_owed": more, "again": true });
         let no = w.ask("POST", "/v1/payments", ask(false, 5_001)).await;
         assert_eq!(no.status, StatusCode::UNPROCESSABLE_ENTITY, "{how}");
         assert!(no.body.to_string().contains("50.00 USD"), "{}", no.body);
@@ -443,5 +443,143 @@ async fn a_member_with_two_ways_to_pay_is_told_what_all_bills_come_to(pool: PgPo
     assert_eq!((told, took), (Some(PRICE), PRICE));
     let with: Vec<Uuid> = sqlx::query_scalar("SELECT method_id FROM billing.payment").fetch_all(&w.pool).await.unwrap();
     assert_eq!(with, [other]);
+    w.sound().await;
+}
+
+/// Whatever somebody pays a bill with, one that is paid takes nothing more, although the next bill is open.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_way_to_pay_a_bill_takes_it_once(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (locker, half) = (invoice(&w, 5_000).await, invoice(&w, 6_000).await);
+    invoice(&w, PRICE).await;
+    let pay = |how: &str, bill: Uuid, amount: i64| json!({ "account_id": w.accounts[0], "amount_minor": amount, "how": how, "invoice_id": bill });
+    w.done("POST", "/v1/payments", pay("stored", locker, 5_000)).await;
+    w.done("POST", "/v1/payments", pay("cash", half, 2_000)).await;
+    let (owed, taken) = (w.owes(0).await, w.provider_took().await);
+    assert_eq!((owed, taken), (PRICE + 4_000, 5_000));
+
+    let key = common::with_key(&w.app, &["billing.read", "billing.write"]).await;
+    for (who, by) in [("a person", &w.desk), ("a key", &key)] {
+        for how in ["stored", "cash", "check", "wire"] {
+            let paid = billing_help::send(by, "POST", "/v1/payments", pay(how, locker, 5_000), None).await;
+            assert_eq!(paid.status, StatusCode::CONFLICT, "{who}, {how}: {}", paid.body);
+            let more = billing_help::send(by, "POST", "/v1/payments", pay(how, half, 6_000), None).await;
+            assert_eq!((more.status, more.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("amount_minor")), "{who}, {how}: {}", more.body);
+        }
+    }
+    // Money that came by itself cannot be refused, but whoever says what it was for is told.
+    let today = harbor::billing::settings::today("America/New_York");
+    let came = json!({ "club_id": w.club, "kind": "wire", "amount_minor": 5_000, "received_on": today, "payment_ids": [] });
+    let deposit = id(&w.done("POST", "/v1/billing/deposits", came).await);
+    let path = format!("/v1/billing/deposits/{deposit}/match");
+    let of_bill = w.ask("POST", &path, json!({ "account_id": w.accounts[0], "invoice_id": locker })).await;
+    assert_eq!(of_bill.status, StatusCode::CONFLICT, "{}", of_bill.body);
+    assert_eq!((w.owes(0).await, w.provider_took().await), (owed, taken));
+    w.done("POST", &path, json!({ "account_id": w.accounts[0] })).await;
+    assert_eq!(w.owes(0).await, owed - 5_000);
+
+    // Credit pays what is owed and no more, and the part of a plan that was paid at the desk is not charged on its day.
+    let plan = invoice(&w, 9_000).await;
+    let parts = json!({ "parts": [{ "due_on": today, "amount_minor": 4_000 }, { "due_on": today + chrono::Days::new(60), "amount_minor": 5_000 }] });
+    w.done("POST", &format!("/v1/invoices/{plan}/installments"), parts).await;
+    w.done("POST", "/v1/payments", pay("cash", plan, 4_000)).await;
+    let before = tries(&w).await;
+    debts::installments(&w.app, w.club).await.unwrap();
+    assert_eq!((tries(&w).await, w.credit(0).await), (before, 0));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_that_leaves_late_is_not_sent_for_a_bill_paid_meanwhile(pool: PgPool) {
+    let w = world(app(pool), &["lost"]).await;
+    let locker = invoice(&w, 5_000).await;
+    let pay = |how: &str| json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": how, "invoice_id": locker, "even_if_open": true });
+    let card = id(&w.done("POST", "/v1/payments", pay("stored")).await);
+    w.done("POST", "/v1/payments", pay("cash")).await;
+    invoice(&w, PRICE).await;
+    // The card would work now, and the charge was saved and never sent.
+    sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_good'").execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment SET state = 'sent' WHERE id = $1").bind(card).execute(&w.pool).await.unwrap();
+    payments::loose_ends(&w.app, w.club, None).await.unwrap();
+    assert_eq!((w.provider_took().await, w.owes(0).await), (0, PRICE));
+    assert_eq!(w.get(&format!("/v1/payments/{card}")).await["state"], "missed");
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn pressed_twice_without_a_bill_the_second_is_told_first(pool: PgPool) {
+    let w = world(app(pool), &["good", "declined"]).await;
+    invoice(&w, 5_000).await;
+    let pay = |more: Value| {
+        let mut body = json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored", "owed_minor": 5_000 });
+        body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        body
+    };
+    let first = id(&w.done("POST", "/v1/payments", pay(json!({}))).await);
+    // The month is billed just then, so the second would take a part of that.
+    invoice(&w, PRICE).await;
+    let late = w.ask("POST", "/v1/payments", pay(json!({}))).await;
+    assert_eq!(late.status, StatusCode::CONFLICT, "{}", late.body);
+    assert!(late.body.to_string().contains("129.00 USD now"), "{}", late.body);
+    for how in ["stored", "cash"] {
+        let blind = w.ask("POST", "/v1/payments", pay(json!({ "owed_minor": null, "how": how }))).await;
+        assert_eq!((blind.status, blind.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("again")), "{how}: {}", blind.body);
+        let told = blind.body["detail"].as_str().unwrap();
+        assert!(told.starts_with("50.00 USD was taken from them at ") && told.contains(" by ") && told.ends_with("Nothing was taken now."), "{told}");
+    }
+    assert_eq!((w.owes(0).await, w.provider_took().await), (PRICE, 5_000));
+    w.done("POST", "/v1/payments", pay(json!({ "owed_minor": PRICE, "again": true }))).await;
+    assert_eq!((w.owes(0).await, w.provider_took().await), (PRICE - 5_000, 10_000));
+    // One that was given back can be taken again.
+    assert_eq!(refund(&w, first, None).await, StatusCode::CREATED);
+
+    // The same amount of a gift card, twice.
+    let card = w.done("POST", "/v1/billing/gift-cards", json!({ "account_id": w.accounts[0], "amount_minor": 9_000, "how": "cash" })).await;
+    let path = format!("/v1/billing/accounts/{}/gift-card", w.accounts[0]);
+    let part = |again: bool| json!({ "code": card["code"], "amount_minor": 1_000, "again": again });
+    w.done("POST", &path, part(false)).await;
+    assert_eq!(w.ask("POST", &path, part(false)).await.body["field"], "again");
+    w.done("POST", &path, part(true)).await;
+    w.sound().await;
+
+    // The button of a debt charges what is due. A moment after a payment that is something new.
+    w.billed().await;
+    sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_good_too' WHERE account_id = $1").bind(w.accounts[1]).execute(&w.pool).await.unwrap();
+    let debt: Uuid =
+        sqlx::query_scalar("SELECT id FROM billing.debt_case WHERE account_id = $1 AND state = 'open'").bind(w.accounts[1]).fetch_one(&w.pool).await.unwrap();
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[1], "amount_minor": 2_900, "how": "cash" })).await;
+    let told = w.ask("POST", &format!("/v1/billing/debts/{debt}/charge"), json!({})).await;
+    assert_eq!((told.status, w.owes(1).await), (StatusCode::CONFLICT, 10_000), "{}", told.body);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_sales_of_one_price_with_a_bill_each_are_not_asked_about(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    for how in ["stored", "stored", "cash", "cash"] {
+        let towel = invoice(&w, 5_000).await;
+        w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": how, "invoice_id": towel })).await;
+    }
+    assert_eq!((w.owes(0).await, w.credit(0).await, w.provider_took().await), (0, 0, 10_000));
+    w.sound().await;
+}
+
+/// Two screens show the same, and both people say that they mean it once more.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_screens_that_both_mean_it_take_it_once(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    invoice(&w, 20_000).await;
+    charge(&w, 5_000).await;
+    let pay = || json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored", "owed_minor": 15_000, "again": true });
+    let (one, other) = tokio::join!(w.ask("POST", "/v1/payments", pay()), w.ask("POST", "/v1/payments", pay()));
+    let (took, told) = if one.status == StatusCode::CREATED { (one, other) } else { (other, one) };
+    assert_eq!((took.status, told.status), (StatusCode::CREATED, StatusCode::CONFLICT), "{}", told.body);
+    // While the first has no answer yet, what is owed has not changed and that is the reason.
+    let why = told.body["detail"].as_str().unwrap();
+    assert!(why.contains("still on its way") || (why.contains("100.00 USD now") && why.contains("150.00 USD when")), "{why}");
+    let late = w.ask("POST", "/v1/payments", pay()).await;
+    let why = late.body["detail"].as_str().unwrap();
+    assert_eq!(late.status, StatusCode::CONFLICT);
+    assert!(why.contains("100.00 USD now") && why.contains("150.00 USD when"), "{why}");
+    assert_eq!((w.owes(0).await, w.provider_took().await, tries(&w).await), (10_000, 10_000, 2));
     w.sound().await;
 }

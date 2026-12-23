@@ -1,20 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test as plain } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { components } from "../src/schema";
-import { link } from "./sign-in";
+import { test } from "./sign-in";
 
 type Schemas = components["schemas"];
-
-const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwright/test").BrowserContext["storageState"]>> }>({
-  session: [async ({ browser }, use) => {
-    const page = await browser.newPage();
-    await page.goto(link());
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await use(await page.context().storageState());
-    await page.close();
-  }, { scope: "worker" }],
-  storageState: ({ session }, use) => use(session),
-});
 
 const id = (n: number) => `0190a000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const people = ["Ada Moss", "Bernadette Okonkwo-Fairweather", "Cy Lund", "Di Reed"];

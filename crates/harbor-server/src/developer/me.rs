@@ -39,7 +39,7 @@ pub(super) use begun;
 const CHILDREN: &str = "SELECT c.id FROM people.person c WHERE c.status = 'active' AND c.id <> $1 AND NOT people.is_adult(c)
     AND EXISTS (SELECT 1 FROM people.person m WHERE m.id = $1 AND m.status = 'active' AND people.is_adult(m))
     AND EXISTS (SELECT 1 FROM people.relationship r WHERE r.from_person_id = $1 AND r.to_person_id = c.id AND $2 = ANY(r.rights)
-      AND (r.starts_on IS NULL OR r.starts_on <= current_date) AND (r.ends_on IS NULL OR r.ends_on >= current_date))";
+      AND (r.starts_on IS NULL OR r.starts_on <= platform.today(NULL)) AND (r.ends_on IS NULL OR r.ends_on >= platform.today(NULL)))";
 
 /// The member, and every child they hold this right for.
 pub async fn acts_for(db: &mut PgConnection, me: &Member, right: &str) -> Result<Vec<Uuid>> {

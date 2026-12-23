@@ -204,13 +204,13 @@ async fn page(db: &mut PgConnection, secret: &str) -> Result<LinkPage> {
 }
 
 /// Read a link. Whoever has it needs no sign in.
-#[utoipa::path(post, path = "/v1/method-links/read", operation_id = "readMethodLink", tag = "Moving payments", request_body = LinkSecret, responses((status = 200, body = LinkPage), (status = 404, body = Problem)))]
+#[utoipa::path(post, path = "/v1/method-links/read", operation_id = "readMethodLink", tag = "Moving payments", security(()), request_body = LinkSecret, responses((status = 200, body = LinkPage), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, Json(body): Json<LinkSecret>) -> Result<Json<LinkPage>> {
     Ok(Json(page(&mut *app.pool.acquire().await?, &body.secret).await?))
 }
 
 /// Go to the provider's page from a link. Asking twice gives the same page while it is fresh.
-#[utoipa::path(post, path = "/v1/method-links/open", operation_id = "openMethodLink", tag = "Moving payments", request_body = OpenLink,
+#[utoipa::path(post, path = "/v1/method-links/open", operation_id = "openMethodLink", tag = "Moving payments", security(()), request_body = OpenLink,
     responses((status = 200, body = LinkPage), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn open(State(app): State<App>, headers: HeaderMap, Json(OpenLink { secret, agreed }): Json<OpenLink>) -> Result<Answer> {
     let mut tx = app.pool.begin().await?;
@@ -248,7 +248,7 @@ pub async fn open(State(app): State<App>, headers: HeaderMap, Json(OpenLink { se
 }
 
 /// Say that the payer is back from the provider's page. What came of it is asked at the provider.
-#[utoipa::path(post, path = "/v1/method-links/back", operation_id = "backFromMethodLink", tag = "Moving payments", request_body = LinkSecret,
+#[utoipa::path(post, path = "/v1/method-links/back", operation_id = "backFromMethodLink", tag = "Moving payments", security(()), request_body = LinkSecret,
     responses((status = 200, body = LinkPage), (status = 404, body = Problem)))]
 pub async fn back(State(app): State<App>, Json(LinkSecret { secret }): Json<LinkSecret>) -> Result<Answer> {
     let link = behind(&mut *app.pool.acquire().await?, &secret).await?;

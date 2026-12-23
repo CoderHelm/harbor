@@ -11,7 +11,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
-use common::{Browser, actor, app, folder, with_key};
+use common::{Browser, Described, actor, app, described, folder, with_key};
 use harbor::address::{Address, COUNTED_AS};
 use harbor::app::{App, Job, router_with};
 use harbor::developer::parts::{NotYet, Shared};
@@ -228,22 +228,6 @@ fn came_back(r: &Reply) -> (String, String) {
     (get("code"), get("state"))
 }
 
-/// Every route of the API, with ids filled in.
-fn routes() -> Vec<(String, String)> {
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut all = Vec::new();
-    for (path, item) in spec["paths"].as_object().unwrap() {
-        let mut whole = path.clone();
-        while let (Some(a), Some(b)) = (whole.find('{'), whole.find('}')) {
-            whole.replace_range(a..=b, "0190a000-0000-7000-8000-000000000000");
-        }
-        for method in item.as_object().unwrap().keys().filter(|k| ["get", "post", "put", "patch", "delete"].contains(&k.as_str())) {
-            all.push((method.to_uppercase(), whole.clone()));
-        }
-    }
-    all
-}
-
 // ------------------------------------------------------------- who reaches what
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -253,15 +237,8 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
     let token = ada["access_token"].as_str().unwrap();
     let (bearer, mut tried) = (format!("Bearer {token}"), 0);
     let session = format!("harbor={token}; __Host-harbor={token}");
-    // What needs nobody signed in. The table in tests/routes says which those are.
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut open = Vec::new();
-    for (path, item) in spec["paths"].as_object().unwrap() {
-        open.extend(item.as_object().unwrap().iter().filter(|o| o.1["security"] == json!([])).map(|o| (o.0.to_uppercase(), path.clone())));
-    }
-    for (method, path) in routes() {
-        let theirs = path.starts_with("/v1/oauth/") || path == "/v1/me" || path.starts_with("/v1/me/");
-        if theirs || open.contains(&(method.clone(), path.clone())) {
+    for Described { method, path, .. } in described().into_iter().filter(|r| !r.open) {
+        if path == "/v1/me" || path.starts_with("/v1/me/") {
             continue;
         }
         for headers in [&[("authorization", bearer.as_str())][..], &[("x-api-key", token)], &[("cookie", &session), ("x-harbor-request", "1")]] {
@@ -281,7 +258,7 @@ async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
     let (key, refresh) = (format!("Bearer {}", w.key), format!("Bearer {}", ada["refresh_token"].as_str().unwrap()));
     let staff_bearer = format!("Bearer {staff}");
     let mut tried = 0;
-    for (method, path) in routes().into_iter().filter(|r| r.1 == "/v1/me" || r.1.starts_with("/v1/me/")) {
+    for Described { method, path, .. } in described().into_iter().filter(|r| r.path == "/v1/me" || r.path.starts_with("/v1/me/")) {
         for headers in [
             &[][..],
             &[("x-api-key", staff.as_str())],
@@ -302,15 +279,23 @@ async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_publishable_key_opens_only_what_is_public(pool: PgPool) {
     let w = World::new(pool).await;
-    for (method, path) in routes() {
-        if path.starts_with("/v1/public/") || path.starts_with("/v1/oauth/") || path.starts_with("/v1/session") || path == "/v1/health" {
-            continue;
-        }
+    let (mut closed, mut open_to_all) = (0, 0);
+    for Described { method, path, open, .. } in described().into_iter().filter(|r| !r.path.starts_with("/v1/public/")) {
+        let body = || Some(("application/json", "{}".into()));
+        // What is open to anyone answers the key as it answers somebody without one.
+        let anyone = if open { Some(w.call(&method, &path, &[], body()).await) } else { None };
         for headers in [&[("x-harbor-key", w.key.as_str())][..], &[("x-api-key", w.key.as_str())]] {
-            let r = w.call(&method, &path, headers, Some(("application/json", "{}".into()))).await;
-            assert_eq!(r.status, 401, "{method} {path}");
+            let r = w.call(&method, &path, headers, body()).await;
+            if let Some(anyone) = &anyone {
+                assert_eq!((r.status, &r.text), (anyone.status, &anyone.text), "{method} {path}");
+                open_to_all += 1;
+            } else {
+                assert_eq!(r.status, 401, "{method} {path}");
+                closed += 1;
+            }
         }
     }
+    assert!(closed > 200 && open_to_all > 10, "{closed} {open_to_all}");
     let clubs = w.public("/v1/public/clubs").await;
     assert_eq!((clubs.status, clubs.body[0]["name"].as_str()), (200, Some("Tidewater North")));
     let plans = w.public(&format!("/v1/public/plans?club_id={}", w.club)).await;
@@ -477,6 +462,11 @@ fn entries_in_another_order_are_not_believed() {
         assert_eq!(read(line, gateway_saw), "unknown", "{line}");
     }
     assert_eq!(Address::behind_the_edge(&HeaderMap::new(), None).0, "unknown");
+    // Where the edge runs a function that writes it down.
+    for (says, counted) in [(Some("192.0.2.7"), "192.0.2.7"), (Some("::ffff:192.0.2.7"), "192.0.2.7"), (Some("nonsense"), "unknown"), (None, "unknown")] {
+        let headers = says.map(|s| (axum::http::HeaderName::from_static("x-harbor-address"), s.parse().unwrap())).into_iter().collect();
+        assert_eq!(Address::the_edge_says(&headers).0, counted);
+    }
 }
 
 #[test]
@@ -741,6 +731,41 @@ async fn a_child_without_a_birth_date_is_still_a_child(pool: PgPool) {
     came_back(&offered().await.2);
     run("UPDATE people.person SET birth_date = '1981-02-03', adult_said = false WHERE first_name = 'Cal'").await;
     assert!(offered().await.2.text.contains("Cal Moss"));
+}
+
+/// At any hour one of the two clubs is on another day than UTC.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_right_a_block_and_a_freeze_go_by_the_day_at_the_club(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (ada, eve) = (w.person("Ada").await, w.person("Eve").await);
+    let token = w.sign_in("ada@example.com", &[]).await;
+    let run = async |sql: &str| {
+        sqlx::query(sqlx::AssertSqlSafe(
+            sql.replace("DAY", "platform.today((SELECT id FROM platform.club))").replace("ADA", &ada.to_string()).replace("EVE", &eve.to_string()),
+        ))
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    };
+    let kept_out = async || sqlx::query_scalar::<_, bool>("SELECT people.kept_out($1)").bind(eve).fetch_one(&w.app.pool).await.unwrap();
+    let list = async || w.me(&token, "GET", "/v1/me/memberships", None).await.body;
+    run("INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES (gen_random_uuid(), 'EVE', '{sign_in}', 'x', '2020-01-01', '{}')")
+        .await;
+    run("INSERT INTO memberships.membership_freeze (id, membership_id, starts_on, ends_on) SELECT gen_random_uuid(), id, '2020-01-01', '2020-01-02' FROM memberships.membership m WHERE state = 'active' AND EXISTS (SELECT 1 FROM billing.account a WHERE a.id = m.account_id AND a.person_id = 'ADA')").await;
+    for zone in ["Pacific/Pago_Pago", "Pacific/Kiritimati"] {
+        run(&format!("UPDATE platform.club SET time_zone = '{zone}'")).await;
+        for (last, holds) in [("DAY", true), ("DAY - 1", false)] {
+            run(&format!("UPDATE people.block SET ends_on = {last}")).await;
+            assert_eq!(kept_out().await, holds, "{zone}: {last}");
+            run(&format!("UPDATE memberships.membership_freeze SET ends_on = {last}")).await;
+            assert_eq!(list().await[0]["freeze"].is_object(), holds, "{zone}: {last}");
+        }
+        for (first, holds) in [("DAY", true), ("DAY + 1", false)] {
+            run(&format!("UPDATE people.block SET starts_on = {first}, ends_on = NULL")).await;
+            assert_eq!(kept_out().await, holds, "{zone}: {first}");
+            run("UPDATE people.block SET starts_on = '2020-01-01'").await;
+        }
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1023,7 +1048,7 @@ async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
         ),
         (
             "right_ended",
-            format!("UPDATE people.relationship SET ends_on = current_date - 1 WHERE {tie}"),
+            format!("UPDATE people.relationship SET ends_on = platform.today(NULL) - 1 WHERE {tie}"),
             format!("UPDATE people.relationship SET ends_on = NULL WHERE {tie}"),
         ),
         (
@@ -1062,7 +1087,7 @@ async fn a_sign_in_ends_with_what_it_stood_on(pool: PgPool) {
         "UPDATE people.person_contact SET ended_at = now() WHERE value = 'ada.work@example.com'".into(),
         "UPDATE people.person_contact SET ended_at = now(), is_primary = false WHERE kind = 'phone'".into(),
         format!("UPDATE people.person SET preferred_name = 'Addie', version = version + 1 WHERE id = '{ada}'"),
-        format!("UPDATE people.relationship SET rights = rights || '{{pick_up}}'::text[], ends_on = current_date + 1 WHERE {tie}"),
+        format!("UPDATE people.relationship SET rights = rights || '{{pick_up}}'::text[], ends_on = platform.today(NULL) + 1 WHERE {tie}"),
     ] {
         run(&sql).await;
         assert!(stands(&token).await, "{sql}");
@@ -1447,6 +1472,78 @@ async fn a_member_moves_no_money_without_a_key_and_none_twice(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(joined, 1);
+}
+
+/// Publishes a version of a record, and gives back the record and the version.
+async fn publish(w: &World, item: Option<Uuid>, kind: &str, starts_on: Option<chrono::NaiveDate>, body: Value) -> (Uuid, Uuid) {
+    let (item, version) = (item.unwrap_or_else(Uuid::now_v7), Uuid::now_v7());
+    sqlx::query("INSERT INTO catalog.item (id, kind) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING").bind(item).bind(kind).execute(&w.app.pool).await.unwrap();
+    let clubs: Vec<Uuid> = body["clubs"].as_array().into_iter().flatten().map(|c| c.as_str().unwrap().parse().unwrap()).collect();
+    sqlx::query(
+        "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, starts_on, origin, written_by, published_by)
+         VALUES ($1, $2, coalesce((SELECT max(number) FROM catalog.version WHERE item_id = $2), 0) + 1, 'Title', $3, $4, $5, 'import', '[]', '{}')",
+    )
+    .bind(version)
+    .bind(item)
+    .bind(body)
+    .bind(clubs)
+    .bind(starts_on)
+    .execute(&w.app.pool)
+    .await
+    .unwrap();
+    (item, version)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_plans_are_the_ones_published(pool: PgPool) {
+    let mut w = World::new(pool).await;
+    let path = format!("/v1/public/plans?club_id={}", w.club);
+    let family: Uuid = sqlx::query_scalar("SELECT id FROM catalog.plan WHERE name = 'Family'").fetch_one(&w.app.pool).await.unwrap();
+    let imported: Uuid = sqlx::query_scalar("SELECT content_version_id FROM catalog.plan WHERE id = $1").bind(family).fetch_one(&w.app.pool).await.unwrap();
+    let mut db = w.app.pool.acquire().await.unwrap();
+    let today = harbor::db::today(&mut db, Some(w.club)).await.unwrap();
+    let find = |all: &Value, id: Uuid| all.as_array().unwrap().iter().find(|p| p["id"] == json!(id)).cloned();
+    w.parts = Arc::new(harbor::developer::billed::Billed::default());
+
+    // Without a price it is shown, and nobody is told one.
+    let all = w.public(&path).await;
+    assert_eq!((all.status, all.body.as_array().unwrap().len()), (200, 2), "{}", all.text);
+    let one = find(&all.body, family).unwrap();
+    assert_eq!((&one["version_id"], &one["price"], &one["can_join"]), (&json!(imported), &Value::Null, &json!(false)));
+    assert_eq!((&one["name"], &one["people_covered"], &one["commitment_months"], &one["notice_days"]), (&json!("Family"), &json!(5), &json!(12), &json!(30)));
+
+    let usd = |n: i64| json!({ "amount_minor": n, "currency": "USD" });
+    publish(&w, None, "price", None, json!({ "product": family, "amount": usd(30_000) })).await;
+    publish(&w, None, "price", None, json!({ "product": family, "amount": usd(28_900), "clubs": [w.club] })).await;
+    publish(&w, None, "offer", None, json!({ "name": "For older people", "change": "percent", "percent": 50, "min_age": 65 })).await;
+    publish(&w, None, "entitlement", None, json!({ "name": "Pool and gym, any time", "products": [family], "allows": "enter" })).await;
+    let terms = json!({ "name": "Whole family", "billing_cadence": "monthly", "people_covered": 6, "join_online": true, "staff_note": "SECRET NOTE" });
+    let (_, later) = publish(&w, Some(family), "plan", Some(today + chrono::Days::new(1)), terms.clone()).await;
+    let far =
+        publish(&w, None, "plan", None, json!({ "name": "Elsewhere", "billing_cadence": "monthly", "people_covered": 1, "clubs": [Uuid::now_v7()] })).await.0;
+
+    // What begins tomorrow, and what is sold at another club, is not there today.
+    let all = w.public(&path).await;
+    let one = find(&all.body, family).unwrap();
+    assert_eq!((&one["version_id"], &one["price"], &one["includes"]), (&json!(imported), &usd(28_900), &json!(["Pool and gym, any time"])));
+    assert!(find(&all.body, far).is_none());
+    assert_eq!(one["can_join"], false, "joining is not answered here");
+
+    let on_sale = async |db: &mut sqlx::PgConnection, on| serde_json::to_value(harbor::developer::shelf::on_sale(db, w.club, on).await.unwrap()).unwrap();
+    assert_eq!(find(&on_sale(&mut db, today).await, family).unwrap()["can_join"], true);
+    let next = on_sale(&mut db, today + chrono::Days::new(1)).await;
+    let one = find(&next, family).unwrap();
+    assert_eq!(
+        (&one["version_id"], &one["name"], &one["people_covered"], &one["commitment_months"]),
+        (&json!(later), &json!("Whole family"), &json!(6), &Value::Null)
+    );
+    no_secrets(&next.to_string());
+
+    // The club takes it off its website for joining from the day after.
+    let mut desk_only = terms;
+    desk_only["join_online"] = json!(false);
+    publish(&w, Some(family), "plan", Some(today + chrono::Days::new(2)), desk_only).await;
+    assert_eq!(find(&on_sale(&mut db, today + chrono::Days::new(2)).await, family).unwrap()["can_join"], false);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

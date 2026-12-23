@@ -43,6 +43,23 @@ END $$
 """
 
 
+def may_make(props):
+    """Who may make databases. The public demo and a server with many teams, which also end the sessions of those they throw away."""
+    if props.get("Hosting") == "many":
+        return [
+            # A user for each team, made by the owner and signing in with AWS as well.
+            "ALTER ROLE harbor_owner CREATEDB CREATEROLE",
+            "GRANT harbor_app TO harbor_owner",
+            "GRANT rds_iam TO harbor_owner WITH ADMIN OPTION",
+            # The list of teams is for the program's own two users. A team's user cannot even connect to it.
+            "REVOKE ALL ON DATABASE harbor FROM PUBLIC",
+            "GRANT CONNECT ON DATABASE harbor TO harbor_app",
+        ]
+    if props.get("Demo") == "on":
+        return ["ALTER ROLE harbor_owner CREATEDB", "GRANT harbor_app TO harbor_owner"]
+    return ["ALTER ROLE harbor_owner NOCREATEDB", "REVOKE harbor_app FROM harbor_owner"]
+
+
 def database_users(props):
     """Makes the two database users. Both sign in with AWS roles and have no password."""
     for sql in (
@@ -50,8 +67,7 @@ def database_users(props):
         "GRANT rds_iam TO harbor_owner, harbor_app",
         "GRANT ALL ON DATABASE harbor TO harbor_owner",
         "GRANT CREATE ON SCHEMA public TO harbor_owner",
-        # Only the public demo makes databases, and ends the sessions of those it throws away.
-        *(["ALTER ROLE harbor_owner CREATEDB", "GRANT harbor_app TO harbor_owner"] if props.get("Demo") == "on" else ["ALTER ROLE harbor_owner NOCREATEDB", "REVOKE harbor_app FROM harbor_owner"]),
+        *may_make(props),
     ):
         for attempt in range(40):
             try:
@@ -65,11 +81,12 @@ def database_users(props):
 
 
 def migrate(_props):
+    """Applies the database changes. Says whether there are teams left for another run."""
     for attempt in range(6):
         reply = functions.invoke(FunctionName=f"{os.environ['NAME']}-migrate", Payload=b"{}")
         answer = json.loads(reply["Payload"].read() or b"{}")
         if not reply.get("FunctionError"):
-            return
+            return bool((answer or {}).get("more"))
         why = str(answer.get("errorMessage", "unknown"))
         # A database that is just waking or a role that is just made is worth another try.
         if attempt == 5 or not re.search(r"could not (connect|list|read|store|remove)|timed out|PAM|pool", why):
@@ -86,13 +103,14 @@ def empty(bucket):
 def forget_secrets(path):
     """Takes the secrets of company directories away with the install."""
     ssm = boto3.client("ssm")
-    for page in ssm.get_paginator("get_parameters_by_path").paginate(Path=path, WithDecryption=False):
+    for page in ssm.get_paginator("get_parameters_by_path").paginate(Path=path, Recursive=True, WithDecryption=False):
         names = [item["Name"] for item in page["Parameters"]]
         if names:
             ssm.delete_parameters(Names=names)
 
 
 def act(event):
+    """Says whether it has to be called once more for the same thing."""
     props, kind, deleting = event["ResourceProperties"], event["ResourceProperties"]["Kind"], event["RequestType"] == "Delete"
     if kind == "release":
         if deleting:
@@ -102,7 +120,7 @@ def act(event):
     elif kind == "database-users" and not deleting:
         database_users(props)
     elif kind == "migrate" and not deleting:
-        migrate(props)
+        return migrate(props)
     elif kind == "secrets" and deleting:
         forget_secrets(props["Path"])
     elif kind == "files" and deleting and props.get("Keep") == "false":
@@ -114,7 +132,10 @@ def act(event):
 def handler(event, context):
     status, reason = "SUCCESS", ""
     try:
-        act(event)
+        if act(event):
+            # AWS stops a function after 15 minutes, so a server with many teams takes several.
+            functions.invoke(FunctionName=context.function_name, InvocationType="Event", Payload=json.dumps(event).encode())
+            return
     except Exception as error:
         print(json.dumps({"failed": event["ResourceProperties"].get("Kind"), "why": str(error)}))
         # A stack must always be deletable, so a failure while deleting is only written down.

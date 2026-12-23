@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { main, options } from "../lib/commands.mjs";
 import { fetchRelease } from "../lib/release.mjs";
@@ -41,7 +42,7 @@ const running = (StackStatus = "CREATE_COMPLETE") => ({
 const cleaned = (it) => assert.equal(it.did("create-bucket").length, it.did("delete-bucket").length);
 
 test("an install asks, waits for a yes, and leaves no bucket behind", async () => {
-  const it = account({ answers: ["", "", "not an email", "ada@example.com", "yes", "no", "yes"] });
+  const it = account({ answers: ["", "", "not an email", "ada@example.com", "", "no", "yes"] });
   assert.equal(await main([], it.io), 0);
   const made = it.did("create-stack")[0];
   const given = JSON.parse(made[made.indexOf("--parameters") + 1]);
@@ -49,6 +50,23 @@ test("an install asks, waits for a yes, and leaves no bucket behind", async () =
   assert.deepEqual(given.find((p) => p.ParameterKey === "DatabaseMin").ParameterValue, "0.5");
   assert.match(it.io.said.at(-1), /https:\/\/x\.example\.com/);
   cleaned(it);
+});
+
+test("a new install leaves the account's number out of its names, when the release knows how", async () => {
+  for (const [template, wanted] of [['{"Parameters":{"AccountInNames":{}}}', "off"], ["{}", undefined]]) {
+    const it = account();
+    it.io.fetchRelease = async () => ({ version: "v1.1.0", template });
+    await main(["install", "--yes", "--email", "ada@example.com"], it.io);
+    const made = it.did("create-stack")[0];
+    assert.equal(JSON.parse(made[made.indexOf("--parameters") + 1]).find((p) => p.ParameterKey === "AccountInNames")?.ParameterValue, wanted);
+  }
+});
+
+test("the database sleeps only for somebody who says they are trying Harbor out", async () => {
+  const it = account({ answers: ["", "", "ada@example.com", "yes", "no", "yes"] });
+  await main([], it.io);
+  const made = it.did("create-stack")[0];
+  assert.equal(JSON.parse(made[made.indexOf("--parameters") + 1]).find((p) => p.ParameterKey === "DatabaseMin").ParameterValue, "0");
 });
 
 test("an install can start from the database of an earlier one", async () => {
@@ -122,4 +140,52 @@ test("a template that is not the released one is refused", async () => {
   assert.equal((await fetchRelease("latest", files(right))).version, "v1.2.3");
   await assert.rejects(fetchRelease("latest", files("0".repeat(64))), /not the one that was released/);
   await assert.rejects(fetchRelease("../../evil", files(right)), /not a release/);
+});
+
+test("teams are listed, closed and helped only by saying who does it", async () => {
+  const asked = [];
+  const answering = (told) => {
+    const it = account();
+    it.io.aws = async (args) => {
+      if (args[1] !== "invoke") return { Account: "123456789012", Arn: "arn:x" };
+      asked.push([args[3], JSON.parse(args[args.indexOf("--payload") + 1])]);
+      writeFileSync(args.at(-1), JSON.stringify(told));
+      return { StatusCode: 200 };
+    };
+    return it;
+  };
+  const on = ["--name", "hosted", "--region", "us-east-1"];
+  const team = { address: "tidewater", name: "Tidewater", state: "open", version: 22, bytes: 20 * 1024 * 1024, last_used_at: "2030-01-02T03:04:05Z", problem: null };
+  const list = answering({ newest: 23, teams: [team, { ...team, address: "saltmarsh", version: 23, problem: "bad column" }] });
+  assert.equal(await main(["teams", ...on], list.io), 0);
+  assert.match(list.io.said.join("\n"), /tidewater +Tidewater +open +22, behind +20 MB +2030-01-02[^]*saltmarsh: bad column/);
+
+  const help = answering({ url: "https://tidewater.app.example.com/sign-in#x", until: "2030-01-02T03:04:05Z" });
+  await main(["teams", "help", "tidewater", "--by", "Robin", ...on], help.io);
+  assert.match(help.io.said[0], /sign-in#x/);
+  assert.deepEqual(asked, [["harbor-hosted-operator", { do: "list" }], ["harbor-hosted-operator", { do: "help", team: "tidewater", by: "Robin" }]]);
+
+  await assert.rejects(main(["teams", "close", "tidewater", ...on], answering({}).io), /who you are/);
+  await assert.rejects(main(["teams", "delete", "tidewater", "--by", "Robin", ...on], answering({}).io), /no "teams delete"/);
+  await assert.rejects(main(["teams", "help", "tidewater", "--by", "Robin", ...on], answering({ problem: "Nobody in that team lets support in now." }).io), /lets support in/);
+  assert.equal(asked.length, 3);
+  assert.throws(() => options(["status", "tidewater"]), /not expected/);
+  asked.length = 0;
+
+  const copy = { id: "c1", made_at: "2030-01-02T03:04:05Z", bytes: 3 * 1024 * 1024, proved_at: "2030-01-03T03:04:05Z", proved_seconds: 12 };
+  const copies = answering({ copies: [copy], restores: [{ asked_at: "2030-01-04T05:06:07Z", practice: false, source: "c1", by: "Robin", state: "failed", problem: "a part is missing" }] });
+  await main(["teams", "copies", "tidewater", ...on], copies.io);
+  assert.match(copies.io.said.join("\n"), /c1 +2030-01-02 03:04 +3 MB +put back to try it on 2030-01-03, in 12 seconds[^]*by Robin: failed, a part is missing/);
+
+  const invite = answering({ invited: "ada@example.com", url: "https://app.example.com" });
+  await main(["teams", "invite", "ada@example.com", "--by", "Robin", ...on], invite.io);
+  assert.match(invite.io.said[0], /ada@example\.com can make a team/);
+  assert.deepEqual(asked.pop()[1], { do: "invite", email: "ada@example.com", by: "Robin" });
+
+  const restore = ["teams", "restore", "tidewater", "--by", "Robin", ...on];
+  await assert.rejects(main([...restore, "--yes"], answering({}).io), /Say where from/);
+  const back = answering({ restore: "r1" });
+  await main([...restore, "--from", "c1", "--yes"], back.io);
+  assert.match(back.io.said.at(-1), /works on until/);
+  assert.deepEqual(asked.map((a) => a[1]), [{ do: "copies", team: "tidewater" }, { do: "restore", team: "tidewater", by: "Robin", from: "c1" }]);
 });

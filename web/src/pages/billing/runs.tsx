@@ -33,7 +33,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
       {!b.has_provider && <Now title="No payment provider is switched on" action={can("settings.manage") && <LinkButton to="/billing-setup/provider">Set one up</LinkButton>}><p>Members can be billed, but no card or bank account can be charged.</p><WhoCan to="set one up" needs={["settings.manage"]} club={club.id} /></Now>}
       {b.nobody_charges && <NobodyCharges of={b.nobody_charges} />}
       {b.returns && <Now problem title={b.returns.over ? "Too many bank debits come back" : "Many bank debits come back"}><p>Of {many(b.returns.debits, "debit")} in 60 days, {count(b.returns.unauthorized)} came back because the payer did not agree, {count(b.returns.administrative)} because the account is closed or wrong, and {count(b.returns.returned)} in all. The bank network allows 0.5, 3 and 15 percent.</p></Now>}
-      {live && <Now title={`${month(live.period_start, true)}: ${(runWord[live.state] ?? live.state).toLowerCase()}`} action={<LinkButton kind="main" to={`/billing/${live.id}`}>{live.state === "running" ? "Watch it" : "Open it"}</LinkButton>}><p>{money(live.total_minor, live.currency)} for {count(live.payers)} payers{live.state === "ready" || live.state === "previewing" ? ". Nobody has been billed yet." : "."}</p></Now>}
+      {live && <Now title={`${month(live.period_start, true)}: ${(runWord[live.state] ?? live.state).toLowerCase()}`} action={<LinkButton kind="main" to={`/billing/${live.id}`}>{live.state === "running" ? "Watch it" : "Open it"}</LinkButton>}><p>{money(live.total_minor, live.currency)} for {count(live.payers)} payers{live.state === "ready" || live.state === "previewing" ? ". Nobody has been billed yet." : "."}</p>{live.failure && <p>{live.failure}</p>}</Now>}
       <Section title="Needs attention"><Waiting overview={b} /></Section>
       <Section title="Runs">
         {!b.runs.length ? <p className="quiet">None yet. Working a month out bills nobody.</p> : (
@@ -60,7 +60,7 @@ function Waiting({ overview: b }: { overview: Schemas["BillingOverview"] }) {
     { n: b.look, say: n(b.look, "payment to look at", "payments to look at"), to: "/payments?state=look" },
     { n: b.unmatched, say: n(b.unmatched, "line in a payout that does not match", "lines in payouts that do not match"), to: "/matching" },
   ];
-  const rows = all.filter((r) => r.n > 0);
+  const rows = [...b.left_out.map((l) => ({ n: l.payers, say: `${n(l.payers, "payer was", "payers were")} not billed for ${month(l.month)}`, to: `/billing/${l.run_id}?state=held`, more: undefined })), ...all.filter((r) => r.n > 0)];
   if (!rows.length) return <p className="quiet">Nothing right now.</p>;
   return <List label="Needs attention" rows={rows} id={(r) => r.to} name={(r) => r.say} to={(r) => r.to} columns={[{ name: "Amount", right: true, phone: true, cell: (r) => r.more ?? <span className="link" aria-hidden="true">View</span> }]} />;
 }

@@ -21,11 +21,12 @@ use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
+use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
 use crate::{
-    adults, billing, blocks, change, companies, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people, plans,
-    providers, schedule, staff, updates, web,
+    adults, billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people,
+    plans, providers, schedule, staff, updates, web,
 };
 
 #[derive(Clone)]
@@ -44,6 +45,8 @@ pub struct App {
     pub address: Option<Arc<str>>,
     /// Set when this is one visitor's copy of the demo. Nothing leaves it.
     pub place: Option<Arc<Place>>,
+    /// Set when this is one team of many. Its database, its files and its secrets are its own.
+    pub team: Option<Arc<Team>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -66,7 +69,7 @@ pub enum Job {
     MemberCode(Uuid),
     /// A switch, or the way back.
     Turn(Uuid),
-    /// New deliveries from the systems that are followed, and pages payers have open.
+    /// Billing runs nobody is at, new deliveries from the systems that are followed, and pages payers have open.
     Follow,
     /// Changes to memberships whose day has come.
     Memberships,
@@ -84,12 +87,19 @@ pub enum Job {
 }
 
 impl App {
+    pub(crate) fn team_id(&self) -> Option<Uuid> {
+        self.team.as_ref().map(|t| t.id)
+    }
+
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
+        if let Err(e) = content::arrive(self).await {
+            tracing::error!(error = %e, "versions whose day has come were not noted yet");
+        }
         if self.place.is_some() {
             return;
         }
-        if let Err(e) = events::publish(&self.pool, &self.files).await {
+        if let Err(e) = events::publish(&self.pool, &self.files, self.team_id()).await {
             tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
         }
     }
@@ -145,18 +155,10 @@ impl App {
                     self.queue(job).await?;
                 }
             }
-            Job::MemberCode(id) => developer::oauth::send_code(self, id).await?,
             Job::Export(id) => Box::pin(export::run(self, id)).await?,
+            Job::MemberCode(id) => Box::pin(developer::oauth::send_code(self, id)).await?,
             Job::Turn(id) => Box::pin(turn::run(self, id)).await?,
-            Job::Follow => {
-                if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
-                    tracing::error!(error = %e, "could not follow the pages payers have open");
-                }
-                if let Err(e) = Box::pin(developer::waiting::sweep(self)).await {
-                    tracing::error!(error = %e, "could not take back what nobody paid for");
-                }
-                Box::pin(feeds::look(self)).await?
-            }
+            Job::Follow => self.follow().await?,
             Job::Memberships => {
                 if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
                     self.queue(job).await?;
@@ -170,6 +172,10 @@ impl App {
             Job::Tidy => {
                 Box::pin(tidy(self)).await?;
                 developer::tidy(&self.pool).await?;
+                if self.team.is_some() {
+                    // A server with many teams has no shorter clock for this.
+                    self.follow().await?;
+                }
                 if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
                     self.queue(Job::Memberships).await?;
                 }
@@ -193,6 +199,24 @@ impl App {
         }
         self.publish().await;
         Ok(())
+    }
+
+    /// Billing runs nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, and card readers.
+    async fn follow(&self) -> Result<()> {
+        if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
+            tracing::error!(error = %e, "billing runs could not be carried on");
+        }
+        if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
+            tracing::error!(error = %e, "could not follow the pages payers have open");
+        }
+        if let Err(e) = Box::pin(developer::waiting::sweep(self)).await {
+            tracing::error!(error = %e, "could not take back what nobody paid for");
+        }
+        let fed = Box::pin(feeds::look(self)).await;
+        if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
+            tracing::error!(error = %e, "could not ask the card readers");
+        }
+        fed
     }
 
     async fn keep_schedule(&self, deadline: Option<Instant>) -> Result<()> {
@@ -272,7 +296,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(keys::list, keys::make))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
-        .routes(routes!(plans::clubs))
+        .routes(routes!(plans::clubs, plans::add_club))
+        .routes(routes!(help::read, help::let_in, help::end))
         .routes(routes!(plans::plans))
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))
@@ -376,6 +401,30 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .routes(routes!(content::list_kinds))
+        .routes(routes!(content::list_items, content::add))
+        .routes(routes!(content::read_item))
+        .routes(routes!(content::begin_draft, content::save_draft, content::drop_draft))
+        .routes(routes!(content::ask_review))
+        .routes(routes!(content::answer_review))
+        .routes(routes!(content::check_item))
+        .routes(routes!(content::preview))
+        .routes(routes!(content::publish_item))
+        .routes(routes!(content::call_off))
+        .routes(routes!(content::restore))
+        .routes(routes!(content::history))
+        .routes(routes!(content::reviews))
+        .routes(routes!(content::calendar))
+        .routes(routes!(content::releases, content::add_release))
+        .routes(routes!(content::read_release, content::change_release))
+        .routes(routes!(content::publish_release))
+        .routes(routes!(content::images, content::add_image))
+        .routes(routes!(content::change_image))
+        .routes(routes!(content::finish_image))
+        .routes(routes!(content::read_image))
+        .routes(routes!(content::list_published))
+        .routes(routes!(content::read_published))
+        .routes(routes!(content::published_image))
         .merge(schedule::routes())
         .routes(routes!(billing::overview::read))
         .routes(routes!(billing::runs::list, billing::runs::create))
@@ -412,6 +461,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::pay_links::create))
         .routes(routes!(billing::pay_links::pretend))
         .routes(routes!(billing::pay_links::let_go))
+        .routes(routes!(billing::pay_links::found))
         .routes(routes!(billing::accounts::credit))
         .routes(routes!(billing::corrections::about))
         .routes(routes!(billing::accounts::use_gift_card))
@@ -488,7 +538,7 @@ fn described() -> (Router<App>, utoipa::openapi::OpenApi) {
 }
 
 /// Whether Harbor and its database answer.
-#[utoipa::path(get, path = "/v1/health", tag = "Health", responses((status = 200, body = Health)))]
+#[utoipa::path(get, path = "/v1/health", tag = "Health", security(()), responses((status = 200, body = Health)))]
 async fn health(State(app): State<App>) -> Result<axum::Json<Health>> {
     sqlx::query("SELECT 1").execute(&app.pool).await?;
     Ok(axum::Json(Health { version: crate::version() }))
@@ -506,19 +556,28 @@ pub fn router(app: App) -> Router {
 /// The same, with what answers for classes, prices and bills on a club's own site.
 pub fn router_with(app: App, parts: parts::Shared) -> Router {
     let calls = app.may_call.clone();
-    let routes = on(routes(), app.clone());
-    dress(routes.layer(axum::middleware::from_fn_with_state(app, developer::door::stand)).layer(axum::Extension(parts)), &calls)
+    dress(on_with_sites(routes(), app, parts), &calls)
+}
+
+/// The routes on one database, for a club's own sites and members as well as for its staff.
+pub(crate) fn on_with_sites(routes: Router<App>, app: App, parts: parts::Shared) -> Router {
+    on(routes, app.clone()).layer(axum::middleware::from_fn_with_state(app, developer::door::stand)).layer(axum::Extension(parts))
 }
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
 pub(crate) fn routes() -> Router<App> {
     let (routes, spec) = described();
-    developer::pages(routes)
+    let finished = developer::describe::finished(&spec);
+    developer::pages(routes, finished)
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
+        .route("/v1/content/images/{id}/file", axum::routing::put(content::receive_image).layer(DefaultBodyLimit::max(content::MAX_IMAGE)))
         // Called by payment providers, who sign what they send.
         .route("/v1/payments/notices/{id}", axum::routing::post(billing::payments::notice).layer(DefaultBodyLimit::max(256 * 1024)))
-        .route("/v1/openapi.json", get(move || async move { ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], axum::Json(spec)) }))
+        .route(
+            "/v1/openapi.json",
+            get(move || async move { ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"), (header::CONTENT_TYPE, "application/json")], finished.file.clone()) }),
+        )
         .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
 }

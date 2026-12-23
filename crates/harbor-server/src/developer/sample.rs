@@ -13,11 +13,10 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::billed::Shelf;
-use super::parts::*;
+use super::{parts::*, shelf};
 use crate::billing::provider::PRETEND;
 use crate::change::{Secret, audit, event};
 use crate::error::{Error, Result};
-use crate::memberships::terms;
 
 /// Time, minutes, name, group, coach, room, places, and how many others are booked.
 type Slot = (&'static str, i64, &'static str, &'static str, &'static str, &'static str, i32, i32);
@@ -176,7 +175,7 @@ fn day(d: NaiveDate) -> String {
 async fn standing(db: &mut PgConnection, membership: Uuid) -> Result<(Uuid, String, i32, NaiveDate)> {
     let (club, state, notice): (Uuid, String, i32) = sqlx::query_as(
         "SELECT m.club_id, m.state, coalesce(p.notice_days, 0) FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.id = $1 AND m.ends_on IS NULL
-           AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND (f.ends_on IS NULL OR f.ends_on >= current_date))",
+           AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND (f.ends_on IS NULL OR f.ends_on >= platform.today(m.club_id)))",
     )
     .bind(membership)
     .fetch_optional(&mut *db)
@@ -223,17 +222,18 @@ fn paid(return_url: &str) -> String {
 impl Parts for Sample {
     fn plans<'a>(&'a self, db: &'a mut PgConnection, _club: Uuid, _on: NaiveDate) -> Later<'a, Vec<PublicPlan>> {
         Box::pin(async move {
-            let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
-                "SELECT id, description FROM catalog.plan p WHERE EXISTS (SELECT 1 FROM memberships.membership WHERE plan_id = p.id) ORDER BY created_at, id",
+            let rows: Vec<(Uuid, Uuid, Option<String>)> = sqlx::query_as(
+                "SELECT id, content_version_id, description FROM catalog.plan p WHERE EXISTS (SELECT 1 FROM memberships.membership WHERE plan_id = p.id) ORDER BY created_at, id",
             )
             .fetch_all(&mut *db)
             .await?;
             let mut all = Vec::new();
-            for (id, description) in rows {
+            for (id, version_id, description) in rows {
                 let (name, billing_cadence, commitment_months, notice_days, people_covered, amount_minor, currency) = plan(db, id).await?;
                 let price = Some(Money { amount_minor, currency });
                 all.push(PublicPlan {
                     id,
+                    version_id,
                     name,
                     description,
                     billing_cadence,
@@ -464,10 +464,10 @@ impl Parts for Sample {
                  WHERE a.person_id = $1 AND p.billing_cadence = 'monthly' ORDER BY m.starts_on, m.id LIMIT 1",
             )
             .bind(payer)
-            .fetch_optional(db)
+            .fetch_optional(&mut *db)
             .await?;
             let Some((id, club_id, plan, amount_minor, currency, since)) = row else { return Ok(vec![]) };
-            let first = Utc::now().date_naive().with_day(1).unwrap_or(since);
+            let first = today(db, club_id).await?.with_day(1).unwrap_or(since);
             let all: Vec<Receipt> = (0..24u32)
                 .filter_map(|n| first.checked_sub_months(Months::new(n)))
                 .take_while(|d| *d >= since)
@@ -491,8 +491,8 @@ impl Parts for Sample {
     }
 }
 
-/// Sells every plan to whoever is signed in on a website, with the club's own bills. `harbor serve --sample-shop` uses it to try
-/// joining and paying. A club that takes real money sells nothing this way.
+/// Sells every published plan that has a price to whoever is signed in on a website, with the club's own bills.
+/// `harbor serve --sample-shop` uses it to try joining and paying. A club that takes real money sells nothing this way.
 pub struct EveryPlan;
 
 impl Shelf for EveryPlan {
@@ -506,24 +506,11 @@ impl Shelf for EveryPlan {
             if real {
                 return Ok(vec![]);
             }
-            let plans: Vec<(Uuid, Option<String>)> = sqlx::query_as("SELECT id, description FROM catalog.plan ORDER BY name, id").fetch_all(&mut *db).await?;
-            let mut out = Vec::new();
-            for (id, description) in plans {
-                let t = terms::of(db, id, club, on).await?;
-                out.push(PublicPlan {
-                    id,
-                    can_join: t.price_minor.is_some(),
-                    price: t.price_minor.map(|amount_minor| Money { amount_minor, currency: t.currency }),
-                    name: t.plan,
-                    description,
-                    billing_cadence: t.cadence.text().into(),
-                    people_covered: i32::try_from(t.covers).unwrap_or(1),
-                    commitment_months: i32::try_from(t.commitment_months).ok().filter(|m| *m > 0),
-                    notice_days: i32::try_from(t.notice_days).ok(),
-                    includes: vec![],
-                });
+            let mut plans = shelf::on_sale(db, club, on).await?;
+            for plan in &mut plans {
+                plan.can_join = plan.price.is_some();
             }
-            Ok(out)
+            Ok(plans)
         })
     }
 }

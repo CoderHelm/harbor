@@ -172,8 +172,8 @@ pub async fn heard(tx: &mut PgConnection, run: Uuid, ask: Uuid, look: &Look, sai
     sqlx::query(
         "UPDATE billing.payment_method m SET proof = r.finding, proved_at = now(), proof_found = r.found, expires_on = coalesce(r.expires_on, m.expires_on), last_four = coalesce(m.last_four, r.last_four),
            label = coalesce(m.label, r.label), same_account = coalesce(r.same_account, m.same_account), updated_at = now(),
-           finished = CASE WHEN m.finished_cause = 'expired' AND r.expires_on > current_date THEN NULL ELSE m.finished END,
-           finished_cause = CASE WHEN m.finished_cause = 'expired' AND r.expires_on > current_date THEN NULL ELSE m.finished_cause END
+           finished = CASE WHEN m.finished_cause = 'expired' AND r.expires_on > platform.today((SELECT club_id FROM billing.account WHERE id = m.account_id)) THEN NULL ELSE m.finished END,
+           finished_cause = CASE WHEN m.finished_cause = 'expired' AND r.expires_on > platform.today((SELECT club_id FROM billing.account WHERE id = m.account_id)) THEN NULL ELSE m.finished_cause END
          FROM jsonb_to_recordset($1) r(method uuid, finding text, found jsonb, expires_on date, last_four text, label text, same_account text) WHERE m.id = r.method",
     )
     .bind(&found)

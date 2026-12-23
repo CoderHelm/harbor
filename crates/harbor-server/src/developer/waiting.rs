@@ -51,6 +51,9 @@ pub(super) struct Waiting {
 #[derive(Serialize, Deserialize)]
 pub(super) struct Agreed {
     pub life: Life,
+    /// The published version of the plan that was shown.
+    #[serde(default)]
+    pub plan_version_id: Option<Uuid>,
     pub first: FirstBill,
     /// Until when they were told that they can take it back.
     #[serde(default)]

@@ -144,7 +144,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         "SELECT s.id, s.membership_id, p.name AS plan, (SELECT pe.first_name || ' ' || pe.last_name FROM memberships.membership_person mp JOIN people.person pe ON pe.id = mp.person_id
              WHERE mp.membership_id = m.id ORDER BY mp.role DESC, mp.starts_on, mp.id LIMIT 1) AS member, s.account_id, {PAYER} AS payer, s.share_ppm, s.amount_minor, s.starts_on, s.ends_on, s.note
          FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id JOIN catalog.plan p ON p.id = m.plan_id JOIN billing.account a ON a.id = s.account_id
-         WHERE (s.account_id = $1 OR m.account_id = $1) AND (s.ends_on IS NULL OR s.ends_on >= current_date) ORDER BY s.created_at, s.id LIMIT 200"
+         WHERE (s.account_id = $1 OR m.account_id = $1) AND (s.ends_on IS NULL OR s.ends_on >= platform.today(a.club_id)) ORDER BY s.created_at, s.id LIMIT 200"
     );
     let splits = sqlx::query_as(fixed(splits)).bind(id).fetch_all(&mut *db).await?;
     let entries = sqlx::query_as(
@@ -840,6 +840,9 @@ pub struct UseGiftCard {
     pub code: String,
     /// All that is on it when empty. What is more than they owe becomes account credit.
     pub amount_minor: Option<i64>,
+    /// Use the same amount although it was used for them in the last ten minutes.
+    #[serde(default)]
+    pub again: bool,
     /// Use it although a card or bank payment has no answer yet, so both may be taken.
     #[serde(default)]
     pub even_if_open: bool,
@@ -852,7 +855,7 @@ pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Pat
     caller.need_any(&["billing.write"])?;
     payments::close_page(&app, &caller, id).await?;
     // The code is left out of what is kept for a repeat.
-    let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor, "even_if_open": body.even_if_open });
+    let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor, "even_if_open": body.even_if_open, "again": body.again });
     let mut change = begin_change!(app, caller, headers, kept, &format!("POST /v1/billing/accounts/{id}/gift-card"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
@@ -881,6 +884,20 @@ pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Pat
             "amount_minor",
             format!("Choose an amount above zero and up to {} {}.", harbor_core::money::format(now.left_minor, &now.currency), now.currency),
         ));
+    }
+    let before: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT to_char(m.created_at AT TIME ZONE c.time_zone, 'FMHH12:MI AM'), m.actor ->> 'name' FROM billing.gift_card_move m JOIN billing.gift_card g ON g.id = m.gift_card_id JOIN platform.club c ON c.id = g.club_id
+         WHERE g.id = $1 AND m.account_id = $2 AND m.kind = 'used' AND m.amount_minor = -$3::bigint AND m.created_at > now() - interval '10 minutes' ORDER BY m.id DESC LIMIT 1",
+    )
+    .bind(card)
+    .bind(id)
+    .bind(amount)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some((at, by)) = before.filter(|_| !body.again) {
+        let used = format!("{} {}", harbor_core::money::format(amount, &payer.currency), payer.currency);
+        let by = by.unwrap_or_else(|| "Harbor".into());
+        return Err(Error::invalid("again", format!("{used} of this gift card was used for them at {at} by {by}. Nothing was used now.")));
     }
     let (source, actor) = (Uuid::now_v7(), caller.actor());
     sqlx::query("INSERT INTO billing.gift_card_move (id, gift_card_id, amount_minor, kind, account_id, actor) VALUES ($1, $2, $3, 'used', $4, $5)")

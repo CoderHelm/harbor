@@ -1,6 +1,8 @@
 //! A club with members to bill, and ways to look at what became of the money.
 #![allow(dead_code, clippy::unwrap_used)]
 
+use std::panic::Location;
+
 use axum::http::StatusCode;
 use chrono::{Datelike, Days, Months, NaiveDate};
 use harbor::app::App;
@@ -125,17 +127,25 @@ impl World {
         send(&self.desk, method, path, body, None).await
     }
 
-    /// The same, for something that has to work.
-    pub async fn done(&self, method: &str, path: &str, body: Value) -> Value {
-        let r = self.ask(method, path, body).await;
-        assert!(r.status.is_success(), "{method} {path}: {} {}", r.status, r.body);
-        r.body
+    /// The same, for something that has to work. The address stays out of a failure, since it can name an account. The place of the call says enough.
+    #[track_caller]
+    pub fn done<'a>(&'a self, method: &'a str, path: &'a str, body: Value) -> impl Future<Output = Value> + 'a {
+        let at = Location::caller();
+        async move {
+            let r = self.ask(method, path, body).await;
+            assert!(r.status.is_success(), "{method} at {at}: {} {}", r.status, r.body);
+            r.body
+        }
     }
 
-    pub async fn get(&self, path: &str) -> Value {
-        let r = self.desk.get(path).await;
-        assert!(r.status.is_success(), "{path}: {} {}", r.status, r.body);
-        r.body
+    #[track_caller]
+    pub fn get<'a>(&'a self, path: &'a str) -> impl Future<Output = Value> + 'a {
+        let at = Location::caller();
+        async move {
+            let r = self.desk.get(path).await;
+            assert!(r.status.is_success(), "GET at {at}: {} {}", r.status, r.body);
+            r.body
+        }
     }
 
     /// Works a month out and says it may be billed, without billing it.

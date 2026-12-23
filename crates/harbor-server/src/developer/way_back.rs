@@ -128,7 +128,7 @@ struct Behind {
 }
 
 /// Read what the page behind a link to pay is about, and where to send the payer after it. Whoever has the link needs no sign in.
-#[utoipa::path(post, path = "/v1/method-links/way-back", operation_id = "readWayBack", tag = "Moving payments", request_body = LinkSecret, responses((status = 200, body = WayBack)))]
+#[utoipa::path(post, path = "/v1/method-links/way-back", operation_id = "readWayBack", tag = "Moving payments", security(()), request_body = LinkSecret, responses((status = 200, body = WayBack)))]
 pub async fn read(State(app): State<App>, Json(body): Json<LinkSecret>) -> Result<Json<WayBack>> {
     let mut db = app.pool.acquire().await?;
     let link: Option<Behind> = sqlx::query_as(

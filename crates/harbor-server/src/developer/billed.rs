@@ -16,6 +16,7 @@ use sqlx::{Connection, FromRow, PgConnection};
 use uuid::Uuid;
 
 use super::parts::{Asker, JoinAsk, JoinQuote, JoinedPlan, Later, Money, Page, Parts, PaymentPurpose, PublicPlan, Receipt, not_ready};
+use super::shelf::Published;
 use super::waiting::{self, Agreed, Waiting};
 use super::way_back::{PurchaseLine, PurchaseTax};
 use crate::auth;
@@ -73,7 +74,7 @@ impl Billed {
         let ready = Box::pin(join::ready(tx, &new)).await?;
         let price = Money { amount_minor: ready.quote.price_minor, currency: ready.quote.currency.clone() };
         if plan.price.as_ref() != Some(&price) {
-            return Err(Error::conflict("The price of this plan has just changed. Look at it again before you join."));
+            return Err(Error::conflict("This plan does not have the same price at the desk. Ask the club before you join."));
         }
         let payer = hold(tx, ready.account_id).await?;
         let led_back = waiting::same(tx, &payer, ask).await?;
@@ -81,13 +82,15 @@ impl Billed {
         if led_back.is_none() {
             may_pay(tx, &payer).await?;
         }
-        Ok(Order { club, new, ready, payer, led_back })
+        Ok(Order { club, version_id: plan.version_id, new, ready, payer, led_back })
     }
 }
 
 /// What somebody buys, before anything is written.
 struct Order {
     club: Club,
+    /// The published version of the plan they saw.
+    version_id: Uuid,
     new: NewMembership,
     ready: Ready,
     payer: Payer,
@@ -201,7 +204,7 @@ pub(super) async fn write(
 
 impl Default for Billed {
     fn default() -> Self {
-        Self::new(Arc::new(Closed))
+        Self::new(Arc::new(Published { sells: false }))
     }
 }
 
@@ -349,7 +352,7 @@ struct Bill {
 }
 
 impl Parts for Billed {
-    // Not before classes and the club's own plans are joined as well.
+    // Not before classes are joined as well, and a card can be stored with the first payment.
     fn ready(&self) -> bool {
         false
     }
@@ -413,7 +416,7 @@ impl Parts for Billed {
                 price_minor: quote.price_minor,
                 due_minor: sold.due,
                 currency: quote.currency,
-                agreed: sqlx::types::Json(Agreed { life, first: sold.first, cool_off_until: Some(quote.cool_off_until) }),
+                agreed: sqlx::types::Json(Agreed { life, plan_version_id: Some(o.version_id), first: sold.first, cool_off_until: Some(quote.cool_off_until) }),
                 state: "waiting".into(),
                 payment_id: None,
                 made_by: by.actor.clone(),

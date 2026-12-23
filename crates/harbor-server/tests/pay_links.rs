@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use adyen_help::{ACCOUNT, Fake, Mover, files, item, moved};
 use axum::http::StatusCode;
-use billing_help::{World, paid, world};
+use billing_help::{World, club, paid, world};
 use common::{Client, with_person};
 use harbor::app::App;
 use harbor::billing::provider::{About, Outcome};
@@ -270,6 +270,17 @@ async fn no_answer_for_hours_lets_go_of_nobody_until_a_person_has_looked(pool: P
     assert_eq!(m.desk.send("POST", &path, Some(go(true))).await.status, StatusCode::FORBIDDEN);
     let gone = w.done("POST", &path, go(true)).await;
     assert_eq!((gone["state"].as_str(), state(&w, &secret).await.as_str()), (Some("missed"), "new"));
+    // Nothing is charged by itself after that, until somebody allows it.
+    let held = "SELECT count(*) FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND billing.why_not(a.id, m.id, 'run') = 'person'";
+    assert_eq!(w.number(held).await, 1);
+    let before = tries(&w).await;
+    let run = w.looked(false).await;
+    w.say_start(run).await;
+    runs::bill(&w.app, run, None).await.unwrap();
+    pass(&w, 3).await;
+    assert_eq!((tries(&w).await, w.provider_took().await), (before, 0));
+    w.done("POST", &format!("/v1/billing/failures/{page}"), json!({ "action": "allow", "reason": "It was never paid" })).await;
+    assert_eq!(w.number(held).await, 0);
     let kept = w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'payment.let_go' AND $1::uuid IS NOT NULL AND after ->> 'reason' IS NOT NULL AND (after ->> 'amount_minor')::bigint > 0").await;
     assert_eq!(kept, 1);
     w.sound().await;
@@ -608,7 +619,7 @@ async fn dues_wait_a_day_when_the_step_of_a_debt_was_tried_first(pool: PgPool) {
     assert!([2, 3, 5, 6, 7].iter().all(|d| went[*d] == none), "{went:?}");
     assert_eq!(w.number(TRIES).await, 2);
     // A person is not held to one try a day.
-    let staff = json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored" });
+    let staff = json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored", "again": true });
     for _ in 0..2 {
         assert_eq!(w.ask("POST", "/v1/payments", staff.clone()).await.status, StatusCode::CREATED);
     }
@@ -680,5 +691,98 @@ async fn nothing_follows_when_the_late_try_works(pool: PgPool) {
     days_after(&w, 3).await;
     assert_eq!((w.number(TRIES).await, followed(&w).await, w.owes(0).await), (1, [0, 0, 0], 0));
     assert_eq!(w.text("SELECT state FROM billing.debt_case WHERE club_id = $1").await, ["settled"]);
+    w.sound().await;
+}
+
+/// A bill of its own for the first payer, beside their membership.
+async fn bill(w: &World, amount: i64) -> Uuid {
+    let made = w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[0], "lines": [{ "description": "Locker", "amount_minor": amount }] })).await;
+    made["id"].as_str().unwrap().parse().unwrap()
+}
+
+fn for_bill(w: &World, bill: Uuid, how: &str) -> Value {
+    json!({ "account_id": w.accounts[0], "amount_minor": LOCKER, "how": how, "invoice_id": bill, "even_if_open": how == "cash" })
+}
+
+const LOCKER: i64 = 5_000;
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_bill_that_is_paid_is_not_charged_again_when_something_else_is_owed(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let locker = bill(&w, LOCKER).await;
+    let secret = link(&w).await;
+    on_page(&w, "open", &secret).await;
+    let (page, ..) = w.last(0).await;
+    w.done("POST", &format!("/v1/payments/{page}/pretend"), json!({ "paid": true })).await;
+    bill(&w, PRICE).await;
+    for how in ["stored", "cash", "stored"] {
+        let again = w.ask("POST", "/v1/payments", for_bill(&w, locker, how)).await;
+        assert_eq!(again.status, StatusCode::CONFLICT, "{how}: {}", again.body);
+        assert!(again.body.to_string().contains("paid already"), "{}", again.body);
+    }
+    assert_eq!((tries(&w).await, w.provider_took().await, w.owes(0).await), (1, 0, PRICE));
+    w.sound().await;
+}
+
+/// The page is paid, the run starts and twenty people at the desk press for the same bill, all in one moment.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_presses_at_once_takes_the_money_for_a_bill_once(pool: PgPool) {
+    let app = app(pool);
+    for round in 0..5 {
+        let w = club(app.clone(), &format!("o{round}x"), &["good"]).await;
+        let locker = bill(&w, LOCKER).await;
+        let run = w.started().await;
+        let secret = link(&w).await;
+        on_page(&w, "open", &secret).await;
+        let (page, ..) = w.last(0).await;
+        // Another one is a little ahead in each round.
+        let turn = |place: u64| tokio::time::sleep(Duration::from_millis((round + place) % 5 * 15));
+        let pays = async {
+            turn(2).await;
+            w.ask("POST", &format!("/v1/payments/{page}/pretend"), json!({ "paid": true })).await.status.is_success()
+        };
+        let bills = async {
+            turn(1).await;
+            runs::bill(&w.app, run, None).await.unwrap()
+        };
+        let presses = async |place| {
+            turn(place).await;
+            w.ask("POST", "/v1/payments", for_bill(&w, locker, "stored")).await
+        };
+        let desk = futures_util::future::join_all((0..20).map(presses));
+        let (on_page, _, desk) = tokio::join!(pays, bills, desk);
+
+        let took = desk.iter().filter(|r| r.status == StatusCode::CREATED).count() + usize::from(on_page);
+        let all: Vec<(String, String, i64, Option<i64>)> =
+            sqlx::query_as("SELECT cause, state, amount_minor, taken_minor FROM billing.payment WHERE club_id = $1 ORDER BY id")
+                .bind(w.club)
+                .fetch_all(&w.pool)
+                .await
+                .unwrap();
+        assert!(took <= 1, "round {round}: the locker was paid {took} times: {all:?}");
+        for r in desk.iter().filter(|r| r.status != StatusCode::CREATED) {
+            assert_eq!(r.status, StatusCode::CONFLICT, "round {round}: {}", r.body);
+        }
+        assert!(all.iter().all(|p| p.0 != "run" || p.2 == PRICE), "round {round}: the run takes what its preview showed: {all:?}");
+        assert_eq!(w.credit(0).await, 0, "round {round}: {all:?}");
+        w.sound().await;
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_page_paid_after_other_money_came_is_shown_although_more_is_owed(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let locker = bill(&w, LOCKER).await;
+    let secret = link(&w).await;
+    on_page(&w, "open", &secret).await;
+    let (page, ..) = w.last(0).await;
+    // They pay in cash, and the page is paid all the same. The next bill would hide it.
+    w.done("POST", "/v1/payments", for_bill(&w, locker, "cash")).await;
+    bill(&w, PRICE).await;
+    assert_eq!(w.notice(paid(page, LOCKER), "late").await, StatusCode::OK);
+    let now = w.get(&format!("/v1/payments/{page}")).await;
+    assert_eq!(now["state"], "paid");
+    assert!(now["look"].as_str().is_some_and(|l| l.contains("paid twice")), "{now}");
+    assert_eq!((w.owes(0).await, w.credit(0).await), (PRICE - LOCKER, 0));
     w.sound().await;
 }

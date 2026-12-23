@@ -133,7 +133,8 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     let person = id(&made);
     assert_eq!(a.get(&format!("/v1/people/{person}")).await.status, 200);
     assert_eq!(b.get(&format!("/v1/people/{person}")).await.status, 404);
-    assert!(!String::from_utf8(b.get("/v1/people?q=Quillon").await.bytes).unwrap().contains("Zebedee"));
+    assert_eq!(a.get("/v1/people?search=Quillon").await.body["people"][0]["last_name"], "Zebedee");
+    assert_eq!(b.get("/v1/people?search=Quillon").await.body["people"], json!([]));
     assert!(!String::from_utf8(b.get("/v1/audit-log").await.bytes).unwrap().contains(&person.to_string()));
 
     // Sessions. One works only together with the copy it was made in.
@@ -240,6 +241,64 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     let harbor::files::Files::Folder(folder) = &main.files else { unreachable!() };
     assert!(!folder.join("events").exists());
     assert!(of_a.files.put("events/1.json", vec![]).await.is_err());
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_visitor_sees_the_invented_pictures_and_adds_their_own(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 2);
+    let (mut a, mut b) = (Visitor::new(&demo, "192.0.2.1"), Visitor::new(&demo, "192.0.2.2"));
+    a.enter().await;
+    b.enter().await;
+    let shown = |reply: &Reply| {
+        assert_eq!((reply.status.as_u16(), reply.headers["content-type"].to_str().unwrap()), (200, "image/jpeg"));
+        let picture = image::load_from_memory(&reply.bytes).unwrap();
+        (picture.width(), picture.height())
+    };
+    let page = a.get("/v1/content/images").await.body;
+    assert_eq!(page["largest"], 5_000_000);
+    let library = page["images"].as_array().unwrap().clone();
+    assert!(!library.is_empty());
+    for i in &library {
+        let size = (i["width"].as_u64().unwrap() as u32, i["height"].as_u64().unwrap() as u32);
+        for width in [320, 1600] {
+            assert_eq!(shown(&a.get(&format!("/v1/content/images/{}/{width}", i["id"].as_str().unwrap())).await), size);
+        }
+    }
+    // As a website shows it, on a page that is published.
+    let pages = a.get("/v1/content?kind=page").await.body["items"].as_array().unwrap().clone();
+    let picture = pages.iter().find_map(|p| p["image"].as_str()).unwrap().to_string();
+    for visitor in [&mut a, &mut b] {
+        shown(&visitor.get(&format!("/v1/published/images/{picture}/800")).await);
+    }
+    // They are read from the program, so none of them is a file.
+    let harbor::files::Files::Folder(folder) = &main.files else { unreachable!() };
+    assert!(!folder.join("images").exists());
+
+    // One of their own is kept, for them alone.
+    let mut own = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(40, 20, image::Rgb([12, 90, 90])).write_to(&mut own, image::ImageFormat::Png).unwrap();
+    let own = own.into_inner();
+    let ask = |size: usize| json!({ "name": "mine.png", "size": size, "alt": "A lane marker" });
+    let made = a.send("POST", "/v1/content/images", ask(own.len())).await;
+    assert_eq!(made.status, 201, "{:?}", made.body);
+    assert_eq!(a.raw("PUT", made.body["url"].as_str().unwrap(), "application/octet-stream", own).await.status, 204);
+    let mine = format!("/v1/content/images/{}", id(&made));
+    let done = a.send("POST", &format!("{mine}/finish"), json!({})).await;
+    assert_eq!(done.status, 200, "{:?}", done.body);
+    assert_eq!(shown(&a.get(&format!("{mine}/320")).await), (40, 20));
+    assert_eq!(b.get(&format!("{mine}/320")).await.status, 404);
+    assert_eq!(b.get("/v1/content/images").await.body["images"].as_array().unwrap().len(), library.len());
+
+    // A copy takes ten small ones and no more.
+    assert_eq!(a.send("POST", "/v1/content/images", ask(5_000_001)).await.status, 422);
+    for _ in 1..10 {
+        assert_eq!(a.send("POST", "/v1/content/images", ask(100)).await.status, 201);
+    }
+    assert_eq!(a.send("POST", "/v1/content/images", ask(100)).await.status, 409);
+    assert_eq!(b.send("POST", "/v1/content/images", ask(100)).await.status, 201);
     end(&main).await;
 }
 
@@ -419,17 +478,15 @@ async fn a_made_up_address_gets_nobody_more_copies(pool: PgPool) {
     keep(&main, &small, true).await.unwrap();
     let demo = Demo::new(main.clone(), small, 2, 4);
     let mut states = Vec::new();
-    // The last two are what the edge and the gateway add.
-    for sent in
-        ["192.0.2.1, 198.51.100.7", "10.0.0.1, 192.0.2.1, 198.51.100.7", "192.0.2.2, 10.0.0.2, 192.0.2.1, 198.51.100.7", "192.0.2.1, 192.0.2.2, 198.51.100.7"]
-    {
+    // The edge writes the first over whatever a visitor sent. The second is a visitor's own idea.
+    for (edge, sent) in [("192.0.2.1", "192.0.2.1"), ("192.0.2.1", "10.0.0.1"), ("::ffff:192.0.2.1", "192.0.2.2"), ("192.0.2.2", "192.0.2.1")] {
         let mut r = Request::post("/v1/demo")
             .header("x-harbor-request", "1")
             .header("x-forwarded-for", sent)
-            .header("x-harbor-address", "10.0.0.9")
+            .header("x-harbor-address", edge)
             .body(Body::empty())
             .unwrap();
-        let from = Address::behind_the_edge(r.headers(), Some("198.51.100.7"));
+        let from = Address::the_edge_says(r.headers());
         r.extensions_mut().insert(from);
         states.push(front::router(demo.clone()).oneshot(r).await.unwrap().status().as_u16());
     }
@@ -475,7 +532,8 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     .await
     .unwrap();
     a.extra = key();
-    let paid = a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored", "more_than_owed": true })).await;
+    let paid =
+        a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored", "more_than_owed": true, "again": true })).await;
     assert_eq!((paid.status.as_u16(), &paid.body["state"], &paid.body["taken_minor"]), (201, &json!("paid"), &json!(1234)), "{}", paid.body);
     let payment = id(&paid);
     a.extra = key();
@@ -536,7 +594,8 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     sqlx::query(add).bind(stripe).bind(club).execute(&of_a.pool).await.unwrap();
     sqlx::query("UPDATE billing.payment_method SET provider = 'stripe' WHERE account_id = $1 AND is_default").bind(account).execute(&of_a.pool).await.unwrap();
     a.extra = key();
-    let missed = a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored", "more_than_owed": true })).await;
+    let missed =
+        a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored", "more_than_owed": true, "again": true })).await;
     assert_eq!((missed.status.as_u16(), &missed.body["state"], &missed.body["taken_minor"]), (201, &json!("missed"), &Value::Null), "{}", missed.body);
     assert!(missed.body["decline_text"].as_str().unwrap().contains("only the pretend provider"), "{}", missed.body);
     assert_eq!(stored(&main).len(), files.len());
@@ -721,12 +780,12 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     for (name, asks, body) in &table {
         let asks = if let PersonOnly(inside) = asks { &**inside } else { asks };
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
-        // What a club decides about its billing asks for the same, and can be tried in a copy.
-        if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _)) || path.starts_with("/v1/clubs/") {
-            continue;
-        }
-        // So can a move, card readers and the test of a connection.
-        if ["/v1/moves/", "/v1/terminals/", "/v1/billing/"].iter().any(|of| path.starts_with(of)) {
+        // What a club decides about its billing and its move asks for the same, and can be tried in a copy. So can a
+        // new club, card readers and the test of a connection.
+        if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _))
+            || ["/v1/clubs/", "/v1/moves/", "/v1/terminals/", "/v1/billing/"].iter().any(|of| path.starts_with(of))
+            || *name == "addClub"
+        {
             continue;
         }
         // Things that are there, so that only the demo itself can be what refuses.
@@ -744,7 +803,8 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {
             read += 1;
-            assert_eq!(reply.status, 200, "{name}: {}", reply.body);
+            // A demo is run by nobody else, so there is nobody to let in.
+            assert_eq!(reply.status, if *name == "readHelp" { 404 } else { 200 }, "{name}: {}", reply.body);
         } else {
             refused += 1;
             assert_eq!(reply.status, 403, "{name}: {}", reply.body);

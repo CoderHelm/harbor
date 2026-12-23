@@ -36,6 +36,8 @@ pub struct Money {
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct PublicPlan {
     pub id: Uuid,
+    /// The published version these words and terms came from. The same id always means the same ones.
+    pub version_id: Uuid,
     #[schema(example = "Family")]
     pub name: String,
     pub description: Option<String>,

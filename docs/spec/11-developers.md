@@ -116,6 +116,8 @@ Notes by staff, health notes, categories, blocks and their reasons, old ids, oth
 
 Every answer says where the caller stands with `RateLimit` and `RateLimit-Policy`. One over the limit gets `429` with `Retry-After`. Counts are kept in the database, since there may be many copies of the API function. The caller's network address is kept only as a hash and is cleared within a day.
 
+On a [server with many teams](09-hosted-clubs.md) each team has its own keys, sites and counts, and they work only at that team's address. Members cannot sign in there yet. A team that is put back from a copy keeps the keys it has now, and its members sign in again.
+
 ## Shape of the API
 
 The [rules for every route](04-api-and-events.md) hold here too: problem details for errors, `Idempotency-Key` on changes, `If-Match` on records with a version, `limit` and `after` with `next` for lists. The two token routes also carry the `error` field that OAuth libraries look for.
@@ -133,7 +135,8 @@ The routes here hold the rules about who may do what. What a class, a price or a
 
 | Function | Answered by |
 | --- | --- |
-| `plans`, `quote`, `join` | catalog and memberships |
+| `plans` | the published plans, in `developer/shelf.rs`. `version_id` says which version somebody saw |
+| `quote`, `join` | memberships and billing |
 | `timetable`, `bookings`, `book`, `cancel_booking` | schedule |
 | `options`, `preview_change`, `change` | memberships |
 | `papers`, `sign_link` | documents |
@@ -165,9 +168,11 @@ Sending the code by email is one function, `send_code` in `developer/mail.rs`, w
 - That page shows a way back to the address the app gave, which was checked against the app's own addresses when the link was made.
 - Paying this way stores no card. The member adds one for the next month on a page of its own.
 
-Which plans a club sells online, and at what price, is behind the trait `Shelf`. Until the catalog answers it, `plans`, `quote` and `join` return `not_ready`.
+The plans are the ones published and in effect at the club that day, behind the trait `Shelf`. The purchase keeps the version it was sold from. The price is the one everybody gets. When the desk would ask another price of this person, such as an offer for families, joining online is refused and leads to the club.
 
-Until a module answers, its routes return `501` with the type `not_ready`. For trying the elements, `harbor serve --sample-parts` answers with invented classes, prices and bills. `harbor serve --sample-shop` sells every plan with real bills at clubs that only have the pretend provider, to try how joining and paying go.
+Nobody can join online yet: a member has to be able to store a card with the first payment, and that is not built.
+
+Until a module answers, its routes return `501` with the type `not_ready`. For trying the elements, `harbor serve --sample-parts` answers with invented classes, prices and bills. `harbor serve --sample-shop` sells every published plan with a price, with real bills at clubs that only have the pretend provider, to try how joining and paying go.
 
 ## The packages
 

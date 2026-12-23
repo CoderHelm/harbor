@@ -115,6 +115,10 @@ jobs:
           psql "$DATABASE_URL" -qc "CREATE DATABASE harbor_demo"
           DATABASE_URL="${DATABASE_URL%/*}/harbor_demo" HARBOR_FILES="$RUNNER_TEMP/demo-files" ./target/debug/harbor serve --demo --listen 127.0.0.1:4617 > "$RUNNER_TEMP/demo.log" 2>&1 &
           curl --retry 90 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4617/v1/health
+          psql "$DATABASE_URL" -qc "CREATE DATABASE harbor_teams"
+          export HARBOR_TEAMS_FILES="$RUNNER_TEMP/teams-files"
+          DATABASE_URL="${DATABASE_URL%/*}/harbor_teams" HARBOR_FILES="$HARBOR_TEAMS_FILES" ./target/debug/harbor serve --teams teams.localhost:4627 --sign-up https://example.com/terms --listen 127.0.0.1:4627 > "$RUNNER_TEMP/teams.log" 2>&1 &
+          curl --retry 90 --retry-delay 1 --retry-connrefused -fsS -H "Host: teams.localhost:4627" http://127.0.0.1:4627/v1/health
           npm --prefix web test
       - name: A purchase from the site to the bill, in a browser
         run: |
@@ -133,9 +137,17 @@ jobs:
           path: web/shots
           retention-days: 7
           if-no-files-found: ignore
+      - name: What the browser did
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: traces
+          path: web/test-results
+          retention-days: 7
+          if-no-files-found: ignore
       - name: What Harbor said
         if: failure()
-        run: tail -n 200 "$RUNNER_TEMP/harbor.log" "$RUNNER_TEMP/demo.log" "$RUNNER_TEMP/shop.log"
+        run: tail -n 200 "$RUNNER_TEMP/harbor.log" "$RUNNER_TEMP/demo.log" "$RUNNER_TEMP/teams.log" "$RUNNER_TEMP/shop.log"
 
   packages:
     name: Client and elements

@@ -229,6 +229,8 @@ test("a page without React has the same elements from one script", async ({ page
     return [getComputedStyle(inside).fontSize, getComputedStyle(document.querySelector("main > h2")!).fontSize];
   });
   expect(sizes).toEqual(["16px", "21px"]);
+  // Late in the evening at the club every class of today has begun.
+  await page.getByRole("button", { name: "Later" }).click();
   await page.getByRole("button", { name: /^Book / }).first().click();
   await expect(page.getByLabel("Email")).toBeVisible();
 });

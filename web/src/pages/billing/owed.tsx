@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
-import { useClub } from "../../club";
+import { useClub, useToday } from "../../club";
 import { date, dayOf, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Facts, Failed, Field, List, Loading, Menu, MoneyField, Page, Problem, SidePanel, toast, Views } from "../../ui";
 import { useSession } from "../../session";
@@ -37,7 +37,7 @@ export function Owed() {
         <List label="Owed" first="Payer" rows={debts} id={(d) => d.id} name={(d) => d.payer ?? "Unknown"} sub={(d) => (club ? `Since ${date(d.opened_on)}` : d.club)} open={(d) => setOpen(d.id)} current={open} old={q.isPlaceholderData}
           more={q.data.count > debts.length && limit < 200 ? { busy: q.isFetching, load: () => setLimit(200) } : undefined} columns={[
             { name: "What happened", cell: (d) => <>{happened(d)}{d.promised_on ? <small>Promised for {date(d.promised_on)}</small> : d.promises_broken > 0 && <small>{many(d.promises_broken, "promise")} not kept</small>}</> },
-            { name: "Next", cell: (d) => <>{d.needs_person ? "Call" : d.next_action ? next[d.next_action] : "Nothing planned"}{!d.needs_person && d.next_on && <small>{date(d.next_on)}</small>}</> },
+            { name: "Next", cell: (d) => <>{d.needs_person ? "Call" : d.next_action ? next[d.next_action] : "Nothing planned"}{d.needs_person ? d.cannot_charge && <small>{d.cannot_charge}</small> : d.next_on && <small>{date(d.next_on)}</small>}</> },
             { name: "Late", right: true, cell: (d) => late(d.days) },
             { name: "Owes", right: true, phone: true, cell: (d) => money(d.due_minor, d.currency) },
           ]} />
@@ -74,7 +74,7 @@ function OneDebt({ debt: d, onClose }: { debt: Debt; onClose: () => void }) {
       <Facts rows={[
         ["What happened", <>{happened(d)}{d.last_at && <small>{date(dayOf(d.last_at))}</small>}</>], ["Tried", many(d.tries, "time")], ["Since", `${date(d.opened_on)}, ${d.days ? many(d.days, "day") : "today"}`], ["Pays with", d.method ?? <Problem>Nothing stored</Problem>],
         ["Promised", d.promised_on && <>{date(d.promised_on)}{d.promised_minor ? `, ${money(d.promised_minor, d.currency)}` : ""}{d.promise_note && <small>{d.promise_note}</small>}</>], ["Not kept", d.promises_broken > 0 && many(d.promises_broken, "promise")],
-        ["Next", d.needs_person ? "Call" : d.next_action && <>{next[d.next_action]}{d.next_on && <small>{date(d.next_on)}</small>}</>], ["Blocked", d.blocked_since && `Since ${date(d.blocked_since)}`], ["Club", d.club],
+        ["Next", d.needs_person ? <>Call{d.cannot_charge && <small>{d.cannot_charge}</small>}</> : d.next_action && <>{next[d.next_action]}{d.next_on && <small>{date(d.next_on)}</small>}</>], ["Blocked", d.blocked_since && `Since ${date(d.blocked_since)}`], ["Club", d.club],
       ]} />
       {asking === "pay" && account.data && <TakePayment account={account.data} amount={d.due_minor} onClose={() => setAsking(undefined)} />}
       {asking === "promise" && <PayBy debt={d} onClose={() => setAsking(undefined)} />}
@@ -94,12 +94,13 @@ function Decide({ debt: d, off }: { debt: Debt; off: Off }) {
 }
 
 function PayBy({ debt: d, onClose }: { debt: Debt; onClose: () => void }) {
+  const today = useToday(d.club_id);
   const [on, setOn] = useState<string | null>(null), [minor, setMinor] = useState<number | null>(d.due_minor), [note, setNote] = useState("");
   const save = useDo((_: void, key) => ask(api.POST("/v1/billing/debts/{id}/promise", { params: { path: { id: d.id } }, headers: key, body: { on, amount_minor: minor, note: note.trim() || null } })), () => { toast("Promise saved."); onClose(); });
   return (
     <Dialog title="Promise to pay" onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!save.isPending && on) save.mutate(); }}>
-        <div className="two"><DateField label="By" value={on} onChange={setOn} error={wrong(save.error, "on")} hint="Nothing else happens until then." /><MoneyField label="Amount" currency={d.currency} value={minor} onChange={setMinor} error={wrong(save.error, "amount_minor")} /></div>
+        <div className="two"><DateField label="By" from={today} value={on} onChange={setOn} error={wrong(save.error, "on")} hint="Nothing else happens until then." /><MoneyField label="Amount" currency={d.currency} value={minor} onChange={setMinor} error={wrong(save.error, "amount_minor")} /></div>
         <Field label="Note" optional value={note} onChange={(e) => setNote(e.target.value)} />
         <Wrong error={save.error} fields={["on", "amount_minor"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!on}>Save promise</Button></footer>
