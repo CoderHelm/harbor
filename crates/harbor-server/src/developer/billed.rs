@@ -317,7 +317,7 @@ async fn after_it(db: &mut PgConnection, payer: &Payer, life: &Life, sold: &Sold
 /// Makes a link to Harbor's own page to pay or to store a way to pay, and remembers where the payer came from.
 async fn page(tx: &mut PgConnection, by: &Asker<'_>, payer: &Payer, purpose: PaymentPurpose, return_url: &str, buys: Option<Uuid>) -> Result<Page> {
     let harbor = at_home(by.harbor)?;
-    let stopped: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.club_settings WHERE club_id = $1 AND pages_stopped_until > now())")
+    let stopped: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.pages_stopped WHERE club_id = $1 AND until > now())")
         .bind(payer.club_id)
         .fetch_one(&mut *tx)
         .await?;

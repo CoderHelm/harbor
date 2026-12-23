@@ -91,7 +91,13 @@ pub async fn club(db: &mut PgConnection, id: Uuid) -> Result<Club> {
                 .await?;
         }
     }
-    let settings = sqlx::query_as("SELECT * FROM billing.club_settings WHERE club_id = $1").bind(id).fetch_one(db).await?;
+    let settings = sqlx::query_as(
+        "SELECT legal_name, address, tax_number, invoice_note, invoice_prefix, credit_prefix, terms_days, prices_include_tax, default_ledger_code, default_tax, fee_ledger_code, fee_tax,
+           refund_limit_minor, approve_runs, grace_days, version FROM billing.club_settings WHERE club_id = $1",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?;
     Ok(Club { id, name, country, currency, today: today(&zone), settings })
 }
 

@@ -7,19 +7,28 @@ $$;
 
 -- Memberships and stored cards that come from another system are still charged there, also when
 -- nobody has planned a move. A club that Harbor bills already goes on being billed by it.
-CREATE FUNCTION billing.brought_over() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
+CREATE FUNCTION billing.still_charged_there(memberships uuid[], methods uuid[]) RETURNS void LANGUAGE sql AS $$
   INSERT INTO platform.run_by (id, club_id, area, runner)
     SELECT gen_random_uuid(), c.club_id, 'payments', 'there'
     FROM (
-      SELECT m.club_id FROM added n JOIN memberships.membership m ON m.id = n.target_id WHERE n.file = 'memberships' AND n.source <> 'harbor'
-      UNION SELECT a.club_id FROM added n JOIN billing.payment_method p ON p.id = n.target_id JOIN billing.account a ON a.id = p.account_id WHERE n.file = 'payment_methods' AND n.source <> 'harbor'
+      SELECT m.club_id FROM memberships.membership m WHERE m.id = ANY(memberships)
+      UNION SELECT a.club_id FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id WHERE p.id = ANY(methods)
     ) c
     WHERE NOT EXISTS (SELECT 1 FROM billing.run r WHERE r.club_id = c.club_id AND r.kind = 'bill' AND r.state IN ('running', 'paused', 'done'))
-    ON CONFLICT DO NOTHING;
+    ON CONFLICT DO NOTHING
+$$;
+CREATE FUNCTION billing.brought_over() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM billing.still_charged_there(
+    (SELECT array_agg(target_id) FROM added WHERE file = 'memberships' AND source <> 'harbor'),
+    (SELECT array_agg(target_id) FROM added WHERE file = 'payment_methods' AND source <> 'harbor'));
   RETURN NULL;
 END $$;
 CREATE TRIGGER brought_over AFTER INSERT ON platform.import_record REFERENCING NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION billing.brought_over();
+-- the same for what was brought over before
+SELECT billing.still_charged_there(
+  (SELECT array_agg(target_id) FROM platform.import_record WHERE file = 'memberships' AND source <> 'harbor'),
+  (SELECT array_agg(target_id) FROM platform.import_record WHERE file = 'payment_methods' AND source <> 'harbor'));
 
 ALTER TABLE billing.payment_method
   ADD COLUMN last_four text CHECK (last_four ~ '^[0-9]{4}$'),
@@ -160,9 +169,15 @@ ALTER TABLE billing.run_item ADD COLUMN method_id uuid REFERENCES billing.paymen
 ALTER TABLE billing.run_item ADD COLUMN held_back boolean NOT NULL DEFAULT false;
 -- the club's day, for a charge nobody pressed a button for
 ALTER TABLE billing.payment ADD COLUMN tried_on date;
+UPDATE billing.payment p SET tried_on = (p.created_at AT TIME ZONE c.time_zone)::date FROM platform.club c
+  WHERE c.id = p.club_id AND p.cause IN ('run', 'retry', 'installment');
 CREATE INDEX payment_tried_on ON billing.payment (account_id, tried_on) WHERE tried_on IS NOT NULL;
--- no page to pay on is opened before then
-ALTER TABLE billing.club_settings ADD COLUMN pages_stopped_until timestamptz;
+-- Until when no page to pay on is opened at a club. Not in billing.club_settings, which the release before
+-- this one reads whole: it may be at work while this is applied, and could not read the changed table.
+CREATE TABLE billing.pages_stopped (
+  club_id uuid PRIMARY KEY REFERENCES platform.club (id),
+  until   timestamptz NOT NULL
+);
 ALTER TABLE billing.run_item DROP CONSTRAINT run_item_run_id_account_id_key;
 ALTER TABLE billing.run_item ADD CONSTRAINT run_item_once UNIQUE NULLS NOT DISTINCT (run_id, account_id, method_id);
 
@@ -247,6 +262,15 @@ CREATE TABLE billing.payment_failure (
 CREATE INDEX payment_failure_account ON billing.payment_failure (account_id, created_at DESC);
 CREATE INDEX payment_failure_method ON billing.payment_failure (method_id, created_at DESC);
 
+-- What failed or was taken back while Harbor kept only the payment, until it is read by the same rules
+-- as what fails now. Nobody charges these ways to pay before that.
+CREATE VIEW billing.unread_failure AS
+  SELECT p.id AS payment_id, p.account_id, p.method_id, p.how, d.state AS dispute, p.decline_code, coalesce(d.updated_at, p.settled_at, p.created_at) AS happened_at
+  FROM billing.payment p LEFT JOIN LATERAL (
+    SELECT x.state, x.updated_at FROM billing.dispute x WHERE x.payment_id = p.id AND x.state <> 'won' ORDER BY x.state = 'open' DESC, x.updated_at DESC LIMIT 1) d ON true
+  WHERE p.cause <> 'history' AND (d.state IS NOT NULL OR (p.state = 'declined' AND p.method_id IS NOT NULL))
+    AND NOT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id);
+
 -- The first of the debits that were tried for the same debt.
 ALTER TABLE billing.payment ADD COLUMN retry_of uuid REFERENCES billing.payment (id);
 CREATE INDEX payment_retry ON billing.payment (retry_of) WHERE retry_of IS NOT NULL;
@@ -260,6 +284,8 @@ $$;
 
 -- The provider's number for a payment that somebody found there, while its notice has not come.
 ALTER TABLE billing.payment ADD COLUMN found_ref text;
+-- since when a person has to find out what became of it. Other programs are told once
+ALTER TABLE billing.payment ADD COLUMN hangs_since timestamptz;
 
 -- Whether nothing is charged by itself until a person allows it. A payment that somebody let go of may
 -- have been taken after all, so it holds back every way its payer has to pay.
@@ -274,6 +300,9 @@ $$;
 CREATE FUNCTION billing.why_not(payer uuid, method uuid, asked_for text) RETURNS text LANGUAGE plpgsql STABLE AS $$
 DECLARE m billing.payment_method; first billing.payment;
 BEGIN
+  IF EXISTS (SELECT 1 FROM billing.unread_failure u WHERE u.account_id = payer AND u.method_id = method) THEN
+    RETURN 'unread';
+  END IF;
   SELECT * INTO m FROM billing.payment_method x WHERE x.id = method;
   IF m.finished IS NOT NULL THEN
     RETURN m.finished;
@@ -347,11 +376,25 @@ CREATE FUNCTION billing.needs_person(d billing.debt_case) RETURNS boolean LANGUA
           AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done x WHERE x.case_id = d.id AND x.step_id = s.id)))))
 $$;
 
+-- One try a day is made by itself. Runs for two months can be on one day, so a run only minds one that
+-- was paid when it was for something else.
+CREATE FUNCTION billing.tried_today(payer uuid, method uuid, club uuid, asked_for text, item uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT asked_for IN ('run', 'retry', 'installment') AND EXISTS (
+    SELECT 1 FROM billing.payment p WHERE p.account_id = payer AND p.method_id = method AND p.tried_on = billing.today(club)
+      AND (asked_for <> 'run' OR p.cause <> 'run' OR p.state <> 'paid' OR EXISTS (SELECT 1 FROM billing.run_item WHERE id = item AND held_back)))
+$$;
+
+-- Whoever charges has asked before. If it changed since, or the release before this one asks, which does
+-- not know these rules, the charge is not saved, and an unsaved charge is never sent. An error would
+-- stop the whole run of that release.
 CREATE FUNCTION billing.within_the_limits() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE why text := billing.why_not(NEW.account_id, NEW.method_id, NEW.cause);
 BEGIN
-  IF why IS NOT NULL THEN
-    RAISE EXCEPTION 'the way to pay % may not be charged: %', NEW.method_id, why;
+  IF billing.why_not(NEW.account_id, NEW.method_id, NEW.cause) IS NOT NULL
+    OR billing.tried_today(NEW.account_id, NEW.method_id, NEW.club_id, NEW.cause, NEW.run_item_id) THEN
+    RETURN NULL;
+  END IF;
+  IF NEW.cause IN ('run', 'retry', 'installment') THEN
+    NEW.tried_on := billing.today(NEW.club_id);
   END IF;
   IF NEW.cause <> 'run' THEN
     NEW.retry_of := billing.first_try(NEW.account_id, NEW.method_id);
