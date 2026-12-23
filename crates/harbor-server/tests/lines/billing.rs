@@ -9,7 +9,7 @@ use super::common::Browser;
 use super::{Walk, id};
 
 pub async fn walk(w: &mut Walk) {
-    let town = club(w.app.clone(), "lines", &["good", "good", "stolen", "timeout", "", "good", "stolen"]).await;
+    let town = club(w.app.clone(), "lines", &["good", "good", "declined", "timeout", "", "good", "stolen"]).await;
     settings(w, &town).await;
     splits(w, &town).await;
     let last_month = month().0 - Days::new(3);
@@ -136,6 +136,8 @@ async fn owed(w: &mut Walk, town: &World) {
     let (first, second) = (debt(w, 2).await, debt(w, 6).await);
     let soon = harbor::billing::settings::today("America/New_York") + Days::new(5);
     w.does("promiseToPay", &[&first], json!({ "on": soon, "note": "After payday" })).await;
+    // A card is charged once a day.
+    w.sql("UPDATE billing.payment SET tried_on = tried_on - 1 RETURNING id::text").await;
     w.does("chargeDebt", &[&first], json!({})).await;
     for (debt, approve) in [(first, true), (second, false)] {
         let asked = w.does("askToWriteOff", &[&debt], json!({ "reason": "Moved abroad" })).await;

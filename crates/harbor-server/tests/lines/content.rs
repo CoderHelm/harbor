@@ -52,7 +52,7 @@ async fn image(w: &mut Walk) {
     let bytes = out.into_inner();
     let sent = w.admin.post("/v1/content/images", json!({ "name": "pool.png", "size": bytes.len(), "alt": "The pool" })).await;
     let image: Uuid = id(&sent.body).parse().unwrap();
-    w.app.files.put(&format!("images/incoming/{image}"), bytes).await.unwrap();
+    w.app.files.put(&format!("imports/images/{image}"), bytes).await.unwrap();
     w.does("finishImage", &[&image.to_string()], Value::Null).await;
     w.does("changeImage", &[&image.to_string()], json!({ "alt": "The pool in the morning" })).await;
 }

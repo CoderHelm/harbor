@@ -1485,7 +1485,7 @@ async fn a_payment_somebody_found_at_the_provider_waits_for_its_notice(pool: PgP
     r.nights(3).await;
     assert_eq!((r.at_reader().await.1.as_str(), r.at_reader().await.2), ("paid", None));
     assert_eq!((r.charged(), r.owes().await), (PRICE, 0));
-    let kept = "SELECT count(*) FROM platform.audit_log WHERE action IN ('payment.found_there', 'payment.not_found_there') AND after ->> 'reason' IS NOT NULL";
+    let kept = "SELECT count(*) FROM platform.audit_log WHERE action IN ('payment.found_there', 'payment.not_found_there') AND EXISTS (SELECT 1 FROM platform.audit_private p WHERE p.line_id = audit_log.id AND p.after ->> 'reason' IS NOT NULL)";
     assert_eq!(r.m.number(kept).await, 3);
     assert_eq!(r.m.ask("POST", &format!("{path}/found"), found(json!("DESK2"))).await.status, StatusCode::CONFLICT, "nothing waits any more");
 }
@@ -1522,7 +1522,7 @@ async fn a_person_lets_go_of_a_payment_nobody_answers_for(pool: PgPool) {
     let owed = r.owes().await;
     assert_eq!(r.m.done("POST", &path, go(true)).await["state"], "missed");
     assert_eq!(r.m.ask("POST", &path, go(true)).await.status, StatusCode::CONFLICT, "nothing waits any more");
-    assert_eq!(r.m.number("SELECT count(*) FROM platform.audit_log WHERE action = 'payment.let_go' AND after ->> 'reason' IS NOT NULL").await, 1);
+    assert_eq!(r.m.number("SELECT count(*) FROM platform.audit_log WHERE action = 'payment.let_go' AND EXISTS (SELECT 1 FROM platform.audit_private p WHERE p.line_id = audit_log.id AND p.after ->> 'reason' IS NOT NULL)").await, 1);
     r.charges_nothing_by_itself().await;
     assert_eq!((r.charged(), r.owes().await), (0, owed));
 

@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use super::adyen_help::{Fake, files, moved};
 use super::billing_help::{club, month, paid};
+use super::walk_moves::taken_on;
 use super::{Walk, id};
 
 const PRICE: i64 = 12_900;
@@ -125,12 +126,14 @@ async fn moving(w: &mut Walk) {
     // Nothing was heard of what the old system charges, and somebody lets it move all the same.
     w.sql("DELETE FROM billing.provider_notice RETURNING notice_id").await;
     let accept = json!({ "note": "We compare the payouts", "accept": [{ "problem": "old_charges_unseen" }] });
-    let made = w.does("acceptSwitchExceptions", &[&here], accept.clone()).await;
-    w.does("withdrawSwitchException", &[&id(&made[0])], json!({})).await;
     let made = w.does("acceptSwitchExceptions", &[&here], accept).await;
+    w.does("withdrawSwitchException", &[&id(&made[0])], json!({})).await;
+    let open = m.get(&m.at("moving/open")).await;
+    let made = w.does("acceptSwitchExceptions", &[&here], json!({ "note": "We compare the payouts", "accept": taken_on(&open) })).await;
+    let unseen = made.as_array().into_iter().flatten().find(|e| e["problem"] == "old_charges_unseen").cloned().unwrap_or_default();
     let moved = m.take_over().await;
     assert!(moved.status.is_success(), "{}", moved.body);
-    w.does("settleUnseenCharges", &[&id(&made[0])], json!({ "reason": "It is turned off for good" })).await;
+    w.does("settleUnseenCharges", &[&id(&unseen)], json!({ "reason": "It is turned off for good" })).await;
     let old = m.get(&m.at("moving/payments")).await["payments"][0]["id"].as_str().unwrap().to_string();
     w.does("takeOnOldPayment", &[&old], json!({})).await;
 

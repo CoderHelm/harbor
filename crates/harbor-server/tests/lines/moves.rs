@@ -131,6 +131,12 @@ async fn some_first(w: &mut Walk, bay: &str) {
     }
 }
 
+/// Everything that is open about payments, to be taken on by name.
+pub fn taken_on(open: &Value) -> Vec<Value> {
+    let one = |o: &Value| json!({ "problem": o["problem"], "account_id": o["account_id"], "membership_id": o["membership_id"] });
+    open.as_array().into_iter().flatten().map(one).collect()
+}
+
 async fn the_club(w: &mut Walk, bay: &str) {
     let membership = known(w, "memberships", "m3").await;
     let (cy, foods) = (known(w, "people", "cy").await, id(&w.does("addCompany", &[], json!({ "name": "Bay Foods" })).await));
@@ -158,6 +164,9 @@ async fn the_club(w: &mut Walk, bay: &str) {
     w.does("sayWhoBilled", &[bay, &turn], said(&Value::Null, Value::Null)).await;
     w.does("sayWhoBilled", &[bay, &turn], said(&due["to"], json!([fay]))).await;
     let payers = w.admin.get(&format!("{path}/payers")).await.body.as_array().map_or(0, Vec::len);
+    let club = w.sql(&format!("SELECT club_id::text FROM platform.move WHERE id = '{bay}'")).await;
+    let open = w.admin.get(&format!("/v1/clubs/{club}/moving/open?turn={turn}")).await.body;
+    w.does("acceptSwitchExceptions", &[&club], json!({ "accept": taken_on(&open), "turn": turn, "note": "They pay at the desk" })).await;
     w.does("confirmOffBilling", &[bay, &turn], json!({ "payers": payers })).await;
     let parts = w.admin.get(&format!("/v1/moves/{bay}/parts")).await.body;
     let part = |n: usize| parts[n]["id"].as_str().map_or(Uuid::nil().to_string(), Into::into);

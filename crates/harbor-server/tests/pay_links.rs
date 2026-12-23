@@ -281,7 +281,7 @@ async fn no_answer_for_hours_lets_go_of_nobody_until_a_person_has_looked(pool: P
     assert_eq!((tries(&w).await, w.provider_took().await), (before, 0));
     w.done("POST", &format!("/v1/billing/failures/{page}"), json!({ "action": "allow", "reason": "It was never paid" })).await;
     assert_eq!(w.number(held).await, 0);
-    let kept = w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'payment.let_go' AND $1::uuid IS NOT NULL AND after ->> 'reason' IS NOT NULL AND (after ->> 'amount_minor')::bigint > 0").await;
+    let kept = w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'payment.let_go' AND $1::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM platform.audit_private p WHERE p.line_id = audit_log.id AND p.after ->> 'reason' IS NOT NULL) AND (after ->> 'amount_minor')::bigint > 0").await;
     assert_eq!(kept, 1);
     w.sound().await;
 }

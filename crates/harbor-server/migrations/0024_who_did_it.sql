@@ -94,8 +94,10 @@ BEGIN
 END $$;
 
 -- Who gave a role, and when.
-ALTER TABLE platform.role_grant ADD COLUMN given_by jsonb, ADD COLUMN given_at timestamptz NOT NULL DEFAULT now();
-UPDATE platform.role_grant SET given_at = created_at;
+ALTER TABLE platform.role_grant ADD COLUMN given_by jsonb, ADD COLUMN given_at timestamptz;
+-- An update of the rows would ask for an administrator, and not every installation has one yet.
+ALTER TABLE platform.role_grant ALTER COLUMN given_at TYPE timestamptz USING created_at;
+ALTER TABLE platform.role_grant ALTER COLUMN given_at SET DEFAULT now(), ALTER COLUMN given_at SET NOT NULL;
 
 -- How often the same was refused to the same caller in an hour. The line is written the first time only.
 CREATE TABLE platform.refusal (

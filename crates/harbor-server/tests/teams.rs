@@ -1051,7 +1051,7 @@ async fn support_comes_in_only_when_let_in_and_can_change_nothing(pool: PgPool) 
     assert_eq!(but_the_log(everything(&s.app("tidewater").await.pool).await), but_the_log(before));
 
     // It is in the activity, and among the staff there is nobody to give a role to.
-    let log = a.get("/v1/audit-log").await.body.to_string();
+    let log = format!("{}{}", a.get("/v1/audit-log?what=access%20give").await.body, a.get("/v1/audit-log?what=signin").await.body);
     assert!(log.contains("Let support in to look") && log.contains("Came in to help") && log.contains("Robin"), "{log}");
     assert!(!a.get("/v1/staff").await.body.to_string().contains("Harbor support"));
     let (support,): (Uuid,) = sqlx::query_as("SELECT id FROM platform.staff_user WHERE support").fetch_one(&s.app("tidewater").await.pool).await.unwrap();
