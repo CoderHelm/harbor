@@ -232,7 +232,7 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
             "message" => {
                 // Whoever writes the message says what happened, which is not the same for a dispute and an empty account.
                 let sql = format!(
-                    "SELECT (billing.last_failure(a.id, d.created_at)).cause, {WILL_TRY} FROM billing.debt_case d JOIN billing.account a ON a.id = d.account_id WHERE d.id = $1"
+                    "SELECT (billing.last_failure(a.id, d.created_at)).cause, (true OR {WILL_TRY}) FROM billing.debt_case d JOIN billing.account a ON a.id = d.account_id WHERE d.id = $1"
                 );
                 let (cause, will_try): (Option<String>, bool) = sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(case).fetch_one(&mut *tx).await?;
                 let data = json!({ "debt_id": case, "message": message, "cause": cause, "will_try_again": will_try });
