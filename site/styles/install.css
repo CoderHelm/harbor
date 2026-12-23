@@ -17,12 +17,12 @@
 .install-page .answer input { flex: none; width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--main); }
 .install-page .answer b, .install-page .answer span span { display: block; } .install-page .answer b { line-height: 24px; } .install-page .answer span span { font-size: 15px; line-height: 23px; color: var(--quiet); }
 .install-page .more { margin-top: 24px; } .install-page .more.row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-.install-page .field label { display: block; font-weight: 500; font-size: 15px; line-height: 24px; color: var(--ink); }
+.install-page .field { padding: 0; border: 0; } .install-page .field label { display: block; font-weight: 500; font-size: 15px; line-height: 24px; color: var(--ink); }
 .install-page .field p { font-size: 15px; line-height: 23px; color: var(--quiet); } .install-page .field p.wrong { color: var(--red); } .install-page .field p.wrong:not(:empty) { margin-top: 6px; }
 .install-page :is(input[type="text"], select) { width: 100%; height: 44px; margin-top: 8px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 7px; background: var(--page); color: var(--ink); font: inherit; font-size: 16px; }
 .install-page input::placeholder { color: var(--quiet); } .install-page input[aria-invalid] { border-color: var(--red); } .install-page input[readonly] { background: var(--soft); }
 .install-page .note { margin-top: 16px; font-size: 15px; line-height: 23px; }
-.install-page [hidden] { display: none; }
+.install-page [hidden] { display: none !important; }
 .install-page form:has([name="address"][value="aws"]:checked) .host { display: none; }
 
 .install-page aside { position: sticky; top: calc(var(--head) + 24px); padding: 28px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }

@@ -262,7 +262,7 @@ async fn a_club_has_hours_a_plan_with_a_price_and_a_page(pool: PgPool) {
     ada.send("POST", "/v1/content", Some(json!({ "kind": "page", "values": { "title": "Welcome", "body": [], "path": "welcome" } }))).await;
     is(&ada, "website", "waiting", "not published").await;
     sqlx::query("DELETE FROM catalog.draft").execute(&pool).await.unwrap();
-    let body = json!([{ "type": "paragraph", "text": [{ "text": "Come in." }] }]);
+    let body = json!([{ "type": "text", "text": [{ "text": "Come in." }] }]);
     publish(&ada, &ben, "page", json!({ "title": "Welcome", "body": body, "path": "hello" })).await;
     is(&ada, "website", "done", "One page").await;
 }

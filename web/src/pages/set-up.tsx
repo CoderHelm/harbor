@@ -98,7 +98,7 @@ function One({ step: s, all }: { step: Step; all: Schemas["Setup"] }) {
   const forward = after && <LinkButton kind={settled ? "main" : "plain"} to={`/set-up/${after.code}`}>Next: {nameOf(after.code)}</LinkButton>;
   return (
     <Section title={nameOf(s.code)} aside={<span className="quiet">Step {at + 1} of {steps.length}</span>}>
-      <p>{known[s.code]?.about}</p>
+      <p className="set-up-about">{known[s.code]?.about}</p>
       <Facts rows={[
         ["Status", <Standing of={s} />], ["Found", s.found], [s.state === "wrong" ? "How to mend it" : "How to go on", s.mend], ["Who can do it", !settled && s.who],
         ["Last checked", outside.includes(s.code) && all.checked_at && ago(all.checked_at)], ["Left for later", s.later && `${s.later.by ? `By ${s.later.by}, ` : ""}${ago(s.later.at)}`],
@@ -133,7 +133,7 @@ export function SetUpToday() {
 
 /** The first page of a Harbor with nobody in it. */
 export const FirstDay = ({ name, setup, beside }: { name: string; setup: Schemas["Setup"]; beside?: ReactNode }) => {
-  const list = <div className="set-up-steps"><Steps steps={setup.steps} /></div>;
+  const list = <div className="set-up-steps"><h2 className="hidden">Steps</h2><Steps steps={setup.steps} /></div>;
   return (
     <Page title={`Welcome to ${name}`} about="Each step is checked, and any of them can wait. Nothing you bring in is saved until you have looked at it." actions={<LinkButton kind="main" to="/set-up">{setup.steps.some((s) => s.state === "done") ? "Go on" : "Begin"}</LinkButton>}>
       {beside ? <Columns aside={beside}>{list}</Columns> : list}

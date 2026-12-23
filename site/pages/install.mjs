@@ -80,7 +80,7 @@ ${question("Name", "", field("stage", "Install name", "Everything Harbor makes i
 <section class="made"><h2>What it makes in your account</h2>
 <dl><div><dt>Database</dt><dd>Aurora PostgreSQL, encrypted, with 35 days of backups. It has no address on the internet.</dd></div>
 <div><dt>Files</dt><dd>Two private buckets, one for your files and one for the program.</dd></div>
-<div><dt>Program</dt><dd>Lambda functions behind API Gateway and CloudFront. Nothing runs while nobody asks, except the database.</dd></div>
+<div><dt>Program</dt><dd>Lambda functions behind API Gateway and CloudFront. You pay for each request, and only the database runs all day.</dd></div>
 <div><dt>Sign-in</dt><dd>A Cognito user pool for your staff, with a second step for everybody.</dd></div>
 <div><dt>Alarms</dt><dd>CloudWatch alarms that send an email when Harbor fails.</dd></div>
 <div><dt>Roles</dt><dd>One for each function, and one that applies updates. None can reach anything that is not Harbor's.</dd></div></dl></section>
