@@ -2168,7 +2168,9 @@ async fn a_reader_that_took_the_money_is_believed_once_it_can_be_written_down(po
     }
     assert_eq!(m.texts("SELECT state FROM billing.payment WHERE terminal_id IS NOT NULL").await, ["paid"]);
     assert_eq!(m.number("SELECT count(*) FROM billing.payment WHERE terminal_id IS NOT NULL").await, 1);
-    assert_eq!(m.fake.taken().iter().map(|t| t.amount).sum::<i64>(), LOCKER);
+    let owed = m.number("SELECT coalesce(sum(open_minor), 0)::bigint FROM billing.invoice_standing").await;
+    let books = m.fake.books.lock().unwrap();
+    assert_eq!((books.terminal.len(), books.taken.len(), owed), (1, 0, 0), "the reader took it once");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
