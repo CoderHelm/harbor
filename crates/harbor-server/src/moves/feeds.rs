@@ -159,7 +159,10 @@ pub async fn look(app: &App) -> Result<()> {
     if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock($1)").bind(lock_key("look for deliveries")).fetch_one(&mut *tx).await? {
         return Ok(());
     }
-    collect(app).await?;
+    // A team on a server with others sends its deliveries through the API, and has no such place.
+    if app.team.is_none() {
+        collect(app).await?;
+    }
     let waiting: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM platform.import_batch WHERE feed_id IS NOT NULL AND state = 'ready' AND held_why = '{}' AND updated_at < now() - interval '30 seconds' ORDER BY taken_at NULLS FIRST, created_at",
     )

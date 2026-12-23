@@ -51,6 +51,7 @@ pub const OPEN: &[&str] = &[
     "endless-freezes",
     "enrolments",
     "exports",
+    "feeds",
     "games",
     "health",
     "help",
@@ -66,6 +67,7 @@ pub const OPEN: &[&str] = &[
     "membership-changes",
     "membership-choices",
     "memberships",
+    "moves",
     "my-day",
     "openapi.json",
     "overview",
@@ -80,6 +82,7 @@ pub const OPEN: &[&str] = &[
     "relationships",
     "rentals",
     "roles",
+    "run-by",
     "schedule",
     "seasons",
     "session",
@@ -137,7 +140,7 @@ pub fn router(teams: Arc<Teams>) -> Router {
 }
 
 /// Hands a request to the Harbor of the team at its host name.
-async fn pass_on(front: &Front, host: &str, request: Request) -> Result<Response> {
+async fn pass_on(front: &Front, host: &str, mut request: Request) -> Result<Response> {
     let path = request.uri().path().to_string();
     if path.starts_with("/assets/") {
         // The same files for everybody, with a fingerprint in their name.
@@ -183,6 +186,7 @@ async fn pass_on(front: &Front, host: &str, request: Request) -> Result<Response
     let id = team.id;
     async move {
         let app = teams.app(team).await?;
+        request.extensions_mut().insert(app.clone());
         // The answer is always one, because a router turns every failure into an answer.
         let answer = on(front.routes.clone(), app.clone()).oneshot(request).await.unwrap_or_else(|never| match never {});
         if answer.status().is_success() {

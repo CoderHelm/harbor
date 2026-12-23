@@ -46,9 +46,9 @@ The same, the other way around: make a copy in your own Harbor, start with hoste
 
 ## What the copy holds
 
-Clubs, people, families, plans, memberships, balances and notes. [Taking your data out](taking-data-out.md) has the details.
+Clubs, people, families, plans, memberships, balances, notes, and classes with their bookings. [Taking your data out](taking-data-out.md) has the details.
 
-It does not hold staff, roles, API keys, sign-in, the class schedule, or the list of who did what. Set those up again before you switch. Do not work in both at once: a change in one does not reach the other.
+It does not hold staff, roles, API keys, sign-in, courts, programs, or the list of who did what. Set those up again before you switch. Do not work in both at once: a change in one does not reach the other.
 
 ## Delete your organization
 

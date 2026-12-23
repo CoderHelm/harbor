@@ -82,7 +82,7 @@ test("sign up is off, and needs the terms people agree to", () => {
 });
 
 test("on a server with many teams a function reaches a team's files only by becoming that team", () => {
-  const kinds = /\/(imports|exports|photos|events|directory\/[a-z]+)\//;
+  const kinds = /\/(imports|exports|incoming|moves|photos|events|directory\/[a-z]+)\//;
   for (const id of ["Api", "Worker", "Keeper", "Migrate", "Operator"]) {
     const own = where(t.Resources[`${id}Role`].Properties.Policies, "HoldsMany").flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow");
     assert.ok(!own.some((s) => [s.Resource].flat().some((r) => kinds.test(text(r)))), id);

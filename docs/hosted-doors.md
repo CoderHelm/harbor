@@ -36,6 +36,7 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | File, up and down | Every name has the team's id in it, put there by the file client, and a file client is made for one team | `links_files_jobs_events_and_exports_stay_in_their_team`, and in `infra/test/template.test.mjs` "on a server with many teams a function reaches a team's files only by becoming that team" |
 | Job | The team is in the name of its file | `links_files_jobs_events_and_exports_stay_in_their_team`, `a_team_has_so_many_jobs_at_once_and_the_others_wait` |
 | Event | Written to the team's own table, and says the team when it leaves | `links_files_jobs_events_and_exports_stay_in_their_team` |
+| Moving a club here | The move, the files it brings and the picture of the club from before the switch are in that team's database and files. Deliveries come through the API of the team. The folder `incoming` that an install for one organization has is not looked at | `links_files_jobs_events_and_exports_stay_in_their_team` |
 | Export and copy | Made from one database, into that team's files | The same test |
 | Direct way into the database | `CONNECT` on a team's database is for its own user only | `the_database_user_of_a_team_can_enter_no_other_database` |
 | A connection used again | Asked which database it is in at every checkout | `a_connection_to_another_database_is_never_handed_out`, in `hosted/teams/mod.rs` |
