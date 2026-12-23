@@ -43,6 +43,11 @@ if (!again) {
   await box(page).getByLabel(/^Who runs/).fill("Petra Holm");
   await box(page).getByRole("button", { name: "Start" }).click();
   await page.waitForURL(/\/move\/club\//);
+  // The one thing still missing comes in, so the first four steps are done and the fifth is next.
+  await open(page, `${new URL(page.url()).pathname}/ask`);
+  await page.getByRole("row", { name: /^What was billed/ }).getByRole("button", { name: /^Change/ }).click();
+  await page.getByText("It is here", { exact: true }).click();
+  await settled(page);
 }
 const storageState = await first.storageState(KEPT ? { path: KEPT } : {});
 const moves = await page.goto("/move").then(() => settled(page)).then(() => page.locator('a[href*="/move/club/"]').first().getAttribute("href").catch(() => null));
@@ -50,7 +55,6 @@ const moves = await page.goto("/move").then(() => settled(page)).then(() => page
 const active = await people(harbour), run = (await (async () => { await page.evaluate((id) => localStorage.setItem("harbor-club", id), harbour); await open(page, "/billing"); return page.getByRole("link", { name: "Open it" }).getAttribute("href"); })());
 let family;
 for (const p of active.filter((x) => x.plan === "Family")) if (!family) { const f = await get(`/v1/people/${p.id}/family`); if (f.homes[0]?.primary_person_id === p.id && !p.owes_minor) family = p; }
-const single = active.filter((p) => p.plan === "One Club" && !p.owes_minor)[1];
 
 const heading = (p, name) => p.getByRole("heading", { name, exact: true }).last();
 /** From the top of one thing to the bottom of another, with some room around them. */
@@ -76,13 +80,13 @@ const main = (p) => p.locator("main");
  * A `phone` is a picture of the same page on a phone, to that height.
  */
 const SHOTS = {
-  week: { at: "/schedule?view=week", show: (p) => downTo(p.getByRole("row", { name: /^7 AM/ }), 1344, 0), wide: 1344, tall: 1200, phone: 620 },
+  week: { at: "/schedule?view=week", show: (p) => downTo(p.getByRole("row", { name: /^7 AM/ }), 1344, 0), wide: 1344, tall: 1200, phone: 860 },
   member: { at: `/members/${family.id}`, show: (p) => downTo(main(p).getByText("Commitment", { exact: true }).first().locator("xpath=.."), 904, 1), wide: 904, tall: 1200, phone: 700 },
-  freeze: { at: `/members/${single.id}`, go: async (p) => { await p.getByRole("button", { name: "Freeze" }).first().click(); await box(p).getByLabel("Reason").fill("Working abroad"); }, show: (p) => between(heading(p, "What changes"), box(p).getByText("Terms", { exact: true }).locator("xpath=.."), 20, 10), wide: 600, tall: 1300, phone: 1300 },
+  freeze: { at: `/members/${family.id}`, go: async (p) => { await p.getByRole("button", { name: "Freeze" }).first().click(); await box(p).getByLabel("Reason").fill("Working abroad"); }, show: (p) => between(heading(p, "What changes"), box(p).getByText("Terms", { exact: true }).locator("xpath=.."), 20, 10), wide: 600, tall: 1300, phone: 1300 },
   run: { at: run, show: (p) => downTo(main(p).getByText("This month", { exact: true }).first().locator("xpath=.."), 860), wide: 860, tall: 1400, phone: 700 },
   day: { at: "/schedule", go: (p) => p.getByRole("button", { name: "Slow Yoga", exact: true }).first().click(), wide: 1344, high: 860 },
   "day-list": { at: "/schedule", phone: 700 },
-  steps: { at: moves, show: (p) => between(heading(p, "The ten steps"), main(p).getByText("10. Close", { exact: true }).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]")), wide: 1280, tall: 1400, phone: 700 },
+  steps: { at: moves, show: (p) => between(heading(p, "The ten steps"), main(p).getByText("10. Close", { exact: true }).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]")), wide: 1280, tall: 1400, phone: 610 },
 };
 
 const encoder = await browser.newPage();

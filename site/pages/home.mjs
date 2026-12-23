@@ -5,7 +5,7 @@ import { esc } from "../lib/html.mjs";
 
 const PHOTOS = join(import.meta.dirname, "../photos");
 
-/** A change to a membership and its answer, as site/record/examples.json has them. */
+/** A change to a membership and its response, as site/record/examples.json has them. */
 const CALL = `curl -X POST $HARBOR/v1/memberships/$MEMBERSHIP/changes \\
   -H "X-Api-Key: $HARBOR_KEY" \\
   -H "Idempotency-Key: freeze-june-harrow" \\
@@ -59,7 +59,7 @@ export function home({ file, code }) {
   </div>
   <div class="over">
     ${screen("member", "The page of a member with a family plan: the price, the four people it covers, the next payment and who pays it", { wide: "(max-width: 1000px) calc(100vw - 64px), 872px" })}
-    ${screen("freeze", "What a freeze changes: 15 dollars a month while frozen, credit for the days already billed, and the next payment with its parts", { wide: "520px" })}
+    ${screen("freeze", "What a freeze changes: the price while frozen, credit for the days already billed, and the next payment with its parts", { wide: "520px" })}
   </div>
 </div></section>
 
@@ -114,7 +114,7 @@ export function home({ file, code }) {
     <div><p>Look up members, change memberships and book classes from your own software. Each key can do only what you allow, and its changes are in the audit log under its name.</p>
     <p class="more"><a href="/docs/api/">API reference</a><a href="${REPO}">Source code on GitHub</a></p></div>
   </div>
-  <div class="calls">${code(CALL, 'sh title="Freeze a membership"')}${code(ANSWER, 'json title="Answer"')}</div>
+  <div class="calls">${code(CALL, 'sh title="Freeze a membership"')}${code(ANSWER, 'json title="Response"')}</div>
 </div></section>
 
 <section class="part tint last"><div class="wrap across">

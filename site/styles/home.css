@@ -29,7 +29,7 @@
 .home-page .over { padding-bottom: 180px; position: relative; }
 .home-page .over .screen + .screen { position: absolute; right: 32px; bottom: 0; width: 520px; padding: 6px 10px 0; box-shadow: 0 0 0 1px rgb(12 13 16 / .16), 0 6px 20px -6px rgb(12 13 16 / .22); }
 .home-page .billing { grid-template-columns: minmax(0, 820px) minmax(0, 1fr); align-items: center; }
-.home-page .across { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 20px 80px; align-items: end; } .home-page .across + .screen { margin-top: 56px; }
+.home-page .across { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 20px 80px; align-items: first baseline; } .home-page .across + .screen { margin-top: 56px; }
 .home-page .across h2 { max-width: 15em; } .home-page .across .more { margin-top: 20px; }
 .home-page .moving { grid-template-columns: minmax(0, 464px) minmax(0, 1fr); } .home-page .moving .screen { padding: 12px; }
 .home-page .own { display: grid; grid-template-columns: minmax(0, 464px) minmax(0, 1fr); gap: 40px 72px; }
@@ -40,11 +40,10 @@
 .home-page .facts-of dt { font-weight: 600; color: var(--ink); } .home-page .facts-of dd { margin-top: 4px; }
 .home-page .own .facts-of > div { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; padding-block: 24px; } .home-page .own .facts-of dd { margin: 0; }
 .home-page .tint .facts-of, .home-page .tint .facts-of > div { border-color: #dfe3e8; }
-.home-page .last { --gap: 104px; } .home-page .last .across { align-items: start; } .home-page .last .go { margin-top: 24px; }
+.home-page .last { --gap: 104px; } .home-page .last .go { margin-top: 24px; }
 
 @media (max-width: 1240px) {
   .home-page .members, .home-page .billing, .home-page .moving, .home-page .own { gap: 40px 48px; }
-  .home-page .across { align-items: start; }
   .home-page .members, .home-page .moving, .home-page .own { grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); } .home-page .billing { grid-template-columns: minmax(0, 8fr) minmax(0, 5fr); }
   .home-page .over .screen + .screen { width: 440px; right: 20px; }
 }
