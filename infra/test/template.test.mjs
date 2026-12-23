@@ -123,6 +123,13 @@ test("the sign-in settings are JSON, and hold no secret", () => {
   }
 });
 
+test("the worker can take deliveries away, and a clock tells it to look for them", () => {
+  const files = statements(t.Resources.WorkerRole).filter((s) => [s.Action].flat().includes("s3:DeleteObject"));
+  assert.ok(files.some((s) => JSON.stringify(s.Resource).includes("/incoming/*")));
+  assert.ok(files.every((s) => !JSON.stringify(s.Resource).includes("/moves/*")));
+  assert.equal(t.Resources.Follow.Properties.Targets[0].Input, '{"job":"follow"}');
+});
+
 test("with a boundary from outside, nothing in the stack can change the stack", () => {
   assert.equal(t.Parameters.RolesBoundary.Default, "");
   assert.deepEqual(t.Conditions.UpdatesItself, { "Fn::Equals": [{ Ref: "RolesBoundary" }, ""] });
@@ -138,6 +145,8 @@ test("with a boundary from outside, nothing in the stack can change the stack", 
 
 test("the demo is off unless asked for, and leaves nothing of itself in a club's install", () => {
   assert.equal(t.Parameters.Demo.Default, "off");
+  // A database that sleeps lets the first person at the door wait.
+  assert.equal(t.Parameters.DatabaseMin.Default, "0.5");
   const only = Object.entries(t.Resources).filter(([, r]) => r.Condition === "IsDemo").map(([id]) => id).toSorted();
   assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFeed", "KeeperLog", "KeeperRole"]);
   // Whatever names one of them stands behind the same condition, or the stack would not be made.

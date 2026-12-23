@@ -76,7 +76,7 @@ What a membership costs is worked out in one place, `harbor_core::membership`, f
 - Something owed once, such as the price of leaving early, has no days. Its record is the invoice line: `once_key` is `once:` and the id of the change that led to it, and no two lines can have the same one.
 - A fee for a late cancel or a no show is on the next bill of whoever pays for the membership the person came with, whatever month the class was in. Somebody without a membership gets a bill of their own, and a company never pays the fee of its staff. Its record is the invoice line too, with `booking:` and the id of the booking. The club chooses the income account and the tax.
 - Staff can let such a fee go with a reason, `POST /v1/bookings/{id}/waive-fee`. When it was billed already, a credit note takes exactly that line and its tax off, once.
-- A fee from before Harbor began to charge for a club or a person is never billed by itself, nor one of a payer whom another system charges again. `platform.may_charge_for` says so and `platform.why_not_charged` says why. These stay listed with the reason until somebody bills them once, `POST /v1/bookings/{id}/bill-fee` with a yes that the other system did not charge them, or lets them go.
+- A fee from before Harbor began to charge for a club or a person is never billed by itself, nor one of a payer whom another system charges again. This goes by the moment it happened, also on the day itself, while dues go by the day. `platform.may_charge_for` says so and `platform.why_not_charged` says why. These stay listed with the reason until somebody bills them once, `POST /v1/bookings/{id}/bill-fee` with a yes that the other system did not charge them, or lets them go.
 - A run looks one month back for days nobody was billed for. Anything older is shown to a person and not billed.
 - Days that were billed stay billed. If a change makes them cost something else afterwards, the next run bills the difference, as the next section says.
 
@@ -100,7 +100,7 @@ A person decides, and Harbor corrects nothing, when:
 | `payment_open` | The payment for the days is disputed, was taken back, or has no answer yet. They are corrected once that is settled |
 | `other_club` | The membership has moved to another club since |
 
-Harbor corrects only days it has billed itself. Changes to days that another system billed are listed as `old_days`, and somebody settles them there.
+Harbor corrects only days it has billed itself. When a club goes back to its old system, all that Harbor billed until then keeps the payer, the price and the parts it was billed with, also when the club switches again. The view `billing.days_to_settle` leaves those days out. Changes to days that another system billed are listed as `old_days`, and somebody settles them there.
 
 ## The billing run
 

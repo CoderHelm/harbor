@@ -56,6 +56,9 @@ pub fn folder(files: &[(&str, &str)]) -> Folder {
     f
 }
 
+/// As the value of `idempotency-key`: another key for each request.
+pub const A_NEW_KEY: &str = "a new key";
+
 pub struct Client {
     pub app: App,
     pub headers: Vec<(String, String)>,
@@ -79,7 +82,7 @@ impl Client {
     pub async fn send(&self, method: &str, path: &str, body: Option<Value>) -> Reply {
         let mut r = Request::builder().method(method).uri(path);
         for (n, v) in &self.headers {
-            r = r.header(n, v);
+            r = if v == A_NEW_KEY { r.header(n, uuid::Uuid::now_v7().to_string()) } else { r.header(n, v) };
         }
         let r = match body {
             Some(b) => r.header("content-type", "application/json").body(Body::from(b.to_string())),

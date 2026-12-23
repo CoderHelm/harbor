@@ -212,7 +212,9 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     assert_eq!(b.get(&photo).await.status, 404);
     // Companies, whose people have memberships that they help pay.
     let companies = b.get("/v1/companies").await.body.clone();
-    assert_eq!(companies.as_array().unwrap().len(), 4);
+    let mut names: Vec<&str> = companies.as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Gannet Ferries", "Lantern and Sons", "Saltmarsh District School", "Tern & Quill Architects"], "what every copy begins with");
     assert_eq!(a.send("POST", "/v1/companies", json!({ "name": "Zebedee and Sons" })).await.status, 201);
     assert_eq!(a.get("/v1/companies").await.body.as_array().unwrap().len(), 5);
     assert_eq!(b.get("/v1/companies").await.body, companies);
@@ -634,8 +636,11 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     for (name, asks, body) in &table {
         let asks = if let PersonOnly(inside) = asks { &**inside } else { asks };
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
-        // What a club decides about its billing asks for the same, and can be tried in a copy.
-        if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _)) || path.starts_with("/v1/clubs/") {
+        // What a club decides about its billing and its move asks for the same, and can be tried in a copy.
+        if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _))
+            || path.starts_with("/v1/clubs/")
+            || path.starts_with("/v1/moves/")
+        {
             continue;
         }
         // Things that are there, so that only the demo itself can be what refuses.
@@ -649,7 +654,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
             &staff
         };
         let path = path.replace("{id}", its).replace("{rule}", NOBODY);
-        a.extra = vec![("if-match".into(), "\"1\"".into())];
+        a.extra = vec![("if-match".into(), "\"1\"".into()), ("idempotency-key".into(), (*name).into())];
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {
             read += 1;

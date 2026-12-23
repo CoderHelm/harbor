@@ -2,7 +2,7 @@
 
 ## In one paragraph
 
-Harbor is one Rust program and one PostgreSQL database. In production it runs in your own AWS account with no servers to look after: one CloudFormation template makes everything, functions grow and shrink with use, and the database can sleep when nobody is there. The same program runs on a laptop as a single process, which is how it is developed and tested.
+Harbor is one Rust program and one PostgreSQL database. In production it runs in your own AWS account with no servers to look after: one CloudFormation template makes everything, functions grow and shrink with use, and the database grows with use and is always awake. The same program runs on a laptop as a single process, which is how it is developed and tested.
 
 How a request gets to the database:
 
@@ -96,7 +96,7 @@ Anything that differs between clubs sits behind a Rust trait with a fake version
 | --- | --- |
 | Trying it, or working on it | `./dev` starts a database and Harbor on your machine with an invented club |
 | A club | [Install in your AWS account](../install.md), from a browser or a terminal |
-| A club that is open | The same, with the database kept awake and a standby copy in another zone |
+| A club that is open | The same, with a standby copy of the database in another zone |
 | Letting anyone look around | [A public demo](../demo.md), with a database for each visitor that is thrown away |
 
 Settings are the parameters of the stack. Database changes are written so that the previous release still runs against them, so an update never needs a pause and can be taken back.
