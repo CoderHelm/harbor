@@ -167,6 +167,12 @@ async fn line(db: &mut PgConnection, move_id: Uuid, id: Uuid) -> Result<SheetLin
     lines(db, move_id, rehearsal.ok_or_else(missing)?).await?.into_iter().find(|l| l.id == id).ok_or_else(missing)
 }
 
+/// A line of the sheet for the activity log, where `title` is a whole sentence.
+fn told(mut line: serde_json::Value) -> serde_json::Value {
+    line["line"] = line["title"].take();
+    line
+}
+
 /// Add a line of your own.
 #[utoipa::path(post, path = "/v1/moves/{id}/sheet", operation_id = "addSheetLine", tag = "Moving data", params(("id" = Uuid, Path), Which), request_body = LineChoice, responses((status = 201, body = SheetLine), (status = 422, body = Problem)))]
 pub async fn add(
@@ -198,7 +204,7 @@ pub async fn add(
     .bind(body.owner.trim())
     .execute(&mut **tx)
     .await?;
-    audit(tx, &caller.actor(), "move.sheet_changed", ("move", id), None, None, Some(json!(body))).await?;
+    audit(tx, &caller.actor(), "move.sheet_added", ("move", id), None, None, Some(told(json!(body)))).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &line(tx, id, new).await?)?;
     change.finish(&app, answer).await
 }
@@ -244,11 +250,13 @@ pub async fn update(
     .bind(caller.actor())
     .execute(&mut **tx)
     .await?;
-    audit(tx, &caller.actor(), "move.sheet_changed", ("move", id), None, Some(json!(before)), Some(json!(body))).await?;
     let answer = if body.remove {
+        audit(tx, &caller.actor(), "move.sheet_removed", ("move", id), None, Some(told(json!(before))), None).await?;
         Answer::unversioned(StatusCode::NO_CONTENT, &serde_json::Value::Null)?
     } else {
         let now = line(tx, id, at_line).await?;
+        let action = if now.done_at.is_some() && before.done_at.is_none() { "move.sheet_ticked" } else { "move.sheet_changed" };
+        audit(tx, &caller.actor(), action, ("move", id), None, Some(told(json!(before))), Some(told(json!(now)))).await?;
         Answer::new(StatusCode::OK, now.version, &now)?
     };
     change.finish(&app, answer).await
