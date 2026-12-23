@@ -92,6 +92,7 @@ test("what two people type at once is never lost", async ({ browser }) => {
   // Whoever comes second is told, keeps their words and chooses. The first has nothing to decide.
   const both = page.getByRole("alert");
   await expect(both).toContainText("Theirs: A new sauna");
+  await expect(page.locator(".saving")).toContainText("Choose which words to keep.");
   await expect(page.getByLabel("Title")).toHaveValue("The sauna closes");
   await expect(other.getByRole("alert")).toHaveCount(0);
   await expect(other.getByLabel("Title")).toHaveValue("A new sauna");

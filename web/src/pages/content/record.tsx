@@ -104,7 +104,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
     ...(draft && (item.live || item.later.length) ? [{ to: `${base}/changes`, name: "What changed", count: changes || undefined, end: true }] : []),
     { to: `${base}/history`, name: "History", end: true },
   ];
-  const said = d.saving === "failed" ? <Problem>Not saved. {d.failure?.message}</Problem> : d.saving === "saved" ? `Saved ${draft ? ago(draft.updated_at) : "as you write"}.` : "Saving.";
+  const said = d.saving === "failed" ? <Problem>Not saved. {d.failure?.message}</Problem> : d.clashes.length ? "Choose which words to keep." : d.saving === "saved" ? `Saved ${draft ? ago(draft.updated_at) : "as you write"}.` : "Saving.";
   const currency = clubs.find((c) => c.id === (((d.values.clubs as string[] | undefined) ?? [])[0] ?? club))?.currency ?? clubs[0]?.currency ?? "USD";
   const wrong = (path: string) => (tried || touched.has(path.split(".")[0]!) ? draft?.problems.find((p) => p.field === path)?.message : undefined);
   const preview = <Preview item={item} kind={kind} values={d.values} typed={d.typed} />;
