@@ -8859,7 +8859,7 @@ export interface components {
             id: string;
             /**
              * Format: int64
-             * @description What live monthly memberships are worth each month.
+             * @description What the live memberships, frozen ones too, come to in a month. A yearly price counts for a twelfth.
              */
             monthly_minor: number;
             name: string;

@@ -5,13 +5,13 @@ import { clock } from "../format";
 import { Button } from "./button";
 
 /** The head of a page: its name, one plain fact, and at most one black button. `initials` is for the page of a person. */
-export function Page({ title, about, actions, initials, children }: { title: string; about?: ReactNode; actions?: ReactNode; initials?: string; children: ReactNode }) {
+export function Page({ title, beside, about, actions, initials, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; about?: ReactNode; actions?: ReactNode; initials?: string; children: ReactNode }) {
   useEffect(() => { document.title = `${title} · Harbor`; }, [title]);
   return (
     <>
       <header className={initials ? "top person" : "top"}>
         {initials && <span className="initials" aria-hidden="true">{lettersOf(initials)}</span>}
-        <div><h1 tabIndex={-1}>{title}</h1>{about && <p>{about}</p>}</div>
+        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && <p>{about}</p>}</div>
         {actions && <div className="actions">{actions}</div>}
       </header>
       {children}

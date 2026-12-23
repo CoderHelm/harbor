@@ -44,16 +44,17 @@ export function Classes() {
   const booked = inView.reduce((n, s) => n + s.taken, 0);
   const planned = span.data?.planned ?? 0;
   const about = shown && <>{inView.length ? `${many(inView.length, "class", "classes")}, ${many(booked, "person", "people")} booked` : "No classes"}{chosen || clubs.length < 2 ? "." : ` at ${club.name}.`}{planned > 0 && ` ${many(planned, "planned class", "planned classes")} ahead ${planned === 1 ? "is" : "are"} not public yet.`}</>;
+  const back = <IconButton icon="back" label="Week before" onClick={() => set("day", shift(day, -7))} />, next = <IconButton icon="next" label="Next week" onClick={() => set("day", shift(day, 7))} />;
   return (
-    <Page title={view === "week" ? daySpan(from, to) : longDay(day)} about={about} actions={<>
+    <Page title={view === "week" ? daySpan(from, to) : longDay(day)} beside={view === "week" && <nav className="weeks" aria-label="Weeks">{back}{next}</nav>} about={about} actions={<>
       {!chosen && clubs.length > 1 && <select aria-label="Club" value={id} onChange={(e) => choose(e.target.value)}>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
       <select aria-label="Coach" value={coach} onChange={(e) => set("coach", e.target.value)}><option value="">All coaches</option>{lists.coaches.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
       <select aria-label="Room" value={room} onChange={(e) => set("room", e.target.value)}><option value="">All rooms</option>{lists.spaces.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
       {writes && planned > 0 && <Button onClick={() => setPublishing(true)}>Publish</Button>}
       {writes && <Button kind="main" onClick={() => setAdding({ local: `${day}T09:00`, space: room || undefined, coach: coach || undefined })}>Add a class</Button>}
     </>}>
-      <nav className="days" aria-label="Days">
-        <IconButton icon="back" label="Week before" onClick={() => set("day", shift(day, -7))} />
+      {view === "day" && <nav className="days" aria-label="Days">
+        {back}
         <ol>{days.map((d) => (
           <li key={d}>
             <Link to={`?${new URLSearchParams({ ...Object.fromEntries(query), day: d, view: "" })}`} replace aria-current={view === "day" && d === day ? "date" : undefined} className={d === span.data?.now_local.slice(0, 10) ? "now-day" : undefined}>
@@ -61,8 +62,8 @@ export function Classes() {
             </Link>
           </li>
         ))}</ol>
-        <IconButton icon="next" label="Next week" onClick={() => set("day", shift(day, 7))} />
-      </nav>
+        {next}
+      </nav>}
       <p className="day-links">
         <button type="button" className="link" onClick={() => set("view", view === "week" ? undefined : "week")}>{view === "week" ? "Show one day" : "Show the week"}</button>
         {(day !== (span.data?.now_local.slice(0, 10) ?? here)) && <button type="button" className="link" onClick={() => set("day")}>Go to today</button>}

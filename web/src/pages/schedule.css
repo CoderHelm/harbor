@@ -1,6 +1,6 @@
 .top .actions select { width: auto; max-width: 220px; }
 /* The title keeps its line, also beside an open class */
-body:has(.days):has(.drawer) .top { flex-wrap: wrap; gap: 16px; } body:has(.days):has(.drawer) .top > div:not(.actions) { flex: 1 0 100%; }
+body:has(.days, .weeks):has(.drawer) .top { flex-wrap: wrap; gap: 16px; } body:has(.days, .weeks):has(.drawer) .top > div:not(.actions) { flex: 1 0 100%; }
 @media (max-width: 1180px) { .top:has(.actions :is(select, .day-choice)) { flex-wrap: wrap; gap: 16px; } .top:has(.actions :is(select, .day-choice)) > div:not(.actions) { flex: 1 0 100%; } }
 .line { display: block; } .on-phone { display: none; } .if-wide { font-style: normal; }
 .row-actions { display: inline-flex; justify-content: flex-end; gap: 8px; }
@@ -22,6 +22,7 @@ body:has(.days):has(.drawer) .top { flex-wrap: wrap; gap: 16px; } body:has(.days
 .days [aria-current="date"] { background: var(--main); border-color: var(--main); } .days [aria-current="date"] :is(b, span span) { color: var(--on-main); }
 .days > .icon-button { position: absolute; top: 50%; translate: 0 -50%; } .days > .icon-button:first-child { right: 100%; margin-right: 4px; } .days > .icon-button:last-child { left: 100%; margin-left: 4px; }
 .days .short { display: none; } .days + .section { margin-top: 28px; }
+.weeks { display: flex; gap: 4px; }
 .day-links { display: flex; gap: 24px; min-height: 22px; margin-bottom: 28px; }
 .day-choice { margin-bottom: 6px; }
 

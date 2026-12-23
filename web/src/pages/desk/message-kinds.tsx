@@ -13,7 +13,7 @@ export const useKinds = () => useQuery({ queryKey: ["message-kinds"], queryFn: (
 /** How it goes, in a few words. */
 export const howOf = (k: Kind) => (!k.switched_on ? "Off" : [k.email && "Email", k.sms && "text"].filter(Boolean).join(" and ").replace(/^t/, "T"));
 
-/** Every message there is, on or off, in the order of a membership's life. */
+/** Every message that can go, on or off, in the order of a membership's life. One that nothing sets off yet is left out. */
 export function Kinds() {
   const all = useKinds();
   const [text, setText] = useState("");
@@ -21,12 +21,12 @@ export function Kinds() {
   if (all.error) return <Failed error={all.error} again={() => all.refetch()} />;
   if (!all.data) return <Loading />;
   const asked = text.trim().toLowerCase();
-  const rows = all.data.filter((k) => `${k.name} ${k.when} ${k.group}`.toLowerCase().includes(asked) && (!show || (show === "on" ? k.switched_on : show === "off" ? !k.switched_on && !k.missing : Boolean(k.missing))));
+  const rows = all.data.filter((k) => !k.missing && `${k.name} ${k.when} ${k.group}`.toLowerCase().includes(asked) && (!show || k.switched_on === (show === "on")));
   const groups = [...new Set(rows.map((k) => k.group))];
   return (
     <>
       <Search label="Find a message" hint="Search by name" value={text} onChange={setText}>
-        <select aria-label="Which" value={show} onChange={(e) => setShow(e.target.value)}><option value="">All</option><option value="on">On</option><option value="off">Off</option><option value="missing">Cannot be sent yet</option></select>
+        <select aria-label="Which" value={show} onChange={(e) => setShow(e.target.value)}><option value="">All</option><option value="on">On</option><option value="off">Off</option></select>
       </Search>
       {!rows.length && <Empty title="No message fits" action={<Button onClick={() => { setText(""); setShow(""); }}>Show all</Button>} />}
       <div className="even">{groups.map((g) => (
@@ -34,8 +34,8 @@ export function Kinds() {
           <List label={g} first="Message" rows={rows.filter((k) => k.group === g)} id={(k) => k.kind} name={(k) => k.name} to={(k) => `/messages/texts/${k.kind}`}
             sub={(k) => (k.own && k.event ? eventWords(k.event) : k.when)}
             columns={[
-              { name: "Goes as", phone: true, cell: (k) => (k.missing ? "Not yet" : howOf(k)) },
-              { name: "Text", cell: (k) => (k.draft ? "Changes not published" : k.changed ? "Your words" : "Harbor's words") },
+              { name: "Goes as", phone: true, cell: howOf },
+              { name: "Text", cell: (k) => (k.draft ? "Changes not published" : k.changed && "Your words") },
               { name: "Last 30 days", right: true, cell: (k) => <>{k.sent_30_days > 0 && `${count(k.sent_30_days)} sent`}{k.failed_30_days > 0 && <small><Problem>{count(k.failed_30_days)} did not arrive</Problem></small>}</> },
             ]} />
         </Section>

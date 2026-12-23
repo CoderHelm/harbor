@@ -58,7 +58,7 @@ function Attention({ club }: { club: string }) {
 function Clubs({ clubs }: { clubs: Schemas["ClubStanding"][] }) {
   return (
     <table className="headed">
-      <thead><tr><th scope="col">Club</th><th scope="col" className="right">Active</th><th scope="col" className="right">Frozen</th><th scope="col" className="right">Billed monthly</th></tr></thead>
+      <thead><tr><th scope="col">Club</th><th scope="col" className="right">Active</th><th scope="col" className="right">Frozen</th><th scope="col" className="right">Memberships a month</th></tr></thead>
       <tbody>{clubs.map((c) => <tr key={c.id}><th scope="row"><Link to={`/members?club=${c.id}`} className="plain">{c.name}</Link></th><td className="right">{count(c.active)}</td><td className="right">{count(c.frozen)}</td><td className="right">{money(c.monthly_minor, c.currency)}</td></tr>)}</tbody>
     </table>
   );
