@@ -44,6 +44,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
   const pictures = kind.section === "say" && rows.some((r) => r.image);
   const columns: Column<Row>[] = [
     ...(kind.sold ? [{ name: "Price", phone: true, cell: (r: Row) => { const cadence = held.data?.find((p) => p.id === r.id)?.billing_cadence; return r.prices.length ? <>{range(r.prices)}{cadence && <small>{every[cadence]}</small>}</> : <span className="quiet">None</span>; } }] : []),
+    ...(pictures ? [{ name: "Image", quiet: true, cell: (r: Row) => r.image && <img src={image(r.image, 320)} alt="" loading="lazy" /> }] : []),
     { name: "Status", phone: !kind.sold, cell: (r) => { const [word, coming] = standing(r); return <>{word}{coming && <small>{coming}</small>}</>; } },
     { name: "Last change", cell: (r) => <>{ago(r.updated_at)}{r.updated_by && <small>{r.updated_by}</small>}</> },
     ...(kind.code === "plan" ? [{ name: "Members", right: true, cell: (r: Row) => { const n = held.data?.find((p) => p.id === r.id)?.live; return n ? count(n) : ""; } }] : []),
@@ -64,7 +65,7 @@ function Kinds({ page, title, about, here, kind }: { page: string; title: string
         <div className={pictures ? "with-pictures" : undefined}>
           <List
             label={kind.plural} rows={rows} old={q.isPlaceholderData} id={(r) => r.id} to={(r) => address(kind.code, r.id)}
-            name={(r) => <>{pictures && r.image && <img src={image(r.image, 320)} alt="" loading="lazy" />}{r.title || `Unnamed ${kind.name.toLowerCase()}`}</>}
+            name={(r) => r.title || `Unnamed ${kind.name.toLowerCase()}`}
             sub={(r) => listed(r.summary.map(local))} columns={columns} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => void q.fetchNextPage() } : undefined}
           />
         </div>

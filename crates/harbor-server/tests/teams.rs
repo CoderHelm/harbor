@@ -1311,6 +1311,99 @@ async fn a_link_leads_to_the_address_of_its_own_team(pool: PgPool) {
     s.end().await;
 }
 
+/// Real records of one team, asked for by the owner of another who just signed in and may do everything there.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn old_payments_exceptions_and_card_readers_stay_in_their_team(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut a = s.team("tidewater", "ada@example.com").await;
+    let mut b = s.team("saltmarsh", "ben@example.com").await;
+    let (of_a, of_b) = (s.app("tidewater").await, s.app("saltmarsh").await);
+    bring(&of_a, "Alderton").await;
+    let [club, payer, provider, old, risk, reader] = std::array::from_fn(|_| Uuid::now_v7());
+    let secret = auth::secret();
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater North', 'Europe/Amsterdam', 'EUR', 'NL')")
+        .bind(club)
+        .execute(&of_a.pool)
+        .await
+        .unwrap();
+    for (sql, id, of) in [
+        ("INSERT INTO billing.account (id, club_id, person_id, currency) SELECT $1, $2, id, 'EUR' FROM people.person", payer, club),
+        (
+            "INSERT INTO billing.provider_account (id, club_id, provider, name, kinds, key_name, settings, state)
+             VALUES ($1, $2, 'adyen', 'Cards', '{card}', 'tidewater', '{\"merchant_account\":\"TidewaterCards\"}', 'on')",
+            provider,
+            club,
+        ),
+        (
+            "INSERT INTO billing.old_payment (id, account_id, paid_on, kind, cause, result, amount_minor, provider, payment_ref)
+             VALUES ($1, $2, '2030-01-02', 'card', 'recurring', 'paid', 12900, 'adyen', 'old-1')",
+            old,
+            payer,
+        ),
+        (
+            "INSERT INTO billing.switch_exception (id, club_id, problem, note, accepted_by) VALUES ($1, $2, 'old_charges_unseen', 'We compare every day', '{}')",
+            risk,
+            club,
+        ),
+        (
+            "INSERT INTO billing.terminal (id, club_id, provider_account_id, device, name) SELECT $1, club_id, id, 'V400m-324688179', 'Front desk' FROM billing.provider_account WHERE id = $2",
+            reader,
+            provider,
+        ),
+    ] {
+        assert_eq!(sqlx::query(sql).bind(id).bind(of).execute(&of_a.pool).await.unwrap().rows_affected(), 1, "{sql}");
+    }
+    sqlx::query(
+        "INSERT INTO billing.method_link (id, account_id, kind, secret_hash, expires_at, made_by) VALUES ($1, $2, 'card', $3, now() + interval '1 day', '{}')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(payer)
+    .bind(auth::hash(&secret))
+    .execute(&of_a.pool)
+    .await
+    .unwrap();
+
+    let why = json!({ "reason": "Nobody is charged there any more" });
+    let asks = [
+        ("POST", format!("/v1/old-payments/{old}/take-on"), json!({})),
+        ("POST", format!("/v1/old-payments/{old}/what-for"), json!({ "days": [], "reason": "A drink" })),
+        ("POST", format!("/v1/switch-exceptions/{risk}/settle"), why),
+        ("POST", format!("/v1/terminals/{reader}/payments"), json!({ "account_id": payer, "amount_minor": 500 })),
+        ("POST", "/v1/method-links/read".into(), json!({ "secret": secret })),
+        ("DELETE", format!("/v1/terminals/{reader}"), Value::Null),
+        ("DELETE", format!("/v1/switch-exceptions/{risk}"), Value::Null),
+    ];
+    let lists = ["terminals", "moving/exceptions", "method-links"].map(|l| format!("/v1/clubs/{club}/{l}"));
+    let before = (everything(&of_a.pool).await, everything(&of_b.pool).await);
+    b.at("saltmarsh");
+    // Each question has the same key at both teams, so an answer that was kept for one would show at the other.
+    let key = |path: &str| vec![("idempotency-key".to_string(), path.replace('/', "-"))];
+    for (method, path, body) in &asks {
+        b.extra = key(path);
+        let r = b.send(method, path, (!body.is_null()).then(|| body.clone())).await;
+        assert_eq!((r.status.as_u16(), &r.body["type"]), (404, &json!("not_found")), "{method} {path}: {}", r.body);
+    }
+    for path in &lists {
+        let r = b.get(path).await;
+        assert!(r.status == 404 || r.body == json!([]), "{path}: {}", r.body);
+    }
+    assert_eq!((everything(&of_a.pool).await, everything(&of_b.pool).await), before);
+
+    // The same questions are about something real at home, so it was the wall that said no.
+    a.at("tidewater");
+    for path in &lists {
+        let r = a.get(path).await;
+        assert_eq!((r.status.as_u16(), r.body.as_array().map(Vec::len)), (200, Some(1)), "{path}: {}", r.body);
+    }
+    for (method, path, body) in &asks {
+        a.extra = key(path);
+        let r = a.send(method, path, (!body.is_null()).then(|| body.clone())).await;
+        assert!(![400, 401, 404].contains(&r.status.as_u16()), "{method} {path}: {} {}", r.status, r.body);
+        assert!(*method != "DELETE" || r.status == 204, "{path}: {} {}", r.status, r.body);
+    }
+    s.end().await;
+}
+
 /// What waits for others is looked at for each team by itself, in its own database.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
