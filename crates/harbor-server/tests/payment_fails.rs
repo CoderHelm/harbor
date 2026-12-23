@@ -166,7 +166,9 @@ async fn a_returned_debit_is_sent_again_twice_and_no_more(pool: PgPool) {
     )
     .execute(&w.pool)
     .await;
-    assert!(forced.unwrap_err().to_string().contains("bank_limit"));
+    assert_eq!(forced.unwrap().rows_affected(), 0);
+    let why = "SELECT billing.why_not(account_id, id, 'staff') FROM billing.payment_method";
+    assert_eq!(sqlx::query_scalar::<_, Option<String>>(why).fetch_one(&w.pool).await.unwrap().as_deref(), Some("bank_limit"));
     w.sound().await;
 }
 

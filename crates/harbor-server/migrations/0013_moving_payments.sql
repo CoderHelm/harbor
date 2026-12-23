@@ -372,11 +372,13 @@ CREATE FUNCTION billing.needs_person(d billing.debt_case) RETURNS boolean LANGUA
           AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done x WHERE x.case_id = d.id AND x.step_id = s.id)))))
 $$;
 
+-- Whoever charges has asked before. If it changed since, or the release before this one asks, which does
+-- not know these rules, the charge is not saved, and an unsaved charge is never sent. An error would
+-- stop the whole run of that release.
 CREATE FUNCTION billing.within_the_limits() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE why text := billing.why_not(NEW.account_id, NEW.method_id, NEW.cause);
 BEGIN
-  IF why IS NOT NULL THEN
-    RAISE EXCEPTION 'the way to pay % may not be charged: %', NEW.method_id, why;
+  IF billing.why_not(NEW.account_id, NEW.method_id, NEW.cause) IS NOT NULL THEN
+    RETURN NULL;
   END IF;
   IF NEW.cause <> 'run' THEN
     NEW.retry_of := billing.first_try(NEW.account_id, NEW.method_id);

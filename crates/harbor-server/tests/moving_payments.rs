@@ -1930,8 +1930,9 @@ async fn the_database_charges_nobody_who_was_charged_there_meanwhile(pool: PgPoo
     m.proved().await;
     assert_eq!(m.take_over().await.status, StatusCode::OK);
     assert_eq!(m.notice(&[there(1, "NEW1", chrono::Utc::now())]).await, StatusCode::OK);
-    let refused = sqlx::query(REFUSED).execute(&m.pool).await.unwrap_err().to_string();
-    assert!(refused.contains("may not be charged: there"), "{refused}");
+    assert_eq!(sqlx::query(REFUSED).execute(&m.pool).await.unwrap().rows_affected(), 0);
+    let why = "SELECT billing.why_not(account_id, id, 'run') FROM billing.payment_method";
+    assert_eq!(sqlx::query_scalar::<_, Option<String>>(why).fetch_one(&m.pool).await.unwrap().as_deref(), Some("there"));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
