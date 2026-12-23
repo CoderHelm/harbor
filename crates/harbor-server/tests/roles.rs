@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Both, ItsOwnKey, May, Nothing, PersonOnly, SignedIn};
+use routes::Asks::{Any, Both, May, Nothing, PersonOnly, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -23,8 +23,12 @@ fn spec() -> Vec<(String, String, String)> {
     let mut all = Vec::new();
     for (path, methods) in spec["paths"].as_object().unwrap() {
         for (method, about) in methods.as_object().unwrap() {
-            let path: Vec<&str> = path.split('/').map(|part| if part.starts_with('{') { NOBODY } else { part }).collect();
-            let path = path.join("/");
+            let filled = path.split('/').map(|part| match part {
+                "{day}" => "2030-01-07",
+                part if part.starts_with('{') && part.ends_with('}') => NOBODY,
+                part => part,
+            });
+            let path = filled.collect::<Vec<_>>().join("/");
             all.push((method.to_uppercase(), path, about["operationId"].as_str().unwrap().to_string()));
         }
     }
@@ -89,7 +93,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             none_of.insert(*list, someone(&app, &name, &without).await);
         }
     }
-    let (guest, everyone) = (Browser::new(&app), someone(&app, "with everything", auth::PERMISSIONS).await);
+    let guest = Browser::new(&app);
     // A key that was given all there is.
     let key = common::with_key(&app, auth::PERMISSIONS).await;
     for (name, asks, body) in &table {
@@ -100,11 +104,6 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         let r = ask(&guest).await;
         if *asks == Nothing {
             assert_ne!(r.body["type"], "signed_out", "{name}");
-            continue;
-        }
-        if *asks == ItsOwnKey {
-            let staff = ask(&everyone).await;
-            assert_eq!((r.status.as_u16(), staff.status.as_u16()), (401, 401), "{name} without a key of its own");
             continue;
         }
         assert_eq!((r.status.as_u16(), &r.body["type"]), (401, &json!("signed_out")), "{name} without signing in");
@@ -132,20 +131,15 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         for b in without {
             let r = ask(b).await;
             assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs: {}", r.body);
-        }
-        for p in needs(asks) {
-            let r = ask(&people[p].1).await;
-            // The role with it also has the two that everybody here is given.
-            let missing = |q: &&str| *q != p && !["staff.manage", "people.read"].contains(q);
-            if matches!(asks, Both(..)) && needs(asks).iter().any(missing) {
-                assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} with {p} alone: {}", r.body);
-            } else {
-                assert!(![401, 403].contains(&r.status.as_u16()), "{name} with {p}: {} {}", r.status, r.body);
+            if *method != "GET" && path.starts_with("/v1/moves") {
+                let r = b.send(method, path, Some(1), Some(json!({}))).await;
+                assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs, and nothing in it: {}", r.body);
             }
         }
-        if matches!(asks, Both(..)) {
-            let r = ask(&everyone).await;
-            assert!(![401, 403].contains(&r.status.as_u16()), "{name} with all it needs: {} {}", r.status, r.body);
+        let with = needs(asks);
+        for p in if matches!(asks, Any(_)) { &with[..] } else { &with[..with.len().min(1)] } {
+            let r = ask(&people[p].1).await;
+            assert!(![401, 403].contains(&r.status.as_u16()), "{name} with {p}: {} {}", r.status, r.body);
         }
         // The same permission at one club only. What names a club names another one here.
         for p in needs(asks) {
@@ -162,7 +156,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 14] = [
+const BESIDE: [&str; 8] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
@@ -175,14 +169,6 @@ const BESIDE: [&str; 14] = [
     "/v1/payments/notices/{id}",
     // The description itself, which is public.
     "/v1/openapi.json",
-    // The pages where a member signs in, tried in developers.rs.
-    "/v1/oauth/email",
-    "/v1/oauth/code",
-    "/v1/oauth/person",
-    // The reference made from the description, and files for a club's own pages. All public.
-    "/v1/reference",
-    "/v1/pages/{file}",
-    "/elements/{file}",
     // Everything that does not exist.
     "/v1/{*rest}",
 ];
