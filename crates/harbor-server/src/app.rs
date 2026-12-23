@@ -24,7 +24,7 @@ use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps,
 use crate::signin::{self, Install};
 use crate::{
     billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people, plans,
-    providers, schedule, staff, updates, web,
+    providers, schedule, staff, updates, watch, web,
 };
 
 #[derive(Clone)]

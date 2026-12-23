@@ -7,7 +7,7 @@ use tracing_subscriber::layer::{Context, Layer};
 
 use crate::app::App;
 use crate::error::Result;
-use crate::memberships::store;
+use crate::memberships;
 
 /// Looks once an hour, after the regular work. It only reads, and a failure stops nothing.
 pub async fn look(app: &App) {
@@ -23,7 +23,7 @@ pub async fn look(app: &App) {
 
 /// What is overdue, and how much of it. Every line is about work that is done within minutes when all is well.
 pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
-    let here = store::run_here(&mut *app.pool.acquire().await?).await?;
+    let here = memberships::run_here(&mut *app.pool.acquire().await?).await?;
     let mut asked = vec![
         // One that waits for an answer of the payment provider may take days, so only what Harbor has to do itself counts.
         (
