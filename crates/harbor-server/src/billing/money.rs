@@ -211,15 +211,22 @@ pub struct Money {
 }
 
 /// What a question is about, once it is known that the caller may ask it.
-struct About {
-    clubs: Vec<Uuid>,
+pub(super) struct About {
+    pub(super) clubs: Vec<Uuid>,
     whole: bool,
-    currency: String,
+    pub(super) currency: String,
     currencies: Vec<String>,
-    as_of: NaiveDate,
+    pub(super) as_of: NaiveDate,
 }
 
-async fn about(db: &mut PgConnection, caller: &Caller, q: &MoneyFind) -> Result<About> {
+/// One look at the books for a whole answer, so that what is added in this moment is in all of its numbers or in none.
+pub(super) async fn read_only(app: &App) -> Result<sqlx::Transaction<'static, sqlx::Postgres>> {
+    let mut tx = app.pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    Ok(tx)
+}
+
+pub(super) async fn about(db: &mut PgConnection, caller: &Caller, q: &MoneyFind) -> Result<About> {
     if q.from > q.to || q.to.signed_duration_since(q.from).num_days() > 3700 {
         return Err(Error::invalid("to", "Choose a last day on or after the first, at most ten years later."));
     }
@@ -270,7 +277,7 @@ fn ends_month(day: NaiveDate) -> bool {
 }
 
 /// The time before: whole months for whole months, and otherwise as many days.
-fn before(from: NaiveDate, to: NaiveDate) -> (NaiveDate, NaiveDate) {
+pub(super) fn before(from: NaiveDate, to: NaiveDate) -> (NaiveDate, NaiveDate) {
     let end = from - Days::new(1);
     if from.day() == 1 && ends_month(to) {
         let months = (to.year() - from.year()) * 12 + to.month() as i32 - from.month() as i32 + 1;
@@ -347,9 +354,7 @@ fn half(half: Half, codes: &[&str], start: &[Sum], now: &[Sum], then: &[Sum]) ->
 #[utoipa::path(get, path = "/v1/money", operation_id = "readMoney", tag = "Billing", params(MoneyFind),
     responses((status = 200, body = Money), (status = 422, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MoneyFind>) -> Result<Json<Money>> {
-    // One look at the books, so that what is added in this moment is in all of the numbers or in none.
-    let mut tx = app.pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let mut tx = read_only(&app).await?;
     let a = about(&mut tx, &caller, &q).await?;
     let (before_from, before_to) = before(q.from, q.to);
     let start = sums(&mut tx, &a, "NULL::text", EVER, q.from - Days::new(1), a.as_of).await?;
@@ -400,8 +405,7 @@ pub async fn by(State(app): State<App>, caller: Caller, Path(what): Path<String>
         "provider" => ("provider_account_id::text", "SELECT id::text, provider FROM billing.provider_account WHERE id::text = ANY($1)"),
         _ => return Err(Error::invalid("what", "Choose club, plan, way or provider.")),
     };
-    let mut tx = app.pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let mut tx = read_only(&app).await?;
     let a = about(&mut tx, &caller, &q).await?;
     let (before_from, before_to) = before(q.from, q.to);
     let now = sums(&mut tx, &a, key, q.from, q.to, a.as_of).await?;
@@ -491,8 +495,7 @@ pub async fn lines(State(app): State<App>, caller: Caller, Query(q): Query<Money
                 .ok_or_else(|| Error::invalid("after", "Load the list again."))?,
         ),
     };
-    let mut tx = app.pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let mut tx = read_only(&app).await?;
     let a = about(&mut tx, &caller, &q).await?;
     let view = match n.lines[0].0 {
         "bill" => "bill_line",

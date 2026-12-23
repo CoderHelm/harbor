@@ -310,6 +310,27 @@ async fn a_day_that_has_passed_is_told_as_it_stood(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_bill_that_was_declined_and_paid_later_is_saved(pool: PgPool) {
+    let w = world(app(pool), &["declined", "declined", "good"]).await;
+    w.billed().await;
+    let find = this_month(&w);
+    let before = w.get(&format!("/v1/money/not-paid?{find}")).await;
+    let numbers = |v: &Value| ["tries", "bills", "bills_minor", "saved", "saved_minor"].map(|k| v[k].as_i64().unwrap());
+    assert_eq!(numbers(&before["total"]), [2, 2, 25_800, 0, 0], "{before}");
+    pay(&w, 0, 12_900, "cash").await;
+    let after = w.get(&format!("/v1/money/not-paid?{find}")).await;
+    assert_eq!(numbers(&after["total"]), [2, 2, 25_800, 1, 12_900], "{after}");
+    let causes: i64 = after["why"].as_array().unwrap().iter().map(|c| c["bills_minor"].as_i64().unwrap()).sum();
+    assert_eq!(causes, 25_800, "the reasons come to the whole");
+    // One that was declined and turned out to be paid is still a decline, and a saved one.
+    let (id, _, _) = w.last(1).await;
+    assert_eq!(w.notice(billing_help::paid(id, 12_900), "late").await, 200);
+    let late = w.get(&format!("/v1/money/not-paid?{find}")).await;
+    assert_eq!(numbers(&late["total"]), [2, 2, 25_800, 2, 25_800], "{late}");
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn somebody_sees_the_money_of_their_own_clubs_only(pool: PgPool) {
     let app = app(pool);
     let (here, there) = (world(app.clone(), &["good"]).await, club(app.clone(), "b", &["good", "good"]).await);

@@ -48,7 +48,7 @@ pub(crate) struct Heard<'a> {
     pub answer_by: Option<DateTime<Utc>>,
 }
 
-fn why(kind: &str, how: &str, code: &str) -> Cause {
+pub(super) fn why(kind: &str, how: &str, code: &str) -> Cause {
     match kind {
         "declined" | "returned" => cause(how, code),
         // A bank return on its way has the code it will come with.

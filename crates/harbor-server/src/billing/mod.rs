@@ -15,6 +15,7 @@ pub mod invoices;
 pub mod ledger;
 pub mod matching;
 pub mod money;
+pub mod not_paid;
 pub mod overview;
 pub mod owed;
 pub mod pay_links;
