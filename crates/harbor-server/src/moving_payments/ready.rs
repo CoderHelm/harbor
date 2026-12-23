@@ -123,7 +123,8 @@ struct Member {
 }
 
 const MEMBERS: &str = "SELECT m.id, m.account_id, w.method_id, w.rule, a.collect = 'invoice' AS invoice,
-    memberships.pays_from(m.id, $2) AS pays,
+    coalesce((SELECT bool_or(l.amount_minor > 0) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= $2)), false)
+      OR EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.membership_id = m.id AND b.amount_minor > 0 AND (b.ends_on IS NULL OR b.ends_on >= $2)) AS pays,
     -- one that runs out before the next run is no matter when the usual one can take over
     CASE WHEN x.proof = 'expiring' AND EXISTS (SELECT 1 FROM billing.payment_method u WHERE u.account_id = a.id AND u.id <> x.id AND u.is_default AND u.proof = 'matched' AND billing.usable(u, $2)) THEN 'matched' ELSE x.proof END AS proof, x.finished IS NOT NULL AS finished,
     coalesce(x.expires_on < $2, false) AS expired, coalesce(x.merchant_account <> (v.settings ->> 'merchant_account'), false) AS merchant_differs, v.id IS NOT NULL AS provider_on
