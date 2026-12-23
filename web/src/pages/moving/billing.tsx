@@ -64,7 +64,7 @@ function Causes({ proof: p, onSay }: { proof: Proof; onSay: (c: Cause) => void }
   return (
     <div className="differ">
       {p.causes.map((c) => (
-        <Section key={c.key} title={`${c.title}: ${count(c.payers.length)}`} aside={<TextButton onClick={() => onSay(c)}>{c.reason ? "Change the reason" : "Explain it"}<span className="hidden"> {c.title}</span></TextButton>}>
+        <Section key={c.key} title={`${c.title}: ${count(c.payers.length)}`} aside={<TextButton onClick={() => onSay(c)}>{c.reason ? "Change the reason" : "Add explanation"}<span className="hidden"> {c.title}</span></TextButton>}>
           <p>{c.advice}</p>
           {c.reason && <p>Explained by {c.reason_by}: {c.reason}</p>}
           <Differing cause={c} currency={cur} />
@@ -129,24 +129,24 @@ function Payers({ move: m }: { move: Move }) {
   const lost = open.filter((p) => p.state === "missing").length;
   return (
     <>
-      <Section title="Can Harbor charge them?">
+      <Section title="Payment methods">
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : (
-          <Sum lines={[["Matched with the payment provider", count(q.data.length - rows.length)], ["By invoice", count(invoiced.length)], ["Excused by name", count(excused.length)], ["To settle", open.length ? <Problem>{count(open.length)}</Problem> : "0"]]} total={["People who pay", count(q.data.length)]} />
+          <Sum lines={[["Matched with the payment provider", count(q.data.length - rows.length)], ["By invoice", count(invoiced.length)], ["Exempt, each by name", count(excused.length)], ["To settle", open.length ? <Problem>{count(open.length)}</Problem> : "0"]]} total={["People who pay", count(q.data.length)]} />
         )}
       </Section>
       {rows.length > 0 && (
-        <Section title="Payers who are not matched">
+        <Section title="Unmatched payers">
           {lost > 0 && <p>{many(lost, "payer")} {lost === 1 ? "has" : "have"} no way to pay. The payment references from your payment provider settle most of them at once. <Link className="link" to={viewOf(m.id, "collect")}>Ask for the references</Link></p>}
           <List
-            label="Payers who are not matched" first="Payer" rows={rows.slice(0, most)} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.name}</Link> : p.name)} sub={(p) => p.label}
+            label="Unmatched payers" first="Payer" rows={rows.slice(0, most)} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.name}</Link> : p.name)} sub={(p) => p.label}
             columns={[
-              { name: "Status", phone: true, wraps: true, cell: (p) => (p.reason ? <>Excused<small>{p.reason}, {p.reason_by}</small></> : p.state === "invoice" ? words.invoice : (
+              { name: "Status", phone: true, wraps: true, cell: (p) => (p.reason ? <>Exempt<small>{p.reason}, {p.reason_by}</small></> : p.state === "invoice" ? words.invoice : (
                 <>
                   <Problem>{words[p.state] ?? p.state}</Problem>
                   <span className="line choices">
                     {p.person_id && <Link className="link" to={`/members/${p.person_id}/payments`}>{p.state === "missing" ? "Add a way to pay" : "See how they pay"}<span className="hidden"> for {p.name}</span></Link>}
                     {!p.person_id && p.state === "missing" && <span>Ask them for a bank account or send invoices.</span>}
-                    <TextButton onClick={() => setAbout(p)}>Excuse<span className="hidden"> {p.name}</span></TextButton>
+                    <TextButton onClick={() => setAbout(p)}>Exempt from needing a card<span className="hidden"> {p.name}</span></TextButton>
                   </span>
                 </>
               )) },
@@ -155,7 +155,7 @@ function Payers({ move: m }: { move: Move }) {
           {rows.length > most && <More busy={false} load={() => setMost(most + 100)} />}
         </Section>
       )}
-      {about && <Why title={`${about.name} needs no card`} hint="Such as: pays by invoice, or pays at the desk." does="Excuse" busy={say.isPending} error={say.error} onClose={() => setAbout(undefined)} onSay={(r) => say.mutate(r)} />}
+      {about && <Why title={`${about.name} needs no card`} hint="Such as: pays by invoice, or pays at the desk." does="Exempt" busy={say.isPending} error={say.error} onClose={() => setAbout(undefined)} onSay={(r) => say.mutate(r)} />}
     </>
   );
 }

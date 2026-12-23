@@ -144,7 +144,7 @@ export function Import() {
       {i.state === "checking" && <Working text="Reading every row and every link between files." />}
       {i.loads_itself && <Working text="Harbor looks for anything odd, and loads this delivery by itself if there is nothing." />}
       {i.state === "loading" && <Working text={`${count(i.rows_done)} of ${count(i.rows_total)} rows. You can leave this page.`} value={i.rows_done} max={i.rows_total} />}
-      {i.state === "receiving" && <Empty title="The files did not all arrive" action={<LinkButton kind="main" to="/move">Send them again</LinkButton>} />}
+      {i.state === "receiving" && <Empty title="Upload incomplete" action={<LinkButton kind="main" to="/move">Send them again</LinkButton>} />}
       {i.state === "failed" && <Now problem title="The import stopped" action={i.rows_done > 0 ? <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>Carry on</Button> : <><LinkButton to="/move">Send files again</LinkButton><Button busy={check.isPending} onClick={() => check.mutate()}>Check again</Button></>}><p role="alert">{i.failure}</p></Now>}
       {(load.error ?? check.error) && <Failed error={load.error ?? check.error} />}
       {i.state === "ready" && !i.loads_itself && !matching && (
@@ -169,7 +169,7 @@ export function Import() {
           <p>{count(prices.published)} of {count(prices.total)} published. Harbor took a price for each plan from what its members pay. Nobody can join at one until you publish it, and the members you brought in keep the price they pay.</p>
         </Section>
       )}
-      {counts.length > 0 && !matching && <Section title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Section>}
+      {counts.length > 0 && !matching && <Section title={i.state === "done" ? "Results" : "Files"}><Files counts={counts} /></Section>}
       {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <div id="rows"><Problems import={i} /></div>}
     </Page>
   );
@@ -186,7 +186,7 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
     <>
       <div role="status"><Outcome import={i} refused={refused} missing={off.map((f) => `${title(f.file)}: ${many(f.unaccounted, "row")} missing. `).join("")} /></div>
       {r.money.length > 0 && (
-        <Section title="Money, in your files and in Harbor">
+        <Section title="Totals">
           <div className="scroll"><table className="headed">
             <thead><tr><th scope="col">Club</th><th scope="col" className="right">Your files</th><th scope="col" className="right">Harbor</th><th scope="col"><span className="hidden">Result</span></th></tr></thead>
             <tbody>
@@ -223,10 +223,10 @@ function Problems({ import: i }: { import: Import }) {
   });
   const rows = q.data?.pages.flat() ?? [];
   return (
-    <Section title="Rows to look at" aside={<a href={`/v1/imports/${i.id}/problems.csv`} download>Download as a spreadsheet</a>}>
+    <Section title="Rows to review" aside={<a href={`/v1/imports/${i.id}/problems.csv`} download>Download as a spreadsheet</a>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : (
         <List
-          headed label="Rows to look at" first="What" rows={rows} id={(p) => String(p.id)} name={(p) => plainly(p.message)}
+          headed label="Rows to review" first="What" rows={rows} id={(p) => String(p.id)} name={(p) => plainly(p.message)}
           columns={[
             { name: "Where", cell: (p) => <>{p.their_file ?? (p.file.includes(".") ? p.file : `${p.file}.csv`)}{(p.their_line ?? p.line) != null && `, line ${count(p.their_line ?? p.line!)}`}{p.old_id && <small className="code">{p.old_id}</small>}</> },
             { name: "Result", right: true, phone: true, cell: (p) => (p.severity === "refused" ? <Problem>Refused</Problem> : "Loaded") },

@@ -21,7 +21,7 @@ export function Steps({ move: m, onEdit }: { move: Move; onEdit: () => void }) {
   return (
     <>
       {next && (
-        <Now label="What is next" title={`Step ${at + 1} of ${m.steps.length}: ${next.title}`} action={<LinkButton kind="main" to={next.in_the_way[0]?.import_id ? `/move/${next.in_the_way[0].import_id}${next.in_the_way[0].step === "balances" ? "#balances" : ""}` : viewOf(m.id, next.in_the_way[0]?.step ?? next.key)}>Go to it</LinkButton>}>
+        <Now label="What is next" title={`Step ${at + 1} of ${m.steps.length}: ${next.title}`} action={<LinkButton kind="main" to={next.in_the_way[0]?.import_id ? `/move/${next.in_the_way[0].import_id}${next.in_the_way[0].step === "balances" ? "#balances" : ""}` : viewOf(m.id, next.in_the_way[0]?.step ?? next.key)}>Open step</LinkButton>}>
           <p>{next.todo}</p>
           {next.in_the_way.map((w) => <p key={w.message}>{late ? <Problem>{local(w.message)}</Problem> : local(w.message)}</p>)}
         </Now>
@@ -30,7 +30,7 @@ export function Steps({ move: m, onEdit }: { move: Move; onEdit: () => void }) {
         <>
           <Aside title="This move">
             <Facts rows={[["Status", stateWords[m.state] ?? m.state], ...(m.state === "preparing" ? [] : [["Switch", date(m.switch_on)] as [string, string]]), ["Bills on day", m.billing_day], ["From", m.source], ["Run by", m.lead]]} />
-            {m.state === "preparing" && <p className="links"><TextButton onClick={onEdit}>Change</TextButton><TextButton onClick={() => setDropping(true)}>Give up this move</TextButton></p>}
+            {m.state === "preparing" && <p className="links"><TextButton onClick={onEdit}>Change</TextButton><TextButton onClick={() => setDropping(true)}>Cancel move</TextButton></p>}
           </Aside>
           <Aside title="The plan">
             <p className="links"><a href={`/v1/moves/${m.id}/plan.csv`} download>Download</a><TextButton onClick={() => window.print()}>Print</TextButton></p>
@@ -50,7 +50,7 @@ export function Steps({ move: m, onEdit }: { move: Move; onEdit: () => void }) {
         </Section>
       </Columns>
       {dropping && (
-        <Why title="Give up this move" does="Give it up" busy={drop.isPending} error={drop.error} onClose={() => setDropping(false)} onSay={(r) => drop.mutate(r)}>
+        <Why title="Cancel move" does="Cancel move" busy={drop.isPending} error={drop.error} onClose={() => setDropping(false)} onSay={(r) => drop.mutate(r)}>
           <p>Nothing that was loaded is taken out. Your current system goes on running the club, and you can start again later.</p>
         </Why>
       )}

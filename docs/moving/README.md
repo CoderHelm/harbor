@@ -19,7 +19,7 @@ Harbor charges nobody before you have confirmed that your current system has sto
 | 2 | [Match](02-match.md) | Tell Harbor what each column is, once | No column or word is left open |
 | 3 | [Check](03-check.md) | Correct what was refused | Every refused row has a reason |
 | 4 | [Trial load](04-trial.md) | Load a copy | Rows and money agree on both sides |
-| 5 | [Look](05-look.md) | Compare members you know | Everyone picked is right |
+| 5 | [Compare](05-look.md) | Compare members you know | Everyone picked is right |
 | 6 | [Keep current](06-current.md) | Let the copy follow your current system | Three deliveries in a row came in well |
 | 7 | [Prove billing](07-billing.md) | Compare two months of bills | Both match, or are explained |
 | 8 | [Prices for new members](08-prices.md) | Publish what each plan costs from now on | Every plan you sell has a price |

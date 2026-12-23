@@ -25,7 +25,7 @@ Both use the same recipe and only read. What they bring goes through the same ch
 
 ## Harbor reads by itself
 
-1. Open the move, then **Files**, and press **Connect the database**.
+1. Open the move, then **Your data**, and press **Connect the database**.
 2. If your provider only lets in known addresses, press **Get an address** first and send them the one that appears. More on [what it costs](#an-address-of-your-own) below.
 3. Type in the server, the port, the name, the user and the password. Paste [a recipe](../recipe.md) if somebody gave you one. Harbor asks you to sign in again, because a password is being saved.
 4. Read **What Harbor found**. Harbor tries the connection at once and loads nothing. Without a recipe it looks at the tables and writes a first one, which you read, correct and save. With one it counts every file. Compare the numbers with what your current system says.
@@ -74,7 +74,7 @@ The folder holds your members' data. Delete it when you are done.
 
 ### 3. Tell Harbor to follow
 
-In Harbor, open the move, then **Files**, and press **Set up regular updates**. Use the name that is in the recipe after `source`. Then press **set up the reader** and make a key. It is shown once, with the commands to use it. It can hand over files for this system and do nothing else.
+In Harbor, open the move, then **Your data**, and press **Set up regular updates**. Use the name that is in the recipe after `source`. Then press **set up the reader** and make a key. It is shown once, with the commands to use it. It can hand over files for this system and do nothing else.
 
 ### 4. Bring it
 

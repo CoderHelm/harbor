@@ -79,7 +79,7 @@ test("a move starts, and says what to ask for", async () => {
   await expect(page.getByRole("heading", { level: 1, name: club })).toBeVisible();
   move = new URL(page.url()).pathname;
   await fine("steps-first");
-  await view("Ask");
+  await view("Data request");
   await expect(page.getByRole("row", { name: /Everyone you have a record of/ })).toContainText("Needed");
   await fine("ask", { high: 760 });
   await page.getByRole("button", { name: "Read the letter" }).click();
@@ -119,16 +119,16 @@ test("a balance that did not come in waits for a decision", async () => {
   await page.getByRole("button", { name: "Check every row" }).click();
   await expect(page.getByRole("heading", { name: "Nothing is new or changed" })).toBeVisible({ timeout: 20_000 });
   await page.getByRole("button", { name: "Load and compare" }).click();
-  const lost = section("Balances that did not come in")(page);
+  const lost = section("Balances not imported")(page);
   await expect(lost.getByText("1 balance waits for a decision, and the club cannot switch before that.")).toBeVisible({ timeout: 30_000 });
-  await fine("balances", { part: section("Balances that did not come in") });
+  await fine("balances", { part: section("Balances not imported") });
   await lost.getByRole("button", { name: /^Decide/ }).click();
-  await page.getByRole("dialog").getByRole("radio", { name: "Enter it by hand" }).check();
+  await page.getByRole("dialog").getByRole("radio", { name: "Enter manually" }).check();
   await page.getByRole("dialog").getByLabel("Which way").selectOption({ label: "They have credit" });
   await page.getByRole("dialog").getByLabel("All of it").fill("20");
   await fine("balance-by-hand");
-  await page.getByRole("dialog").getByRole("radio", { name: "Load it again corrected" }).check();
-  await say("The note is about a refund. It is corrected in the next export.", "Load it again corrected");
+  await page.getByRole("dialog").getByRole("radio", { name: "Import again" }).check();
+  await say("The note is about a refund. It is corrected in the next export.", "Import again");
   await expect(lost.getByText("Waits for the corrected file.")).toBeVisible();
   await page.goto(`${move}/switch`);
   await expect(page.getByText(/^One balance did not come in\./).first()).toBeVisible();
@@ -138,7 +138,7 @@ test("a balance that did not come in waits for a decision", async () => {
 
 test("what stays refused gets a reason", async () => {
   await page.goto(`${move}/files`);
-  const open = page.getByRole("button", { name: /^Say why/ });
+  const open = page.getByRole("button", { name: /^Add reason/ });
   await expect(open.first()).toBeVisible();
   await fine("refused", { part: section("Refused rows") });
   while (await open.count()) {
@@ -152,7 +152,7 @@ test("what stays refused gets a reason", async () => {
 test("the next delivery loads by itself", async () => {
   await page.getByRole("button", { name: "Set up regular updates" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("heading", { name: "How the updates come" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Update schedule" })).toBeVisible();
   await page.getByTestId("delivery").setInputFiles(exports());
   await expect(page.getByText(/Every other row is accounted for/)).toBeVisible({ timeout: 30_000 });
   await page.goto(`${move}/files`);
@@ -236,16 +236,16 @@ test("a program sends a delivery with the commands of the guide", async ({ baseU
 });
 
 test("staff compare members and say what is wrong", async () => {
-  await view("Look");
+  await view("Compare");
   await page.getByRole("button", { name: "Pick members" }).click();
-  await page.getByRole("button", { name: "Look at the next" }).click();
+  await page.getByRole("button", { name: "Compare next" }).click();
   await expect(page.getByRole("button", { name: "Right", exact: true })).toBeVisible();
   await fine("look", { part: (on) => on.locator(".drawer"), tall: 780 });
   await page.getByRole("button", { name: "Right", exact: true }).click();
   await expect(page.getByText(/^1 of /)).toBeVisible();
   await page.getByRole("button", { name: "Wrong", exact: true }).click();
   await say("Pays 79 there, 89 here", "Save");
-  await expect(page.getByRole("heading", { name: "To put right" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Corrections" })).toBeVisible();
   await page.keyboard.press("Escape");
   // A message stays while the pointer is on it, and does not follow to the next page.
   const message = page.locator(".toast").getByRole("button", { name: "Close this message" });
@@ -269,7 +269,7 @@ test("two months of billing are compared, by cause", async () => {
   await compare(0, "North, this month.csv");
   await expect(page.getByRole("heading", { name: "Everyone on Student differs by the same amount: 3" })).toBeVisible();
   await fine("billing", { high: 900 });
-  await page.getByRole("button", { name: /^Explain it Everyone on Student/ }).click();
+  await page.getByRole("button", { name: /^Add explanation Everyone on Student/ }).click();
   await say("Students keep the price of last year until August.", "Explain");
   await expect(page.getByText(/Explained by .*Students keep/)).toBeVisible();
   await view("Steps");
@@ -302,12 +302,12 @@ test("moving one member shows everyone who has to come along", async () => {
   await view("Switch");
   await expect(page.getByRole("table", { name: "Run sheet" }).getByRole("row")).not.toHaveCount(0);
   await fine("switch", { high: 860 });
-  await page.getByRole("button", { name: "Move some people first" }).click();
+  await page.getByRole("button", { name: "Move a group first" }).click();
   await page.getByRole("combobox", { name: "Members" }).fill("Cy Moss");
   await page.getByRole("option", { name: /Cy Moss/ }).first().click();
-  const along = page.getByRole("table", { name: "Who comes along" });
+  const along = page.getByRole("table", { name: "Included members" });
   await expect(along.getByRole("row", { name: /Ada Moss/ })).toBeVisible();
-  await expect(along.getByRole("button", { name: "Leave behind Ada Moss" })).toHaveCount(0);
+  await expect(along.getByRole("button", { name: "Remove Ada Moss" })).toHaveCount(0);
   // Two plans may have one name, and nobody can choose between two that look the same.
   const plans = await page.getByRole("dialog").getByRole("checkbox").evaluateAll((all) => all.map((e) => e.closest("label")!.innerText));
   expect(plans.filter((p) => p.startsWith("Family")).length).toBeGreaterThan(1);
@@ -326,12 +326,12 @@ test("the sheet has names, and desk staff are listed", async () => {
     await expect(lines.nth(n)).toContainText(who);
   }
   await picture(page, pictures, "sheet", { part: section("Run sheet for the switch"), high: 900 });
-  await page.getByRole("button", { name: "Add somebody" }).click();
+  await page.getByRole("button", { name: "Add a person" }).click();
   await page.getByRole("dialog").getByLabel("Name").fill("Grace Lin");
   await page.getByRole("dialog").getByLabel("Email").fill("grace@example.com");
   await page.getByRole("dialog").getByRole("button", { name: "Add" }).click();
   await page.getByRole("checkbox", { name: "Grace Lin is trained" }).check();
-  await expect(page.getByRole("row", { name: /Desk staff are trained/ })).toContainText("Yes");
+  await expect(page.getByRole("row", { name: /Desk staff ready/ })).toContainText("Passed");
 });
 
 const rename = async (name: string, to: string) => {
@@ -363,22 +363,22 @@ test("a rehearsal goes there and back, and lists the change made in it", async (
   await rename("Di Ito", "Dee");
   await expect(page.getByText("Goes by Dee")).toBeVisible();
   await page.goto(`${move}/switch`);
-  await page.getByRole("link", { name: "Go on with it" }).click();
+  await page.getByRole("link", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Go back", exact: true }).click();
   await say("Rehearsal", "Go back");
-  await expect(page.getByRole("table", { name: "Changed in Harbor" })).toContainText("Dee", { timeout: 20_000 });
-  await fine("back", { part: section("Changed in Harbor") });
+  await expect(page.getByRole("table", { name: "Changes to enter" })).toContainText("Dee", { timeout: 20_000 });
+  await fine("back", { part: section("Changes to enter") });
 });
 
-test("the club switches once every question is answered, and nobody is charged before somebody confirms", async () => {
+test("the club switches once every check has passed or is skipped, and nobody is charged before somebody confirms", async () => {
   await signIn();
   await page.goto(`${move}/switch`);
   await expect(page.getByRole("button", { name: "Switch", exact: true })).toBeDisabled();
-  const without = page.getByRole("button", { name: /^Go without/ });
+  const without = page.getByRole("button", { name: /^Skip/ });
   while (await without.count()) {
     const left = await without.count();
     await without.first().click();
-    await say("An invented club, so nothing can go wrong.", "Go without it");
+    await say("An invented club, so nothing can go wrong.", "Skip check");
     await expect(without).toHaveCount(left - 1);
   }
   const unpaid = page.getByRole("button", { name: /^Mark as not billed/ });
@@ -390,7 +390,7 @@ test("the club switches once every question is answered, and nobody is charged b
     await say("It was given up long ago in the old system.", "Mark as not billed");
     await expect(unpaid).toHaveCount(left - 1);
   }
-  // Nobody can pass this one over.
+  // Nobody can skip this one.
   await expect(page.getByText("No file says who shares a bill.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Switch", exact: true })).toBeDisabled();
   const here = page.url();
@@ -403,16 +403,16 @@ test("the club switches once every question is answered, and nobody is charged b
   await page.goto(here);
   await page.getByRole("button", { name: "Switch", exact: true }).click();
   await page.getByRole("button", { name: "Switch now" }).click();
-  await expect(page.getByRole("heading", { name: "Harbor runs this club, and charges nobody yet" })).toBeVisible({ timeout: 20_000 });
-  await page.getByRole("link", { name: "Take them off the old billing" }).click();
-  await expect(page.getByRole("table", { name: "Take them off the old billing" }).getByRole("row", { name: /Ada Moss/ })).toContainText("Family");
-  await fine("off", { part: section("Take them off the old billing"), high: 560 });
-  await page.getByRole("button", { name: "They are all off" }).click();
+  await expect(page.getByRole("heading", { name: "Switched to Harbor. Billing is not active yet." })).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("link", { name: "Payers to stop in the old system" }).click();
+  await expect(page.getByRole("table", { name: "Payers to stop in the old system" }).getByRole("row", { name: /Ada Moss/ })).toContainText("Family");
+  await fine("off", { part: section("Payers to stop in the old system"), high: 560 });
+  await page.getByRole("button", { name: "Confirm billing has stopped" }).click();
   await page.getByRole("button", { name: "I have checked, they are off" }).click();
   await expect(page.getByText(/^This list is from .*, before billing stopped there\. Bring a new one\./)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Let Harbor charge them" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Start charging in Harbor" })).toHaveCount(0);
   await fine("begin");
-  await view("After");
-  await expect(page.getByRole("table", { name: "Every day since the switch" }).getByRole("row")).toHaveCount(2);
+  await view("After the switch");
+  await expect(page.getByRole("table", { name: "Daily checks since the switch" }).getByRole("row")).toHaveCount(2);
   await fine("after", { high: 640 });
 });

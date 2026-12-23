@@ -9,11 +9,11 @@ also: sync synchronise automatic daily delivery feed one way update api
 
 Set up regular updates, so that each new export comes in by itself and Harbor loads what changed. They go one way: Harbor reads, and writes nothing into your current system.
 
-1. Open your move, choose **Files**, and press **Set up regular updates**.
+1. Open your move, choose **Your data**, and press **Set up regular updates**.
 2. Choose how often a delivery comes. Once a day is enough. Choose minutes if members look at your classes in Harbor.
 3. Choose how many days may lie between two complete ones, and press **Save**.
 4. Send the files in one of the ways below.
-5. After three deliveries, open **Files** and read what each changed.
+5. After three deliveries, open **Your data** and read what each changed.
 
 ![Regular updates: how they come, and what each delivery changed](../images/move-files-light.webp)
 
@@ -35,7 +35,7 @@ A delivery never deletes a person. A member who is missing from a complete expor
 
 ## Deliveries that wait for review
 
-Harbor holds a delivery that looks unusual, loads nothing of it and says why under **Files**. Open it, and load it or leave it.
+Harbor holds a delivery that looks unusual, loads nothing of it and says why under **Your data**. Open it, and load it or leave it.
 
 | What it says | What to do |
 | --- | --- |

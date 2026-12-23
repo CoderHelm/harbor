@@ -27,7 +27,7 @@ export function Files({ move: m }: { move: Move }) {
   return <Follow move={m} source={m.source} feed={feeds.data.find((f) => f.source === m.source)} />;
 }
 
-const late: Record<string, string> = { none_came: "None came.", not_checked: "One came, and Harbor did not come to the end of checking or loading it.", waits: "One came and waits for you." };
+const late: Record<string, string> = { none_came: "None came.", not_checked: "One came, and Harbor did not come to the end of checking or loading it.", waits: "One came and needs attention." };
 
 function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: Feed }) {
   const go = useNavigate();
@@ -51,12 +51,12 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
       <p className="lead">{!feed ? "Until the switch Harbor can follow your current system by itself, so that the copy is never old." : feed.stopped_at ? <Problem>Regular updates are stopped.</Problem> : <>{feed.data_from ? <>The newest data is from {moment(feed.data_from)}, {ago(feed.data_from)}. </> : "Nothing came yet. "}{feed.late && <Problem>The next delivery is overdue. {late[feed.late_why ?? ""]} {feed.not_taken} </Problem>}{feed.full_late && <Problem>A complete delivery is overdue, so a deleted member may still be shown.</Problem>}</>}</p>
       {error !== undefined && <Failed error={error} />}
       {feed && (
-        <Section title="How the updates come">
+        <Section title="Update schedule">
           <Facts rows={[
             ["Expected", everyWord(feed.every_minutes)],
             ["All of it", `${feed.full_every_days === 1 ? "Every day" : `Every ${many(feed.full_every_days, "day")}`}${feed.last_whole ? `, last ${ago(feed.last_whole)}` : ", none yet"}`],
             ["Held when", `More than ${feed.shrink_percent}% of a file is gone, it is older than what is here, or it has a word nobody has seen`],
-            ["Who comes", feed.chosen ? [feed.chosen.people?.length && many(feed.chosen.people.length, "member"), feed.chosen.plans?.length && many(feed.chosen.plans.length, "plan"), feed.chosen.clubs?.length && many(feed.chosen.clubs.length, "club")].filter(Boolean).join(", ") + ", with everyone who has to come along" : "Everyone"],
+            ["People included", feed.chosen ? [feed.chosen.people?.length && many(feed.chosen.people.length, "member"), feed.chosen.plans?.length && many(feed.chosen.plans.length, "plan"), feed.chosen.clubs?.length && many(feed.chosen.clubs.length, "club")].filter(Boolean).join(", ") + ", with everyone who has to come along" : "Everyone"],
             // One team of many reaches neither the server nor its storage.
             ...(HOSTED ? [] : [
               ["By command", <code key="c">harbor import deliver &lt;folder&gt; --source {source}</code>],
@@ -79,11 +79,11 @@ function Deliveries({ source, feed }: { source: string; feed?: Feed }) {
   if (!feed) return null;
   const held = q.data?.filter((i) => i.state === "ready" && i.held_why.length > 0) ?? [];
   const sum = (i: Import, of: "created" | "updated" | "missing") => i.counts.reduce((n, c) => n + c[of], 0);
-  const words: Record<string, string> = { checking: "Checking", mapping: "Has a question", loading: "Loading", done: "Loaded", failed: "Stopped", ready: "Waits for you", receiving: "Not finished" };
+  const words: Record<string, string> = { checking: "Checking", mapping: "Has a question", loading: "Loading", done: "Loaded", failed: "Stopped", ready: "Needs attention", receiving: "Not finished" };
   return (
     <>
       {held[0] && (
-        <Now problem title={held.length === 1 ? "A delivery waits for you" : `${count(held.length)} deliveries wait for you`} action={<LinkButton to={`/move/${held[0].id}`}>Open it</LinkButton>}>
+        <Now problem title={held.length === 1 ? "A delivery needs attention" : `${count(held.length)} deliveries need attention`} action={<LinkButton to={`/move/${held[0].id}`}>Open it</LinkButton>}>
           {held[0].held_why.map((w) => <p key={w}>{local(w)}</p>)}
           <p>Nothing of it was loaded.</p>
         </Now>
@@ -120,7 +120,7 @@ function Refusals({ move: m }: { move: Move }) {
             { name: "Reason", phone: true, wraps: true, cell: (r) => (
               <>
                 {r.reason ? <>{r.reason}<small>{r.reason_by}</small></> : "None yet"}
-                <span className="line"><TextButton onClick={() => setAbout(r)}>{r.reason ? "Change" : "Say why"}<span className="hidden"> {plainly(r.message)}</span></TextButton></span>
+                <span className="line"><TextButton onClick={() => setAbout(r)}>{r.reason ? "Change" : "Add reason"}<span className="hidden"> {plainly(r.message)}</span></TextButton></span>
               </>
             ) },
           ]}
@@ -161,7 +161,7 @@ function FeedForm({ source, feed, onClose }: { source: string; feed?: Feed; onCl
           <Field label="Days between complete ones" name="full" type="number" min={1} max={31} required defaultValue={feed?.full_every_days ?? 7} error={at("full_every_days")} />
           <Field label="Hold it when this much is gone, %" name="shrink" type="number" min={1} max={99} required defaultValue={feed?.shrink_percent ?? 10} error={at("shrink_percent")} />
         </div>
-        <Choose label="Who comes" value={some ? "some" : "all"} onChange={(e) => setSome(e.target.value === "some")} hint={some ? "A copy to try with. They stay with your current system, and nobody is charged by Harbor." : undefined} error={at("chosen")}>
+        <Choose label="People included" value={some ? "some" : "all"} onChange={(e) => setSome(e.target.value === "some")} hint={some ? "A copy to try with. They stay with your current system, and nobody is charged by Harbor." : undefined} error={at("chosen")}>
           <option value="all">Everyone in the files</option><option value="some">Only some</option>
         </Choose>
         {some && (

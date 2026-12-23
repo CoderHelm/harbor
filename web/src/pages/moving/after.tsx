@@ -29,13 +29,13 @@ export function After({ move: m }: { move: Move }) {
         </Now>
       )}
       {m.state === "switched" && m.turns.filter((t) => t.state === "back" && !t.rehearsal && t.what !== "classes").map((t) => <Again key={t.id} move={m} turn={t} />)}
-      <Section title="Every day since the switch">
+      <Section title="Daily checks since the switch">
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : (
-          <List headed label="Every day since the switch" first="Day" rows={q.data} id={(d) => d.day} name={(d) => weekdayDate(d.day)} sub={(d) => d.note} columns={[
+          <List headed label="Daily checks since the switch" first="Day" rows={q.data} id={(d) => d.day} name={(d) => weekdayDate(d.day)} sub={(d) => d.note} columns={[
             { name: "Staff signed in", right: true, cell: (d) => count(d.staff) },
             { name: "Changes made", right: true, cell: (d) => count(d.changes) },
             { name: "Still changed there", right: true, cell: (d) => (d.incoming ? <Problem>{count(d.incoming)}</Problem> : "0") },
-            { name: "Looked at", phone: true, right: true, cell: (d) => (m.state === "switched" ? <TextButton onClick={() => setAbout(d)}>{d.looked_by ?? "Look at it"}<span className="hidden"> {date(d.day)}</span></TextButton> : d.looked_by) },
+            { name: "Reviewed by", phone: true, right: true, cell: (d) => (m.state === "switched" ? <TextButton onClick={() => setAbout(d)}>{d.looked_by ?? "Review"}<span className="hidden"> {date(d.day)}</span></TextButton> : d.looked_by) },
           ]} />
         )}
       </Section>
@@ -46,7 +46,7 @@ export function After({ move: m }: { move: Move }) {
             <p>Ask the desk what was hard, and look at what still changed in your old system.</p>
             <Area label="What you saw" name="note" optional maxLength={500} defaultValue={about.note ?? ""} />
             {look.error && <Failed error={look.error} />}
-            <div className="actions"><Button onClick={() => setAbout(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={look.isPending}>I have looked</Button></div>
+            <div className="actions"><Button onClick={() => setAbout(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={look.isPending}>Mark as reviewed</Button></div>
           </form>
         </Dialog>
       )}

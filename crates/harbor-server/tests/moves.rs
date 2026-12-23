@@ -690,7 +690,7 @@ async fn gates_hold_a_club_until_someone_with_the_right_says_why(pool: PgPool) {
     let path = format!("/v1/moves/{north}/turns");
     let refused = clerk.send("POST", &path, Some(json!({ "what": "club" }))).await;
     assert_eq!(refused.status, 409);
-    for gate in ["The data agrees", "Billing matches", "Every payer can be charged", "Desk staff", "Going back was rehearsed"] {
+    for gate in ["Data comparison", "Billing comparison", "Payment methods", "Desk staff ready", "Rehearsal"] {
         assert!(refused.body["detail"].as_str().unwrap().contains(gate), "{gate}: {}", refused.body);
     }
     let over = format!("/v1/moves/{north}/gates/billing/pass");
@@ -3189,7 +3189,7 @@ async fn a_part_the_other_system_left_out_stays_open_until_it_is_billed_once_or_
     let rows: Vec<_> = open.iter().map(|p| (p["payer"].as_str().unwrap(), p["amount_minor"].as_i64().unwrap(), p["state"].as_str().unwrap())).collect();
     assert_eq!(rows, [("Cy Moss", 2_640, "open"), ("Tidewater Foods", 1_333, "open")]);
     let shut = async || boss.send("POST", &format!("/v1/moves/{north}/close"), Some(json!({ "reason": "Done" }))).await.body.to_string();
-    assert!(shut().await.contains("Parts of bills nobody has billed: 2"), "{}", shut().await);
+    assert!(shut().await.contains("Open shares of bills: 2"), "{}", shut().await);
 
     let cy = format!("{list}/{}", open[0]["id"].as_str().unwrap());
     let foods = format!("{list}/{}", open[1]["id"].as_str().unwrap());
@@ -3219,7 +3219,7 @@ async fn a_part_the_other_system_left_out_stays_open_until_it_is_billed_once_or_
     assert_eq!(bills, [(2_640, 1)]);
     let states: Vec<_> = parts().await.iter().map(|p| p["state"].as_str().unwrap().to_string()).collect();
     assert_eq!(states, ["billed", "waived"]);
-    assert!(!shut().await.contains("Parts of bills nobody has billed"));
+    assert!(!shut().await.contains("Open shares of bills"));
     // The other system hears of it when the club goes back.
     let billed = boss.get(&format!("{path}/billed")).await.body;
     assert_eq!((billed.as_array().unwrap().len(), &billed[0]["payer"], &billed[0]["amount_minor"]), (1, &json!("Cy Moss"), &json!(2_640)), "{billed}");

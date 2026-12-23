@@ -62,7 +62,7 @@ pub const STEPS: &[Step] = &[
     ),
     step(
         "look",
-        "Look",
+        "Compare",
         "Front desk staff who know the members",
         "Open the people Harbor picked and compare each one with your current system. Say right or wrong, and what is wrong.",
         "Everyone picked was looked at, and nobody is still wrong.",

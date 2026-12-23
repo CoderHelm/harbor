@@ -97,7 +97,7 @@ A key never decides anything about money, and it cannot answer a question of Har
 
 | What the answer says | What waits | Who goes on |
 | --- | --- | --- |
-| `state` is `ready`, and `held_why` has a text | The whole delivery. It looks unusual | A person opens it under **Files**, and loads it or leaves it |
+| `state` is `ready`, and `held_why` has a text | The whole delivery. It looks unusual | A person opens it under **Your data**, and loads it or leaves it |
 | `state` is `mapping` | The whole delivery. A column or a word is new | A person opens the import and answers the question |
 | `state` is `done`, and `refused` is not 0 | Only those rows. Everything else is in | A person opens the import and reads why. At a club Harbor charges, that is also where to answer for new memberships that cost something |
 

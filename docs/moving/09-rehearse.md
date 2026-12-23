@@ -18,7 +18,7 @@ Practise the switch and the way back with everyone who works on the day. A rehea
 4. Press **Rehearse**, then **Start the rehearsal**.
 5. At the desk, change one phone number. Write down whose.
 6. Press **Go on with it**, then **Go back**. Say "rehearsal" as the reason.
-7. Find the phone number under **Changed in Harbor**. Type it into your current system.
+7. Find the phone number under **Changes to enter**. Type it into your current system.
 8. Look at the next billing run in your current system. It has to be on.
 9. Review the rehearsal together: what took too long, and who was missing.
 

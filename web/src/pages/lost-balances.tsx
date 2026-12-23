@@ -26,7 +26,7 @@ export function LostBalances({ import: i }: { import: Schemas["Import"] }) {
   const causes = [...rows.reduce((all, b) => all.set(b.cause, [...(all.get(b.cause) ?? []), b]), new Map<string, Lost[]>())];
   return (
     <div id="balances">
-      <Section title="Balances that did not come in">
+      <Section title="Balances not imported">
         <p>
           {open.length ? <><Problem>{many(open.length, "balance")} {open.length === 1 ? "waits" : "wait"} for a decision, and the club cannot switch before that.</Problem> A lost credit would charge somebody too much, and nobody would ask for a lost debt.{credit && " Harbor charges nobody whose credit may be missing."}</> : "Somebody has decided about each of these."}
           {open.length > 0 && !can && " Somebody who may change bills has to decide."}
@@ -52,7 +52,7 @@ export function LostBalances({ import: i }: { import: Schemas["Import"] }) {
   );
 }
 
-const does: Record<string, string> = { again: "Load it again corrected", by_hand: "Enter it by hand", left_out: "Leave it out" };
+const does: Record<string, string> = { again: "Import again", by_hand: "Enter manually", left_out: "Leave out" };
 
 function Decide({ id, about: b, onClose }: { id: string; about: Lost; onClose: () => void }) {
   const [what, setWhat] = useState("again"), [reason, setReason] = useState("");
@@ -67,7 +67,7 @@ function Decide({ id, about: b, onClose }: { id: string; about: Lost; onClose: (
       <form onSubmit={send}>
         <p>{said(b)}, {where(b)}. {plainly(b.why)}</p>
         <fieldset>
-          <legend>What becomes of it</legend>
+          <legend>Decision</legend>
           {Object.entries(does).map(([key, word]) => <label key={key} className="tick"><input type="radio" name="what" checked={what === key} disabled={key === "by_hand" && !known} onChange={() => setWhat(key)} />{word}</label>)}
         </fieldset>
         {what === "again" && <p>Correct it in your current system or in the file, and send the files again. The club cannot switch before it has come in.</p>}

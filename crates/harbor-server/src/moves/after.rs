@@ -62,11 +62,11 @@ pub(crate) async fn left(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<
     }
     let open = super::turn::unanswered(db, about).await?;
     if open > 0 {
-        left.push(format!("Days to settle: {open} still to answer for."));
+        left.push(format!("Unbilled days: {open} still to answer for."));
     }
     let parts = super::shares::open(db, about.id).await?;
     if parts > 0 {
-        left.push(format!("Parts of bills nobody has billed: {parts} still to bill or to let go."));
+        left.push(format!("Open shares of bills: {parts} still to bill or to waive."));
     }
     let evidence = if left.is_empty() {
         "Everything is done. Somebody can close the move.".into()
@@ -166,7 +166,7 @@ pub async fn close(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     }
     let parts = super::shares::open(tx, id).await?;
     if parts > 0 {
-        return Err(Error::conflict(format!("Parts of bills nobody has billed: {parts}. Bill each of them, or let it go with a reason. Then close the move.")));
+        return Err(Error::conflict(format!("Open shares of bills: {parts}. Bill each of them, or waive it with a reason. Then close the move.")));
     }
     let (left, _) = left(tx, &about).await?;
     if let (Some(first), true) = (left.first(), body.reason.trim().chars().count() < 10) {

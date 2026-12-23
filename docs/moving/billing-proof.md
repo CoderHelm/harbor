@@ -12,9 +12,9 @@ Look up what each cause of a difference means and what to do about it. When you 
 
 | Cause | What it usually is | What to do |
 | --- | --- | --- |
-| **Harbor does not know these payers** | A parent or a company was missing from the export of people | Export everyone, load, compare again |
+| **Payers not in Harbor** | A parent or a company was missing from the export of people | Export everyone, load, compare again |
 | **The amount could not be read** | A word, or two amounts in one cell | Correct the line |
-| **Somebody else pays for them in Harbor** | Your list names the member and not the payer | Ask for the payer |
+| **Different payer in Harbor** | Your list names the member and not the payer | Ask for the payer |
 | **Frozen in Harbor** | A small fee while frozen, or a freeze that is over there | Look at one. A fee needs a price in Harbor |
 | **Ended in Harbor** | A last bill after the end | Usually right. Explain it |
 | **Started, ended or paused within the month** | Your system bills part of a month another way | Decide which way you want, and tell members if it changes |
@@ -55,10 +55,10 @@ Never correct only Harbor. The next delivery would bring the mistake back.
 
 The comparison does not show:
 
-- **That the cards can be charged.** The list **Can Harbor charge them?** on the same page is about that.
+- **That the cards can be charged.** The list **Payment methods** on the same page is about that.
 - **What people already owe.** That comes with the balances, and the sums are compared at every load.
 - **Past years.** They stay in your old system, so keep read access.
 
 ## Records for auditors
 
-Harbor keeps every comparison: the file name, the month, who made it, both sums, and each cause with its reason and who gave it. Payers who were excused from needing a card are listed by name.
+Harbor keeps every comparison: the file name, the month, who made it, both sums, and each cause with its reason and who gave it. Payers who are exempt from needing a card are listed by name.

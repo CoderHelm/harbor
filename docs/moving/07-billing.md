@@ -12,7 +12,7 @@ Compare two months in a row, to see that Harbor would have billed the same peopl
 1. Open your move, choose **Billing**, and press **Compare a month**.
 2. Choose the month and the file, and press **Compare**.
 3. Read the groups of differences. A thousand differences usually have four causes, so Harbor puts them together.
-4. For each group, correct the cause in your current system, or press **Explain it** and write why.
+4. For each group, correct the cause in your current system, or press **Add explanation** and write why.
 5. After a correction, send a new export and compare the month again.
 6. Do the same with the next month.
 

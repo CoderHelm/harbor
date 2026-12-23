@@ -13,8 +13,8 @@ Correct the rows Harbor refused, or give each a reason, which is kept with your 
 2. Read the refused rows. Each says the file, the line and what is wrong.
 3. Correct it **in your current system**, not in the file. You will export many more times, and a mistake corrected only in the file is back the next day.
 4. Export again and send the files again. Rows that have not changed are left alone.
-5. When only rows are left that should stay out, open your move and choose **Files**.
-6. Beside each group press **Say why**, write the reason, and press **Leave out**.
+5. When only rows are left that should stay out, open your move and choose **Your data**.
+6. Beside each group press **Add reason**, write the reason, and press **Leave out**.
 
 ![Refused rows, grouped by what is wrong, each with its reason](../images/move-refused-light.webp)
 

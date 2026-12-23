@@ -11,15 +11,15 @@ Check the club for a week, watch the first bills, and close the move when the fi
 
 ## Check the club every day for a week
 
-1. Open your move and choose **After**. You see how many staff signed in, how many changes they made, and what still changed in the old system.
+1. Open your move and choose **After the switch**. You see how many staff signed in, how many changes they made, and what still changed in the old system.
 2. Ask the desk what was hard.
-3. Press **Look at it** beside the day, write one line, and press **I have looked**.
+3. Press **Review** beside the day, write one line, and press **Mark as reviewed**.
 
 ![The days since the switch, and what is left before the move can close](../images/move-after-light.webp)
 
 ## Check the first billing run
 
-1. Before the run, see that nothing is left under **Days to settle**.
+1. Before the run, see that nothing is left under **Unbilled days**.
 2. Have a second person look at the run before it is approved.
 3. After it, open ten bills, among them a family, a frozen member and a member with a balance.
 4. Look at your old system. If a payer was billed there too, give it back the same day and find out why.

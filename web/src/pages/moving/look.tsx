@@ -35,21 +35,21 @@ export function Look({ move: m }: { move: Move }) {
   }
   const all = q.data, now = all.find((p) => p.person_id === open);
   const bad = all.filter((p) => p.state === "wrong"), good = all.filter((p) => p.state === "right" && !p.changed_since);
-  const word = (p: Member) => (p.changed_since ? "Look again" : p.state === "right" ? "Right" : p.state === "wrong" ? <Problem>Wrong</Problem> : "To look at");
+  const word = (p: Member) => (p.changed_since ? "Compare again" : p.state === "right" ? "Right" : p.state === "wrong" ? <Problem>Wrong</Problem> : "To compare");
   return (
     <>
-      <Actions><Button busy={pick.isPending} onClick={() => pick.mutate()}>Pick more</Button><Button kind="main" onClick={() => setOpen(all.find(waits)?.person_id ?? all[0]!.person_id)}>{all.some(waits) ? "Look at the next" : "Look again"}</Button></Actions>
+      <Actions><Button busy={pick.isPending} onClick={() => pick.mutate()}>Pick more</Button><Button kind="main" onClick={() => setOpen(all.find(waits)?.person_id ?? all[0]!.person_id)}>{all.some(waits) ? "Compare next" : "Compare again"}</Button></Actions>
       <p className="lead">{good.length} of {all.length} are right{bad.length > 0 && <>, <Problem>{bad.length} wrong</Problem></>}. Open one, find the same member in your current system, and compare line by line.</p>
       {pick.error && <Failed error={pick.error} />}
       {bad.length > 0 && (
-        <Section title="To put right">
-          <List headed label="To put right" first="Member" rows={bad} id={(p) => p.person_id} name={(p) => p.name} open={(p) => setOpen(p.person_id)} columns={[{ name: "What is wrong", phone: true, wraps: true, cell: (p) => p.note }, { name: "Said by", cell: (p) => p.looked_by }]} />
+        <Section title="Corrections">
+          <List headed label="Corrections" first="Member" rows={bad} id={(p) => p.person_id} name={(p) => p.name} open={(p) => setOpen(p.person_id)} columns={[{ name: "What is wrong", phone: true, wraps: true, cell: (p) => p.note }, { name: "Said by", cell: (p) => p.looked_by }]} />
         </Section>
       )}
       <Section title="Picked members">
         <List
           headed label="Picked members" first="Member" rows={all} id={(p) => p.person_id} name={(p) => p.name} sub={(p) => p.old_id && `Number ${p.old_id}`} open={(p) => setOpen(p.person_id)} current={open}
-          columns={[{ name: "Why", cell: (p) => p.why.join(", ") }, { name: "Looked at by", cell: (p) => p.looked_by }, { name: "Status", phone: true, right: true, cell: word }]}
+          columns={[{ name: "Why", cell: (p) => p.why.join(", ") }, { name: "Compared by", cell: (p) => p.looked_by }, { name: "Status", phone: true, right: true, cell: word }]}
         />
       </Section>
       {now && (

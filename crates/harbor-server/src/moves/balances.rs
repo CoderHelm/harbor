@@ -167,7 +167,7 @@ pub(super) async fn waits(db: &mut PgConnection, about: &MoveRow, people: Option
     let shown: Vec<String> = open.iter().take(NAMED).map(one).collect();
     let more = if open.len() > NAMED { format!(" And {} more.", open.len() - NAMED) } else { String::new() };
     let head = if open.len() == 1 { "One balance did".into() } else { format!("{} balances did", open.len()) };
-    Ok(Some(format!("{head} not come in. {}{more} Load them again corrected, or open the last import and say for each what becomes of it.", shown.join(" "))))
+    Ok(Some(format!("{head} not come in. {}{more} Load them again corrected, or open the last import and decide about each.", shown.join(" "))))
 }
 
 /// The import to open to say what becomes of each. Nothing when all files have to be loaded again first.

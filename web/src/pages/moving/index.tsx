@@ -34,8 +34,8 @@ export function MoveOf() {
   return (
     <Page title={m.name} about={m.state === "preparing" ? `Moves to Harbor on ${date(m.switch_on)}. Your current system runs it until then.` : m.state === "switched" ? "Run by Harbor. The move is still open." : `${stateWords[m.state] ?? m.state}.`} actions={<div className="acts" ref={setPlace} />}>
       <Views label="Move" items={[
-        { to, name: "Steps", end: true }, { to: `${to}/ask`, name: "Ask" }, { to: `${to}/files`, name: "Files" }, { to: `${to}/look`, name: "Look" }, { to: `${to}/billing`, name: "Billing" },
-        { to: `${to}/classes`, name: "Classes" }, { to: `${to}/switch`, name: "Switch" }, { to: `${to}/after`, name: "After" },
+        { to, name: "Steps", end: true }, { to: `${to}/ask`, name: "Data request" }, { to: `${to}/files`, name: "Your data" }, { to: `${to}/look`, name: "Compare" }, { to: `${to}/billing`, name: "Billing" },
+        { to: `${to}/classes`, name: "Classes" }, { to: `${to}/switch`, name: "Switch" }, { to: `${to}/after`, name: "After the switch" },
       ]} />
       <Place value={place}>{page ?? <Empty title="There is nothing at this address" />}</Place>
       {editing && <MoveForm move={m} onClose={() => setEditing(false)} />}

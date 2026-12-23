@@ -42,9 +42,9 @@ Press **Decide** beside it, choose one and say why. It is kept with your name, a
 
 | Choose | When |
 | --- | --- |
-| **Load it again corrected** | It can be put right in your current system or in the file. The club waits until it has come in. |
-| **Enter it by hand** | You know the amount. It becomes the opening balance of this payer. |
-| **Leave it out** | The money is not owed, or was settled elsewhere. |
+| **Import again** | It can be put right in your current system or in the file. The club waits until it has come in. |
+| **Enter manually** | You know the amount. It becomes the opening balance of this payer. |
+| **Leave out** | The money is not owed, or was settled elsewhere. |
 
 If the next export says another amount for it, Harbor asks again.
 

@@ -57,13 +57,8 @@ pub struct Gate {
     pub passed_over_by: Option<String>,
 }
 
-const GATES: &[(&str, &str)] = &[
-    ("data", "The data agrees"),
-    ("billing", "Billing matches"),
-    ("payments", "Every payer can be charged"),
-    ("staff", "Desk staff are trained and signed in"),
-    ("back", "Going back was rehearsed"),
-];
+const GATES: &[(&str, &str)] =
+    &[("data", "Data comparison"), ("billing", "Billing comparison"), ("payments", "Payment methods"), ("staff", "Desk staff ready"), ("back", "Rehearsal")];
 
 /// Rows refused for the same reason.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
@@ -191,7 +186,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
             format!(
                 "{} refused for {}.",
                 count(open.iter().map(|r| r.rows).sum(), "row was", "rows were"),
-                count(n as i64, "reason nobody has looked at", "reasons nobody has looked at")
+                count(n as i64, "reason not reviewed", "reasons not reviewed")
             ),
         ),
     };
@@ -288,7 +283,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     .fetch_one(&mut *db)
     .await?;
     let mut rehearse = match (rehearsed, unsettled) {
-        (false, _) => found(false, "No rehearsal went there and back yet."),
+        (false, _) => found(false, "No completed rehearsal."),
         (_, 0) => found(true, "A rehearsal went there and back, and every change made in it is dealt with."),
         (_, n) => found(false, format!("A rehearsal went there and back. {} not in your current system yet.", count(n, "change is", "changes are"))),
     };
@@ -312,7 +307,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     let listed = payers.iter().filter(|p| !p.ready()).count() as i64;
     let payments = match (payers.len(), listed) {
         (0, _) => found(club.is_some() && trial_done, "Nobody here pays by the month or the year."),
-        (n, 0) => found(true, format!("All {n} payers are matched with the payment provider, pay by invoice or are excused by name.")),
+        (n, 0) => found(true, format!("All {n} payers are matched with the payment provider, pay by invoice or are exempt, each by name.")),
         (n, _) => found(false, format!("{listed} of {n} payers cannot be charged yet. They are not matched with the payment provider.")),
     };
     let (staff, ready): (i64, i64) = sqlx::query_as(
@@ -322,11 +317,8 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     .bind(about.id)
     .fetch_one(&mut *db)
     .await?;
-    let staff = if staff == 0 {
-        found(false, "Nobody is on the list of desk staff yet.")
-    } else {
-        found(staff == ready, format!("{ready} of {staff} are trained and have signed in."))
-    };
+    let staff =
+        if staff == 0 { found(false, "No desk staff listed.") } else { found(staff == ready, format!("{ready} of {staff} are trained and have signed in.")) };
     let passes: Vec<(String, String, Value)> =
         sqlx::query_as("SELECT gate, reason, actor FROM platform.move_pass WHERE move_id = $1 AND ended_at IS NULL").bind(about.id).fetch_all(&mut *db).await?;
     let gates: Vec<Gate> = GATES
@@ -438,7 +430,7 @@ async fn current(db: &mut PgConnection, about: &MoveRow, explained: bool) -> Res
             &mut out,
             "current",
             match feed.late_why.as_deref() {
-                Some("waits") => "The next delivery is overdue. One came and waits for you.",
+                Some("waits") => "The next delivery is overdue. One came and needs attention.",
                 Some("not_checked") => "The next delivery is overdue. One came, and Harbor did not come to the end of checking or loading it.",
                 _ => "The next delivery is overdue. None came.",
             },

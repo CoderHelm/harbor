@@ -6,7 +6,7 @@ also: export list letter request report names token cards data provider
 
 # What to ask for
 
-Every kind of data to ask your current provider and your payment provider for, with [a letter](#letter-to-your-provider) you can send today. Your move in Harbor has the same list under **Ask**, and marks what has arrived.
+Every kind of data to ask your current provider and your payment provider for, with [a letter](#letter-to-your-provider) you can send today. Your move in Harbor has the same list under **Data request**, and marks what has arrived.
 
 Before you ask, look in your current system. Most systems let an administrator export lists, on a page called Reports, Export or Data.
 

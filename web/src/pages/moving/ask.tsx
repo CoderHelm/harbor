@@ -25,9 +25,9 @@ export function Ask({ move: m }: { move: Move }) {
     <>
       <Actions><Button onClick={() => setReading(true)}>Read the letter</Button><Button kind="main" onClick={copy}>Copy the letter</Button></Actions>
       <p className="lead">Ask first for whatever takes longest, which is nearly always the payment references. The letter asks for everything that is not here yet.</p>
-      <Section title="What to ask for">
+      <Section title="Data to request">
         <List
-          headed label="What to ask for" first="Kind of data" rows={asks} id={(a) => a.key} name={(a) => a.label} sub={(a) => a.holds}
+          headed label="Data to request" first="Kind of data" rows={asks} id={(a) => a.key} name={(a) => a.label} sub={(a) => a.holds}
           columns={[
             { name: "Why", cell: (a) => <>{a.why}<small>Usually called {a.called}{a.from_payments && ". From your payment provider"}</small></> },
             { name: "Status", phone: true, cell: (a) => (
@@ -37,7 +37,7 @@ export function Ask({ move: m }: { move: Move }) {
                   <span className="line"><Menu words="Change" look="link" label={`Change ${a.label}`} items={[
                     { name: "Asked for", on: a.state === "asked", do: () => save.mutate({ kind: a.key, state: "asked" }) },
                     { name: "It is here", on: a.state === "here", do: () => save.mutate({ kind: a.key, state: "here" }) },
-                    { name: "Do without it", on: a.state === "none", do: () => setWithout(a) },
+                    { name: "Skip", on: a.state === "none", do: () => setWithout(a) },
                   ]} /></span>
                 )}
               </>
@@ -49,9 +49,9 @@ export function Ask({ move: m }: { move: Move }) {
       <Section title="What cannot be moved">
         <dl className="told">{cannot_move.map(([what, why]) => <div key={String(what)}><dt>{String(what)}</dt><dd>{String(why)}</dd></div>)}</dl>
       </Section>
-      {reading && <Dialog title="The letter" onClose={() => setReading(false)} wide><pre className="letter" tabIndex={0}>{letter}</pre><div className="actions"><Button kind="main" onClick={copy}>Copy</Button></div></Dialog>}
+      {reading && <Dialog title="Request letter" onClose={() => setReading(false)} wide><pre className="letter" tabIndex={0}>{letter}</pre><div className="actions"><Button kind="main" onClick={copy}>Copy</Button></div></Dialog>}
       {without && (
-        <Why title={`Do without: ${without.label}`} does="Do without" busy={save.isPending} error={save.error} onClose={() => setWithout(undefined)} onSay={(note) => save.mutate({ kind: without.key, state: "none", note })}>
+        <Why title={`Skip: ${without.label}`} does="Skip" busy={save.isPending} error={save.error} onClose={() => setWithout(undefined)} onSay={(note) => save.mutate({ kind: without.key, state: "none", note })}>
           <p>{without.why}</p>
         </Why>
       )}

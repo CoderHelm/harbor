@@ -997,7 +997,7 @@ async fn load_chunk(
         if ask {
             let what = if w.spec.name == "freezes" { "freeze of this membership" } else { "membership of this payer on the same plan" };
             let message = format!(
-                "A {what} was added in Harbor and may be this one. Under Changed in Harbor, write this number beside it, or say that it is only in Harbor."
+                "A {what} was added in Harbor and may be this one. Under Changes to enter, write this number beside it, or say that it is only in Harbor."
             );
             refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("id"), message });
         }

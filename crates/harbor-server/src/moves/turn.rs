@@ -185,8 +185,8 @@ async fn left_open(db: &mut PgConnection, about: &MoveRow, what: &str, people: &
     .await?;
     match open {
         0 => Ok(()),
-        1 => Err(Error::conflict("One change from the last time Harbor ran this is still open. Deal with it under Changed in Harbor first.")),
-        n => Err(Error::conflict(format!("{n} changes from the last time Harbor ran this are still open. Deal with them under Changed in Harbor first."))),
+        1 => Err(Error::conflict("One change from the last time Harbor ran this is still open. Deal with it under Changes to enter first.")),
+        n => Err(Error::conflict(format!("{n} changes from the last time Harbor ran this are still open. Deal with them under Changes to enter first."))),
     }
 }
 

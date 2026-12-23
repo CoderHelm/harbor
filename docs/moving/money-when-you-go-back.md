@@ -14,15 +14,15 @@ Set up your old system to bill again, from the right day for every member. Do th
 > [!WARNING]
 > Set the paid through dates before you turn the old billing on. Otherwise members pay twice.
 
-1. Under **What Harbor billed**, press **Download**. Each line has the membership, whom it covers, who paid, the days and the amount.
+1. Under **Bills from Harbor**, press **Download**. Each line has the membership, whom it covers, who paid, the days and the amount.
 2. In your old system, set the paid through date of each membership on the list. Go by the member and not by who paid: if a company paid for April, the member must not be billed for April again.
 3. Put back the payers you took off its billing.
-4. If a payer is still open under **Parts of bills still open**, bill that part there. Then press **Settle** and **Let it go** in Harbor, and say so.
+4. If a payer is still open under **Open shares of bills**, bill that part there. Then press **Settle** and **Waive amount** in Harbor, and say so.
 5. Turn the billing on, and look at the next run before it goes out.
 
 ## Amounts still owed to Harbor
 
-A company may owe something on a bill Harbor made, or a parent who does not go back with the members they pay for. Harbor lists each under **Still owed to Harbor**. Press **Say who**.
+A company may owe something on a bill Harbor made, or a parent who does not go back with the members they pay for. Harbor lists each under **Amounts owed to Harbor**. Press **Choose who collects**.
 
 | You choose | What happens |
 | --- | --- |

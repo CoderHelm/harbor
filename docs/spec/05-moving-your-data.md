@@ -87,7 +87,7 @@ Every club has a move of its own, with its own dates. One that is not ready hold
 | 2. Match | The latest files went through with no column or word left open |
 | 3. Check | No refused row is without a reason |
 | 4. Trial load | Every row is accounted for, and the money of this club agrees |
-| 5. Look | Everyone in a fair sample was compared by eye, and nobody is wrong |
+| 5. Compare | Everyone in a fair sample was compared by eye, and nobody is wrong |
 | 6. Keep current | Three deliveries in a row came in on time and whole |
 | 7. Prove billing | Two months in a row have no difference that nobody explained |
 | 8. Prices for new members | Every plan with members has a published price, or somebody left it out |

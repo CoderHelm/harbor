@@ -45,8 +45,8 @@ export function Classes({ move: m }: { move: Move }) {
         </Section>
       )}
       <Incoming move={m} />
-      <Section title="Who writes what">
-        <List headed label="Who writes what" first="Part of a class" rows={parts} id={(p) => p.part} name={(p) => p.part} columns={[{ name: "Before Harbor takes over", phone: true, wraps: true, cell: (p) => p.before }, { name: "After", cell: (p) => p.after }]} />
+      <Section title="Responsibilities">
+        <List headed label="Responsibilities" first="Part of a class" rows={parts} id={(p) => p.part} name={(p) => p.part} columns={[{ name: "Before Harbor takes over", phone: true, wraps: true, cell: (p) => p.before }, { name: "After", cell: (p) => p.after }]} />
       </Section>
       {turns.length > 0 && (
         <Section title="Taken over so far">
@@ -57,7 +57,7 @@ export function Classes({ move: m }: { move: Move }) {
       {asking && (
         <Dialog title="Take these classes over" onClose={() => setAsking(false)}>
           <p>{picked.map((k) => k.name).join(", ")}</p>
-          <Effect title="What comes along">
+          <Effect title="Included">
             <p>{many(total("series"), "weekly time")}, {many(total("sessions"), "class", "classes")} ahead, {many(total("booked"), "person", "people")} booked and {count(total("waiting"))} waiting, in the same order.</p>
             {total("without_coach") + total("without_room") > 0 && <p>{count(total("without_coach"))} without a coach and {count(total("without_room"))} without a room. You can settle that afterwards.</p>}
             <p>From then on staff change these classes in Harbor. What still comes from your current system is listed and not applied. You can give them back later.</p>
