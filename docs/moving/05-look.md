@@ -1,5 +1,5 @@
 ---
-description: Staff hold members they know beside your current system, and say right or wrong.
+description: Staff compare members they know with your current system, and mark each as right or wrong.
 who: Front desk staff who know the members
 needs: Your current system open on one half of the screen, and Harbor on the other
 also: verify sample spot check compare review staff
@@ -7,29 +7,29 @@ also: verify sample spot check compare review staff
 
 # 5. Look
 
-At the end people who know your members have said that they are right. Harbor picks whom to look at, with the awkward ones among them: families, frozen ones, ones who owe, ones somebody else pays for.
+Staff who know your members compare them in both systems and confirm that they are right. Harbor picks the members, and includes the difficult cases: families, frozen members, members who owe, and members another person pays for.
 
 1. Open your move, choose **Look**, and press **Pick members**.
 2. Press **Look at the next**. You see why this member was picked, and what to compare.
 3. Find the same member in your current system and compare line by line.
 4. Press **Right**, or press **Wrong** and write what is wrong. Write it so that a colleague understands: "pays 79 there, 89 here".
-5. When the list is through, read **To put right** together. Three with the same note are one mistake, usually in the [matching](02-match.md).
-6. Correct the cause, send the files again, and look at the wrong ones once more.
+5. When the list is through, read **To put right** together. Three members with the same note usually have one cause, in the [matching](02-match.md).
+6. Correct the cause, send the files again, and compare those members again.
 
 ![Comparing one member: why they were picked, and what Harbor knows about them](../images/move-look-light.webp)
 
-If the data of a member changes after somebody said right, the list says **Look again**.
+If the data of a member changes after a colleague pressed **Right**, the list says **Look again**.
 
-Look at the members your desk talks about too, also when Harbor did not pick them.
+Also compare the members your front desk often deals with, even if Harbor did not pick them.
 
-## What can go wrong
+## Troubleshooting
 
 | What happens | What to do |
 | --- | --- |
 | Something changed in your current system since the export. | Harbor shows the time of the last export. Compare with that. |
-| Everybody says right after ten seconds. | Ask one person to find three mistakes. Somebody who looks for them finds them. |
+| Every member is marked right within seconds. | Ask one person to look for three mistakes. A person who looks for them finds them. |
 | Harbor has no place for something. | Write it down. If the desk needs it, bring it over as a note. |
 
-## Next
+## Next steps
 
 [Keep the copy current](06-current.md)

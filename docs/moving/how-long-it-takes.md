@@ -1,10 +1,11 @@
 ---
+menu: Timeline
 description: A calendar for a small club and for a large one, and the best day to switch.
 order: 11
 also: schedule timeline weeks duration dates calendar when plan
 ---
 
-# How long a move takes
+# Timeline of a move
 
 Plan two weeks to the switch for one location with a few hundred members, and three to four months for several locations with thousands. These are suggestions. Harbor works out the dates from the day you choose, and shows them beside each step.
 
@@ -33,10 +34,10 @@ Plan two weeks to the switch for one location with a few hundred members, and th
 | 1 | Rehearse |
 | 0 | Switch the first club. The others follow on their own dates |
 
-## The best day to switch
+## Choose the day of the switch
 
 Choose a quiet weekday, three to seven days after a billing day. A month has then been billed, and there are weeks before the next one. Never switch while a billing run is going on.
 
-## What takes longest
+## Stored cards take longest
 
-Moving stored cards between two payment providers can take weeks, and you cannot hurry it. [Ask for it](what-to-ask-for.md#payment-references) on the first day.
+Moving stored cards between two payment providers can take weeks, and you cannot speed it up. [Ask for it](what-to-ask-for.md#payment-references) on the first day.

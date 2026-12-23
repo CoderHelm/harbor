@@ -7,7 +7,7 @@ also: columns mapping date format status balance payer paid through next billing
 
 # Dates, words and money
 
-Look here when a [match](02-match.md) looks odd, or when Harbor asks something you are not sure about.
+Look up how Harbor reads dates, status words, amounts and member numbers when a [match](02-match.md) looks wrong, or when you are not sure how to answer a question.
 
 ## Dates
 
@@ -31,7 +31,7 @@ If you are not sure, find three people with that word and look at how your curre
 
 ## Balances and prices
 
-- **Owed or in credit.** Harbor asks. Look up somebody of whom you know that they owe something.
+- **Owed or in credit.** Harbor asks. Look up a member who you know owes something.
 - **Brackets and minus.** `(20.00)` and `-20.00` are the opposite of the others in the column.
 - **The price.** Take the one the member really pays, not the one on the price list.
 - **Tax.** Use the price without tax if your system adds it on the bill, and with tax if it is inside the price.
@@ -55,7 +55,7 @@ This is the most important column. It is called paid through, billed through, ne
 
 A **next billing date** is one day later than a billed through date. Look at one member: if the report says April 1 and March is paid, it is the next billing date. Take a day off, or ask for the other report.
 
-Without this column every membership stands under **Days nobody has billed** after the switch, and somebody has to answer for each.
+Without this column every membership stands under **Days nobody has billed** after the switch, and a person has to answer for each.
 
 ## Classes
 

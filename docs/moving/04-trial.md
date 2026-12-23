@@ -7,7 +7,7 @@ also: load test import proof totals compare reconcile
 
 # 4. Trial load
 
-At the end a copy of your club is in Harbor and agrees with your files. Your staff go on working in your current system. Harbor sends the members nothing and charges nobody.
+Load a copy of your club into Harbor and compare it with your files. Your staff go on working in your current system. Harbor sends the members nothing and charges nobody.
 
 1. Under the import, press **Load**. You can close the page.
 2. Read whether every row is accounted for. Harbor counts what it was sent, what it saved and what it refused.
@@ -17,9 +17,9 @@ At the end a copy of your club is in Harbor and agrees with your files. Your sta
 
 ![After a load: every row accounted for, and the money of each club on both sides](../images/move-trial-light.webp)
 
-The step is done when all rows are accounted for and the money of this club is the same on both sides. Another club's trouble does not hold this one up.
+The step is done when all rows are accounted for and the money of this club is the same on both sides. A problem at another club does not hold this one up.
 
-## What can go wrong
+## Troubleshooting
 
 | What happens | What to do |
 | --- | --- |
@@ -28,6 +28,6 @@ The step is done when all rows are accounted for and the money of this club is t
 | The load stopped halfway. | Press **Carry on**. It goes on where it was and saves nothing twice. |
 | You loaded the wrong files. | Send the right ones. They correct what is there. |
 
-## Next
+## Next steps
 
 [Compare members you know](05-look.md)

@@ -7,9 +7,9 @@ also: finish end old system contract first week first bills
 
 # 10. Close
 
-At the end the first month in Harbor has closed, and you can let the old system go.
+Check the club for a week, watch the first bills, and close the move when the first month has closed. After that you can end the contract for the old system.
 
-## Every day for a week
+## Check the club every day for a week
 
 1. Open your move and choose **After**. You see how many staff signed in, how many changes they made, and what still changed in the old system.
 2. Ask the desk what was hard.
@@ -17,14 +17,16 @@ At the end the first month in Harbor has closed, and you can let the old system 
 
 ![The days since the switch, and what is left before the move can close](../images/move-after-light.webp)
 
-## On the first billing day
+## Check the first billing run
 
 1. Before the run, see that nothing is left under **Days nobody has billed**.
 2. Have a second person look at the run before it is approved.
-3. After it, open ten bills, among them a family, somebody frozen and somebody with a balance.
-4. Look at your old system. If anybody was billed there too, give it back the same day and find out why.
+3. After it, open ten bills, among them a family, a frozen member and a member with a balance.
+4. Look at your old system. If a payer was billed there too, give it back the same day and find out why.
 
-## When that month has closed
+## Close the move
+
+Do this when the first month has closed.
 
 1. Press **Close the move**. If something is left, Harbor names it and asks for a reason.
 2. Press **Close it**.
@@ -37,10 +39,10 @@ Keep read access to the old system for as long as your accountant needs the old 
 
 If you chose to keep the files of the last import, decide on a day when they will be deleted. They hold personal data.
 
-## What can go wrong
+## Troubleshooting
 
 | What happens | What to do |
 | --- | --- |
-| A member says they were charged twice. | Believe them. Look at both systems and give one back today. Then look at others on the same plan. |
-| The old system still sends changes. | Somebody still works there. Take away the right to change things. |
-| Staff go on using the old system. | Ask what they miss. It is usually one report. |
+| A member says they were charged twice. | Look at both systems today. If they were, give one payment back the same day, and look at others on the same plan. |
+| The old system still sends changes. | A colleague still works there. Take away the right to change things. |
+| Staff go on using the old system. | Ask which report or page they need. It is usually one report. |

@@ -6,11 +6,11 @@ also: export list letter request report names token cards data provider
 
 # What to ask for
 
-Here is every kind of data to ask your current provider and your payment provider for, and [a letter](#the-letter) you can send today. Your move in Harbor has the same list under **Ask**, and marks what has arrived.
+Every kind of data to ask your current provider and your payment provider for, with [a letter](#letter-to-your-provider) you can send today. Your move in Harbor has the same list under **Ask**, and marks what has arrived.
 
-Look for yourself before you ask. Most systems let an administrator export lists, on a page called Reports, Export or Data.
+Before you ask, look in your current system. Most systems let an administrator export lists, on a page called Reports, Export or Data.
 
-## The list
+## Data Harbor loads
 
 | What | Usually called | Needed |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ Look for yourself before you ask. Most systems let an administrator export lists
 | [Notes staff wrote](#notes-staff-wrote) | Member notes, comments, contact log | If you have it |
 | [The class schedule, and bookings already made](#the-class-schedule-and-bookings-already-made) | Reservations, rosters, class schedule | If you have it |
 
-## Other data to ask for
+## Data to keep outside Harbor
 
 Harbor does not load these. Ask your current provider for them all the same, because you may not get them once your contract has ended.
 
@@ -38,7 +38,7 @@ Harbor does not load these. Ask your current provider for them all the same, bec
 | [Packs and lessons left](#packs-and-lessons-left) | Session packs, credits, unused visits |
 | [Gift cards](#gift-cards) | Gift card balances, stored value |
 
-## What each should hold
+## What each export should hold
 
 ### Everyone you have a record of
 
@@ -138,7 +138,7 @@ The code, what is left on it, and when it expires.
 
 **Why:** It is money you owe to whoever holds the card.
 
-## The letter
+## Letter to your provider
 
 Copy it, or take the one Harbor writes, which leaves out what you have already.
 
@@ -187,6 +187,6 @@ Thank you,
 - **Approvals given to your current provider by name.** Some bank debit agreements name who collects. Ask your bank whether yours carry over.
 - **Reports and screens.** Their figures move. The reports themselves do not, so save the ones finance needs as files.
 
-## If you cannot get it
+## If your provider withholds data
 
-[When your provider will not give you the data](when-they-refuse.md) says what to do about a PDF, a refusal or a bill for each export.
+[Get data your provider withholds](when-they-refuse.md) says what to do about a PDF, a refusal or a bill for each export.

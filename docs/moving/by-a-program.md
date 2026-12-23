@@ -9,9 +9,9 @@ also: api deliver automatic upload feed schedule key hosted import
 
 # Send files by a program
 
-At the end a program sends each new export to Harbor, and Harbor loads what changed. It works the same for Harbor on our servers and in your own account.
+Let a program of yours send each new export to Harbor, which loads what changed. It works the same for Harbor on our servers and in your own account.
 
-## 1. Make a key
+## 1. Create a key
 
 Open **Settings**, **API keys**, and make a key that can **Move data in** at every club. It can send files and read what became of them. It cannot switch a club.
 
@@ -33,7 +33,7 @@ zip -q -j export.zip exports/*.csv
 SIZE=$(wc -c < export.zip | tr -d ' ')
 ```
 
-## 3. Announce it
+## 3. Create the import
 
 `source` is the short name of your current system, as in your move. Write `"whole": false` when the files hold only what changed.
 
@@ -54,7 +54,7 @@ URL=$(jq -r '.files[0].url' <<< "$ANSWER")
 
 The answer names the import and the address for the file. The next steps use both.
 
-## 4. Send it
+## 4. Upload the file
 
 The address is good for 15 minutes:
 
@@ -77,7 +77,7 @@ curl -sS --fail-with-body -X POST "$HARBOR/v1/imports/$ID/check" \
 
 Harbor checks the file and loads it by itself.
 
-## 5. See what became of it
+## 5. Check the result
 
 Ask again every few seconds, until `state` is `done`:
 
@@ -86,17 +86,17 @@ curl -sS --fail-with-body "$HARBOR/v1/imports/$ID" \
   -H "X-Api-Key: $HARBOR_KEY" | jq '{state, held_why, failure}'
 ```
 
-## What can go wrong
+## Troubleshooting
 
 | What happens | What to do |
 | --- | --- |
 | The answer is `403`. | The key cannot move data in, or not at every club. Make another one. |
-| `state` stays `ready`. | `held_why` says what looks odd. Open it under **Files**, and load it or leave it. |
+| `state` stays `ready`. | `held_why` says what looks unusual. Open it under **Files**, and load it or leave it. |
 | `state` is `mapping`. | A column or a word is new. Open the import and answer the question. |
 | `state` is `failed`. | `failure` says why. |
-| The file is not the size that was announced. | Something wrote to it after it was counted. Pack it and announce it again. |
+| The file is not the size that was announced. | A program wrote to it after it was counted. Pack it and announce it again. |
 | The address no longer works. | The 15 minutes are over. Announce the file again. |
 
-## Next
+## Next steps
 
 [Keep current](06-current.md)

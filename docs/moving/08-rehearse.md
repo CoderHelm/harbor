@@ -1,5 +1,5 @@
 ---
-description: Do the whole switch on a quiet day with everybody who works on it, and go back.
+description: Do the whole switch on a quiet day with everyone who works on it, and go back.
 who: Everyone who has a line on the run sheet
 needs: A quiet morning before you open, and no billing run in those hours
 also: practice practise dry run test rehearsal drill
@@ -7,7 +7,7 @@ also: practice practise dry run test rehearsal drill
 
 # 8. Rehearse
 
-At the end everyone who works on the day has done it once, there and back. A rehearsal tells no member and charges nobody.
+Practise the switch and the way back with everyone who works on the day. A rehearsal sends members nothing and charges nobody.
 
 > [!WARNING]
 > Leave the billing of your current system on. It bills your members this month.
@@ -20,7 +20,7 @@ At the end everyone who works on the day has done it once, there and back. A reh
 6. Press **Go on with it**, then **Go back**. Say "rehearsal" as the reason.
 7. Find the phone number under **Changed in Harbor**. Type it into your current system.
 8. Look at the next billing run in your current system. It has to be on.
-9. Talk for ten minutes. What took too long? Who was missing?
+9. Review the rehearsal together: what took too long, and who was missing.
 
 ![The run sheet: what to do, when, and who does it](../images/move-sheet-light.webp)
 
@@ -28,15 +28,15 @@ Going back starts the regular updates again. If yours bring only what changed, s
 
 The step is done when one rehearsal went there and back, and every change made in it is dealt with.
 
-## What can go wrong
+## Troubleshooting
 
 | What happens | What to do |
 | --- | --- |
 | The last export took two hours. | Start two hours earlier on the day, or make it in the night. |
-| Somebody could not sign in. | [Invite them](../staff/invite.md), and let them sign in once. |
-| Somebody turned the old billing off. | Turn it on again before you go home, and look at the next run there. |
+| A colleague could not sign in. | [Invite them](../staff/invite.md), and let them sign in once. |
+| The old billing was turned off. | Turn it on again before you go home, and look at the next run there. |
 | The phone number is not on the list. | Do not switch. [Tell us](https://github.com/CoderHelm/harbor/issues) what you changed, without the name of the member. |
 
-## Next
+## Next steps
 
 [Switch](09-switch.md)

@@ -7,7 +7,7 @@ also: errors refused rejected rows clean up data quality reasons
 
 # 3. Check
 
-At the end every refused row is corrected, or has a reason with a name under it. Harbor never loads a row halfway and never drops one in silence.
+Correct the rows Harbor refused, or give each a reason, which is kept with your name. Harbor never loads part of a row, and lists every row it leaves out.
 
 1. Look at the counts. If half of the members are missing, stop and ask for the export again.
 2. Read the refused rows. Each says the file, the line and what is wrong.
@@ -18,9 +18,9 @@ At the end every refused row is corrected, or has a reason with a name under it.
 
 ![Refused rows, grouped by what is wrong, each with its reason](../images/move-refused-light.webp)
 
-In the invented files two people need you. Abe Nolan has a birth date that does not exist: correct it to 11/12/1986. The agreement of member 1999 belongs to nobody, and its reason is "test account".
+In the invented files two rows need a decision. Abe Nolan has a birth date that does not exist: correct it to 11/12/1986. The agreement of member 1999 belongs to nobody, and its reason is "test account".
 
-## What can go wrong
+## Troubleshooting
 
 | What happens | What to do |
 | --- | --- |
@@ -29,6 +29,6 @@ In the invented files two people need you. Abe Nolan has a birth date that does 
 | The same person is there twice. | Decide in your current system which one stays. Harbor does not join people by itself. |
 | An email address is not valid. | The person comes over without it, with a warning. Ask them at the desk. |
 
-## Next
+## Next steps
 
 [Load a copy](04-trial.md)

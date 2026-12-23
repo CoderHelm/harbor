@@ -7,19 +7,19 @@ also: go live cutover launch day switch over
 
 # 9. Switch
 
-At the end Harbor runs the club. It is one press, and you can [go back](going-back.md) until you close the move. If the power fails in the middle, nothing has changed and you can press again.
+Switch the club to Harbor with one press. You can [go back](going-back.md) until you close the move. If the power fails in the middle, nothing has changed and you can press again.
 
 1. Stop changes in your current system, and **turn its next billing run off**.
 2. Open your move, choose **Switch**, and press **Stop the regular updates**.
 3. Make the last export. Send it under **Files**, and say that it is the last one when you load it.
-4. Read [the five questions](#the-five-questions). Each says **Yes**, or somebody has written why not.
+4. Read [the five questions](#the-five-questions). Each says **Yes**, or a person has written why not.
 5. Press **Switch**, then **Switch now**. Harbor asks you to sign in again if the last time was more than ten minutes ago.
 6. Do the desk checks on the [run sheet](run-sheet.md): look three members up, let one in, change a phone number, compare what three people owe.
 7. Open the doors.
 
 ![Before the switch: how many questions still say no, and the five questions with what Harbor saw](../images/move-switch-light.webp)
 
-What opens your doors today has to go on working, because Harbor does not open them. [Find that out](questions.md#what-opens-the-doors) before you choose a date.
+What opens your doors today has to go on working, because Harbor does not open them. [Find that out](questions.md#doors) before you choose a date.
 
 ## Stop the old billing
 
@@ -49,13 +49,13 @@ A bill that falls due around the switch may be made by both systems, or by neith
 | **Desk staff are trained and signed in** | Everyone on the list is marked as trained and has signed in |
 | **Going back was rehearsed** | A rehearsal went there and back |
 
-Somebody who may manage settings can press **Go without** and write why. It stays in the activity log. Going without the question about payers does not let Harbor charge anybody: when you press **They are all off**, Harbor looks at every payer again, and refuses until each open one is settled or taken on by name. [Moving payments](payments.md) says how.
+A person who may manage settings can press **Go without** and write why. It stays in the activity log. Going without the question about payers does not let Harbor charge anyone: when you press **They are all off**, Harbor looks at every payer again, and refuses until each open one is settled or taken on by name. [Moving payments](payments.md) says how.
 
-## In the evening
+## Decide whether to stay
 
-Sit down together and decide to stay or to go back. The list of changes is short on the first evening, so going back is easiest then.
+On the first evening, decide together whether to stay or to go back. Going back is easiest then, because the list of changes is still short.
 
-## What can go wrong
+## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |
@@ -63,10 +63,10 @@ Sit down together and decide to stay or to go back. The list of changes is short
 | The regular imports for this club still run. | Press **Stop the regular updates**. |
 | Harbor and the files do not agree. | Stop, and find out why. You can switch tomorrow. |
 | 3 things about their payments are still to be looked at. | Press **See them**, and [settle each](payments.md#proving-it). |
-| There are 212 payers on the list now, not 210. | Somebody was added. Open the list again, and go through what is new. |
+| There are 212 payers on the list now, not 210. | A payer was added. Open the list again, and go through what is new. |
 
-If one member is wrong after the switch, correct them in Harbor. If everybody is wrong in the same way, go back.
+If one member is wrong after the switch, correct them in Harbor. If all members are wrong in the same way, go back.
 
-## Next
+## Next steps
 
 [Close the move](10-close.md)

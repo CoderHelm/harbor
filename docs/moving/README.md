@@ -7,9 +7,9 @@ also: migrate migration change system cutover plan steps transfer overview
 
 # Moving a club to Harbor
 
-You change systems in ten steps. Your current system stays in charge until the ninth, so you can look at everything, prove it and practise it before anything counts. You can go back until you close the move.
+A club moves to Harbor in ten steps. Your current system stays in charge until the ninth, so you can check, prove and rehearse everything first. You can go back until you close the move.
 
-Harbor charges nobody before you have confirmed that your current system has stopped. That is how nobody pays twice.
+Harbor charges nobody before you have confirmed that your current system has stopped, so that nobody pays twice.
 
 ## The ten steps
 
@@ -26,7 +26,7 @@ Harbor charges nobody before you have confirmed that your current system has sto
 | 9 | [Switch](09-switch.md) | Press once, before you open | Harbor runs the club |
 | 10 | [Close](10-close.md) | Watch the first week and the first bills | The first month has closed |
 
-## Start
+## Start a move
 
 1. Open **Settings**, then **Move data**, and press **Start a move**.
 2. Write the club as your current system calls it, the day of the switch and the day of the month it bills. You can change them later.
@@ -36,7 +36,7 @@ The club now has a page of its own. Harbor looks at its data to say which steps 
 
 ![The page of a move: the next step on top, and the ten steps below, each with what Harbor saw](../images/move-steps-light.webp)
 
-## Who runs what
+## Which system runs what
 
 <picture>
   <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="../images/drawings/switch-phone-dark.svg">
@@ -54,19 +54,19 @@ The club now has a page of its own. Harbor looks at its data to say which steps 
 
 What your current system runs is read only in Harbor. The page says **Run by your current system** and when the data is from.
 
-## Hosted, or in your own account
+## Hosted and self-hosted
 
 The ten steps are the same. When Harbor runs [on our servers](../hosted.md), files come in through the page or [through the API](by-a-program.md). An install in your own account can also take them from a command or from its storage.
 
-## Several clubs
+## Move several clubs
 
-Each club is a move of its own, with its own dates. One that is not ready holds up no other. Begin with a small one, and with staff who want it.
+Each club is a move of its own, with its own dates. A club that is not ready does not hold up the others. Begin with a small one, where the staff want to change.
 
-## Try it first
+## Try a move with invented files
 
 Press **Try it with invented files** under **Move data**. You get the exports of a club that does not exist, with the kinds of mistakes real ones have. [What is in them](../../examples/moving/README.md) says what to find. Use a [Harbor on your own computer](../try-it.md) for this, and not the one your club will run on.
 
-## Next
+## Next steps
 
-- [How long it takes](how-long-it-takes.md)
+- [Timeline of a move](how-long-it-takes.md)
 - [What to ask for](what-to-ask-for.md), with a letter you can send today
