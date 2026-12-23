@@ -499,17 +499,23 @@ pub async fn lines(State(app): State<App>, caller: Caller, Query(q): Query<Money
         "plan" => "plan_line",
         _ => "money_line",
     };
-    let is: Vec<String> = n.lines.iter().map(|(code, kind)| format!("(x.code = '{code}' AND x.kind = '{kind}')")).collect();
-    let r#where = format!(
-        "x.club_id = ANY($1) AND x.currency = $2 AND x.day BETWEEN $3 AND $4 AND x.known_on <= $5 AND ($6::text IS NULL OR x.how = $6) AND ($7::uuid IS NULL OR x.plan_id = $7) AND ({})",
-        is.join(" OR ")
-    );
+    // The newest of each kind, and of these the newest: nobody has to read a whole month to see fifty rows.
+    let newest: Vec<String> = n
+        .lines
+        .iter()
+        .map(|(code, kind)| {
+            format!(
+                "(SELECT x.* FROM billing.{view} x WHERE x.code = '{code}' AND x.kind = '{kind}' AND x.club_id = ANY($1) AND x.currency = $2 AND x.day BETWEEN $3 AND $4 AND x.known_on <= $5
+                  AND ($6::text IS NULL OR x.how = $6) AND ($7::uuid IS NULL OR x.plan_id = $7) AND ($8::date IS NULL OR (x.day, x.id) < ($8, $9)) ORDER BY x.day DESC, x.id DESC LIMIT $10)"
+            )
+        })
+        .collect();
     let sign = if n.other_side { "-" } else { "" };
     let sql = format!(
         "SELECT x.id, x.day, x.club_id, c.name AS club, x.kind, x.source_id, x.payment_id, x.account_id, {PAYER} AS payer, x.how AS way, {sign}x.amount_minor AS amount_minor
-         FROM (SELECT x.* FROM billing.{view} x WHERE {} AND ($8::date IS NULL OR (x.day, x.id) < ($8, $9)) ORDER BY x.day DESC, x.id DESC LIMIT $10) x
+         FROM (SELECT * FROM ({}) x ORDER BY day DESC, id DESC LIMIT $10) x
          JOIN platform.club c ON c.id = x.club_id LEFT JOIN billing.account a ON a.id = x.account_id ORDER BY x.day DESC, x.id DESC",
-        r#where
+        newest.join(" UNION ALL ")
     );
     let mut rows: Vec<MoneyLine> = sqlx::query_as(fixed(sql))
         .bind(&a.clubs)

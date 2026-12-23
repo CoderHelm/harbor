@@ -1,25 +1,36 @@
 -- Where the money is, from above: the lines of the books with what is behind each, and their sums by day.
 
+-- A line says itself what it was for and at which club, so that the newest of a kind are found without reading the others.
+ALTER TABLE billing.ledger_entry ADD COLUMN kind text;
+CREATE FUNCTION billing.line_says_its_kind() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.kind := coalesce((SELECT kind FROM billing.ledger_txn WHERE id = NEW.txn_id), 'opening');
+  NEW.club_id := coalesce(NEW.club_id, (SELECT club_id FROM billing.account WHERE id = NEW.account_id));
+  RETURN NEW;
+END $$;
+CREATE TRIGGER ledger_entry_kind BEFORE INSERT ON billing.ledger_entry FOR EACH ROW EXECUTE FUNCTION billing.line_says_its_kind();
+ALTER TABLE billing.ledger_entry DISABLE TRIGGER ledger_entry_only_added_to;
+UPDATE billing.ledger_entry e SET kind = coalesce((SELECT kind FROM billing.ledger_txn WHERE id = e.txn_id), 'opening'),
+  club_id = coalesce(e.club_id, (SELECT club_id FROM billing.account WHERE id = e.account_id));
+ALTER TABLE billing.ledger_entry ENABLE TRIGGER ledger_entry_only_added_to;
+ALTER TABLE billing.ledger_entry ALTER COLUMN kind SET NOT NULL;
+CREATE INDEX ledger_entry_newest ON billing.ledger_entry (ledger_code, kind, entry_date DESC, id DESC);
+CREATE INDEX invoice_newest ON billing.invoice (kind, issued_on DESC, id DESC);
+
 -- Every line of the books with its payment, so that it can be told by way of paying and by provider.
--- A line without a club is about a payer, who has one.
 CREATE VIEW billing.money_line AS
-  SELECT l.id, l.club_id, l.entry_date AS day, (l.created_at AT TIME ZONE c.time_zone)::date AS known_on, l.currency, l.ledger_code AS code, l.kind, l.source_id, l.account_id,
-    p.id AS payment_id, CASE WHEN l.kind IN ('desk_sale', 'desk_return') THEN 'desk' ELSE p.how END AS how, coalesce(p.provider_account_id, o.provider_account_id) AS provider_account_id, NULL::uuid AS plan_id, l.amount_minor
-  FROM (SELECT e.id, e.club_id, e.entry_date, e.created_at, e.currency, e.ledger_code, coalesce(t.kind, 'opening') AS kind, t.source_id, e.account_id, e.amount_minor
-      FROM billing.ledger_entry e LEFT JOIN billing.ledger_txn t ON t.id = e.txn_id WHERE e.club_id IS NOT NULL
-    UNION ALL
-    SELECT e.id, a.club_id, e.entry_date, e.created_at, e.currency, e.ledger_code, coalesce(t.kind, 'opening'), t.source_id, e.account_id, e.amount_minor
-      FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id LEFT JOIN billing.ledger_txn t ON t.id = e.txn_id WHERE e.club_id IS NULL) l
+  SELECT l.id, l.club_id, l.entry_date AS day, (l.created_at AT TIME ZONE c.time_zone)::date AS known_on, l.currency, l.ledger_code AS code, l.kind, t.source_id, l.account_id,
+    p.id AS payment_id, CASE WHEN l.kind IN ('desk_sale', 'desk_return') THEN 'desk' ELSE p.how END AS how, coalesce(p.provider_account_id, o.provider_account_id) AS provider_account_id,
+    NULL::uuid AS plan_id, l.amount_minor
+  FROM billing.ledger_entry l LEFT JOIN billing.ledger_txn t ON t.id = l.txn_id
   JOIN platform.club c ON c.id = l.club_id
-  LEFT JOIN billing.refund r ON l.kind IN ('refund', 'refund_returned', 'refund_forgiven', 'note_back', 'correction_back') AND r.id = l.source_id
-  LEFT JOIN billing.dispute d ON l.kind IN ('dispute_open', 'dispute_won', 'dispute_lost', 'there_after_all') AND d.id = l.source_id
-  LEFT JOIN billing.payment p ON p.id = CASE WHEN l.kind = 'payment' THEN l.source_id ELSE coalesce(r.payment_id, d.payment_id) END
-  LEFT JOIN billing.payout_line x ON l.kind IN ('payout_line', 'payout_line_found') AND x.id = l.source_id
-  LEFT JOIN billing.payout o ON o.id = CASE WHEN l.kind = 'payout' THEN l.source_id ELSE x.payout_id END
+  LEFT JOIN billing.refund r ON l.kind IN ('refund', 'refund_returned', 'refund_forgiven', 'note_back', 'correction_back') AND r.id = t.source_id
+  LEFT JOIN billing.dispute d ON l.kind IN ('dispute_open', 'dispute_won', 'dispute_lost', 'there_after_all') AND d.id = t.source_id
+  LEFT JOIN billing.payment p ON p.id = CASE WHEN l.kind = 'payment' THEN t.source_id ELSE coalesce(r.payment_id, d.payment_id) END
+  LEFT JOIN billing.payout_line x ON l.kind IN ('payout_line', 'payout_line_found') AND x.id = t.source_id
+  LEFT JOIN billing.payout o ON o.id = CASE WHEN l.kind = 'payout' THEN t.source_id ELSE x.payout_id END
   WHERE l.ledger_code IN ('receivable', 'clearing', 'undeposited', 'unmatched', 'bank', 'fees', 'disputes', 'differences')
     OR (l.ledger_code = 'opening' AND l.kind IN ('payout', 'payout_line_found'));
-
-CREATE INDEX ledger_entry_day ON billing.ledger_entry (ledger_code, entry_date, id);
 
 -- What became of each bill, on the day the bill was made: what it came to, what was taken off, paid and written off.
 -- What is left is what is open on it.
