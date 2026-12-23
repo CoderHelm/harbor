@@ -32,10 +32,12 @@ const NOT_YET: &str = "Payment providers are not switched on here yet. Cash, che
 
 /// Why this Harbor may not use a provider, if it may not.
 pub fn refused(app: &App, provider: &str) -> Option<&'static str> {
-    match provider {
-        _ if app.team.is_some() => Some(NOT_YET),
-        PRETEND => None,
-        _ => app.place.is_some().then_some(ONLY_PRETEND),
+    match (&app.team, provider) {
+        // Its people are being invented, in a database that nobody is in yet.
+        (Some(team), PRETEND) if team.invents() => None,
+        (Some(_), _) => Some(NOT_YET),
+        (None, PRETEND) => None,
+        (None, _) => app.place.is_some().then_some(ONLY_PRETEND),
     }
 }
 
