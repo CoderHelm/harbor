@@ -253,10 +253,10 @@ async fn sign(app: &App, home: &Club, version: Uuid) -> anyhow::Result<()> {
     let clubs: Vec<Club> = sqlx::query_as("SELECT id, name, time_zone, currency::text AS currency FROM platform.club").fetch_all(db).await?;
     let (title, body): (String, String) =
         sqlx::query_as("SELECT title, body FROM documents.template_version WHERE id = $1").bind(version).fetch_one(db).await?;
-    let children: Vec<(Uuid, Uuid, Uuid, String, bool)> = sqlx::query_as(
+    let children: Vec<(Uuid, Uuid, Uuid, String, Vec<Uuid>)> = sqlx::query_as(
         "SELECT DISTINCT ON (p.id) p.id, g.id, coalesce(p.home_club_id, $1), g.first_name || ' ' || g.last_name,
-           EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
-             WHERE mp.person_id = p.id AND m.club_id = $1 AND m.state = 'active' AND people.is_adult(g))
+           ARRAY(SELECT m.club_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+             WHERE mp.person_id = p.id AND m.state = 'active' AND people.is_adult(g))
          FROM people.person p JOIN people.relationship r ON r.to_person_id = p.id AND 'sign_for' = ANY(r.rights)
          JOIN people.person g ON g.id = r.from_person_id WHERE p.birth_date > current_date - interval '18 years' ORDER BY p.id, g.id",
     )
@@ -264,9 +264,10 @@ async fn sign(app: &App, home: &Club, version: Uuid) -> anyhow::Result<()> {
     .fetch_all(db)
     .await?;
     let mut conn = db.acquire().await?;
-    // Whoever shows the demo can always have a parent sign for a child at the first club.
-    let to_show = children.iter().position(|c| c.4);
-    for (n, (child, parent, club, name, _)) in children.into_iter().enumerate().filter(|(n, _)| n % 9 != 4 && Some(*n) != to_show) {
+    // Whoever shows the demo can have a parent sign for a child at each club. Two, as one of them may also owe something.
+    let at = |club: Uuid| children.iter().enumerate().filter(move |(_, c)| c.4.contains(&club)).map(|(n, _)| n).take(2);
+    let to_show: Vec<usize> = clubs.iter().flat_map(|c| at(c.id)).collect();
+    for (n, (child, parent, club, name, _)) in children.into_iter().enumerate().filter(|(n, _)| n % 9 != 4 && !to_show.contains(n)) {
         let club = clubs.iter().find(|c| c.id == club);
         // One in thirty was signed so long ago that it has run out.
         let at = Utc::now() - Duration::days(if n % 30 == 7 { 380 } else { 5 + (n as i64 * 37) % 320 }) - Duration::minutes(n as i64 * 13 % 600);

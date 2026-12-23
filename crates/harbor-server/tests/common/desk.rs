@@ -67,7 +67,7 @@ pub async fn account(db: &PgPool, person: Uuid, club: Uuid) -> Uuid {
 /// A membership the payer pays for, that covers these people.
 pub async fn member(db: &PgPool, payer: Uuid, people: &[Uuid], club: Uuid, plan: Uuid, state: &str) -> Uuid {
     let (id, account) = (Uuid::now_v7(), account(db, payer, club).await);
-    sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, ends_on) VALUES ($1, $2, $3, $4, $5, '2020-01-01', CASE WHEN $5 = 'ended' THEN current_date - 1 END)")
+    sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, ends_on) VALUES ($1, $2, $3, $4, $5, '2020-01-01', CASE WHEN $5 = 'ended' THEN current_date - 2 END)")
         .bind(id)
         .bind(account)
         .bind(plan)
@@ -185,7 +185,8 @@ impl Place {
     pub async fn if_match(&self, version: i32, method: &str, path: &str, body: Value) -> super::Reply {
         let mut c = Client::new(&self.app);
         c.headers.clone_from(&self.staff.headers);
-        c.with("if-match", &format!("\"{version}\"")).send(method, path, Some(body)).await
+        let c = c.with("if-match", &format!("\"{version}\"")).with("idempotency-key", &Uuid::now_v7().to_string());
+        c.send(method, path, Some(body)).await
     }
 }
 

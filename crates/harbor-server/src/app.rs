@@ -91,7 +91,7 @@ impl App {
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
         if self.place.is_some() {
-            if let Err(e) = routing::stay(self).await {
+            if let Err(e) = Box::pin(routing::stay(self)).await {
                 tracing::error!(error = %e, "a copy of the demo does not show its messages yet");
             }
             return;
@@ -99,7 +99,7 @@ impl App {
         match events::publish(&self.pool, &self.files).await {
             Ok(0) => {}
             Ok(_) => {
-                if let Err(e) = self.route().await {
+                if let Err(e) = self.pass_on().await {
                     tracing::error!(error = %e, "events have not set anything off yet");
                 }
             }
@@ -107,7 +107,7 @@ impl App {
         }
     }
 
-    async fn route(&self) -> Result<()> {
+    async fn pass_on(&self) -> Result<()> {
         if self.work != Work::Caller && routing::anything_wanted(self).await? {
             self.start(Job::Route).await?;
         }
@@ -200,58 +200,55 @@ impl App {
 
     /// Does a job. When time runs short, what is left is queued as a new one.
     pub async fn run(&self, job: Job, time: Option<Duration>) -> Result<()> {
-        let deadline = time.map(|t| Instant::now() + t);
-        match job {
-            // In a copy of the demo nothing is sent, nobody is reminded and nothing outside is asked.
-            Job::Route | Job::Send | Job::Word(_) | Job::Remind | Job::Sender(_) if self.place.is_some() => {}
-            Job::Check(id) => imports::check(self, id).await?,
-            Job::Load(id) => {
-                if !imports::load(self, id, deadline).await? {
-                    self.queue(job).await?;
-                }
-            }
-            Job::Export(id) => export::run(self, id).await?,
-            Job::MemberCode(id) => developer::oauth::send_code(self, id).await?,
-            Job::Memberships => {
-                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
-                    self.queue(job).await?;
-                }
-            }
-            Job::PriceIncrease(id) => {
-                if !memberships::increases::run(self, id, deadline).await? {
-                    self.queue(job).await?;
-                }
-            }
-            Job::Tidy => {
-                tidy(self).await?;
-                keeping::sweep(self).await?;
-                seal::run(self).await?;
-                messages::remind::run(self).await?;
-                routing::route(self).await?;
-                developer::tidy(&self.pool).await?;
-                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
-                    self.queue(Job::Memberships).await?;
-                }
-                Box::pin(billing::daily(self)).await;
-                self.keep_schedule(deadline).await?;
-            }
-            Job::Route => routing::route(self).await?,
-            Job::Send => routing::send(self).await?,
-            Job::Word(id) => routing::take_word(self, id).await?,
-            Job::Remind => messages::remind::run(self).await?,
-            Job::Sender(id) => routing::check_sender(self, id).await?,
-            Job::Preview(id) => Box::pin(billing::runs::preview(self, id)).await?,
-            Job::Bill(id) => {
-                if !Box::pin(billing::runs::bill(self, id, deadline)).await? {
-                    self.queue(job).await?;
-                }
-            }
-            Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)).await?,
-            Job::Schedule => self.keep_schedule(deadline).await?,
-            Job::Keep => keeping::sweep(self).await?,
-        }
+        self.work_on(job, time.map(|t| Instant::now() + t)).await?;
         self.publish().await;
         Ok(())
+    }
+
+    /// The work of one job. It is on the heap, so whoever waits for a job does not carry the largest of all on the stack.
+    fn work_on(&self, job: Job, deadline: Option<Instant>) -> Pin<Box<dyn Future<Output = Result<()>> + Send + '_>> {
+        match job {
+            // In a copy of the demo nothing is sent, nobody is reminded and nothing outside is asked.
+            Job::Route | Job::Send | Job::Word(_) | Job::Remind | Job::Sender(_) if self.place.is_some() => Box::pin(async { Ok(()) }),
+            Job::Check(id) => Box::pin(imports::check(self, id)),
+            Job::Load(id) => Box::pin(async move { self.or_later(job, imports::load(self, id, deadline).await?).await }),
+            Job::Export(id) => Box::pin(export::run(self, id)),
+            Job::MemberCode(id) => Box::pin(developer::oauth::send_code(self, id)),
+            Job::Memberships => Box::pin(async move { self.or_later(job, memberships::settle::run(self, Utc::now(), deadline).await?).await }),
+            Job::PriceIncrease(id) => Box::pin(async move { self.or_later(job, memberships::increases::run(self, id, deadline).await?).await }),
+            Job::Tidy => Box::pin(self.daily(deadline)),
+            Job::Route => Box::pin(routing::route(self)),
+            Job::Send => Box::pin(routing::send(self)),
+            Job::Word(id) => Box::pin(routing::take_word(self, id)),
+            Job::Remind => Box::pin(messages::remind::run(self)),
+            Job::Sender(id) => Box::pin(routing::check_sender(self, id)),
+            Job::Preview(id) => Box::pin(billing::runs::preview(self, id)),
+            Job::Bill(id) => Box::pin(async move { self.or_later(job, billing::runs::bill(self, id, deadline).await?).await }),
+            Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)),
+            Job::Schedule => Box::pin(self.keep_schedule(deadline)),
+            Job::Keep => Box::pin(keeping::sweep(self)),
+        }
+    }
+
+    /// Queues the job again when it ran out of time.
+    async fn or_later(&self, job: Job, done: bool) -> Result<()> {
+        if !done {
+            self.queue(job).await?;
+        }
+        Ok(())
+    }
+
+    /// Everything that is looked after once a day, one after the other.
+    async fn daily(&self, deadline: Option<Instant>) -> Result<()> {
+        tidy(self).await?;
+        self.work_on(Job::Keep, deadline).await?;
+        Box::pin(seal::run(self)).await?;
+        self.work_on(Job::Remind, deadline).await?;
+        self.work_on(Job::Route, deadline).await?;
+        developer::tidy(&self.pool).await?;
+        self.work_on(Job::Memberships, deadline).await?;
+        Box::pin(billing::daily(self)).await;
+        self.work_on(Job::Schedule, deadline).await
     }
 
     async fn keep_schedule(&self, deadline: Option<Instant>) -> Result<()> {

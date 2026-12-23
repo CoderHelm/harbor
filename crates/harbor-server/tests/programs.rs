@@ -72,7 +72,7 @@ async fn somebody_blocked_from_booking_is_not_enrolled(pool: PgPool) {
     let kid = t.people(1, "2018-01-01", false).await[0];
     let block = |scope: &str| {
         format!(
-            "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES (gen_random_uuid(), '{kid}', '{{{scope}}}', 'Took a towel', current_date, '{{}}')"
+            "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES (gen_random_uuid(), '{kid}', '{{{scope}}}', 'Took a towel', current_date - 1, '{{}}')"
         )
     };
     t.sql(&block("enter")).await.unwrap();

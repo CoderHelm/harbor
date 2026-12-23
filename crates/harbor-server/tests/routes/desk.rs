@@ -87,7 +87,7 @@ fn documents() -> Vec<Route> {
         ("listPapers", May("documents.read", Its), none()),
         ("readDocumentFile", May("documents.read", Its), none()),
         ("readHealthAnswers", May("health.read", Its), none()),
-        ("addAttachment", May("documents.write", Its), none()),
+        ("addAttachment", May("documents.write", Its), json!("name=x.pdf")),
         ("readAttachment", May("documents.read", Its), none()),
         ("removeAttachment", May("documents.write", Its), json!({ "why": "x" })),
         ("listLetterRules", May("documents.read", Its), none()),

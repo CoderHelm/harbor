@@ -59,9 +59,11 @@ async fn opened(p: &Place, who: Uuid) -> Client {
     Client::new(&p.app).with("x-harbor-link", r.body["url"].as_str().unwrap().split_once('#').unwrap().1)
 }
 
-async fn signs(phone: &Client, name: &str, answers: Value) -> Reply {
+/// Signs the paper of this person.
+async fn signs(phone: &Client, who: Uuid, name: &str, answers: Value) -> Reply {
     agrees(phone).await;
-    let paper = phone.get("/v1/sign").await.body["papers"][0].clone();
+    let page = phone.get("/v1/sign").await.body;
+    let paper = page["papers"].as_array().unwrap().iter().find(|x| x["person_id"] == json!(who)).unwrap_or_else(|| panic!("{page}")).clone();
     let body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": name, "agreed": true, "may_sign": true, "answers": answers });
     phone.send("POST", "/v1/sign", Some(body)).await
 }
@@ -117,7 +119,7 @@ async fn a_forwarded_link_is_worth_nothing_without_the_code(pool: PgPool) {
     let mut mine = Client::new(&p.app);
     mine.headers.clone_from(&phone.headers);
     let mine = mine.with("x-harbor-pass", pass.body["pass"].as_str().unwrap());
-    assert_eq!(signs(&mine, "Ada Moss", json!({})).await.status, 200);
+    assert_eq!(signs(&mine, p.ada, "Ada Moss", json!({})).await.status, 200);
     let doc = papers(&p, p.ada).await["documents"][0].clone();
     assert_eq!(doc["proven_by"], "ada@example.com");
     assert_eq!(phone.get(&format!("/v1/sign/copies/{}", id(&doc))).await.status, 401);
@@ -151,7 +153,7 @@ async fn two_links_at_once_make_one_paper(pool: PgPool) {
     let (a, b) = (opened(&p, p.ada).await, opened(&p, p.ada).await);
     agrees(&a).await;
     agrees(&b).await;
-    let (x, y) = tokio::join!(signs(&a, "Ada Moss", json!({})), signs(&b, "Ada Moss", json!({})));
+    let (x, y) = tokio::join!(signs(&a, p.ada, "Ada Moss", json!({})), signs(&b, p.ada, "Ada Moss", json!({})));
     assert_eq!((x.status.as_u16(), y.status.as_u16()), (200, 200), "{} {}", x.body, y.body);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM documents.document").await, 1);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM documents.link_item WHERE document_id IS NULL").await, 0);
@@ -173,9 +175,9 @@ async fn a_guardian_is_proven_can_be_doubted_and_ends_at_eighteen(pool: PgPool) 
     let phone = opened(&p, p.leo).await;
     // The proof is looked at once more when they sign.
     sqlx::query("DELETE FROM documents.right_proof").execute(db).await.unwrap();
-    assert_eq!(signs(&phone, "Ada Moss", json!({})).await.status, 409);
+    assert_eq!(signs(&phone, p.leo, "Ada Moss", json!({})).await.status, 409);
     assert_eq!(p.staff.send("PUT", &path, Some(json!({ "how": "Birth certificate seen at the desk" }))).await.status, 200);
-    assert_eq!(signs(&phone, "Ada Moss", json!({})).await.status, 200);
+    assert_eq!(signs(&phone, p.leo, "Ada Moss", json!({})).await.status, 200);
     assert_eq!(papers(&p, p.leo).await["needed"], json!([]));
 
     // Another guardian does not agree. The paper stays, and no longer counts.
@@ -186,13 +188,17 @@ async fn a_guardian_is_proven_can_be_doubted_and_ends_at_eighteen(pool: PgPool) 
     assert_eq!(p.post(&back, json!({ "why": "Again" })).await.status, 409);
     let now = papers(&p, p.leo).await;
     assert_eq!((&now["needed"][0]["why"], &now["documents"][0]["taken_back_why"]), (&json!("taken_back"), &json!("The other parent does not agree")));
-    assert_eq!(signs(&opened(&p, p.leo).await, "Ada Moss", json!({})).await.status, 200);
+    assert_eq!(signs(&opened(&p, p.leo).await, p.leo, "Ada Moss", json!({})).await.status, 200);
     assert_eq!(papers(&p, p.leo).await["needed"], json!([]));
 
     // On the 18th birthday the guardian's signature stops counting, and they sign for themselves.
-    sqlx::query("UPDATE people.person SET birth_date = (current_date - interval '18 years')::date WHERE id = $1").bind(p.leo).execute(db).await.unwrap();
+    sqlx::query("UPDATE people.person SET birth_date = ((now() AT TIME ZONE 'America/New_York')::date - interval '18 years')::date WHERE id = $1")
+        .bind(p.leo)
+        .execute(db)
+        .await
+        .unwrap();
     assert_eq!(papers(&p, p.leo).await["needed"][0]["why"], "grown_up");
-    assert_eq!(signs(&opened(&p, p.leo).await, "Leo Moss", json!({})).await.status, 200);
+    assert_eq!(signs(&opened(&p, p.leo).await, p.leo, "Leo Moss", json!({})).await.status, 200);
     assert_eq!(papers(&p, p.leo).await["needed"], json!([]));
 }
 
@@ -248,7 +254,7 @@ async fn papers_are_kept_as_long_as_they_must_be_and_no_longer(pool: PgPool) {
     let p = place(pool).await;
     let db = &p.app.pool;
     let t = waiver(&p, json!([{ "key": "asthma", "label": "Anything about breathing?", "type": "text", "health": true }])).await;
-    assert_eq!(signs(&opened(&p, p.ada).await, "Ada Moss", json!({ "asthma": "An inhaler" })).await.status, 200);
+    assert_eq!(signs(&opened(&p, p.ada).await, p.ada, "Ada Moss", json!({ "asthma": "An inhaler" })).await.status, 200);
     p.post(
         "/v1/documents/signed-before",
         json!({ "signed_in": "Old Desk", "papers": [{ "person_id": p.ada, "template_id": t, "signed_on": "2001-03-05", "signed_name": "Ada Moss" }] }),
@@ -325,7 +331,7 @@ async fn an_open_dispute_keeps_the_papers_of_everybody_it_is_about(pool: PgPool)
     let p = place(pool).await;
     let db = &p.app.pool;
     let membership = member(db, p.ada, &[p.ada, p.leo], p.club, p.plan, "ended").await;
-    sqlx::query("UPDATE memberships.membership SET ends_on = '2002-01-01' WHERE id = $1").bind(membership).execute(db).await.unwrap();
+    sqlx::query("UPDATE memberships.membership SET starts_on = '2001-01-01', ends_on = '2002-01-01' WHERE id = $1").bind(membership).execute(db).await.unwrap();
     sqlx::query("UPDATE people.person SET birth_date = '1980-01-01' WHERE id = $1").bind(p.leo).execute(db).await.unwrap();
     let t = waiver(&p, json!([])).await;
     let old = |who: Uuid| json!({ "person_id": who, "template_id": t, "signed_on": "2001-03-05", "signed_name": "Ada Moss" });
@@ -470,7 +476,7 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
     let db = &p.app.pool;
     member(db, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
     waiver(&p, json!([{ "key": "asthma", "label": "Anything about breathing?", "type": "text", "health": true }])).await;
-    assert_eq!(signs(&opened(&p, p.ada).await, "Ada Moss", json!({ "asthma": "An inhaler" })).await.status, 200);
+    assert_eq!(signs(&opened(&p, p.ada).await, p.ada, "Ada Moss", json!({ "asthma": "An inhaler" })).await.status, 200);
     let stranger = person(db, p.club, "Zoltan", "1990-01-01").await;
     email(db, stranger, "zoltan@example.com").await;
     let mut r = axum::http::Request::builder().method("POST").uri(format!("/v1/people/{}/attachments?name=passport.pdf&private=true", p.ada));

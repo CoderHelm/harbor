@@ -76,7 +76,7 @@ async fn each(app: &App) -> Result<()> {
         let Some(e) = event else { break };
         // One event that cannot be handled must not hold up all that follow.
         sqlx::query("SAVEPOINT one").execute(&mut *tx).await?;
-        if let Err(problem) = sets_off(&mut tx, app, &e).await {
+        if let Err(problem) = Box::pin(sets_off(&mut tx, app, &e)).await {
             tracing::error!(event = %e.id, kind = e.kind, error = %problem, "an event set nothing off");
             sqlx::query("ROLLBACK TO SAVEPOINT one").execute(&mut *tx).await?;
         }

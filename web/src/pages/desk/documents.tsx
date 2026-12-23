@@ -49,7 +49,7 @@ function Unsigned() {
       {send.error && <Failed error={send.error} />}
       <List label="People with something to sign" rows={people.data.people} id={(p) => p.person_id} name={(p) => p.name} sub={(p) => (p.birth_date && age(p.birth_date) < 18 ? `${age(p.birth_date)} years old` : p.email ?? "No email")} to={(p) => `/members/${p.person_id}/documents`} columns={[
         { name: "What", cell: (p) => p.papers.map((n) => <span key={n.requirement_id} className="line">{n.title}<small>{whyWords(n)}</small></span>) },
-        { name: "At the door", cell: (p) => (p.papers.some((n) => n.stops_entry) ? <Problem>Not let in</Problem> : "May come in") },
+        { name: "At the door", cell: (p) => (p.papers.some((n) => n.stops_entry) ? <Problem>Ask first</Problem> : "May come in") },
         ...(writes ? [{ name: "Send", quiet: true, right: true, phone: true, cell: (p: Schemas["Unsigned"]) => (sent[p.person_id] ? <span className="quiet">Sent to {sent[p.person_id]}</span> : <Button small disabled={send.busy} onClick={() => send.go(p.person_id)}>Send link</Button>) }] : []),
       ]} />
     </>

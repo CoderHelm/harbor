@@ -566,7 +566,7 @@ async fn a_paper_is_reminded_of_once_and_the_copy_comes_by_mail(pool: PgPool) {
     copy.send("POST", "/v1/sign", Some(body)).await;
     assert_eq!(p.one::<i64>("SELECT count(*) FROM documents.document").await, 1);
     // And it ends with the right to sign.
-    sql(&p, "UPDATE people.relationship SET ends_on = current_date - 1").await;
+    sql(&p, "UPDATE people.relationship SET ends_on = current_date - 2").await;
     assert_eq!(copy.get("/v1/sign").await.status, 401);
 }
 

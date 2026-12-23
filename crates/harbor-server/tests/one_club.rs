@@ -83,7 +83,7 @@ async fn a_desk_knows_the_people_of_its_club(pool: PgPool) {
     let enters = |who: Uuid, club: Uuid| json!({ "club_id": club, "person_id": who, "let_in": true, "note": "Knows them" });
     assert_eq!(here.post("/v1/desk/entries", enters(ben, north)).await.status, 404);
     assert_eq!(here.post("/v1/desk/entries", enters(p.ada, south)).await.status, 403);
-    let away = id(&p.made("/v1/desk/entries", enters(ben, south)).await["entry"]);
+    let away = id(&p.made("/v1/desk/entries", enters(ben, south)).await);
     not_there(&here, "POST", "/v1/desk/entries/{}/undo", away, json!({})).await;
     let mine = here.post("/v1/desk/entries", enters(p.ada, north)).await;
     assert_eq!(mine.status, 201, "{}", mine.body);
@@ -133,6 +133,9 @@ async fn a_visitor_is_served_at_the_door_and_nothing_else_of_them_opens(pool: Pg
     let here = works(&p, "grace", &every.map(|may| (may, Some(vec![north])))).await;
     asks_for_a_waiver(&p).await;
     let paper = signs(&p, ben, "Ben Moss").await;
+    // What was signed at one club counts at every other that asks for the same text, so this club asks for more.
+    let pool_rules = p.template("form", "Pool rules", "I shower first.", json!([])).await;
+    p.made("/v1/document-requirements", json!({ "template_id": pool_rules, "club_id": north })).await;
     let doctor = id(&put(&p, &format!("/v1/people/{ben}/attachments?name=doctor.pdf&private=true"), b"%PDF-1.7 x").await);
     let mia = person(&p.app.pool, south, "Mia", "2018-01-02").await;
     let home = Uuid::now_v7();
@@ -243,7 +246,7 @@ async fn a_till_belongs_to_its_club(pool: PgPool) {
     assert_eq!(sold.status, 201, "{}", sold.body);
     let away = p.made("/v1/desk/sales", sale(south, desk, ben, 500)).await;
     not_there(&here, "GET", "/v1/desk/sales/{}", id(&away), json!({})).await;
-    let back = json!({ "point_id": p.desk, "lines": [{ "line_id": away["lines"][0]["id"], "quantity": 1 }], "reason": "Wrong size", "payments": cash(500) });
+    let back = json!({ "point_id": p.desk, "lines": [{ "line_id": away["lines"][0]["id"], "quantity": 1, "to_shelf": true }], "reason": "Wrong size", "payments": cash(500) });
     not_there(&here, "POST", "/v1/desk/sales/{}/returns", id(&away), back).await;
     let listed = here.get("/v1/desk/sales").await.body.to_string();
     assert!(listed.contains(&id(&sold.body).to_string()) && !listed.contains(&id(&away).to_string()), "{listed}");
@@ -264,13 +267,14 @@ async fn a_till_belongs_to_its_club(pool: PgPool) {
     not_there(&here, "POST", "/v1/access/points/{}/close", desk, json!({})).await;
 }
 
-/// Signs the first paper this person has open, and gives its id.
+/// Signs the paper this person has open for themselves, and gives its id.
 async fn signs(p: &Place, who: Uuid, name: &str) -> Uuid {
     let r = p.post(&format!("/v1/people/{who}/sign-links"), json!({ "address": "https://harbor.example.com" })).await;
     assert_eq!(r.status, 201, "{}", r.body);
     let phone = Client::new(&p.app).with("x-harbor-link", r.body["url"].as_str().unwrap().split_once('#').unwrap().1);
     agrees(&phone).await;
-    let paper = phone.get("/v1/sign").await.body["papers"][0].clone();
+    let page = phone.get("/v1/sign").await.body;
+    let paper = page["papers"].as_array().unwrap().iter().find(|x| x["person_id"] == json!(who)).unwrap_or_else(|| panic!("{page}")).clone();
     let body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": name, "agreed": true, "answers": { "asthma": "An inhaler" } });
     let r = phone.send("POST", "/v1/sign", Some(body)).await;
     assert_eq!(r.status, 200, "{}", r.body);

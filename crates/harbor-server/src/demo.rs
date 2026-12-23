@@ -89,15 +89,17 @@ const NOTES: &[&str] = &[
 /// Puts all of Tidewater into this database.
 pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
     let folder = tidewater(people, mistakes, chrono::Utc::now().date_naive());
-    let import = imports::run_folder(app, &folder, "Tidewater demo", false, &json!({ "kind": "command", "name": "Command line" })).await?;
+    // Each step is on the heap, so whoever waits for all of them does not carry the largest on the stack.
+    let actor = json!({ "kind": "command", "name": "Command line" });
+    let import = Box::pin(imports::run_folder(app, &folder, "Tidewater demo", false, &actor)).await?;
     demo_staff::load(&app.pool).await?;
     if !mistakes {
-        demo_memberships::more(app).await?;
+        Box::pin(demo_memberships::more(app)).await?;
     }
-    demo_desk::front_desk(app).await?;
-    billing::demo::fill(app).await?;
-    schedule::demo::seed(app).await?;
-    developer::demo::add(&app.pool).await?;
+    Box::pin(demo_desk::front_desk(app)).await?;
+    Box::pin(billing::demo::fill(app)).await?;
+    Box::pin(schedule::demo::seed(app)).await?;
+    Box::pin(developer::demo::add(&app.pool)).await?;
     demo_staff::coach(&app.pool).await?;
     // What the invented past holds sets nothing off. What happens from here on does.
     sqlx::query("UPDATE platform.outbox_event SET routed_at = now() WHERE routed_at IS NULL").execute(&app.pool).await?;

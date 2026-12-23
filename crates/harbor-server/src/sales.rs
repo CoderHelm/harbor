@@ -526,11 +526,6 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     if sold.head.kind != "sale" {
         return Err(Error::conflict("Only a sale can be returned."));
     }
-    if !same_way(&sold.payments, &body.payments) {
-        caller
-            .need_at("billing.refund", sold.head.club_id)
-            .map_err(|_| Error::forbidden("Give it back the way it was paid. Only someone who may refund can give it back another way."))?;
-    }
     let (club, actor) = (Club::read(tx, sold.head.club_id).await?, caller.actor());
     let (mut net, mut tax, mut lines) = (0, 0, Vec::new());
     for l in &body.lines {
@@ -548,6 +543,12 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         net += was.unit_minor * i64::from(l.quantity) - off;
         tax += line_tax;
         lines.push((l, was, off, line_tax));
+    }
+    // What came back already leaves nothing to give back, so that is said before how it was paid.
+    if !same_way(&sold.payments, &body.payments) {
+        caller
+            .need_at("billing.refund", sold.head.club_id)
+            .map_err(|_| Error::forbidden("Give it back the way it was paid. Only someone who may refund can give it back another way."))?;
     }
     let sale = NewSaleRow {
         id: Uuid::now_v7(),

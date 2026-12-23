@@ -420,7 +420,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     for (const path of [...pages, "/desk", `/members/${member.person_id}/visits`, `/members/${member.person_id}/documents`, `/members/${member.person_id}/messages`]) {
       await page.goto(path);
       await expect(page.locator(".loading")).toHaveCount(0);
-      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+      // The picture of an email has a heading of its own.
+      await expect.poll(() => page.evaluate(() => document.querySelectorAll("h1").length)).toBe(1);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
         expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${path} moves sideways at ${width}`).toBeLessThanOrEqual(0);

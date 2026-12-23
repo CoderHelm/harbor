@@ -278,13 +278,13 @@ pub async fn prepare(tx: &mut PgConnection, e: &Happened) -> Result<usize> {
         if !kinds::find(&kind.key).is_none_or(|k| (k.only)(&e.data)) {
             continue;
         }
-        let Some(facts) = facts::gather(tx, kind.about, e).await? else { continue };
+        let Some(facts) = Box::pin(facts::gather(tx, kind.about, e)).await? else { continue };
         let around = around(tx, facts.club).await?;
         // Nothing goes out for a club that has not begun to send, nor for what happened before it did.
         if !kind.staff && !around.rule.as_ref().and_then(|r| r.sends_from).is_some_and(|from| from <= e.occurred_at) {
             continue;
         }
-        made += send(tx, &kind, &facts, &around, Some(e)).await?;
+        made += Box::pin(send(tx, &kind, &facts, &around, Some(e))).await?;
     }
     Ok(made)
 }

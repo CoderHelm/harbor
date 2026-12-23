@@ -43,7 +43,7 @@ export function MemberPapers({ person: p }: { person: Person }) {
       {error && <Failed error={error} />}
       {needed.length > 0 && (
         <Section title="To sign" aside={writes && <><TextButton disabled={send.busy} onClick={() => send.go(true)}>Send a link</TextButton>{links_by_hand && <TextButton disabled={send.busy} onClick={() => send.go(false)}>Copy a link</TextButton>}</>}>
-          <ul className="lines">{needed.map((n) => <li key={n.requirement_id}><span><strong>{n.title}</strong><small>{whyWords(n)}</small></span>{n.stops_entry && <Problem>Not let in without it</Problem>}</li>)}</ul>
+          <ul className="lines">{needed.map((n) => <li key={n.requirement_id}><span><strong>{n.title}</strong><small>{whyWords(n)}</small></span>{n.stops_entry && <Problem>Asked for at the door</Problem>}</li>)}</ul>
         </Section>
       )}
       <Section title="Signed and written">

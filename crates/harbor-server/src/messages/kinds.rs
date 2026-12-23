@@ -276,6 +276,7 @@ const COURSE: &[Word] = &[
     w("starts_on", "First day", "July 5, 2027"),
     w("ends_on", "Last day", "July 9, 2027"),
     w("about_course", "Its description", "Bring a hat, a towel and lunch"),
+    w("reason", "Why the club called it off", "Too few signed up"),
 ];
 const SALE: &[Word] = &[
     w("number", "Number of the receipt", "1042"),
