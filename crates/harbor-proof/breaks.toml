@@ -604,9 +604,8 @@ on = "aws"
 stories = [
   "a_question_that_comes_between_two_rounds_is_paid_once",
   "a_question_that_comes_after_two_rounds_is_paid_once_or_owed_once",
-  "a_question_that_comes_days_later_is_paid_once_or_owed_once",
 ]
-says = "the money was taken 1 times, and Harbor says|rule [16]"
+says = "the provider has the charge .* sent word of it, and Harbor does not know"
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
 line = """
@@ -618,6 +617,28 @@ instead = """
             }
             if pay.state == "paid" {
                 return paid_already("""
+
+# By itself a late question only looks, so there are two lines to take away.
+[[break]]
+name = "guard: a question that waited for days still takes the money, and that is not written down"
+on = "aws"
+stories = ["a_question_that_comes_days_later_is_paid_once_or_owed_once"]
+says = "the provider has the charge .* sent word of it, and Harbor does not know"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = """
+            if pay.state == "paid" {
+                return paid_already("""
+instead = """
+            if pay.state == "unknown" {
+                return Ok(());
+            }
+            if pay.state == "paid" {
+                return paid_already("""
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/mod.rs"
+line = "    if late { what.once_more() } else { what.clone() }"
+instead = "    if late && matches!(what, What::Works) { what.once_more() } else { what.clone() }"
 
 [[break]]
 name = "guard: a charge is asked for again although the bank questioned another"
