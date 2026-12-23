@@ -48,40 +48,6 @@ pub async fn known(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Known>> {
     records.iter().map(|r| Ok(r.known_as(&r.built()?.life))).collect()
 }
 
-/// A price of one period, and the day it begins.
-#[derive(Clone, Debug)]
-pub struct Priced {
-    pub on: NaiveDate,
-    pub amount_minor: i64,
-    pub currency: String,
-    pub plan_id: Uuid,
-    /// The day the last thing that led to it was written down, where Harbor knows it.
-    pub known_on: Option<NaiveDate>,
-}
-
-/// What each of these costs now, first, and then every other price it will have. This is what billing
-/// works from: a change that is still ahead stands in no price line, so the lines alone would keep it back.
-pub async fn prices(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<(Uuid, Result<Vec<Priced>>)>> {
-    let priced = |r: &store::Record| -> Result<Vec<Priced>> {
-        let life = r.built()?.life;
-        let told = |on: NaiveDate| {
-            let changes = r.changes.iter().filter(|c| c.state != "undone" && c.effective_on <= on).map(|c| c.made_at);
-            changes.chain(r.row.began_at).max().map(|at| today_in(&r.row.time_zone, at))
-        };
-        let steps = life.prices_from(r.today).into_iter().map(|(on, amount_minor)| {
-            let term = life.term_on(on);
-            Priced { on, amount_minor, currency: term.currency.clone(), plan_id: term.plan_id, known_on: told(on) }
-        });
-        Ok(steps.collect())
-    };
-    Ok(store::load(db, ids, Utc::now()).await?.iter().map(|r| (r.row.id, priced(r))).collect())
-}
-
-/// The same for one.
-pub async fn prices_of(db: &mut PgConnection, id: Uuid) -> Result<Vec<Priced>> {
-    prices(db, &[id]).await?.pop().map_or(Ok(vec![]), |p| p.1)
-}
-
 /// Exactly what each live membership owes for periods that begin from `from` to `to`, whatever was
 /// billed. Memberships come in the order of their ids, after the one given, so a caller can stop
 /// and carry on. A billing run asks `billing::owed`, which leaves out what was billed. Months begin

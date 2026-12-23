@@ -737,13 +737,12 @@ async fn page(db: &mut PgConnection, link: &LinkRow) -> Result<SignPage> {
         questions: Vec<Question>,
         person: String,
         birth_date: Option<NaiveDate>,
-        /// What was signed, when it was. It is shown as it was then, whatever is true by now.
+        /// What was signed, when it was.
         was: Option<String>,
-        was_title: Option<String>,
         newer_since: Option<NaiveDate>,
     }
     let items: Vec<Item> = sqlx::query_as(
-        "SELECT i.person_id, i.template_version_id, i.signed_as, i.club_id, i.document_id, v.title, v.body, v.questions, p.first_name || ' ' || p.last_name AS person, p.birth_date, d.body AS was, d.title AS was_title,
+        "SELECT i.person_id, i.template_version_id, i.signed_as, i.club_id, i.document_id, v.title, v.body, v.questions, p.first_name || ' ' || p.last_name AS person, p.birth_date, d.body AS was,
            (SELECT coalesce(n.starts_on, (n.published_at AT TIME ZONE coalesce((SELECT time_zone FROM platform.club WHERE id = i.club_id), 'UTC'))::date) FROM documents.template_version n
              WHERE i.document_id IS NULL AND n.id = documents.live_version(v.template_id, platform.today(i.club_id)) AND n.number > v.number) AS newer_since
          FROM documents.link_item i JOIN documents.template_version v ON v.id = i.template_version_id JOIN people.person p ON p.id = i.person_id LEFT JOIN documents.document d ON d.id = i.document_id
@@ -764,7 +763,7 @@ async fn page(db: &mut PgConnection, link: &LinkRow) -> Result<SignPage> {
             continue;
         }
         let values = values(&mut *db, i.person_id, Some(link.signer_person_id), None, club.as_ref()).await?;
-        let (title, body) = (i.was_title.unwrap_or_else(|| fill(&i.title, &values)), i.was.unwrap_or_else(|| fill(&i.body, &values)));
+        let (title, body) = (fill(&i.title, &values), i.was.unwrap_or_else(|| fill(&i.body, &values)));
         papers.push(PaperToSign {
             person_id: i.person_id,
             template_version_id: i.template_version_id,
