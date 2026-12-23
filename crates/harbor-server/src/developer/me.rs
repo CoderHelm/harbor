@@ -12,7 +12,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::door::Member;
+use super::door::{Member, home};
 use super::oauth::{self, SignedIn};
 use super::parts::{Asker, MemberBooking, NewBookingAsk, Page, Paper, PaymentPurpose, Receipt, Shared, When};
 use super::public::club_today;
@@ -363,7 +363,7 @@ pub async fn book(
     let club = parts.class_club(tx, body.class_id).await?.ok_or_else(|| Error::not_found("class"))?;
     me.site.shows(club)?;
     let actor = me.actor();
-    let made = parts.book(tx, Asker { person: me.id, actor: &actor }, person, body.class_id, body.or_wait).await?;
+    let made = parts.book(tx, Asker { person: me.id, actor: &actor, harbor: app.address.as_deref() }, person, body.class_id, body.or_wait).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
 }
 
@@ -390,7 +390,7 @@ pub async fn cancel_booking(
     let tx = &mut change.tx;
     may_change(tx, &parts, &me, id).await?;
     let actor = me.actor();
-    let after = parts.cancel_booking(tx, Asker { person: me.id, actor: &actor }, id).await?;
+    let after = parts.cancel_booking(tx, Asker { person: me.id, actor: &actor, harbor: app.address.as_deref() }, id).await?;
     change.finish(&app, Answer::unversioned(StatusCode::OK, &after)?).await
 }
 
@@ -420,7 +420,7 @@ pub async fn sign_link(State(app): State<App>, Extension(parts): Extension<Share
     let person = body.person_id.unwrap_or(me.id);
     may(&mut tx, &me, person, "sign_for").await?;
     let actor = me.actor();
-    let page = parts.sign_link(&mut tx, Asker { person: me.id, actor: &actor }, person).await?;
+    let page = parts.sign_link(&mut tx, Asker { person: me.id, actor: &actor, harbor: app.address.as_deref() }, person).await?;
     tx.commit().await?;
     app.publish().await;
     Ok((StatusCode::CREATED, Json(page)))
@@ -497,7 +497,7 @@ pub struct PaymentAsk {
     pub return_url: String,
 }
 
-/// A page of the payment provider's own, to pay or to store a card. Send the member there. Card details never reach the app or Harbor.
+/// A page to pay on, or to store a card. Send the member there. Card details are typed at the club's payment provider, and never reach the app or Harbor.
 #[utoipa::path(post, path = "/v1/me/payment-pages", operation_id = "makeMyPaymentPage", tag = "Me", request_body = PaymentAsk,
     responses((status = 201, body = Page), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn payment_page(
@@ -512,8 +512,8 @@ pub async fn payment_page(
     let mut change = begun!(app, me, headers, &body, "POST /v1/me/payment-pages");
     let tx = &mut change.tx;
     club_today(tx, &me.site, body.club_id).await?;
-    let actor = me.actor();
-    let page = parts.payment_page(tx, Asker { person: me.id, actor: &actor }, body.club_id, body.purpose, &body.return_url).await?;
+    let (actor, harbor) = (me.actor(), home(&app, &headers));
+    let page = parts.payment_page(tx, Asker { person: me.id, actor: &actor, harbor: harbor.as_deref() }, body.club_id, body.purpose, &body.return_url).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &page)?).await
 }
 

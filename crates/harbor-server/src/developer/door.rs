@@ -29,6 +29,17 @@ fn origin(headers: &HeaderMap) -> Option<&str> {
     headers.get(header::ORIGIN).map(|o| o.to_str().unwrap_or("null"))
 }
 
+/// Where people open this Harbor. A member's request comes from the club's own site, so what the browser
+/// says about where it is from is never used for it. Harbor on somebody's own machine was often not told.
+pub fn home(app: &App, headers: &HeaderMap) -> Option<String> {
+    if let Some(address) = &app.address {
+        return Some(address.to_string());
+    }
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    let name = host.rsplit_once(':').map_or(host, |h| h.0);
+    ["127.0.0.1", "localhost"].contains(&name).then(|| format!("http://{host}"))
+}
+
 const EXPOSED: &str = "etag, ratelimit, ratelimit-policy, retry-after, deprecation, sunset";
 
 /// Answers other origins, but only those an app names, and adds what every open route answers with.

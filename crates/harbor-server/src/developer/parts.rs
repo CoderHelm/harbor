@@ -161,7 +161,7 @@ pub struct JoinedPlan {
     /// `active`, or `pending` until its first day or its first payment.
     pub state: String,
     pub starts_on: NaiveDate,
-    /// The payment provider's page to send the member to. Null when there is nothing to pay now.
+    /// The page to send the member to, to pay at the club's payment provider. Null when there is nothing to pay now.
     pub pay_url: Option<String>,
 }
 
@@ -252,9 +252,11 @@ pub enum PaymentPurpose {
 pub struct Asker<'a> {
     pub person: Uuid,
     pub actor: &'a Value,
+    /// Where people open this Harbor, when that is known.
+    pub harbor: Option<&'a str>,
 }
 
-fn not_ready<'a, T: Send + 'a>(what: &'static str) -> Later<'a, T> {
+pub(super) fn not_ready<'a, T: Send + 'a>(what: &'static str) -> Later<'a, T> {
     Box::pin(async move { Err(refuse(501, "not_ready", format!("This Harbor does not have {what} yet."))) })
 }
 
@@ -269,7 +271,8 @@ pub trait Parts: Send + Sync {
     fn plans<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, on: NaiveDate) -> Later<'a, Vec<PublicPlan>> {
         not_ready("plans to show")
     }
-    fn quote<'a>(&'a self, db: &'a mut PgConnection, member: Uuid, ask: &'a JoinAsk) -> Later<'a, JoinQuote> {
+    /// The caller undoes whatever this writes.
+    fn quote<'a>(&'a self, db: &'a mut PgConnection, by: Asker<'a>, ask: &'a JoinAsk) -> Later<'a, JoinQuote> {
         not_ready("joining online")
     }
     fn join<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, ask: &'a JoinAsk, return_url: &'a str) -> Later<'a, JoinedPlan> {
@@ -323,7 +326,7 @@ pub trait Parts: Send + Sync {
     fn receipts<'a>(&'a self, db: &'a mut PgConnection, payer: Uuid, after: Option<Uuid>, limit: i64) -> Later<'a, Vec<Receipt>> {
         not_ready("receipts")
     }
-    /// The provider's own page. Card details are typed there and nowhere else.
+    /// Harbor's own page, or the provider's. Card details are typed at the provider and nowhere else.
     fn payment_page<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, club: Uuid, purpose: PaymentPurpose, return_url: &'a str) -> Later<'a, Page> {
         not_ready("online payment")
     }

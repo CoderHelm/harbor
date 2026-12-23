@@ -32,6 +32,7 @@ pub fn routes() -> Vec<Route> {
         ("readMethodLink", Nothing, json!({ "secret": "x" })),
         ("openMethodLink", Nothing, json!({ "secret": "x" })),
         ("backFromMethodLink", Nothing, json!({ "secret": "x" })),
+        ("readWayBack", Nothing, json!({ "secret": "x" })),
         ("downloadCardsToMove", May("billing.write", Named), none()),
         // Reading it is open to a key, and saving what it says is not.
         ("readStoredFile", May("billing.write", Named), none()),

@@ -9,7 +9,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::door::{Member, refuse};
+use super::door::{Member, home, refuse};
 use super::me::{acts_for, back_to, begun, may};
 use super::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, JoinAsk, JoinQuote, JoinedPlan, Money, Shared};
 use super::public::club_today;
@@ -167,7 +167,8 @@ pub async fn quote(State(app): State<App>, Extension(parts): Extension<Shared>, 
     // Dropped at the end, so nothing a quote touches stays.
     let mut tx = app.pool.begin().await?;
     may_join(&mut tx, &me, &body).await?;
-    Ok(Json(parts.quote(&mut tx, me.id, &body).await?))
+    let actor = me.actor();
+    Ok(Json(parts.quote(&mut tx, Asker { person: me.id, actor: &actor, harbor: app.address.as_deref() }, &body).await?))
 }
 
 /// Join. When there is something to pay, send the member to `pay_url`.
@@ -180,8 +181,8 @@ pub async fn join(State(app): State<App>, Extension(parts): Extension<Shared>, m
     let mut change = begun!(app, me, headers, &body, "POST /v1/me/memberships");
     let tx = &mut change.tx;
     may_join(tx, &me, &body.ask).await?;
-    let actor = me.actor();
-    let made = parts.join(tx, Asker { person: me.id, actor: &actor }, &body.ask, &body.return_url).await?;
+    let (actor, harbor) = (me.actor(), home(&app, &headers));
+    let made = parts.join(tx, Asker { person: me.id, actor: &actor, harbor: harbor.as_deref() }, &body.ask, &body.return_url).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
 }
 
@@ -229,6 +230,6 @@ pub async fn change(
     let tx = &mut change.tx;
     mine(tx, &me, id).await?;
     let actor = me.actor();
-    let effect = parts.change(tx, Asker { person: me.id, actor: &actor }, id, &body).await?;
+    let effect = parts.change(tx, Asker { person: me.id, actor: &actor, harbor: app.address.as_deref() }, id, &body).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &effect)?).await
 }

@@ -30,6 +30,7 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
                             | "/v1/method-links/read"
                             | "/v1/method-links/open"
                             | "/v1/method-links/back"
+                            | "/v1/method-links/way-back"
                     )
                     | ("delete", "/v1/session")
             );

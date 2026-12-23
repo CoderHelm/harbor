@@ -78,6 +78,7 @@ const FREE: &[&str] = &[
     // The second one takes the place of the first, and only the provider's answer moves money.
     "POST /v1/billing/accounts/{id}/pay-link",
     "POST /v1/method-links/read",
+    "POST /v1/method-links/way-back",
     "DELETE /v1/switch-exceptions/{id}",
     "DELETE /v1/terminals/{id}",
     // Nothing is written.

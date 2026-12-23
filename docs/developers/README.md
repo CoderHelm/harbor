@@ -8,7 +8,8 @@ What answers depends on how Harbor was started:
 |---|---|---|
 | The clubs, with their time zone and currency | yes | yes |
 | Signing in, a member's own details, children, memberships and what is owed | yes | yes |
-| Classes, booking, plans with prices, joining, paying, receipts and documents | an invented club's | no, the answer is `not_ready` |
+| Receipts, and a page to pay on or to store a card | an invented club's | yes |
+| Classes, booking, plans with prices, joining and documents | an invented club's | no, the answer is `not_ready` |
 
 ## A schedule on your page in five minutes
 

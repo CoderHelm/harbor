@@ -246,7 +246,7 @@ impl Parts for Sample {
         })
     }
 
-    fn quote<'a>(&'a self, db: &'a mut PgConnection, _member: Uuid, ask: &'a JoinAsk) -> Later<'a, JoinQuote> {
+    fn quote<'a>(&'a self, db: &'a mut PgConnection, _by: Asker<'a>, ask: &'a JoinAsk) -> Later<'a, JoinQuote> {
         Box::pin(async move {
             let (plan, billing_cadence, commitment, notice, covers, amount_minor, currency) = plan(db, ask.plan_id).await?;
             if ask.children.len() as i32 >= covers.max(1) && !ask.children.is_empty() {

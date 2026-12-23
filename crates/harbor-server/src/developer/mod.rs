@@ -2,6 +2,7 @@
 //! their own sign-in, and nothing that staff can do. See docs/spec/11-developers.md.
 
 pub mod apps;
+pub mod billed;
 pub mod demo;
 pub mod describe;
 pub mod door;
@@ -46,6 +47,7 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(me::balance))
         .routes(routes!(me::receipts))
         .routes(routes!(me::payment_page))
+        .routes(routes!(billed::way_back))
         .routes(routes!(memberships::list, memberships::join))
         .routes(routes!(memberships::quote))
         .routes(routes!(memberships::options))

@@ -15,6 +15,7 @@ use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::developer::billed::Billed;
 use crate::developer::{self, parts};
 use crate::directory::{self, Directory, Question};
 use crate::error::Result;
@@ -497,7 +498,7 @@ struct Health {
 }
 
 pub fn router(app: App) -> Router {
-    router_with(app, Arc::new(parts::NotYet))
+    router_with(app, Arc::new(Billed::default()))
 }
 
 /// The same, with what answers for classes, prices and bills on a club's own site.

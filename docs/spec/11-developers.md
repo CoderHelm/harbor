@@ -141,6 +141,21 @@ The routes here hold the rules about who may do what. What a class, a price or a
 
 Sending the code by email is one function, `send_code` in `developer/mail.rs`, which messages will answer. Until then a server on your own machine writes the message into its folder of files.
 
+### Joining and paying
+
+`Billed` in `developer/billed.rs` answers `quote`, `join`, `receipts` and `payment_page` with the club's own memberships and bills.
+
+- Joining writes the membership, its first bill and the link to pay it with in one transaction. Whatever is cut off, there is never one without the others.
+- The first bill is made by the functions of the monthly run and saves the days it is for, so a run never bills them again. What begins in a later month is billed by the run of that month.
+- A quote does the same work and undoes it, so it says exactly what joining costs.
+- The membership begins before its bill is paid. A browser that is closed leaves a bill that is open, which the member finds in their account and which goes through the club's steps for debts.
+- Joining is refused, and nothing is saved, when Harbor may not charge the payer, when something else is owed or on its way, when somebody has the plan already, and when the club has no provider to pay with.
+- Paying goes over the page behind a link, the same as a link that staff send. One payer has one open page at a time, whatever the number of links.
+- That page shows a way back to the address the app gave, which was checked against the app's own addresses when the link was made.
+- Paying this way stores no card. The member adds one for the next month on a page of its own.
+
+Which plans a club sells online, and at what price, is behind the trait `Shelf`. Until the catalog answers it, `plans`, `quote` and `join` return `not_ready`.
+
 Until a module answers, its routes return `501` with the type `not_ready`. For trying the elements, `harbor serve --sample-parts` answers with invented classes, prices and bills.
 
 ## The packages
@@ -153,4 +168,4 @@ Until a module answers, its routes return `501` with the type `not_ready`. For t
 
 Neither is on npm yet. Until then the guide says how to build them from the repository.
 
-The elements never touch card data. Paying and storing a card happen on the payment provider's own page, whose address comes from billing.
+The elements never touch card data. Paying and storing a card happen on the payment provider's own page, which is opened from a page of Harbor's.

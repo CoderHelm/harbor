@@ -6,7 +6,7 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::{Months, NaiveDate, Utc};
 use harbor_core::membership::{Built, Cover, Life, Price, Share, Term, What};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 use sqlx::types::Json as Stored;
 use utoipa::ToSchema;
@@ -70,11 +70,11 @@ pub struct Quote {
     pub warnings: Vec<String>,
 }
 
-struct Ready {
+pub(crate) struct Ready {
     life: Life,
-    account_id: Uuid,
+    pub(crate) account_id: Uuid,
     today: NaiveDate,
-    quote: Quote,
+    pub(crate) quote: Quote,
 }
 
 async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) -> Result<Ready> {
@@ -83,6 +83,11 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
     for p in &ask.covers {
         named(db, caller, "covers", *p).await?;
     }
+    ready(db, ask).await
+}
+
+/// Works it out for people who are known to be the caller's to name.
+pub(crate) async fn ready(db: &mut PgConnection, ask: &NewMembership) -> Result<Ready> {
     let today = store::club_today(db, ask.club_id).await?;
     let starts_on = ask.starts_on.unwrap_or(today);
     if starts_on < today {
@@ -258,7 +263,13 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     if caller.person().is_err() && body.payer_id != body.holder_id && !pays_for(tx, body.payer_id, body.holder_id).await? {
         return Err(Error::forbidden("They do not pay for this person yet, so a person has to decide it. A key cannot."));
     }
-    let (life, id, actor) = (ready.life, Uuid::now_v7(), caller.actor());
+    let joined = save(tx, &caller.actor(), ready, &body).await?;
+    let answer = Answer::new(StatusCode::CREATED, joined.version, &joined)?;
+    change.finish(&app, answer).await
+}
+
+pub(crate) async fn save(tx: &mut PgConnection, actor: &Value, ready: Ready, body: &NewMembership) -> Result<Joined> {
+    let (life, id) = (ready.life, Uuid::now_v7());
     let state = life.state_on(ready.today).text();
     sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, commitment_ends_on, version) VALUES ($1, $2, $3, $4, $5, $6, $7, 0)")
         .bind(id)
@@ -268,23 +279,22 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         .bind(state)
         .bind(life.starts_on)
         .bind(life.commitment_ends_on)
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
     sqlx::query("INSERT INTO memberships.membership_start (membership_id, how, life, reason, made_by, made_at) VALUES ($1, 'joined', $2, $3, $4, $5)")
         .bind(id)
         .bind(Stored(&life))
         .bind(&body.reason)
-        .bind(&actor)
+        .bind(actor)
         .bind(Utc::now())
-        .execute(&mut **tx)
+        .execute(&mut *tx)
         .await?;
     let built = Built { life, idle: vec![] };
     let version = store::write(tx, id, &built.life, None, ready.today).await?;
     let q = &ready.quote;
     let after = json!({ "state": state, "plan": q.plan, "price_minor": q.price_minor, "currency": q.currency, "on": q.starts_on, "reason": body.reason });
-    audit(tx, &actor, "membership.joined", ("membership", id), Some(body.holder_id), None, Some(after)).await?;
+    audit(tx, actor, "membership.joined", ("membership", id), Some(body.holder_id), None, Some(after)).await?;
     let data = json!({ "account_id": ready.account_id, "plan_id": body.plan_id, "club_id": body.club_id, "starts_on": q.starts_on, "state": state });
-    event(tx, &actor, "membership.joined", ("membership", id), version, data).await?;
-    let answer = Answer::new(StatusCode::CREATED, version, &Joined { id, version, state: state.into(), starts_on: q.starts_on })?;
-    change.finish(&app, answer).await
+    event(tx, actor, "membership.joined", ("membership", id), version, data).await?;
+    Ok(Joined { id, version, state: state.into(), starts_on: q.starts_on })
 }

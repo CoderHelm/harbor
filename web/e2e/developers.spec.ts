@@ -79,3 +79,26 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page.getByRole("row", { name: /Said they are a child.*A parent called/ })).toBeVisible();
   });
 }
+
+test("whoever came to pay from the club's own site finds the way back there", async ({ page }) => {
+  let state = "new";
+  await page.route("**/v1/method-links/*", (route) => {
+    const back = route.request().url().endsWith("/way-back");
+    return route.fulfill({ json: back ? { url: "https://www.example.com/account" } : { club: "Tidewater Harbour", what: "pay", kind: "card", state, url: null, words: null, amount_minor: 28900, currency: "USD" } });
+  });
+  const link = page.getByRole("link", { name: "Back to www.example.com" });
+  await page.goto("/pay#a-secret");
+  await expect(page.getByRole("heading", { name: "Pay $289.00" })).toBeVisible();
+  await expect(link).toHaveAttribute("href", "https://www.example.com/account");
+  // The provider sends them here without the secret.
+  state = "done";
+  await page.goto("about:blank");
+  await page.goto("/pay");
+  await expect(page.getByRole("heading", { name: "Thank you, this is paid" })).toBeVisible();
+  await expect(link).toBeVisible();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.screenshot({ path: `shots/paid-and-back-${width}.png` });
+    expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
+  }
+});

@@ -440,7 +440,7 @@ async fn another_site_cannot_do_anything_with_a_session(pool: PgPool) {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut asked = 0;
     // These are opened with the secret of a link, and never look at who is signed in.
-    let by_secret = ["/v1/method-links/read", "/v1/method-links/open", "/v1/method-links/back"];
+    let by_secret = ["/v1/method-links/read", "/v1/method-links/open", "/v1/method-links/back", "/v1/method-links/way-back"];
     for (path, methods) in spec["paths"].as_object().unwrap().iter().filter(|p| !by_secret.contains(&p.0.as_str())) {
         // How an app trades its own codes. It takes no session.
         if path.starts_with("/v1/oauth/") {
