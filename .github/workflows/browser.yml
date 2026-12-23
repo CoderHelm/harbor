@@ -1,0 +1,65 @@
+name: Browser
+on:
+  push:
+    branches: ["try-*"]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: harbor
+          POSTGRES_PASSWORD: harbor
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://harbor:harbor@127.0.0.1:5432/harbor
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: git checkout 9e8675a6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci && npm run build
+        working-directory: web
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: The server before the change
+        run: |
+          git checkout 3aced306 -- crates
+          cargo build --locked && cp target/debug/harbor "$RUNNER_TEMP/harbor-old"
+          git checkout 9e8675a6 -- crates && git clean -fdq crates && git status --short
+          cargo build --locked
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: A part of one invoice with the old web app
+        run: |
+          cp -r web/src new-src && rm -rf web/src && git archive 3aced306 web/src | tar x
+          (cd web && npx vite build)
+          try() {
+            export DATABASE_URL="postgres://harbor:harbor@127.0.0.1:5432/$2"
+            PGPASSWORD=harbor psql -h 127.0.0.1 -U harbor -c "CREATE DATABASE $2"
+            "$3" demo
+            "$3" serve > "$RUNNER_TEMP/$2.log" 2>&1 &
+            curl --retry 60 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4600/v1/health
+            echo "OLD WEB APP, $1"
+            (cd web && npx playwright test billing.spec.ts -g "a part of one invoice" --workers 1) || true
+            kill %% ; sleep 2
+          }
+          try "OLD SERVER" old_old "$RUNNER_TEMP/harbor-old"
+          try "NEW SERVER" old_new ./target/debug/harbor
+          rm -rf web/src && mv new-src web/src
+      - name: With both changes billing and classes are green
+        run: |
+          npm --prefix web run build
+          ./target/debug/harbor demo
+          ./target/debug/harbor serve > "$RUNNER_TEMP/new.log" 2>&1 &
+          curl --retry 60 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4600/v1/health
+          cd web && npx playwright test billing.spec.ts schedule.spec.ts schedule-pages.spec.ts
