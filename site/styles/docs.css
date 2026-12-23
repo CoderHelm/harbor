@@ -203,7 +203,7 @@ dialog.larger { width: 100vw; max-width: none; height: 100dvh; max-height: none;
 
 .sample { position: sticky; top: calc(var(--head) + 24px); display: flex; flex-direction: column; gap: 16px; max-height: calc(100vh - var(--head) - 48px); min-width: 0; }
 .sample > * { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 88px; }
-.prose .sample .tabs { flex-shrink: .6; margin: 0; }
+.prose .sample .tabs { flex-shrink: 0; max-height: 55%; margin: 0; }
 .sample .tabs:not([data-ready]) { overflow: auto; }
 .sample .tabs section:not([hidden]) { display: flex; flex-direction: column; min-height: 0; }
 .sample > .endpoints { flex-shrink: 0; max-height: 60%; }
@@ -270,7 +270,7 @@ dialog.search::backdrop { background: rgb(0 0 0 / .5); }
   .reference .page { grid-template-columns: minmax(0, 800px); }
   .route { display: block; }
   .sample { position: static; max-height: none; margin-top: 28px; }
-  .sample > *, .sample > .endpoints { min-height: 0; max-height: none; }
+  .sample > *, .prose .sample .tabs, .sample > .endpoints { min-height: 0; max-height: none; }
   .prose .sample .code > pre { max-height: 420px; }
 }
 @media (max-width: 1100px) { .docs-page { --menu: 248px; --side: 32px; } .docs-page .bar { gap: 24px; } .docs-page .bar nav { gap: 20px; } .docs-page .bar .find { width: 160px; } .tasks { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; } }

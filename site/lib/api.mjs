@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { FIELDS, PLACES, REFERENCE } from "../reference.mjs";
 import { esc, noTags, slug } from "./html.mjs";
 import { codeBlock } from "./code.mjs";
+import { samples } from "./samples.mjs";
 
 const ROOT = join(import.meta.dirname, "../..");
 export const SPEC_TEXT = readFileSync(join(ROOT, "web/openapi.json"), "utf8");
@@ -143,36 +144,25 @@ function madeUp(s = {}, { deep = 0, name = "", asks = true } = {}) {
   return { date: "2030-01-15", "date and time": "2030-01-15T14:00:00Z", integer: 1, number: 1, boolean: true, object: {} }[it.type] ?? (/^map/.test(it.type) ? {} : "string");
 }
 
-/** The same request in three languages. `{person}` in an address or a body is an id one has read before. */
-function samples({ method: verb, path, body, version, key, file }) {
-  const upper = (n) => n.replace(/([A-Z])/g, "_$1").toUpperCase(), names = (t, to) => t.replace(/\{(\w+)\}/g, (_, n) => to(upper(n)));
-  const json = body === undefined ? null : JSON.stringify(body, null, 2);
-  const curl = [`curl ${verb === "GET" ? "" : `-X ${verb} `}"$HARBOR${names(path, (n) => `$${n}`)}"`, `-H "X-Api-Key: $HARBOR_KEY"`];
-  if (version) curl.push(`-H 'If-Match: "${version}"'`);
-  if (key) curl.push(`-H "Idempotency-Key: $(uuidgen)"`);
-  if (json) { curl.push(`-H "Content-Type: application/json"`); const has = /\{\w+\}/.test(json); curl.push(has ? `-d @- <<EOF\n${names(json, (n) => `$${n}`)}\nEOF` : `-d '${json.replace(/'/g, "'\\''")}'`); }
-  if (file) curl.push(`-o ${file}`);
-  const inJs = `\`\${HARBOR}${names(path, (n) => `\${${n}}`)}\``, jsBody = json && names(json, (n) => `\${${n}}`).replace(/"\$\{(\w+)\}"/g, "$1").replace(/^(\s*)"(\w+)":/gm, "$1$2:");
-  const headers = [`"X-Api-Key": HARBOR_KEY`, version && `"If-Match": '"${version}"'`, key && `"Idempotency-Key": crypto.randomUUID()`, json && `"Content-Type": "application/json"`].filter(Boolean);
-  const options = `{\n${verb === "GET" ? "" : `  method: "${verb}",\n`}  headers: ${headers.length === 1 ? `{ ${headers[0]} }` : `{\n    ${headers.join(",\n    ")},\n  }`},\n${json ? `  body: JSON.stringify(${jsBody.replace(/\n/g, "\n  ")}),\n` : ""}}`;
-  const js = `const { HARBOR, HARBOR_KEY } = process.env;\n\n${inJs.length > 46 ? `const url = ${inJs};\nconst response = await fetch(url, ${options});` : `const response = await fetch(${inJs}, ${options});`}\n${file ? "const file = await response.arrayBuffer();" : "const data = await response.json();"}`;
-  const pyPath = names(path, (n) => `{${n}}`), value = (v, pad) => v === null ? "None" : v === true ? "True" : v === false ? "False" : Array.isArray(v) ? (v.length ? `[${v.map((x) => value(x, pad)).join(", ")}]` : "[]") : typeof v === "object" ? `{\n${Object.entries(v).map(([k, x]) => `${pad}    "${k}": ${value(x, `${pad}    `)},`).join("\n")}\n${pad}}` : typeof v === "string" ? (/^\{\w+\}$/.test(v) ? upper(v.slice(1, -1)) : JSON.stringify(v)) : String(v);
-  const pyHeaders = [`"X-Api-Key": os.environ["HARBOR_KEY"]`, version && `"If-Match": '"${version}"'`, key && `"Idempotency-Key": str(uuid.uuid4())`].filter(Boolean);
-  const python = `import os, ${key ? "uuid, " : ""}requests\n\nresponse = requests.${verb.toLowerCase()}(\n    os.environ["HARBOR"]\n    + ${/\{/.test(pyPath) ? "f" : ""}"${pyPath}",\n    headers={\n        ${pyHeaders.join(",\n        ")},\n    },\n${json ? `    json=${value(body, "    ")},\n` : ""})\n${file ? "data = response.content" : "data = response.json()"}`;
-  const block = (tab, code, lang) => `<section data-tab="${tab}"><p class="tab-name">${tab}</p>${codeBlock(code, lang)}</section>`;
-  const text = curl.join(" \\\n  ");
-  return { curl: text, html: `<div class="tabs panel">${block("curl", text, "sh")}${block("JavaScript", js, "js")}${block("Python", python, "python")}</div>` };
-}
+/** A request in each language, under a tab. */
+const tabs = (all) => `<div class="tabs panel">${all.map(([name, code, lang]) => `<section data-tab="${name}"><p class="tab-name">${name}</p>${codeBlock(code, lang)}</section>`).join("")}</div>`;
 
 const bodyOf = (op) => { const [type, content] = Object.entries(op.requestBody?.content ?? {})[0] ?? []; return { type, schema: content?.schema }; };
 const answerOf = (op) => { const [status, a] = Object.entries(op.responses).find(([s]) => s < 300) ?? Object.entries(op.responses)[0], [type, c] = Object.entries(a.content ?? {})[0] ?? []; return { status: Number(status), type, schema: c?.schema }; };
 const isJson = (type) => /json/.test(type ?? "");
 
-function request({ path, method: verb, op, id }) {
-  if (EXAMPLES[id]) return EXAMPLES[id];
+/** A body in which something may be sent and nothing must is shown with its first field. */
+function something(schema) {
+  const body = madeUp(schema), [first] = Object.entries(merged(schema).properties);
+  return first && !Array.isArray(body) && !Object.keys(body).length ? { [first[0]]: madeUp(first[1], { deep: 1, name: first[0] }) } : body;
+}
+function request({ path: address, method: verb, op, id }) {
+  const asks = ASKS.get(id), by = asks?.person ? "person" : asks?.open ? "none" : "key";
+  if (EXAMPLES[id]) return { by, ...EXAMPLES[id] };
+  const path = address.replace("{id}", `{${(thingOf(address) ?? "id").replace("person's place in the", "place in").replace(/\W+/g, "_")}}`);
   const { type, schema } = bodyOf(op), back = answerOf(op);
   const query = (op.parameters ?? []).filter((p) => p.in === "query" && p.required).map((p) => `${p.name}=${madeUp(p.schema, { name: p.name })}`).join("&");
-  return { method: verb, path: path + (query && `?${query}`), body: isJson(type) ? madeUp(schema) : undefined, key: verb !== "GET", version: (op.parameters ?? []).some((p) => p.name === "If-Match") ? 3 : null, file: back.type && !isJson(back.type) ? { "text/csv": "file.csv", "application/zip": "file.zip", "image/jpeg": "image.jpg" }[back.type] ?? "file" : undefined };
+  return { by, method: verb, path: path + (query && `?${query}`), body: isJson(type) ? something(schema) : undefined, key: verb !== "GET", version: (op.parameters ?? []).some((p) => p.name === "If-Match") ? 3 : null, file: back.type && !isJson(back.type) ? { "text/csv": "file.csv", "application/zip": "file.zip", "image/jpeg": "image.jpg" }[back.type] ?? "file" : undefined };
 }
 /** What was answered when it was recorded, or else values that fit the description. */
 function response(r) {
@@ -233,7 +223,7 @@ export function routePage(r) {
   const wrong = refusals(r);
   const html = `<div class="route"><header class="route-head"><h1>${esc(title)}</h1><p class="says">${words(says)}</p>
 <div class="address" data-copy="path">${method(verb)}<code>${esc(path).replace(/\//g, "/<wbr>")}</code></div><p class="asks">${asksFor(id)}</p></header>
-<div class="sample">${asked.html}${panel("Response", back.value === undefined ? `${back.status} ${NAMES[back.status] ?? ""}` : back.recorded ? `${back.status}` : `${back.status}, example values`, back.value === undefined ? (back.type || typeof back.value === "string" ? "The file itself." : "No body.") : show(back.value), "json")}</div>
+<div class="sample">${tabs(asked)}${panel("Response", back.value === undefined ? `${back.status} ${NAMES[back.status] ?? ""}` : back.recorded ? `${back.status}` : `${back.status}, example values`, back.value === undefined ? (back.type || typeof back.value === "string" ? "The file itself." : "No body.") : show(back.value), "json")}</div>
 <div class="route-body">${section("path", "Path parameters", group("path"))}${section("query", "Query parameters", group("query"))}${section("headers", "Headers", group("header"))}${section("body", "Body", body)}${section("response", "Response", lines + inside)}${section("errors", "Errors", wrong.length ? `<dl class="errors">${wrong.map((e) => `<div><dt><a href="/docs/api/errors/#${e.status}"><code>${e.status}</code></a></dt><dd>${e.why}</dd></div>`).join("")}</dl>` : "")}</div></div>`;
   return { html, headings: [] };
 }
@@ -263,7 +253,7 @@ export function plainRoute(r) {
   const e = response(r), flat = (list) => list.map(([n, s, must]) => { const t = told(s), says = said(n, s); return `- \`${n}\` (${t.type}${must ? ", required" : ""})${says ? `: ${says.replace(/\n/g, " ").replace(/\]\(\/([^)#]*?)\/(#[^)]*)?\)/g, "](https://harborforclubs.com/$1.md$2)")}` : ""}`; }).join("\n");
   const params = (r.op.parameters ?? []).map((p) => [p.name, { ...p.schema, description: p.description ?? PLACES[`${p.in}.${p.name}`]?.replace("{thing}", thingOf(r.path) ?? "record") }, p.required]), { type, schema } = bodyOf(r.op), m = isJson(type) ? merged(schema) : null;
   const body = m && Object.entries(m.properties).map(([n, s]) => [n, s, m.required.includes(n)]);
-  return [`# ${r.title}`, `\`${r.method} ${r.path}\``, r.says, noTags(asksFor(r.id), "").replace(/&[a-z]+;/g, ""), params.length ? `## Parameters\n\n${flat(params)}` : "", body?.length ? `## Body\n\n${flat(body)}` : "", `## Request\n\n\`\`\`sh\n${samples(request(r)).curl}\n\`\`\``, e.value === undefined ? `## Response\n\n${e.status}` : `## Response\n\n${e.status}${e.recorded ? "" : ", with example values"}\n\n\`\`\`json\n${show(e.value)}\n\`\`\``].filter(Boolean).join("\n\n");
+  return [`# ${r.title}`, `\`${r.method} ${r.path}\``, r.says, noTags(asksFor(r.id), "").replace(/&[a-z]+;/g, ""), params.length ? `## Parameters\n\n${flat(params)}` : "", body?.length ? `## Body\n\n${flat(body)}` : "", `## Request\n\n\`\`\`sh\n${samples(request(r))[0][1]}\n\`\`\``, e.value === undefined ? `## Response\n\n${e.status}` : `## Response\n\n${e.status}${e.recorded ? "" : ", with example values"}\n\n\`\`\`json\n${show(e.value)}\n\`\`\``].filter(Boolean).join("\n\n");
 }
 export const plainResource = (r) => `# ${r.name}\n\n${r.about}\n\n${r.routes.map((x) => `- [${x.title}](${site(x.address)}): \`${x.method} ${x.path}\``).join("\n")}${r.object ? `\n\n## Example\n\n\`\`\`json\n${show(example(r.object) ?? fits(r.object))}\n\`\`\`` : ""}`;
 
