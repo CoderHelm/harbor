@@ -26498,6 +26498,7 @@
           "never_billed_count",
           "whole",
           "held_why",
+          "loads_itself",
           "created_at"
         ],
         "properties": {
@@ -26551,6 +26552,10 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "loads_itself": {
+            "type": "boolean",
+            "description": "A regular delivery that was checked and has not been looked at for anything odd yet. If nothing is, Harbor loads it."
           },
           "mapped": {
             "type": "boolean",

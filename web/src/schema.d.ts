@@ -8436,6 +8436,8 @@ export interface components {
             id: string;
             /** Format: uuid */
             last_for?: string | null;
+            /** @description A regular delivery that was checked and has not been looked at for anything odd yet. If nothing is, Harbor loads it. */
+            loads_itself: boolean;
             /** @description The files were in another system's shape, so there is a mapping to look at. */
             mapped: boolean;
             name: string;

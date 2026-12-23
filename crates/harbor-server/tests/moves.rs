@@ -531,6 +531,12 @@ async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
             .await;
     assert_eq!(gone["state"], "ready", "one of two phones is more than a fifth");
     let batch = gone["id"].as_str().unwrap().parse().unwrap();
+    // Between the check and the look at what is odd, nobody loads it past that look.
+    sqlx::query("UPDATE platform.import_batch SET held_why = '{}' WHERE id = $1").bind(batch).execute(&pool).await.unwrap();
+    assert_eq!((&gone["loads_itself"], &boss.get(&format!("/v1/imports/{batch}")).await.body["loads_itself"]), (&json!(false), &json!(true)));
+    assert_eq!(boss.send("POST", &format!("/v1/imports/{batch}/load"), Some(json!({}))).await.status, 409);
+    harbor::moves::feeds::arrived(&app, batch).await.unwrap();
+    assert_eq!(boss.get(&format!("/v1/imports/{batch}")).await.body["held_why"], gone["held_why"]);
     assert_eq!(boss.send("POST", &format!("/v1/imports/{batch}/load"), Some(json!({}))).await.status, 202);
     app.run(Job::Load(batch), None).await.unwrap();
     let marked: Vec<String> = sqlx::query_scalar("SELECT source_key FROM platform.import_record WHERE gone_at IS NOT NULL").fetch_all(&pool).await.unwrap();

@@ -28,7 +28,7 @@ const words: Record<string, string> = { receiving: "Not finished", checking: "Ch
 export function MoveData() {
   const session = useSession().data;
   const [bring, take] = [may(session, ["imports.run"]), may(session, ["export.read"])];
-  const imports = useQuery({ enabled: bring, queryKey: ["imports"], queryFn: () => ask(api.GET("/v1/imports")), refetchInterval: (q) => (q.state.data?.some((i) => ["checking", "loading"].includes(i.state)) ? 2000 : false) });
+  const imports = useQuery({ enabled: bring, queryKey: ["imports"], queryFn: () => ask(api.GET("/v1/imports")), refetchInterval: (q) => (q.state.data?.some((i) => i.loads_itself || ["checking", "loading"].includes(i.state)) ? 2000 : false) });
   return (
     <Page title="Move data" about="Bring your data in from another system, or take all of it out.">
       <div className="both">
@@ -115,7 +115,7 @@ export function Import() {
   const client = useQueryClient();
   const [overwrite, setOverwrite] = useState(false);
   const [again, setAgain] = useState(false);
-  const q = useQuery({ queryKey: ["import", id], queryFn: () => ask(api.GET("/v1/imports/{id}", { params: { path: { id } } })), refetchInterval: (x) => (["checking", "loading"].includes(x.state.data?.state ?? "") ? 1000 : false) });
+  const q = useQuery({ queryKey: ["import", id], queryFn: () => ask(api.GET("/v1/imports/{id}", { params: { path: { id } } })), refetchInterval: (x) => (x.state.data?.loads_itself || ["checking", "loading"].includes(x.state.data?.state ?? "") ? 1000 : false) });
   const [last, setLast] = useState(false);
   const moves = useMoves();
   const prices = useNewMemberPrices(undefined, id, q.data?.state === "done");
@@ -142,11 +142,12 @@ export function Import() {
       <ol className="steps" aria-label="Progress">{steps.map((s, n) => <li key={s} className={n < at ? "done" : undefined} aria-current={n === Math.min(at, steps.length - 1) ? "step" : undefined}>{n + 1}. {s}{n < at && <span className="hidden">, done</span>}</li>)}</ol>
       {matching && <Match id={id} onSaved={(saved) => { setAgain(false); client.setQueryData(["import", id], saved); }} />}
       {i.state === "checking" && <Working text="Reading every row and every link between files." />}
+      {i.loads_itself && <Working text="Harbor looks for anything odd, and loads this delivery by itself if there is nothing." />}
       {i.state === "loading" && <Working text={`${count(i.rows_done)} of ${count(i.rows_total)} rows. You can leave this page.`} value={i.rows_done} max={i.rows_total} />}
       {i.state === "receiving" && <Empty title="The files did not all arrive" action={<LinkButton kind="main" to="/move">Send them again</LinkButton>} />}
       {i.state === "failed" && <Now problem title="The import stopped" action={i.rows_done > 0 ? <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>Carry on</Button> : <><LinkButton to="/move">Send files again</LinkButton><Button busy={check.isPending} onClick={() => check.mutate()}>Check again</Button></>}><p role="alert">{i.failure}</p></Now>}
       {(load.error ?? check.error) && <Failed error={load.error ?? check.error} />}
-      {i.state === "ready" && !matching && (
+      {i.state === "ready" && !i.loads_itself && !matching && (
         <Now
           title={fresh + changed === 0 ? "Nothing is new or changed" : refused ? `${many(fresh + changed, "row is", "rows are")} ready, ${count(refused)} ${refused === 1 ? "is" : "are"} refused` : `All ${count(fresh + changed + same + kept)} rows are good`}
           action={<>

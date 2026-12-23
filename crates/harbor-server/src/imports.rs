@@ -2541,6 +2541,8 @@ pub struct Import {
     pub taken_at: Option<DateTime<Utc>>,
     /// Why this delivery waits for a person. Nothing of it was loaded.
     pub held_why: Vec<String>,
+    /// A regular delivery that was checked and has not been looked at for anything odd yet. If nothing is, Harbor loads it.
+    pub loads_itself: bool,
     pub chosen: Option<Chosen>,
     pub last_for: Option<Uuid>,
     pub created_at: DateTime<Utc>,
@@ -2548,7 +2550,7 @@ pub struct Import {
 }
 
 const COLUMNS: &str =
-    "SELECT b.*, (SELECT count(*) FROM platform.import_problem WHERE batch_id = b.id AND severity = 'warning') AS warnings,
+    "SELECT b.*, b.feed_id IS NOT NULL AND b.state = 'ready' AND b.held_why = '{}' AS loads_itself, (SELECT count(*) FROM platform.import_problem WHERE batch_id = b.id AND severity = 'warning') AS warnings,
        (SELECT jsonb_build_object('name', n.name, 'signed_in', coalesce(n.actor ->> 'name', ''), 'said_at', n.said_at) FROM platform.nobody_shares n WHERE n.source = b.source ORDER BY n.said_at DESC, n.id DESC LIMIT 1) AS nobody
      FROM platform.import_batch b";
 
@@ -2584,6 +2586,7 @@ pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
         whole: r.get("whole"),
         taken_at: r.get("taken_at"),
         held_why: r.get("held_why"),
+        loads_itself: r.get("loads_itself"),
         chosen: r.get::<Option<Value>, _>("chosen").map(serde_json::from_value).transpose()?,
         last_for: r.get("last_for"),
         created_at: r.get("created_at"),
@@ -2787,6 +2790,9 @@ pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<U
     // Which card is charged for whom is said by a person who has just signed in.
     if cards == Some(true) {
         caller.proved_person()?;
+    }
+    if one(&mut db, id).await?.loads_itself {
+        return Err(Error::conflict("Harbor still has to look at this delivery. If nothing is odd about it, Harbor loads it by itself."));
     }
     begin_load(&mut db, id, &body).await?;
     drop(db);

@@ -73,7 +73,7 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
 }
 
 function Deliveries({ source, feed }: { source: string; feed?: Feed }) {
-  const q = useQuery({ queryKey: ["feeds", source, "deliveries"], queryFn: () => ask(api.GET("/v1/feeds/{source}/deliveries", { params: { path: { source } } })), refetchInterval: (x) => (x.state.data?.some((i) => ["checking", "loading"].includes(i.state)) ? 2000 : 60_000), enabled: Boolean(feed) });
+  const q = useQuery({ queryKey: ["feeds", source, "deliveries"], queryFn: () => ask(api.GET("/v1/feeds/{source}/deliveries", { params: { path: { source } } })), refetchInterval: (x) => (x.state.data?.some((i) => i.loads_itself || ["checking", "loading"].includes(i.state)) ? 2000 : 60_000), enabled: Boolean(feed) });
   if (!feed) return null;
   const held = q.data?.filter((i) => i.state === "ready" && i.held_why.length > 0) ?? [];
   const sum = (i: Import, of: "created" | "updated" | "missing") => i.counts.reduce((n, c) => n + c[of], 0);
@@ -93,7 +93,7 @@ function Deliveries({ source, feed }: { source: string; feed?: Feed }) {
             columns={[
               { name: "What changed", cell: (i) => (i.state !== "done" ? null : [sum(i, "created") && `${count(sum(i, "created"))} new`, sum(i, "updated") && `${count(sum(i, "updated"))} changed`, i.whole && sum(i, "missing") && `${count(sum(i, "missing"))} missing there`].filter(Boolean).join(", ") || "Nothing") },
               { name: "Refused", right: true, cell: (i) => count(i.counts.reduce((n, c) => n + c.refused, 0)) },
-              { name: "Status", phone: true, right: true, cell: (i) => (i.state === "failed" ? <Problem>{words[i.state]}</Problem> : words[i.state] ?? i.state) },
+              { name: "Status", phone: true, right: true, cell: (i) => (i.state === "failed" ? <Problem>{words[i.state]}</Problem> : i.loads_itself ? words.checking : words[i.state] ?? i.state) },
             ]}
           />
         )}
