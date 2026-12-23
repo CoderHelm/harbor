@@ -8,7 +8,7 @@ use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
-use crate::bank::{Back, Book, Charge, Event, Next, State};
+use crate::bank::{Back, Book, Charge, Event, Next, OfDebits, State};
 use crate::person::Press;
 use crate::reader::{AtReader, READER};
 use crate::relay::Cut;
@@ -64,6 +64,7 @@ pub enum Step {
     NoticesTwice,
     NoticesBackwards,
     PowerCut,
+    DebitsSay(OfDebits),
 }
 
 /// A small generator of its own, so that a seed means the same with every version of everything.
@@ -87,47 +88,49 @@ impl Dice {
 pub fn steps(seed: u64) -> Vec<Step> {
     let mut dice = Dice::new(seed);
     let many = 8 + dice.below(10);
-    (0..many)
-        .map(|_| {
-            let n = dice.below(PAYERS as u64) as usize;
-            match dice.below(41) {
-                0..=4 => Step::Days(1 + dice.below(9) as u32),
-                5 => Step::Days(28),
-                6 => Step::NightsWithoutNotices(1 + dice.below(4) as u32),
-                7 | 8 => Step::Bill((dice.below(3) == 0).then(|| 1 + dice.below(200))),
-                9 | 10 => Step::CardRefuses(n),
-                11 | 12 => Step::AnswersGetLost(n),
-                13 => Step::RequestGetsLost(n),
-                14 => Step::KeysRefusedForANight,
-                15 | 16 => Step::DebitArrives(DEBITS),
-                17 => Step::StaffCharge(n),
-                18 => Step::StaffChargeTwice(n),
-                19 => Step::Cash(n),
-                20 => Step::Reader(n),
-                21 => Step::ReaderUnheard(n),
-                22 | 23 => Step::Refund(n, dice.below(2) == 0),
-                24 => Step::CreditNote(n),
-                25 => Step::PaysByInvoice(n),
-                26 => Step::RemovesCard(n),
-                27 => Step::UsesSpare,
-                28 => Step::Dispute(n),
-                29 => Step::DisputeWon(n),
-                30 => Step::DisputeLost(n),
-                31 => Step::DisputedAgain(n),
-                32 => Step::CaptureFails(n),
-                33 => Step::RefundComesBack,
-                34 => Step::Payout,
-                35 => Step::KeysRefusedAfterNext,
-                36 => Step::StopsBeforeSaving,
-                37..=39 => Step::ForgetsAndIsRefused(1 + dice.below(200), 2 + dice.below(12) as u32),
-                _ => match dice.below(3) {
-                    0 => Step::NoticesTwice,
-                    1 => Step::NoticesBackwards,
-                    _ => Step::PowerCut,
-                },
-            }
-        })
-        .collect()
+    // This takes no throw of the dice, so a seed still means what it meant before.
+    let of_debits = [OfDebits::Nothing, OfDebits::UnderWay, OfDebits::Taken][(seed / 2 % 3) as usize];
+    let mut all = vec![Step::DebitsSay(of_debits)];
+    all.extend((0..many).map(|_| {
+        let n = dice.below(PAYERS as u64) as usize;
+        match dice.below(41) {
+            0..=4 => Step::Days(1 + dice.below(9) as u32),
+            5 => Step::Days(28),
+            6 => Step::NightsWithoutNotices(1 + dice.below(4) as u32),
+            7 | 8 => Step::Bill((dice.below(3) == 0).then(|| 1 + dice.below(200))),
+            9 | 10 => Step::CardRefuses(n),
+            11 | 12 => Step::AnswersGetLost(n),
+            13 => Step::RequestGetsLost(n),
+            14 => Step::KeysRefusedForANight,
+            15 | 16 => Step::DebitArrives(DEBITS),
+            17 => Step::StaffCharge(n),
+            18 => Step::StaffChargeTwice(n),
+            19 => Step::Cash(n),
+            20 => Step::Reader(n),
+            21 => Step::ReaderUnheard(n),
+            22 | 23 => Step::Refund(n, dice.below(2) == 0),
+            24 => Step::CreditNote(n),
+            25 => Step::PaysByInvoice(n),
+            26 => Step::RemovesCard(n),
+            27 => Step::UsesSpare,
+            28 => Step::Dispute(n),
+            29 => Step::DisputeWon(n),
+            30 => Step::DisputeLost(n),
+            31 => Step::DisputedAgain(n),
+            32 => Step::CaptureFails(n),
+            33 => Step::RefundComesBack,
+            34 => Step::Payout,
+            35 => Step::KeysRefusedAfterNext,
+            36 => Step::StopsBeforeSaving,
+            37..=39 => Step::ForgetsAndIsRefused(1 + dice.below(200), 2 + dice.below(12) as u32),
+            _ => match dice.below(3) {
+                0 => Step::NoticesTwice,
+                1 => Step::NoticesBackwards,
+                _ => Step::PowerCut,
+            },
+        }
+    }));
+    all
 }
 
 /// What the story itself remembers while the steps go by.
@@ -305,6 +308,7 @@ impl World {
 
     async fn step(&mut self, m: &mut Memory, step: Step) -> Result<()> {
         match step {
+            Step::DebitsSay(what) => self.bank(Event::DebitsSay(what)).await?,
             Step::Days(days) => self.live_on(days, true).await?,
             Step::NightsWithoutNotices(nights) => self.live_on(nights, false).await?,
             Step::Bill(_) if !self.month_is_open()? => {}
@@ -538,7 +542,7 @@ mod tests {
     fn a_seed_gives_the_same_world_every_time() {
         assert_eq!(steps(7), steps(7));
         assert_ne!(steps(7), steps(8));
-        assert!((0..100).all(|s| (8..18).contains(&steps(s).len())));
+        assert!((0..100).all(|s| (9..19).contains(&steps(s).len())));
     }
 
     #[test]

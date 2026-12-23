@@ -229,11 +229,16 @@ impl Bank {
             let c = self.book.charges.iter().find(|c| c.psp == n.psp);
             c.map_or(Value::Null, |c| self.intent(&Charge { state: if n.success { State::Taken } else { State::Refused }, ..c.clone() }))
         };
+        let under_way = || {
+            let c = self.book.charges.iter().find(|c| c.psp == n.psp);
+            c.map_or(Value::Null, |c| self.intent(&Charge { state: State::Pending, ..c.clone() }))
+        };
         let (kind, object) = match (n.event.as_str(), &n.stored) {
             ("AUTHORISATION", Some((token, _))) => {
                 let page = json!({ "mode": "setup", "status": "complete", "client_reference_id": n.reference, "customer": n.shopper, "setup_intent": format!("seti_{token}") });
                 ("checkout.session.completed", page)
             }
+            ("PENDING", _) => ("payment_intent.processing", under_way()),
             ("AUTHORISATION", None) if n.success => ("payment_intent.succeeded", payment()),
             ("AUTHORISATION", None) => ("payment_intent.payment_failed", payment()),
             ("CHARGEBACK", _) => ("charge.dispute.created", dispute("needs_response")),

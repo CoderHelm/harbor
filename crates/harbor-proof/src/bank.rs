@@ -172,6 +172,8 @@ pub enum Event {
         refusals: bool,
         others: bool,
     },
+    /// What the provider says of a bank debit while it is under way.
+    DebitsSay(OfDebits),
     /// A pending bank debit arrives.
     Settle {
         payment: String,
@@ -319,6 +321,7 @@ pub struct Bank {
     /// Notices that were not taken yet, in the order they were made.
     pub outbox: Vec<Notice>,
     kept_back: Vec<Notice>,
+    of_debits: OfDebits,
     made: u64,
     batches: u32,
     /// Where the reports are fetched, as this program knows its own address.
@@ -350,11 +353,24 @@ impl Default for Bank {
             refunds_unchecked: false,
             outbox: Vec::new(),
             kept_back: Vec::new(),
+            of_debits: OfDebits::default(),
             made: 0,
             batches: 0,
             address: String::new(),
         }
     }
+}
+
+/// Which of these a provider does with bank debits is to be tried with a real test account.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OfDebits {
+    /// Its answer says that it was received. The next word is that it arrived or failed.
+    #[default]
+    Nothing,
+    /// A notice says as well that it is under way.
+    UnderWay,
+    /// It says at once that it was taken, and the bank may still take it back.
+    Taken,
 }
 
 /// An item of a standard notice, before it is signed.
@@ -597,7 +613,7 @@ impl Bank {
         // The page about bank debits could not be read. That they are answered with Received is a guess.
         let state = if refusal.is_some() {
             State::Refused
-        } else if debit(&method) {
+        } else if debit(&method) && self.of_debits != OfDebits::Taken {
             State::Pending
         } else {
             State::Taken
@@ -623,7 +639,12 @@ impl Bank {
                 self.tell(&c, "AUTHORISATION", &psp, About { original: "", reference: &reference, amount, success: false, reason: "Refused" }, now);
                 json!({ "pspReference": psp, "resultCode": "Refused", "refusalReason": "Refused", "refusalReasonCode": code, "merchantReference": reference })
             }
-            (State::Pending, _) => json!({ "pspReference": psp, "resultCode": "Received", "merchantReference": reference }),
+            (State::Pending, _) => {
+                if self.of_debits == OfDebits::UnderWay {
+                    self.tell(&c, "PENDING", &psp, About { original: "", reference: &reference, amount, success: true, reason: "" }, now);
+                }
+                json!({ "pspReference": psp, "resultCode": "Received", "merchantReference": reference })
+            }
             _ => {
                 self.moved(&c, "", "Settled", amount, now);
                 self.tell(&c, "AUTHORISATION", &psp, About { original: "", reference: &reference, amount, success: true, reason: "" }, now);
@@ -677,7 +698,7 @@ impl Bank {
         if let Some(n) = self.book.charges.iter().position(|c| c.reference == about && c.state == State::Taken && self.in_own_book(c)) {
             self.book.charges[n].state = State::Cancelled;
             let c = self.book.charges[n].clone();
-            self.never_came(&c);
+            self.never_came(&c, &psp, now);
             self.tell(&c, "TECHNICAL_CANCEL", &psp, About { original: &c.psp, reference: &c.reference, amount: c.amount, success: true, reason: "" }, now);
         }
         let body = json!({ "paymentReference": about, "pspReference": psp, "reference": request["reference"], "status": "received" });
@@ -729,9 +750,14 @@ impl Bank {
         Ok(())
     }
 
-    /// Money that was authorised and not taken is in no payout. One that was paid out is out of reach here.
-    fn never_came(&mut self, c: &Charge) {
-        self.book.moves.retain(|m| m.psp != c.psp || m.batch.is_some());
+    /// Money that was authorised and not taken is in no payout. What was paid out already goes back in the next payout.
+    fn never_came(&mut self, c: &Charge, by: &str, now: DateTime<Utc>) {
+        self.book.moves.retain(|m| m.psp != c.psp || m.batch.is_some() || m.kind == "SettledReversed");
+        let paid_out: i64 =
+            self.book.moves.iter().filter(|m| m.psp == c.psp && matches!(m.kind.as_str(), "Settled" | "SettledReversed")).map(|m| m.amount).sum();
+        if paid_out > 0 {
+            self.moved(c, by, "SettledReversed", -paid_out, now);
+        }
     }
 
     fn pay_out(&mut self, now: DateTime<Utc>) -> Result<(), String> {
@@ -834,6 +860,7 @@ impl Bank {
                     self.companies.push(Company { key, merchant });
                 }
             }
+            Event::DebitsSay(what) => self.of_debits = what,
             Event::NoticesWait(true) => self.kept_back.append(&mut self.outbox),
             Event::NoticesWait(false) => {
                 self.kept_back.append(&mut self.outbox);
@@ -905,7 +932,7 @@ impl Bank {
                 let n = self.charge_at(&payment)?;
                 self.book.charges[n].state = State::CaptureFailed;
                 let (c, psp) = (self.book.charges[n].clone(), self.number());
-                self.never_came(&c);
+                self.never_came(&c, &psp, now);
                 self.tell(
                     &c,
                     "CAPTURE_FAILED",
@@ -1152,5 +1179,22 @@ mod tests {
         b.happen(back(), now + TimeDelta::days(50)).unwrap();
         assert!(b.book.disputes[0].withdrawn);
         assert_eq!(b.outbox.iter().map(|n| n.event.as_str()).collect::<Vec<_>>(), ["AUTHORISATION", "CHARGEBACK"]);
+    }
+
+    #[test]
+    fn a_debit_that_was_paid_out_and_failed_goes_back_in_the_next_payout() {
+        let (mut b, now) = (bank(), Utc::now());
+        let word = |b: &Bank| b.outbox.iter().map(|n| n.event.clone()).collect::<Vec<_>>();
+        b.happen(Event::DebitsSay(OfDebits::UnderWay), now).unwrap();
+        b.pay("key", "k1", &ask("DEBIT", "pay1"), now);
+        assert_eq!(word(&b), ["PENDING"]);
+        let payment = b.book.charges[0].psp.clone();
+        b.happen(Event::Settle { payment: payment.clone() }, now).unwrap();
+        b.happen(Event::Payout, now).unwrap();
+        b.happen(Event::CaptureFailed { payment }, now).unwrap();
+        assert_eq!(b.book.moves.iter().map(|m| m.amount).collect::<Vec<_>>(), [12_900, -12_900]);
+        b.happen(Event::DebitsSay(OfDebits::Taken), now).unwrap();
+        b.pay("key", "k2", &ask("DEBIT", "pay2"), now);
+        assert_eq!(b.book.charges[1].state, State::Taken);
     }
 }

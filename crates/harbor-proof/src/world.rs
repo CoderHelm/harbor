@@ -1017,6 +1017,12 @@ impl World {
         Ok(went)
     }
 
+    /// How the latest refund of a member stands in Harbor.
+    pub async fn last_refund_is(&self, n: usize) -> Result<String> {
+        let sql = "SELECT r.state FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.account_id = $1::uuid ORDER BY r.created_at DESC LIMIT 1";
+        Ok(sqlx::query_scalar(sql).bind(self.account(n)).fetch_one(&self.pool).await?)
+    }
+
     /// Takes a whole bill off again.
     pub async fn credit_note(&mut self, n: usize, invoice: &str) -> Result<()> {
         self.post_as(FINANCE, &format!("/v1/invoices/{invoice}/credit"), json!({ "reason": "Agreed with the manager" })).await?.done()?;

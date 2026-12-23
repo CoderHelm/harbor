@@ -426,20 +426,69 @@ async fn every_payout_is_matched_line_by_line() -> Result<()> {
     w.proven().await
 }
 
-/// Harbor knows that a debit is under way. The report of the payout it is in comes before the notice that it arrived.
-#[tokio::test]
-async fn a_payout_can_be_reported_before_its_debit_has_arrived() -> Result<()> {
+/// Harbor knows that a debit is under way. It arrives, and the report of the payout it is in comes before that notice.
+async fn a_debit_is_paid_out_before_its_word() -> Result<(World, String)> {
     let mut w = World::open(vec![Member::debit()]).await?;
     w.bill().await?;
     w.days(3).await?;
     let debit = w.last_taken(0).await?;
-    w.bank(Event::Settle { payment: debit }).await?;
+    w.bank(Event::Settle { payment: debit.clone() }).await?;
     w.bank(Event::NoticesWait(true)).await?;
     w.payout().await?;
     ensure!(w.payment(0).await?["state"] == "pending", "Harbor knows already that it arrived, so this story shows nothing");
+    Ok((w, debit))
+}
+
+#[tokio::test]
+async fn a_payout_can_be_reported_before_its_debit_has_arrived() -> Result<()> {
+    let (mut w, _) = a_debit_is_paid_out_before_its_word().await?;
     w.bank(Event::NoticesWait(false)).await?;
     w.days(2).await?;
     ensure!(w.payment(0).await?["state"] == "paid", "the debit arrived, and Harbor does not know");
+    w.proven().await
+}
+
+/// The bank takes it back before Harbor has heard that it arrived.
+#[tokio::test]
+async fn a_payout_can_be_reported_before_its_debit_bounces() -> Result<()> {
+    let (mut w, debit) = a_debit_is_paid_out_before_its_word().await?;
+    w.bank(Event::Chargeback { payment: debit, reason: "R10 Customer advises not authorized".into() }).await?;
+    w.bar(0, "the bank returned a debit as unauthorized")?;
+    w.bank(Event::NoticesWait(false)).await?;
+    w.days(1).await?;
+    w.payout().await?;
+    w.days(8).await?;
+    ensure!(w.owes(0).await? == PRICE, "the bank took the debit back, and Harbor says that {} is owed", w.owes(0).await?);
+    w.proven().await
+}
+
+/// The provider could not collect it after all, and takes it out of the next payout.
+#[tokio::test]
+async fn a_payout_can_be_reported_before_its_debit_fails() -> Result<()> {
+    let (mut w, debit) = a_debit_is_paid_out_before_its_word().await?;
+    w.bank(Event::CaptureFailed { payment: debit }).await?;
+    w.bank(Event::NoticesWait(false)).await?;
+    w.days(1).await?;
+    w.payout().await?;
+    w.days(2).await?;
+    w.proven().await
+}
+
+/// Harbor knows that the provider has the refund, and not yet that it went out.
+#[tokio::test]
+async fn a_payout_can_be_reported_before_its_refund_is_known() -> Result<()> {
+    let mut w = World::open(members(1)).await?;
+    w.bill().await?;
+    w.days(1).await?;
+    w.payout().await?;
+    let payment = id(&w.payment(0).await?);
+    ensure!(w.refund(0, &payment, false).await?, "the refund was not asked for");
+    w.bank(Event::NoticesWait(true)).await?;
+    w.payout().await?;
+    ensure!(w.last_refund_is(0).await? == "sent", "Harbor knows already how it ended, so this story shows nothing");
+    w.bank(Event::NoticesWait(false)).await?;
+    w.days(2).await?;
+    ensure!(w.last_refund_is(0).await? == "done", "the refund went out, and Harbor does not know");
     w.proven().await
 }
 

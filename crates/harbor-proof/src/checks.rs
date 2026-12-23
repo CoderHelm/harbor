@@ -380,6 +380,11 @@ impl Books {
             if let (true, Some(why)) = (plain, lines.iter().find_map(|l| l.problem.as_ref())) {
                 say(6, format!("Harbor cannot place its own payment {} in a payout: {why}", m.psp));
             }
+            let given = self.provider.refunds.iter().find(|r| m.kind == "Refunded" && r.psp == m.by && r.state == Back::Given);
+            let done = given.is_some_and(|r| self.refunds.iter().any(|h| h.id == r.reference && h.state == "done"));
+            if let (true, Some(why)) = (done, lines.iter().find_map(|l| l.problem.as_ref())) {
+                say(6, format!("Harbor cannot place its own refund {} in a payout: {why}", m.by));
+            }
         }
         for r in &self.provider.refunds {
             let known = self.refunds.iter().find(|h| h.id == r.reference);
