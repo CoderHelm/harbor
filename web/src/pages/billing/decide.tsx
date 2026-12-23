@@ -35,7 +35,7 @@ export function ToDecide({ club }: { club?: string }) {
     <>
       {!q.data.length ? <p className="quiet">No payment waits for a decision.</p> : (
         <List label="Payments to decide on" first="Payer" rows={q.data} id={(f) => f.payment_id} name={(f) => f.payer ?? "Unknown"} sub={(f) => f.method} open={(f) => setOpen(f.payment_id)} current={open} columns={[
-          { name: "What happened", cell: (f) => <>{happened(f)}<small>{due(f) ? <Problem>The time is over, ask the provider</Problem> : f.collects_until ? `It still can until ${date(dayOf(f.collects_until))}` : causeWord[f.cause] ?? f.cause}</small></> },
+          { name: "What happened", cell: (f) => <>{happened(f)}<small>{due(f) ? <Problem>The time is over, ask the provider</Problem> : f.collects_until ? `It still can until ${date(dayOf(f.collects_until))}` : f.cause === "disputed" && f.kind === "dispute" ? null : causeWord[f.cause] ?? f.cause}</small></> },
           { name: "Answer by", cell: (f) => f.answer_by && <Problem>{date(dayOf(f.answer_by))}</Problem> },
           { name: "Since", right: true, cell: (f) => date(dayOf(f.happened_at)) },
           { name: "Amount", right: true, phone: true, cell: (f) => money(f.amount_minor, f.currency) },
@@ -44,7 +44,7 @@ export function ToDecide({ club }: { club?: string }) {
       {unseen.error ? <Failed error={unseen.error} again={() => unseen.refetch()} /> : unseen.data && unseen.data.length > 0 && (
         <Section title="Harbor may not see what the old system charges">
           <List label="Harbor may not see what the old system charges" first="Club" rows={unseen.data} id={(u) => u.id} name={(u) => u.club} sub={(u) => [u.covers === "people" ? u.group ?? "The next people who move first" : "The whole club", u.size != null && (u.covers === "people" ? many(u.size, "person", "people") : many(u.size, "payer"))].filter(Boolean).join(", ")} open={setSettling} current={settling?.id} columns={[
-            { name: "What to do", phone: true, cell: (u) => <Problem>{u.said}</Problem> },
+            { name: "What to do", phone: true, wraps: true, cell: (u) => <Problem>{u.said}</Problem> },
             { name: "Taken on by", cell: (u) => <>{u.accepted_by}<small>{moment(u.created_at)}</small></> },
           ]} />
         </Section>

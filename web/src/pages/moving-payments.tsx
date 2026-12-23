@@ -109,7 +109,7 @@ function Overview({ club }: { club: Club }) {
       <Section title="What stands in the way">
         {!r.blockers.length ? <p className="note quiet">Nothing.</p> : (
           <List
-            label="What stands in the way" first="What" rows={r.blockers} id={(b) => b.problem} name={(b) => saying(b.problem)} sub={(b) => problems[b.problem]?.[1]}
+            headed label="What stands in the way" first="What" rows={r.blockers} id={(b) => b.problem} name={(b) => saying(b.problem)} sub={(b) => problems[b.problem]?.[1]}
             to={(b) => (cards.includes(b.problem) ? at("cards", `?finding=${b.problem === "unproven" ? "new" : b.problem}`) : ofLastRun.includes(b.problem) ? at("last-run") : at("open", `?problem=${b.problem}`))}
             columns={[
               { name: "Taken on by name", right: true, cell: (b) => (b.accepted ? count(b.accepted) : "") },
@@ -175,7 +175,7 @@ function Cards({ club }: { club: Club }) {
             columns={[
               { name: "Reference", cell: (m) => <><span className="code">{m.token_ref}</span>{m.payer_ref && <small>{m.payer_ref}</small>}</> },
               { name: "Expires", cell: (m) => m.expires_on && month(m.expires_on, true) },
-              { name: "Found", phone: true, right: true, cell: (m) => <>{m.finding === "matched" || m.finding === "new" ? finding(m.finding) : <Problem>{finding(m.finding)}</Problem>}{m.found_in && <small>{m.found_in}</small>}{writes && (m.finding === "several" || m.finding === "other_reference") && <small><TextButton onClick={() => setChoosing(m)}>Choose</TextButton></small>}</> },
+              { name: "Found", phone: true, wraps: true, right: true, cell: (m) => <>{m.finding === "matched" || m.finding === "new" ? finding(m.finding) : <Problem>{finding(m.finding)}</Problem>}{m.found_in && <small>{m.found_in}</small>}{writes && (m.finding === "several" || m.finding === "other_reference") && <small><TextButton onClick={() => setChoosing(m)}>Choose</TextButton></small>}</> },
             ]}
           />
         )}
@@ -252,9 +252,9 @@ function LastRun({ club }: { club: Club }) {
       <Section title={all ? "Every difference" : "Nobody knows why"} aside={r.explained > 0 && <TextButton onClick={() => setAll(!all)}>{all ? "Only the unexplained" : "Show the explained too"}</TextButton>}>
         {!shown.length ? <p className="note quiet">None.</p> : (
           <List
-            label="Differences" first="Payer" rows={shown} id={(d) => `${d.account_id}${d.membership_id}${d.kind}`} name={(d) => d.payer ?? "A company"} sub={(d) => d.plan} to={(d) => (d.person_id ? `/members/${d.person_id}` : at("last-run"))}
+            headed label="Differences" first="Payer" rows={shown} id={(d) => `${d.account_id}${d.membership_id}${d.kind}`} name={(d) => d.payer ?? "A company"} sub={(d) => d.plan} to={(d) => (d.person_id ? `/members/${d.person_id}` : at("last-run"))}
             columns={[
-              { name: "Difference", phone: true, cell: (d) => (d.reason ? <>{differences[d.kind]}<small>{why(d.reason, r.currency)}</small></> : <Problem>{differences[d.kind]}</Problem>) },
+              { name: "Difference", phone: true, wraps: true, cell: (d) => (d.reason ? <>{differences[d.kind]}<small>{why(d.reason, r.currency)}</small></> : <Problem>{differences[d.kind]}</Problem>) },
               { name: "The old system", right: true, cell: (d) => <>{money(d.there_minor, r.currency)}{d.there_method && <small>{d.there_method}</small>}</> },
               { name: "Harbor", right: true, cell: (d) => <>{money(d.here_minor, r.currency)}{d.here_method && <small>{d.here_method}</small>}</> },
             ]}
@@ -288,16 +288,16 @@ function OpenOnes({ club }: { club: Club }) {
   return (
     <>
       <Section title={turn ? "Of those who move before their club" : "By person"} aside={chosen.size > 0 && <TextButton onClick={() => setAsking(true)}>{takeOn(chosen.size)}</TextButton>}>
-        <Search label="What it is" hint="" value="" onChange={() => undefined}>
+        <div className="search">
           <select aria-label="What it is" value={only} onChange={(e) => setQuery({ ...(turn && { turn }), ...(e.target.value && { problem: e.target.value }) }, { replace: true })}>
             <option value="">Everything</option>{ready.data?.blockers.map((b) => <option key={b.problem} value={b.problem}>{saying(b.problem)}: {count(b.count)}</option>)}
           </select>
-        </Search>
+        </div>
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading /> : !rows.length ? <Empty title="Nothing stands in the way" action={<LinkButton kind="main" to={at()}>Go to the overview</LinkButton>} /> : (
           <List
             label="What stands in the way" first="Who" rows={rows} id={keyOf} name={(o) => (o.person_id ? <Link to={`/members/${o.person_id}`}>{o.payer}</Link> : o.payer ?? "The whole club")} sub={(o) => o.plan}
             columns={[
-              { name: "What", phone: true, cell: (o) => <>{o.accepted_by ? saying(o.problem) : <Problem>{saying(o.problem)}</Problem>}<small>{o.note ?? problems[o.problem]?.[1]}</small></> },
+              { name: "What", phone: true, wraps: true, cell: (o) => <>{o.accepted_by ? saying(o.problem) : <Problem>{saying(o.problem)}</Problem>}<small>{o.note ?? problems[o.problem]?.[1]}</small></> },
               { name: "Take on", right: true, cell: (o) => (o.accepted_by ? `Taken on by ${o.accepted_by}` : decides && <input type="checkbox" aria-label={`Take on ${o.payer ?? "the whole club"}: ${saying(o.problem)}`} checked={chosen.has(keyOf(o))} onChange={(e) => pick(o, e.target.checked)} />) },
             ]}
           />
@@ -349,7 +349,7 @@ function NewCards({ club }: { club: Club }) {
       {writes && <div className="both"><ToSend club={club} /><FromFile club={club} /></div>}
       <Section title="Links to add a card" aside={writes && <TextButton onClick={() => setAsking(true)}>Make links</TextButton>}>
         {links.error ? <Failed error={links.error} again={() => links.refetch()} /> : !links.data ? <Loading rows={3} /> : !links.data.length ? <p className="note quiet">For people whose card cannot be moved. Each gets a link of their own to the provider's page.</p> : (
-          <List label="Links to add a card" rows={links.data} id={(l) => l.id} name={(l) => l.payer ?? "A company"} sub={(l) => kindWord(l.kind)} to={(l) => (l.person_id ? `/members/${l.person_id}` : at("new-cards"))} columns={[
+          <List headed label="Links to add a card" first="Payer" rows={links.data} id={(l) => l.id} name={(l) => l.payer ?? "A company"} sub={(l) => kindWord(l.kind)} to={(l) => (l.person_id ? `/members/${l.person_id}` : at("new-cards"))} columns={[
             { name: "Made", cell: (l) => ago(l.created_at) }, { name: "Works until", cell: (l) => date(l.expires_at.slice(0, 10)) }, { name: "Status", right: true, phone: true, cell: (l) => linkWords[l.state] ?? l.state },
           ]} />
         )}
@@ -410,7 +410,7 @@ function FromFile({ club }: { club: Club }) {
       {r && file && (
         <Dialog title={r.saved ? `${many(r.stored, "card")} stored` : `${count(r.matched)} of ${many(r.rows, "row")} matched`} onClose={() => read.reset()} wide>
           <p>{r.saved ? "Look them up next, to see that the provider really holds them." : "Nothing is stored yet."}{r.not_in_file.length > 0 && ` ${many(r.not_in_file.length, "payer is", "payers are")} not in the file.`}</p>
-          {r.open.length > 0 && <List label="Rows to look at" first="Row" rows={r.open.slice(0, 100)} id={(o) => String(o.line)} name={(o) => o.payer ?? `Line ${count(o.line)}`} sub={(o) => o.label} columns={[{ name: "What", phone: true, cell: (o) => o.message }]} />}
+          {r.open.length > 0 && <List label="Rows to look at" first="Row" rows={r.open.slice(0, 100)} id={(o) => String(o.line)} name={(o) => o.payer ?? `Line ${count(o.line)}`} sub={(o) => o.label} columns={[{ name: "What", phone: true, wraps: true, cell: (o) => o.message }]} />}
           <footer><Button onClick={() => read.reset()}>Close</Button>{!r.saved && r.matched > 0 && <Button kind="main" busy={read.isPending} onClick={() => read.mutate({ from: file, save: true })}>Store {many(r.matched, "card")}</Button>}{r.saved && <LinkButton kind="main" to={at("cards")}>Look them up</LinkButton>}</footer>
         </Dialog>
       )}

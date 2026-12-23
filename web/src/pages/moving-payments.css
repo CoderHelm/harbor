@@ -1,4 +1,4 @@
-.proving { display: grid; gap: 12px; max-width: 560px; padding: 4px 0 32px; }
+.proving { display: grid; gap: 12px; max-width: 560px; padding-top: 6px; }
 .choices { display: grid; gap: 4px; margin: 0; padding: 0; border: 0; } .choices legend { margin-bottom: 6px; padding: 0; font-weight: 600; }
 .links-made { max-height: 320px; overflow-y: auto; } .links-made code { overflow-wrap: anywhere; }
 .section > p + :is(.button, .actions) { margin-top: 16px; } .section > .note { padding: 14px 0; }
