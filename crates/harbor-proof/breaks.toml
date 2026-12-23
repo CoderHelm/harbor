@@ -765,3 +765,43 @@ says = "rule 6"
 file = "crates/harbor-server/src/billing/matching.rs"
 line = "        placed.clearing = amount;"
 instead = "        placed.clearing = -amount;"
+
+[[break]]
+name = "guard: two notices saved in the same moment are not read again"
+on = "server"
+stories = [
+  "a_payment_that_is_not_collected_in_the_moment_it_is_taken_is_seen",
+  "a_payment_that_is_disputed_in_the_moment_it_is_taken_is_seen",
+]
+says = "both notices are through. the provider has not got the 129.00"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "            look_again(app, account, Again::Paid { provider_ref, payment: *reference }).await;"
+instead = "            let _ = Again::Paid { provider_ref, payment: *reference };"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = '_ if outcome == "waiting" => look_again(app, account, Again::Waits(&id)).await,'
+instead = '_ if outcome == "waiting" => {}'
+
+[[break]]
+name = "guard: the regular work leaves a notice that waits"
+on = "server"
+stories = [
+  "a_payment_not_collected_as_it_is_taken_is_seen_after_a_stop",
+  "a_payment_disputed_as_it_is_taken_is_seen_after_a_stop",
+]
+says = "the regular work came by. the provider has not got the 129.00"
+[[break.change]]
+file = "crates/harbor-server/src/billing/mod.rs"
+line = "if let Err(e) = payments::left_waiting(app).await {"
+instead = "if let Err(e) = if false { payments::left_waiting(app).await } else { Ok(()) } {"
+
+[[break]]
+name = "guard: a debit that was not collected is paid again by older news"
+on = "server"
+stories = ["a_bank_debit_that_is_not_collected_in_the_moment_it_is_taken_is_owed"]
+says = "the bank debit was not collected, and the 129.00 are not owed again"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "if cancelled || never_collected(tx, id, provider_ref).await? {"
+instead = "if cancelled || (false && never_collected(tx, id, provider_ref).await?) {"

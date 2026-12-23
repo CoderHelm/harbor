@@ -385,16 +385,18 @@ async fn a_change_of_payer_does_not_hide_a_charge_without_an_answer() -> Result<
     w.proven().await
 }
 
-/// Whether a payment without its money is on the list of a person, or is owed again.
-async fn a_person_sees(w: &World, payment: &str) -> Result<bool> {
+/// Whether a payment without its money is owed again. For a card the list of a person is enough, since the provider can
+/// still try again by itself. A bank debit is over.
+async fn is_put_right(w: &World, payment: &str, debit: bool) -> Result<bool> {
     let page = w.get("/v1/payments?state=look&limit=200").await?;
     let listed = page["payments"].as_array().is_some_and(|all| all.iter().any(|p| p["id"] == payment));
-    Ok(listed || w.owes(0).await? == PRICE)
+    Ok(listed && !debit || w.owes(0).await? == PRICE)
 }
 
 /// The answer to a charge was lost. Then the provider says that it was taken and that the money is gone again, and both
 /// notices arrive in the same moment. Whichever Harbor saves first, a person hears of it that same day.
 async fn taken_and_gone(member: Member, first: &str, second: &str, dies: bool, disputed: bool) -> Result<()> {
+    let debit = member.method != Member::card().method;
     let mut w = World::open(vec![member]).await?;
     w.bank(Event::DebitsSay(OfDebits::Taken)).await?;
     w.goes_silent(0, true).await?;
@@ -407,12 +409,16 @@ async fn taken_and_gone(member: Member, first: &str, second: &str, dies: bool, d
     let gone = if disputed { Event::Chargeback { payment: taken, reason: "10.4 Other fraud".into() } } else { Event::CaptureFailed { payment: taken } };
     w.bank(gone).await?;
     w.notices_cross(first, second, dies).await?;
-    let seen = "the provider has not got the 129.00, and Harbor says they were paid and lists them for nobody";
+    let seen = if debit {
+        "the bank debit was not collected, and the 129.00 are not owed again"
+    } else {
+        "the provider has not got the 129.00, and Harbor says they were paid and lists them for nobody"
+    };
     if !dies {
         // Nothing else has to come by for that.
         let mut right = false;
         for _ in 0..50 {
-            right = a_person_sees(&w, &payment).await?;
+            right = is_put_right(&w, &payment, debit).await?;
             if right {
                 break;
             }
@@ -422,7 +428,7 @@ async fn taken_and_gone(member: Member, first: &str, second: &str, dies: bool, d
     }
     w.speaks(0).await?;
     regular_work_twice(&mut w).await?;
-    ensure!(a_person_sees(&w, &payment).await?, "the regular work came by. {seen}");
+    ensure!(is_put_right(&w, &payment, debit).await?, "the regular work came by. {seen}");
     w.proven().await
 }
 
@@ -450,12 +456,12 @@ async fn a_payment_that_is_disputed_in_the_moment_it_is_taken_is_seen() -> Resul
 
 /// Harbor stops right after it has saved the last of the two, and only the regular work comes by afterwards.
 #[tokio::test]
-async fn a_payment_that_is_not_collected_in_the_moment_it_is_taken_is_seen_after_a_stop() -> Result<()> {
+async fn a_payment_not_collected_as_it_is_taken_is_seen_after_a_stop() -> Result<()> {
     in_one_moment(Member::card, "CAPTURE_FAILED", true).await
 }
 
 #[tokio::test]
-async fn a_payment_that_is_disputed_in_the_moment_it_is_taken_is_seen_after_a_stop() -> Result<()> {
+async fn a_payment_disputed_as_it_is_taken_is_seen_after_a_stop() -> Result<()> {
     in_one_moment(Member::card, "CHARGEBACK", true).await
 }
 
