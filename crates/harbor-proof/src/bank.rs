@@ -132,6 +132,11 @@ pub struct Stored {
 #[serde(rename_all = "snake_case")]
 pub enum Event {
     Store(Stored),
+    /// A stored method was deleted at the provider, which tells the merchant so. A charge with it would still go through
+    /// here, so that one Harbor sends all the same is seen.
+    StoredIsGone {
+        token: String,
+    },
     /// Somebody types a card or bank account into the page that was asked for last.
     StoredOnPage {
         token: String,
@@ -869,6 +874,26 @@ impl Bank {
     pub fn happen(&mut self, event: Event, now: DateTime<Utc>) -> Result<(), String> {
         match event {
             Event::Store(s) => self.stored.push(s),
+            Event::StoredIsGone { token } => {
+                let s = self.stored.iter().find(|s| s.token == token).cloned().ok_or("nothing is stored under this")?;
+                let psp = self.number();
+                self.outbox.push(Notice {
+                    merchant: s.merchant,
+                    event: GONE.into(),
+                    psp,
+                    original: String::new(),
+                    reference: String::new(),
+                    amount: 0,
+                    currency: String::new(),
+                    success: true,
+                    method: s.method,
+                    reason: String::new(),
+                    shopper: s.shopper,
+                    stored: Some((token, s.last_four)),
+                    page: None,
+                    at: now,
+                });
+            }
             Event::StoredOnPage { token, method, last_four } => self.stored_on_page(token, method, last_four, now)?,
             Event::Next { token, what } => self.next.entry(token).or_default().extend(what),
             Event::AnswersWait { on } => self.answers_wait = on,
@@ -1005,15 +1030,34 @@ impl Bank {
     }
 }
 
+/// The notice about a stored method that was deleted.
+const GONE: &str = "recurring.token.disabled";
+
 /// Signs an item over its eight fields, as the documentation describes.
 pub fn sign(n: &Notice, key: &[u8]) -> String {
-    use base64::Engine;
-    use hmac::{KeyInit, Mac};
     let over =
         [&n.psp, &n.original, &n.merchant, &n.reference, &n.amount.to_string(), &n.currency, &n.event, &n.success.to_string()].map(String::as_str).join(":");
+    sign_all(&over, key)
+}
+
+fn sign_all(over: &str, key: &[u8]) -> String {
+    use base64::Engine;
+    use hmac::{KeyInit, Mac};
     let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key).unwrap_or_else(|_| unreachable!("a key can have any length"));
     mac.update(over.as_bytes());
     base64::prelude::BASE64_STANDARD.encode(mac.finalize().into_bytes())
+}
+
+/// A notice about a stored method has another shape, and is signed as a whole in a header. Gives the body and the signature.
+pub fn token_letter(n: &Notice, key: &[u8]) -> Option<(String, String)> {
+    let (token, _) = n.stored.as_ref().filter(|_| n.event == GONE)?;
+    let body = json!({
+        "type": n.event, "version": "1", "environment": "test", "createdAt": n.at.to_rfc3339(), "eventId": n.psp,
+        "data": { "merchantAccount": n.merchant, "shopperReference": n.shopper, "storedPaymentMethodId": token, "type": n.method },
+    });
+    let body = body.to_string();
+    let signature = sign_all(&body, key);
+    Some((body, signature))
 }
 
 /// The body of one delivery.

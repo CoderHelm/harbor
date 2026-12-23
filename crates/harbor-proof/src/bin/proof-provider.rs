@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
 use chrono::Utc;
-use harbor_proof::bank::{self, Bank, Event, LIVE, Notice, letter};
+use harbor_proof::bank::{self, Bank, Event, LIVE, Notice, letter, token_letter};
 use harbor_proof::{Deliver, Delivered, stripe};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -265,6 +265,8 @@ async fn deliver(State(s): State<Shared>, Json(to): Json<Deliver>) -> Response {
             let said = if to.stripe {
                 let body = s.bank().stripe_letter(&notice).to_string();
                 ask.header("stripe-signature", stripe::sign(&body, &to.key, Utc::now())).body(body)
+            } else if let Some((body, signature)) = token_letter(&notice, &key) {
+                ask.header("hmacsignature", signature).body(body)
             } else {
                 ask.body(letter(&notice, &key).to_string())
             };

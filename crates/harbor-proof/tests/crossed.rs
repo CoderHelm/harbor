@@ -83,7 +83,8 @@ async fn taken(w: &World) -> Result<usize> {
 /// Why a charge that has no answer yet may not be taken any more.
 #[derive(Clone, Copy, Debug)]
 enum Since {
-    CardRemoved,
+    /// Staff may not remove it then, but it can be deleted at the provider.
+    CardGone,
     /// Staff took the bill off.
     LessOwed,
     /// The bank takes back what was paid before.
@@ -116,7 +117,11 @@ async fn may_not_be_taken_since(mut w: World, since: Since, arrives: bool, reaso
     ensure!(taken(&w).await? == paid, "the first request did not end as this story wants it");
     w.bank(Event::NoticesWait(true)).await?;
     match since {
-        Since::CardRemoved => w.remove_card(0).await?,
+        Since::CardGone => {
+            w.staff_may_not_remove_card(0).await?;
+            w.card_is_gone(0).await?;
+            w.bar(0, "the card is gone")?;
+        }
         Since::LessOwed => {
             let bill = w.bill_for(0).await?;
             w.credit_note(0, &bill).await?;
@@ -137,10 +142,29 @@ async fn may_not_be_taken_since(mut w: World, since: Since, arrives: bool, reaso
     w.a_person_ends_the_others().await?;
     ensure!(!w.is_open(&payment).await?, "the charge still has no end");
     ensure!(taken(&w).await? == paid, "it may not be taken any more, and Harbor took it by itself");
-    if matches!(since, Since::CardRemoved) {
+    if matches!(since, Since::CardGone) {
         let owes = if arrives { 0 } else { PRICE };
         ensure!(w.owes(0).await? == owes, "{owes} is owed, and Harbor says {}", w.owes(0).await?);
     }
+    w.proven().await
+}
+
+/// Harbor hears nothing from Stripe about a deleted card, so there only staff can take one away. They may once the charge
+/// has its answer, and then nothing more is taken from it.
+async fn removed_after_the_answer(mut w: World, arrives: bool) -> Result<()> {
+    w.next(0, silence(arrives, 2)).await?;
+    let run = w.preview().await?;
+    w.act(&run, json!({ "action": "start" })).await?;
+    w.finished_without_word(&run).await?;
+    let payment = w.payment(0).await?["id"].as_str().unwrap_or_default().to_string();
+    ensure!(w.is_open(&payment).await?, "Harbor knows how it ended, so this story shows nothing");
+    w.staff_may_not_remove_card(0).await?;
+    w.live_on(2, true).await?;
+    ensure!(!w.is_open(&payment).await?, "the charge still has no end");
+    ensure!(taken(&w).await? == 1, "one charge took the money {} times", taken(&w).await?);
+    w.remove_card(0).await?;
+    w.days(8).await?;
+    ensure!(taken(&w).await? == 1, "the card was removed, and charged again");
     w.proven().await
 }
 
@@ -160,12 +184,20 @@ async fn at(stripe: bool, since: Since) -> Result<()> {
 
 #[tokio::test]
 async fn a_charge_without_an_answer_is_not_taken_from_a_removed_card() -> Result<()> {
-    at(false, Since::CardRemoved).await
+    at(false, Since::CardGone).await
 }
 
 #[tokio::test]
-async fn a_charge_without_an_answer_is_not_taken_from_a_removed_card_at_stripe() -> Result<()> {
-    at(true, Since::CardRemoved).await
+async fn a_card_stays_until_its_charge_has_an_answer_at_stripe() -> Result<()> {
+    let mut wrong = Vec::new();
+    for arrives in [false, true] {
+        let w = World::open_with_stripe(vec![Member::card()]).await?;
+        if let Err(e) = removed_after_the_answer(w, arrives).await {
+            wrong.push(format!("the first request arrived: {arrives}. {e:#}"));
+        }
+    }
+    ensure!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
 }
 
 #[tokio::test]

@@ -316,11 +316,12 @@ impl World {
         self.cards_are_looked_up().await.context("looking the cards up")?;
         self.gates_are_passed(who).await?;
         let turn = self.turned(who).await.context("switching")?;
-        self.harbor_charges_them(who, turn, stop, None).await
+        self.harbor_charges_them(who, turn, stop, false).await
     }
 
     /// Hands a few payers over whose cards the provider does not show Harbor. Somebody who has just signed in takes on
-    /// each of them by name, once to switch and once to confirm. Nothing else may be open.
+    /// each of them by name, once to switch and once to confirm, and that Harbor cannot see there whom the old system charges.
+    /// Nothing else may be open.
     pub async fn hand_over_by_name(&mut self, who: &[usize]) -> Result<()> {
         let the_move = format!("/v1/moves/{}", self.before()?.the_move);
         let people: Vec<&String> = who.iter().map(|n| &self.told[*n].person).collect();
@@ -337,11 +338,11 @@ impl World {
             self.post_as(FINANCE, &format!("{the_move}/reasons"), why).await?.done()?;
         }
         let turn = self.turned(Some(who)).await.context("switching")?;
-        self.harbor_charges_them(Some(who), turn, Stop::Really, Some("unproven")).await
+        self.harbor_charges_them(Some(who), turn, Stop::Really, true).await
     }
 
     /// The old system stops charging them, somebody confirms that, and from then on Harbor charges.
-    async fn harbor_charges_them(&mut self, who: Option<&[usize]>, turn: String, stop: Stop, by_name: Option<&str>) -> Result<()> {
+    async fn harbor_charges_them(&mut self, who: Option<&[usize]>, turn: String, stop: Stop, by_name: bool) -> Result<()> {
         let the_move = format!("/v1/moves/{}", self.before()?.the_move);
         let theirs: Vec<usize> = self.with_companies(who);
         if stop == Stop::Really {
@@ -379,7 +380,7 @@ impl World {
         Ok(())
     }
 
-    async fn take_on_what_is_open(&self, turn: Option<&str>, by_name: Option<&str>, who: &[usize]) -> Result<()> {
+    async fn take_on_what_is_open(&self, turn: Option<&str>, by_name: bool, who: &[usize]) -> Result<()> {
         let club = format!("/v1/clubs/{}/moving", self.club);
         let open = self.get(&format!("{club}/open?limit=200{}", turn.map(|t| format!("&turn={t}")).unwrap_or_default())).await?;
         // The answer is a list, or a page of one.
@@ -389,15 +390,19 @@ impl World {
             return Ok(());
         }
         eprintln!("open before the handover: {left:#?}");
-        let named = |o: &Value| by_name.is_some_and(|p| o["problem"] == p) && who.iter().any(|n| o["account_id"] == self.told[*n].account);
+        // Whom the old system charges cannot be seen at Stripe, which is a risk of the club and stands there once.
+        let unseen = |o: &Value| o["problem"] == "old_charges_unseen" && o["account_id"].is_null();
+        let theirs = |o: &Value| o["problem"] == "unproven" && who.iter().any(|n| o["account_id"] == self.told[*n].account);
+        if by_name {
+            ensure!(left.iter().filter(|o| unseen(o)).count() == 1, "Harbor does not say once that it cannot see whom the old system charges");
+        }
+        let named = |o: &Value| by_name && (unseen(o) || theirs(o));
         let strange: Vec<String> = left.iter().filter(|o| !named(o)).map(|o| string(o, "/problem")).filter(|p| !AGREED.contains(&p.as_str())).collect();
         ensure!(strange.is_empty(), "nobody agreed that these may be open before a handover: {strange:?}");
         let accept: Vec<Value> =
             left.iter().map(|o| json!({ "account_id": o["account_id"], "membership_id": o["membership_id"], "problem": o["problem"] })).collect();
-        self.post_as(FINANCE, &format!("{club}/exceptions"), json!({ "accept": accept, "note": "Looked at with the member", "turn": turn }))
-            .await?
-            .done()
-            .map(drop)
+        let note = if by_name { "A small first group, whose payouts are compared by hand every day" } else { "Looked at with the member" };
+        self.post_as(FINANCE, &format!("{club}/exceptions"), json!({ "accept": accept, "note": note, "turn": turn })).await?.done().map(drop)
     }
 
     /// Hands over while the power goes at one of the statements, and then again. Gives whether it went.

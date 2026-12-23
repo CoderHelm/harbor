@@ -262,9 +262,8 @@ async fn a_refund_two_functions_ask_for_is_made_once() -> Result<()> {
     Ok(())
 }
 
-/// The question to charge a card waited on its way, and the card was removed meanwhile. It comes to the provider
-/// after all, sooner or later. Nobody could call
-/// it back, so the money may be taken, and then it is paid and not owed as well.
+/// The question to charge a card waited on its way, and the card was deleted at the provider meanwhile. It comes there
+/// after all, sooner or later. Nobody could call it back, so the money may be taken, and then it is paid and not owed as well.
 async fn a_question_comes_late(rounds: u32, nights: u32) -> Result<()> {
     let Some((mut w, cloud)) = club(1).await? else { return Ok(()) };
     cloud.stop_before_saving(0, true);
@@ -273,7 +272,8 @@ async fn a_question_comes_late(rounds: u32, nights: u32) -> Result<()> {
     w.act(&run, json!({ "action": "start" })).await?;
     w.until_quiet(Duration::from_secs(5)).await?;
     ensure!(taken(&w).await? == 0, "the question had arrived already, so this story shows nothing");
-    w.remove_card_after_asking(0).await?;
+    w.staff_may_not_remove_card(0).await?;
+    w.card_is_gone(0).await?;
     for _ in 0..rounds {
         w.minutes(11)?;
         w.nightly().await?;

@@ -947,13 +947,30 @@ impl World {
 
     /// Takes the usual card away and chooses no other.
     pub async fn remove_card(&mut self, n: usize) -> Result<()> {
-        self.remove_card_after_asking(n).await?;
+        ensure!(self.change_method(n, &format!("100{n}"), "remove").await?, "the card could not be removed");
         self.bar(n, "the card was removed")
     }
 
-    /// The same while a question to charge it has gone out already and nobody can call it back.
-    pub async fn remove_card_after_asking(&mut self, n: usize) -> Result<()> {
-        ensure!(self.change_method(n, &format!("100{n}"), "remove").await?, "the card could not be removed");
+    /// While nobody knows how a charge of it ended, staff cannot take a card away. Nothing about it changes.
+    pub async fn staff_may_not_remove_card(&self, n: usize) -> Result<()> {
+        let path = format!("/v1/billing/accounts/{}", self.account(n));
+        let before = self.get(&path).await?["methods"].clone();
+        let card = list(&before).iter().find(|m| string(m, "/label").ends_with(&format!("100{n}"))).context("the card is not there")?;
+        let said = self.post(&format!("/v1/billing/methods/{}", string(card, "/id")), json!({ "action": "remove" })).await?;
+        let why = said.body.to_string();
+        ensure!(said.status == 409 && why.contains("still on its way"), "a card with an open charge could be removed: {} {why}", said.status);
+        let after = self.get(&path).await?["methods"].clone();
+        ensure!(after == before, "Harbor said no and changed something: {before} and then {after}");
+        Ok(())
+    }
+
+    /// The provider says that the card is not stored there any more, whatever is open.
+    pub async fn card_is_gone(&mut self, n: usize) -> Result<()> {
+        self.bank(Event::StoredIsGone { token: token(n) }).await?;
+        self.deliver().await?;
+        let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
+        let still = list(&account["methods"]).iter().any(|m| string(m, "/label").ends_with(&format!("100{n}")));
+        ensure!(!still, "the provider said that the card is gone, and Harbor keeps it: {}", account["methods"]);
         Ok(())
     }
 
