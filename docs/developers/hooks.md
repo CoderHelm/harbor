@@ -1,5 +1,7 @@
 # Hooks
 
+Like the [elements](elements.md), those about classes, plans, bookings and paying have answers only in the Harbor that `./dev` starts.
+
 Everything the elements know, for a page that is entirely yours. Use them inside `<HarborProvider>`. No styles come with them.
 
 ```tsx

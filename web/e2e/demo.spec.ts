@@ -150,7 +150,7 @@ test("somebody frozen, a household and a company that helps pay are there to be 
 });
 
 test("who comes in can be looked at, and the page says it cannot be changed", async () => {
-  for (const [name, path, title] of [["users", "/settings/staff", "Users"], ["roles", "/settings/roles", "Roles"], ["sign-in", "/settings/sign-in", "Sign-in"], ["keys", "/settings/keys", "API keys"], ["developers", "/developers", "Developers"], ["updates", "/updates", "Updates"]] as const) {
+  for (const [name, path, title] of [["users", "/settings/staff", "Users"], ["roles", "/settings/roles", "Roles"], ["sign-in", "/settings/sign-in", "Sign-in"], ["keys", "/settings/keys", "API keys"], ["updates", "/updates", "Updates"]] as const) {
     await page.goto(path);
     await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
     await expect(page.getByText("To look at only.")).toBeVisible();

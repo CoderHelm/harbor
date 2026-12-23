@@ -261,6 +261,10 @@ fn not_ready<'a, T: Send + 'a>(what: &'static str) -> Later<'a, T> {
 /// Everything on a `PgConnection` that ends in a change runs inside the caller's transaction.
 #[allow(unused_variables)]
 pub trait Parts: Send + Sync {
+    /// Whether a club's own site or app can use this Harbor. The back office offers apps only then.
+    fn ready(&self) -> bool {
+        true
+    }
     /// The plans a club shows everybody, with what they cost on that day. Never one that is hidden.
     fn plans<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, on: NaiveDate) -> Later<'a, Vec<PublicPlan>> {
         not_ready("plans to show")
@@ -327,4 +331,8 @@ pub trait Parts: Send + Sync {
 
 /// Before the other modules are joined: every function says it is not there yet.
 pub struct NotYet;
-impl Parts for NotYet {}
+impl Parts for NotYet {
+    fn ready(&self) -> bool {
+        false
+    }
+}

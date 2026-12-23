@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { type Page, expect, test } from "@playwright/test";
 
@@ -67,28 +67,38 @@ test("anybody sees the classes and the prices", async ({ page }) => {
   await look(page, "plans");
 });
 
-test("the page from the first five minutes of the docs shows the classes, in its colors", async ({ page }) => {
-  const docs = readFileSync("../../docs/developers/README.md", "utf8");
-  const block = (start: string) => docs.split(`\`\`\`${start}\n`)[1]!.split("\n```")[0]!;
-  const html = block('html title="index.html"').replaceAll("http://127.0.0.1:4600", harbor);
-  const css = block('css title="Your colors"');
-  let body = html;
-  // The address the docs name, since the key works only there.
-  await page.route("http://127.0.0.1:4620/", (route) => route.fulfill({ contentType: "text/html", body }));
-  await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await page.getByRole("button", { name: "Later" }).click();
-  const book = page.getByRole("button", { name: /^Book / }).first();
-  await expect(book).toBeVisible();
-  await look(page, "five-minutes");
-  body = html.replace("</style>", `${css}\n</style>`);
-  await page.reload();
-  await page.getByRole("button", { name: "Later" }).click();
-  await expect(book).toHaveCSS("border-radius", "6px");
-  await look(page, "five-minutes-colors");
-  // Members come back to the same page, as the docs say.
-  await book.click();
-  await expect(page.getByLabel("Email")).toBeVisible();
+test.describe("the docs", () => {
+  // The page has its styles written into it, and this server's policy is meant for the pages of the example.
+  test.use({ bypassCSP: true });
+  const first = "dist/index.html", own = readFileSync(first);
+  test.afterEach(() => writeFileSync(first, own));
+
+  test("the page from the first five minutes of the docs shows the classes, in its colors", async ({ page }) => {
+    const docs = readFileSync("../../docs/developers/README.md", "utf8");
+    const block = (start: string) => docs.split(`\`\`\`${start}\n`)[1]!.split("\n```")[0]!;
+    const html = block('html title="index.html"').replaceAll("http://127.0.0.1:4600", harbor);
+    const css = block('css title="Your colors"');
+    // At the address the docs name, since the key works only there, and from the server, since the browser asks where a page comes from.
+    writeFileSync(first, html);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.getByRole("button", { name: "Later" }).click();
+    const book = page.getByRole("button", { name: /^Book / }).first();
+    await expect(book).toBeVisible();
+    // The landmarks belong to the page, so an element brings none.
+    for (const role of ["main", "region", "navigation", "banner", "contentinfo", "complementary"] as const) {
+      await expect(page.locator("harbor-schedule").getByRole(role)).toHaveCount(0);
+    }
+    await look(page, "five-minutes");
+    writeFileSync(first, html.replace("</style>", `${css}\n</style>`));
+    await page.reload();
+    await page.getByRole("button", { name: "Later" }).click();
+    await expect(book).toHaveCSS("border-radius", "6px");
+    await look(page, "five-minutes-colors");
+    // Members come back to the same page, as the docs say.
+    await book.click();
+    await expect(page.getByLabel("Email")).toBeVisible();
+  });
 });
 
 test("the whole way by keyboard, from a class to a new member's booking", async ({ page }) => {
@@ -245,4 +255,8 @@ test("the reference of the API reads well", async ({ page }) => {
   await page.getByText("Book a class").first().click();
   await page.evaluate(() => window.scrollTo(0, 0));
   await look(page, "reference");
+  await page.getByRole("link", { name: "People" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "People" })).toBeVisible();
+  await page.locator("summary").first().click();
+  await look(page, "reference-people");
 });
