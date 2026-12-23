@@ -1253,6 +1253,16 @@ impl World {
         self.bank(Event::ChargesLost { token: token(n), lost }).await
     }
 
+    /// From now on nobody hears from the provider about charges of a member, however often and in whatever way Harbor asks.
+    /// The next request `arrives` and is done all the same, or it does not.
+    pub async fn goes_silent(&self, n: usize, arrives: bool) -> Result<()> {
+        self.bank(Event::Silent { token: token(n), arrives }).await
+    }
+
+    pub async fn speaks(&self, n: usize) -> Result<()> {
+        self.bank(Event::Speaks { token: token(n) }).await
+    }
+
     /// The provider alone, for something that goes on there while Harbor is being asked.
     pub fn provider_side(&self) -> ProviderSide {
         ProviderSide { http: self.http.clone(), url: self.provider.url.clone() }

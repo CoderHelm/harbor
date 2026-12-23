@@ -75,6 +75,38 @@ async fn asked_for_after_all(w: &mut World, run: &str) -> Result<()> {
     Ok(())
 }
 
+/// The payers whose charge was saved and never asked for. The run still goes on and names them, and nobody at the desk can
+/// charge them as well.
+async fn nobody_else_may(w: &World, run: &str, time: u32) -> Result<Vec<usize>> {
+    let now = w.get(&format!("/v1/billing/runs/{run}")).await?;
+    ensure!(now["state"] == "running" && now["failure"].is_null(), "somebody is not charged yet, and the run says {now}");
+    let page = w.get(&format!("/v1/billing/runs/{run}/items?state=charging&limit=200")).await?;
+    let named = page["items"].as_array().context("the run names nobody")?;
+    let charges = w.book().await?.charges;
+    let mut left = Vec::new();
+    for n in 0..3 {
+        let payment = w.payment(n).await?;
+        if payment["state"] != "sent" {
+            continue;
+        }
+        ensure!(charges.iter().all(|c| payment["id"] != c.reference.as_str()), "the provider was asked, so this story shows nothing");
+        let item = named.iter().find(|i| i["account_id"] == w.account(n));
+        let item = item.with_context(|| format!("the run does not name payer {n} as one that is being charged: {page}"))?;
+        ensure!(item["payment_id"] == payment["id"] && item["payer"].as_str().is_some_and(|p| !p.is_empty()), "the run names somebody else: {item}");
+        let bill = w.bill_for(n).await?;
+        let for_the_bill = w.charge(n, PRICE, Some(&bill)).await?;
+        let for_none = w.charge_also(n, PRICE, &format!("by-hand-{n}-{time}"), json!({ "again": true })).await?;
+        for said in [for_the_bill, for_none] {
+            ensure!(said.status == 409 && said.body.to_string().contains("still on its way"), "a press by hand was answered {}: {}", said.status, said.body);
+        }
+        ensure!(w.payments(n).await?.len() == 1, "a press by hand made one more payment");
+        left.push(n);
+    }
+    ensure!(!left.is_empty() && named.len() == left.len(), "{left:?} wait to be asked for, and the run names {}", named.len());
+    ensure!(w.book().await?.charges.len() == charges.len(), "a press by hand took money");
+    Ok(left)
+}
+
 /// The function has saved a charge and is stopped before it asks anybody for it.
 #[tokio::test]
 async fn a_run_is_stopped_between_saving_a_charge_and_asking_for_it() -> Result<()> {
@@ -84,7 +116,12 @@ async fn a_run_is_stopped_between_saving_a_charge_and_asking_for_it() -> Result<
     w.act(&run, json!({ "action": "start" })).await?;
     w.until_quiet(Duration::from_secs(1)).await?;
     ensure!(cloud.stopped_before_saving() == 1, "no function was stopped, so this story shows nothing");
-    ensure!(taken(&w).await? < 3, "nobody was left to be asked for, so this story shows nothing");
+    let left = nobody_else_may(&w, &run, 1).await?;
+    // Within ten minutes the regular work leaves them alone as well.
+    w.minutes(8)?;
+    w.nightly().await?;
+    w.until_quiet(Duration::from_secs(1)).await?;
+    ensure!(nobody_else_may(&w, &run, 2).await? == left, "within ten minutes something became of a charge nobody was asked for");
     asked_for_after_all(&mut w, &run).await?;
     w.days(2).await?;
     w.proven().await

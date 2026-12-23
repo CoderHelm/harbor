@@ -268,6 +268,16 @@ pub enum Event {
         token: String,
         lost: bool,
     },
+    /// Nobody hears anything about charges of this method, neither from asking for one nor from a list. The next request
+    /// `arrives` and is done all the same, or it does not. No later one arrives.
+    Silent {
+        token: String,
+        arrives: bool,
+    },
+    /// The provider can be heard again about this method.
+    Speaks {
+        token: String,
+    },
     /// A reader is off the network and answers nothing, or is back. What it knows stays.
     ReaderSilent {
         device: String,
@@ -329,6 +339,8 @@ pub struct Bank {
     pub(crate) pay_pages: Pages,
     pub(crate) next: HashMap<String, VecDeque<Next>>,
     lost: HashSet<String>,
+    /// The methods nobody hears anything about, and whether the next request still arrives.
+    silent: HashMap<String, bool>,
     pub answers_wait: bool,
     pub(crate) readers: Readers,
     companies: Vec<Company>,
@@ -365,6 +377,7 @@ impl Default for Bank {
             pay_pages: Pages::default(),
             next: HashMap::new(),
             lost: HashSet::new(),
+            silent: HashMap::new(),
             answers_wait: false,
             readers: Readers::default(),
             companies: Vec::new(),
@@ -598,10 +611,21 @@ impl Bank {
         });
     }
 
+    /// Whether nobody hears what became of the charges of this payer, or of anybody when none is named.
+    pub(crate) fn silent_about(&self, shopper: Option<&String>) -> bool {
+        self.stored.iter().any(|s| self.silent.contains_key(&s.token) && shopper.is_none_or(|x| *x == s.shopper))
+    }
+
     /// `POST /payments` with a stored method.
     pub fn pay(&mut self, asked_by: &str, key: &str, request: &Value, now: DateTime<Utc>) -> Said {
         let token = text(request, "/paymentMethod/storedPaymentMethodId");
         if self.lost.contains(&token) {
+            return None;
+        }
+        if let Some(arrives) = self.silent.get_mut(&token) {
+            if std::mem::take(arrives) {
+                self.paid(asked_by, key, request, now, &token, None);
+            }
             return None;
         }
         let next = self.next.get_mut(&token).and_then(VecDeque::pop_front);
@@ -912,6 +936,12 @@ impl Bank {
             }
             Event::ChargesLost { token, lost: false } => {
                 self.lost.remove(&token);
+            }
+            Event::Silent { token, arrives } => {
+                self.silent.insert(token, arrives);
+            }
+            Event::Speaks { token } => {
+                self.silent.remove(&token);
             }
             Event::KeysRefused(refused) => {
                 self.keys_refused = refused;

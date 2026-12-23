@@ -103,14 +103,17 @@ impl Bank {
     }
 
     /// `GET /payment_intents`, the newest first.
-    pub fn stripe_charges(&self, asked: &Form) -> (u16, Value) {
+    pub fn stripe_charges(&self, asked: &Form) -> Said {
         if let Some(refused_keys) = self.refuses_keys() {
-            return refused(refused_keys);
+            return Some(refused(refused_keys));
+        }
+        if self.silent_about(asked.get("customer")) {
+            return None;
         }
         let (since, customer) = (of(asked, "created[gte]").parse::<i64>().unwrap_or(0), asked.get("customer"));
         let theirs = |c: &&Charge| c.at.timestamp() >= since && customer.is_none_or(|x| *x == c.shopper);
         let data: Vec<Value> = self.book.charges.iter().rev().filter(theirs).filter(|c| self.in_own_book(c)).map(|c| self.intent(c)).collect();
-        (200, json!({ "object": "list", "data": data, "has_more": false }))
+        Some((200, json!({ "object": "list", "data": data, "has_more": false })))
     }
 
     /// `POST /refunds`.
@@ -291,8 +294,27 @@ mod tests {
         b.stripe_charge("key", "one", &charge("card"), now + TimeDelta::hours(25)).unwrap();
         assert_eq!(b.book.charges.len(), 2, "the key is forgotten by then");
         assert!(b.book.misuse.is_empty(), "{:?}", b.book.misuse);
-        let found = b.stripe_charges(&form(&[("customer", "S1"), ("created[gte]", "0")])).1;
+        let found = b.stripe_charges(&form(&[("customer", "S1"), ("created[gte]", "0")])).unwrap().1;
         assert_eq!(text(&found, "/data/0/metadata/harbor_payment"), "pay1");
+    }
+
+    #[test]
+    fn nothing_is_heard_of_a_silent_charge_until_it_is_said() {
+        for arrives in [false, true] {
+            let (mut b, now) = (bank("visa"), Utc::now());
+            let token = of(&charge("card"), "payment_method");
+            b.happen(Event::Silent { token: token.clone(), arrives }, now).unwrap();
+            for _ in 0..9 {
+                assert_eq!(b.stripe_charge("k", "a", &charge("card"), now), None);
+                assert_eq!(b.stripe_charges(&Form::new()), None);
+                assert_eq!(b.book.charges.len(), usize::from(arrives));
+            }
+            b.happen(Event::Speaks { token }, now).unwrap();
+            let there = b.stripe_charges(&Form::new()).unwrap().1;
+            assert_eq!(there["data"].as_array().unwrap().len(), usize::from(arrives));
+            assert_eq!(b.stripe_charge("k", "a", &charge("card"), now).unwrap().0, 200);
+            assert_eq!(b.book.charges.len(), 1);
+        }
     }
 
     #[test]
