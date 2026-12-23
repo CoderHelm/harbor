@@ -47,6 +47,13 @@ pub async fn may_write(db: &mut PgConnection, club: Uuid, area: &str, person: Op
     if runner.as_deref() == Some("there") { Err(there(area)) } else { Ok(()) }
 }
 
+/// Refuses a switch while something about money of this payer has no certain end.
+pub fn money_open(payer: &str) -> Error {
+    Error::conflict(format!(
+        "Nobody knows yet how a request about money of {payer} ended in the current system. Nothing was switched. Look there, and say how it ended."
+    ))
+}
+
 /// The words for what the database refused, when it was about who runs it.
 pub fn refused(e: &sqlx::Error) -> Option<Error> {
     let e = e.as_database_error()?;
@@ -69,9 +76,7 @@ pub fn refused(e: &sqlx::Error) -> Option<Error> {
             let some = if area == "1" { "One request is" } else { "Some requests are" };
             Some(Error::conflict(format!("{some} still being checked in the current system. Nothing was switched. Wait until none is open.")))
         }
-        "HB019" => Some(Error::conflict(format!(
-            "Nobody knows yet how a request about money of {area} ended in the current system. Nothing was switched. Look there, and say how it ended."
-        ))),
+        "HB019" => Some(money_open(&area)),
         "HB018" => Some(there(&area)),
         "HB015" => Some(Error::conflict(crate::imports::HALF_WRITTEN)),
         _ => None,

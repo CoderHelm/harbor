@@ -127,6 +127,33 @@ async fn a_payment_whose_answer_is_lost_is_found_and_never_asked_for_again(pool:
     assert_eq!(c.payments().await, [("program".to_string(), 5000), ("run".to_string(), 3000)]);
 }
 
+/// Whoever presses Switch hears at once whose payment is open, and no switch is begun that would only wait for it.
+#[sqlx::test]
+async fn a_switch_is_refused_at_once_while_a_payment_is_open(pool: PgPool) {
+    let c = club(pool, false).await;
+    let boss = someone(&c.f.app, &["settings.manage", "imports.run", "people.read", "billing.read", "billing.write", "memberships.read"]).await;
+    let last: Uuid = sqlx::query_scalar("SELECT id FROM platform.import_batch ORDER BY finished_at DESC LIMIT 1").fetch_one(&c.f.pool).await.unwrap();
+    boss.send("POST", &format!("/v1/imports/{last}/nobody-shares"), Some(json!({ "name": "Rosa Hale" }))).await;
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM platform.move").fetch_one(&c.f.pool).await.unwrap();
+    for gate in ["data", "billing", "payments", "staff", "back"] {
+        let passed = boss.send("PUT", &format!("/v1/moves/{id}/gates/{gate}/pass"), Some(json!({ "reason": "This is only a test club." }))).await;
+        assert_eq!(passed.status, 200, "{}", passed.body);
+    }
+    c.f.next(&[Fault::AnswerLost]).await;
+    assert_eq!(c.pay(8000).await.body["state"], "checking");
+    for what in [json!({ "what": "club" }), json!({ "what": "people", "who": { "people": [c.f.ada] } })] {
+        let no = boss.send("POST", &format!("/v1/moves/{id}/turns"), Some(what.clone())).await;
+        assert_eq!(no.status, 409, "{what}: {}", no.body);
+        assert!(no.body["detail"].as_str().unwrap().contains("money of Ada Moss"), "{what}: {}", no.body);
+    }
+    let begun: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.move_turn").fetch_one(&c.f.pool).await.unwrap();
+    let held: bool = sqlx::query_scalar("SELECT holding_until IS NOT NULL FROM platform.connected").fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!((begun, held), (0, false), "nothing was begun, and nobody else has to wait");
+    c.later(6).await;
+    let yes = boss.send("POST", &format!("/v1/moves/{id}/turns"), Some(json!({ "what": "club" }))).await;
+    assert_eq!(yes.status, 202, "{}", yes.body);
+}
+
 /// Somebody presses pay while the switch is being written. The payment waits for it, and then it is Harbor's.
 #[sqlx::test]
 async fn a_payment_pressed_in_the_middle_of_the_switch_is_never_sent_there(pool: PgPool) {

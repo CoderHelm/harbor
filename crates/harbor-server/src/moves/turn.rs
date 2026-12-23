@@ -296,6 +296,10 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         }
         _ => return Err(Error::invalid("what", "Say club, people or classes.")),
     };
+    if !body.rehearsal {
+        let ids: Vec<Uuid> = people.iter().map(|p| p.person_id).collect();
+        quiet::no_money_open(tx, club, (body.what == "people").then_some(ids.as_slice())).await?;
+    }
     sqlx::query("INSERT INTO platform.move_turn (id, move_id, what, name, rehearsal, activities, started_by) VALUES ($1, $2, $3, $4, $5, $6, $7)")
         .bind(new)
         .bind(id)
