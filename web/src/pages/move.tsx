@@ -188,20 +188,23 @@ function Waiting({ import: i }: { import: Import }) {
         columns={[
           { name: "Number", cell: (d) => <><span className="code">{d.number}</span><small>From {date(d.starts_on)}</small></> },
           { name: "Billed up to", cell: (d) => (d.billed_through ? date(d.billed_through) : "Not in the files") },
-          { name: "Price", right: true, cell: (d) => <>{money(d.amount_minor, d.currency)}<small>{cadences[d.cadence]}</small></> },
           { name: "May be the same as", cell: (d) => d.other && <><span className="code">{d.other}</span>{d.other_starts_on && <small>From {date(d.other_starts_on)}</small>}</> },
-          { name: "Your answer", phone: true, right: true, cell: (d) => (
+          { name: "Price", right: true, cell: (d) => <>{money(d.amount_minor, d.currency)}<small>{cadences[d.cadence]}</small></> },
+          { name: "Your answer", phone: true, right: true, cell: (d) => <>
+            <small className="fact">{money(d.amount_minor, d.currency)} {cadences[d.cadence]}</small>
+            {d.other && <small className="fact">May be {d.other}</small>}
+            {!d.billed_through && <small className="fact">No last billed day</small>}
             <select aria-label={`Membership ${d.number} of ${d.person}`} value={said[d.number] ?? ""} onChange={(e) => setSaid({ ...said, [d.number]: e.target.value })}>
               <option value="">Leave out</option>
               {d.other && <option value="same">The same membership</option>}
               <option value="charge">{d.other ? "A second one, charge both" : "Charge for it"}</option>
             </select>
-          ) },
+          </> },
         ]}
       />
       {rows.length > most && <More busy={false} load={() => setMost(most + 100)} />}
       {save.error && <Failed error={save.error} />}
-      <Button disabled={!choices.length} busy={save.isPending} onClick={() => save.mutate(choices)}>Save {choices.length ? many(choices.length, "answer") : "answers"}</Button>
+      <div className="after-list"><Button disabled={!choices.length} busy={save.isPending} onClick={() => save.mutate(choices)}>Save {choices.length ? many(choices.length, "answer") : "answers"}</Button></div>
     </Section>
   );
 }

@@ -991,13 +991,16 @@ async fn write_classes(db: &mut PgConnection, w: &Writing<'_>, ready: &mut [Read
 
 // ----------------------------------------------------------------------- jobs
 
+/// Keeps their order, because the first problem of a line is the cause of the others.
 async fn save_problems(db: &mut PgConnection, batch: Uuid, problems: &[Value]) -> Result<()> {
     for chunk in problems.chunks(1_000) {
         sqlx::query(
             "INSERT INTO platform.import_problem (batch_id, severity, file, line, source_key, column_name, message, their_file, their_line)
              SELECT $1, severity, file, line, old_id, \"column\", message, their_file, their_line
-             FROM jsonb_to_recordset($2) r(severity text, file text, line bigint, old_id text, \"column\" text, message text, their_file text, their_line bigint)
-             WHERE NOT EXISTS (SELECT 1 FROM platform.import_problem p WHERE p.batch_id = $1 AND (p.file, p.severity, p.source_key, p.message) = (r.file, r.severity, r.old_id, r.message))",
+             FROM ROWS FROM (jsonb_to_recordset($2) AS (severity text, file text, line bigint, old_id text, \"column\" text, message text, their_file text, their_line bigint))
+               WITH ORDINALITY r(severity, file, line, old_id, \"column\", message, their_file, their_line, place)
+             WHERE NOT EXISTS (SELECT 1 FROM platform.import_problem p WHERE p.batch_id = $1 AND (p.file, p.severity, p.source_key, p.message) = (r.file, r.severity, r.old_id, r.message))
+             ORDER BY r.place",
         )
         .bind(batch)
         .bind(Value::Array(chunk.to_vec()))
@@ -1901,4 +1904,38 @@ pub async fn template(caller: Caller) -> Result<Response> {
     caller.need("imports.run")?;
     Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"harbor-blank-files.zip\"")], zip_up(&blank())?)
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[sqlx::test(migrator = "crate::db::MIGRATIONS")]
+    async fn problems_keep_their_order_and_are_said_once(pool: sqlx::PgPool) {
+        let mut db = pool.acquire().await.unwrap();
+        // Enough of another import for the database to choose its own way through them.
+        let batch = |n: u128| Uuid::from_u128(n);
+        for n in 1..=2 {
+            sqlx::query("INSERT INTO platform.import_batch (id, name, state, started_by, counts) VALUES ($1, 'Old', 'checking', '{}', '[]')")
+                .bind(batch(n))
+                .execute(&mut *db)
+                .await
+                .unwrap();
+        }
+        let all: Vec<Value> = (0..3_000)
+            .map(|n| json!({ "severity": "refused", "file": "people", "line": n, "old_id": format!("P{n}"), "message": format!("Row {n} is wrong.") }))
+            .collect();
+        save_problems(&mut db, batch(1), &all).await.unwrap();
+        sqlx::query("ANALYZE platform.import_problem").execute(&mut *db).await.unwrap();
+        for _ in 0..2 {
+            save_problems(&mut db, batch(2), &all[..300]).await.unwrap();
+            let lines: Vec<i64> = sqlx::query_scalar("SELECT line FROM platform.import_problem WHERE batch_id = $1 ORDER BY id")
+                .bind(batch(2))
+                .fetch_all(&mut *db)
+                .await
+                .unwrap();
+            assert_eq!(lines, (0..300).collect::<Vec<_>>());
+        }
+    }
 }
