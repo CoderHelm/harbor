@@ -94,8 +94,8 @@ pub async fn snapshot(db: &mut PgConnection, scope: &Scope, source: &str, before
             "relationships" => ("q.to_person_id = ANY($1)", &people),
             "old_ids" => ("q.person_id = ANY($1) AND q.system <> $2", &people),
             "memberships" => ("q.id = ANY($1)", &memberships),
-            "membership_people" | "freezes" => ("q.membership_id = ANY($1)", &memberships),
-            "payment_methods" => ("q.payer_person_id || ' ' || q.club_id = ANY($1)", &pays),
+            "membership_people" | "freezes" | "price_changes" => ("q.membership_id = ANY($1)", &memberships),
+            "payment_methods" | "invoices" | "payments" => ("q.payer_person_id || ' ' || q.club_id = ANY($1)", &pays),
             "balances" => ("q.person_id || ' ' || q.club_id = ANY($1)", &pays),
             _ => ("q.person_id = ANY($1)", &people),
         };
@@ -264,7 +264,7 @@ pub async fn keep(db: &mut PgConnection, move_id: Uuid, turn: Uuid, source: &str
             let row = if c.after.is_empty() { &c.before } else { &c.after };
             let person = match c.file.as_str() {
                 "people" => Some(json!(c.id)),
-                "freezes" => payer(row.get("membership_id")),
+                "freezes" | "price_changes" => payer(row.get("membership_id")),
                 _ => ["person_id", "payer_person_id", "to_person_id", "primary_person_id"].iter().find_map(|k| row.get(*k)).cloned(),
             };
             json!({ "file": c.file, "id": c.id, "kind": c.kind, "person": person, "before": c.before, "after": c.after })
@@ -412,8 +412,9 @@ fn natural(file: &str) -> &'static [&'static str] {
         "plans" => &["name"],
         "memberships" => &["payer_person_id", "club_id", "plan_id", "starts_on"],
         "membership_people" => &["membership_id", "person_id"],
-        "freezes" => &["membership_id", "starts_on"],
+        "freezes" | "price_changes" => &["membership_id", "starts_on"],
         "payment_methods" => &["provider", "token_ref"],
+        "payments" => &["provider", "payment_ref"],
         "balances" => &["person_id", "club_id", "currency"],
         "notes" => &["person_id", "body"],
         "class_series" => &["class_type_id", "club_id", "weekdays", "at_time"],

@@ -114,7 +114,7 @@ export function Import() {
   const moves = useMoves();
   const prices = useNewMemberPrices(undefined, id, q.data?.state === "done");
   const load = useMutation({
-    mutationFn: () => ask(api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite, last_for: last ? ending?.id : undefined } })),
+    mutationFn: () => sure(() => api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite, last_for: last ? ending?.id : undefined } })),
     onSuccess: (i) => { client.setQueryData(["import", id], i); for (const key of ["overview", "people", "plans", "clubs", "person", "audit", "imports", "moves", "move", "feeds"]) client.invalidateQueries({ queryKey: [key] }); },
   });
   if (q.error) return <Page title="Import"><Failed error={q.error} again={() => q.refetch()} /></Page>;

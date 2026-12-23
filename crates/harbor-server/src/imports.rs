@@ -143,6 +143,9 @@ pub(crate) fn table(file: &str) -> &'static str {
         "freezes" => "memberships.membership_freeze",
         "payment_methods" => "billing.payment_method",
         "balances" => "billing.opening_balance",
+        "price_changes" => "memberships.brought_price",
+        "invoices" => "billing.old_invoice",
+        "payments" => "billing.old_payment",
         "notes" => "people.person_note",
         "class_types" => "bookings.activity",
         "rooms" => "bookings.space",
@@ -241,8 +244,8 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
              JOIN {table} t ON t.id = r.target_id WHERE r.source = $1 AND r.file = $2 AND r.source_key = ANY($3::text[]) {lock}"
         )
     };
-    let rows = sqlx::query(fixed(sql)).bind(source).bind(file).bind(keys).fetch_all(db).await?;
-    Ok(rows
+    let rows = sqlx::query(fixed(sql)).bind(source).bind(file).bind(keys).fetch_all(&mut *db).await?;
+    let mut found: HashMap<String, Here> = rows
         .iter()
         .map(|r| {
             let loaded: Option<i32> = r.get("target_version");
@@ -250,7 +253,24 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
                 Here { target: r.get("id"), fingerprint: r.get("fingerprint"), edited: loaded != Some(r.get("version")), gone: r.get("gone"), settled: false };
             (r.get("key"), here)
         })
-        .collect())
+        .collect();
+    if file == "price_changes" {
+        // Going back puts these away, because Harbor's own price came after them. The same row in the
+        // next file says nothing new, and must not win over that price. One that changed there does.
+        let away: Vec<(String, Uuid, String)> = sqlx::query_as(
+            "SELECT r.source_key, r.target_id, r.fingerprint FROM platform.import_record r WHERE r.source = $1 AND r.file = $2 AND r.source_key = ANY($3::text[])
+               AND r.gone_at IS NULL AND r.fingerprint IS NOT NULL AND NOT EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.id = r.target_id)",
+        )
+        .bind(source)
+        .bind(file)
+        .bind(keys)
+        .fetch_all(db)
+        .await?;
+        for (key, target, fingerprint) in away {
+            found.entry(key).or_insert(Here { target, fingerprint: Some(fingerprint), edited: false, gone: false, settled: false });
+        }
+    }
+    Ok(found)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -309,7 +329,7 @@ impl Counts {
 }
 
 /// People who were made one from two records, ways to pay that were removed, and memberships with
-/// changes of their own. For the people and freezes of a membership, that membership counts.
+/// changes of their own. For the people, freezes and prices of a membership, that membership counts.
 async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
     let sql = match file {
         "people" => "SELECT kept_id FROM people.person_merge WHERE kept_id = ANY($1)",
@@ -318,6 +338,7 @@ async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<Stri
             "SELECT p.id FROM memberships.membership_person p JOIN memberships.membership_start s USING (membership_id) WHERE p.id = ANY($1)"
         }
         "freezes" => "SELECT f.id FROM memberships.membership_freeze f JOIN memberships.membership_start s USING (membership_id) WHERE f.id = ANY($1)",
+        "price_changes" => "SELECT b.id FROM memberships.brought_price b JOIN memberships.membership_start s USING (membership_id) WHERE b.id = ANY($1)",
         "payment_methods" => "SELECT id FROM billing.payment_method WHERE id = ANY($1) AND ended_at IS NOT NULL",
         _ => return Ok(()),
     };
@@ -453,12 +474,12 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             "INSERT INTO billing.account (id, person_id, club_id, currency)
              SELECT gen_random_uuid(), payer_person_id, club_id, currency FROM jsonb_to_recordset($1) r(payer_person_id uuid, club_id uuid, currency text)
              GROUP BY 2, 3, 4 ON CONFLICT DO NOTHING",
-            "INSERT INTO memberships.membership AS t (id, account_id, plan_id, club_id, state, starts_on, ends_on, commitment_ends_on, billed_through)
-             SELECT r.id, a.id, plan_id, r.club_id, state, starts_on, ends_on, commitment_ends_on, billed_through
-             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, currency text, plan_id uuid, state text, starts_on date, ends_on date, commitment_ends_on date, billed_through date)
+            "INSERT INTO memberships.membership AS t (id, account_id, plan_id, club_id, state, starts_on, ends_on, commitment_ends_on, billed_through, payment_method_was)
+             SELECT r.id, a.id, plan_id, r.club_id, state, starts_on, ends_on, commitment_ends_on, billed_through, payment_method_id
+             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, currency text, plan_id uuid, state text, starts_on date, ends_on date, commitment_ends_on date, billed_through date, payment_method_id text)
              JOIN billing.account a ON a.person_id = r.payer_person_id AND a.club_id = r.club_id AND a.currency = r.currency
              ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, plan_id = excluded.plan_id, club_id = excluded.club_id, state = excluded.state, starts_on = excluded.starts_on,
-               ends_on = excluded.ends_on, void_from = CASE WHEN excluded.state = 'ended' THEN t.void_from END, commitment_ends_on = excluded.commitment_ends_on, billed_through = excluded.billed_through, next_on = NULL, version = t.version + 1, updated_at = now()",
+               ends_on = excluded.ends_on, void_from = CASE WHEN excluded.state = 'ended' THEN t.void_from END, commitment_ends_on = excluded.commitment_ends_on, billed_through = excluded.billed_through, payment_method_was = excluded.payment_method_was, next_on = NULL, version = t.version + 1, updated_at = now()",
             "DELETE FROM memberships.membership_price_line l USING jsonb_to_recordset($1) r(id uuid) WHERE l.membership_id = r.id AND l.reason <> 'imported'",
             "INSERT INTO memberships.membership_price_line AS t (id, membership_id, amount_minor, currency, reason, starts_on)
              SELECT gen_random_uuid(), id, amount, currency, 'imported', starts_on FROM jsonb_to_recordset($1) r(id uuid, amount bigint, currency text, starts_on date)
@@ -487,13 +508,17 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
              FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, is_default boolean), platform.club c, billing.account a
              WHERE r.is_default AND c.id = r.club_id AND a.person_id = r.payer_person_id AND a.club_id = c.id AND a.currency = c.currency
                AND p.account_id = a.id AND p.is_default AND p.id <> r.id",
-            "INSERT INTO billing.payment_method AS t (id, account_id, provider, token_ref, payer_ref, kind, label, expires_on, is_default)
-             SELECT r.id, a.id, provider, token_ref, payer_ref, kind, label, expires_on, coalesce(is_default, false)
-             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, provider text, token_ref text, payer_ref text, kind text, label text, expires_on date, is_default boolean)
+            "INSERT INTO billing.payment_method AS t (id, account_id, provider, token_ref, payer_ref, kind, label, expires_on, is_default, last_four, agreed_on, ended_on, merchant_account, said_default)
+             SELECT r.id, a.id, provider, token_ref, payer_ref, kind, label, expires_on, coalesce(is_default, false), last_four, agreed_on, ended_on, merchant_account, coalesce(said_default, false)
+             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, provider text, token_ref text, payer_ref text, kind text, label text, expires_on date, is_default boolean,
+               last_four text, agreed_on date, ended_on date, merchant_account text, said_default boolean)
              JOIN platform.club c ON c.id = r.club_id JOIN billing.account a ON a.person_id = r.payer_person_id AND a.club_id = c.id AND a.currency = c.currency
              ORDER BY coalesce(is_default, false)
              ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, provider = excluded.provider, token_ref = excluded.token_ref, payer_ref = excluded.payer_ref,
                kind = excluded.kind, label = excluded.label, expires_on = excluded.expires_on, is_default = excluded.is_default,
+               last_four = excluded.last_four, agreed_on = excluded.agreed_on, ended_on = excluded.ended_on, merchant_account = excluded.merchant_account, said_default = excluded.said_default,
+               -- What was proved holds for as long as it is about the same thing.
+               proof = CASE WHEN (t.token_ref, t.payer_ref, t.kind, t.last_four, t.merchant_account) IS NOT DISTINCT FROM (excluded.token_ref, excluded.payer_ref, excluded.kind, excluded.last_four, excluded.merchant_account) THEN t.proof END,
                version = t.version + 1, updated_at = now() RETURNING id, version",
         ],
         "balances" => &[
@@ -517,6 +542,48 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
              SELECT r.id, a.id, amount, as_of FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, club_id uuid, currency text, amount bigint, as_of date)
              JOIN billing.account a ON a.person_id = r.person_id AND a.club_id = r.club_id AND a.currency = r.currency
              ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, amount_minor = excluded.amount_minor, as_of = excluded.as_of,
+               version = t.version + 1, updated_at = now() RETURNING id, version",
+        ],
+        "price_changes" => &[
+            "UPDATE memberships.membership m SET next_on = least(m.next_on, platform.today(m.club_id)) FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
+            "INSERT INTO memberships.brought_price AS t (id, membership_id, starts_on, ends_on, amount_minor, reason)
+            SELECT id, membership_id, starts_on, ends_on, amount, reason
+            FROM jsonb_to_recordset($1) r(id uuid, membership_id uuid, starts_on date, ends_on date, amount bigint, reason text)
+            ON CONFLICT (id) DO UPDATE SET membership_id = excluded.membership_id, starts_on = excluded.starts_on, ends_on = excluded.ends_on, amount_minor = excluded.amount_minor,
+              reason = excluded.reason, version = t.version + 1, updated_at = now() RETURNING id, version",
+        ],
+        "invoices" => &[
+            "INSERT INTO billing.account (id, person_id, club_id, currency)
+             SELECT gen_random_uuid(), payer_person_id, club_id, currency FROM jsonb_to_recordset($1) r(payer_person_id uuid, club_id uuid, currency text)
+             GROUP BY 2, 3, 4 ON CONFLICT DO NOTHING",
+            "INSERT INTO billing.old_invoice AS t (id, account_id, membership_id, number, description, issued_on, due_on, period_from, period_to, amount_minor, open_minor)
+             SELECT r.id, a.id, membership_id, number, description, issued_on, due_on, period_from, period_to, amount, coalesce(open, 0)
+             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, membership_id uuid, number text, description text, issued_on date, due_on date,
+               period_from date, period_to date, amount bigint, open bigint, currency text)
+             JOIN billing.account a ON a.person_id = r.payer_person_id AND a.club_id = r.club_id AND a.currency = r.currency
+             ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, membership_id = excluded.membership_id, number = excluded.number, description = excluded.description,
+               issued_on = excluded.issued_on, due_on = excluded.due_on, period_from = excluded.period_from, period_to = excluded.period_to, amount_minor = excluded.amount_minor,
+               open_minor = excluded.open_minor, version = t.version + 1, updated_at = now() RETURNING id, version",
+        ],
+        "payments" => &[
+            "INSERT INTO billing.account (id, person_id, club_id, currency)
+             SELECT gen_random_uuid(), payer_person_id, club_id, currency FROM jsonb_to_recordset($1) r(payer_person_id uuid, club_id uuid, currency text)
+             GROUP BY 2, 3, 4 ON CONFLICT DO NOTHING",
+            // The provider may have told of it before the file came. It is one payment.
+            "UPDATE billing.old_payment p SET id = r.id, heard_by = 'file' FROM jsonb_to_recordset($1) r(id uuid, provider text, payment_ref text)
+             WHERE p.provider = r.provider AND p.payment_ref = r.payment_ref AND p.heard_by = 'notice' AND p.id <> r.id",
+            "INSERT INTO billing.old_payment AS t (id, account_id, membership_id, invoice_id, paid_on, period_from, period_to, kind, cause, result, amount_minor, refunded_minor,
+               method_was, provider, payment_ref, merchant_account, dispute)
+             SELECT r.id, a.id, membership_id, invoice_id, paid_on, period_from, period_to, kind, coalesce(cause, 'other'), result, amount, coalesce(refunded, 0),
+               payment_method_id, provider, payment_ref, merchant_account, dispute
+             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, membership_id uuid, invoice_id uuid, paid_on date, period_from date, period_to date, kind text,
+               cause text, result text, amount bigint, refunded bigint, currency text, payment_method_id text, provider text, payment_ref text, merchant_account text, dispute text)
+             JOIN billing.account a ON a.person_id = r.payer_person_id AND a.club_id = r.club_id AND a.currency = r.currency
+             ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, membership_id = excluded.membership_id, invoice_id = excluded.invoice_id, paid_on = excluded.paid_on,
+               period_from = excluded.period_from, period_to = excluded.period_to, kind = excluded.kind, cause = excluded.cause,
+               result = CASE excluded.result WHEN 'pending' THEN t.result ELSE excluded.result END, amount_minor = excluded.amount_minor,
+               refunded_minor = greatest(excluded.refunded_minor, least(t.refunded_minor, excluded.amount_minor)), method_was = excluded.method_was, provider = excluded.provider,
+               payment_ref = excluded.payment_ref, merchant_account = excluded.merchant_account, dispute = coalesce(excluded.dispute, t.dispute),
                version = t.version + 1, updated_at = now() RETURNING id, version",
         ],
         "notes" => &["INSERT INTO people.person_note AS t (id, person_id, body, author, written_at)
@@ -625,6 +692,8 @@ fn refusal(e: &sqlx::Error) -> Option<String> {
         "opening_balance_account_id_key" => "This payer already has an opening balance at this club, loaded from another row.".into(),
         "household_member_live" => "This person is already in this household in Harbor.".into(),
         "membership_person_live" => "This person is already covered by this membership in Harbor.".into(),
+        "old_payment_provider_payment_ref_key" => "Another row has the same provider reference for its payment.".into(),
+        "brought_price_once" | "brought_price_from_once" => "Another change of this membership's price is in Harbor for the same days.".into(),
         "membership_person_once" => "This person is covered by this membership twice at the same time.".into(),
         "membership_freeze_once" => "This membership has another freeze on some of these days.".into(),
         "" => "Harbor could not store one of the values in this row.".into(),
@@ -745,7 +814,7 @@ async fn load_chunk(
         }
         !ask
     });
-    if ["membership_people", "freezes"].contains(&w.spec.name) {
+    if ["membership_people", "freezes", "price_changes"].contains(&w.spec.name) {
         // A membership that was changed here is worked out from those changes, so a new row from a file would be lost.
         let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
         let ids: Vec<Uuid> = ready.iter().filter_map(|r| of(&r.1)).collect();
@@ -759,6 +828,26 @@ async fn load_chunk(
                 refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("membership_id"), message });
             }
             !held
+        });
+    }
+    if w.spec.name == "price_changes" {
+        let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
+        let ids: Vec<Uuid> = ready.iter().filter_map(|r| of(&r.1)).collect();
+        let currencies: HashMap<Uuid, String> =
+            sqlx::query_as("SELECT m.id, a.currency::text FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = ANY($1)")
+                .bind(ids)
+                .fetch_all(&mut *db)
+                .await?
+                .into_iter()
+                .collect();
+        ready.retain(|(_, r)| {
+            let Some(theirs) = of(r).and_then(|m| currencies.get(&m)) else { return true };
+            let same = r.values["currency"].as_str() == Some(theirs);
+            if !same {
+                let message = format!("This membership is paid in {theirs}.");
+                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("currency"), message });
+            }
+            same
         });
     }
     let (fates, mut ready): (Vec<Fate>, Vec<Ready>) = ready.into_iter().unzip();
@@ -1128,6 +1217,9 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         }
         start = end;
     }
+    if !crate::moving_payments::settling::settle(app, source, deadline).await? {
+        return Ok(false);
+    }
 
     let mut tx = app.pool.begin().await?;
     if around.whole {
@@ -1138,6 +1230,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             if !file.rows.is_empty() {
                 follow(&mut tx).await?;
                 classes::gone(&mut tx, &classes::quiet(&actor), file.spec.name, source).await?;
+                crate::moving_payments::settling::taken_back(&mut tx, file.spec.name, source).await?;
             }
             if let Some(c) = all.iter_mut().find(|c| c.file == file.spec.name) {
                 c.missing = n;
@@ -1190,7 +1283,7 @@ pub struct FileProof {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct MoneyProof {
-    /// `memberships` for prices, `balances` for what is owed.
+    /// `memberships` for prices, `balances` for what is owed, `invoices` and `payments` for what was before.
     pub file: String,
     pub club: String,
     pub currency: String,
@@ -1263,8 +1356,12 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) 
                 }
             }
         }
-        if matches!(name, "memberships" | "balances") {
-            let sql = if name == "memberships" {
+        if matches!(name, "memberships" | "balances" | "invoices" | "payments") {
+            let sql = if name == "invoices" {
+                "SELECT a.club_id, a.currency::text, sum(i.amount_minor)::bigint FROM billing.old_invoice i JOIN billing.account a ON a.id = i.account_id WHERE i.id = ANY($1) GROUP BY 1, 2"
+            } else if name == "payments" {
+                "SELECT a.club_id, a.currency::text, sum(p.amount_minor)::bigint FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id WHERE p.id = ANY($1) GROUP BY 1, 2"
+            } else if name == "memberships" {
                 "SELECT m.club_id, l.currency::text, sum(l.amount_minor)::bigint FROM memberships.membership m
                  JOIN memberships.membership_price_line l ON l.membership_id = m.id AND l.reason = 'imported' WHERE m.id = ANY($1) GROUP BY 1, 2"
             } else {
@@ -1641,7 +1738,18 @@ pub struct LoadChoice {
 #[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 409, body = Problem)))]
 pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
-    begin_load(&mut *app.pool.acquire().await?, id, &body).await?;
+    let mut db = app.pool.acquire().await?;
+    let cards: Option<bool> =
+        sqlx::query_scalar("SELECT coalesce(preview, '[]') @> '[{\"file\": \"payment_methods\"}]' FROM platform.import_batch WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&mut *db)
+            .await?;
+    // Which card is charged for whom is said by a person who has just signed in.
+    if cards == Some(true) {
+        caller.proved_person()?;
+    }
+    begin_load(&mut db, id, &body).await?;
+    drop(db);
     app.start(Job::Load(id)).await?;
     Ok((StatusCode::ACCEPTED, Json(fetch(&app, id).await?)))
 }
