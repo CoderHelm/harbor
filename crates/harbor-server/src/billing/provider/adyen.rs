@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    About, Answer, AtDesk, Charge, Held, Keys, Look, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, Seen,
-    StorePage, account_print, hmac_sha256, same, send, text,
+    About, Answer, AtDesk, CAPTURE_FAILED, Charge, Held, Keys, Look, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome,
+    Reply, Seen, StorePage, account_print, hmac_sha256, same, send, text,
 };
 
 const VERSION: &str = "v72";
@@ -24,6 +24,8 @@ const AT_DESK: Duration = Duration::from_secs(170);
 /// Where a club's account is. Kept with the account, since none of it is secret.
 pub struct Place {
     merchant_account: String,
+    /// The merchant accounts used before, which still have things to say about their payments.
+    earlier: Vec<String>,
     live: bool,
     checkout: String,
     reports: String,
@@ -37,7 +39,10 @@ impl Place {
         let merchant_account = text(settings, "/merchant_account")?;
         let live = text(settings, "/environment").as_deref() == Some("live");
         let per_second = settings.get("per_second").and_then(Value::as_u64).unwrap_or(8).clamp(1, 10_000) as u32;
-        let place = |checkout, reports, devices| Some(Self { merchant_account: merchant_account.clone(), live, checkout, reports, devices, per_second });
+        let earlier: Vec<String> = text(settings, super::EARLIER).map(|e| e.split(',').map(Into::into).collect()).unwrap_or_default();
+        let place = |checkout, reports, devices| {
+            Some(Self { merchant_account: merchant_account.clone(), earlier: earlier.clone(), live, checkout, reports, devices, per_second })
+        };
         if let Some(host) = super::pretend_host(settings) {
             return place(format!("{host}/checkout/{VERSION}"), host.clone(), host);
         }
@@ -285,7 +290,10 @@ fn about(item: &Value) -> About {
             _ => About::Other,
         },
         // A bank debit is over. For a card, Adyen can try again by itself for ten days.
-        "CAPTURE_FAILED" if debit => failed(&Some(codes(item)).filter(|c| c != "refused").unwrap_or_else(|| "capture_failed".into()), original),
+        "CAPTURE_FAILED" if debit => {
+            let own = Some(codes(item)).filter(|c| c != "refused");
+            failed(&own.into_iter().chain([CAPTURE_FAILED.into()]).collect::<Vec<_>>().join(" "), original)
+        }
         "CAPTURE_FAILED" | "CAPTURE" => match amount.filter(|_| yes || kind == "CAPTURE_FAILED") {
             Some((amount_minor, _)) if !debit => About::Dispute {
                 provider_ref: format!("capture:{}", payment_of(item, &provider_ref)),
@@ -513,7 +521,9 @@ impl Adyen {
         if !signed(payload(item).as_bytes(), &signature, &self.keys.notice_secret) {
             return Err(Answer::Refused { why: "The signature is not right.".into() });
         }
-        if text(item, "/merchantAccountCode").as_deref() != Some(&self.place.merchant_account) {
+        let account = text(item, "/merchantAccountCode").unwrap_or_default();
+        let earlier = account != self.place.merchant_account;
+        if earlier && !self.place.earlier.contains(&account) {
             return Err(Answer::Refused { why: "The notice is about another merchant account.".into() });
         }
         let kind = text(item, "/eventCode").unwrap_or_default();
@@ -532,7 +542,9 @@ impl Adyen {
         };
         // Without the details in the notice, what was stored is asked for.
         let about = match about {
-            About::Other if kind == "AUTHORISATION" && item.pointer("/amount/value") == Some(&json!(0)) => self.just_stored(item).await?,
+            // What was stored at an earlier account cannot be charged at this one.
+            About::Stored { .. } if earlier => About::Other,
+            About::Other if !earlier && kind == "AUTHORISATION" && item.pointer("/amount/value") == Some(&json!(0)) => self.just_stored(item).await?,
             About::Stored { reference, token, payer: Some(payer), kind, label, expires_on, .. } if kind == "bank" => {
                 let list = self.held(&self.place.merchant_account, &payer).await?;
                 let same_account = list.into_iter().find(|l| l.token == token).and_then(|l| l.same_account);
