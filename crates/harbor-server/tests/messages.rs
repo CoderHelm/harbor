@@ -73,6 +73,7 @@ async fn a_club_sends_nothing_until_it_begins_and_then_nothing_old(pool: PgPool)
     sql(&p, "UPDATE messages.message SET state = 'waiting'").await;
     let mut stop = p.rule();
     (stop["sends_from"], stop["version"]) = (Value::Null, json!(1));
+    assert_eq!(writer.send("PUT", "/v1/message-rules", Some(stop.clone())).await.status, 403);
     assert_eq!(p.staff.send("PUT", "/v1/message-rules", Some(stop)).await.status, 200);
     assert_eq!(log(&p).await[0].1, "not_sent");
 }

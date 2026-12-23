@@ -152,8 +152,9 @@ fn messages() -> Vec<Route> {
         ("changeMessageSetup", May("settings.manage", Every), json!({ "links": {}, "language": "en", "version": 1 })),
         ("readMessageRule", May("messages.send", Named), at(NOBODY)),
         (
+            // To begin or stop takes settings.manage at the club as well. tests/messages.rs asks for that.
             "changeMessageRule",
-            Both("messages.send", "settings.manage"),
+            May("messages.send", Named),
             json!({ "club_id": NOBODY, "quiet_from": "21:00:00", "quiet_until": "08:00:00", "most_a_day": 3, "price_days": 30, "version": 1 }),
         ),
         ("readLanguage", May("people.read", Its), none()),
