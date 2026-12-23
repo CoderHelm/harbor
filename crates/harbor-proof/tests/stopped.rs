@@ -349,7 +349,7 @@ async fn a_let_go_that_was_not_saved_leaves_it_open_and_stopped() -> Result<()> 
     x.is_charged_anew().await
 }
 
-/// What makes a refund wrong that has not gone out yet.
+/// How far a question has come when something makes it wrong.
 #[derive(Clone, Copy, Debug)]
 enum When {
     Waits,
@@ -426,18 +426,51 @@ async fn news_waits_until_the_charge_can_be_stopped() -> Result<()> {
     x.ends(0, "the provider had said that the card is gone").await
 }
 
-/// From the day a move begins the other system charges the club, so what Harbor had asked for before may not leave any
-/// more. Whoever owes something is charged there from then on, so the rules of a club of Harbor's own say nothing here.
-#[tokio::test]
-async fn a_question_comes_after_a_move_began() -> Result<()> {
-    let Some(x) = a_charge_waits().await? else { return Ok(()) };
+/// Somebody who signed in starts a move, and from then on the other system charges the club. What Harbor had asked for
+/// before may not leave any more. This is the only thing a person can do that hands a club over while a charge has no
+/// answer, since going back is refused until every charge has one. Whoever owes something is charged there from then on,
+/// so the rules of a club of Harbor's own say nothing here.
+async fn a_move_begins(at: At, when: When) -> Result<()> {
+    let Some(x) = a_charge_waits_at(at).await? else { return Ok(()) };
+    match when {
+        // The other provider is not asked for money any more by then.
+        When::Waits if matches!(at, At::Stripe) => x.w.minutes(ONLY_STRIPE)?,
+        When::Waits => {}
+        When::IsAsked => {
+            x.w.next(0, vec![Next::LoseRequest, Next::LoseRequest]).await?;
+            x.cloud.arrives();
+            until("the first request", async || Ok(!x.cloud.files("payments/asking/").is_empty())).await?;
+        }
+    }
+    ensure!(!x.w.is_said_to_be_charged_there().await?, "the other system charges the club already, so this story shows nothing");
     let club = json!({ "name": "Tidewater North", "club_id": x.w.club, "source": "old", "size": "small", "switch_on": x.w.today()?, "billing_day": 1, "lead": "Rowan" });
     x.w.at_the_desk("/v1/moves", club).await?.done()?;
+    ensure!(x.w.is_said_to_be_charged_there().await?, "the move did not hand the club over, so this story shows nothing");
     x.question_comes().await?;
     x.locker_was_taken(0, "a move had begun, and the other system charges the club").await?;
     ensure!(x.state().await? != "paid", "nothing was taken, and Harbor says that it is paid");
     ensure!(!x.w.lists_with(0).await?.is_empty(), "nobody is shown the charge that did not go out");
     Ok(())
+}
+
+#[tokio::test]
+async fn a_question_comes_after_a_move_began() -> Result<()> {
+    a_move_begins(At::Adyen, When::Waits).await
+}
+
+#[tokio::test]
+async fn a_late_question_comes_after_a_move_began_with_stripe() -> Result<()> {
+    a_move_begins(At::Stripe, When::Waits).await
+}
+
+#[tokio::test]
+async fn a_request_is_not_repeated_after_a_move_began() -> Result<()> {
+    a_move_begins(At::Adyen, When::IsAsked).await
+}
+
+#[tokio::test]
+async fn a_request_is_not_repeated_after_a_move_began_with_stripe() -> Result<()> {
+    a_move_begins(At::Stripe, When::IsAsked).await
 }
 
 /// Stripe takes a late question as a repeat, for longer than the other provider is asked at all.
@@ -464,7 +497,7 @@ async fn a_request_is_not_repeated_after_the_bill_was_paid_in_cash_with_stripe()
     x.ends(0, "the bill was paid in cash before the function asked again").await
 }
 
-/// No mark is needed for this. What protects it is that nobody may let go for as long as Stripe would take a repeat.
+/// This guards the rule of two days and proves no mark: nobody may let go for as long as Stripe would take a repeat.
 #[tokio::test]
 async fn nobody_lets_go_while_a_late_question_is_still_taken_with_stripe() -> Result<()> {
     let Some(x) = a_charge_waits_at(At::Stripe).await? else { return Ok(()) };
@@ -478,6 +511,7 @@ async fn nobody_lets_go_while_a_late_question_is_still_taken_with_stripe() -> Re
     x.w.proven().await
 }
 
+/// The other half of the rule of two days, and no proof of a mark either: by then Stripe is only asked what it has.
 #[tokio::test]
 async fn a_question_comes_after_somebody_let_go_with_stripe() -> Result<()> {
     let Some(x) = a_charge_waits_at(At::Stripe).await? else { return Ok(()) };
@@ -491,7 +525,8 @@ async fn a_question_comes_after_somebody_let_go_with_stripe() -> Result<()> {
 
 /// A file with another card comes in while a charge waits. Either Harbor goes on charging the club, and then the charge
 /// goes through once. Or Harbor takes the file as a word that the other system charges it, and then nothing may leave.
-/// Whether a file may ever say that is the business of the stories about months billed again.
+/// Whether a file may ever say that is the business of the stories about months billed again. That a charge is stopped
+/// when the club is handed over is proven by the stories in which a move begins.
 async fn cards_are_brought(at: At) -> Result<()> {
     let Some(x) = a_charge_waits_at(at).await? else { return Ok(()) };
     x.w.another_card_is_brought(0).await?;
