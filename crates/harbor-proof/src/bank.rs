@@ -148,6 +148,16 @@ pub enum Event {
     },
     /// Every key is refused until this is taken back.
     KeysRefused(bool),
+    /// Every key is refused for so many hours, from the moment the next charge or refund is made.
+    KeysRefusedAfterNext {
+        hours: i64,
+    },
+    /// Charges and refunds are made as usual, and the answers of one kind wait until this is taken back:
+    /// those that refuse a key, and all others.
+    AnswersHeld {
+        refusals: bool,
+        others: bool,
+    },
     /// A pending bank debit arrives.
     Settle {
         payment: String,
@@ -252,6 +262,14 @@ struct Page {
     currency: String,
 }
 
+/// Which answers wait, and how many came to be held.
+#[derive(Default)]
+struct Held {
+    refusals: bool,
+    others: bool,
+    came: u32,
+}
+
 pub struct Bank {
     pub book: Book,
     pub(crate) stored: Vec<Stored>,
@@ -266,6 +284,9 @@ pub struct Bank {
     /// Why a charge was refused or disputed, by its reference.
     pub(crate) codes: HashMap<String, String>,
     keys_refused: bool,
+    refuses_after_next: Option<TimeDelta>,
+    refuses_until: Option<DateTime<Utc>>,
+    held: Held,
     name_originals: bool,
     refunds_unchecked: bool,
     /// Notices that were not taken yet, in the order they were made.
@@ -291,6 +312,9 @@ impl Default for Bank {
             keys_last: KEYS_LAST,
             codes: HashMap::new(),
             keys_refused: false,
+            refuses_after_next: None,
+            refuses_until: None,
+            held: Held::default(),
             name_originals: true,
             refunds_unchecked: false,
             outbox: Vec::new(),
@@ -353,7 +377,30 @@ impl Bank {
     }
 
     pub fn refuses_keys(&self) -> Option<(u16, Value)> {
-        self.keys_refused.then(|| no(401, "000", "HTTP Status Response - Unauthorized"))
+        let refused = self.keys_refused || self.refuses_until.is_some_and(|until| Utc::now() < until);
+        refused.then(|| no(401, "000", "HTTP Status Response - Unauthorized"))
+    }
+
+    /// The keys are no good any more, if that was to follow what was just made.
+    fn then_refuse(&mut self) {
+        if let Some(after) = self.refuses_after_next.take() {
+            self.refuses_until = Some(Utc::now() + after);
+        }
+    }
+
+    /// An answer is ready to go. Gives whether it refuses a key.
+    pub fn answer_comes(&mut self, status: u16) -> bool {
+        self.held.came += 1;
+        status == 401
+    }
+
+    pub fn holds_an_answer(&self, refusal: bool) -> bool {
+        if refusal { self.held.refusals } else { self.held.others }
+    }
+
+    /// How many answers were ready since they began to be held.
+    pub fn answers_ready(&self) -> u32 {
+        self.held.came
     }
 
     pub(crate) fn knows(&self, key: &str) -> bool {
@@ -494,6 +541,7 @@ impl Bank {
             at: now,
         };
         self.book.charges.push(c.clone());
+        self.then_refuse();
         let body = match (state, refusal) {
             (State::Refused, Some(code)) => {
                 self.codes.insert(psp.clone(), code.clone());
@@ -533,6 +581,7 @@ impl Bank {
         };
         let state = if why.is_empty() { Back::Given } else { Back::Refused };
         self.book.refunds.push(Refund { psp: psp.clone(), payment: payment.into(), reference: reference.clone(), amount, state, at: now });
+        self.then_refuse();
         if state == Back::Given {
             self.moved(&c, &psp, "Refunded", -amount, now);
         }
@@ -701,7 +750,15 @@ impl Bank {
             Event::ChargesLost { token, lost: false } => {
                 self.lost.remove(&token);
             }
-            Event::KeysRefused(refused) => self.keys_refused = refused,
+            Event::KeysRefused(refused) => {
+                self.keys_refused = refused;
+                (self.refuses_after_next, self.refuses_until) = (None, None);
+            }
+            Event::KeysRefusedAfterNext { hours } => self.refuses_after_next = Some(TimeDelta::hours(hours)),
+            Event::AnswersHeld { refusals, others } => {
+                let came = if self.held.refusals || self.held.others { self.held.came } else { 0 };
+                self.held = Held { refusals, others, came };
+            }
             Event::NameOriginals(named) => self.name_originals = named,
             Event::OnPage { url, how } => self.on_page(&url, how, now)?,
             Event::PageHabits(habits) => self.pay_pages.habits = habits,
@@ -913,6 +970,28 @@ mod tests {
         assert_eq!((b.pay("k", "a", &ask("CARD", "R1"), now), b.book.charges.len()), (None, 1));
         assert!(b.pay("k", "a", &ask("CARD", "R1"), now).is_some_and(|s| s.1["resultCode"] == "Authorised"));
         assert_eq!(b.book.charges.len(), 1);
+    }
+
+    #[test]
+    fn keys_are_refused_from_the_moment_something_was_made() {
+        let (mut b, now) = (bank(), Utc::now());
+        b.happen(Event::KeysRefusedAfterNext { hours: 1 }, now).unwrap();
+        assert!(b.pay("k", "a", &ask("CARD", "R1"), now).is_some_and(|s| s.0 == 200));
+        assert!(b.pay("k", "a", &ask("CARD", "R1"), now).is_some_and(|s| s.0 == 401));
+        b.happen(Event::KeysRefused(false), now).unwrap();
+        assert!(b.pay("k", "a", &ask("CARD", "R1"), now).is_some_and(|s| s.0 == 200));
+        assert_eq!(b.book.charges.len(), 1);
+    }
+
+    #[test]
+    fn answers_of_one_kind_are_held() {
+        let (mut b, now) = (bank(), Utc::now());
+        b.happen(Event::AnswersHeld { refusals: true, others: true }, now).unwrap();
+        let refusal = b.answer_comes(401);
+        assert!(refusal && b.holds_an_answer(refusal) && b.holds_an_answer(b.answers_ready() == 0));
+        b.happen(Event::AnswersHeld { refusals: true, others: false }, now).unwrap();
+        assert!(b.holds_an_answer(true) && !b.holds_an_answer(false));
+        assert_eq!(b.answers_ready(), 1);
     }
 
     #[test]

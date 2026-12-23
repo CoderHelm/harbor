@@ -226,6 +226,31 @@ pub struct World {
     _lane: Option<MutexGuard<'static, ()>>,
 }
 
+/// The way to the stand-in provider, without the rest of the world.
+pub struct ProviderSide {
+    http: reqwest::Client,
+    url: String,
+}
+
+impl ProviderSide {
+    pub async fn bank(&self, event: Event) -> Result<()> {
+        let said = self.http.post(format!("{}/bank/happen", self.url)).json(&event).send().await?;
+        ensure!(said.status().is_success(), "at the provider: {}", said.text().await?);
+        Ok(())
+    }
+
+    /// Waits a while until so many answers are ready, where they are held.
+    pub async fn answers_ready(&self, many: u32) -> Result<()> {
+        for _ in 0..300 {
+            if self.http.get(format!("{}/bank/answers", self.url)).send().await?.json::<u32>().await? >= many {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
 pub struct Reply {
     /// What was asked.
@@ -1128,9 +1153,7 @@ impl World {
     // ------------------------------------------------------------- the provider
 
     pub async fn bank(&self, event: Event) -> Result<()> {
-        let said = self.http.post(format!("{}/bank/happen", self.provider.url)).json(&event).send().await?;
-        ensure!(said.status().is_success(), "at the provider: {}", said.text().await?);
-        Ok(())
+        self.provider_side().bank(event).await
     }
 
     pub async fn next(&self, n: usize, what: Vec<Next>) -> Result<()> {
@@ -1140,6 +1163,11 @@ impl World {
     /// No request to charge a member arrives at the provider, however often Harbor sends it, or they do again.
     pub async fn charges_are_lost(&self, n: usize, lost: bool) -> Result<()> {
         self.bank(Event::ChargesLost { token: token(n), lost }).await
+    }
+
+    /// The provider alone, for something that goes on there while Harbor is being asked.
+    pub fn provider_side(&self) -> ProviderSide {
+        ProviderSide { http: self.http.clone(), url: self.provider.url.clone() }
     }
 
     pub async fn book(&self) -> Result<Book> {

@@ -5,9 +5,11 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use crate::bank::{Back, Book, Charge, Event, Next, State};
+use crate::person::Press;
 use crate::reader::{AtReader, READER};
 use crate::relay::Cut;
 use crate::world::{FINANCE, Member, PRICE, World, list, number, string, token};
@@ -16,6 +18,9 @@ const DESK: &str = "V400m-100000001";
 /// Whom the steps are about: a card, a card and a spare one, a bank account, a card, and a company
 /// that pays a part for the last of them.
 const PAYERS: usize = 5;
+const MOST_OF_A_DAY: i64 = 21;
+/// Longer than every step the club takes about a debt by itself.
+const ALL_STEPS: u32 = 14;
 /// The one with the bank account. What the bank takes back there cannot be won.
 const DEBITS: usize = 2;
 
@@ -31,6 +36,13 @@ pub enum Step {
     AnswersGetLost(usize),
     RequestGetsLost(usize),
     KeysRefusedForANight,
+    /// From the moment the next charge or refund is made, for most of a day.
+    KeysRefusedAfterNext,
+    /// The function that asks the provider stops right before it saves the next answer.
+    StopsBeforeSaving,
+    /// The month is billed. The provider makes a charge and refuses the keys from then on, what Harbor should
+    /// have written down is lost at that statement or with that function, and no word comes for some nights.
+    ForgetsAndIsRefused(u64, u32),
     DebitArrives(usize),
     StaffCharge(usize),
     StaffChargeTwice(usize),
@@ -78,7 +90,7 @@ pub fn steps(seed: u64) -> Vec<Step> {
     (0..many)
         .map(|_| {
             let n = dice.below(PAYERS as u64) as usize;
-            match dice.below(36) {
+            match dice.below(41) {
                 0..=4 => Step::Days(1 + dice.below(9) as u32),
                 5 => Step::Days(28),
                 6 => Step::NightsWithoutNotices(1 + dice.below(4) as u32),
@@ -105,6 +117,9 @@ pub fn steps(seed: u64) -> Vec<Step> {
                 32 => Step::CaptureFails(n),
                 33 => Step::RefundComesBack,
                 34 => Step::Payout,
+                35 => Step::KeysRefusedAfterNext,
+                36 => Step::StopsBeforeSaving,
+                37..=39 => Step::ForgetsAndIsRefused(1 + dice.below(200), 2 + dice.below(12) as u32),
                 _ => match dice.below(3) {
                     0 => Step::NoticesTwice,
                     1 => Step::NoticesBackwards,
@@ -152,22 +167,64 @@ impl World {
         // The request for a charge can get lost in the last of these nights. It is on a list then, and the
         // next night asks for it again. That is work that was begun, and not something a new start moves.
         for _ in 0..2 {
-            if w.charges_without_an_answer().await? == 0 {
+            if w.charges_without_an_answer().await?.is_empty() {
                 break;
             }
             w.holds().await?;
             w.live_on(1, true).await?;
         }
-        ensure!(w.charges_without_an_answer().await? == 0, "the provider answers again, and two nights later Harbor still does not know how a charge ended");
+        w.a_person_ends_the_others().await?;
         w.proven().await
     }
 
-    /// Charges of stored cards and accounts that Harbor asked for and has heard nothing about. What a
-    /// reader does not say is a matter of its own.
-    async fn charges_without_an_answer(&self) -> Result<i64> {
-        let (open,): (i64,) =
-            sqlx::query_as("SELECT count(*) FROM billing.payment WHERE state IN ('sent', 'unknown') AND method_id IS NOT NULL").fetch_one(&self.pool).await?;
-        Ok(open)
+    /// Charges of stored cards and accounts that Harbor asked for and has heard nothing about, with their
+    /// payer. What a reader does not say is a matter of its own.
+    async fn charges_without_an_answer(&self) -> Result<Vec<(String, String, DateTime<Utc>)>> {
+        Ok(sqlx::query_as(
+            "SELECT id::text, account_id::text, created_at FROM billing.payment WHERE state IN ('sent', 'unknown') AND method_id IS NOT NULL ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// A charge that has no end two nights after the provider answers again has none that Harbor can find out.
+    /// So each of them is on the list for a person, with words that say what to do. Nothing else is taken from
+    /// the payer until that person looked at the provider and said that it is not there.
+    pub async fn a_person_ends_the_others(&mut self) -> Result<()> {
+        let open = self.charges_without_an_answer().await?;
+        if open.is_empty() {
+            return Ok(());
+        }
+        self.wait_for_a_person(&open).await?;
+        self.live_on(ALL_STEPS, true).await?;
+        self.wait_for_a_person(&open).await?;
+        let who = self.sign_in().await?;
+        for (payment, ..) in &open {
+            let looked = json!({ "looked_there": true, "reason": "It is not in the provider's records" });
+            let said = self.press(&who, &Press::new(format!("/v1/payments/{payment}/let-go"), looked)).await?.done()?;
+            ensure!(said["state"] == "missed", "a person let go of a charge, and it is {}", said["state"]);
+        }
+        self.live_on(1, true).await
+    }
+
+    async fn wait_for_a_person(&self, open: &[(String, String, DateTime<Utc>)]) -> Result<()> {
+        let page = self.get(&format!("/v1/payments?club_id={}&state=look&limit=200", self.club)).await?;
+        let book = self.book().await?;
+        for (payment, account, since) in open {
+            let listed = list(&page["payments"]).iter().find(|p| p["id"] == *payment);
+            let listed = listed.with_context(|| format!("Harbor cannot find out how the charge {payment} ended, and no list tells a person to look"))?;
+            ensure!(
+                matches!(string(listed, "/state").as_str(), "sent" | "unknown"),
+                "nobody said how the charge {payment} ended, and it is {}",
+                listed["state"]
+            );
+            ensure!(string(listed, "/look").contains("Look for it"), "nothing says what to do about it: {listed}");
+            let payer = self.told.iter().find(|t| t.account == *account).context("nobody knows the payer of a charge")?;
+            ensure!(!book.charges.iter().any(|c| c.reference == *payment), "the provider has the charge {payment}, sent word of it, and Harbor does not know");
+            let more: Vec<_> = book.charges.iter().filter(|c| c.shopper == payer.shopper && c.token != READER && c.at > *since).collect();
+            ensure!(more.is_empty(), "{} was charged while nobody knew how the charge {payment} ended: {more:?}", payer.name);
+        }
+        Ok(())
     }
 
     fn month_is_open(&self) -> Result<bool> {
@@ -256,6 +313,28 @@ impl World {
                 self.bank(Event::KeysRefused(true)).await?;
                 self.live_on(1, true).await?;
                 self.bank(Event::KeysRefused(false)).await?;
+            }
+            Step::KeysRefusedAfterNext => self.bank(Event::KeysRefusedAfterNext { hours: MOST_OF_A_DAY }).await?,
+            Step::StopsBeforeSaving => {
+                if let Some(cloud) = self.cloud() {
+                    cloud.stop_before_saving(1, false);
+                }
+            }
+            Step::ForgetsAndIsRefused(at, nights) => {
+                while !self.month_is_open()? {
+                    self.live_on(1, true).await?;
+                }
+                self.bank(Event::KeysRefusedAfterNext { hours: MOST_OF_A_DAY }).await?;
+                if let Some(cloud) = self.cloud() {
+                    cloud.stop_before_saving(1 + at as usize % 3, false);
+                    let run = self.preview().await?;
+                    self.act(&run, json!({ "action": "start" })).await?;
+                    // The end of a run brings the notices with it, and this is about nights without them.
+                    self.until_quiet(Duration::from_secs(1)).await?;
+                } else {
+                    self.bill_through_a_power_cut(Cut::After(at)).await?;
+                }
+                self.live_on(nights, false).await?;
             }
             Step::DebitArrives(n) => {
                 let book = self.book().await?;
@@ -451,7 +530,7 @@ mod tests {
     #[test]
     fn every_kind_of_step_happens() {
         let kinds: HashSet<String> = (0..300).flat_map(steps).map(|s| format!("{s:?}").chars().take_while(|c| c.is_alphabetic()).collect()).collect();
-        assert_eq!(kinds.len(), 28, "{kinds:?}");
+        assert_eq!(kinds.len(), 31, "{kinds:?}");
     }
 
     #[test]

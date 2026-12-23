@@ -47,13 +47,23 @@ fn signed_out() -> Response {
     answer((401, json!({ "status": 401, "errorCode": "000", "message": "HTTP Status Response - Unauthorized", "errorType": "security" })))
 }
 
+/// Holds an answer back for as long as somebody wants it to wait.
+async fn once_let_go(s: &Shared, said: (u16, Value)) -> Response {
+    let refusal = s.bank().answer_comes(said.0);
+    while s.bank().holds_an_answer(refusal) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    answer(said)
+}
+
 async fn pay(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let who = head(&headers, "x-api-key");
     if who.is_empty() {
         return signed_out();
     }
-    match s.bank().pay(&who, &head(&headers, "idempotency-key"), &body, Utc::now()) {
-        Some(said) => answer(said),
+    let said = s.bank().pay(&who, &head(&headers, "idempotency-key"), &body, Utc::now());
+    match said {
+        Some(said) => once_let_go(&s, said).await,
         None => (StatusCode::BAD_GATEWAY, "").into_response(),
     }
 }
@@ -77,7 +87,8 @@ async fn refund(State(s): State<Shared>, headers: HeaderMap, Path(payment): Path
     if head(&headers, "x-api-key").is_empty() {
         return signed_out();
     }
-    answer(s.bank().refund(&payment, &head(&headers, "idempotency-key"), &body, Utc::now()))
+    let said = s.bank().refund(&payment, &head(&headers, "idempotency-key"), &body, Utc::now());
+    once_let_go(&s, said).await
 }
 
 async fn cancel(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
@@ -184,6 +195,10 @@ async fn stripe_nothing() -> Response {
 
 async fn book(State(s): State<Shared>) -> Response {
     Json(s.bank().book.clone()).into_response()
+}
+
+async fn answers_ready(State(s): State<Shared>) -> Response {
+    Json(s.bank().answers_ready()).into_response()
 }
 
 async fn questions(State(s): State<Shared>, Path(device): Path<String>) -> Response {
@@ -321,6 +336,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/bank/proxy", get(move || async move { Json(proxy) }))
         .route("/bank/book", get(book))
         .route("/bank/questions/{device}", get(questions))
+        .route("/bank/answers", get(answers_ready))
         .route("/bank/happen", post(happen))
         .route("/bank/deliver", post(deliver))
         .with_state(shared);

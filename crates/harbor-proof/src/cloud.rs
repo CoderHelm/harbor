@@ -23,7 +23,7 @@ use base64::prelude::BASE64_STANDARD;
 use chrono::{NaiveDateTime, TimeDelta};
 use serde_json::{Value, json};
 use tokio::process::Child;
-use tokio::sync::{Mutex as Turn, Semaphore, mpsc, oneshot, watch};
+use tokio::sync::{Mutex as Turn, Notify, Semaphore, mpsc, oneshot, watch};
 
 use crate::world::{Clock, program, setting};
 
@@ -62,6 +62,8 @@ struct Seat {
 struct Running {
     child: Child,
     events: mpsc::Sender<Event>,
+    /// Rings when it is to be stopped at what it just wants to save.
+    falls: Arc<Notify>,
 }
 
 struct Function {
@@ -82,6 +84,13 @@ pub struct Cloud {
     secret: Mutex<String>,
     functions: HashMap<&'static str, Function>,
     post: Mutex<HashMap<&'static str, VecDeque<Post>>>,
+    /// How to stop each function that runs, by the name it signs its requests with.
+    fallible: Mutex<HashMap<String, Arc<Notify>>>,
+    /// How many of the next answers are not saved, because the function stops right there.
+    falls: AtomicUsize,
+    fell: AtomicUsize,
+    /// Messages a function failed on are not handed over again for now.
+    kept_away: watch::Sender<bool>,
     /// Messages every try failed on, with the last reason. A real install raises an alarm.
     holding: Mutex<Vec<String>>,
     under_way: AtomicUsize,
@@ -160,6 +169,9 @@ async fn never_began(body: Bytes) -> StatusCode {
 /// Every answer says the story's time, because a function takes the time from the service when the two differ.
 async fn services(State(cloud): State<Arc<Cloud>>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     let Ok(now) = cloud.clock.now() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
+    if method == Method::PUT && uri.path().contains("/payments/answers/") && cloud.falls_here(&headers) {
+        return std::future::pending().await;
+    }
     let mut said = service(&cloud, method, uri, headers, body);
     if let Ok(date) = now.format("%a, %d %b %Y %H:%M:%S GMT").to_string().parse() {
         said.headers_mut().insert("date", date);
@@ -291,6 +303,10 @@ impl Cloud {
             secret: Mutex::new(keys.to_string()),
             functions,
             post: Mutex::default(),
+            fallible: Mutex::default(),
+            falls: AtomicUsize::new(0),
+            fell: AtomicUsize::new(0),
+            kept_away: watch::Sender::new(false),
             holding: Mutex::default(),
             under_way: AtomicUsize::new(0),
             made: AtomicU64::new(0),
@@ -324,17 +340,22 @@ impl Cloud {
                 eprintln!("nobody was told of {key}");
                 return;
             }
-            self.under_way.fetch_add(1, Ordering::SeqCst);
+            let both = how == Some(Post::Twice);
+            self.under_way.fetch_add(if both { 2 } else { 1 }, Ordering::SeqCst);
             let cloud = self.clone();
             tokio::spawn(async move {
                 if let Some(Post::Late(by)) = how {
                     tokio::time::sleep(by).await;
                 }
-                if how == Some(Post::Twice) {
-                    tokio::join!(cloud.work(&key, tries, role), cloud.work(&key, tries, role));
-                } else {
-                    cloud.work(&key, tries, role).await;
+                if both {
+                    let one = || async {
+                        cloud.work(&key, tries, role).await;
+                        cloud.under_way.fetch_sub(1, Ordering::SeqCst);
+                    };
+                    tokio::join!(one(), one());
+                    return;
                 }
+                cloud.work(&key, tries, role).await;
                 if how == Some(Post::Repeated) {
                     cloud.work(&key, tries, role).await;
                 }
@@ -354,7 +375,13 @@ impl Cloud {
                 Err(e) => why = format!("{key}: {e:#}"),
             }
             eprintln!("a function failed on {why}");
-            tokio::time::sleep(AGAIN).await;
+            if *self.kept_away.borrow() {
+                self.under_way.fetch_sub(1, Ordering::SeqCst);
+                wait(&mut self.kept_away.subscribe(), false).await;
+                self.under_way.fetch_add(1, Ordering::SeqCst);
+            } else {
+                tokio::time::sleep(AGAIN).await;
+            }
         }
         hold(&self.holding).push(why);
     }
@@ -367,6 +394,8 @@ impl Cloud {
             .route("/2018-06-01/runtime/invocation/{id}/{how}", post(ended))
             .route("/2018-06-01/runtime/init/error", post(never_began))
             .with_state(seat);
+        let (name, falls) = (format!("{role}-{}", self.made.fetch_add(1, Ordering::Relaxed)), Arc::new(Notify::new()));
+        hold(&self.fallible).insert(name.clone(), falls.clone());
         let mut c = program(&PathBuf::from(setting("PROOF_HARBOR")?), &self.clock.path)?;
         c.env("AWS_LAMBDA_RUNTIME_API", listen(app).await?)
             .env("AWS_LAMBDA_FUNCTION_NAME", role)
@@ -376,7 +405,7 @@ impl Cloud {
             .env("AWS_LAMBDA_LOG_STREAM_NAME", "proof")
             .env("AWS_ENDPOINT_URL", &self.inside)
             .env("AWS_REGION", "us-east-1")
-            .env("AWS_ACCESS_KEY_ID", role)
+            .env("AWS_ACCESS_KEY_ID", name)
             .env("AWS_SECRET_ACCESS_KEY", "pretend")
             .env("AWS_EC2_METADATA_DISABLED", "true")
             .env("HARBOR_ROLE", role)
@@ -385,7 +414,7 @@ impl Cloud {
         for (name, value) in &self.functions[role].env {
             c.env(name, value);
         }
-        Ok(Running { child: c.spawn().with_context(|| format!("the function {role} did not start"))?, events })
+        Ok(Running { child: c.spawn().with_context(|| format!("the function {role} did not start"))?, events, falls })
     }
 
     /// Runs a function with an event, as Lambda does. One that takes too long is stopped where it is.
@@ -406,6 +435,7 @@ impl Cloud {
         let ended = tokio::select! {
             said = waits => Some(said),
             () = wait(&mut on, false) => None,
+            () = running.falls.notified() => None,
             _ = running.child.wait() => None,
             () = tokio::time::sleep(stop.unwrap_or(f.limit)) => None,
         };
@@ -426,6 +456,40 @@ impl Cloud {
         if let Some(f) = self.functions.get(role) {
             hold(&f.stops).push_back(after);
         }
+    }
+
+    /// Stops the function when it wants to save what the provider answered, for so many of the next answers.
+    /// With `keep_away` nobody gets its message until `hand_on`, as when a person takes it out of the holding
+    /// queue later.
+    pub fn stop_before_saving(&self, answers: usize, keep_away: bool) {
+        self.falls.store(answers, Ordering::SeqCst);
+        self.kept_away.send_replace(keep_away);
+    }
+
+    pub fn hand_on(&self) {
+        self.kept_away.send_replace(false);
+    }
+
+    /// How often a function was stopped right before it saved an answer.
+    pub fn stopped_before_saving(&self) -> usize {
+        self.fell.load(Ordering::SeqCst)
+    }
+
+    /// Answers that were saved and not read yet.
+    pub fn answers_saved(&self) -> usize {
+        hold(&self.files).keys().filter(|k| k.starts_with("payments/answers/")).count()
+    }
+
+    fn falls_here(&self, headers: &HeaderMap) -> bool {
+        let signed = headers.get("authorization").and_then(|a| a.to_str().ok()).unwrap_or_default();
+        let name = signed.split_once("Credential=").and_then(|(_, rest)| rest.split('/').next()).unwrap_or_default();
+        let Some(falls) = hold(&self.fallible).get(name).cloned() else { return false };
+        if self.falls.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_err() {
+            return false;
+        }
+        self.fell.fetch_add(1, Ordering::SeqCst);
+        falls.notify_one();
+        true
     }
 
     /// What the queue `jobs` or `payments` does with its next messages.

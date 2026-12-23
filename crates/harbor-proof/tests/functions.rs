@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use harbor_proof::bank::{Event, Next, State};
+use harbor_proof::bank::{Back, Event, Next, State};
 use harbor_proof::cloud::{Cloud, Post};
 use harbor_proof::world::{Member, PRICE, World};
 use serde_json::json;
@@ -140,6 +140,164 @@ async fn everything_stops_in_the_middle_of_a_run() -> Result<()> {
         w.finished(&run).await?;
         w.days(2).await?;
         w.proven().await.with_context(|| format!("everything stopped after {after} ms"))?;
+    }
+    Ok(())
+}
+
+/// What is asked of the provider while things go wrong.
+#[derive(Clone, Debug)]
+enum Asks {
+    Charge,
+    /// The money of this payment is given back.
+    Refund(String),
+}
+
+impl Asks {
+    /// Staff press for it.
+    async fn press(&self, w: &mut World) -> Result<bool> {
+        match self {
+            Asks::Charge => w.charge(0, PRICE, None).await?.went(),
+            Asks::Refund(payment) => w.refund(0, payment, false).await,
+        }
+    }
+
+    /// How often the provider did it.
+    async fn done(&self, w: &World) -> Result<usize> {
+        match self {
+            Asks::Charge => taken(w).await,
+            Asks::Refund(_) => Ok(w.book().await?.refunds.iter().filter(|r| r.state == Back::Given).count()),
+        }
+    }
+}
+
+/// One member who owes a month because the card was refused, or who paid it and gets it back.
+async fn about_to_ask(refund: bool) -> Result<Option<(World, Arc<Cloud>, Asks)>> {
+    let Some((mut w, cloud)) = club(1).await? else { return Ok(None) };
+    if !refund {
+        w.next(0, vec![Next::Refuse("12".into())]).await?;
+        w.bill().await?;
+        return Ok(Some((w, cloud, Asks::Charge)));
+    }
+    w.bill().await?;
+    // Harbor alone has to know what was given back already.
+    w.bank(Event::RefundsUnchecked).await?;
+    let payment = w.payment(0).await?["id"].as_str().unwrap_or_default().to_string();
+    Ok(Some((w, cloud, Asks::Refund(payment))))
+}
+
+/// The keys are good again. For weeks nobody hears a word from the provider, and then staff press for the
+/// same once more, as they would for something that Harbor says failed. It must have been done once.
+async fn is_done_once(mut w: World, asks: &Asks) -> Result<()> {
+    w.bank(Event::KeysRefused(false)).await?;
+    w.nights_without_word(20).await?;
+    ensure!(asks.done(&w).await? == 1, "Harbor asked again by itself for what the provider had done: {} times", asks.done(&w).await?);
+    asks.press(&mut w).await?;
+    ensure!(asks.done(&w).await? == 1, "staff could press again for what the provider had done: {} times", asks.done(&w).await?);
+    w.deliver().await?;
+    w.days(2).await?;
+    ensure!(asks.done(&w).await? == 1, "it was done {} times after the provider's word came", asks.done(&w).await?);
+    w.proven().await
+}
+
+/// How much later somebody gets the message again.
+#[derive(Clone, Copy, Debug)]
+enum Later {
+    Seconds,
+    Hours,
+    /// It lay in the holding queue until a person sent it back.
+    Days,
+}
+
+/// The provider did what it was asked, the function stops right before it saves that, and by the time the
+/// message is handed over again the keys are refused. That no says nothing about the first time.
+async fn is_asked_again_with_refused_keys(refund: bool, later: Later) -> Result<()> {
+    let Some((mut w, cloud, asks)) = about_to_ask(refund).await? else { return Ok(()) };
+    w.bank(Event::KeysRefusedAfterNext { hours: 24 * 30 }).await?;
+    cloud.stop_before_saving(1, !matches!(later, Later::Seconds));
+    asks.press(&mut w).await?;
+    ensure!(asks.done(&w).await? == 1 && cloud.stopped_before_saving() == 1, "nothing was done and lost, so this story shows nothing");
+    match later {
+        Later::Seconds => {}
+        Later::Hours => w.minutes(6 * 60)?,
+        Later::Days => w.nights_without_word(3).await?,
+    }
+    cloud.hand_on();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    w.quiet().await?;
+    is_done_once(w, &asks).await
+}
+
+#[tokio::test]
+async fn a_charge_nobody_saved_is_not_made_again_when_the_keys_are_refused() -> Result<()> {
+    is_asked_again_with_refused_keys(false, Later::Seconds).await
+}
+
+#[tokio::test]
+async fn a_charge_nobody_saved_is_not_made_again_hours_later() -> Result<()> {
+    is_asked_again_with_refused_keys(false, Later::Hours).await
+}
+
+#[tokio::test]
+async fn a_charge_nobody_saved_is_not_made_again_from_the_holding_queue() -> Result<()> {
+    is_asked_again_with_refused_keys(false, Later::Days).await
+}
+
+#[tokio::test]
+async fn a_refund_nobody_saved_is_not_made_again_when_the_keys_are_refused() -> Result<()> {
+    is_asked_again_with_refused_keys(true, Later::Seconds).await
+}
+
+#[tokio::test]
+async fn a_refund_nobody_saved_is_not_made_again_hours_later() -> Result<()> {
+    is_asked_again_with_refused_keys(true, Later::Hours).await
+}
+
+#[tokio::test]
+async fn a_refund_nobody_saved_is_not_made_again_from_the_holding_queue() -> Result<()> {
+    is_asked_again_with_refused_keys(true, Later::Days).await
+}
+
+/// Two functions get the same message at the same moment. One is told that it was done and the other that
+/// the keys are refused, and either of them can be the last to save what it heard before anybody reads it.
+async fn two_hear_different_answers(refund: bool, refusal_last: bool) -> Result<()> {
+    let Some((mut w, cloud, asks)) = about_to_ask(refund).await? else { return Ok(()) };
+    w.bank(Event::KeysRefusedAfterNext { hours: 24 }).await?;
+    w.bank(Event::AnswersHeld { refusals: true, others: true }).await?;
+    cloud.post("payments", &[Post::Twice]);
+    // Nobody reads what was saved before both had their say.
+    cloud.post("jobs", &[Post::Late(Duration::from_secs(8)), Post::Late(Duration::from_secs(8))]);
+    let provider = w.provider_side();
+    let both = async {
+        // A Harbor that lets only one of them ask is right as well, and then there is one answer.
+        provider.answers_ready(2).await?;
+        provider.bank(Event::AnswersHeld { refusals: refusal_last, others: !refusal_last }).await?;
+        for _ in 0..60 {
+            if cloud.answers_saved() > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        provider.bank(Event::AnswersHeld { refusals: false, others: false }).await
+    };
+    let (pressed, held) = tokio::join!(asks.press(&mut w), both);
+    pressed?;
+    held?;
+    ensure!(asks.done(&w).await? == 1, "it was not done once, so this story shows nothing");
+    is_done_once(w, &asks).await
+}
+
+#[tokio::test]
+async fn a_charge_two_functions_ask_for_is_made_once() -> Result<()> {
+    for refusal_last in [true, false] {
+        two_hear_different_answers(false, refusal_last).await.with_context(|| format!("the refusal comes last: {refusal_last}"))?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refund_two_functions_ask_for_is_made_once() -> Result<()> {
+    for refusal_last in [true, false] {
+        two_hear_different_answers(true, refusal_last).await.with_context(|| format!("the refusal comes last: {refusal_last}"))?;
     }
     Ok(())
 }
