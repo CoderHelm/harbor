@@ -109,7 +109,7 @@ test("a record says who published and who approved it, to those who may know", a
 
   await petra.goto(record);
   await petra.getByRole("button", { name: "Approve" }).click();
-  await expect(petra.getByText("Approved.")).toBeVisible();
+  await expect(petra.getByText("Approved.", { exact: true })).toBeVisible();
   // Read before it is published, so that the new line has to come by itself.
   await page.goto(`${record}/history`);
   const done = page.locator(".section").filter({ has: page.getByRole("heading", { name: "Who did what" }) });

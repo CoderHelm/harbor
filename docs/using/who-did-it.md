@@ -14,6 +14,8 @@ You ask in your own words, and Harbor answers with the name, the day and the rea
 2. Type a question and press **Ask**.
 3. Read the answer above the list, and the lines it comes from below.
 
+![Activity, asked who gave Omar Dahl access, with the answer above the line it comes from](../images/activity-light.webp)
+
 **For one member:** open the person and choose **History**. It has what was done, by whom and why.
 
 | You ask | You get |
