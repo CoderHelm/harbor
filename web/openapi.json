@@ -970,6 +970,29 @@
         }
       }
     },
+    "/v1/billing/clubs": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "The billing of every club, each with its newest run and what waits there.",
+        "operationId": "listBillingClubs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClubBilling"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/billing/companies": {
       "get": {
         "tags": [
@@ -17262,29 +17285,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/billing/clubs": {
-      "get": {
-        "tags": [
-          "Billing"
-        ],
-        "summary": "The billing of every club, each with its newest run and what waits there.",
-        "operationId": "listBillingClubs",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ClubBilling"
-                  }
                 }
               }
             }
