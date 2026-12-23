@@ -198,8 +198,19 @@ impl World {
         self.wait_for_a_person(&open).await?;
         self.live_on(ALL_STEPS, true).await?;
         self.wait_for_a_person(&open).await?;
+        // A debit that is still under way sends no word, so whoever looks finds it there. Once it has arrived, Harbor
+        // has to know by itself.
+        let there: Vec<Charge> = self.book().await?.charges.into_iter().filter(|c| c.state == State::Pending).collect();
+        let (under_way, gone): (Vec<_>, Vec<_>) = open.iter().map(|(payment, ..)| payment).partition(|p| there.iter().any(|c| c.reference == **p));
+        for payment in under_way {
+            let c = there.iter().find(|c| c.reference == *payment).context("the debit is not there any more")?;
+            self.bank(Event::Settle { payment: c.psp.clone() }).await?;
+            self.deliver().await?;
+            let now = self.get(&format!("/v1/payments/{payment}")).await?;
+            ensure!(now["state"] == "paid", "a debit arrived after nobody knew of it, and Harbor says {}: {c:?}", now["state"]);
+        }
         let who = self.sign_in().await?;
-        for (payment, ..) in &open {
+        for payment in gone {
             let looked = json!({ "looked_there": true, "reason": "It is not in the provider's records" });
             let said = self.press(&who, &Press::new(format!("/v1/payments/{payment}/let-go"), looked)).await?.done()?;
             ensure!(said["state"] == "missed", "a person let go of a charge, and it is {}", said["state"]);
@@ -222,7 +233,7 @@ impl World {
             let says = string(listed, "/look");
             ensure!([MERCHANT, payment.as_str(), "let go of it"].iter().all(|w| says.contains(w)), "nothing says what to do about it: {listed}");
             let payer = self.told.iter().find(|t| t.account == *account).context("nobody knows the payer of a charge")?;
-            let there: Vec<_> = book.charges.iter().filter(|c| c.reference == *payment).collect();
+            let there: Vec<_> = book.charges.iter().filter(|c| c.reference == *payment && c.state != State::Pending).collect();
             ensure!(there.is_empty(), "the provider has the charge {payment} of {}, sent word of it, and Harbor does not know: {there:?}", payer.name);
             let more: Vec<_> = book.charges.iter().filter(|c| c.shopper == payer.shopper && c.token != READER && c.at > *since).collect();
             ensure!(more.is_empty(), "{} was charged while nobody knew how the charge {payment} ended: {more:?}", payer.name);

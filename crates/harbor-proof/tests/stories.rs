@@ -426,6 +426,23 @@ async fn every_payout_is_matched_line_by_line() -> Result<()> {
     w.proven().await
 }
 
+/// Harbor knows that a debit is under way. The report of the payout it is in comes before the notice that it arrived.
+#[tokio::test]
+async fn a_payout_can_be_reported_before_its_debit_has_arrived() -> Result<()> {
+    let mut w = World::open(vec![Member::debit()]).await?;
+    w.bill().await?;
+    w.days(3).await?;
+    let debit = w.last_taken(0).await?;
+    w.bank(Event::Settle { payment: debit }).await?;
+    w.bank(Event::NoticesWait(true)).await?;
+    w.payout().await?;
+    ensure!(w.payment(0).await?["state"] == "pending", "Harbor knows already that it arrived, so this story shows nothing");
+    w.bank(Event::NoticesWait(false)).await?;
+    w.days(2).await?;
+    ensure!(w.payment(0).await?["state"] == "paid", "the debit arrived, and Harbor does not know");
+    w.proven().await
+}
+
 /// A charge has no answer, and the report of the payout it is in comes before the notice about it.
 #[tokio::test]
 async fn a_payout_can_be_reported_before_its_payments_are_known() -> Result<()> {
