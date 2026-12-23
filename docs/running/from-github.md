@@ -15,6 +15,7 @@ A club that runs its own Harbor does not need this: Harbor [updates itself](../u
 | --- | --- | --- |
 | Website | CI is green on `main`, and the pages people see are not the ones it makes | `site/` and `docs/` |
 | Demo | At 09:17 UTC, when `main` changed since the day before. Also after each release, and by hand | `main`, or the release |
+| Template | A release is out | That release's template, under its version. A file there is never changed |
 | Hosted | After the demo ran a release and a browser could visit it | That same release |
 
 Only one deploy of each runs at a time, and none is stopped halfway. A deploy of the demo ends every copy that is open, which is why it waits for a quiet hour.
@@ -37,6 +38,7 @@ There is no AWS key on GitHub. A job proves with a signed note from GitHub which
 | --- | --- | --- |
 | Website | Write the site's bucket, clear its cache, change its stack | Anything else |
 | Demo, Hosted | Start CloudFormation on its one stack, always with the service role | Delete the stack, look into it, use another role |
+| Releases | Write a new file to the bucket of templates, and say which release is the newest | Change or delete a file of an earlier release, or change the bucket |
 | Service role | Make and change what a Harbor stack holds, by name, by tag or by exact id | Reach another product, people in IAM, billing, the organisation or these roles |
 | Roles inside the stack | What Harbor needs to run | Go past the limit every one of them carries, or change the stack |
 
@@ -46,7 +48,7 @@ The repository is public, and so is every log. Account numbers, ARNs, zones, add
 
 ## Set up the roles
 
-An administrator of the AWS account applies one template, makes three environments on GitHub and fills in their secrets. Each step with its command is in [infra/deploys](https://github.com/CoderHelm/harbor/blob/main/infra/deploys/README.md).
+An administrator of the AWS account applies one template, makes an environment on GitHub for each of them and fills in their secrets. Each step with its command is in [infra/deploys](https://github.com/CoderHelm/harbor/blob/main/infra/deploys/README.md).
 
 A Harbor made this way has `RolesBoundary` filled in. It has no role to update itself with, and **Settings**, **Updates** does not offer to.
 
@@ -59,4 +61,4 @@ A Harbor made this way has `RolesBoundary` filled in. It has no role to update i
 
 ## Start a deploy by hand
 
-Each of the three can be started on GitHub under **Actions**. For the demo you choose between `main` and the newest release. If the hosted Harbor did not get a release because the demo moved on to `main` in between, run the demo with the release again.
+Website, demo and hosted can be started on GitHub under **Actions**. For the demo you choose between `main` and the newest release. If the hosted Harbor did not get a release because the demo moved on to `main` in between, run the demo with the release again.

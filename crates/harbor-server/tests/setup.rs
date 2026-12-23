@@ -62,19 +62,29 @@ async fn found(app: &App, minutes_ago: i64, more: Value) {
     app.files.put("updates/install.json", serde_json::to_vec(&all).unwrap()).await.unwrap();
 }
 
-/// Written by one person, approved by another and published.
-async fn publish(ada: &Client, ben: &Client, kind: &str, values: Value) -> String {
+async fn at(who: &Client, version: &Value, path: &str, body: Value) -> common::Reply {
+    let who = Client { app: who.app.clone(), headers: who.headers.clone() }.with("if-match", &format!("\"{version}\""));
+    who.send("POST", path, Some(body)).await
+}
+
+/// Written by one person and approved by another.
+async fn approved(ada: &Client, ben: &Client, kind: &str, values: Value) -> String {
     let made = ada.send("POST", "/v1/content", Some(json!({ "kind": kind, "values": values }))).await;
     assert!(made.status.is_success(), "{}", made.body);
     let id = made.body["id"].as_str().unwrap().to_string();
-    for (who, act, body) in [(ben, "answer", json!({ "approved": true })), (ada, "publish", json!({ "starts_on": null }))] {
-        let version = ada.get(&format!("/v1/content/{id}")).await.body["draft"]["version"].as_i64().unwrap();
-        let who = Client { app: who.app.clone(), headers: who.headers.clone() }.with("if-match", &format!("\"{version}\""));
-        let r = who.send("POST", &format!("/v1/content/{id}/{act}"), Some(body)).await;
-        // What needs no second person is published without one.
-        assert!(r.status.is_success() || act == "answer", "{act}: {}", r.body);
-    }
+    // What needs no second person refuses the answer, and is published without one.
+    at(ben, &draft(ada, &id).await, &format!("/v1/content/{id}/answer"), json!({ "approved": true })).await;
     id
+}
+
+async fn draft(ada: &Client, id: &str) -> Value {
+    ada.get(&format!("/v1/content/{id}")).await.body["draft"]["version"].clone()
+}
+
+async fn publish(ada: &Client, ben: &Client, kind: &str, values: Value) {
+    let id = approved(ada, ben, kind, values).await;
+    let r = at(ada, &draft(ada, &id).await, &format!("/v1/content/{id}/publish"), json!({ "starts_on": null })).await;
+    assert!(r.status.is_success(), "{}", r.body);
 }
 
 async fn add_club(ada: &Client, name: &str, currency: &str) -> Uuid {
@@ -229,10 +239,15 @@ async fn a_club_has_hours_a_plan_with_a_price_and_a_page(pool: PgPool) {
     sqlx::query("DELETE FROM catalog.draft").execute(&pool).await.unwrap();
     is(&ada, "plans", "todo", "no plan yet").await;
 
-    let plan = publish(&ada, &ben, "plan", json!({ "name": "All Clubs", "billing_cadence": "monthly", "people_covered": 1 })).await;
-    is(&ada, "plans", "wrong", "No plan has a price at Tidewater North").await;
+    // A plan goes out together with its price, and needs an account before that.
+    publish(&ada, &ben, "account_map", json!({ "name": "Income", "account": "4000", "tax": "Services", "kinds": ["plan"] })).await;
+    let plan = approved(&ada, &ben, "plan", json!({ "name": "All Clubs", "billing_cadence": "monthly", "people_covered": 1 })).await;
     let price = |currency: &str| json!({ "product": plan, "amount": { "amount_minor": 8_900, "currency": currency } });
-    publish(&ada, &ben, "price", price("EUR")).await;
+    let euros = approved(&ada, &ben, "price", price("EUR")).await;
+    is(&ada, "plans", "waiting", "not published").await;
+    let release = ada.send("POST", "/v1/content/releases", Some(json!({ "name": "Opening", "add": [plan, euros] }))).await.body;
+    let out = at(&ada, &release["version"], &format!("/v1/content/releases/{}/publish", release["id"].as_str().unwrap()), json!(null)).await;
+    assert!(out.status.is_success(), "{}", out.body);
     is(&ada, "plans", "done", "One plan").await;
 
     // A second club has a currency and hours of its own.

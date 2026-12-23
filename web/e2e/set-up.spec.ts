@@ -56,12 +56,18 @@ async function ask<T>(page: Page, method: string, path: string, data?: object, v
   expect(reply.ok(), `${method} ${path}: ${await reply.text()}`).toBe(true);
   return (await reply.json()) as T;
 }
-/** Written by Ada, approved by Ben and published by Ada. */
-async function publish(kind: string, values: object, reviewed = true) {
+const version = async (id: string) => (await ask<{ draft: { version: number } }>(ada, "GET", `/v1/content/${id}`)).draft.version;
+/** Written by Ada and approved by Ben. */
+async function approved(kind: string, values: object) {
   const { id } = await ask<{ id: string }>(ada, "POST", "/v1/content", { kind, values });
-  const version = async () => (await ask<{ draft: { version: number } }>(ada, "GET", `/v1/content/${id}`)).draft.version;
-  if (reviewed) await ask(ben, "POST", `/v1/content/${id}/answer`, { approved: true }, await version());
-  await ask(ada, "POST", `/v1/content/${id}/publish`, { starts_on: null }, await version());
+  await ask(ben, "POST", `/v1/content/${id}/answer`, { approved: true }, await version(id));
+  return id;
+}
+const publish = async (id: string) => ask(ada, "POST", `/v1/content/${id}/publish`, { starts_on: null }, await version(id));
+async function hours(name: string, club: string) {
+  const values = { name, clubs: [club], hours: [{ days: ["mon", "tue", "wed", "thu", "fri"], opens: "06:00", closes: "22:00" }] };
+  const { id } = await ask<{ id: string }>(ada, "POST", "/v1/content", { kind: "club_details", values });
+  await publish(id);
 }
 
 test("the first sign in shows every step, and begins with the first that is not done", async () => {
@@ -107,7 +113,7 @@ test("the first club has a time zone, a currency and hours", async () => {
   await expect(ada.locator(".facts")).toContainText("No opening hours yet: Tidewater North.");
   await expect(ada.getByRole("link", { name: "Write opening hours" })).toHaveAttribute("href", "/website/club_details");
   const [club] = await ask<{ id: string }[]>(ada, "GET", "/v1/clubs");
-  await publish("club_details", { name: "Tidewater North", clubs: [club!.id], hours: [{ days: ["mon", "tue", "wed", "thu", "fri"], opens: "06:00", closes: "22:00" }] }, false);
+  await hours("Tidewater North", club!.id);
 });
 
 test("a plan is written, approved by somebody else and gets a price", async () => {
@@ -125,14 +131,21 @@ test("a plan is written, approved by somebody else and gets a price", async () =
   await ben.goto("/changes");
   await ben.getByRole("link", { name: /^Review / }).first().click();
   await ben.getByRole("button", { name: "Approve" }).click();
-  await ben.getByRole("button", { name: "Publish" }).click();
-  await ben.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
-  await expect(ben.locator(".top")).toContainText("live since");
-  await opens("Plans and prices", "No plan has a price at Tidewater North.");
-  await works("wrong");
+  await expect(ben.getByRole("button", { name: "Publish" })).toBeVisible();
 
   const { items } = await ask<{ items: { id: string }[] }>(ada, "GET", "/v1/content?kind=plan&limit=1");
-  await publish("price", { product: items[0]!.id, amount: { amount_minor: 8900, currency: "EUR" } });
+  const plan = items[0]!.id;
+  const price = await approved("price", { product: plan, amount: { amount_minor: 8900, currency: "EUR" } });
+  const account = await approved("account_map", { name: "Income", account: "4000", tax: "Services", kinds: ["plan"] });
+  const release = await ask<{ id: string; version: number }>(ada, "POST", "/v1/content/releases", { name: "Opening", add: [plan, price, account] });
+  await ask(ada, "POST", `/v1/content/releases/${release.id}/publish`, undefined, release.version);
+  await opens("Your data");
+
+  const south = await ask<{ id: string }>(ada, "POST", "/v1/clubs", { name: "Tidewater South", time_zone: "America/New_York", currency: "USD", country: "US" });
+  await hours("Tidewater South", south.id);
+  await opens("Plans and prices", "No plan has a price at Tidewater South.");
+  await works("wrong");
+  await publish(await approved("price", { product: plan, clubs: [south.id], amount: { amount_minor: 9900, currency: "USD" } }));
   await opens("Your data");
   await expect(state("Plans and prices")).toContainText("Done");
   await ada.getByRole("button", { name: "Leave for later" }).click();

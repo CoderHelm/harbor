@@ -11,6 +11,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
+import { ADDRESS } from "../../infra/lib/releases.mjs";
 
 const OUT = join(import.meta.dirname, "../../docs/images"), link = process.env.HARBOR_LINK;
 if (!link) throw new Error("Set HARBOR_LINK to a sign in link of your own Harbor.");
@@ -63,6 +64,9 @@ const loaded = async () => { const all = await get("/v1/imports"); return (Array
 /** The page to open, what to do there, and what to show: a part, or the page to a height. */
 const SHOTS = {
   today: { at: "/", high: 480 },
+  "set-up": { at: "/set-up/payments", high: 760 },
+  /** This one is a page of the website, from `npm run dev` beside it. */
+  "install-page": { at: `${process.env.HARBOR_SITE ?? "http://127.0.0.1:4720"}/install/`, high: 900, wide: 1100 },
   search: { at: "/", go: async (p) => { await p.keyboard.press("ControlOrMeta+k"); await box(p).getByRole("combobox").or(box(p).getByRole("searchbox")).first().fill(family.last_name); }, show: box },
   members: { at: "/members", high: 620 },
   member: { at: `/members/${family.id}`, high: 640 },
@@ -111,6 +115,8 @@ for (const [name, { at, go, show, high = 900, wide = 640, tall = 780 }] of Objec
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   try {
+    // The website shows its button once it knows the newest release.
+    await page.route(`${ADDRESS}/latest.json`, (route) => route.fulfill({ json: { version: "v1.2.3" }, headers: { "access-control-allow-origin": "*" } }));
     await page.goto(at);
     await settled(page);
     await go?.(page);

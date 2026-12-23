@@ -323,11 +323,15 @@ async fn plans(db: &mut PgConnection, clubs: &[ClubNow]) -> Result<Seen> {
         seen(
             "waiting",
             "A plan or a price is written and not published yet.",
-            "Ask for a review. Somebody else approves it, never the one who wrote it, and then it can be published.",
+            "Somebody else approves it, never the one who wrote it. A plan is published together with its price and its account: put them in one release.",
         )
         .part("changes")
     } else if live == 0 {
-        seen("todo", "There is no plan yet.", "Write a plan, then its price. Somebody else has to approve both, so a second administrator comes first.")
+        seen(
+            "todo",
+            "There is no plan yet.",
+            "Write a plan, its price and the account its income belongs to. Somebody else has to approve them, so a second administrator comes first.",
+        )
     } else {
         seen(
             "wrong",

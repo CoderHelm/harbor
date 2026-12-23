@@ -211,6 +211,7 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("ProviderKind", "code"),
     ("Settings", "default_ledger_code"),
     ("Settings", "fee_ledger_code"),
+    ("SetupStep", "code"),
     ("TaxCategory", "code"),
     ("Trip", "url"),
 ];

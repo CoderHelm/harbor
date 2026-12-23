@@ -90,6 +90,7 @@ pub const OPEN: &[&str] = &[
     "schedule",
     "seasons",
     "session",
+    "setup",
     "sign-in",
     "spaces",
     "staff",
