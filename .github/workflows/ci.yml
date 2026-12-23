@@ -60,6 +60,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      # An installed Harbor refuses to update when a step it has already run was changed since. HEAD^1 is
+      # main before this change, for a pull request and for a merge alike.
+      - name: No step of the database that is in main has changed
+        run: |
+          changed=$(git diff --name-status --no-renames --diff-filter=a HEAD^1 HEAD -- crates/harbor-server/migrations)
+          [ -z "$changed" ] || { echo "::error::Put this into a new file in crates/harbor-server/migrations: $changed"; exit 1; }
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --check
