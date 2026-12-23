@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{Months, NaiveDate, Utc};
-use harbor_core::membership::{Built, Cover, Life, Price, Published, Share, Term, What};
+use harbor_core::membership::{Built, Cover, Life, Price, Share, Term, What};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -14,8 +14,7 @@ use uuid::Uuid;
 
 use super::changes::{SetPrice, account, agreement, by_hand, named, person_name, reason};
 use super::effect::{Outlook, outlook};
-use super::terms::{self, PlanPrice};
-use super::{Known, store};
+use super::{Known, store, terms};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ahead;
@@ -39,10 +38,6 @@ pub struct NewMembership {
     #[serde(flatten)]
     pub price: Option<SetPrice>,
     pub agreement_id: Option<Uuid>,
-    /// The code of an offer.
-    pub code: Option<String>,
-    /// The `plan_price` its preview gave. Needed to save, unless the price is set by hand.
-    pub shown: Option<PlanPrice>,
     /// Why they join, or how they found the club. Needed to save.
     #[serde(default)]
     pub reason: String,
@@ -57,8 +52,8 @@ pub struct Quote {
     pub currency: String,
     /// The whole price of a period.
     pub price_minor: i64,
-    /// The plan's published price, also to see a price set by hand against. Send it back as `shown` to save.
-    pub plan_price: PlanPrice,
+    /// The plan's own price, to see a price set by hand against.
+    pub list_minor: Option<i64>,
     /// What the payer pays for the first period, which may be only the rest of a month.
     pub first_minor: i64,
     pub first_until: Option<NaiveDate>,
@@ -95,8 +90,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
     if starts_on > today + Months::new(24) {
         return Err(Error::invalid("starts_on", "Choose a day within the next two years."));
     }
-    let terms = terms::of(db, ask.plan_id, ask.club_id).await?;
-    let list = terms::price(db, ask.plan_id, ask.club_id, Some(ask.holder_id), starts_on, ask.code.as_deref()).await?;
+    let terms = terms::of(db, ask.plan_id, ask.club_id, starts_on).await?;
     let mut everyone = vec![ask.holder_id];
     everyone.extend(ask.covers.iter().filter(|p| **p != ask.holder_id));
     everyone.sort();
@@ -148,20 +142,16 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
         .bind(account_id)
         .fetch_one(&mut *db)
         .await?;
-    let (price, extras) = match &ask.price {
-        Some(p) => {
+    let (amount_minor, why, note, approved_by) = match &ask.price {
+        Some(p) if Some(p.price_minor) != terms.price_minor || p.price_reason != "list_price" => {
             by_hand(db, p).await?;
-            let note = Some(ask.reason.trim().to_string());
-            let reason = p.price_reason.clone();
-            (Price { from: starts_on, to: None, amount_minor: p.price_minor, reason, note, approved_by: p.approved_by, versions: vec![] }, vec![])
+            (p.price_minor, p.price_reason.clone(), Some(ask.reason.trim().to_string()), p.approved_by)
         }
-        None => {
-            let Published { versions, at_first } = list.published();
-            let reason = list.reason().into();
-            (Price { from: starts_on, to: None, amount_minor: list.price_minor, reason, note: list.note(), approved_by: None, versions }, at_first)
+        _ => {
+            let list = terms.price_minor.ok_or_else(|| Error::invalid("price_minor", "Nobody has set a price for this plan yet. Enter one."))?;
+            (list, "list_price".into(), None, None)
         }
     };
-    let amount_minor = price.amount_minor;
     if amount_minor > 0 && !pays {
         warnings.push("No way to pay is chosen for the payer at this club.".into());
     }
@@ -191,8 +181,8 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
             account_id,
             currency: terms.currency.clone(),
         }],
-        prices: vec![price],
-        extras,
+        prices: vec![Price { from: starts_on, to: None, amount_minor, reason: why, note, approved_by }],
+        extras: vec![],
         freezes: vec![],
         people: everyone
             .iter()
@@ -211,7 +201,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
         starts_on,
         currency: terms.currency.clone(),
         price_minor: amount_minor,
-        plan_price: list,
+        list_minor: terms.price_minor,
         first_minor: first.as_ref().map_or(0, |f| f.total()),
         first_until: first.as_ref().map(|f| f.to).filter(|t| *t < NaiveDate::MAX),
         company_minor: first.as_ref().map_or(0, |f| f.lines.iter().map(|l| l.company_minor).sum()),
@@ -236,9 +226,8 @@ pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<Ne
 
 async fn pays_for(db: &mut PgConnection, payer: Uuid, holder: Uuid) -> Result<bool> {
     let sql = "SELECT EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN memberships.membership_person mp ON mp.membership_id = m.id
-               JOIN platform.club c ON c.id = m.club_id CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
-               WHERE a.person_id = $1 AND mp.person_id = $2 AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= t.today)
-                 AND (mp.ends_on IS NULL OR mp.ends_on >= t.today))";
+               WHERE a.person_id = $1 AND mp.person_id = $2 AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= platform.today(m.club_id))
+                 AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id)))";
     Ok(sqlx::query_scalar(sql).bind(payer).bind(holder).fetch_one(db).await?)
 }
 
@@ -265,9 +254,6 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     if caller.person().is_err() && body.payer_id != body.holder_id && !pays_for(tx, body.payer_id, body.holder_id).await? {
         return Err(Error::forbidden("They do not pay for this person yet, so a person has to decide it. A key cannot."));
     }
-    if body.price.is_none() {
-        ready.quote.plan_price.was_shown(body.shown.as_ref())?;
-    }
     let (life, id, actor) = (ready.life, Uuid::now_v7(), caller.actor());
     let state = life.state_on(ready.today).text();
     sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, commitment_ends_on, version) VALUES ($1, $2, $3, $4, $5, $6, $7, 0)")
@@ -291,10 +277,7 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let built = Built { life, idle: vec![] };
     let version = store::write(tx, id, &built.life, None, ready.today).await?;
     let q = &ready.quote;
-    let mut after = json!({ "state": state, "plan": q.plan, "price_minor": q.price_minor, "currency": q.currency, "on": q.starts_on, "reason": body.reason });
-    if body.price.is_none() {
-        after["price_versions"] = json!(q.plan_price.versions);
-    }
+    let after = json!({ "state": state, "plan": q.plan, "price_minor": q.price_minor, "currency": q.currency, "on": q.starts_on, "reason": body.reason });
     audit(tx, &actor, "membership.joined", ("membership", id), Some(body.holder_id), None, Some(after)).await?;
     let data = json!({ "account_id": ready.account_id, "plan_id": body.plan_id, "club_id": body.club_id, "starts_on": q.starts_on, "state": state });
     event(tx, &actor, "membership.joined", ("membership", id), version, data).await?;
