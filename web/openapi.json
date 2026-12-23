@@ -12939,7 +12939,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "Join. When there is something to pay, send the member to `pay_url`.",
+        "summary": "Join. When there is something to pay, send the member to `pay_url`. The membership begins when that payment has arrived, and\nuntil then its `state` is `waiting`. When the page is over without a payment, it is taken back and nothing is owed.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "joinPlan",
         "requestBody": {
@@ -34905,7 +34905,7 @@
               "string",
               "null"
             ],
-            "description": "The page to send the member to, to pay at the club's payment provider. Null when there is nothing to pay now."
+            "description": "The page to send the member to, to pay at the club's payment provider. Null when there is nothing to pay now.\nJoining the same plan again before it is paid leads back to the same page."
           },
           "starts_on": {
             "type": "string",
@@ -34913,7 +34913,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`active`, or `pending` until its first day or its first payment."
+            "description": "`active`, or `pending` until its first day. `waiting` while its first payment has not arrived: it has not begun, and\nends by itself when nothing is paid. `ended` in the answer to a repeat, when that has happened since."
           }
         }
       },
@@ -37323,7 +37323,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`pending`, `active`, `frozen` or `ended`."
+            "description": "`pending`, `active`, `frozen` or `ended`. `waiting` for one that was bought here and whose first payment has not arrived: it has\nnot begun, and joining the same plan again leads back to its page to pay."
           }
         }
       },
@@ -41631,6 +41631,7 @@
               "household",
               "relationships",
               "memberships",
+              "waiting",
               "accounts",
               "notes",
               "old_ids"
@@ -41683,6 +41684,13 @@
                 "items": {
                   "$ref": "#/components/schemas/Relation"
                 }
+              },
+              "waiting": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WaitingMembership"
+                },
+                "description": "Bought online and not paid yet, so not begun. None of them counts as a membership."
               }
             }
           }
@@ -48889,6 +48897,87 @@
           }
         }
       },
+      "WaitingMembership": {
+        "type": "object",
+        "description": "A membership that was bought online and is not one yet.",
+        "required": [
+          "id",
+          "plan",
+          "billing_cadence",
+          "club_id",
+          "club",
+          "starts_on",
+          "covers",
+          "price_minor",
+          "due_minor",
+          "currency",
+          "payer_id",
+          "payer_name",
+          "opened",
+          "since"
+        ],
+        "properties": {
+          "billing_cadence": {
+            "type": "string",
+            "description": "`once`, `monthly` or `yearly`."
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "covers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Who it will cover, by first name."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "due_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the page to pay asks for."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id the membership will have."
+          },
+          "opened": {
+            "type": "boolean",
+            "description": "Whether the page to pay was opened."
+          },
+          "payer_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "payer_name": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The price of a period."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day they chose. It begins later when the payment arrives later."
+          }
+        }
+      },
       "Waits": {
         "type": "object",
         "required": [
@@ -49461,6 +49550,13 @@
         "type": "object",
         "description": "Where a payer came from.",
         "properties": {
+          "buys": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The plan that is bought with the link. Null for a link to pay what is owed."
+          },
           "url": {
             "type": [
               "string",

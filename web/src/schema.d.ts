@@ -2504,7 +2504,8 @@ export interface paths {
         get: operations["listMyMemberships"];
         put?: never;
         /**
-         * Join. When there is something to pay, send the member to `pay_url`.
+         * Join. When there is something to pay, send the member to `pay_url`. The membership begins when that payment has arrived, and
+         *     until then its `state` is `waiting`. When the page is over without a payment, it is taken back and nothing is owed.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["joinPlan"];
@@ -7929,11 +7930,17 @@ export interface components {
         JoinedPlan: {
             /** Format: uuid */
             membership_id: string;
-            /** @description The page to send the member to, to pay at the club's payment provider. Null when there is nothing to pay now. */
+            /**
+             * @description The page to send the member to, to pay at the club's payment provider. Null when there is nothing to pay now.
+             *     Joining the same plan again before it is paid leads back to the same page.
+             */
             pay_url?: string | null;
             /** Format: date */
             starts_on: string;
-            /** @description `active`, or `pending` until its first day or its first payment. */
+            /**
+             * @description `active`, or `pending` until its first day. `waiting` while its first payment has not arrived: it has not begun, and
+             *     ends by itself when nothing is paid. `ended` in the answer to a repeat, when that has happened since.
+             */
             state: string;
         };
         JournalRow: {
@@ -8743,7 +8750,10 @@ export interface components {
             price?: components["schemas"]["Money"] | null;
             /** Format: date */
             starts_on: string;
-            /** @description `pending`, `active`, `frozen` or `ended`. */
+            /**
+             * @description `pending`, `active`, `frozen` or `ended`. `waiting` for one that was bought here and whose first payment has not arrived: it has
+             *     not begun, and joining the same plan again leads back to its page to pay.
+             */
             state: string;
         };
         /** @description Something still to be settled. */
@@ -10251,6 +10261,8 @@ export interface components {
             notes: components["schemas"]["Note"][];
             old_ids: components["schemas"]["OldId"][];
             relationships: components["schemas"]["Relation"][];
+            /** @description Bought online and not paid yet, so not begun. None of them counts as a membership. */
+            waiting: components["schemas"]["WaitingMembership"][];
         };
         PersonBooking: {
             club: string;
@@ -12562,6 +12574,45 @@ export interface components {
             /** Format: date */
             taken_on: string;
         };
+        /** @description A membership that was bought online and is not one yet. */
+        WaitingMembership: {
+            /** @description `once`, `monthly` or `yearly`. */
+            billing_cadence: string;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** @description Who it will cover, by first name. */
+            covers: string[];
+            currency: string;
+            /**
+             * Format: int64
+             * @description What the page to pay asks for.
+             */
+            due_minor: number;
+            /**
+             * Format: uuid
+             * @description The id the membership will have.
+             */
+            id: string;
+            /** @description Whether the page to pay was opened. */
+            opened: boolean;
+            /** Format: uuid */
+            payer_id: string;
+            payer_name: string;
+            plan: string;
+            /**
+             * Format: int64
+             * @description The price of a period.
+             */
+            price_minor: number;
+            /** Format: date-time */
+            since: string;
+            /**
+             * Format: date
+             * @description The first day they chose. It begins later when the payment arrives later.
+             */
+            starts_on: string;
+        };
         Waits: {
             /**
              * Format: int64
@@ -12751,6 +12802,8 @@ export interface components {
         };
         /** @description Where a payer came from. */
         WayBack: {
+            /** @description The plan that is bought with the link. Null for a link to pay what is owed. */
+            buys?: string | null;
             /**
              * @description The page of the club's own site. Null for a link that staff sent, and for one that does not work.
              * @example https://www.example.com/account
