@@ -23,7 +23,7 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
             // Images a website shows are open, and only once something published shows them.
             let open = matches!(
                 (method.as_str(), path.as_str()),
-                ("get", "/v1/health" | "/v1/session/options")
+                ("get", "/v1/health" | "/v1/ready" | "/v1/session/options")
                     | (
                         "post",
                         "/v1/session"
@@ -205,6 +205,22 @@ async fn files_that_are_not_an_import_say_so(pool: PgPool) {
         (failed["state"].as_str(), failed["failure"].as_str()),
         (Some("failed"), Some("The zip could not be read. Make it again and send it once more."))
     );
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whether_harbor_is_ready_is_said_to_anybody_and_nothing_else(pool: PgPool) {
+    let ask = async |from: &axum::Router| {
+        let asked = axum::http::Request::get("/v1/ready").body(axum::body::Body::empty()).unwrap();
+        let reply = tower::ServiceExt::oneshot(from.clone(), asked).await.unwrap();
+        let status = reply.status().as_u16();
+        (status, axum::body::to_bytes(reply.into_body(), 1000).await.unwrap())
+    };
+    let harbor = harbor::app::router(app(pool.clone()));
+    assert_eq!(ask(&harbor).await, (200, r#"{"ok":true}"#.into()));
+    pool.close().await;
+    // The answer is kept for some seconds, and another server has none yet.
+    assert_eq!(ask(&harbor).await.0, 200);
+    assert_eq!(ask(&harbor::app::router(app(pool))).await, (503, r#"{"ok":false}"#.into()));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

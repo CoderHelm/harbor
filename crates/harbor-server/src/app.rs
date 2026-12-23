@@ -24,7 +24,7 @@ use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps,
 use crate::signin::{self, Install};
 use crate::{
     billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people, plans,
-    providers, schedule, staff, updates, watch, web,
+    providers, ready, schedule, staff, updates, watch, web,
 };
 
 #[derive(Clone)]
@@ -266,6 +266,7 @@ struct Api;
 fn api() -> OpenApiRouter<App> {
     OpenApiRouter::with_openapi(Api::openapi())
         .routes(routes!(health))
+        .routes(routes!(ready::read))
         .routes(routes!(signin::options))
         .routes(routes!(signin::current, signin::sign_in, signin::sign_out))
         .routes(routes!(signin::begin))
@@ -542,7 +543,7 @@ struct Health {
 
 pub fn router(app: App) -> Router {
     let calls = app.may_call.clone();
-    dress(on(routes(), app), &calls)
+    dress(on(routes(), app).layer(axum::Extension(ready::Last::default())), &calls)
 }
 
 /// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
