@@ -370,7 +370,7 @@ async fn a_person_lets_go_of_a_page_and_a_key_does_not() -> Result<()> {
     let payments = w.payments(0).await?;
     let waits = payments.iter().find(|p| p["cause"] == "link").and_then(|p| p["id"].as_str()).unwrap_or_default();
     let let_go = Press::new(format!("/v1/payments/{waits}/let-go"), json!({ "looked_there": true, "reason": "It is not in the provider's records" }));
-    let key = w.key(&["billing.read", "billing.write", "billing.refund", "settings.manage"]).await?;
+    let key = w.key(&["billing.read", "billing.write", "settings.manage"]).await?;
     w.refused_to_a_key(&key, &let_go).await?;
     let who = w.sign_in().await?;
     w.minutes(11)?;

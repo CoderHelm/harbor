@@ -41,7 +41,7 @@ impl World {
         let path = format!("/v1/billing/accounts/{account}");
         let version = number(&self.get(&path).await?, "/version");
         let charge = json!({ "collect": "charge", "terms_days": null, "po_number": null });
-        self.post_version(0, "PATCH", &path, version, charge).await?.done().context("the company is to be charged")?;
+        self.post_version(FINANCE, "PATCH", &path, version, charge).await?.done().context("the company is to be charged")?;
 
         let kind = if method == "visa" { "card" } else { "bank" };
         self.open_page(&account, kind).await?;
@@ -78,7 +78,7 @@ impl World {
         if words.status == 200 {
             ask["agreed"] = words.done()?[kind]["version"].clone();
         }
-        let mut page = self.post(&format!("/v1/billing/accounts/{account}/methods"), ask).await?.done()?;
+        let mut page = self.at_the_desk(&format!("/v1/billing/accounts/{account}/methods"), ask).await?.done()?;
         for _ in 0..600 {
             if page["state"] != "asked" {
                 break;

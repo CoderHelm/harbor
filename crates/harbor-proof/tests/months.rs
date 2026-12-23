@@ -56,7 +56,7 @@ async fn a_bill_is_paid_in_parts() -> Result<()> {
     let (bill, today) = (w.bill_for(0).await?, w.today()?);
     let part = |amount: i64, days: u64| json!({ "amount_minor": amount, "due_on": today + Days::new(days) });
     let body = json!({ "parts": [part(4_300, 5), part(4_301, 10), part(PRICE - 8_601, 15)] });
-    w.post(&format!("/v1/invoices/{bill}/installments"), body).await?.done()?;
+    w.at_the_desk(&format!("/v1/invoices/{bill}/installments"), body).await?.done()?;
     w.days(7).await?;
     w.next(0, vec![Next::Refuse("12".into())]).await?;
     // It ends before the next month begins.
@@ -79,7 +79,7 @@ async fn a_debt_is_charged_once_whoever_asks() -> Result<()> {
     w.bill().await?;
     let id = debt(&w).await?["id"].as_str().unwrap_or_default().to_string();
     let path = format!("/v1/billing/debts/{id}/charge");
-    let (a, b) = tokio::join!(w.post(&path, Value::Null), w.post(&path, Value::Null));
+    let (a, b) = tokio::join!(w.at_the_desk(&path, Value::Null), w.at_the_desk(&path, Value::Null));
     a?.went()?;
     b?.went()?;
     w.days(9).await?;
@@ -95,8 +95,8 @@ async fn a_debt_with_a_charge_under_way_is_left_alone() -> Result<()> {
     w.bill().await?;
     let id = debt(&w).await?["id"].as_str().unwrap_or_default().to_string();
     let path = format!("/v1/billing/debts/{id}/charge");
-    w.post(&path, Value::Null).await?.went()?;
-    w.post(&path, Value::Null).await?.went()?;
+    w.at_the_desk(&path, Value::Null).await?.went()?;
+    w.at_the_desk(&path, Value::Null).await?.went()?;
     w.cash(0, PRICE).await?;
     w.nights_without_word(3).await?;
     w.days(6).await?;

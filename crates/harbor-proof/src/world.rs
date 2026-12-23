@@ -562,17 +562,7 @@ impl World {
             }
         }
         for n in 0..2 {
-            let given = [
-                "people.read",
-                "people.write",
-                "memberships.read",
-                "memberships.write",
-                "billing.read",
-                "billing.write",
-                "billing.refund",
-                "settings.manage",
-                "imports.run",
-            ];
+            let given = ["people.read", "people.write", "memberships.read", "billing.read", "billing.write", "settings.manage", "imports.run"];
             let name = format!("Desk {n}");
             let said = self.command(&[&["api-key", name.as_str()][..], &given[..]].concat()).await?;
             self.keys[n] = said.lines().last().context("no key was made")?.trim().to_string();
@@ -897,7 +887,7 @@ impl World {
         self.send(0, "GET", path, &[], None).await?.done()
     }
 
-    fn fresh_key() -> (&'static str, String) {
+    pub(crate) fn fresh_key() -> (&'static str, String) {
         ("idempotency-key", uuid::Uuid::new_v4().to_string())
     }
 
@@ -905,15 +895,22 @@ impl World {
         self.post_as(0, path, body).await
     }
 
+    /// What takes somebody who signed in, such as charging a card on file or changing what a payer owes.
+    pub async fn at_the_desk(&self, path: &str, body: Value) -> Result<Reply> {
+        self.post_as(FINANCE, path, body).await
+    }
+
     pub async fn post_as(&self, who: usize, path: &str, body: Value) -> Result<Reply> {
         let said = self.send(who, "POST", path, &[Self::fresh_key()], Some(body)).await?;
+        // A story would take this for one of Harbor's answers about the money, and go on without what it is about.
+        ensure!(who >= FINANCE || said.status != 403, "a key may not do this, so the story shows nothing: {} was answered {}", said.to, said.body);
         self.quiet().await?;
         Ok(said)
     }
 
-    /// The same from a program that never sends a key.
+    /// The same from a page that never sends the key of its press.
     pub async fn post_without_key(&self, path: &str, body: Value) -> Result<Reply> {
-        self.send(0, "POST", path, &[], Some(body)).await
+        self.send(FINANCE, "POST", path, &[], Some(body)).await
     }
 
     pub(crate) async fn post_version(&self, who: usize, method: &str, path: &str, version: i64, body: Value) -> Result<Reply> {
@@ -950,7 +947,7 @@ impl World {
         let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
         let id = list(&account["methods"]).iter().find(|m| string(m, "/label").ends_with(four)).map(|m| string(m, "/id"));
         let id = id.with_context(|| format!("{} has nothing ending {four}", self.told[n].name))?;
-        self.post(&format!("/v1/billing/methods/{id}"), json!({ "action": action })).await?.went()
+        self.at_the_desk(&format!("/v1/billing/methods/{id}"), json!({ "action": action })).await?.went()
     }
 
     /// Takes the usual card away and chooses no other.
@@ -964,7 +961,7 @@ impl World {
         let path = format!("/v1/billing/accounts/{}", self.account(n));
         let before = self.get(&path).await?["methods"].clone();
         let card = list(&before).iter().find(|m| string(m, "/label").ends_with(&format!("100{n}"))).context("the card is not there")?;
-        let said = self.post(&format!("/v1/billing/methods/{}", string(card, "/id")), json!({ "action": "remove" })).await?;
+        let said = self.at_the_desk(&format!("/v1/billing/methods/{}", string(card, "/id")), json!({ "action": "remove" })).await?;
         let why = said.body.to_string();
         ensure!(said.status == 409 && why.contains("still on its way"), "a card with an open charge could be removed: {} {why}", said.status);
         let after = self.get(&path).await?["methods"].clone();
@@ -985,7 +982,7 @@ impl World {
     /// Somebody bills a member for something that is no membership. Gives the bill.
     pub async fn rents_a_locker(&mut self, n: usize, amount: i64) -> Result<String> {
         let bill = json!({ "account_id": self.account(n), "lines": [{ "description": "Locker", "amount_minor": amount }] });
-        let bill = self.post("/v1/invoices", bill).await?.done()?;
+        let bill = self.at_the_desk("/v1/invoices", bill).await?.done()?;
         self.told[n].owed_besides += amount;
         Ok(string(&bill, "/id"))
     }
@@ -1058,13 +1055,13 @@ impl World {
     pub async fn pays_by_invoice(&mut self, n: usize) -> Result<()> {
         let path = format!("/v1/billing/accounts/{}", self.account(n));
         let version = number(&self.get(&path).await?, "/version");
-        self.post_version(0, "PATCH", &path, version, json!({ "collect": "invoice", "terms_days": 14, "po_number": null })).await?.done()?;
+        self.post_version(FINANCE, "PATCH", &path, version, json!({ "collect": "invoice", "terms_days": 14, "po_number": null })).await?.done()?;
         self.bar(n, "they pay by invoice from now on")
     }
 
     /// Sells a gift card on the member's bill and gives its code and the bill.
     pub async fn sell_gift_card(&mut self, n: usize, amount: i64) -> Result<(String, String)> {
-        let card = self.post("/v1/billing/gift-cards", json!({ "account_id": self.account(n), "amount_minor": amount, "how": "bill" })).await?.done()?;
+        let card = self.at_the_desk("/v1/billing/gift-cards", json!({ "account_id": self.account(n), "amount_minor": amount, "how": "bill" })).await?.done()?;
         self.told[n].owed_besides += amount;
         self.told[n].gifts_bought += amount;
         let (bill,): (String,) =
@@ -1073,7 +1070,7 @@ impl World {
     }
 
     pub async fn use_gift_card(&mut self, n: usize, bought_by: usize, code: &str, amount: i64) -> Result<()> {
-        self.post(&format!("/v1/billing/accounts/{}/gift-card", self.account(n)), json!({ "code": code })).await?.done()?;
+        self.at_the_desk(&format!("/v1/billing/accounts/{}/gift-card", self.account(n)), json!({ "code": code })).await?.done()?;
         self.told[n].gifts_used += amount;
         self.told[bought_by].gifts_spent += amount;
         Ok(())
@@ -1092,14 +1089,14 @@ impl World {
 
     /// Charges the stored method for a bill, as staff do with one press.
     pub async fn charge(&self, n: usize, amount: i64, invoice: Option<&str>) -> Result<Reply> {
-        self.post("/v1/payments", json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored", "invoice_id": invoice })).await
+        self.at_the_desk("/v1/payments", json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored", "invoice_id": invoice })).await
     }
 
     /// The same under this key, with more in the request or something else than usual.
     pub async fn charge_also(&self, n: usize, amount: i64, key: &str, also: Value) -> Result<Reply> {
         let mut body = json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored" });
         body.as_object_mut().context("no request")?.extend(also.as_object().context("nothing to add")?.clone());
-        let said = self.send(0, "POST", "/v1/payments", &[("idempotency-key", key.into())], Some(body)).await?;
+        let said = self.send(FINANCE, "POST", "/v1/payments", &[("idempotency-key", key.into())], Some(body)).await?;
         self.quiet().await?;
         Ok(said)
     }
@@ -1126,7 +1123,7 @@ impl World {
     /// Staff send an amount to a card reader for a member.
     pub async fn pay_at_reader(&self, reader: &str, n: usize, amount: i64) -> Result<Reply> {
         let mut said = self
-            .post(&format!("/v1/terminals/{reader}/payments"), json!({ "account_id": self.account(n), "amount_minor": amount, "invoice_id": null }))
+            .at_the_desk(&format!("/v1/terminals/{reader}/payments"), json!({ "account_id": self.account(n), "amount_minor": amount, "invoice_id": null }))
             .await?;
         if self.rented.is_some() && said.went()? {
             // The reader was asked by way of a queue, so how it went is known only now.
@@ -1148,7 +1145,7 @@ impl World {
             versions.push(i64::from(version));
         }
         let body = json!({ "other_id": self.told[gone].person, "other_version": versions[1], "take": [], "reason": "The same person" });
-        self.post_version(0, "POST", &format!("/v1/people/{}/merge", self.told[keep].person), versions[0], body).await?.went().inspect(|went| {
+        self.post_version(FINANCE, "POST", &format!("/v1/people/{}/merge", self.told[keep].person), versions[0], body).await?.went().inspect(|went| {
             if *went {
                 self.told[gone].gone_into = Some(keep);
             }

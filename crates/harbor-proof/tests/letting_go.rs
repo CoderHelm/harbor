@@ -112,7 +112,7 @@ async fn no_part_of_a_bill_is_charged_after_a_wrong_let_go() -> Result<()> {
     let (bill, today) = (w.bill_for(0).await?, w.today()?);
     let part = |amount: i64, days: u64| json!({ "amount_minor": amount, "due_on": today + Days::new(days) });
     let parts = json!({ "parts": [part(PART, 1), part(PART, 3), part(PRICE - 2 * PART, 5)] });
-    w.post(&format!("/v1/invoices/{bill}/installments"), parts).await?.done()?;
+    w.at_the_desk(&format!("/v1/invoices/{bill}/installments"), parts).await?.done()?;
     let paid = wrongly_let_go(&w, &reader, PART).await?;
     w.nights_without_word(1).await?;
     assert_eq!(taken(&w).await?, PART, "the part was charged by itself after it was paid at the reader");
@@ -329,7 +329,7 @@ async fn what_somebody_found_at_the_provider_is_paid_once() -> Result<()> {
         let paid = pays_unnoticed(&w, &reader, PRICE).await?;
         let number = if slip { "PSP9999999999999".to_string() } else { w.last_taken(0).await? };
         let press = found(&paid, Some(&number));
-        let key = w.key(&["billing.read", "billing.write", "billing.refund", "settings.manage"]).await?;
+        let key = w.key(&["billing.read", "billing.write", "settings.manage"]).await?;
         w.refused_to_a_key(&key, &press).await?;
         let who = w.sign_in().await?;
         w.minutes(11)?;

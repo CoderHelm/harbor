@@ -305,7 +305,7 @@ impl World {
             ];
         }
         for (path, body) in asks {
-            let said = self.post(&path, body).await?;
+            let said = self.send(0, "POST", &path, &[Self::fresh_key()], Some(body)).await?;
             ensure!(said.status == 403, "a key was not refused: {} was answered {}: {}", said.to, said.status, said.body);
         }
         Ok(())

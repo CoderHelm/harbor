@@ -119,7 +119,11 @@ impl World {
     pub async fn charge_at_the_older(&self, n: usize, amount: i64) -> Result<Value> {
         let from = self.now()?;
         let body = json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored" });
-        let ask = self.ask(0, "POST", "/v1/payments")?.header("x-api-key", &self.keys[0]).header("idempotency-key", uuid::Uuid::new_v4().to_string());
+        let ask = self
+            .ask(0, "POST", "/v1/payments")?
+            .header("cookie", self.signed_in(0).await?)
+            .header("x-harbor-request", "1")
+            .header("idempotency-key", uuid::Uuid::new_v4().to_string());
         let said = ask.json(&body).send().await?;
         let status = said.status().as_u16();
         let said = Reply { to: "POST /v1/payments at the older server".into(), status, body: said.json().await.unwrap_or(Value::Null) };
@@ -134,7 +138,11 @@ impl World {
         let from = self.now()?;
         self.bank(Event::AnswersWait { on: true }).await?;
         let body = json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored" });
-        let ask = self.ask(0, "POST", "/v1/payments")?.header("x-api-key", &self.keys[0]).header("idempotency-key", uuid::Uuid::new_v4().to_string());
+        let ask = self
+            .ask(0, "POST", "/v1/payments")?
+            .header("cookie", self.signed_in(0).await?)
+            .header("x-harbor-request", "1")
+            .header("idempotency-key", uuid::Uuid::new_v4().to_string());
         let press = tokio::spawn(ask.json(&body).send());
         for _ in 0..200 {
             if !self.asked_since(n, from).await?.is_empty() {

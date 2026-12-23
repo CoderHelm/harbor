@@ -78,6 +78,19 @@ impl World {
     /// With a link that works once. The first one ever becomes an administrator.
     async fn sign_in_as(&self, n: usize) -> Result<Person> {
         let (name, email) = AT_THE_DESK[n];
+        self.comes_in_with_a_link(name, email).await
+    }
+
+    /// Somebody whose role lets them do only this, who has just signed in.
+    pub async fn a_colleague_who_may(&self, may: &[&str]) -> Result<Person> {
+        let (name, email) = ("Front desk", "desk@example.com");
+        let role = self.at_the_desk("/v1/roles", json!({ "name": name, "about": "", "permissions": may })).await?.done()?;
+        let who = json!({ "name": name, "email": email, "way": "link", "roles": [{ "role_id": role["id"], "clubs": null }] });
+        self.at_the_desk("/v1/staff", who).await?.done()?;
+        self.comes_in_with_a_link(name, email).await
+    }
+
+    async fn comes_in_with_a_link(&self, name: &str, email: &str) -> Result<Person> {
         let said = self.command(&["sign-in-link", email, "--name", name]).await?;
         let token = said.lines().find_map(|l| l.split_once("/sign-in#")).context("there was no link")?.1.trim().to_string();
         let at = self.ask(0, "POST", "/v1/session")?.header("x-harbor-request", "1").json(&json!({ "token": token }));
@@ -165,6 +178,13 @@ impl World {
         let body = serde_json::from_slice(&said.bytes().await?).unwrap_or(Value::Null);
         self.quiet().await?;
         Ok(Reply { to: format!("{} {}", press.method, press.path), status, body })
+    }
+
+    /// Another program writes down the cash that a member handed over.
+    pub async fn takes_cash_with(&mut self, key: &str, n: usize, amount: i64) -> Result<()> {
+        self.press_with_key(key, &Press::cash(self.account(n), amount)).await?.done()?;
+        self.told[n].hand_in += amount;
+        Ok(())
     }
 
     pub async fn refused_to_a_key(&self, key: &str, press: &Press) -> Result<()> {
