@@ -58,8 +58,14 @@ pub const STORES: &[Store] = &[
     store("mail/", "Codes to sign in on their way out, by email address", Messages, "Seconds. A day at most", "Goes by itself"),
     store("payments/", "Questions to a payment provider, and its answers", Money, "Seconds. 15 days at most", "Goes by itself"),
     store("directory/", "Questions to a directory of staff, and its answers", Purpose::Staff, "Seconds. A day at most", "Not about members"),
-    store("seals/", "Prints of the audit log", Log, "7 years", "Not changed. It holds no names"),
-    store("privacy/", "The ids of everybody who was erased, for a database that is put back", Privacy, "For good", "Added to"),
+    store(
+        "seals/",
+        "Prints of the audit log",
+        Log,
+        "7 years",
+        "Not changed. The first print over lines that something was taken out of stays, because the prints after it are made from it. It is made of all lines of a stretch together and holds no words",
+    ),
+    store("documents/erased/", "The ids of everybody who was erased, for a database that is put back", Privacy, "For good", "Added to"),
     store("copies/", "Copies of a team on a hosted server", Teams, "30 days", "Not changed. The person is erased again when a copy is put back"),
     store(
         "",

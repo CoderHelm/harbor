@@ -271,6 +271,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             if let Some(base) = teams {
                 return serve_teams(app, &store, &base, sign_up, &listen).await;
             }
+            harbor::privacy::erase::again(&app).await?;
             // A load cut off by a stop carries on where it was.
             let left: Vec<(uuid::Uuid, String)> =
                 sqlx::query_as("SELECT id, state FROM platform.import_batch WHERE state IN ('checking', 'loading')").fetch_all(&app.pool).await?;

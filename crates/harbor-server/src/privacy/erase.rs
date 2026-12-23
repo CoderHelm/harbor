@@ -20,8 +20,12 @@ use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::keeping::words;
 
-/// Where the ids of everybody who was erased are, outside the database.
-pub const LIST: &str = "privacy/erased/";
+/// The ids of everybody who was erased, outside the database. Ids and nothing else.
+pub const LIST: &str = "documents/erased/people.json";
+
+async fn listed(app: &App) -> Result<Vec<Uuid>> {
+    Ok(app.files.get(LIST).await?.map(|bytes| serde_json::from_slice(&bytes)).transpose()?.unwrap_or_default())
+}
 
 /// Something that has to be settled first.
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -353,6 +357,12 @@ async fn other_systems(db: &mut PgConnection, erasure: Uuid, ids: &[Uuid]) -> sq
 
 /// Erases one person that a second member of staff agreed to, and then lets go of the files.
 pub async fn run(app: &App, erasure: Uuid) -> Result<()> {
+    now(app, erasure).await?;
+    finish(app).await?;
+    crate::seal::store_cuts(app).await
+}
+
+async fn now(app: &App, erasure: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let person: Option<(Uuid, Value, bool)> = sqlx::query_as(
         "SELECT person_id, agreed_by, again FROM privacy.erasure WHERE id = $1 AND agreed_at IS NOT NULL AND done_at IS NULL AND stopped_at IS NULL FOR UPDATE",
@@ -388,11 +398,8 @@ pub async fn run(app: &App, erasure: Uuid) -> Result<()> {
         }
         // Papers whose day has come go now, and the others on theirs.
         app.start(Job::Keep).await?;
-    } else {
-        drop(tx);
     }
-    finish(app).await?;
-    crate::seal::store_cuts(app).await
+    Ok(())
 }
 
 /// A place in a class is free again.
@@ -407,16 +414,22 @@ async fn places(app: &App, session: Uuid) -> Result<()> {
 
 /// What is left to do outside the database: the list of ids, and files that go. Whatever fails is tried again each day.
 pub async fn finish(app: &App) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key("the list of who was erased")).execute(&mut *tx).await?;
     let new: Vec<(Uuid, Vec<Uuid>)> =
         sqlx::query_as("SELECT id, privacy.ids_of(person_id) FROM privacy.erasure WHERE done_at IS NOT NULL AND listed_at IS NULL ORDER BY id")
-            .fetch_all(&app.pool)
+            .fetch_all(&mut *tx)
             .await?;
-    for (erasure, ids) in new {
-        for id in ids {
-            app.files.put(&format!("{LIST}{id}.json"), serde_json::to_vec(&json!({ "id": id }))?).await?;
-        }
-        sqlx::query("UPDATE privacy.erasure SET listed_at = now() WHERE id = $1").bind(erasure).execute(&app.pool).await?;
+    if !new.is_empty() {
+        let mut list = listed(app).await?;
+        list.extend(new.iter().flat_map(|(_, ids)| ids));
+        list.sort();
+        list.dedup();
+        app.files.put(LIST, serde_json::to_vec(&list)?).await?;
+        let done: Vec<Uuid> = new.iter().map(|n| n.0).collect();
+        sqlx::query("UPDATE privacy.erasure SET listed_at = now() WHERE id = ANY($1)").bind(done).execute(&mut *tx).await?;
     }
+    tx.commit().await?;
     let files: Vec<String> =
         sqlx::query_scalar("SELECT object_key FROM privacy.file_to_go ORDER BY tried_at NULLS FIRST, object_key LIMIT 5000").fetch_all(&app.pool).await?;
     for key in files {
@@ -437,8 +450,9 @@ pub async fn finish(app: &App) -> Result<()> {
 }
 
 /// Erases everybody again who was erased and is here again, because the database was put back to an earlier time.
+/// Done before anything is answered: when the program starts, and before a team that was put back is opened.
 pub async fn again(app: &App) -> Result<usize> {
-    let listed: Vec<Uuid> = app.files.list(LIST).await?.iter().filter_map(|k| k.strip_prefix(LIST)?.strip_suffix(".json")?.parse().ok()).collect();
+    let listed = listed(app).await?;
     if listed.is_empty() {
         return Ok(0);
     }
@@ -461,7 +475,13 @@ pub async fn again(app: &App) -> Result<usize> {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        run(app, erasure).await?;
+        now(app, erasure).await?;
+    }
+    // Their files can wait for the daily work. The person cannot.
+    if !back.is_empty()
+        && let Err(e) = finish(app).await
+    {
+        tracing::error!(error = %e, "files of erased people are still there");
     }
     Ok(back.len())
 }

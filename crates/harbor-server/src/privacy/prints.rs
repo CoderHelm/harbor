@@ -27,36 +27,36 @@ fn plain(text: &str) -> String {
 }
 
 /// One thing a person can be known by again.
-pub enum Known<'a> {
+pub enum Trace<'a> {
     OldId { system: &'a str, value: &'a str },
     Email(&'a str),
     Phone(&'a str),
     Name { first: &'a str, last: &'a str, born: &'a str },
 }
 
-impl Known<'_> {
+impl Trace<'_> {
     fn kind(&self) -> &'static str {
         match self {
-            Known::OldId { .. } => "old_id",
-            Known::Email(_) => "email",
-            Known::Phone(_) => "phone",
-            Known::Name { .. } => "name",
+            Trace::OldId { .. } => "old_id",
+            Trace::Email(_) => "email",
+            Trace::Phone(_) => "phone",
+            Trace::Name { .. } => "name",
         }
     }
 
     fn text(&self) -> Option<String> {
         let text = match self {
-            Known::OldId { system, value } => format!("{}\n{}", plain(system), value.trim()),
-            Known::Email(value) => plain(value),
+            Trace::OldId { system, value } => format!("{}\n{}", plain(system), value.trim()),
+            Trace::Email(value) => plain(value),
             // The last digits, so that a number is the same with and without its country.
-            Known::Phone(value) => {
+            Trace::Phone(value) => {
                 let digits: Vec<char> = value.chars().filter(char::is_ascii_digit).collect();
                 if digits.len() < 7 {
                     return None;
                 }
                 digits[digits.len().saturating_sub(9)..].iter().collect()
             }
-            Known::Name { first, last, born } => format!("{}\n{}\n{}", plain(first), plain(last), born.trim()),
+            Trace::Name { first, last, born } => format!("{}\n{}\n{}", plain(first), plain(last), born.trim()),
         };
         (!text.trim().is_empty()).then_some(text)
     }
@@ -85,9 +85,9 @@ pub async fn keep(db: &mut PgConnection, erasure: Uuid, ids: &[Uuid]) -> sqlx::R
     .await?;
     let known = old
         .iter()
-        .map(|(system, value)| Known::OldId { system, value })
-        .chain(reach.iter().map(|(kind, value)| if kind == "email" { Known::Email(value) } else { Known::Phone(value) }))
-        .chain(names.iter().map(|(first, last, born)| Known::Name { first, last, born }));
+        .map(|(system, value)| Trace::OldId { system, value })
+        .chain(reach.iter().map(|(kind, value)| if kind == "email" { Trace::Email(value) } else { Trace::Phone(value) }))
+        .chain(names.iter().map(|(first, last, born)| Trace::Name { first, last, born }));
     for k in known {
         let Some(text) = k.text() else { continue };
         sqlx::query("INSERT INTO privacy.print (print, erasure_id, kind) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
@@ -117,7 +117,7 @@ impl Erased {
         self.prints.is_empty()
     }
 
-    pub fn knows(&self, known: &Known<'_>) -> bool {
+    pub fn knows(&self, known: &Trace<'_>) -> bool {
         !self.prints.is_empty() && known.text().is_some_and(|text| self.prints.contains(&print(&self.key, known.kind(), &text)))
     }
 }
@@ -128,15 +128,15 @@ mod tests {
 
     #[test]
     fn a_person_is_known_again_however_it_is_written() {
-        let same = |a: Known<'_>, b: Known<'_>| a.text() == b.text();
-        assert!(same(Known::Email(" Dana@Example.com "), Known::Email("dana@example.com")));
-        assert!(same(Known::Phone("+1 (555) 010-7788"), Known::Phone("555 010 7788")));
+        let same = |a: Trace<'_>, b: Trace<'_>| a.text() == b.text();
+        assert!(same(Trace::Email(" Dana@Example.com "), Trace::Email("dana@example.com")));
+        assert!(same(Trace::Phone("+1 (555) 010-7788"), Trace::Phone("555 010 7788")));
         assert!(same(
-            Known::Name { first: "Dana", last: "Saltmarsh  Reed", born: "1980-01-02" },
-            Known::Name { first: "DANA", last: "saltmarsh reed", born: "1980-01-02" }
+            Trace::Name { first: "Dana", last: "Saltmarsh  Reed", born: "1980-01-02" },
+            Trace::Name { first: "DANA", last: "saltmarsh reed", born: "1980-01-02" }
         ));
-        assert!(!same(Known::OldId { system: "old", value: "1" }, Known::OldId { system: "other", value: "1" }));
-        assert!(Known::Phone("112").text().is_none() && Known::Email(" ").text().is_none());
+        assert!(!same(Trace::OldId { system: "old", value: "1" }, Trace::OldId { system: "other", value: "1" }));
+        assert!(Trace::Phone("112").text().is_none() && Trace::Email(" ").text().is_none());
         assert_ne!(print(b"k", "email", "a"), print(b"l", "email", "a"));
         assert_ne!(print(b"k", "email", "a"), print(b"k", "phone", "a"));
     }

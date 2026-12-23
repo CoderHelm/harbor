@@ -31,7 +31,7 @@ pub enum Files {
 /// What a place may keep. Everything that leaves Harbor leaves as a file of another kind,
 /// such as `events/`, `outgoing/` or `payments/asks/`, so nothing can leave a place. The last is where the
 /// pretend payment provider keeps its books.
-pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos", "images", "documents", "privacy", "payments/demo"];
+pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos", "images", "documents", "payments/demo"];
 
 /// What a team may keep. The ones from `events` on are read by functions that know the team from the
 /// place in the store, so what a team writes there can only ever be its own. The last is where its signed
@@ -44,7 +44,6 @@ pub(crate) const TEAM_KINDS: &[&str] = &[
     "photos",
     "images",
     "documents",
-    "privacy",
     "events",
     "outgoing",
     "sent",

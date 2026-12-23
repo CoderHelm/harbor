@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{PgConnection, PgPool};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OnceCell};
 use uuid::Uuid;
 
 use self::address::{Base, Host};
@@ -125,6 +125,8 @@ struct Open {
     pool: PgPool,
     files: Files,
     renewed: Instant,
+    /// Set once it is known that nobody is in it again who was erased.
+    looked: Arc<OnceCell<()>>,
 }
 
 /// Every team, opened a few at a time.
@@ -220,9 +222,9 @@ impl Teams {
 
     /// Harbor for one team: its database, its files, its sign-in, its secrets.
     pub async fn app(&self, team: Arc<Team>) -> Result<App> {
-        let (pool, files) = self.pool(&team).await?;
+        let (pool, files, looked) = self.pool(&team).await?;
         let directory = self.parts.directory.as_ref().map(|d| Arc::new(d.of_team(team.id)));
-        Ok(App {
+        let app = App {
             pool,
             files,
             sign_in: Arc::new(team.sign_in.clone()),
@@ -231,10 +233,13 @@ impl Teams {
             place: None,
             team: Some(team),
             ..self.parts.main.clone()
-        })
+        };
+        // A whole server can be put back to an earlier time. Whoever was erased since goes before anything is answered.
+        looked.get_or_try_init(|| async { crate::privacy::erase::again(&app).await.map(drop) }).await?;
+        Ok(app)
     }
 
-    async fn pool(&self, team: &Team) -> Result<(PgPool, Files)> {
+    async fn pool(&self, team: &Team) -> Result<(PgPool, Files, Arc<OnceCell<()>>)> {
         let mut open = self.open.lock().await;
         // A team that was put back has another database than before.
         open.retain(|o| o.team != team.id || o.database == team.database);
@@ -244,7 +249,7 @@ impl Teams {
                 found.pool.set_connect_options(self.options(team).await?);
                 found.renewed = Instant::now();
             }
-            let it = (found.pool.clone(), found.files.clone());
+            let it = (found.pool.clone(), found.files.clone(), found.looked.clone());
             open.push(found);
             return Ok(it);
         }
@@ -254,8 +259,16 @@ impl Teams {
         }
         let pool = checked(db::options(self.parts.connections), &team.database).connect_lazy_with(self.options(team).await?);
         let files = Files::Within { files: Box::new((self.parts.files_of)(team.id).await?), place: team.id.to_string(), kinds: TEAM_KINDS };
-        open.push(Open { team: team.id, database: team.database.clone(), pool: pool.clone(), files: files.clone(), renewed: Instant::now() });
-        Ok((pool, files))
+        let looked = Arc::<OnceCell<()>>::default();
+        open.push(Open {
+            team: team.id,
+            database: team.database.clone(),
+            pool: pool.clone(),
+            files: files.clone(),
+            renewed: Instant::now(),
+            looked: looked.clone(),
+        });
+        Ok((pool, files, looked))
     }
 
     async fn options(&self, team: &Team) -> anyhow::Result<PgConnectOptions> {

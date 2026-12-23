@@ -154,7 +154,7 @@ async fn erasing_leaves_nothing_behind(pool: PgPool) {
 
     let left: Vec<String> = files_of(&app).into_iter().filter(|(name, text)| name.contains(ADA) || text.contains(ADA)).map(|f| f.0).collect();
     assert_eq!(left, [format!("documents/{ADA}.pdf")], "only the signed paper is still in the files");
-    assert!(files_of(&app).iter().any(|(name, _)| *name == format!("privacy/erased/{ada}.json")), "the id is on the list outside the database");
+    assert!(files_of(&app).iter().any(|(name, text)| name == erase::LIST && text.contains(&ada.to_string())), "the id is on the list outside the database");
     let log = String::from_utf8_lossy(&lines.0.lock().unwrap()).into_owned();
     assert!(!log.contains(ADA), "in the log: {:?}", log.lines().find(|l| l.contains(ADA)));
 
@@ -318,7 +318,7 @@ async fn a_database_that_was_put_back_forgets_them_again(pool: PgPool) {
     let p = place(pool).await;
     held::write_down(&p.app.pool).await.unwrap();
     assert_eq!(erase::again(&p.app).await.unwrap(), 0);
-    p.app.files.put(&format!("{}{}.json", erase::LIST, p.ada), b"{}".to_vec()).await.unwrap();
+    p.app.files.put(erase::LIST, json!([p.ada]).to_string().into_bytes()).await.unwrap();
     // Also when a bill of theirs is open again in the older database.
     let pays = account(&p.app.pool, p.ada, p.club).await;
     owe(&p.app.pool, pays, 4_200).await;

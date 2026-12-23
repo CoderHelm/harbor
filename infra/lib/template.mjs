@@ -352,7 +352,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
       // A person's export and the seals read here. What is past its time is deleted here, and the storage refuses the rest.
       allow("s3:GetObject", s3("files", "/documents/*")), allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/seals/*")),
       allow(["s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"], s3("kept", "/documents/signed/*")),
-      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/*")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/sent/*"))],
+      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/*")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/sent/*")),
+      // What goes with a person who is erased.
+      allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/outgoing/*"), s3("files", "/documents/photos/*")])],
     forMany: asATeam,
   });
   // A club sends from any address it has proved. Teams share the one this server has, and its name is the only one it can use.

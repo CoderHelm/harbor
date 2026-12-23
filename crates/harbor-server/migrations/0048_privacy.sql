@@ -229,7 +229,7 @@ DECLARE t record;
 BEGIN
   FOR t IN SELECT k.conrelid::regclass AS name, string_agg(DISTINCT quote_literal(a.attname), ', ') AS columns, string_agg(DISTINCT quote_ident(a.attname), ', ') AS plain
     FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
-    WHERE k.contype = 'f' AND k.confrelid = 'people.person'::regclass AND cardinality(k.conkey) = 1 AND k.conparentid = 0 AND n.nspname <> 'privacy' AND k.conrelid <> 'people.person'::regclass
+    WHERE k.contype = 'f' AND k.confrelid = 'people.person'::regclass AND cardinality(k.conkey) = 1 AND k.conparentid = 0 AND k.conrelid NOT IN ('people.person'::regclass, 'privacy.erasure'::regclass) AND NOT (n.nspname = 'privacy' AND c.relname = 'request') AND k.conrelid <> 'people.person'::regclass
     GROUP BY 1 LOOP
     EXECUTE format('CREATE OR REPLACE TRIGGER not_erased BEFORE INSERT OR UPDATE OF %s ON %s FOR EACH ROW EXECUTE FUNCTION privacy.not_erased(%s)', t.plain, t.name, t.columns);
   END LOOP;

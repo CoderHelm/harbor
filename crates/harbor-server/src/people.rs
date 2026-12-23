@@ -81,7 +81,7 @@ const MATCHES: &str = "
     OR ($2::text IS NOT NULL AND p.id IN (SELECT person_id FROM people.person_contact WHERE kind = 'phone' AND value LIKE $2 AND ended_at IS NULL))
     OR p.id IN (SELECT person_id FROM people.person_external_ref WHERE lower(value) = $3)
     OR p.id::text = $3 OR p.id = (SELECT merged_into FROM people.person WHERE id::text = $3))
-  AND p.merged_into IS NULL
+  AND p.merged_into IS NULL AND p.erased_at IS NULL
   AND people.at_clubs(p.id, $6::uuid[])
   AND ($4::uuid IS NULL OR p.home_club_id = $4)
   AND ($5::text IS NULL
