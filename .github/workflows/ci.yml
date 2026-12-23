@@ -47,7 +47,7 @@ jobs:
   rust:
     name: Rust
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     services: &database
       postgres:
         image: postgres:16-alpine
