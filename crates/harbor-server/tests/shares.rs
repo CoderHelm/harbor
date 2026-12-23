@@ -61,7 +61,10 @@ fn agrees(i: &Import) -> bool {
 async fn desk(app: &App) -> World {
     let club = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&app.pool).await.unwrap();
     let w = World { app: app.clone(), pool: app.pool.clone(), desk: with_person(app, EVERYTHING).await, club, accounts: vec![] };
-    w.set(json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })).await;
+    let there: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.provider_account)").fetch_one(&app.pool).await.unwrap();
+    if !there {
+        w.set(json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })).await;
+    }
     w
 }
 
@@ -246,7 +249,7 @@ async fn a_part_somebody_changed_in_harbor_stays(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_agreement_bills_what_the_files_say(pool: PgPool) {
     let app = app(pool.clone());
-    let done = load(&app, &files("ada", Some("S1,M1,,quayside,percent,,,33.33\n"))).await;
+    let done = load(&app, &files("ada", Some("S1,M1,,quayside,percent,,,33.33\nS2,M1,ada,,rest,,,\n"))).await;
     assert!(agrees(&done), "{:?}", done.reconcile);
     let agreements: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships.membership_share").fetch_one(&pool).await.unwrap();
     assert_eq!(agreements, 1);

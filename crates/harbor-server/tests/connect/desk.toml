@@ -4,13 +4,13 @@ engine = "postgres"
 look_back_minutes = 1440
 
 [fresh]
-select = "SELECT max(finished) FROM desk.refreshes"
+select = "SELECT max(finished) FROM frontdesk.refreshes"
 at_most_minutes = 180
 
 [files.clubs]
 select = """
 SELECT site_no AS id, title AS name, clock AS time_zone, 'USD' AS currency, 'US' AS country
-FROM desk.sites
+FROM frontdesk.sites
 """
 
 [files.people]
@@ -21,23 +21,23 @@ SELECT no AS id,
   born AS birth_date,
   regular_site AS home_club_id,
   touched AS _changed
-FROM desk.folk
+FROM frontdesk.folk
 """
 days = { birth_date = "America/New_York" }
 
 [files.contacts]
 select = """
 SELECT 'mail-' || no AS id, no AS person_id, 'email' AS kind, lower(mail) AS value, true AS is_primary, touched AS _changed
-FROM desk.folk WHERE mail IS NOT NULL
+FROM frontdesk.folk WHERE mail IS NOT NULL
 UNION ALL
 SELECT 'mobile-' || no, no, 'phone', mobile, true, touched
-FROM desk.folk WHERE mobile IS NOT NULL
+FROM frontdesk.folk WHERE mobile IS NOT NULL
 """
 
 [files.plans]
 select = """
 SELECT sku AS id, label AS name, CASE cycle WHEN 'MON' THEN 'monthly' WHEN 'ANN' THEN 'yearly' END AS billing_cadence
-FROM desk.products
+FROM frontdesk.products
 """
 
 [files.memberships]
@@ -45,34 +45,34 @@ select = """
 SELECT no AS id, sku AS plan_id, site_no AS club_id, holder AS payer_person_id,
   CASE status WHEN 1 THEN 'active' WHEN 9 THEN 'ended' END AS state,
   begins AS starts_on, finishes AS ends_on, '2030-01-31' AS billed_through, cents AS amount, 'USD' AS currency, touched AS _changed
-FROM desk.agreements
+FROM frontdesk.agreements
 """
 clocks = { starts_on = "UTC", ends_on = "UTC" }
 days = { starts_on = "America/New_York", ends_on = "America/New_York" }
 minor = ["amount"]
 
 [files.companies]
-select = "SELECT firm_no AS id, title AS name, 'invoice' AS collect, days_to_pay AS terms_days FROM desk.firms"
+select = "SELECT firm_no AS id, title AS name, 'invoice' AS collect, days_to_pay AS terms_days FROM frontdesk.firms"
 
 [files.membership_payers]
 select = """
 SELECT no AS id, agreement AS membership_id, folk_no AS person_id, firm_no AS company_id,
   CASE part WHEN 'SUM' THEN 'amount' WHEN 'PCT' THEN 'percent' WHEN 'REST' THEN 'rest' END AS pays,
   cents AS amount, CASE part WHEN 'SUM' THEN 'USD' END AS currency, hundredths AS percent
-FROM desk.sharing
+FROM frontdesk.sharing
 """
 minor = ["amount"]
 
 [files.membership_people]
-select = "SELECT 'holder-' || no AS id, no AS membership_id, holder AS person_id, 'holder' AS role, touched AS _changed FROM desk.agreements"
+select = "SELECT 'holder-' || no AS id, no AS membership_id, holder AS person_id, 'holder' AS role, touched AS _changed FROM frontdesk.agreements"
 
 [files.balances]
 select = """
 WITH owed AS (
-  SELECT folk_no, site_no, sum(cents) AS cents FROM desk.entries WHERE NOT voided GROUP BY folk_no, site_no HAVING sum(cents) <> 0
+  SELECT folk_no, site_no, sum(cents) AS cents FROM frontdesk.entries WHERE NOT voided GROUP BY folk_no, site_no HAVING sum(cents) <> 0
 )
 SELECT folk_no || '-' || site_no AS id, folk_no AS person_id, site_no AS club_id, cents AS amount, 'USD' AS currency,
-  (SELECT max(finished) FROM desk.refreshes) AS as_of
+  (SELECT max(finished) FROM frontdesk.refreshes) AS as_of
 FROM owed
 """
 days = { as_of = "America/New_York" }
@@ -80,13 +80,13 @@ minor = ["amount"]
 
 [[checks]]
 file = "people"
-select = "SELECT count(*) FROM desk.folk"
+select = "SELECT count(*) FROM frontdesk.folk"
 
 [[checks]]
 file = "membership_payers"
-select = "SELECT count(*) FROM desk.sharing"
+select = "SELECT count(*) FROM frontdesk.sharing"
 
 [[checks]]
 file = "memberships"
 sum = "amount"
-select = "SELECT sum(cents) FROM desk.agreements"
+select = "SELECT sum(cents) FROM frontdesk.agreements"
