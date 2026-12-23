@@ -484,6 +484,15 @@
             }
           },
           {
+            "name": "time_zone",
+            "in": "query",
+            "description": "Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "at_least_minor",
             "in": "query",
             "required": false,
@@ -647,6 +656,15 @@
             }
           },
           {
+            "name": "time_zone",
+            "in": "query",
+            "description": "Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "at_least_minor",
             "in": "query",
             "required": false,
@@ -720,6 +738,15 @@
             "in": "query",
             "description": "Such as \"who cancelled Wren Holt's membership\".",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "time_zone",
+            "in": "query",
+            "description": "Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -15108,6 +15135,13 @@
               "null"
             ],
             "description": "With `subject_id`: `membership`, `session`, `booking`, `staff_user`, `role`, `api_key` and so on."
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs."
           },
           "to": {
             "type": [

@@ -81,6 +81,19 @@ async fn questions_are_answered_with_a_name_and_a_time(pool: PgPool) {
     assert_eq!((said["missed"].clone(), entries(&said["page"])[0]["subject_id"].clone()), (json!([]), json!(priya)));
     assert_eq!(titles(&said["page"]), ["Invited Priya Shah"]);
 
+    // One clock for the answer and its days, when one is asked for.
+    let at: chrono::DateTime<chrono::Utc> = serde_json::from_value(entries(&said["page"])[0]["occurred_at"].clone()).unwrap();
+    let there = at.with_timezone(&chrono_tz::Asia::Tokyo);
+    let there = (there.format("%Y-%m-%d at %H:%M").to_string(), there.date_naive());
+    let said = h.admin.get("/v1/audit-log/ask?q=who+gave+Priya+access&time_zone=Asia/Tokyo").await.body;
+    assert!(said["answer"].as_str().unwrap().ends_with(&there.0), "{said}");
+    let on = async |day: chrono::NaiveDate| {
+        h.admin.get(&format!("/v1/audit-log?subject_id={priya}&subject_type=staff_user&from={day}&to={day}&time_zone=Asia/Tokyo")).await.body
+    };
+    assert_eq!(titles(&on(there.1).await), ["Invited Priya Shah"]);
+    assert!(entries(&on(there.1.pred_opt().unwrap()).await).is_empty());
+    assert_eq!(h.admin.get("/v1/audit-log?from=2030-01-01&time_zone=Tidewater").await.status, 422);
+
     // What was not understood is named, and the rest still counts.
     let said = h.ask("what did grace do today with zebras").await;
     assert!(said["missed"].to_string().contains("zebras"), "{said}");

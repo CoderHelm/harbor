@@ -170,7 +170,7 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
       </div>
       {r.money.length > 0 && (
         <Section title="Money, in your files and in Harbor">
-          <div className="scroll"><table className="headed">
+          <div className="scroll"><table className="headed agrees">
             <thead><tr><th scope="col">Club</th><th scope="col" className="right">Your files</th><th scope="col" className="right">Harbor</th><th scope="col"><span className="hidden">Result</span></th></tr></thead>
             <tbody>
               {r.money.map((m, n) => (

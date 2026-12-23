@@ -93,6 +93,8 @@ pub struct AuditFind {
     pub from: Option<NaiveDate>,
     /// The last day.
     pub to: Option<NaiveDate>,
+    /// Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs.
+    pub time_zone: Option<String>,
     pub at_least_minor: Option<i64>,
     pub at_most_minor: Option<i64>,
     /// The lines one line stands for.
@@ -440,8 +442,11 @@ pub(crate) async fn newest(db: &mut PgConnection, person: Uuid, actions: &[&str]
     Ok(rows(db, &ids).await?.into_iter().map(entry).collect())
 }
 
-/// The time zone most of the clubs are in, for days that are asked for without a club.
-pub(super) async fn zone(db: &mut PgConnection, club: Option<Uuid>, clubs: Option<&[Uuid]>) -> Result<Tz> {
+/// The time zone that was asked for, or else the one most of the clubs are in.
+pub(super) async fn zone(db: &mut PgConnection, asked: Option<&str>, club: Option<Uuid>, clubs: Option<&[Uuid]>) -> Result<Tz> {
+    if let Some(name) = asked {
+        return name.parse().map_err(|_| Error::invalid("time_zone", "Send a time zone such as America/New_York."));
+    }
     let name: Option<String> = sqlx::query_scalar(
         "SELECT time_zone FROM platform.club WHERE ($1::uuid IS NULL OR id = $1) AND ($2::uuid[] IS NULL OR id = ANY($2)) GROUP BY time_zone ORDER BY count(*) DESC, time_zone LIMIT 1",
     )
@@ -450,6 +455,11 @@ pub(super) async fn zone(db: &mut PgConnection, club: Option<Uuid>, clubs: Optio
     .fetch_optional(db)
     .await?;
     name.as_deref().map_or(Ok(chrono_tz::UTC), time::zone)
+}
+
+/// A line is told by the clock of its own club, unless one clock was asked for.
+pub(super) fn clock(asked: Option<&str>, line: &AuditEntry, home: Tz) -> Result<Tz> {
+    line.time_zone.as_deref().filter(|_| asked.is_none()).map_or(Ok(home), time::zone)
 }
 
 fn split(what: &str) -> Vec<&str> {
@@ -481,7 +491,7 @@ pub(super) async fn page(db: &mut PgConnection, caller: &Caller, mut q: AuditFin
     };
     let mut span = (None, None);
     if q.from.is_some() || q.to.is_some() {
-        let zone = zone(db, q.club_id, caller.any_clubs().as_deref()).await?;
+        let zone = zone(db, q.time_zone.as_deref(), q.club_id, caller.any_clubs().as_deref()).await?;
         span = (q.from.map(|d| time::span(zone, d, d).0), q.to.map(|d| time::span(zone, d, d).1));
     }
     let limit = q.limit.unwrap_or(50).clamp(1, most);
@@ -513,14 +523,14 @@ pub async fn download(State(app): State<App>, caller: Caller, Query(mut q): Quer
     out.write_record(["time", "time_zone", "by", "from", "what", "details", "reason", "club", "times", "stands_for", "action", "id"]).map_err(broken)?;
     // A value starting like a formula would run when the file is opened in a spreadsheet.
     let plain = |v: String| if v.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{v}") } else { v };
-    let home = zone(&mut db, q.club_id, caller.any_clubs().as_deref()).await?;
+    let home = zone(&mut db, q.time_zone.as_deref(), q.club_id, caller.any_clubs().as_deref()).await?;
     (q.limit, q.after) = (Some(1000), None);
     let mut lines = 0;
     loop {
         let page = page(&mut db, &caller, q.clone(), 1000).await?;
         for e in page.entries {
             lines += 1;
-            let zone = e.time_zone.as_deref().map_or(Ok(home), time::zone)?;
+            let zone = clock(q.time_zone.as_deref(), &e, home)?;
             let count = |n: Option<i32>| n.map(|n| n.to_string()).unwrap_or_default();
             out.write_record([
                 time::local(zone, e.occurred_at).format("%Y-%m-%d %H:%M:%S").to_string(),

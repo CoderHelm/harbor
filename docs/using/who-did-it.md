@@ -39,7 +39,7 @@ Under the field are the filters your question was turned into: who, to whom, wha
 
 ## Read a line
 
-A line is one sentence, such as **Cancelled the All Clubs membership of Wren Holt**. Below it are what changed, what it was before, and the reason if one was asked for. Times are those of the club.
+A line is one sentence, such as **Cancelled the All Clubs membership of Wren Holt**. Below it are what changed, what it was before, and the reason if one was asked for. Every time in the list goes by one clock, which is named beside **When**. That is the clock of the club chosen at the top, or your own with **All clubs**. When the club of a line has another clock, its time stands below the sentence.
 
 Many changes made at once are one line. Press **Show all** to see each of them.
 

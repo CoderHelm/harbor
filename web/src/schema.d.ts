@@ -4701,6 +4701,8 @@ export interface components {
             subject_id?: string | null;
             /** @description With `subject_id`: `membership`, `session`, `booking`, `staff_user`, `role`, `api_key` and so on. */
             subject_type?: string | null;
+            /** @description Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs. */
+            time_zone?: string | null;
             /**
              * Format: date
              * @description The last day.
@@ -10666,6 +10668,8 @@ export interface operations {
                 from?: string;
                 /** @description The last day. */
                 to?: string;
+                /** @description Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs. */
+                time_zone?: string;
                 at_least_minor?: number;
                 at_most_minor?: number;
                 /** @description The lines one line stands for. */
@@ -10723,6 +10727,8 @@ export interface operations {
                 from?: string;
                 /** @description The last day. */
                 to?: string;
+                /** @description Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs. */
+                time_zone?: string;
                 at_least_minor?: number;
                 at_most_minor?: number;
                 /** @description The lines one line stands for. */
@@ -10752,6 +10758,8 @@ export interface operations {
             query: {
                 /** @description Such as "who cancelled Wren Holt's membership". */
                 q: string;
+                /** @description Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs. */
+                time_zone?: string;
             };
             header?: never;
             path?: never;

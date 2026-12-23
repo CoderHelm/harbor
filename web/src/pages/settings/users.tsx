@@ -6,7 +6,7 @@ import { useClub } from "../../club";
 import { many, moment } from "../../format";
 import { may, useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
-import { History } from "../history";
+import { History, useClock } from "../history";
 import { Email } from "./email";
 import { Beside, Changes, changes, type Club, complete, type Grant, GrantEditor, type Role, type Staff, useClubs, useOptions, useRoles, useStaff, when } from "./parts";
 import { shortClubs } from "./rights";
@@ -107,6 +107,7 @@ export function User() {
 const states: Record<string, string> = { active: "Active", invited: "Invited, and has not signed in yet", waiting: "Has no role, so sees nothing", off: "Turned off, and cannot sign in" };
 
 function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: string[]; clubs: Club[] }) {
+  const clock = useClock();
   const client = useQueryClient();
   const [session, options] = [useSession(), useOptions()];
   const had: Grant[] = who.roles.map(({ role_id, clubs }) => ({ role_id, clubs }));
@@ -142,7 +143,7 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
               {changed && <div className="actions end"><Button onClick={() => { setGrants(had); setChecked(false); }}>Undo changes</Button><Button kind="main" busy={change.isPending} onClick={save}>Save role</Button></div>}
             </div>
           )}
-          {who.roles.some((g) => g.given_by) && <p className="quiet">{who.roles.filter((g) => g.given_by).map((g) => <span key={g.role_id} className="own-line">{roles.find((r) => r.id === g.role_id)?.name} at {shortClubs(g.clubs, clubs)}, given by {g.given_by}{g.given_at && `, ${moment(g.given_at)}`}</span>)}</p>}
+          {who.roles.some((g) => g.given_by) && <p className="quiet">{who.roles.filter((g) => g.given_by).map((g) => <span key={g.role_id} className="own-line">{roles.find((r) => r.id === g.role_id)?.name} at {shortClubs(g.clubs, clubs)}, given by {g.given_by}{g.given_at && `, ${moment(g.given_at, clock)}`}</span>)}</p>}
           {who.group_roles.length > 0 && <p className="quiet">From a directory group: {who.group_roles.map((g) => `${roles.find((r) => r.id === g.role_id)?.name}, ${shortClubs(g.clubs, clubs)}`).join("; ")}. Change it in the directory or under Sign-in.</p>}
         </Section>
         <Section title="Access">

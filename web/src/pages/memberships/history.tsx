@@ -1,13 +1,13 @@
 import { Link } from "react-router";
-import { date, dayOf, local, moment } from "../../format";
+import { date, dayIn, local, moment } from "../../format";
 import { useMay } from "../../session";
 import { Failed, Loading, Section, TextButton } from "../../ui";
-import { History } from "../history";
+import { History, useClock } from "../history";
 import { type Entry, useTakeBack, useTimeline } from "./data";
 
 /** Everything that was done for one person, by whom and why, and what is still to come. */
 export function PersonHistory({ person }: { person: string }) {
-  const q = useTimeline(person), takeBack = useTakeBack();
+  const q = useTimeline(person), takeBack = useTakeBack(), clock = useClock();
   const writes = useMay("memberships.write"), asks = useMay("audit.read");
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={8} />;
@@ -18,7 +18,7 @@ export function PersonHistory({ person }: { person: string }) {
     <>
       {ahead.length > 0 && (
         <Section title="Planned">
-          <table className="log headed">
+          <div className="lines"><table className="log">
             <thead><tr><th scope="col">On</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
             <tbody>
               {ahead.map((e) => (
@@ -33,11 +33,11 @@ export function PersonHistory({ person }: { person: string }) {
                     {undo(e)}
                   </td>
                   {/* One that comes by itself has no moment. */}
-                  <td>{e.by}{e.version != null && dayOf(e.at) !== e.on && <small>{moment(e.at)}</small>}</td>
+                  <td>{e.by}{e.version != null && dayIn(e.at, clock) !== e.on && <small>{moment(e.at, clock)}</small>}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </Section>
       )}
       <Section title="Done" aside={asks && <Link to={`/activity?person_id=${person}`}>Search in it</Link>}>
@@ -45,9 +45,9 @@ export function PersonHistory({ person }: { person: string }) {
       </Section>
       {before.length > 0 && (
         <Section title="From your former system">
-          <table className="log"><thead><tr><th scope="col">When</th><th scope="col">What</th></tr></thead>
-            <tbody>{before.map((e) => <tr key={e.id}><td>{date(e.on)}</td><td>{e.title}: {local(e.text)}</td></tr>)}</tbody>
-          </table>
+          <div className="lines"><table className="log"><thead><tr><th scope="col">On</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
+            <tbody>{before.map((e) => <tr key={e.id}><td>{date(e.on)}</td><td>{e.title}: {local(e.text)}</td><td>Your former system</td></tr>)}</tbody>
+          </table></div>
         </Section>
       )}
     </>

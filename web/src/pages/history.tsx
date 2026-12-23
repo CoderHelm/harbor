@@ -2,7 +2,8 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { count, dayIn, dayWord, local, stamp } from "../format";
+import { useClub } from "../club";
+import { count, dayIn, dayWord, local, stamp, zoneName } from "../format";
 import { may, type Session, useSession } from "../session";
 import { Failed, Loading, More, TextButton } from "../ui";
 import { Addresses } from "./settings/email";
@@ -50,46 +51,52 @@ function Title({ entry: e, here }: { entry: AuditEntry; here?: string }) {
   return <>{parts.map((p, n) => (typeof p === "string" ? <Addresses key={n} text={local(p)} /> : p))}{view && <> <Link className="link" to={view} aria-label={`View: ${e.title}`}>View</Link></>}</>;
 }
 
+/** The clock a list goes by: that of the club somebody works in, or with all clubs their own. */
+export const useClock = () => useClub().club?.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 type Shown = { /** The id of what the page is about. */ here?: string; /** What can be done about a line, such as undoing it. */ action?: (entry: AuditEntry) => ReactNode };
 
-function Line({ entry: e, here, action, inner, under }: { entry: AuditEntry; inner?: boolean; /** The day it stands under, which need not be said again. */ under?: string } & Shown) {
+function Line({ entry: e, zone, here, action, inner, under }: { entry: AuditEntry; zone: string; inner?: boolean; /** The day it stands under, which need not be said again. */ under?: string } & Shown) {
   const [open, setOpen] = useState(false);
   const by = <><Addresses text={e.by} />{e.from && `, ${e.from}`}</>;
+  const there = e.time_zone && stamp(e.occurred_at, e.time_zone, dayIn(e.occurred_at, zone));
   return (
     <>
       <tr className={inner ? "inner" : undefined}>
-        <td><time dateTime={e.occurred_at}>{stamp(e.occurred_at, e.time_zone, under)}</time></td>
+        <td><time dateTime={e.occurred_at}>{stamp(e.occurred_at, zone, under)}</time></td>
         <td>
           <Title entry={e} here={here} />
           {e.details.map((d) => <small key={d}><Addresses text={local(d)} /></small>)}
           {e.reason && <small>Reason: <Addresses text={e.reason} /></small>}
           {e.times && <small>{count(e.times)} times within the hour</small>}
+          {there && there !== stamp(e.occurred_at, zone, dayIn(e.occurred_at, zone)) && <small>{there} at {e.club}</small>}
           <small className="by">By {by}</small>
           {e.count && e.part_of && !inner && <TextButton aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Close" : `Show all ${count(e.count)}`}</TextButton>}
           {action?.(e)}
         </td>
         <td><Addresses text={e.by} />{e.from && <small>{e.from}</small>}</td>
       </tr>
-      {open && <Inner part={e.part_of!} under={under} />}
+      {open && <Inner part={e.part_of!} zone={zone} under={under} />}
     </>
   );
 }
 
 export function useLines(find: Find, enabled = true) {
+  const time_zone = useClock();
   return useInfiniteQuery({
     enabled,
-    queryKey: ["audit", find], initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => ask(api.GET("/v1/audit-log", { params: { query: { ...find, after: pageParam } } })),
+    queryKey: ["audit", find, time_zone], initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => ask(api.GET("/v1/audit-log", { params: { query: { ...find, time_zone, after: pageParam } } })),
     getNextPageParam: (last) => last.next ?? undefined,
   });
 }
 
 /** The lines one line stands for, under it. */
-function Inner({ part, under }: { part: string; under?: string }) {
+function Inner({ part, zone, under }: { part: string; zone: string; under?: string }) {
   const q = useLines({ part_of: part });
   return (
     <>
-      {q.data?.pages.flatMap((p) => p.entries).map((e) => <Line key={e.id} entry={e} inner under={under} />)}
+      {q.data?.pages.flatMap((p) => p.entries).map((e) => <Line key={e.id} entry={e} zone={zone} inner under={under} />)}
       {(!q.data || q.hasNextPage) && <tr className="inner"><td colSpan={3}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={1} /> : <More busy={q.isFetchingNextPage} load={() => q.fetchNextPage()} />}</td></tr>}
     </>
   );
@@ -97,17 +104,17 @@ function Inner({ part, under }: { part: string; under?: string }) {
 
 /** Lines of the history as sentences: when, what and by whom. With `days` each day has a heading. */
 export function Lines({ entries, days, ...shown }: { entries: AuditEntry[]; days?: boolean } & Shown) {
-  // One clock for the headings, or lines of clubs in two time zones would go back and forth between two days.
-  const zone = entries[0]?.time_zone;
+  // One clock for all, or lines of clubs in two time zones would go back and forth between two days.
+  const zone = useClock();
   return (
-    <table className={days ? "log days" : "log"}>
-      <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
+    <div className="lines"><table className={days ? "log days" : "log"}>
+      <thead><tr><th scope="col">When ({zoneName(zone)})</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
       <tbody>{entries.map((e, n) => {
         const under = days ? dayIn(e.occurred_at, zone) : undefined;
         const first = under && (n === 0 || dayIn(entries[n - 1]!.occurred_at, zone) !== under);
-        return <Fragment key={e.id}>{first && <tr className="group"><th colSpan={3} scope="rowgroup">{dayWord(under, zone)}</th></tr>}<Line entry={e} under={under} {...shown} /></Fragment>;
+        return <Fragment key={e.id}>{first && <tr className="group"><th colSpan={3} scope="rowgroup">{dayWord(under, zone)}</th></tr>}<Line entry={e} zone={zone} under={under} {...shown} /></Fragment>;
       })}</tbody>
-    </table>
+    </table></div>
   );
 }
 

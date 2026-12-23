@@ -7,31 +7,34 @@ import { local, many, moment, today } from "../format";
 import { may, useSession } from "../session";
 import { Button, DateField, Empty, Failed, Filters, Now, Page, PersonField, TextButton } from "../ui";
 import { addDays } from "../ui/dates";
-import { type Find, History } from "./history";
+import { type Find, History, useClock } from "./history";
 
 const words = ["person_id", "subject_type", "subject_id", "by", "what", "club_id", "from", "to"] as const;
 const sums = ["at_least_minor", "at_most_minor"] as const;
 type Name = { id: string; name: string };
-const last = (days: number) => ({ from: addDays(today(), 1 - days), to: today() });
-const spans = [["today", "Today", last(1)], ["yesterday", "Yesterday", { from: addDays(today(), -1), to: addDays(today(), -1) }], ["week", "Last 7 days", last(7)], ["month", "Last 30 days", last(30)]] as const;
+const spansOf = (now: string) => {
+  const last = (days: number) => ({ from: addDays(now, 1 - days), to: now });
+  return [["today", "Today", last(1)], ["yesterday", "Yesterday", { from: addDays(now, -1), to: addDays(now, -1) }], ["week", "Last 7 days", last(7)], ["month", "Last 30 days", last(30)]] as const;
+};
 
 /** Everything that was done, with a question at the top. What was understood of it stands in the filters. */
 export function Activity() {
   const [params, setParams] = useSearchParams();
   const { id: here } = useClub();
+  const time_zone = useClock();
   const asked = params.get("q") ?? "";
   const find: Find = {};
   for (const k of words) { const v = params.get(k); if (v) find[k] = v; }
   for (const k of sums) { const v = params.get(k); if (v) find[k] = Number(v); }
   if (!params.has("club_id") && here) find.club_id = here;
-  const answer = useQuery({ queryKey: ["audit", "ask", asked], queryFn: () => ask(api.GET("/v1/audit-log/ask", { params: { query: { q: asked } } })), enabled: asked !== "" });
+  const answer = useQuery({ queryKey: ["audit", "ask", asked, time_zone], queryFn: () => ask(api.GET("/v1/audit-log/ask", { params: { query: { q: asked, time_zone } } })), enabled: asked !== "" });
 
   // What was understood goes into the address, where the filters read it and anyone can change it.
   const got = answer.data;
   useEffect(() => {
     if (!got || params.has("read")) return;
     const next = new URLSearchParams({ q: asked, read: "1" });
-    for (const [k, v] of Object.entries(got.find)) if (v !== null && v !== undefined) next.set(k, String(v));
+    for (const k of [...words, ...sums]) { const v = got.find[k]; if (v !== null && v !== undefined) next.set(k, String(v)); }
     // The answer is from every club when the question names none, so the lines below it are too.
     if (!got.find.club_id) next.set("club_id", "");
     setParams(next, { replace: true });
@@ -46,7 +49,7 @@ export function Activity() {
     setParams(next);
   };
   return (
-    <Page title="Activity" about="Who did what, and when. Nobody can change or delete it." actions={<a className="button" href={file(find)} download>Download these lines</a>}>
+    <Page title="Activity" about="Who did what, and when. Nobody can change or delete it." actions={<a className="button" href={file({ ...find, time_zone })} download>Download these lines</a>}>
       <Gaps />
       <Question key={asked} asked={asked} busy={answer.isFetching} ask={(q) => setParams(q ? { q } : {})} />
       {answer.error ? <Failed error={answer.error} /> : got && <Answer got={got} choose={change} />}
@@ -84,7 +87,7 @@ function Answer({ got, choose }: { got: Schemas["AuditAnswer"]; choose: (to: Par
   const pick = (c: Schemas["AuditChoiceOf"]) => choose(c.field === "person_id" || c.field === "by" ? { [c.field]: c.value } : { subject_type: c.field, subject_id: c.value });
   if (!got.answer && !got.missed.length && !got.unsure.length) return null;
   return (
-    <div className="answer" role="status">
+    <div className="answer" role="status" aria-label="Answer">
       {got.answer && <h2>{local(got.answer)}</h2>}
       {got.missed.length > 0 && <p className="quiet">Not understood: {got.missed.map((w) => `“${w}”`).join(", ")}.</p>}
       {got.unsure.map((u) => <div key={u.word}><p>Who is “{u.word}”?</p><div className="links">{u.choices.map((c) => <TextButton key={c.value} onClick={() => pick(c)}>{c.label}</TextButton>)}</div></div>)}
@@ -97,6 +100,7 @@ function Narrow({ find, about, change }: { find: Find; about?: string; change: (
   const people = may(useSession().data, ["people.read"]);
   const [whom, setWhom] = useState<Name | null>(null);
   const [other, setOther] = useState(false);
+  const spans = spansOf(today(useClock()));
   const id = find.person_id ?? find.subject_id;
   // A name comes with the choice or with the answer, and for a link from elsewhere the lines say it.
   const chosen = id ? { id, name: (whom?.id === id && whom.name) || about || "Chosen on another page" } : null;

@@ -39,14 +39,13 @@ export function dayWord(day: string, zone?: string | null) {
   const ago = (days: number) => dayIn(new Date(Date.now() - days * 86_400_000).toISOString(), zone);
   return day === ago(0) ? "Today" : day === ago(1) ? "Yesterday" : weekdayDate(day);
 }
-/** A moment where a club is: the time today, and with the day before that. The zone is said when it is not the one of this device. `said` is a day that stands above it already. */
-export function stamp(text: string, zone?: string | null, said?: string) {
-  const at = new Date(text), there = zone ?? undefined;
-  const full: Intl.DateTimeFormatOptions = { ...(dayIn(text, zone) === (said ?? dayIn(new Date().toISOString(), zone)) ? {} : { year: "numeric", month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" };
-  const clock = { hour: "numeric", minute: "2-digit", day: "numeric" } as const;
-  const away = there && inZone(there, clock).format(at) !== inZone(undefined, clock).format(at);
-  return inZone(there, away ? { ...full, timeZoneName: "short" } : full).format(at);
+/** A moment by the clock of this zone: the time today, and with the day before that. `said` is a day that stands above it already. */
+export function stamp(text: string, zone: string, said?: string) {
+  const day: Intl.DateTimeFormatOptions = dayIn(text, zone) === (said ?? dayIn(new Date().toISOString(), zone)) ? {} : { year: "numeric", month: "short", day: "numeric" };
+  return inZone(zone, { ...day, hour: "numeric", minute: "2-digit" }).format(new Date(text));
 }
+/** What people call the clock of a zone in summer and winter, such as ET. */
+export const zoneName = (zone: string) => inZone(zone, { timeZoneName: "shortGeneric" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? zone;
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 export function ago(text: string) {

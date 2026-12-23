@@ -595,6 +595,8 @@ fn words_that_fit(things: &BTreeSet<&'static str>, deeds: &BTreeSet<&'static str
 pub struct AuditQuestion {
     /// Such as "who cancelled Wren Holt's membership".
     pub q: String,
+    /// Whose clock days and times go by, such as `America/New_York`. Without it, that of the club, or of most clubs.
+    pub time_zone: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -611,9 +613,9 @@ pub struct AuditAnswer {
     pub page: AuditPage,
 }
 
-fn answer(asks: Asks, first: Option<&AuditEntry>, home: chrono_tz::Tz) -> Result<Option<String>> {
+fn answer(asks: Asks, first: Option<&AuditEntry>, asked: Option<&str>, home: chrono_tz::Tz) -> Result<Option<String>> {
     let Some(e) = first else { return Ok((asks != Asks::What).then(|| "Nothing like that was written down.".into())) };
-    let zone = e.time_zone.as_deref().map_or(Ok(home), time::zone)?;
+    let zone = reading::clock(asked, e, home)?;
     let at = time::local(zone, e.occurred_at).format("%Y-%m-%d at %H:%M");
     Ok(match asks {
         Asks::Who => Some(format!("{}, on {at}", e.by)),
@@ -663,7 +665,7 @@ pub async fn ask(State(app): State<App>, caller: Caller, Query(q): Query<AuditQu
         .await?;
         all.extend(rows.into_iter().map(|(id, text)| Name { kind: Kind::Member, id, text }));
     }
-    let home = reading::zone(&mut db, None, clubs.as_deref()).await?;
+    let home = reading::zone(&mut db, q.time_zone.as_deref(), None, clubs.as_deref()).await?;
     let currency: Option<String> = sqlx::query_scalar(
         "SELECT currency::text FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1) GROUP BY currency ORDER BY count(*) DESC LIMIT 1",
     )
@@ -671,10 +673,11 @@ pub async fn ask(State(app): State<App>, caller: Caller, Query(q): Query<AuditQu
     .fetch_optional(&mut *db)
     .await?;
     let decimals = harbor_core::money::decimals(currency.as_deref().unwrap_or("USD"));
-    let r = read(question, &all, time::today(home), decimals);
+    let mut r = read(question, &all, time::today(home), decimals);
+    r.find.time_zone = q.time_zone;
     let page = reading::page(&mut db, &caller, r.find.clone(), 200).await?;
     // Nothing is answered while it is not known who was meant.
-    let answer = if r.unsure.is_empty() { answer(r.asks, page.entries.first(), home)? } else { None };
+    let answer = if r.unsure.is_empty() { answer(r.asks, page.entries.first(), r.find.time_zone.as_deref(), home)? } else { None };
     Ok(Json(AuditAnswer { answer, find: r.find, shown: r.shown, unsure: r.unsure, missed: r.missed, page }))
 }
 
