@@ -232,7 +232,8 @@ test("a parent signs for a child on a phone, with nobody to help", async ({ brow
   await expect(phone.getByLabel("Your full name")).toBeVisible();
   await axe(phone);
   await pictures("sign", phone, onPhone);
-  const sign = phone.getByRole("button", { name: `Sign for ${child.first_name}` });
+  const first = (await phone.getByRole("button", { name: /^Sign for / }).textContent())!.replace("Sign for ", "");
+  const sign = phone.getByRole("button", { name: `Sign for ${first}` });
   // Left empty, it says what is missing and signs nothing.
   await sign.click();
   await expect(phone.locator(".wrong").first()).toBeVisible();
@@ -247,12 +248,26 @@ test("a parent signs for a child on a phone, with nobody to help", async ({ brow
   await phone.mouse.move(box.x + 120, box.y + 40, { steps: 6 });
   await phone.mouse.move(box.x + 220, box.y + 110, { steps: 6 });
   await phone.mouse.up();
-  await phone.getByRole("checkbox", { name: `I am ${child.first_name}'s parent or guardian` }).check();
+  await phone.getByRole("checkbox", { name: `I am ${first}'s parent or guardian` }).check();
   await phone.getByRole("checkbox", { name: "I have read this and I agree" }).check();
   await pictures("sign-filled", phone, onPhone);
   await axe(phone);
   await sign.click();
-  await expect(phone.getByRole("heading", { name: "Signed. Thank you." })).toBeVisible();
+  await expect(sign).toBeHidden();
+  // The same link asks for the other children too, one after the other.
+  const done = phone.getByRole("heading", { name: "Signed. Thank you." }), next = phone.getByRole("button", { name: /^Sign for / });
+  while (await done.or(next).first().waitFor().then(() => next.isVisible())) {
+    const name = (await next.textContent())!.replace("Sign for ", ""), other = phone.getByRole("button", { name: `Sign for ${name}` });
+    await expect(phone.getByLabel("Your full name")).toHaveValue("");
+    await phone.getByRole("radio", { name: "Several lengths" }).check();
+    await phone.getByRole("radio", { name: "Yes" }).check();
+    await phone.getByLabel("Your full name").fill("Robin Tidewell");
+    await phone.getByRole("checkbox", { name: `I am ${name}'s parent or guardian` }).check();
+    await phone.getByRole("checkbox", { name: "I have read this and I agree" }).check();
+    await other.click();
+    await expect(other).toBeHidden();
+  }
+  await expect(done).toBeVisible();
   await pictures("signed", phone, onPhone);
   const [file] = await Promise.all([phone.waitForEvent("download"), phone.getByRole("button", { name: "Save a copy" }).first().click()]);
   expect(file.suggestedFilename()).toMatch(/\.pdf$/);
@@ -419,9 +434,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     for (const path of [...pages, "/desk", `/members/${member.person_id}/visits`, `/members/${member.person_id}/documents`, `/members/${member.person_id}/messages`]) {
       await page.goto(path);
-      await expect(page.locator(".loading")).toHaveCount(0);
       // The picture of an email has a heading of its own.
       await expect.poll(() => page.evaluate(() => document.querySelectorAll("h1").length)).toBe(1);
+      await page.waitForLoadState("networkidle");
+      await expect(page.locator(".loading")).toHaveCount(0);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
         expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${path} moves sideways at ${width}`).toBeLessThanOrEqual(0);

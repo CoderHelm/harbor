@@ -45,7 +45,7 @@ function Unsigned() {
   if (!people.data.people.length) return <Empty title="Everything is signed">A person shows up here when something has to be signed or has run out.</Empty>;
   return (
     <>
-      <p className="lead">{many(people.data.count, "person", "people")} still {people.data.count === 1 ? "has" : "have"} something to sign.{people.data.count > people.data.people.length && ` The first ${count(people.data.people.length)} are here.`}</p>
+      <p className="says-how">{many(people.data.count, "person", "people")} still {people.data.count === 1 ? "has" : "have"} something to sign.{people.data.count > people.data.people.length && ` The first ${count(people.data.people.length)} are here.`}</p>
       {send.error && <Failed error={send.error} />}
       <List label="People with something to sign" rows={people.data.people} id={(p) => p.person_id} name={(p) => p.name} sub={(p) => (p.birth_date && age(p.birth_date) < 18 ? `${age(p.birth_date)} years old` : p.email ?? "No email")} to={(p) => `/members/${p.person_id}/documents`} columns={[
         { name: "What", cell: (p) => p.papers.map((n) => <span key={n.requirement_id} className="line">{n.title}<small>{whyWords(n)}</small></span>) },

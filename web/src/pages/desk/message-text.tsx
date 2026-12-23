@@ -57,11 +57,11 @@ function How({ kind: k }: { kind: Schemas["MessageKind"] }) {
   const [open, setOpen] = useState(false);
   const everywhere = useEverywhere("messages.send");
   const save = useChange((form: FormData, key) => ask(api.PUT("/v1/message-kinds/{kind}", { params: { path: { kind: k.kind } }, headers: key, body: { switched_on: form.has("on"), email: form.has("email"), sms: form.has("sms"), any_hour: form.has("any_hour"), ahead: k.ahead == null ? undefined : Number(form.get("ahead")) || undefined, version: k.version } })), { fresh: ["message-kinds", "message-text"], done: () => { setOpen(false); toast("Saved."); } });
-  if (k.missing) return <p className="lead"><Problem>It cannot be sent yet.</Problem> {k.missing} You can write its text now.</p>;
+  if (k.missing) return <p className="says-how"><Problem>It cannot be sent yet.</Problem> {k.missing} You can write its text now.</p>;
   if (k.kind === "footer" || k.kind === "gathered") return null;
   const says = [k.switched_on ? `Goes as ${howOf(k).toLowerCase()}` : "Switched off", k.switched_on && k.ahead != null && `${k.ahead} ${k.ahead_unit} ahead`, k.switched_on && (k.any_hour ? "at any hour" : "outside quiet hours"), k.news && "only to those who said yes to news"].filter(Boolean).join(", ");
   return (
-    <p className="lead">{says}. {everywhere && <TextButton onClick={() => setOpen(true)}>Change</TextButton>}
+    <p className="says-how">{says}. {everywhere && <TextButton onClick={() => setOpen(true)}>Change</TextButton>}
       {open && (
         <Dialog title="How it goes" onClose={() => setOpen(false)}>
           <form onSubmit={(e) => { e.preventDefault(); save.go(new FormData(e.currentTarget)); }} noValidate>

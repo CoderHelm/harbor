@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
-/** A text the way it was written: # starts a heading, - a line of a list, and an empty line a paragraph. */
-export function Words({ text }: { text: string }) {
+/** A text the way it was written: # starts a heading, - a line of a list, and an empty line a paragraph. A heading is one below the title above the text. */
+export function Words({ text, heading: Heading = "h3" }: { text: string; heading?: "h2" | "h3" }) {
   const out: ReactNode[] = [];
   let list: string[] = [];
   const flush = () => { if (list.length) { out.push(<ul key={out.length}>{list.map((l, n) => <li key={n}>{l}</li>)}</ul>); list = []; } };
@@ -11,7 +11,7 @@ export function Words({ text }: { text: string }) {
     for (const line of block.split("\n").map((l) => l.trim()).filter(Boolean)) {
       if (line.startsWith("- ")) { say(); list.push(line.slice(2)); continue; }
       flush();
-      if (line.startsWith("# ")) { say(); out.push(<h3 key={out.length}>{line.slice(2)}</h3>); } else lines.push(line);
+      if (line.startsWith("# ")) { say(); out.push(<Heading key={out.length}>{line.slice(2)}</Heading>); } else lines.push(line);
     }
     flush();
     say();

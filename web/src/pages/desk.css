@@ -2,7 +2,7 @@
 .lines > li { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); } .lines > li > :first-child:is(span):not(.face) { flex: 1; min-width: 0; } .lines > li > .face + span { flex: 1; min-width: 0; } .lines strong { overflow-wrap: anywhere; }
 .line { display: block; } .line + .line { margin-top: 6px; }
 .pair { display: inline-flex; flex: none; gap: 8px; } .pair [aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); color: var(--ink); }
-.lead { margin-bottom: 24px; color: var(--mute); }
+.says-how { margin-bottom: 24px; color: var(--mute); }
 .face { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: var(--soft); color: var(--mute); font-weight: 600; } .face.large { width: 168px; height: 168px; font-size: 3rem; }
 .ways { display: flex; flex-wrap: wrap; gap: 6px 20px; min-width: 0; padding: 0; border: 0; } .ways legend { padding: 0 0 6px; color: var(--ink); font-weight: 600; } .ways legend small { display: inline; } .ways label { display: flex; align-items: center; gap: 8px; min-height: 40px; } .ways p { width: 100%; }
 .stretch { display: grid; gap: 16px; min-width: 0; padding: 0 0 20px; border: 0; border-bottom: 1px solid var(--line); } .stretch legend { padding: 0 0 6px; color: var(--ink); font-weight: 600; } :is(.stretch, form:has(.stretch)) > .link { justify-self: start; }
@@ -15,7 +15,7 @@
 .code-picture { display: block; width: 260px; max-width: 100%; margin: 0 auto 16px; padding: 12px; border-radius: 8px; background: #fff; }
 
 /* A text as it is read */
-.words { font-size: 1.0625rem; line-height: 1.6875rem; overflow-wrap: anywhere; } .words > * + * { margin-top: 14px; } .words h3 { margin-top: 28px; font-size: 1.0625rem; } .words li { padding-left: 20px; position: relative; } .words li::before { content: ""; position: absolute; left: 4px; top: .75em; width: 5px; height: 5px; border-radius: 50%; background: currentColor; } .words li + li { margin-top: 6px; }
+.words { font-size: 1.0625rem; line-height: 1.6875rem; overflow-wrap: anywhere; } .words > * + * { margin-top: 14px; } .words :is(h2, h3) { margin-top: 28px; font-size: 1.0625rem; } .words li { padding-left: 20px; position: relative; } .words li::before { content: ""; position: absolute; left: 4px; top: .75em; width: 5px; height: 5px; border-radius: 50%; background: currentColor; } .words li + li { margin-top: 6px; }
 .writing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; margin-bottom: 44px; } .reads { padding-top: 28px; } .reads h2 { margin-bottom: 16px; } .writing form { align-content: start; } .writing form > .menu-of { justify-self: start; align-self: start; }
 .question { display: grid; grid-template-columns: minmax(0, 1fr) 200px 40px; align-items: end; gap: 12px 16px; padding: 18px 0; border-bottom: 1px solid var(--line); } .question > :is(.quick, .field:has(textarea)) { grid-column: 1 / -1; }
 
@@ -59,5 +59,5 @@
   .desk-body { display: block; } .desk-now { padding: 28px 20px; } .desk-recent { padding: 28px 20px 48px; border: 0; } .desk-person { flex-direction: column; gap: 16px; } .face.large { width: 88px; height: 88px; font-size: 1.625rem; } .desk-name { font-size: 2.25rem; line-height: 2.5rem; } .sell, .writing { grid-template-columns: minmax(0, 1fr); } .slip { order: -1; } .question { grid-template-columns: minmax(0, 1fr) 40px; } .question > .field:first-child { grid-column: 1 / -1; } .desk-todos li { flex-wrap: wrap; } .desk-todos li > span { flex: 1 0 100% !important; }
 }
 .sign-steps { display: grid; gap: 20px; justify-items: center; margin-top: 32px; } .sign > .button, .sign-steps > .button { width: 100%; } .sign .digits { font-size: 1.5rem; letter-spacing: 0.25em; font-variant-numeric: tabular-nums; }
-.tick .told { display: block; margin-top: 2px; color: var(--mute); font-size: 0.875rem; line-height: 1.25rem; } .print { overflow-wrap: anywhere; font-size: 0.8125rem; }
+.tick:has(.tick-more) { align-items: start; padding-block: 8px; } .tick:has(.tick-more) input { margin-top: 3px; } .tick-more { margin-top: 2px; } .print { overflow-wrap: anywhere; font-size: 0.8125rem; }
 .lines > li > select { flex: none; width: 112px; }

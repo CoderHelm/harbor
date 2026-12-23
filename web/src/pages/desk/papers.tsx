@@ -165,7 +165,7 @@ export function SigningRules({ club }: { club: { id: string; name: string } }) {
   );
 }
 
-const Told = ({ says, more }: { says: string; more: string }) => <span>{says}<small className="told">{more}</small></span>;
+const Told = ({ says, more }: { says: string; more: string }) => <span>{says}<small className="tick-more">{more}</small></span>;
 const Words = ({ start, error }: { start: string; error?: string }) => <Area label="What they read before they sign" optional name="electronic" rows={5} defaultValue={start} hint="Empty uses Harbor's words. Say that they can have paper instead, and a copy" error={error} />;
 
 const kinds: Record<string, string> = { waiver: "Waivers", contract: "Contracts", form: "Forms", letter: "Letters", attachment: "Files staff added", health: "Answers about health" };

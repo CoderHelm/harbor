@@ -85,7 +85,7 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
       {page.papers.length > 1 && <p className="quiet">{n} of {page.papers.length}</p>}
       <h1 tabIndex={-1}>{paper.title}</h1>
       <p className="sign-for">{child ? `${page.signer}, you sign this for ${paper.person}.` : `For ${paper.person}.`}</p>
-      <Words text={paper.body} />
+      <Words text={paper.body} heading="h2" />
       <form ref={form} onSubmit={submit} noValidate>
         {paper.questions.map((q) => <Ask key={q.key} q={q} error={sign.wrong(q.key) ?? sign.wrong(`answers.${q.key}`)} />)}
         <Field label="Your full name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" autoCapitalize="words" error={sign.wrong("name")} hint={lines ? undefined : "Typing your name counts as your signature."} />
@@ -151,7 +151,7 @@ function Agree({ page, text, header, onAgreed }: { page: Schemas["SignPage"]; te
     <>
       <h1 tabIndex={-1}>Sign on this screen?</h1>
       <p className="sign-for">{page.signer}, {page.papers.length === 1 ? "there is one paper" : `there are ${page.papers.length} papers`} to read and sign.</p>
-      <Words text={text} />
+      <Words text={text} heading="h2" />
       {agree.error && <Failed error={agree.error} again={agree.error instanceof Failure && agree.error.status === 409 ? () => window.location.reload() : undefined} />}
       <div className="sign-steps"><Button kind="blue" busy={agree.busy} onClick={() => agree.go()}>I agree, go on</Button><TextButton onClick={() => setPaper(true)}>I want paper</TextButton></div>
     </>
