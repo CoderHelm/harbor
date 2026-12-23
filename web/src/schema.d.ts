@@ -9015,8 +9015,15 @@ export interface components {
              * @description The last day it can be taken back at no cost.
              */
             cool_off_until?: string | null;
+            /**
+             * Format: date
+             * @description The first and the last day that `due_now` is for. Null when nothing is paid now, and for what is paid once.
+             */
+            due_from?: string | null;
             /** @description What is paid now, which may be for part of a month. */
             due_now: components["schemas"]["Money"];
+            /** Format: date */
+            due_to?: string | null;
             /** Format: int32 */
             notice_days: number;
             plan: string;
@@ -10624,6 +10631,18 @@ export interface components {
             /** Format: int64 */
             total_minor: number;
         };
+        NextPart: {
+            /** @description Below zero for what is taken off. */
+            amount: components["schemas"]["Money"];
+            /**
+             * Format: date
+             * @description The days it is for. Null for tax, credit and what is owed once.
+             */
+            from?: string | null;
+            /** Format: date */
+            to?: string | null;
+            what: string;
+        };
         NextPayment: {
             /** @description With tax, less the credit there is. */
             amount: components["schemas"]["Money"];
@@ -10632,6 +10651,11 @@ export interface components {
              * @description The first day it can be taken. Today for days that have begun and are not billed yet: they come with the club's next bill.
              */
             on: string;
+            /**
+             * @description What it is made of, one row for each month or year of a plan and an extra. When a month was not billed in its time, the
+             *     next bill takes it too. The rows come to the amount.
+             */
+            parts: components["schemas"]["NextPart"][];
         };
         NobodyCharges: {
             club: string;
@@ -10901,7 +10925,7 @@ export interface components {
             problem: string;
         };
         OpenLink: {
-            /** @description The version of the words on the page, which the payer agrees to by going on. A link to pay has none. */
+            /** @description The version of the words on the page, which the payer agrees to by going on. A link to pay what is owed has none. */
             agreed?: string | null;
             secret: string;
         };
@@ -11972,10 +11996,10 @@ export interface components {
             /** Format: int32 */
             notice_days: number;
             /**
-             * @description Who pays: the first name and the first letter of the last.
+             * @description Who pays, when that is somebody else than who bought it: the first name and the first letter of the last.
              * @example Ada M.
              */
-            payer: string;
+            payer?: string | null;
             /** Format: date */
             starts_on: string;
             /** @description Whether the lines include the taxes already. */

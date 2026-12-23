@@ -39747,9 +39747,24 @@
             "format": "date",
             "description": "The last day it can be taken back at no cost."
           },
+          "due_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first and the last day that `due_now` is for. Null when nothing is paid now, and for what is paid once."
+          },
           "due_now": {
             "$ref": "#/components/schemas/Money",
             "description": "What is paid now, which may be for part of a month."
+          },
+          "due_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
           },
           "notice_days": {
             "type": "integer",
@@ -40505,7 +40520,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Wording",
-                "description": "What the payer agrees to by going on, for a way to pay."
+                "description": "What the payer agrees to by going on: to store a way to pay, or to what comes after the first payment of a membership."
               },
               {
                 "type": "null"
@@ -44319,11 +44334,43 @@
           }
         }
       },
+      "NextPart": {
+        "type": "object",
+        "required": [
+          "what",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Below zero for what is taken off."
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The days it is for. Null for tax, credit and what is owed once."
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "what": {
+            "type": "string"
+          }
+        }
+      },
       "NextPayment": {
         "type": "object",
         "required": [
           "on",
-          "amount"
+          "amount",
+          "parts"
         ],
         "properties": {
           "amount": {
@@ -44334,6 +44381,13 @@
             "type": "string",
             "format": "date",
             "description": "The first day it can be taken. Today for days that have begun and are not billed yet: they come with the club's next bill."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NextPart"
+            },
+            "description": "What it is made of, one row for each month or year of a plan and an extra. When a month was not billed in its time, the\nnext bill takes it too. The rows come to the amount."
           }
         }
       },
@@ -45135,7 +45189,7 @@
               "string",
               "null"
             ],
-            "description": "The version of the words on the page, which the payer agrees to by going on. A link to pay has none."
+            "description": "The version of the words on the page, which the payer agrees to by going on. A link to pay what is owed has none."
           },
           "secret": {
             "type": "string"
@@ -48431,8 +48485,7 @@
           "starts_on",
           "then_minor",
           "billing_cadence",
-          "notice_days",
-          "payer"
+          "notice_days"
         ],
         "properties": {
           "billing_cadence": {
@@ -48476,8 +48529,11 @@
             "format": "int32"
           },
           "payer": {
-            "type": "string",
-            "description": "Who pays: the first name and the first letter of the last.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who pays, when that is somebody else than who bought it: the first name and the first letter of the last.",
             "example": "Ada M."
           },
           "starts_on": {

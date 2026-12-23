@@ -73,11 +73,11 @@ function Sum({ purchase: p }: { purchase: Schemas["Purchase"] }) {
   const tax = p.taxes.reduce((sum, t) => sum + t.amount_minor, 0), year = today().slice(0, 4);
   return (
     <dl className="sum to-pay">
+      {p.payer && <div><dt>Paid by</dt><dd>{p.payer}</dd></div>}
       {p.lines.map((l, n) => <div key={n}><dt>{l.what}{l.from && l.to && `, ${span(l.from, l.to, year)}`}</dt><dd>{money(l.amount_minor, p.currency)}</dd></div>)}
       {tax > 0 && !p.tax_included && <div><dt>Tax</dt><dd>{money(tax, p.currency)}</dd></div>}
       {p.credit_minor > 0 && <div><dt>Your credit</dt><dd>{difference(-p.credit_minor, p.currency)}</dd></div>}
       <div><dt>To pay now{tax > 0 && p.tax_included && <small>With {money(tax, p.currency)} tax</small>}</dt><dd>{money(p.due_minor, p.currency)}</dd></div>
-      {p.payer && <div><dt>Paid by</dt><dd>{p.payer}</dd></div>}
     </dl>
   );
 }

@@ -90,9 +90,9 @@ for (const colorScheme of ["light", "dark"] as const) {
       sql(`UPDATE members.waiting_membership SET made_by = made_by || '{"id": "somebody else"}' WHERE id = '${id}'`);
       await page.goto(url);
       await heading(page, /^Pay \$/);
-      await expect(page.locator(".to-pay > div").first()).toHaveText(/^One Club, [A-Z][a-z]{2} 1 to \d+/);
+      await expect(page.locator(".to-pay > div").nth(1)).toHaveText(/^One Club, [A-Z][a-z]{2} 1 to \d+/);
       await expect(page.getByText(/Your membership begins on [A-Z][a-z]{2} 1, \d{4}, if the payment has arrived by then\. If it has not, you owe nothing\./)).toBeVisible();
-      await expect(page.locator(".to-pay > div").last()).toHaveText("Paid byAda M.");
+      await expect(page.locator(".to-pay > div").first()).toHaveText("Paid byAda M.");
       await sound(page, `page to pay for next month ${colorScheme}`);
       await page.getByRole("button", { name: /^Pay \$/ }).click();
       await answers(page, "Pay");
