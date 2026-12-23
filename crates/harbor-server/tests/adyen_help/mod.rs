@@ -3,6 +3,7 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
 use std::collections::{HashMap, HashSet};
+use std::panic::Location;
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Path, Query, State};
@@ -425,16 +426,25 @@ impl Mover {
         send(&self.desk, method, path, body, None).await
     }
 
-    pub async fn done(&self, method: &str, path: &str, body: Value) -> Value {
-        let r = self.ask(method, path, body).await;
-        assert!(r.status.is_success(), "{method} {path}: {} {}", r.status, r.body);
-        r.body
+    /// The address stays out of a failure, since it can name an account. The place of the call says enough.
+    #[track_caller]
+    pub fn done<'a>(&'a self, method: &'a str, path: &'a str, body: Value) -> impl Future<Output = Value> + 'a {
+        let at = Location::caller();
+        async move {
+            let r = self.ask(method, path, body).await;
+            assert!(r.status.is_success(), "{method} at {at}: {} {}", r.status, r.body);
+            r.body
+        }
     }
 
-    pub async fn get(&self, path: &str) -> Value {
-        let r = self.desk.get(path).await;
-        assert!(r.status.is_success(), "{path}: {} {}", r.status, r.body);
-        r.body
+    #[track_caller]
+    pub fn get<'a>(&'a self, path: &'a str) -> impl Future<Output = Value> + 'a {
+        let at = Location::caller();
+        async move {
+            let r = self.desk.get(path).await;
+            assert!(r.status.is_success(), "GET at {at}: {} {}", r.status, r.body);
+            r.body
+        }
     }
 
     pub fn at(&self, path: &str) -> String {
@@ -474,10 +484,14 @@ impl Mover {
         out
     }
 
-    async fn leads(&self, method: &str, path: &str, body: Value) -> Value {
-        let r = send(&self.lead, method, path, body, None).await;
-        assert!(r.status.is_success(), "{method} {path}: {} {}", r.status, r.body);
-        r.body
+    #[track_caller]
+    fn leads<'a>(&'a self, method: &'a str, path: &'a str, body: Value) -> impl Future<Output = Value> + 'a {
+        let at = Location::caller();
+        async move {
+            let r = send(&self.lead, method, path, body, None).await;
+            assert!(r.status.is_success(), "{method} at {at}: {} {}", r.status, r.body);
+            r.body
+        }
     }
 
     /// The guided move of the club.
