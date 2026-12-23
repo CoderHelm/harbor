@@ -126,7 +126,7 @@ The page members come back to needs a `<HarborProvider>` too, which finishes the
 | [Signing members in](sign-in.md) | How it works, and how to do it from a phone app or another language |
 | [Elements](elements.md) | Each element, its options, and how to make it look like your site |
 | [Hooks](hooks.md) | Draw everything yourself |
-| [API](api.md) | Keys, errors, limits, pages, repeating a request, versions |
+| [Errors and limits for apps](api.md) | Keys, errors, limits, pages, repeating a request, versions |
 
 Every Harbor has its own API reference at `https://your-harbor-address/v1/reference`, and the OpenAPI file at `/v1/openapi.json`.
 

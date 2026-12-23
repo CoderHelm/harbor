@@ -133,7 +133,8 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     let person = id(&made);
     assert_eq!(a.get(&format!("/v1/people/{person}")).await.status, 200);
     assert_eq!(b.get(&format!("/v1/people/{person}")).await.status, 404);
-    assert!(!String::from_utf8(b.get("/v1/people?q=Quillon").await.bytes).unwrap().contains("Zebedee"));
+    assert_eq!(a.get("/v1/people?search=Quillon").await.body["people"][0]["last_name"], "Zebedee");
+    assert_eq!(b.get("/v1/people?search=Quillon").await.body["people"], json!([]));
     assert!(!String::from_utf8(b.get("/v1/audit-log").await.bytes).unwrap().contains(&person.to_string()));
 
     // Sessions. One works only together with the copy it was made in.
@@ -240,6 +241,64 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     let harbor::files::Files::Folder(folder) = &main.files else { unreachable!() };
     assert!(!folder.join("events").exists());
     assert!(of_a.files.put("events/1.json", vec![]).await.is_err());
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_visitor_sees_the_invented_pictures_and_adds_their_own(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 2);
+    let (mut a, mut b) = (Visitor::new(&demo, "192.0.2.1"), Visitor::new(&demo, "192.0.2.2"));
+    a.enter().await;
+    b.enter().await;
+    let shown = |reply: &Reply| {
+        assert_eq!((reply.status.as_u16(), reply.headers["content-type"].to_str().unwrap()), (200, "image/jpeg"));
+        let picture = image::load_from_memory(&reply.bytes).unwrap();
+        (picture.width(), picture.height())
+    };
+    let page = a.get("/v1/content/images").await.body;
+    assert_eq!(page["largest"], 5_000_000);
+    let library = page["images"].as_array().unwrap().clone();
+    assert!(!library.is_empty());
+    for i in &library {
+        let size = (i["width"].as_u64().unwrap() as u32, i["height"].as_u64().unwrap() as u32);
+        for width in [320, 1600] {
+            assert_eq!(shown(&a.get(&format!("/v1/content/images/{}/{width}", i["id"].as_str().unwrap())).await), size);
+        }
+    }
+    // As a website shows it, on a page that is published.
+    let pages = a.get("/v1/content?kind=page").await.body["items"].as_array().unwrap().clone();
+    let picture = pages.iter().find_map(|p| p["image"].as_str()).unwrap().to_string();
+    for visitor in [&mut a, &mut b] {
+        shown(&visitor.get(&format!("/v1/published/images/{picture}/800")).await);
+    }
+    // They are read from the program, so none of them is a file.
+    let harbor::files::Files::Folder(folder) = &main.files else { unreachable!() };
+    assert!(!folder.join("images").exists());
+
+    // One of their own is kept, for them alone.
+    let mut own = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(40, 20, image::Rgb([12, 90, 90])).write_to(&mut own, image::ImageFormat::Png).unwrap();
+    let own = own.into_inner();
+    let ask = |size: usize| json!({ "name": "mine.png", "size": size, "alt": "A lane marker" });
+    let made = a.send("POST", "/v1/content/images", ask(own.len())).await;
+    assert_eq!(made.status, 201, "{:?}", made.body);
+    assert_eq!(a.raw("PUT", made.body["url"].as_str().unwrap(), "application/octet-stream", own).await.status, 204);
+    let mine = format!("/v1/content/images/{}", id(&made));
+    let done = a.send("POST", &format!("{mine}/finish"), json!({})).await;
+    assert_eq!(done.status, 200, "{:?}", done.body);
+    assert_eq!(shown(&a.get(&format!("{mine}/320")).await), (40, 20));
+    assert_eq!(b.get(&format!("{mine}/320")).await.status, 404);
+    assert_eq!(b.get("/v1/content/images").await.body["images"].as_array().unwrap().len(), library.len());
+
+    // A copy takes ten small ones and no more.
+    assert_eq!(a.send("POST", "/v1/content/images", ask(5_000_001)).await.status, 422);
+    for _ in 1..10 {
+        assert_eq!(a.send("POST", "/v1/content/images", ask(100)).await.status, 201);
+    }
+    assert_eq!(a.send("POST", "/v1/content/images", ask(100)).await.status, 409);
+    assert_eq!(b.send("POST", "/v1/content/images", ask(100)).await.status, 201);
     end(&main).await;
 }
 
@@ -475,7 +534,8 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     .await
     .unwrap();
     a.extra = key();
-    let paid = a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored" })).await;
+    let paid =
+        a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored", "more_than_owed": true, "again": true })).await;
     assert_eq!((paid.status.as_u16(), &paid.body["state"], &paid.body["taken_minor"]), (201, &json!("paid"), &json!(1234)), "{}", paid.body);
     let payment = id(&paid);
     a.extra = key();
@@ -536,7 +596,8 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     sqlx::query(add).bind(stripe).bind(club).execute(&of_a.pool).await.unwrap();
     sqlx::query("UPDATE billing.payment_method SET provider = 'stripe' WHERE account_id = $1 AND is_default").bind(account).execute(&of_a.pool).await.unwrap();
     a.extra = key();
-    let missed = a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored" })).await;
+    let missed =
+        a.send("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 1234, "how": "stored", "more_than_owed": true, "again": true })).await;
     assert_eq!((missed.status.as_u16(), &missed.body["state"], &missed.body["taken_minor"]), (201, &json!("missed"), &Value::Null), "{}", missed.body);
     assert!(missed.body["decline_text"].as_str().unwrap().contains("only the pretend provider"), "{}", missed.body);
     assert_eq!(stored(&main).len(), files.len());
@@ -575,6 +636,96 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     sqlx::query("UPDATE platform.place SET ends_at = now() - interval '1 second' WHERE name = $1").bind(&name).execute(&main.pool).await.unwrap();
     keep(&main, &limits(), false).await.unwrap();
     assert!(!stored(&main).iter().any(|file| file.contains(&name)));
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn adyen_is_never_reached_from_a_copy(pool: PgPool) {
+    let main = App { work: Work::Queue, ..app(pool) };
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo, "192.0.2.1");
+    a.enter().await;
+    let copy = a.place(&main).await;
+    let key = || vec![("idempotency-key".to_string(), Uuid::now_v7().to_string())];
+    // Somebody who owes money and has nothing on its way.
+    let (payer, club): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT a.id, a.club_id FROM billing.account a JOIN platform.club c ON c.id = a.club_id
+         WHERE a.person_id IS NOT NULL AND billing.overdue(a.id, (now() AT TIME ZONE c.time_zone)::date + 1)
+             + coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'credit'), 0) > 0
+           AND EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id AND ended_at IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = a.id AND state IN ('sent', 'unknown', 'pending')) ORDER BY a.id LIMIT 1",
+    )
+    .fetch_one(&copy.pool)
+    .await
+    .unwrap();
+
+    // No account with it can be saved, whatever keys it names, neither here nor past the program.
+    a.extra = key();
+    let real = json!({ "provider": { "provider": "adyen", "key_name": "ours", "settings": { "merchant_account": "TidewaterCards" }, "on": true } });
+    let refused = a.send("POST", &format!("/v1/clubs/{club}/billing"), real).await;
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    let adyen = Uuid::now_v7();
+    let add = "INSERT INTO billing.provider_account (id, club_id, provider, key_name, settings) VALUES ($1, $2, 'adyen', 'ours', '{\"merchant_account\": \"TidewaterCards\"}')";
+    let error = sqlx::query(add).bind(adyen).bind(club).execute(&copy.pool).await.unwrap_err().to_string();
+    assert!(error.contains("cannot be changed in the demo"), "{error}");
+    let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.provider_account WHERE provider <> 'demo'").fetch_one(&copy.pool).await.unwrap();
+    assert_eq!(saved, 0);
+
+    // With one that got in all the same, each thing Harbor could ask it is refused before it leaves.
+    sqlx::query("ALTER TABLE billing.provider_account DISABLE TRIGGER closed_in_the_demo").execute(&copy.pool).await.unwrap();
+    sqlx::query(add).bind(adyen).bind(club).execute(&copy.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment_method SET provider = 'adyen', payer_ref = 'payer-' || id WHERE account_id IN (SELECT id FROM billing.account WHERE club_id = $1)")
+        .bind(club)
+        .execute(&copy.pool)
+        .await
+        .unwrap();
+    let only = "only the pretend provider";
+    let says = |v: &Value| v.as_str().is_some_and(|s| s.contains(only));
+
+    let tried = a.send("POST", &format!("/v1/billing/provider-accounts/{adyen}/test"), json!({})).await;
+    assert!(tried.status == 200 && tried.body["answer"] == "refused" && says(&tried.body["note"]), "{}", tried.body);
+
+    a.extra = key();
+    let looked = a.send("POST", &format!("/v1/clubs/{club}/proving"), json!({ "action": "start" })).await;
+    assert_eq!(looked.status, 202, "{}", looked.body);
+    let run: Uuid = sqlx::query_scalar("SELECT id FROM billing.proof_run WHERE state = 'running'").fetch_one(&copy.pool).await.unwrap();
+    job(&demo, &copy, Job::Prove(run)).await;
+    let (state, why): (String, Option<String>) =
+        sqlx::query_as("SELECT state, failure FROM billing.proof_run WHERE id = $1").bind(run).fetch_one(&copy.pool).await.unwrap();
+    assert!(state == "stopped" && why.as_deref().is_some_and(|w| w.contains(only)), "{state}: {why:?}");
+
+    a.extra = key();
+    let reader = json!({ "provider_account_id": adyen, "device": "V400m-100000001", "name": "Front desk" });
+    let reader = a.send("POST", &format!("/v1/clubs/{club}/terminals"), reader).await;
+    assert_eq!(reader.status, 201, "{}", reader.body);
+    a.extra = key();
+    let desk = json!({ "account_id": payer, "amount_minor": 100, "more_than_owed": true });
+    let desk = a.send("POST", &format!("/v1/terminals/{}/payments", id(&reader)), desk).await;
+    assert_eq!((desk.status.as_u16(), &desk.body["state"], &desk.body["taken_minor"]), (201, &json!("missed"), &Value::Null), "{}", desk.body);
+
+    a.extra = key();
+    let card = a.send("POST", &format!("/v1/billing/accounts/{payer}/methods"), json!({ "kind": "card" })).await;
+    assert!(card.status == 201 && card.body["state"] == "failed" && card.body["url"].is_null(), "{}", card.body);
+
+    // A link to pay is an address of Harbor itself, and no page of a provider opens from it.
+    a.extra = key();
+    let link = a.send("POST", &format!("/v1/billing/accounts/{payer}/pay-link"), json!({ "kind": "card" })).await;
+    assert_eq!(link.status, 201, "{}", link.body);
+    let (_, secret) = link.body["url"].as_str().unwrap().split_once("/pay#").unwrap();
+    a.extra.clear();
+    let page = a.send("POST", "/v1/method-links/open", json!({ "secret": secret })).await;
+    assert!(page.status == 200 && page.body["state"] == "failed" && page.body["url"].is_null(), "{}", page.body);
+
+    // Nobody can tell a copy that something was paid.
+    let notice = json!({ "live": "true", "notificationItems": [] }).to_string();
+    assert_eq!(a.raw("POST", &format!("/v1/payments/notices/{adyen}"), "application/json", notice.into_bytes()).await.status, 400);
+
+    let taken: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM billing.payment WHERE provider = 'adyen' AND state <> 'missed'").fetch_one(&copy.pool).await.unwrap();
+    assert_eq!(taken, 0);
+    let left: Vec<String> = stored(&main).into_iter().filter(|f| f.starts_with("payments/") && !f.starts_with("payments/demo/")).collect();
+    assert!(left.is_empty(), "{left:?}");
     end(&main).await;
 }
 
@@ -631,10 +782,11 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     for (name, asks, body) in &table {
         let asks = if let PersonOnly(inside) = asks { &**inside } else { asks };
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
-        // What a club decides about its billing and its move asks for the same, and can be tried in a copy.
+        // What a club decides about its billing and its move asks for the same, and can be tried in a copy. So can a
+        // new club, card readers and the test of a connection.
         if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _))
-            || path.starts_with("/v1/clubs/")
-            || path.starts_with("/v1/moves/")
+            || ["/v1/clubs/", "/v1/moves/", "/v1/terminals/", "/v1/billing/"].iter().any(|of| path.starts_with(of))
+            || *name == "addClub"
         {
             continue;
         }
@@ -653,8 +805,8 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {
             read += 1;
-            // The website of the demo's club has no sign-in of its own.
-            let there = if *name == "readOwnSignIn" { 404 } else { 200 };
+            // A demo is run by nobody else, so there is nobody to let in. The website of its club has no sign-in of its own.
+            let there = if ["readHelp", "readOwnSignIn"].contains(name) { 404 } else { 200 };
             assert_eq!(reply.status, there, "{name}: {}", reply.body);
         } else {
             refused += 1;

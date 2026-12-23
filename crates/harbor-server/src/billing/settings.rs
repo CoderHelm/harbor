@@ -13,7 +13,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::provider::{ONLY_PRETEND, PRETEND, PROVIDERS};
+use super::provider::{PROVIDERS, refused};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
@@ -91,7 +91,13 @@ pub async fn club(db: &mut PgConnection, id: Uuid) -> Result<Club> {
                 .await?;
         }
     }
-    let settings = sqlx::query_as("SELECT * FROM billing.club_settings WHERE club_id = $1").bind(id).fetch_one(db).await?;
+    let settings = sqlx::query_as(
+        "SELECT legal_name, address, tax_number, invoice_note, invoice_prefix, credit_prefix, terms_days, prices_include_tax, default_ledger_code, default_tax, fee_ledger_code, fee_tax,
+           refund_limit_minor, approve_runs, grace_days, version FROM billing.club_settings WHERE club_id = $1",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?;
     Ok(Club { id, name, country, currency, today: today(&zone), settings })
 }
 
@@ -228,10 +234,11 @@ async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettin
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
-    let steps = sqlx::query_as("SELECT id, after_days, action, message FROM billing.debt_step WHERE club_id = $1 AND ended_at IS NULL ORDER BY after_days, id")
-        .bind(id)
-        .fetch_all(&mut *db)
-        .await?;
+    let steps =
+        sqlx::query_as("SELECT id, after_days, action, message FROM billing.debt_step WHERE club_id = $1 AND ended_at IS NULL ORDER BY after_days, place, id")
+            .bind(id)
+            .fetch_all(&mut *db)
+            .await?;
     let providers = sqlx::query_as(
         "SELECT id, provider, name, kinds, key_name, settings, state, version, (SELECT max(received_at) FROM billing.provider_notice WHERE provider_account_id = p.id) AS last_notice_at
          FROM billing.provider_account p WHERE club_id = $1 ORDER BY state DESC, provider",
@@ -241,7 +248,7 @@ async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettin
     .await?;
     let provider_kinds = PROVIDERS
         .iter()
-        .filter(|p| app.place.is_none() || p.0 == PRETEND)
+        .filter(|p| refused(app, p.0).is_none())
         .map(|(code, name, fields)| ProviderKind {
             code: (*code).into(),
             name: (*name).into(),
@@ -425,7 +432,7 @@ pub enum SettingsPart {
         ledger_code: String,
         tax_category: String,
     },
-    /// Every debt step, in place of the ones there are.
+    /// Every debt step, in place of the ones there are. What was done about a debt is not done again.
     Steps(Vec<NewStep>),
     /// A payment provider account. A club can have one for cards and another for bank debits.
     Provider {
@@ -465,12 +472,12 @@ fn code(field: &str, value: &str) -> Result<()> {
     if fine { Ok(()) } else { Err(Error::invalid(field, "Use lower case letters, digits and underscores, starting with a letter.")) }
 }
 
-/// Add or replace one part of a club's billing settings. Only a person can change the payment provider.
+/// Add or replace one part of a club's billing settings. Only a person can change the payment provider and the debt steps.
 #[utoipa::path(post, path = "/v1/clubs/{id}/billing", operation_id = "setBillingPart", tag = "Billing", params(("id" = Uuid, Path)), request_body = SettingsPart,
     responses((status = 200, body = BillingSettings), (status = 422, body = Problem)))]
 pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettingsPart>) -> Result<Answer> {
     caller.need_at("settings.manage", id)?;
-    if matches!(body, SettingsPart::Provider { .. }) {
+    if matches!(body, SettingsPart::Provider { .. } | SettingsPart::Steps(_)) {
         caller.proved_person()?;
     }
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/clubs/{id}/billing")).await? {
@@ -574,7 +581,7 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
             if steps.len() > 30 {
                 return Err(Error::invalid("steps", "That is more than 30 steps."));
             }
-            sqlx::query("UPDATE billing.debt_step SET ended_at = now() WHERE club_id = $1 AND ended_at IS NULL").bind(id).execute(&mut **tx).await?;
+            let (mut on, mut actions, mut messages) = (vec![], vec![], vec![]);
             for s in steps {
                 days("after_days", Some(s.after_days))?;
                 if !["retry", "message", "block", "person"].contains(&s.action.as_str()) {
@@ -584,20 +591,16 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
                 if (s.action == "message") != message.is_some() {
                     return Err(Error::invalid("message", "A step that sends a message needs to say which one, and no other step does."));
                 }
-                sqlx::query("INSERT INTO billing.debt_step (id, club_id, after_days, action, message) VALUES ($1, $2, $3, $4, $5)")
-                    .bind(Uuid::now_v7())
-                    .bind(id)
-                    .bind(s.after_days)
-                    .bind(&s.action)
-                    .bind(message)
-                    .execute(&mut **tx)
-                    .await?;
+                on.push(s.after_days);
+                actions.push(s.action.as_str());
+                messages.push(message);
             }
+            sqlx::query("SELECT billing.set_steps($1, $2, $3, $4)").bind(id).bind(on).bind(actions).bind(messages).execute(&mut **tx).await?;
         }
         SettingsPart::Provider { id: account, provider, name, kinds, key_name, settings, on } => {
             let Some((_, _, fields)) = PROVIDERS.iter().find(|p| p.0 == provider) else { return Err(Error::invalid("provider", "There is no such provider.")) };
-            if app.place.is_some() && provider != PRETEND {
-                return Err(Error::forbidden(ONLY_PRETEND));
+            if let Some(why) = refused(&app, provider) {
+                return Err(Error::forbidden(why));
             }
             for (code, name) in *fields {
                 if settings.get(code).and_then(Value::as_str).is_none_or(|v| v.trim().is_empty()) {
@@ -627,17 +630,24 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
             if *on && taken.is_some() {
                 return Err(Error::conflict("Another account with this provider takes these payments already. Change that one, or switch it off first."));
             }
-            // An account keeps its provider, since payments that went through it refer to it.
+            let mut settings = settings.clone();
+            if let Some(settings) = settings.as_object_mut() {
+                settings.remove("earlier_accounts");
+            }
+            // An account keeps its provider, since payments that went through it refer to it. It also keeps the names of
+            // the merchant accounts it had, whose notices still say what became of those payments.
             let saved = sqlx::query(
                 "INSERT INTO billing.provider_account AS p (id, club_id, provider, key_name, settings, state, kinds, name) VALUES ($1, $2, $3, $4, $5, $6, $7, nullif(trim($8), ''))
-                 ON CONFLICT (id) DO UPDATE SET key_name = excluded.key_name, settings = excluded.settings, state = excluded.state, kinds = excluded.kinds, name = excluded.name,
+                 ON CONFLICT (id) DO UPDATE SET key_name = excluded.key_name, settings = excluded.settings || CASE
+                   WHEN p.settings ->> 'merchant_account' <> excluded.settings ->> 'merchant_account' THEN jsonb_build_object('earlier_accounts', concat_ws(',', p.settings ->> 'earlier_accounts', p.settings ->> 'merchant_account'))
+                   WHEN p.settings ? 'earlier_accounts' THEN jsonb_build_object('earlier_accounts', p.settings ->> 'earlier_accounts') ELSE '{}' END, state = excluded.state, kinds = excluded.kinds, name = excluded.name,
                    version = p.version + 1, updated_at = now() WHERE p.club_id = excluded.club_id AND p.provider = excluded.provider",
             )
             .bind(new)
             .bind(id)
             .bind(provider)
             .bind(if key_name.is_empty() { provider } else { key_name })
-            .bind(if settings.is_object() { settings.clone() } else { json!({}) })
+            .bind(if settings.is_object() { settings } else { json!({}) })
             .bind(if *on { "on" } else { "off" })
             .bind(&kinds)
             .bind(name)

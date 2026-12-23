@@ -1,43 +1,26 @@
 # 2. Architecture
 
-## In one paragraph
+## Overview
 
 Harbor is one Rust program and one PostgreSQL database. In production it runs in your own AWS account with no servers to look after: one CloudFormation template makes everything, functions grow and shrink with use, and the database grows with use and is always awake. The same program runs on a laptop as a single process, which is how it is developed and tested.
 
 How a request gets to the database:
 
-```mermaid
-flowchart TD
-  people[Staff, website, partner tools] --> edge[CloudFront and firewall]
-  edge --> gateway[API Gateway]
-  subgraph private[Private network with no way out]
-    api[API function]
-    worker[Worker function]
-    db[(Aurora PostgreSQL, serverless)]
-  end
-  gateway --> api
-  api --> db
-  worker --> db
-```
+<picture>
+  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="../images/drawings/request-phone-dark.svg">
+  <source media="(max-width: 640px)" srcset="../images/drawings/request-phone-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="../images/drawings/request-wide-dark.svg">
+  <img alt="A request from staff, the website or a partner goes through CloudFront, with its cache and firewall, and API Gateway to the API function. The API function and the worker function reach the Aurora PostgreSQL database. Those three are in a private network with no way out." src="../images/drawings/request-wide-light.svg">
+</picture>
 
 How longer work, sign-in questions and events travel:
 
-```mermaid
-flowchart TD
-  work[API and worker functions] --> files[(File bucket)]
-  files -- jobs --> q1[Queue]
-  q1 --> worker[Worker function]
-  files -- questions --> q3[Queue]
-  q3 --> signin[Directory function]
-  signin --> directory[Your directory or Cognito]
-  files -- events --> q2[Queue]
-  q2 --> relay[Relay function]
-  relay --> bus[EventBridge]
-  files -- charges --> q3[Queue]
-  q3 --> payments[Payments function]
-  payments --> provider[Payment provider]
-  payments -- answers --> files
-```
+<picture>
+  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="../images/drawings/files-phone-dark.svg">
+  <source media="(max-width: 640px)" srcset="../images/drawings/files-phone-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="../images/drawings/files-wide-dark.svg">
+  <img alt="The API and the worker leave small files in the file bucket. Each folder has a queue and a function of its own. Jobs go to the worker, which reaches the database. Directory requests go to the directory function, which asks your directory or Cognito. Events go to the relay, which passes them to EventBridge. Payment requests go to the payments function, which asks the payment provider. Questions and charges are answered with a file in the bucket." src="../images/drawings/files-wide-light.svg">
+</picture>
 
 - **The API and the worker have no route to the internet.** They reach the database and the file bucket, and nothing else. The relay can reach the event bus, the payments function can reach the payment provider, and neither can reach the database.
 - **Company directories are asked by a function of their own.** The API leaves a question as a file under `directory/requests/`, and the answer comes back as one. That function holds the client secrets and cannot reach the database. What the API must keep, such as the pass for the hourly check, is sealed so that only that function can open it.
@@ -54,7 +37,8 @@ flowchart TD
 | Running | AWS Lambda behind API Gateway and CloudFront | Nothing to patch, nothing to size, and an idle club costs little |
 | Install | One CloudFormation template with no other tool needed | A person can install from a browser, read everything it makes, and delete it whole |
 | Events and jobs | A row saved with the change, then a file in the bucket, a queue and EventBridge | An event is saved with its change or not at all. The functions with the data need no way out |
-| Cache | In the program, for records that never change once published | Nothing to clear and nothing extra to install |
+| Content | Harbor's own content system, in the same database: drafts, a second person, versions that are never edited. No outside service | A price and the words around it change together or not at all, and a sale can name the exact version it was made under. See [content](15-content.md) |
+| Cache | A tag on each public answer, made from the versions in it, and at most a minute in a browser or an edge cache | Publishing changes the tag at once. Nothing to clear and nothing extra to install |
 | Back office | React and TypeScript, built to static files and carried inside the program | The strongest accessible component ecosystem and the largest pool of contributors. The screen and its API always match |
 | API client | TypeScript types generated from the OpenAPI document | A renamed field breaks the build and never a screen |
 | Company directories | Asked by Harbor itself, not through Cognito | Cognito never asks a directory again about someone who came in through it, and keeps groups the directory has since taken away. Then a person who left could stay signed in |
@@ -86,7 +70,7 @@ The modules are people, catalog, memberships, billing, bookings, access, documen
 
 Anything that differs between clubs sits behind a Rust trait with a fake version to develop against and a shared test suite: payments, messages, file storage, event delivery, door hardware, tax and accounting export. The core never names a vendor. An adapter is switched on in settings.
 
-## Running it
+## Where Harbor runs
 
 | Where | How |
 | --- | --- |

@@ -1,77 +1,76 @@
-@font-face { font-family: Figtree; src: url("FIGTREE") format("woff2"); font-weight: 300 900; font-display: swap; }
+@font-face { font-family: Inter; src: url("INTER") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("MONO") format("woff2"); font-weight: 100 800; font-display: swap; }
 
-/* Each color says both what it is by day and what it is by night. */
+/* Each color says both what it is by day and what it is by night. The docs follow the system. Every other page is light. */
 :root {
   color-scheme: light dark;
-  --page: light-dark(#fff, #0f0f10); --ink: light-dark(#0a0a0a, #fafafa); --text: light-dark(#18181b, #e6e6ea); --quiet: light-dark(#5f5f69, #a7a7b1);
-  --line: light-dark(#e4e4e7, #2d2d31); --edge: light-dark(#8e8e98, #76767f); --soft: light-dark(#f4f4f5, #1b1b1d);
-  --blue: light-dark(#0058d6, #6ea8ff); --red: light-dark(#c01c1c, #ff8c84); --green: light-dark(#0a7a3d, #58cc8b);
-  --bar: #171717; --main: light-dark(#0a0a0a, #fff); --on-main: light-dark(#fff, #0a0a0a);
-  --code: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --page: light-dark(#fff, #0e0f11); --ink: light-dark(#0c0d10, #f4f5f7); --text: light-dark(#2b2e35, #cfd2d8); --quiet: light-dark(#5c616b, #989ea9);
+  --line: light-dark(#e5e7eb, #24272c); --edge: light-dark(#c9cdd4, #3a3e46); --soft: light-dark(#f6f7f9, #16181b);
+  --blue: light-dark(#0058d6, #74a9ff); --red: light-dark(#b42318, #ff8f85); --green: light-dark(#0b7038, #5cc98d); --amber: light-dark(#8f4a00, #f0b04f); --violet: light-dark(#6b3fc4, #b79bff);
+  --main: light-dark(#0058d6, #2f7bf0); --main-over: light-dark(#0049b3, #4a8df5); --on-main: #fff;
+  --code: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --bar: #17181b; --head: 64px; --gutter: 24px;
 }
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
+:root.light { color-scheme: light; }
+/* A picture comes in two looks, and the one that fits is shown. */
 .on-dark { display: none; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme]) .on-light { display: none; } :root:not([data-theme]) .on-dark { display: block; } }
-[data-theme="dark"] .on-light { display: none; }
-[data-theme="dark"] .on-dark { display: block; }
+@media (prefers-color-scheme: dark) { :root:not(.light) .on-light { display: none; } :root:not(.light) .on-dark { display: block; } }
 
 *, ::before, ::after { box-sizing: border-box; }
-html { scroll-padding-top: 88px; -webkit-text-size-adjust: 100%; }
+html { scroll-padding-top: calc(var(--head) + 24px); -webkit-text-size-adjust: 100%; background: var(--page); }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
-body { margin: 0; background: var(--page); color: var(--text); font: 400 17px/27px Figtree, system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow-wrap: break-word; }
+body { margin: 0; background: var(--page); color: var(--text); font: 400 16px/28px Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow-wrap: break-word; }
 h1, h2, h3, h4, p, ul, ol, dl, dd, figure, pre { margin: 0; }
-h1, h2, h3, h4 { color: var(--ink); font-weight: 700; text-wrap: balance; }
+h1, h2, h3, h4 { color: var(--ink); font-weight: 600; text-wrap: balance; }
 img, svg { display: block; max-width: 100%; height: auto; }
 a { color: var(--blue); text-underline-offset: .2em; text-decoration-thickness: 1px; }
-a:hover { text-decoration-thickness: 2px; }
 strong, b { font-weight: 600; color: var(--ink); }
-:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
 main:focus { outline: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
-code, pre, kbd { font-family: var(--code); font-size: .875em; }
-.wrap { max-width: 1280px; margin-inline: auto; padding-inline: 32px; }
+code, pre, kbd { font-family: var(--code); font-size: .875em; font-variant-ligatures: none; }
+.wrap { max-width: 1344px; margin-inline: auto; padding-inline: 32px; }
 .skip { position: absolute; left: 16px; top: -80px; z-index: 9; background: var(--page); padding: 10px 16px; }
 .skip:focus { top: 12px; }
 
-.mark { width: 26px; height: 26px; flex: none; }
-.home { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 20px; letter-spacing: -.02em; color: #fff; text-decoration: none; }
-.bar { position: sticky; top: 0; z-index: 5; background: var(--bar); color-scheme: dark; }
-.bar .wrap { display: flex; align-items: center; gap: 28px; height: 64px; }
-.bar nav { display: flex; gap: 28px; margin-left: 12px; }
-.bar nav a { color: #c4c4cc; text-decoration: none; font-size: 15px; font-weight: 500; line-height: 64px; }
-.bar nav a:hover { color: #fff; }
-.bar nav a[aria-current] { color: #fff; box-shadow: inset 0 -3px #fff; }
-.bar .theme { margin-left: auto; padding: 0; height: 44px; background: none; border: 0; color: #c4c4cc; font-size: 15px; font-weight: 500; }
-.bar .theme:hover { color: #fff; }
+/* The header runs from edge to edge. */
+.mark { width: 22px; height: 22px; flex: none; }
+.home { display: inline-flex; align-items: center; gap: 9px; font-weight: 600; font-size: 17px; line-height: 24px; letter-spacing: -.015em; color: var(--ink); text-decoration: none; }
+.bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 40px; height: var(--head); padding-inline: var(--gutter); background: var(--page); border-bottom: 1px solid var(--line); font-size: 14px; line-height: 20px; }
+.bar nav { display: flex; align-items: center; gap: 28px; } .bar nav a { color: var(--quiet); font-weight: 500; text-decoration: none; line-height: calc(var(--head) - 1px); } .bar nav a:hover { color: var(--ink); }
+.bar nav a[aria-current] { color: var(--ink); box-shadow: inset 0 -2px var(--ink); }
+/* Where nothing else stands in the header, its links are at the right edge. */
+.bar > nav:last-child { margin-left: auto; }
 
-.pill { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 22px; border: 1px solid var(--edge); border-radius: 99px; background: var(--page); color: var(--ink); font-weight: 600; font-size: 16px; line-height: 24px; text-decoration: none; }
-.pill:hover { border-color: var(--ink); }
-.pill.black { background: var(--main); border-color: var(--main); color: var(--on-main); }
-.pill.black:hover { background: light-dark(#3a3a40, #d6d6db); border-color: light-dark(#3a3a40, #d6d6db); } .pill:active { transform: translateY(1px); }
-.pill.blue { background: #0058d6; border-color: #0058d6; color: #fff; }
-.pill.white { background: #fff; border-color: #fff; color: #0a0a0a; }
-.pill.white:hover { background: #e4e4e7; }
-.pill.clear { background: none; border-color: #fff; color: #fff; }
-.pill.clear:hover { background: #fff; color: #0a0a0a; }
+/* Buttons: a rectangle with a line around it, and `main` for the one thing a page wants done. */
+.button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 9px 18px; border: 1px solid var(--edge); border-radius: 7px; background: var(--page); color: var(--ink); font-weight: 500; font-size: 15px; line-height: 24px; text-decoration: none; }
+.button:hover { background: var(--soft); }
+.button.main { background: var(--main); border-color: var(--main); color: var(--on-main); } .button.main:hover { background: var(--main-over); border-color: var(--main-over); }
+/* The front page still says pill in a few places. */
+.pill { display: inline-flex; align-items: center; min-height: 44px; padding: 9px 18px; border: 1px solid var(--edge); border-radius: 7px; background: var(--page); color: var(--ink); font-weight: 500; font-size: 15px; line-height: 24px; text-decoration: none; } .pill:is(.black, .blue) { background: var(--main); border-color: var(--main); color: var(--on-main); } .pill.clear { background: none; border-color: #fff; color: #fff; } .pill.white { border-color: #fff; }
 .go { display: flex; flex-wrap: wrap; gap: 12px; }
 
-.code { position: relative; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
-.code pre { overflow-x: auto; padding: 18px 92px 18px 20px; line-height: 1.7; border-radius: 10px; }
-.code .named { padding: 10px 20px; border-bottom: 1px solid var(--line); font-size: 14px; line-height: 20px; color: var(--quiet); }
-.code .c { color: var(--quiet); } .code .k { color: var(--ink); font-weight: 600; } .code .s { color: var(--blue); }
-.copy { position: absolute; top: 12px; right: 12px; min-height: 34px; padding: 4px 14px; font-size: 14px; line-height: 20px; font-weight: 600; background: var(--page); border: 1px solid var(--edge); border-radius: 99px; color: var(--ink); } .copy:hover { border-color: var(--ink); } .copy:active { background: var(--soft); }
-.named ~ .copy { top: 54px; }
+.code { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); }
+.code pre { overflow-x: auto; padding: 16px 20px; font-size: 13.5px; line-height: 23px; color: var(--text); border-radius: 8px; }
+.code pre code { font-size: inherit; }
+.code .named { padding: 9px 20px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 20px; color: var(--quiet); }
+.code .c { color: var(--quiet); } .code .k { color: var(--violet); } .code .s { color: var(--green); } .code .n { color: var(--amber); } .code .p { color: var(--ink); } .code .f { color: var(--blue); }
+.copy { position: absolute; top: 9px; right: 9px; min-height: 28px; padding: 3px 10px; font-size: 13px; line-height: 20px; font-weight: 500; background: var(--page); border: 1px solid var(--line); border-radius: 6px; color: var(--quiet); } .copy:hover { color: var(--ink); border-color: var(--edge); }
+.code:not(:has(.named)):has(> .copy) pre { padding-right: 88px; } .code .named ~ .copy { top: 5px; }
 
-.foot { background: var(--bar); color: #c4c4cc; color-scheme: dark; font-size: 15px; line-height: 24px; }
-.foot .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 20px 40px; padding-block: 44px; }
+.foot { border-top: 1px solid var(--line); color: var(--quiet); font-size: 14px; line-height: 24px; }
+.foot .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 40px; padding-block: 40px; }
 .foot nav { display: flex; flex-wrap: wrap; gap: 8px 28px; }
-.foot a { color: #fff; text-decoration: none; } .foot nav a:hover { text-decoration: underline; }
+.foot nav a { color: var(--text); text-decoration: none; } .foot nav a:hover { color: var(--ink); text-decoration: underline; }
 .foot .says { flex-basis: 100%; }
 
 @media (max-width: 700px) {
-  .wrap { padding-inline: 20px; }
-  .bar .wrap { gap: 18px; } .bar nav { gap: 18px; margin-left: 0; }
-  .code pre { padding: 56px 18px 18px; } .code .named ~ pre { padding-top: 60px; }
-  .foot nav a { padding-block: 8px; }
+  :root { --gutter: 20px; } .wrap { padding-inline: 20px; }
+  .bar nav { gap: 20px; } .foot nav a { padding-block: 6px; }
+  .code pre { padding: 14px 16px; } .code .named { padding-inline: 16px; }
 }
+.cookies { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; } .foot nav .cookies { color: var(--text); } .cookies:hover { color: var(--ink); text-decoration: underline; } .cookies[hidden] { display: none; }
+.ask { position: fixed; z-index: 6; right: 24px; bottom: 24px; width: min(400px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--edge); border-radius: 8px; background: var(--page); box-shadow: 0 8px 30px rgb(0 0 0 / .14); font-size: 15px; line-height: 24px; }
+.ask p { margin: 0 0 16px; } .ask div { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 600px) { .ask { right: 16px; bottom: 16px; } }
+@media print { .ask { display: none; } }

@@ -12,6 +12,11 @@ pub enum Subject {
     Clubs,
     Balances,
     Notes,
+    PaymentMethods,
+    Payments,
+    Invoices,
+    PriceChanges,
+    Freezes,
     Ignore,
 }
 
@@ -74,6 +79,36 @@ pub const SUBJECTS: &[SubjectSpec] = &[
         words: &["balance", "balances", "receivable", "receivables", "aging", "owed", "debt", "credit", "credits"],
     },
     SubjectSpec { subject: Subject::Notes, label: "Notes", about: "What staff wrote about people.", words: &["note", "notes", "comment", "comments"] },
+    SubjectSpec {
+        subject: Subject::PaymentMethods,
+        label: "Stored cards and bank accounts",
+        about: "The payment provider's references, never the numbers themselves.",
+        words: &["token", "tokens", "card", "cards", "methods", "method", "mandate", "mandates", "wallet", "stored"],
+    },
+    SubjectSpec {
+        subject: Subject::Payments,
+        label: "Payments",
+        about: "What was taken before, and what was turned down. The last run is held against Harbor's.",
+        words: &["payment", "payments", "transaction", "transactions", "settlement", "settlements", "receipt", "receipts", "collections"],
+    },
+    SubjectSpec {
+        subject: Subject::Invoices,
+        label: "Bills",
+        about: "Bills made before, open ones and paid ones.",
+        words: &["invoice", "invoices", "bill", "bills", "installment", "installments", "instalments"],
+    },
+    SubjectSpec {
+        subject: Subject::PriceChanges,
+        label: "Free periods and coming prices",
+        about: "A price that is different for some time, or from some day on.",
+        words: &["price", "prices", "discount", "discounts", "promotion", "promotions", "free", "changes"],
+    },
+    SubjectSpec {
+        subject: Subject::Freezes,
+        label: "Freezes",
+        about: "One row for each time a membership is on hold.",
+        words: &["freeze", "freezes", "hold", "holds", "pause", "pauses"],
+    },
     SubjectSpec { subject: Subject::Ignore, label: "Do not bring over", about: "Harbor leaves this file alone.", words: &[] },
 ];
 
@@ -154,24 +189,26 @@ const CLUB: Field = f(
     ],
 );
 
+const MEMBERSHIP_ID: Field = f(
+    "membership_id",
+    "Membership number",
+    Text,
+    &[
+        "membership id",
+        "membership number",
+        "membership no",
+        "agreement id",
+        "agreement number",
+        "agreement no",
+        "subscription id",
+        "contract id",
+        "contract number",
+        "pass id",
+    ],
+);
+
 const MEMBERSHIP: &[Field] = &[
-    f(
-        "membership_id",
-        "Membership number",
-        Text,
-        &[
-            "membership id",
-            "membership number",
-            "membership no",
-            "agreement id",
-            "agreement number",
-            "agreement no",
-            "subscription id",
-            "contract id",
-            "contract number",
-            "pass id",
-        ],
-    ),
+    MEMBERSHIP_ID,
     f(
         "plan",
         "Plan",
@@ -341,6 +378,12 @@ const MEMBERSHIP: &[Field] = &[
         "Freeze end",
         Date,
         &["freeze end", "freeze end date", "frozen to", "frozen until", "hold end", "hold end date", "suspend end", "freeze to", "freeze until"],
+    ),
+    f(
+        "method_id",
+        "Stored card or bank account it is charged to",
+        Text,
+        &["payment method id", "payment agreement id", "payment agreement", "card id", "token id", "stored method id"],
     ),
 ];
 
@@ -523,6 +566,174 @@ const NOTES: &[Field] = &[
     ),
 ];
 
+const METHOD_KIND: Field = f(
+    "method_kind",
+    "Card or bank",
+    Choice,
+    &["method type", "payment type", "payment method type", "payment method", "method", "kind", "type", "tender", "tender type"],
+);
+const PROVIDER: Field = f("provider", "Payment provider", Text, &["provider", "payment provider", "gateway", "processor", "payment processor", "psp"]);
+const MERCHANT_ACCOUNT: Field =
+    f("merchant_account", "Merchant account", Text, &["merchant account", "merchant account code", "merchant", "merchant id", "merchant code"]);
+const PERIOD_FROM: Field =
+    f("period_from", "Pays from", Date, &["period from", "period start", "period start date", "billing period start", "service from", "from date", "from"]);
+const PERIOD_TO: Field = f("period_to", "Pays to", Date, &["period to", "period end", "period end date", "billing period end", "service to", "to date", "to"]);
+
+const PAYMENT_METHODS: &[Field] = &[
+    f(
+        "method_id",
+        "Its number in the old system",
+        Text,
+        &["id", "payment agreement id", "payment method id", "agreement id", "method id", "token id", "card id"],
+    ),
+    PERSON_ID,
+    EMAIL,
+    CLUB,
+    f(
+        "payer_ref",
+        "Shopper reference",
+        Text,
+        &[
+            "shopper reference",
+            "payer reference",
+            "payer ref",
+            "customer reference",
+            "provider customer id",
+            "gateway customer id",
+            "customer profile id",
+            "shopper",
+        ],
+    ),
+    f(
+        "token_ref",
+        "The provider's reference for it",
+        Text,
+        &[
+            "stored payment method id",
+            "recurring detail reference",
+            "stored method",
+            "token ref",
+            "token",
+            "payment token",
+            "card token",
+            "token reference",
+            "recurring reference",
+            "provider reference",
+            "gateway token",
+            "mandate reference",
+        ],
+    ),
+    PROVIDER,
+    METHOD_KIND,
+    f("label", "Brand", Text, &["brand", "card brand", "card type", "label", "bank name", "variant", "payment method variant"]),
+    f(
+        "last_four",
+        "Last four digits",
+        Text,
+        &["last four", "last 4", "last 4 digits", "last four digits", "card last four", "ending", "card ending", "card summary"],
+    ),
+    f(
+        "expires_on",
+        "Expires",
+        Date,
+        &["expiry date", "expiry", "expires", "expires on", "expiration date", "expiration", "card expiry", "card expiration", "exp date", "exp"],
+    ),
+    f("is_default", "The usual one", Choice, &["is default", "default", "primary", "is primary", "preferred", "active default"]),
+    f(
+        "agreed_on",
+        "The payer agreed on",
+        Date,
+        &["agreed on", "signed on", "mandate date", "consent date", "created", "created on", "created at", "creation date", "date added", "added on"],
+    ),
+    f("ended_on", "Stopped on", Date, &["ended on", "end date", "stopped on", "removed on", "deleted on", "deactivated on", "revoked on", "cancelled on"]),
+    MERCHANT_ACCOUNT,
+];
+
+const PAYMENTS: &[Field] = &[
+    f("payment_id", "Payment number", Text, &["id", "payment id", "transaction id", "payment number", "transaction number", "receipt number"]),
+    PERSON_ID,
+    EMAIL,
+    CLUB,
+    MEMBERSHIP_ID,
+    f("invoice_id", "Bill number", Text, &["invoice id", "bill id", "invoice number", "invoice"]),
+    f(
+        "paid_on",
+        "Paid on",
+        Date,
+        &[
+            "paid on",
+            "payment date",
+            "transaction date",
+            "date",
+            "charged on",
+            "charge date",
+            "collected on",
+            "due date",
+            "created",
+            "created at",
+            "booking date",
+        ],
+    ),
+    PERIOD_FROM,
+    PERIOD_TO,
+    METHOD_KIND,
+    f("cause", "Why it was taken", Choice, &["cause", "source", "origin", "channel", "payment source", "transaction source"]),
+    f("result", "What became of it", Choice, &["result", "status", "payment status", "transaction status", "state", "outcome"]),
+    f("amount", "Amount", Money, &["amount", "payment amount", "total", "amount paid", "charged amount", "transaction amount", "gross"]),
+    f("refunded", "Given back", Money, &["refunded", "refunded amount", "amount refunded", "refund amount", "refund"]),
+    f("method_id", "Stored card or bank account it was charged to", Text, &["payment method id", "payment agreement id", "token id", "card id"]),
+    PROVIDER,
+    f(
+        "payment_ref",
+        "The provider's reference",
+        Text,
+        &[
+            "psp reference",
+            "payment reference",
+            "provider reference",
+            "gateway reference",
+            "gateway transaction id",
+            "processor reference",
+            "payment ref",
+            "reference",
+        ],
+    ),
+    MERCHANT_ACCOUNT,
+    f("dispute", "Dispute", Choice, &["dispute", "dispute status", "chargeback", "chargeback status"]),
+];
+
+const INVOICES: &[Field] = &[
+    f("invoice_id", "Bill number", Text, &["id", "invoice id", "bill id", "invoice number", "bill number", "number", "document number"]),
+    PERSON_ID,
+    EMAIL,
+    CLUB,
+    MEMBERSHIP_ID,
+    f("description", "What it was for", Text, &["description", "text", "item", "details", "memo"]),
+    f("issued_on", "Date", Date, &["invoice date", "issued on", "date", "bill date", "created", "issue date", "entry date"]),
+    f("due_on", "Due on", Date, &["due date", "due on", "due", "payment due"]),
+    PERIOD_FROM,
+    PERIOD_TO,
+    f("amount", "Amount", Money, &["amount", "total", "invoice total", "invoice amount", "total amount", "gross"]),
+    f("open", "Still to be paid", Money, &["open", "open amount", "balance", "outstanding", "amount due", "remaining", "unpaid", "unsettled amount"]),
+];
+
+const PRICE_CHANGES: &[Field] = &[
+    f("change_id", "Its number", Text, &["id", "price id", "change id", "discount id"]),
+    MEMBERSHIP_ID,
+    f("starts_on", "From", Date, &["start date", "from date", "from", "start", "valid from", "effective date", "starts on"]),
+    f("ends_on", "To", Date, &["end date", "to date", "to", "end", "valid to", "ends on", "until"]),
+    f("price", "Price in that time", Money, &["price", "amount", "new price", "new amount", "discounted price"]),
+    f("reason", "Why", Text, &["reason", "description", "type", "note", "comment", "name"]),
+];
+
+const FREEZES: &[Field] = &[
+    f("freeze_id", "Its number", Text, &["id", "freeze id", "hold id"]),
+    MEMBERSHIP_ID,
+    f("starts_on", "From", Date, &["start date", "from date", "from", "start", "freeze start", "freeze start date", "starts on"]),
+    f("ends_on", "To", Date, &["end date", "to date", "to", "end", "freeze end", "freeze end date", "ends on", "until"]),
+    f("reason", "Why", Text, &["reason", "description", "type", "note", "comment"]),
+];
+
 /// What a column of such a table can be.
 pub fn fields(subject: Subject) -> Vec<&'static Field> {
     match subject {
@@ -532,6 +743,11 @@ pub fn fields(subject: Subject) -> Vec<&'static Field> {
         Subject::Clubs => CLUBS.iter().collect(),
         Subject::Balances => BALANCES.iter().collect(),
         Subject::Notes => NOTES.iter().collect(),
+        Subject::PaymentMethods => PAYMENT_METHODS.iter().collect(),
+        Subject::Payments => PAYMENTS.iter().collect(),
+        Subject::Invoices => INVOICES.iter().collect(),
+        Subject::PriceChanges => PRICE_CHANGES.iter().collect(),
+        Subject::Freezes => FREEZES.iter().collect(),
         Subject::Ignore => Vec::new(),
     }
 }
@@ -565,6 +781,64 @@ pub fn choices(field: &str) -> &'static [(&'static str, &'static str, &'static [
             ("monthly", "Every month", &["monthly", "month", "1 month", "every month", "per month", "m", "mo", "recurring monthly"]),
             ("yearly", "Every year", &["yearly", "annual", "annually", "year", "12 months", "1 year", "per year", "y", "every year"]),
             ("once", "Once", &["once", "one time", "onetime", "single", "paid in full", "pif", "prepaid", "none", "non recurring"]),
+        ],
+        "method_kind" => &[
+            (
+                "card",
+                "Card",
+                &[
+                    "card",
+                    "credit card",
+                    "debit card",
+                    "creditcard",
+                    "credit",
+                    "debit",
+                    "cc",
+                    "visa",
+                    "mastercard",
+                    "mc",
+                    "amex",
+                    "american express",
+                    "discover",
+                    "scheme",
+                ],
+            ),
+            (
+                "bank",
+                "Bank debit",
+                &["bank", "ach", "bank account", "direct debit", "eft", "sepa", "sepadirectdebit", "checking", "savings", "e check", "echeck"],
+            ),
+            ("cash", "Cash", &["cash"]),
+            ("check", "Check", &["check", "cheque"]),
+            ("other", "Something else", &["other", "gift card", "voucher", "wire", "transfer"]),
+        ],
+        "result" => &[
+            (
+                "paid",
+                "Paid",
+                &["paid", "success", "successful", "succeeded", "settled", "captured", "authorised", "authorized", "approved", "completed", "done", "ok"],
+            ),
+            ("declined", "Turned down", &["declined", "refused", "failed", "failure", "rejected", "error", "returned", "insufficient funds"]),
+            ("pending", "On its way", &["pending", "sent", "requested", "received", "in progress", "processing", "submitted"]),
+        ],
+        "cause" => &[
+            (
+                "recurring",
+                "The regular run",
+                &["recurring", "run", "billing run", "subscription", "contauth", "automatic", "auto", "autopay", "batch", "scheduled"],
+            ),
+            ("joining", "On joining", &["joining", "join", "signup", "sign up", "enrollment", "new sale", "first payment"]),
+            ("desk", "At the desk", &["desk", "front desk", "in person", "pos", "terminal", "register", "in club", "counter"]),
+            ("other", "Something else", &["other", "online", "web", "website", "manual", "app", "ecommerce"]),
+        ],
+        "is_default" => {
+            &[("yes", "Yes", &["yes", "true", "1", "y", "default", "primary", "active"]), ("no", "No", &["no", "false", "0", "n", "secondary", "inactive"])]
+        }
+        "dispute" => &[
+            ("open", "Open", &["open", "pending", "in progress", "new", "yes", "true", "notified"]),
+            ("won", "Won", &["won", "reversed", "defended"]),
+            ("lost", "Lost", &["lost", "accepted", "charged back", "chargeback"]),
+            ("none", "None", &["none", "no", "false"]),
         ],
         "family_role" => &[
             (

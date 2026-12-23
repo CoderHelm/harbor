@@ -78,7 +78,7 @@ pub fn router(demo: Arc<Demo>) -> Router {
     dress(own, &calls)
 }
 
-fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
+pub(super) fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
     let all = headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';'));
     all.filter_map(|c| c.trim().split_once('=')).find(|c| c.0 == name).map(|c| c.1.to_string())
 }
@@ -93,7 +93,7 @@ fn is_off(method: &Method, path: &str) -> bool {
         return true;
     }
     !method.is_safe()
-        && (matches!(area, "staff" | "roles" | "keys" | "apps" | "sign-in" | "member-sign-in" | "email-changes" | "updates")
+        && (matches!(area, "staff" | "roles" | "keys" | "apps" | "sign-in" | "member-sign-in" | "email-changes" | "help" | "updates")
             // Signing out stays, and so does ending one of your own sessions.
             || area == "session" && *method != Method::DELETE)
 }
@@ -159,8 +159,7 @@ async fn start(State(demo): State<Arc<Demo>>, address: Address, headers: HeaderM
         return enter(&demo, &headers, place, who, None).await;
     }
 
-    // Hashed, so no address is kept.
-    let from = auth::hash(&format!("demo visitor {}", address.counted()));
+    let from = from(&address);
     let secret = auth::secret();
     let ends_at = Utc::now() + demo.limits.lasts;
     let mut tx = main.pool.begin().await?;
@@ -240,4 +239,9 @@ async fn old_system() -> Result<Response> {
     let zip = crate::imports::zip_up(&demo::old_system(Utc::now().date_naive()))?;
     let headers = [(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"saltmarsh-export.zip\"")];
     Ok((headers, zip).into_response())
+}
+
+/// An address as it is kept: hashed, and for the long kind only the part one home or office shares.
+pub(super) fn from(address: &Address) -> String {
+    auth::hash(&format!("demo visitor {}", address.counted()))
 }

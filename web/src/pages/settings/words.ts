@@ -34,6 +34,12 @@ export function done(e: Entry): string | undefined {
     case "role.added": return `Added the role ${name}`;
     case "role.changed": return `Changed the role ${name}`;
     case "role.removed": return `Deleted the role ${name}`;
+    case "team.made": return "Made this organization";
+    case "team.closed": return "Closed this organization";
+    case "team.opened": return "Opened this organization again";
+    case "team.invented": return "Asked for invented people";
+    case "team.emptied": return "Took the invented people out";
+    case "team.restored": return "Put this organization back to an earlier day";
     case "key.made": return `Added the API key ${name}`;
     case "app.secret_made": return "Made a secret for an app";
     case "app.own_sign_in_saved": return "Set up the club's own sign-in for an app";

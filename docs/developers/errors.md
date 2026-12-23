@@ -1,11 +1,11 @@
 ---
-menu: Errors and what to do
+menu: Errors
 description: Every kind of refusal the API can answer with, why it comes, and what your program should do.
 order: 40
 also: error status code problem json 400 401 403 404 409 412 422 428 429 500 rate limit too many requests failure
 ---
 
-# Errors, and what to do
+# Errors
 
 Every refusal has the same shape. `detail` is a sentence you can show to a person. `type` is for your program and does not change. `field` names the field at fault, when there is one.
 
@@ -59,7 +59,7 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 ## 428
 
-`version_needed`: the route needs `If-Match`. Read the record first and send its `version`. [How](keys-and-rules.md#change-only-what-you-have-read).
+`version_needed`: the route needs `If-Match`. Read the record first and send its `version`. [How](keys-and-rules.md#avoid-overwriting-changes).
 
 ## 429
 

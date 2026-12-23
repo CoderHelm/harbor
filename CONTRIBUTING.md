@@ -42,4 +42,4 @@ The database tests need `DATABASE_URL`, such as `postgres://harbor:harbor@127.0.
 
 ## Writing docs
 
-[harborforclubs.com/docs](https://harborforclubs.com/docs/) is made from the files in `docs`, so each text exists once. [How we write docs](docs/contributing/writing-docs.md) has the kinds of page, the words, the pictures and the examples.
+[harborforclubs.com/docs](https://harborforclubs.com/docs/) is made from the files in `docs`, so each text exists once. [Writing docs](docs/contributing/writing-docs.md) has the kinds of page, the words, the pictures and the examples.

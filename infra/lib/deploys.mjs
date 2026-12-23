@@ -122,7 +122,9 @@ function service(stage) {
 /** What a role inside the stack can do at most. The product's own limit, without the parts for updating itself, for one stack by its name. */
 function partsLimit(stage) {
   const { name, id, making } = forStage(stage);
-  const own = access().Boundary.Properties.PolicyDocument.Statement.filter((s) => ![s.Action].flat().some((a) => /^(cloudformation|iam|secretsmanager):/.test(a)));
+  // Some of it is only for a server with many teams.
+  const all = access().Boundary.Properties.PolicyDocument.Statement.map((s) => (!s["Fn::If"] ? s : stage === "hosted" ? s["Fn::If"][1] : null)).filter(Boolean);
+  const own = all.filter((s) => ![s.Action].flat().some((a) => /^(cloudformation|iam|secretsmanager|ses):/.test(a)));
   const here = JSON.parse(JSON.stringify(own), (_, value) => {
     const text = value?.["Fn::Sub"];
     if (!text) return value;
@@ -132,9 +134,6 @@ function partsLimit(stage) {
   // The database's first password. RDS makes its name up, so once it is there it is given here.
   const secret = when(`${id}HasSecret`, allow("secretsmanager:GetSecretValue", ref(`${id}Secret`)), when(making, allow("secretsmanager:GetSecretValue", arn("secretsmanager", "secret:rds!cluster-*"))));
   const teams = stage === "hosted" ? [
-    // Each team has its own people, made while Harbor runs.
-    allow(["cognito-idp:CreateUserPool", "cognito-idp:TagResource"], "*", { Condition: { StringEquals: { "aws:RequestTag/harbor:install": name } } }),
-    allow(["cognito-idp:DeleteUserPool", "cognito-idp:UpdateUserPool", "cognito-idp:DescribeUserPool", "cognito-idp:CreateUserPoolDomain", "cognito-idp:DeleteUserPoolDomain", "cognito-idp:CreateUserPoolClient", "cognito-idp:CreateManagedLoginBranding"], arn("cognito-idp", "userpool/*"), { Condition: { StringEquals: { "aws:ResourceTag/harbor:install": name } } }),
     // Giving a pool the tag would make it Harbor's, so never one that another stack made.
     { Effect: "Deny", Action: "cognito-idp:TagResource", Resource: "*", Condition: { Null: { "aws:ResourceTag/aws:cloudformation:stack-name": "false" }, StringNotEquals: { "aws:ResourceTag/aws:cloudformation:stack-name": name } } },
     allow("ses:SendEmail", arn("ses", "identity/${HostedHost}")),
@@ -167,6 +166,8 @@ const website = policy(
   allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], bucket("harbor-site-${AWS::AccountId}/*")),
   allow(["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation", "cloudfront:GetDistribution", "cloudfront:GetDistributionConfig", "cloudfront:UpdateDistribution", "cloudfront:ListTagsForResource"], cloudfront("distribution/${SiteDistribution}")),
   allow(["cloudfront:DescribeFunction", "cloudfront:GetFunction", "cloudfront:UpdateFunction", "cloudfront:PublishFunction", "cloudfront:ListTagsForResource"], cloudfront("function/harbor-site-*")),
+  // To change the distribution, CloudFormation first reads what it refers to.
+  allow(["cloudfront:GetOriginAccessControl", "cloudfront:GetResponseHeadersPolicy"], "*"),
 );
 
 export function deploys() {

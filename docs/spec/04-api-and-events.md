@@ -8,7 +8,7 @@
 | Who is calling | A staff session cookie, a secret key in `X-Api-Key`, a publishable key in `X-Harbor-Key` for `/v1/public`, or a member's token for `/v1/me`. See [developers](11-developers.md) |
 | Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer. Whatever moves money or changes what somebody owes is refused with `400` and `key_needed` when it has no key. The answer is kept for a day without its secrets: a gift card's code or an address to store a card is in the first answer only, and a repeat has `null` there and `shown_once` |
 | Record versions | A read returns `ETag`. A change sends it back in `If-Match`. A stale version gets `412` |
-| Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault |
+| Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault. When another request holds the same records for ten seconds, the answer is `409` and nothing was changed: send it again |
 | Lists | `limit` and `after`. The answer carries `next` when there is more |
 | Formats | Times in ISO 8601 UTC, dates as `YYYY-MM-DD`, money as `amount_minor` and `currency` |
 | Limits | Routes for other sites count requests and answer with `RateLimit` and `RateLimit-Policy`, and `429` with `Retry-After` over the limit |
@@ -23,6 +23,9 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | Permission | Allows |
 | --- | --- |
 | `people.read`, `people.write` | Reading and changing people, households and notes |
+| `content.read` | Reading what is published. For staff, also the drafts |
+| `content.write` | Writing drafts and adding images. What every club shows takes it at every club |
+| `content.publish` | Approving, publishing and calling off, at every club the record is for |
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
 | `memberships.read`, `memberships.write` | Reading memberships and what is planned, and selling, changing and undoing |
 | `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
@@ -69,9 +72,20 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 - Delivery is at least once. A reader ignores an `id` it has handled.
 - Order is not promised. A reader keeps the highest `sequence` it has applied for a subject and drops anything older.
 - An event carries ids and the names of fields that changed. It carries no name, email, address or card detail. A reader that needs more asks the API with its own key.
+- The kind of `actor` is `provider` when a payment provider reported what happened, and `harbor` when Harbor did it by itself. Neither has an id. The audit log has the name of the provider.
 - A version of an event only gains optional fields.
 - An import writes one `import.finished` event, and not one per row. A reader that needs the rows asks for an export or reads the API.
 
+- `content.published` says that a version was published and from which date. `content.in_effect` says, once for each club, that its day has come there. A website that keeps its own copy listens for the second.
+
+### Published content
+
+`GET /v1/published` answers what a club sells and says today, for its website and apps. A key with only `content.read` can call it and sees nothing that is not published. Prices come with it when one club is asked about. Codes, accounts and notes for staff never do.
+
+- Running text comes as blocks and again as safe HTML.
+- Each answer has an `ETag`. Send it back in `If-None-Match` and an answer with nothing new is an empty `304`.
+- An answer may be kept for a minute, and never past midnight at the club, when another version may start.
+- `GET /v1/published/images/{id}/{width}` is open to anyone, so a page can point at it. It knows only images that something published shows.
 ### Events about memberships and people
 
 | Type | When |
@@ -87,7 +101,7 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 
 A reader that keeps its own copy of members needs `person.merged`.
 
-### What a move tells
+### Events about migration
 
 | Event | Written when |
 | --- | --- |
@@ -98,7 +112,7 @@ A reader that keeps its own copy of members needs `person.merged`.
 | `move.switched`, `move.rehearsed`, `move.returned` | Harbor runs a club, some people or some classes, practised it, or gave them back |
 | `move.off_billing_confirmed` | Somebody confirmed that the old system bills these payers no more. Harbor may charge from here |
 
-### What the schedule tells
+### Events about the schedule
 
 | Event | Written when |
 | --- | --- |

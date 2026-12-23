@@ -314,10 +314,9 @@ pub async fn read(tx: &mut PgConnection, site: &Site, token: &str) -> Result<Sai
     Ok(Said { issuer: said.iss, subject: said.sub, proved_at })
 }
 
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Deserialize, ToSchema)]
 pub struct NewIdentity {
     /// A token your own sign-in signed for this member.
-    #[serde(skip_serializing)]
     pub token: String,
 }
 

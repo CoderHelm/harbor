@@ -20,7 +20,7 @@ Harbor asks five questions, and answers them from its own data:
 
 Somebody with the right to manage settings can let a club pass without one of them, and has to write why. It stays in the activity log. Think of it as a door with an alarm: it opens, and everyone hears it.
 
-> **Not joined yet.** The third question needs what the payment part of Harbor finds out. Until your version has it, that question stays shut, and can only be passed over with a reason. Do not pass over it with real cards.
+The third question is answered under [Moving payments](payments.md). Passing over it does not let Harbor charge anybody: when you confirm that your present system has stopped, Harbor looks at every payer again, and refuses until each open one is settled or taken on by name.
 
 > **Not built yet.** Harbor does not run doors. What opens them today has to go on working after the switch. [Find that out](questions.md#what-opens-the-doors) before you choose a date.
 

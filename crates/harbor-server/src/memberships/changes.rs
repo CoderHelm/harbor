@@ -19,6 +19,7 @@ use super::words::{Names, amount, describe};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ahead;
+use crate::billing::elsewhere::{self, Payer};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
 use crate::people;
@@ -602,6 +603,14 @@ pub(super) async fn prepare(db: &mut PgConnection, caller: &Caller, id: Uuid, as
     may_touch(&record)?;
     let before = record.built()?;
     let worked = work_out(db, &record, &before.life, ask).await?;
+    let new_payer = match &worked.what {
+        What::StartShare { company_id, .. } => Some(Payer::Company(*company_id)),
+        What::ChangePayer { account_id } | What::TransferPerson { account_id, .. } => Some(Payer::Account(*account_id)),
+        _ => None,
+    };
+    if let Some(payer) = new_payer {
+        elsewhere::refuse(db, record.row.club_id, record.row.account_id, payer).await?;
+    }
     place(db, record, before, worked, &ask.reason, &caller.actor()).await
 }
 

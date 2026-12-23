@@ -15,6 +15,7 @@ Changing a member system is frightening because it touches money and doors on th
 - **Work done in Harbor is not lost.** If staff changed a record after it was loaded, a later import leaves it alone and reports it. Overwriting is a deliberate choice.
 - **A removed card stays removed.** A way to pay that was removed in Harbor is not in an export, and no import brings it back, not even one that overwrites. The member can store it again.
 - **A person decides about rights.** Rights over somebody, an email for whoever holds them, another birth date for somebody who has one, and who is an adult can open or end a sign-in. Whoever sent the files, signed in within the last ten minutes and may edit members at every club brings them in with the load. In a load by anybody or anything else, the command line too, they wait on the page of the import, and the rest is loaded. A right also waits in their own load while its holder has an email that no person decided about. Until then what is in Harbor stays, and a new tie is there without a right.
+- **An old price does not win over Harbor's.** After going back, a row of `price_changes.csv` that was loaded before the switch and has not changed since is not loaded again. One that was changed in the old system is.
 - **Nothing is deleted.** A row that disappears from a newer folder is reported.
 - **Every row is accounted for.** After a load, reconcile proves that rows in the files equal rows loaded plus rows refused, and that money agrees by club and currency. It does not agree while something is left on the account of a closed record, since the payer who was kept is then asked for the wrong amount. The page names them, and a person moves it.
 - **No card numbers.** Payment methods move as the payment provider's references. A value that looks like a card number is refused, and never written to the database or a log.
@@ -50,7 +51,9 @@ A folder, or a zip of it, with a small `harbor.json` and the CSV files you have.
 | `memberships.csv` | Each membership with its payer, state, dates and price |
 | `membership_people.csv` | Everyone a membership covers |
 | `freezes.csv` | Past, current and coming freezes |
+| `price_changes.csv` | Free periods and prices that change on a day |
 | `payment_methods.csv` | References held by the payment provider |
+| `invoices.csv`, `payments.csv` | What was billed and paid before, only to read |
 | `balances.csv` | What each payer owes, or has in credit, on a date |
 | `notes.csv` | Staff notes with their dates |
 | `class_types.csv`, `rooms.csv`, `coaches.csv` | What the class schedule is made of |
@@ -94,7 +97,7 @@ Each club has one answer for each kind of data: **there**, the system it comes f
 
 A followed system sends deliveries: everything, or only what changed. They come through the page, the API, `harbor import deliver`, or the club's own bucket under `incoming/<source>/<any name>/`, with `ready.json` written last. A delivery is loaded without a person when nothing is odd about it. It is held, and changes nothing, when it is older than the newest one here, when a file is missing or shrank more than the club allows, when it has a heading or a word nobody has settled, or when it says it is from another system. Silence for twice the expected time is an event and a warning.
 
-Only a complete delivery can show that something is gone. It is marked then, and never erased.
+Only a complete delivery can show that something is gone. It is marked then, and never erased. A free period, a price for a time or a freeze that is gone stops counting, because it would go on changing what a member is billed.
 
 ### Some people first
 
@@ -110,23 +113,21 @@ People can be chosen by member, plan or club, in two ways. **Trying** loads only
 - Going back lets the regular deliveries change the club again. What a delivery of changes brought while they were stopped comes with the next whole one.
 - Closing the move ends the way back.
 
+Payments have [a guide of their own](../moving/payments.md).
+
 ## How a load works
 
-```mermaid
-flowchart TD
-  a[Folder or zip] --> b[Check every row and every link between files]
-  b --> c{Seen before?}
-  c -- no --> d[Create]
-  c -- same content --> e[Leave alone]
-  c -- changed in the file only --> f[Update]
-  c -- changed in Harbor too --> g[Keep Harbor's and report]
-  b -- problem --> h[Refuse with a reason]
-  d --> i[Reconcile]
-  e --> i
-  f --> i
-  g --> i
-  h --> i
-```
+Harbor checks every row, and every link between the files. Then it compares each row with what it loaded before:
+
+| What it finds | What it does |
+| --- | --- |
+| A problem in the row, or in a row it depends on | Refuses it with a reason |
+| A row it has not seen before | Creates it |
+| The same content as last time | Leaves it alone |
+| A change in the file only | Updates it |
+| A change in Harbor too | Keeps Harbor's and reports it |
+
+At the end, reconcile counts every one of them.
 
 - Files load in the order of their links: clubs, people, then everything that points at them.
 - Rows are written in batches. Each batch is one transaction together with the record of what was loaded, so a stopped load carries on from where it was.

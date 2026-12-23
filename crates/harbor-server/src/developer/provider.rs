@@ -214,8 +214,14 @@ pub struct NewMemberProvider {
     pub issuer: String,
     pub client_id: String,
     /// Kept encrypted where only the sign-in function can read it, and never shown again.
-    #[serde(skip_serializing)]
+    #[serde(serialize_with = "hidden")]
+    #[schema(write_only)]
     pub client_secret: String,
+}
+
+/// What is sent is written down to compare a repeat with it, and a secret has no place there.
+fn hidden<S: serde::Serializer>(_: &str, to: S) -> std::result::Result<S::Ok, S::Error> {
+    to.serialize_str("")
 }
 
 const ROW: &str = "SELECT p.id, p.name, p.issuer, p.client_id, CASE WHEN p.asked IS NOT NULL THEN 'checking' WHEN p.problem IS NOT NULL OR p.authorize_url IS NULL THEN 'problem' ELSE 'on' END AS state,

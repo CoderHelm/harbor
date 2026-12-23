@@ -7,7 +7,7 @@ also: website tutorial timetable widget embed integration example app booking on
 
 # Book a class from your website
 
-At the end you have a small page that lists tomorrow's classes from Harbor and books one with a button.
+This tutorial makes a small page that lists tomorrow's classes from Harbor and books one with a button.
 
 ## 1. Start Harbor and make a key
 
@@ -95,7 +95,7 @@ createServer(async (request, response) => {
 }).listen(3000, "127.0.0.1", () => console.log("http://127.0.0.1:3000"));
 ```
 
-## 3. Try it
+## 3. Run the page
 
 ```sh
 node classes.mjs
@@ -112,14 +112,14 @@ Press the same button again. The page says **They are already booked.** That is 
 - **`or_wait`** puts them on the waitlist when the class is full.
 - **The `Idempotency-Key`** makes it safe to send the request again when no answer came.
 
-## Before you put it on the internet
+## Before you publish the page
 
 > [!WARNING]
 > `visitor()` trusts a name in a setting. On a real website, take the member from your own sign-in. Never let a visitor type an email and book for whoever has it.
 
 Keep the timetable for a minute on your server, so that a busy page does not ask Harbor for every visitor.
 
-## Next
+## Next steps
 
 - [Check first whether somebody can book](../api.md#bookings), and show why not
 - [Every error and what to do](errors.md)

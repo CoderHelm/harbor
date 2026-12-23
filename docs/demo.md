@@ -4,11 +4,11 @@ also: demo sandbox trial public visitors
 
 # Run a public demo
 
-A demo is a whole Harbor that anyone can walk into without an account. Each visitor gets a copy of Tidewater, an invented club with members, companies and a week of classes, in a database of their own. It is thrown away after three hours with everything they typed.
+A demo is a complete Harbor that anyone can open without an account. Each visitor gets a copy of Tidewater, an invented club with members, companies and a week of classes, in a database of their own. It is deleted after three hours with everything they typed.
 
 **Never use it for a club.** Harbor refuses to run as a demo when its database holds a club or a person that is not invented, and turning the demo on for a real install fails and is taken back.
 
-## On your own machine
+## Run a demo locally
 
 ```sh
 harbor serve --demo
@@ -18,7 +18,7 @@ It needs a database user that may make databases. With `./dev` running, the one 
 
 The browser tests of the demo look for it on another port, beside the Harbor the other tests use: `harbor serve --demo --listen 127.0.0.1:4617`, then `npm --prefix web test -- demo`.
 
-## In your AWS account
+## Deploy a demo on AWS
 
 The host name has to be in a public Route 53 zone of the same account. You need Node.js 20 or newer, the AWS CLI and a sign-in that may administer the account.
 
@@ -49,11 +49,11 @@ They come in as the invented general manager, and can become a club manager, som
 - Use a copy from another website or app. The publishable key a visitor sees there opens nothing, no member can sign in, and no code is sent.
 - Send anything out. No event, message or call leaves a copy.
 - Move real money. The next section says what billing does.
-- Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, and a copy takes 10 imports, 10 exports and 10 files to compare a billing run with.
+- Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, one image up to 5 MB, and a copy takes 10 imports, 10 exports, 10 images and 10 files to compare a billing run with.
 
 An address is kept only as a hash, until its copy ends. The firewall limits how often one address may call. Visitors are told on every page that it is a demo, and at the upload box never to send real members.
 
-## What billing does in a demo
+## Billing in a demo
 
 All of it can be tried, with the pretend provider. No real card is ever asked for.
 
@@ -62,13 +62,14 @@ All of it can be tried, with the pretend provider. No real card is ever asked fo
 | Payment provider | Only the pretend one. Others are not in the list, choosing one is refused, and the database of the copy refuses it as well |
 | Charges and refunds | The pretend provider answers inside the program and keeps its books in the copy's own files. A question for any other provider is refused before it is sent |
 | Storing a card | A page asks how the card should behave, and never for a number |
+| Links to pay, card readers and the test of a connection | Work with the pretend provider where it has them. It has no card readers. For any other provider the answer is that the demo takes no real money |
 | Provider keys | There are none. A demo on AWS has neither the secret for them nor the function that calls providers |
 | Notices from providers | Only a visitor's own browser reaches their copy, so a provider's notice is turned away |
 | Billing runs | A visitor can look at, start, pause and finish one. The worker does it inside the copy |
 | Debts, installments and payouts | The nightly work does not run, because a copy lasts three hours. The invented clubs come with some of each |
 | Invoices, statements and the journal | Shown and downloaded. Harbor sends none of them by itself, in a demo or anywhere else |
 
-## What it costs
+## Costs
 
 AWS prices for `us-east-1`, read in December 2026. Taxes and free tiers are left out unless named.
 
@@ -81,10 +82,10 @@ AWS prices for `us-east-1`, read in December 2026. Taxes and free tiers are left
 
 On top come the database, at [$0.12 for each unit and hour](https://aws.amazon.com/rds/aurora/pricing/) it is awake and $0.10 for each GB it stores, and what visitors use of [Lambda](https://aws.amazon.com/lambda/pricing/) and [CloudFront](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/). Set a budget with an alert.
 
-## Waking up
+## Start-up time
 
 A database that sleeps [takes about 15 seconds to wake](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html), and 30 or more after a whole day. The first page does not touch the database. When a visitor asks to come in, a page says what is happening and for how long. To have no wait, set `DatabaseMin` to `0.5`, for $43.80 a month. Set it again after each deploy, because the script puts it back to `0`.
 
-## Removing it
+## Remove the demo
 
 `npx -y github:CoderHelm/harbor uninstall --name demo --region us-east-1` deletes the stack and its files. As with every install, a last snapshot of the database is kept, which you can delete.

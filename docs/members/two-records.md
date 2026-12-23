@@ -5,9 +5,9 @@ who: Any role that can edit members at every club
 also: duplicate merge double twice same person combine
 ---
 
-# Make two records one
+# Merge two records
 
-Everything both records have comes together: memberships, balances, bookings, notes and family.
+The two records become one, with everything both of them hold: memberships, balances, bookings, notes and family.
 
 > [!WARNING]
 > This cannot be undone. Be sure that it is one person.
@@ -22,7 +22,7 @@ Links and numbers of either record keep working.
 
 The person is signed out of every website and app, and sets up passkeys and passwords again. If the emails differ, Harbor writes to both, and whoever reads one can say that it was not them. Harbor may ask you to sign in again before it joins the two.
 
-## What can go wrong
+## Troubleshooting
 
 Harbor warns you in red when the two may be two people, such as when their birth dates or emails differ or both came to the same class. Stop and ask before you go on.
 

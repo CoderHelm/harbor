@@ -1,12 +1,12 @@
 # Adding a route
 
-Every route says which permission it takes, and at which clubs. The server checks both. A screen that hides a button is only being polite.
+Every route says which permission it takes, and at which clubs. The server checks both. Hiding a button on a screen protects nothing.
 
-## 1. Register it with `routes!`
+## 1. Register the route with `routes!`
 
 A handler has `#[utoipa::path(...)]` with an `operation_id` and is added with `.routes(routes!(...))`. That puts it in the description of the API, and from there into the test below. A route added with `.route(...)` is in neither, and a test refuses it unless it is listed with the reason.
 
-## 2. Ask for the permission first
+## 2. Check the permission first
 
 The handler takes a `Caller` and asks before it reads the body for mistakes or looks anything up. Otherwise a refusal tells someone what exists.
 
@@ -17,7 +17,7 @@ A handler that takes `Json<T>` answers `422` to a body it cannot read before it 
 | All clubs, such as settings or something every club shares | `caller.need("x.write")?` |
 | A club named in the body or the query | `caller.need_at("x.write", body.club_id)?` |
 | A record that belongs to a club | `caller.need_any(&["x.write"])?`, then read the record, then at once `caller.need_of("x.write", record.club_id, "session")?` |
-| A person | `let id = people::known_at(tx, id, &caller.clubs("x.write")?).await?`. They are known at their home club, where they pay, and where they hold a membership |
+| A person | `let id = people::known_at(tx, id, &caller.clubs("x.write")?).await?`. They are known at their home club, where they pay, where they hold a membership, and where their plan works |
 | A list | `let clubs = caller.clubs("x.read")?` and filter by it in the SQL. `None` is every club |
 
 `need_of` answers `404` with the words of a record that is not there. So nobody learns which ids exist, and nothing else is said about the record before it, such as that it was cancelled.
@@ -35,11 +35,11 @@ Before you ask for less than that, look for another way to the same change, such
 
 A route for members, under `/v1/me`, finds only what belongs to the clubs of the app that asks: `me.site.at()` in a query, `me.site.shows(club)` for one record. Say in `no_member_route_reaches_past_the_clubs_of_the_app` in `tests/developers.rs` how it keeps to them. A route that is not in that list fails the test.
 
-Money has two rules more. Approving, starting or resuming a run, approving a write off, changing the payment provider and changing who shares a bill ask `proved_person`, and the refund limit of a club asks `person`. Giving money away asks for `caller.gives_back()` where another route names a permission: `billing.write` for a person and `billing.refund` for a key. Where the same person may not do both halves, compare `auth::behind`, so that a key does not stand in for whoever made it.
+Money has two rules more. Approving, starting or resuming a run, approving a write off, changing the payment provider, changing the steps for a debt and changing who shares a bill ask `proved_person`, and the refund limit of a club asks `person`. Giving money away asks for `caller.gives_back()` where another route names a permission: `billing.write` for a person and `billing.refund` for a key. Where the same person may not do both halves, compare `auth::behind`, so that a key does not stand in for whoever made it.
 
 A new permission goes in `PERMISSIONS` in `auth.rs`, in the table in [the API page](spec/04-api-and-events.md), in the roles of a migration where it belongs, and with words people understand in `web/src/pages/settings/rights.ts`.
 
-## 3. Give it a line in `tests/routes`
+## 3. Add the route to `tests/routes`
 
 Each area has a file in `crates/harbor-server/tests/routes`. A new area adds its file and names it in `mod.rs`. A line is the operation, what it asks for, and a body the handler can read. For a GET it is the query.
 
@@ -73,10 +73,10 @@ A route that changes something also goes in one of two lists. `NEEDS_KEY` in `ch
 
 A route for members or for a club's website is `ItsOwnKey`. The test asks for it without a key and as staff who may do everything, and both have to get `401`. What a member may see there is tried in `tests/developers.rs`.
 
-## 4. Prove the club of a record
+## 4. Test the club of a record
 
 The table asks for a record that does not exist, so it cannot see whether `Its` looks at the club. That takes a test of its own, with two clubs: someone with the permission at the first one works there, and gets for the same thing at the second the very answer an id that does not exist gets. `a_manager_of_one_club_changes_the_schedule_there` in `tests/roles.rs` is one to copy, and `the_money_of_another_club_is_not_there` in `tests/billing_clubs.rs` does it for every record of an area at once. For a list, check that nothing of the second club is in it, counts and totals included.
 
-## 5. Show it to those who may use it
+## 5. Hide what a person may not use
 
 A page names what it `needs` in `web/src/areas.tsx`. A button inside a page asks `useMay("x.write")`, or `everywhere(session, "x.write")` for what every club shares.

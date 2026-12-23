@@ -693,7 +693,7 @@ async fn staff_see_a_change_that_harbor_cannot_tell_anybody(pool: PgPool) {
     let mut w = World::new(pool).await;
     let id = changed(&w).await;
     // A store that keeps no messages, as where no way to send them is set up.
-    w.app.files = harbor::files::Files::Within { files: Box::new(w.app.files.clone()), place: "one".into() };
+    w.app.files = harbor::files::Files::Within { files: Box::new(w.app.files.clone()), place: "one".into(), kinds: &["imports"] };
     let listed = w.staff().await.get("/v1/email-changes").await.body;
     assert_eq!((listed[0]["id"].as_str(), listed[0]["not_sent"].as_bool()), (Some(id.to_string().as_str()), Some(true)), "{listed}");
 }

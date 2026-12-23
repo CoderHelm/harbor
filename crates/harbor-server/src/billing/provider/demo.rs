@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{About, Answer, Charge, Notice, Outcome, Payout, PayoutLine, Provider, Refund, RefundOutcome, StorePage, hmac_sha256, same};
+use super::{About, Answer, Charge, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, StorePage, hmac_sha256, same};
 use crate::files::Files;
 
 pub struct Demo<'a> {
@@ -126,6 +126,7 @@ impl Demo<'_> {
                     line_ref: kept.provider_ref.clone(),
                     kind: kind.into(),
                     provider_ref: Some(kept.provider_ref),
+                    payment_ref: None,
                     gross_minor: sign * kept.amount_minor,
                     fee_minor: fee,
                 });
@@ -142,6 +143,10 @@ impl Demo<'_> {
     }
 }
 
+fn closed(page: &PayPage) -> String {
+    format!("payments/demo/closed/{}", page.reference)
+}
+
 fn silence() -> Answer {
     Answer::Unknown { why: "The provider did not answer in time.".into() }
 }
@@ -155,7 +160,7 @@ fn said(kept: &Kept) -> Answer {
             let stolen = kept.token.contains("stolen");
             let (code, text) =
                 if stolen { ("stolen_card", "The card was reported stolen.") } else { ("insufficient_funds", "There was not enough money in the account.") };
-            Outcome::Declined { provider_ref: Some(provider_ref), code: code.into(), text: text.into(), try_again: !stolen }
+            Outcome::Declined { provider_ref: Some(provider_ref), code: code.into(), text: text.into() }
         }
     })
 }
@@ -174,6 +179,12 @@ impl Provider for Demo<'_> {
         }
         told(self.kept(CHARGES, c.reference).await.map(|kept| kept.as_ref().map_or(Answer::Charge(Outcome::Never), said)))
     }
+    async fn find_charge(&self, c: &Charge) -> Answer {
+        self.charge_state(c).await
+    }
+    async fn find_refund(&self, r: &Refund) -> Answer {
+        self.refund_state(r).await
+    }
     async fn refund(&self, r: &Refund) -> Answer {
         told(self.give_back(r).await)
     }
@@ -186,6 +197,15 @@ impl Provider for Demo<'_> {
     }
     async fn store_page(&self, page: &StorePage) -> Answer {
         Answer::Page { url: format!("/billing/pretend/{}", page.reference), provider_ref: format!("demo_page_{}", page.reference.simple()) }
+    }
+    async fn pay_page(&self, page: &PayPage) -> Answer {
+        Answer::Page { url: format!("/billing/pretend-pay/{}", page.reference), provider_ref: format!("demo_page_{}", page.reference.simple()) }
+    }
+    async fn pay_page_state(&self, page: &PayPage) -> Answer {
+        told(self.files.get(&closed(page)).await.map(|f| Answer::PageNow(if f.is_some() { PageNow::Closed } else { PageNow::Open })))
+    }
+    async fn pay_page_close(&self, page: &PayPage) -> Answer {
+        told(self.files.put(&closed(page), Vec::new()).await.map(|()| Answer::PageNow(PageNow::Closed)))
     }
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer {
         match self.paid_out(since, until).await {
@@ -206,6 +226,7 @@ impl Provider for Demo<'_> {
                 id: v.get("id").and_then(Value::as_str).map_or_else(|| crate::auth::hash(&json!(v).to_string()), Into::into),
                 kind: "other".into(),
                 about: About::Other,
+                seen: Default::default(),
             }]),
         }
     }

@@ -1,6 +1,6 @@
-# The API
+# Errors and limits for apps
 
-Every route, field and answer is in the reference of your Harbor at `/v1/reference`. This page is about what they all share.
+What a website or an app meets when it uses Harbor for members. Every route, field and answer is in the reference of your Harbor at `/v1/reference`, and in [the reference here](https://harborforclubs.com/docs/api/).
 
 ```ts
 import { HarborError, ask, createHarborServer } from "@harborforclubs/client";

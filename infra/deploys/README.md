@@ -86,6 +86,12 @@ gh variable set DEPLOYS --repo "$R" --body "website demo"
 
 Before they exist, some things have no name to limit a role by: the list of staff, the certificate, the distribution, the gateway and the database's password. So the service role gets wider rights for the one stack `Making` names, and only while it does. In that time it could change a gateway of another product, or mark one of its certificates, lists of people or distributions as Harbor's and then change it.
 
+0. For `hosted`, let Cognito send through SES. AWS makes one role for that in an account, and nothing in the stack may make roles. If it says that the name has been taken, it is there:
+
+   ```sh
+   aws iam create-service-linked-role --aws-service-name email.cognito-idp.amazonaws.com
+   ```
+
 1. Apply with `Making=hosted`, set the secrets, and add `hosted` to `DEPLOYS`.
 2. Run **Hosted** by hand on GitHub, with you watching. The demo has to run the newest release.
 3. Look up the gateway and the secret as in step 1, for `harbor-hosted`.

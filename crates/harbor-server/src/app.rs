@@ -20,11 +20,12 @@ use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
+use crate::hosted::teams::{Team, help};
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
 use crate::{
-    adults, asks, billing, blocks, change, companies, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers,
-    schedule, staff, updates, web,
+    adults, asks, billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview,
+    people, plans, providers, schedule, staff, updates, web,
 };
 
 #[derive(Clone)]
@@ -39,8 +40,12 @@ pub struct App {
     pub directory: Option<Arc<Directory>>,
     /// Other addresses the back office may call: the upload bucket.
     pub may_call: Arc<Vec<String>>,
+    /// Where people open this Harbor, when it was told. Links are built from it.
+    pub address: Option<Arc<str>>,
     /// Set when this is one visitor's copy of the demo. Nothing leaves it.
     pub place: Option<Arc<Place>>,
+    /// Set when this is one team of many. Its database, its files and its secrets are its own.
+    pub team: Option<Arc<Team>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,7 +70,7 @@ pub enum Job {
     MemberRefused(Uuid, developer::oauth::Refused),
     /// A switch, or the way back.
     Turn(Uuid),
-    /// New deliveries from the systems that are followed.
+    /// Billing runs nobody is at, new deliveries from the systems that are followed, and pages payers have open.
     Follow,
     /// Changes to memberships whose day has come.
     Memberships,
@@ -78,15 +83,24 @@ pub enum Job {
     Bill(Uuid),
     /// An answer from a payment provider.
     Heard(Uuid),
+    /// Look stored ways to pay up at their provider.
+    Prove(Uuid),
 }
 
 impl App {
+    pub(crate) fn team_id(&self) -> Option<Uuid> {
+        self.team.as_ref().map(|t| t.id)
+    }
+
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
+        if let Err(e) = content::arrive(self).await {
+            tracing::error!(error = %e, "versions whose day has come were not noted yet");
+        }
         if self.place.is_some() {
             return;
         }
-        if let Err(e) = events::publish(&self.pool, &self.files).await {
+        if let Err(e) = events::publish(&self.pool, &self.files, self.team_id()).await {
             tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
         }
         if let Err(e) = developer::notice::tell(self).await {
@@ -96,6 +110,7 @@ impl App {
 
     /// Asks the directory something. The answer is found under this id.
     pub async fn ask(&self, id: Uuid, question: Question) -> Result<()> {
+        change::something_left();
         let Some(directory) = self.directory.clone() else { return Ok(directory::send(&self.files, id, &question).await?) };
         if self.work == Work::Caller {
             return Ok(directory.act(&self.files, id, question).await?);
@@ -135,39 +150,46 @@ impl App {
     }
 
     /// Does a job. When time runs short, what is left is queued as a new one.
+    /// Each kind is boxed, so that a small one does not take the room of the largest.
     pub async fn run(&self, job: Job, time: Option<Duration>) -> Result<()> {
         let deadline = time.map(|t| Instant::now() + t);
         match job {
-            Job::Check(id) => imports::check(self, id).await?,
+            Job::Check(id) => Box::pin(imports::check(self, id)).await?,
             Job::Load(id) => {
-                if !imports::load(self, id, deadline).await? {
+                if !Box::pin(imports::load(self, id, deadline)).await? {
                     self.queue(job).await?;
                 }
             }
-            Job::Export(id) => export::run(self, id).await?,
-            Job::MemberCode(id) => developer::oauth::send_code(self, id).await?,
+            Job::Export(id) => Box::pin(export::run(self, id)).await?,
+            Job::MemberCode(id) => Box::pin(developer::oauth::send_code(self, id)).await?,
             Job::MemberRefused(id, what) => developer::oauth::note_refused(self, id, what).await?,
-            Job::Turn(id) => turn::run(self, id).await?,
-            Job::Follow => feeds::look(self).await?,
+            Job::Turn(id) => Box::pin(turn::run(self, id)).await?,
+            Job::Follow => self.follow().await?,
             Job::Memberships => {
-                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
+                if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
                     self.queue(job).await?;
                 }
             }
             Job::PriceIncrease(id) => {
-                if !memberships::increases::run(self, id, deadline).await? {
+                if !Box::pin(memberships::increases::run(self, id, deadline)).await? {
                     self.queue(job).await?;
                 }
             }
             Job::Tidy => {
-                tidy(self).await?;
+                Box::pin(tidy(self)).await?;
                 developer::tidy(&self.pool).await?;
-                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
+                if self.team.is_some() {
+                    // A server with many teams has no shorter clock for this.
+                    self.follow().await?;
+                }
+                if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
                     self.queue(Job::Memberships).await?;
                 }
                 Box::pin(billing::daily(self)).await;
-                self.keep_schedule(deadline).await?;
+                Box::pin(moving_payments::proving::carry_on(self)).await?;
+                Box::pin(self.keep_schedule(deadline)).await?;
             }
+            Job::Schedule => Box::pin(self.keep_schedule(deadline)).await?,
             Job::Preview(id) => Box::pin(billing::runs::preview(self, id)).await?,
             Job::Bill(id) => {
                 if !Box::pin(billing::runs::bill(self, id, deadline)).await? {
@@ -175,10 +197,29 @@ impl App {
                 }
             }
             Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)).await?,
-            Job::Schedule => self.keep_schedule(deadline).await?,
+            Job::Prove(id) => {
+                if !moving_payments::proving::go_on(self, id, deadline).await? {
+                    self.queue(job).await?;
+                }
+            }
         }
         self.publish().await;
         Ok(())
+    }
+
+    /// Billing runs nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, and card readers.
+    async fn follow(&self) -> Result<()> {
+        if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
+            tracing::error!(error = %e, "billing runs could not be carried on");
+        }
+        if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
+            tracing::error!(error = %e, "could not follow the pages payers have open");
+        }
+        let fed = Box::pin(feeds::look(self)).await;
+        if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
+            tracing::error!(error = %e, "could not ask the card readers");
+        }
+        fed
     }
 
     async fn keep_schedule(&self, deadline: Option<Instant>) -> Result<()> {
@@ -258,7 +299,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(keys::list, keys::make))
         .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
-        .routes(routes!(plans::clubs))
+        .routes(routes!(plans::clubs, plans::add_club))
+        .routes(routes!(help::read, help::let_in, help::end))
         .routes(routes!(plans::plans))
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))
@@ -365,6 +407,30 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .routes(routes!(content::list_kinds))
+        .routes(routes!(content::list_items, content::add))
+        .routes(routes!(content::read_item))
+        .routes(routes!(content::begin_draft, content::save_draft, content::drop_draft))
+        .routes(routes!(content::ask_review))
+        .routes(routes!(content::answer_review))
+        .routes(routes!(content::check_item))
+        .routes(routes!(content::preview))
+        .routes(routes!(content::publish_item))
+        .routes(routes!(content::call_off))
+        .routes(routes!(content::restore))
+        .routes(routes!(content::history))
+        .routes(routes!(content::reviews))
+        .routes(routes!(content::calendar))
+        .routes(routes!(content::releases, content::add_release))
+        .routes(routes!(content::read_release, content::change_release))
+        .routes(routes!(content::publish_release))
+        .routes(routes!(content::images, content::add_image))
+        .routes(routes!(content::change_image))
+        .routes(routes!(content::finish_image))
+        .routes(routes!(content::read_image))
+        .routes(routes!(content::list_published))
+        .routes(routes!(content::read_published))
+        .routes(routes!(content::published_image))
         .merge(schedule::routes())
         .routes(routes!(billing::overview::read))
         .routes(routes!(billing::runs::list, billing::runs::create))
@@ -372,6 +438,12 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::runs::items))
         .routes(routes!(billing::check::read))
         .routes(routes!(billing::compare::list, billing::compare::create).layer(DefaultBodyLimit::max(billing::compare::MAX_BYTES)))
+        .routes(routes!(billing::failures::list))
+        .routes(routes!(billing::failures::unplaced))
+        .routes(routes!(billing::failures::return_rates))
+        .routes(routes!(billing::agreements::read))
+        .routes(routes!(moving_payments::nobody::list))
+        .routes(routes!(billing::failures::decide))
         .routes(routes!(billing::debts::find))
         .routes(routes!(billing::debts::promise))
         .routes(routes!(billing::debts::charge))
@@ -392,6 +464,10 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::accounts::setup))
         .routes(routes!(billing::accounts::pretend))
         .routes(routes!(billing::accounts::method))
+        .routes(routes!(billing::pay_links::create))
+        .routes(routes!(billing::pay_links::pretend))
+        .routes(routes!(billing::pay_links::let_go))
+        .routes(routes!(billing::pay_links::found))
         .routes(routes!(billing::accounts::credit))
         .routes(routes!(billing::closed::move_rest))
         .routes(routes!(billing::corrections::about))
@@ -414,7 +490,36 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::ledger::read))
         .routes(routes!(billing::ledger::journal))
         .routes(routes!(billing::ledger::journal_file))
-        .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part));
+        .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part))
+        .routes(routes!(billing::terminals::list, billing::terminals::add))
+        .routes(routes!(billing::terminals::remove))
+        .routes(routes!(billing::terminals::pay))
+        .routes(routes!(billing::terminals::cancel))
+        .routes(routes!(moving_payments::ready::read))
+        .routes(routes!(moving_payments::ready::open))
+        .routes(routes!(moving_payments::ready::pays_with))
+        .routes(routes!(moving_payments::ready::exceptions, moving_payments::ready::accept))
+        .routes(routes!(moving_payments::ready::withdraw))
+        .routes(routes!(moving_payments::ready::unseen))
+        .routes(routes!(moving_payments::ready::settle))
+        .routes(routes!(moving_payments::last_run::read))
+        .routes(routes!(moving_payments::proving::read, moving_payments::proving::act))
+        .routes(routes!(moving_payments::proving::list))
+        .routes(routes!(moving_payments::proving::download))
+        .routes(routes!(moving_payments::proving::fix))
+        .routes(routes!(moving_payments::proving::works))
+        .routes(routes!(moving_payments::proving::test_result))
+        .routes(routes!(moving_payments::history::list))
+        .routes(routes!(moving_payments::history::invoices))
+        .routes(routes!(moving_payments::history::take_on))
+        .routes(routes!(moving_payments::history::paid_there))
+        .routes(routes!(moving_payments::history::what_for))
+        .routes(routes!(moving_payments::links::list, moving_payments::links::create))
+        .routes(routes!(moving_payments::links::read))
+        .routes(routes!(moving_payments::links::open))
+        .routes(routes!(moving_payments::links::back))
+        .routes(routes!(moving_payments::stored_file::to_send))
+        .routes(routes!(moving_payments::stored_file::read).layer(DefaultBodyLimit::max(moving_payments::stored_file::MAX_BYTES)));
     developer::routes(api)
 }
 
@@ -468,6 +573,7 @@ pub(crate) fn routes() -> Router<App> {
     developer::pages(routes)
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
+        .route("/v1/content/images/{id}/file", axum::routing::put(content::receive_image).layer(DefaultBodyLimit::max(content::MAX_IMAGE)))
         // Called by payment providers, who sign what they send.
         .route("/v1/payments/notices/{id}", axum::routing::post(billing::payments::notice).layer(DefaultBodyLimit::max(256 * 1024)))
         .route("/v1/openapi.json", get(move || async move { ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], axum::Json(spec)) }))
@@ -477,7 +583,10 @@ pub(crate) fn routes() -> Router<App> {
 
 /// The routes on one database, with what stands before each of them.
 pub(crate) fn on(routes: Router<App>, app: App) -> Router {
-    routes.route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key)).with_state(app)
+    routes
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key))
+        .route_layer(axum::middleware::from_fn(change::once_more))
+        .with_state(app)
 }
 
 /// What every answer carries, whoever gives it.

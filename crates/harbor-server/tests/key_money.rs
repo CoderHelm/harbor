@@ -167,7 +167,7 @@ async fn a_key_takes_payments_and_gives_back_only_with_a_permission_for_each(poo
     let card = |how: &str| json!({ "account_id": account, "amount_minor": 1_000, "how": how });
     let why = json!({ "amount_minor": 500, "reason": "Closed for a day" });
     let takes = [
-        ("/v1/payments".to_string(), card("cash")),
+        ("/v1/payments".to_string(), json!({ "account_id": account, "amount_minor": 1_000, "how": "cash", "more_than_owed": true })),
         (format!("/v1/billing/debts/{debt}/charge"), json!({})),
         ("/v1/billing/gift-cards".into(), card("cash")),
         (format!("/v1/billing/accounts/{account}/gift-card"), json!({ "code": "nothing" })),
@@ -234,7 +234,7 @@ async fn what_a_key_does_is_kept_under_its_name_and_that_of_who_made_it(pool: Pg
     let made = grace.post("/v1/keys", wanted).await;
     assert_eq!(made.status, 201, "{}", made.body);
     let till = Client::new(&w.app).with("x-api-key", made.body["key"].as_str().unwrap());
-    let cash = json!({ "account_id": w.accounts[0], "amount_minor": 1_000, "how": "cash" });
+    let cash = json!({ "account_id": w.accounts[0], "amount_minor": 1_000, "how": "cash", "more_than_owed": true });
     assert_eq!(ask(&till, "/v1/payments", cash).await.0, 201);
     let refund = json!({ "amount_minor": 500, "reason": "Closed for a day" });
     assert_eq!(ask(&till, &format!("/v1/payments/{}/refunds", w.last(0).await.0), refund).await.0, 201);
@@ -261,6 +261,12 @@ async fn what_harbor_does_by_itself_needs_nobody_to_sign_in(pool: PgPool) {
     harbor::billing::daily(&w.app).await;
     assert_eq!(w.provider_took().await, 1_500, "the part that is due today");
     assert!(harbor::billing::runs::bill(&w.app, run, None).await.unwrap());
-    assert_eq!(w.provider_took().await, 1_500 + 12_900);
+    harbor::billing::daily(&w.app).await;
+    assert_eq!(w.provider_took().await, 1_500, "a card is charged by itself once on a day");
+    sqlx::query("UPDATE billing.payment SET tried_on = tried_on - 1").execute(&w.pool).await.unwrap();
+    for _ in 0..2 {
+        harbor::billing::daily(&w.app).await;
+    }
+    assert_eq!(w.provider_took().await, 1_500 + 12_900, "the bill waited for the next day");
     w.sound().await;
 }
