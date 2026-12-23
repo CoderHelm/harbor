@@ -718,6 +718,44 @@ async fn two_teams_from_joining_to_the_payout(pool: PgPool) {
     t.s.end().await;
 }
 
+/// Prints the provider's book, and what each team has written down about it.
+async fn show(t: &Two, when: &str) {
+    println!("BOOK {when}");
+    {
+        let b = t.fake.books.lock().unwrap();
+        for (n, x) in b.taken.iter().enumerate() {
+            let keys: Vec<&String> = b.answers.iter().filter(|(_, v)| v["pspReference"] == x.psp.as_str()).map(|(k, _)| k).collect();
+            println!(
+                "BOOK   taken {} account={} payer={} token={} reference={} amount={} psp={} keys={keys:?}",
+                n + 1,
+                x.account,
+                x.payer,
+                x.token,
+                x.reference,
+                x.amount,
+                x.psp
+            );
+        }
+        for r in &b.refunds {
+            println!("BOOK   given back {r:?}");
+        }
+    }
+    println!("BOOK   the 900 that was open from the start is {}", t.same.sent);
+    for address in ["tidewater", "saltmarsh"] {
+        let pool = t.s.app(address).await.pool;
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT format('payment %s state=%s amount=%s cause=%s made=%s psp=%s asked=%s', p.id, p.state, p.amount_minor, p.cause, p.created_at, p.provider_ref,
+               (SELECT string_agg(format('%s %s %s', k.what, k.answer, k.created_at), '; ' ORDER BY k.id) FROM billing.provider_ask k WHERE k.subject_id = p.id)) FROM billing.payment p ORDER BY p.id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        for row in rows {
+            println!("BOOK   {address} {row}");
+        }
+    }
+}
+
 /// The second story: a bill is paid on a page, one payment is given back and one is disputed, a team is put back to
 /// the time before all that, and in the end both books are still right.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -764,13 +802,16 @@ async fn two_teams_from_a_page_to_a_restore(pool: PgPool) {
     // Tidewater is put back to the time before that. Nothing more is taken from anybody by it.
     let books = |fake: &adyen_help::Fake| (fake.taken().len(), fake.books.lock().unwrap().refunds.len());
     let (then, other) = (books(&t.fake), all_of(&t.s.app("saltmarsh").await.pool).await);
+    show(&t, "1, just before the restore").await;
     let done = put_back(&t.s, "tidewater", &copy).await;
     assert_eq!((done.state.as_str(), &done.problem), ("done", &None));
+    show(&t, "2, just after the restore").await;
     back_in(&t.s, &mut t.a.v, "tidewater", "ada@example.com").await;
     may_have_providers(&t.s, "tidewater").await;
     switch(&mut t.a.v, &t.same, &t.fake.host, t.a.account, true).await;
     let app = t.s.app("tidewater").await;
     billing::daily(&app).await;
+    show(&t, "3, after the regular work while payments wait for a person").await;
     let stop = stopped(&mut t.a.v).await;
     let listed: Vec<&str> = stop["asked"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
     assert!(listed.len() == 3 && listed.contains(&second[0].as_str()) && listed.contains(&pages[0].as_str()), "and what was given back: {stop}");
@@ -778,7 +819,9 @@ async fn two_teams_from_a_page_to_a_restore(pool: PgPool) {
     let of = (t.a.account, t.a.secret);
     assert_eq!(tell(&mut t.a.v, provider, item_of(of, "AUTHORISATION", "PSP00PAGE0", "", &pages[0], 5_000, true, json!({}))).await, 200);
     go_on(&mut t.a.v, &stop).await;
+    show(&t, "4, after a person said go on").await;
     billing::daily(&app).await;
+    show(&t, "5, after the regular work that followed").await;
     assert_eq!(books(&t.fake), then, "nothing is taken or given back a second time");
     let (psp, name, amount) = &lost[0][0];
     assert_eq!(tell(&mut t.a.v, provider, item_of(of, "CHARGEBACK", name, psp, &second[0], *amount, true, gone)).await, 200);
