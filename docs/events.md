@@ -60,6 +60,7 @@ An event has ids and says which fields changed. It has no name, email, address o
 | Bookings | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled`, `booking.attended`, `booking.missed` |
 | Programs | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` |
 | Cover | `cover.asked`, `cover.taken`, `cover.withdrawn` |
+| What the club sells and shows | `content.started`, `content.review_asked`, `content.published`, `content.in_effect`, `content.called_off`, `release.started`, `release.changed`, `release.published`, `image.added`, `image.described` |
 | Bills and payments | `invoice.issued`, `invoice.credited`, `payment.paid`, `payment.declined`, `payment.refunded`, `debt.opened` |
 | Coming in | `entry.let_in`, `entry.refused`, `entry.undone`, `guest.added` |
 | Desk sales | `sale.made`, `sale.returned`, `drawer.opened`, `drawer.closed` |

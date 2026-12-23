@@ -78,9 +78,27 @@ const FREE: &[&str] = &[
     "POST /v1/me/memberships/quote",
     "POST /v1/me/memberships/{id}/changes/preview",
     "POST /v1/billing/splits/preview",
+    "POST /v1/content/{id}/check",
+    "POST /v1/content/{id}/preview",
     "POST /v1/imports/{id}/mapping/try",
     "POST /v1/memberships/preview",
     "POST /v1/memberships/{id}/changes/preview",
+    // Publishing changes what the next member is offered. Nobody who has joined owes anything else.
+    "POST /v1/content",
+    "POST /v1/content/images",
+    "PATCH /v1/content/images/{id}",
+    "POST /v1/content/images/{id}/finish",
+    "POST /v1/content/releases",
+    "PATCH /v1/content/releases/{id}",
+    "POST /v1/content/releases/{id}/publish",
+    "POST /v1/content/{id}/answer",
+    "POST /v1/content/{id}/ask",
+    "POST /v1/content/{id}/call-off",
+    "DELETE /v1/content/{id}/draft",
+    "PATCH /v1/content/{id}/draft",
+    "POST /v1/content/{id}/draft",
+    "POST /v1/content/{id}/publish",
+    "POST /v1/content/{id}/restore",
     // No money.
     "POST /v1/apps",
     "PUT /v1/apps/{id}",
@@ -252,7 +270,7 @@ const FREE: &[&str] = &[
     "POST /v1/webhooks/{id}/test",
 ];
 
-/// Names that sound like a secret and are none: codes a club gives its own accounts and taxes, and addresses that need signing in.
+/// Names that sound like a secret and are none: codes a club gives its own accounts and taxes, the reason something cannot be published, and addresses that need signing in.
 const NO_SECRET: &[(&str, &str)] = &[
     // Where a club sends things, which staff who may change it can read again, and where a button leads.
     ("Adapter", "url"),
@@ -263,6 +281,7 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("SignPage", "asks_code"),
     ("SigningRule", "asks_code"),
     ("Todo", "code"),
+    ("ContentFound", "code"),
     ("Export", "url"),
     // Where a member pays. A repeat gets the same page again, so nobody pays on two.
     ("JoinedPlan", "pay_url"),
@@ -396,5 +415,5 @@ fn a_secret_in_an_answer_is_marked() {
         }
     }
     assert_eq!(open, Vec::<String>::new(), "make it a change::Secret, so it is not kept with the answer");
-    assert_eq!(marked, 8);
+    assert_eq!(marked, 9);
 }

@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
-use crate::{billing, demo_desk, demo_memberships, demo_staff, developer, schedule};
+use crate::{billing, content, demo_desk, demo_memberships, demo_staff, developer, schedule};
 
 /// What the invented files say they come from.
 const SOURCE: &str = "tidewater-old";
@@ -101,6 +101,8 @@ pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
     Box::pin(schedule::demo::seed(app)).await?;
     Box::pin(developer::demo::add(&app.pool)).await?;
     demo_staff::coach(&app.pool).await?;
+    // The editor and the approver in it are staff that were loaded above.
+    Box::pin(content::demo::tidewater(app)).await?;
     // What the invented past holds sets nothing off. What happens from here on does.
     sqlx::query("UPDATE platform.outbox_event SET routed_at = now() WHERE routed_at IS NULL").execute(&app.pool).await?;
     Ok(import)

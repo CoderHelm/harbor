@@ -57,7 +57,8 @@ flowchart TD
 | Running | AWS Lambda behind API Gateway and CloudFront | Nothing to patch, nothing to size, and an idle club costs little |
 | Install | One CloudFormation template with no other tool needed | A person can install from a browser, read everything it makes, and delete it whole |
 | Events and jobs | A row saved with the change, then a file in the bucket, a queue and EventBridge | An event is saved with its change or not at all. The functions with the data need no way out |
-| Cache | In the program, for records that never change once published | Nothing to clear and nothing extra to install |
+| Content | Harbor's own content system, in the same database: drafts, a second person, versions that are never edited. No outside service | A price and the words around it change together or not at all, and a sale can name the exact version it was made under. See [content](15-content.md) |
+| Cache | A tag on each public answer, made from the versions in it, and at most a minute in a browser or an edge cache | Publishing changes the tag at once. Nothing to clear and nothing extra to install |
 | Back office | React and TypeScript, built to static files and carried inside the program | The strongest accessible component ecosystem and the largest pool of contributors. The screen and its API always match |
 | API client | TypeScript types generated from the OpenAPI document | A renamed field breaks the build and never a screen |
 | Company directories | Asked by Harbor itself, not through Cognito | Cognito never asks a directory again about someone who came in through it, and keeps groups the directory has since taken away. Then a person who left could stay signed in |
