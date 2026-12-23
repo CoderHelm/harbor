@@ -60,7 +60,7 @@ function Waiting({ overview: b }: { overview: Schemas["BillingOverview"] }) {
     { n: b.look, say: n(b.look, "payment to look at", "payments to look at"), to: "/payments?state=look" },
     { n: b.unmatched, say: n(b.unmatched, "line in a payout that does not match", "lines in payouts that do not match"), to: "/matching" },
   ];
-  const rows = all.filter((r) => r.n > 0);
+  const rows = [...b.left_out.map((l) => ({ n: l.payers, say: `${n(l.payers, "payer was", "payers were")} not billed for ${month(l.month)}`, to: `/billing/${l.run_id}?state=held`, more: undefined })), ...all.filter((r) => r.n > 0)];
   if (!rows.length) return <p className="quiet">Nothing right now.</p>;
   return <List label="Needs attention" rows={rows} id={(r) => r.to} name={(r) => r.say} to={(r) => r.to} columns={[{ name: "Amount", right: true, phone: true, cell: (r) => r.more ?? <span className="link" aria-hidden="true">View</span> }]} />;
 }

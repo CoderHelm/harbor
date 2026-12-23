@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use billing_help::{World, club, send, world};
+use chrono::{Days, Months};
 use common::app;
 use harbor::app::{App, Job, Work};
 use harbor::billing::{runs, stops};
@@ -203,7 +204,20 @@ async fn after_a_few_tries_a_person_is_told_and_one_payer_does_not_hold_up_the_m
         assert_eq!((r["state"].as_str(), r["failure"].as_str(), r["left_over"].as_i64()), (Some("done"), None, Some(1)), "{r}");
         assert_eq!(w.provider_took().await, PRICE);
         mended(&w, table).await;
-        if left_out == "declined" {
+        let billing = format!("/v1/billing?club_id={}", w.club);
+        if left_out == "held" {
+            // Their month stands where somebody sees it, with the reason, and is billed once from there.
+            let check = w.get(&format!("/v1/billing/runs/{run}/check")).await;
+            assert_eq!((&check["listed"][0]["reason"], check["listed"][0]["note"].is_string()), (&json!("not_billed"), true), "{check}");
+            assert_eq!(w.get(&billing).await["left_out"], json!([{ "run_id": run, "month": billing_help::month().0, "payers": 1 }]));
+            let rest = w.billed().await;
+            assert_eq!(states(&w, rest).await[0], "paid");
+            assert_eq!(w.get(&format!("/v1/billing/runs/{run}/check")).await["listed"], json!([]));
+            assert_eq!(w.get(&billing).await["left_out"], json!([]));
+            all_once(&w, rest).await;
+            assert_eq!(seen(&w, w.billed().await).await["total_minor"], 0, "there is nothing left for a third run");
+            all_once(&w, run).await;
+        } else {
             // The bill is there, and it is charged once by the regular work.
             let club = harbor::billing::settings::club(&mut w.pool.acquire().await.unwrap(), w.club).await.unwrap();
             for _ in 0..2 {
@@ -212,6 +226,46 @@ async fn after_a_few_tries_a_person_is_told_and_one_payer_does_not_hold_up_the_m
             all_once(&w, run).await;
         }
     }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_was_left_out_months_ago_can_still_be_billed_for_that_month(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    breaks(&w, "billing.invoice", 0, "RAISE EXCEPTION 'broken';").await;
+    let run = w.started().await;
+    for _ in 1..=5 {
+        bill(&w, run).await;
+    }
+    go_on(&w, run).await;
+    bill(&w, run).await;
+    assert_eq!(states(&w, run).await, ["held"]);
+    mended(&w, "billing.invoice").await;
+    // Two months go by in which nobody looks.
+    let then = billing_help::month().0 - Months::new(2);
+    sqlx::query("UPDATE billing.run SET period_start = $2, period_end = $3 WHERE id = $1")
+        .bind(run)
+        .bind(then)
+        .bind(then + Months::new(1) - Days::new(1))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE account_id = $1")
+        .bind(w.accounts[0])
+        .bind(then - Days::new(1))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+
+    let billing = format!("/v1/billing?club_id={}", w.club);
+    let preview = |month| json!({ "club_id": w.club, "month": month, "compare": false });
+    assert_eq!(w.get(&billing).await["left_out"], json!([{ "run_id": run, "month": then, "payers": 1 }]));
+    assert_eq!(w.ask("POST", "/v1/billing/runs", preview(then - Months::new(1))).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let rest = w.looked_at(then, false).await;
+    w.say_start(rest).await;
+    bill(&w, rest).await;
+    all_once(&w, rest).await;
+    assert_eq!(w.get(&billing).await["left_out"], json!([]));
+    assert_eq!(w.ask("POST", "/v1/billing/runs", preview(then)).await.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 /// A server that does its own work.
