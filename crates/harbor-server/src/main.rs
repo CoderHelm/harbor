@@ -9,6 +9,7 @@ use harbor::files::Files;
 use harbor::hosted::front::{self, Address, Demo};
 use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
+use harbor::reader::outside::Outside;
 use harbor::signin::Install;
 use harbor::{auth, db, demo, export};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
@@ -89,6 +90,10 @@ enum Command {
     /// Move data in from another system.
     #[command(subcommand)]
     Import(Import),
+    /// Read another system's database and hand what is there to Harbor. Reads only.
+    Bring(Box<harbor::reader::bring::Bring>),
+    /// Look at the tables of another system's database and write a first recipe for it.
+    Recipe(Box<harbor::reader::bring::Look>),
     /// Write everything out to a new folder, in the import format.
     Export {
         #[command(flatten)]
@@ -159,6 +164,7 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
     let pool = db::connect(store.database_url.parse().context("DATABASE_URL is not a PostgreSQL address")?, 10).await?;
     // Secrets stay beside the files, and never among what can be downloaded.
     let directory = Directory::new(Keep::Folder(store.files.join("secrets")), Accounts::None, None, true)?;
+    let reader = Outside::new(Keep::Folder(store.files.join("secrets/connections")), store.files.join("reading/work"), true);
     let sign_in = Install { links: true, ..Install::default() };
     Ok(App {
         pool,
@@ -167,6 +173,8 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
         secure_cookie: false,
         sign_in: Arc::new(sign_in),
         directory: Some(Arc::new(directory)),
+        reader: Some(Arc::new(reader)),
+        reads_from: None,
         may_call: Arc::default(),
         place: None,
     })
@@ -203,6 +211,9 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 sqlx::query_scalar("SELECT id FROM platform.move_turn WHERE state IN ('switching', 'returning')").fetch_all(&app.pool).await?;
             for id in turns {
                 app.start(Job::Turn(id)).await?;
+            }
+            if let Some(reader) = &app.reader {
+                reader.clean()?;
             }
             let follow = app.clone();
             tokio::spawn(async move {
@@ -279,6 +290,16 @@ async fn run(command: Command) -> anyhow::Result<()> {
             println!("Keep this key somewhere safe. It is not shown again.\n{}", auth::create_key(&app.pool, &name, &permissions).await?);
         }
         Command::Import(import) => run_import(import).await?,
+        Command::Bring(args) => {
+            if !harbor::reader::bring::run(*args).await {
+                std::process::exit(1);
+            }
+        }
+        Command::Recipe(args) => {
+            if !harbor::reader::bring::look(*args).await {
+                std::process::exit(1);
+            }
+        }
         Command::Export { store, folder } => {
             let app = open(&store, Work::Caller).await?;
             let (files, rows) = export::folder(&app.pool).await?;
@@ -416,7 +437,8 @@ fn show_proof(proof: &imports::Reconcile) -> anyhow::Result<()> {
     for m in &proof.money {
         let write = |n| harbor_core::money::format(n, &m.currency);
         let agrees = if m.files_minor == m.harbor_minor { "agrees" } else { "DIFFERS" };
-        println!("{:<14}{:<24}files {:>14}  Harbor {:>14} {}  {agrees}", m.file, m.club, write(m.files_minor), write(m.harbor_minor), m.currency);
+        let whose = m.payer.as_ref().unwrap_or(&m.club);
+        println!("{:<18}{whose:<24}files {:>14}  Harbor {:>14} {}  {agrees}", m.file, write(m.files_minor), write(m.harbor_minor), m.currency);
     }
     if !proof.agrees {
         bail!("Harbor does not agree with the files");
