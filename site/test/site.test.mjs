@@ -6,10 +6,14 @@ import { after, test } from "node:test";
 import vm from "node:vm";
 import { build } from "../build.mjs";
 import { MOVED, SITE } from "../config.mjs";
+import { OLD_ANCHORS } from "../anchors.mjs";
+import { moved, operations, plainResource, request, RESOURCES, response, routePage } from "../lib/api.mjs";
+import { AFTER, BEFORE, REFERENCE } from "../reference.mjs";
+import { DRAWINGS, filesFor, FOLDER } from "../drawings.mjs";
 import { TEMPLATE } from "../infra/headers.mjs";
 import { different, pages as files } from "../infra/live.mjs";
 import { store } from "../lib/files.mjs";
-import { plain } from "../lib/html.mjs";
+import { plain, slug } from "../lib/html.mjs";
 import { gaps } from "../lib/pages.mjs";
 import { page as render } from "../lib/markdown.mjs";
 import { PAGES } from "../lib/pages.mjs";
@@ -19,6 +23,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const { pages } = build(dir);
 const file = (path) => join(dir, path.endsWith("/") ? `${path}index.html` : path);
 const html = new Map(pages.map((p) => [p, readFileSync(file(p), "utf8")]));
+const ROUTES = RESOURCES.flatMap((r) => r.routes);
 const ids = (text) => new Set([...text.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
 
 test("every link inside the site leads somewhere", () => {
@@ -81,6 +86,7 @@ test("every picture and photograph is used, and every photograph says where it c
     assert.ok(all.includes(`/assets/${f.replace(".webp", ".")}`), `${f} is on no page`);
     assert.ok(from.includes(`\`${f.replace(/-\d+\.webp$/, "")}\``), `${f} is not in photos/README.md`);
   }
+  for (const f of readdirSync(join(import.meta.dirname, "../photos/app"))) assert.ok(all.includes(`/assets/${f.replace(".webp", ".")}`), `app/${f} is on no page`);
 });
 
 test("every page of the docs has a Markdown twin, and llms.txt lists them all", () => {
@@ -96,18 +102,77 @@ test("every page of the docs has a Markdown twin, and llms.txt lists them all", 
 });
 
 test("an address that is gone sends people to a page that is there", () => {
-  for (const old of Object.keys(MOVED)) {
+  for (const old of [...Object.keys(MOVED), ...Object.keys(BEFORE).map((slug) => `api/${slug}`)]) {
     const to = readFileSync(join(dir, `docs/${old}/index.html`), "utf8").match(/http-equiv="refresh" content="0; url=([^"]+)"/)[1];
     assert.ok(html.has(to), `${old} to ${to}`);
   }
 });
 
-test("every route of the API is in the reference once, and an example is one that was asked", () => {
-  const spec = JSON.parse(readFileSync(join(dir, "openapi.json"), "utf8")), asked = JSON.parse(readFileSync(join(import.meta.dirname, "../record/examples.json"), "utf8"));
-  const names = Object.values(spec.paths).flatMap((m) => Object.values(m)).map((op) => op.operationId), all = [...html].filter(([p]) => p.startsWith("/docs/api/") && p !== "/docs/api/").map(([, t]) => t).join("");
-  for (const n of names) assert.equal(all.split(`<h2 id="${n}">`).length, 2, n);
-  assert.deepEqual(Object.keys(asked).filter((n) => !names.includes(n)), [], "site/record/examples.json has routes that are gone. Run site/record/api.mjs again.");
+test("every route of the API has its title and place in reference.mjs, and a page of its own", () => {
+  const spec = JSON.parse(readFileSync(join(dir, "openapi.json"), "utf8")), all = REFERENCE.flatMap((p) => p.resources.flatMap((r) => r.routes.map(([id]) => id)));
+  assert.deepEqual(operations.filter((id) => !all.includes(id)), [], "These routes are new. Give each a title and a place in site/reference.mjs.");
+  assert.deepEqual(all.filter((id) => !operations.includes(id)), [], "These routes are gone from web/openapi.json. Take them out of site/reference.mjs.");
+  assert.deepEqual(all.filter((id, n) => all.indexOf(id) !== n), [], "These routes stand in site/reference.mjs twice.");
+  for (const p of PAGES.filter((p) => p.route)) {
+    const text = html.get(p.path), op = spec.paths[p.route.path][p.route.method.toLowerCase()];
+    assert.equal(op.operationId, p.route.id);
+    for (const part of ["Response", ...(Object.keys(op.responses).some((s) => s >= 400) ? ["Errors"] : [])]) assert.ok(text.includes(`>${part}</h2>`), `${p.path} has no ${part}`);
+    for (const { name } of op.parameters ?? []) assert.ok(text.includes(`<dt><code>${name}</code>`), `${p.path} does not tell of ${name}`);
+  }
+});
+
+test("a link to the reference as it was leads to the page of that route", () => {
+  const to = moved();
+  for (const id of operations) assert.ok(html.has(to[id]), id);
+  for (const path of Object.values(to)) assert.ok(html.has(path), path);
+  assert.equal(to["shape-person"], "/docs/api/people/");
+});
+
+test("an example of the reference is one that was asked", () => {
+  const asked = JSON.parse(readFileSync(join(import.meta.dirname, "../record/examples.json"), "utf8"));
+  assert.deepEqual(Object.keys(asked).filter((n) => !operations.includes(n)), [], "site/record/examples.json has routes that are gone. Run site/record/api.mjs again.");
   for (const [n, e] of Object.entries(asked)) assert.ok(e.status < 400, n);
+});
+
+test("an example that is not recorded says so, and shows believable values", () => {
+  const { html: text } = routePage(ROUTES.find((r) => r.id === "changeStaff"));
+  assert.match(text, /200, example values/);
+  const empty = ROUTES.filter((r) => /(&quot;|")string\1/.test(routePage(r).html));
+  assert.deepEqual(empty.map((r) => r.id), []);
+  // A value that is the word null, or the name of its own field, says that nobody gave one.
+  const poor = (v, name, at) => (typeof v === "string" ? (v === "null" || v.toLowerCase() === name.replaceAll("_", " ") || v === name ? [`${at}: ${v}`] : []) : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => poor(x, Array.isArray(v) ? name : k, `${at}.${k}`)) : []);
+  assert.deepEqual(poor({ url: "null", to_say: "to say", kind: ["kind"], secret: "secret", token_ref: "token_ref", state: "paid" }, "", "x"), ["x.url: null", "x.to_say: to say", "x.kind.0: kind", "x.secret: secret", "x.token_ref: token_ref"]);
+  assert.deepEqual(ROUTES.flatMap((r) => [...poor(request(r).body, "", `${r.id} sends`), ...poor(response(r).value, "", `${r.id} answers`)]), []);
+  assert.deepEqual(RESOURCES.flatMap((r) => [...plainResource(r).matchAll(/```json\n([\s\S]*?)\n```/g)].flatMap((m) => poor(JSON.parse(m[1]), "", r.slug))), []);
+});
+
+test("the answer to a change has the version after the one that was sent", () => {
+  const versions = (v) => (v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => (k === "version" && typeof x === "number" ? [x] : versions(x))) : []);
+  for (const r of ROUTES) {
+    const { version } = request(r), { value, recorded } = response(r);
+    if (!version || !value) continue;
+    if (recorded) assert.equal(value.version, version + 1, r.id);
+    else for (const v of versions(value)) assert.equal(v, version + 1, r.id);
+  }
+});
+
+test("what a route leaves behind is made of fields its answer has", () => {
+  const { components: { schemas }, paths } = JSON.parse(readFileSync(join(import.meta.dirname, "../../web/openapi.json"), "utf8"));
+  const names = (s) => (s.items ? names(s.items) : s.$ref ? names(schemas[s.$ref.split("/").pop()]) : [...Object.keys(s.properties ?? {}), ...(s.allOf ?? []).flatMap(names)]);
+  const all = new Map(Object.values(paths).flatMap((p) => Object.values(p)).map((op) => [op.operationId, op]));
+  for (const [id, after] of Object.entries(AFTER)) {
+    const shape = Object.entries(all.get(id).responses).find(([s]) => s < 300)[1].content["application/json"].schema;
+    assert.deepEqual(Object.keys(after).filter((k) => !names(shape).includes(k)), [], id);
+    assert.ok(!response(ROUTES.find((r) => r.id === id)).recorded, `${id} is recorded, so AFTER does nothing for it`);
+  }
+});
+
+test("a heading that was renamed can still be reached at its old address", () => {
+  const old = html.get("/docs/using/add-or-correct/");
+  assert.match(old, /<h2 id="add-a-member"><span id="add-somebody"><\/span>Add a member/);
+  assert.ok(ids(html.get("/docs/members/two-records/")).has("what-can-go-wrong"));
+  const headings = new Set(readdirSync(join(import.meta.dirname, "../../docs"), { recursive: true }).filter((f) => f.endsWith(".md")).flatMap((f) => [...readFileSync(join(import.meta.dirname, "../../docs", f), "utf8").matchAll(/^#{2,4} (.+)$/gm)].map((m) => slug(m[1].replace(/[`*]/g, "")))));
+  assert.deepEqual(Object.keys(OLD_ANCHORS).filter((now) => !headings.has(now)), [], "site/anchors.mjs names headings that are gone");
 });
 
 test("notes, steps, boxes to tick, tabs and named columns are understood", () => {
@@ -116,7 +181,7 @@ test("notes, steps, boxes to tick, tabs and named columns are understood", () =>
   assert.match(out, /<li class="box">One/);
   assert.equal(out.match(/class="tabs"/g).length, 1);
   assert.equal(out.match(/data-tab="/g).length, 2);
-  assert.match(out, /<span class="k">await<\/span> fetch\(<span class="s">&quot;x&quot;<\/span>\) <span class="c">/);
+  assert.match(out, /<span class="k">await<\/span> <span class="f">fetch<\/span>\(<span class="s">&quot;x&quot;<\/span>\) <span class="c">/);
   assert.match(out, /<td data-name="What" class="short">b/);
   assert.match(render("# A\n\nThe sum:\n\n    one = two + three\n", "docs/x.md", {}).html, /<div class="code"[^>]*><pre tabindex="0"><code>one = two/);
   assert.throws(() => render("[a](nowhere.md)", "docs/x.md", {}), /no such file/);
@@ -135,10 +200,28 @@ test("a picture has a dark twin, a size and words, or it stops the build", () =>
   rmSync(at, { recursive: true });
 });
 
-test("a plan over weeks becomes rows with bars, and a line it cannot read stops the build", () => {
-  const plan = (last) => render("# T\n\n```mermaid\ngantt\n  dateFormat YYYY-MM-DD\n  section Desk\n  Old system :a, 2030-01-07, 28d\n  Harbor :active, b, after a, " + last + "\n```\n", "docs/costs.md", {}).html;
-  assert.match(plan("3w"), /Harbor<\/span><svg[^>]*aria-label="weeks 5 to 7">.*class="active" x="571.4" width="428.6"/);
-  assert.throws(() => plan("soon"), /cannot be drawn/);
+test("a drawing in the docs is the one in drawings.mjs, for GitHub and for the site", () => {
+  const root = join(import.meta.dirname, "../.."), folder = join(root, FOLDER), all = new Map(filesFor());
+  assert.deepEqual(readdirSync(folder).sort(), [...all.keys()].sort(), "Run npm run draw in site");
+  for (const [name, svg] of all) assert.equal(readFileSync(join(folder, name), "utf8"), svg, `${name} is old. Run npm run draw in site`);
+  const shown = new Set();
+  for (const f of readdirSync(join(root, "docs"), { recursive: true }).filter((f) => f.endsWith(".md"))) {
+    const text = readFileSync(join(root, "docs", f), "utf8");
+    assert.doesNotMatch(text, /^```mermaid/m, f);
+    for (const [block] of text.matchAll(/<picture>[\s\S]*?<\/picture>/g)) {
+      const names = [...block.matchAll(/(?:src|srcset)="([^"]+)"/g)].map((m) => m[1]), name = names.at(-1).match(/([\w-]+)-wide-light\.svg$/)[1];
+      shown.add(name);
+      assert.deepEqual(names.map((n) => n.split("/").at(-1)), ["phone-dark", "phone-light", "wide-dark", "wide-light"].map((end) => `${name}-${end}.svg`), f);
+      for (const n of names) assert.ok(existsSync(join(root, "docs", f, "..", n)), `${f} shows ${n}`);
+      const { html: out } = render(`# T\n\n${block}\n`, `docs/${f}`, {});
+      assert.equal(out.match(/<svg class="(wide|phone)"[^>]* role="img" aria-label="[^"]{60,}"/g)?.length, 2, `${f}: ${name}`);
+      assert.doesNotMatch(out, /<img|<picture|<style| style=/);
+    }
+  }
+  assert.deepEqual([...shown].sort(), Object.keys(DRAWINGS).sort(), "each drawing is on a page");
+  assert.match(readFileSync(join(dir, "docs/architecture.md"), "utf8"), /!\[A request from staff[^\]]+\]\(https:\/\/harborforclubs\.com\/assets\/request-wide-light\.\w+\.svg\)/);
+  assert.throws(() => render('<picture>\n  <img alt="A" src="images/drawings/gone-wide-light.svg">\n</picture>\n', "docs/x.md", {}), /none of that name/);
+  assert.throws(() => render("```mermaid\nflowchart TD\n```\n", "docs/x.md", {}), /drawings\.mjs/);
 });
 
 test("a folder that waits names each link and picture that is missing, and nothing in code", () => {
@@ -174,4 +257,11 @@ test("the check of the live pages finds one that is old, and one that is missing
   const get = async (url) => (there[url] ? Buffer.from(there[url]) : undefined);
   assert.deepEqual(await different("https://x", folder, get), { looked: 3, wrong: ["/docs/", "/robots.txt"] });
   await assert.rejects(different("https://x", mkdtempSync(join(tmpdir(), "harbor-live-")), get), /Build the site first/);
+});
+
+test("the styles of the front page touch no other page", () => {
+  const css = readFileSync(join(import.meta.dirname, "../styles/home.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const all = [...css.matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim()).filter((s) => !s.startsWith("@")).flatMap((s) => s.split(/,\s*(?![^(]*\))/));
+  assert.ok(all.length > 20);
+  assert.deepEqual(all.filter((s) => !s.startsWith(".home-page")), []);
 });

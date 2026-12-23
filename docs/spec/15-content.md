@@ -12,12 +12,6 @@ Running text is a small set of blocks: paragraphs, headings, lists, quotes, imag
 
 ## How a change goes live
 
-```mermaid
-flowchart LR
-  draft[Draft] --> preview[Preview] --> review[A second person] --> check[Check] --> version[Version] --> effect[In effect on its day]
-  version -. bring back .-> draft
-```
-
 1. **Draft.** A record has at most one. Members see nothing of it. A save sends only what changed and the version of the draft it was based on. When somebody else saved first the answer is `412`, and the screen puts both changes together, or shows both where two people changed the same field.
 2. **Preview.** What a member would see and pay for a chosen club, person and day, with what they pay now beside it. It counts what is typed and not saved yet, and changes nothing.
 3. **A second person.** Plans, prices, offers, policies, accounts and legal documents need one. The approval keeps a copy of exactly what was approved, so a later edit needs a new one. Nobody can approve something they wrote any part of. News, pages, messages, forms and club details need nobody.

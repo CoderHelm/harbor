@@ -1144,8 +1144,7 @@ async fn load_now(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<b
     }
     let ended = load_held(app, batch, &source, deadline).await;
     // Freed before this turn ends, because the next one may start at once.
-    sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut lock).await?;
-    lock.close().await?;
+    crate::db::let_go(lock, key).await?;
     ended
 }
 
