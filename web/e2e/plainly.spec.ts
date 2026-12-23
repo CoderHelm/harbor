@@ -80,6 +80,7 @@ test("what is wrong with the payers of a membership says who they are", () => {
 
 test("a reason reads like something a colleague would say", () => {
   expect(plainly('payer_person_id points at "1026", which is not in people.csv or was refused there.')).toBe("The person who pays, number 1026, is not in the people file, or that row was refused too.");
-  expect(plainly("birth_date is not a date like 2030-01-31.")).toContain("The birth date is not a date Harbor can read.");
+  expect(plainly("birth_date is not a date like 2030-01-31.")).toBe("The birth date is not a date Harbor can read. Write it with the year first, like 2030-01-31.");
+  expect(plainly("birth_date is before 1900-01-01.")).toBe("The birth date is before Jan 1, 1900. Look at the year.");
   expect(plainly("Harbor charges the payers of this club.")).toBe("Harbor charges the payers of this club.");
 });

@@ -48,7 +48,7 @@ const ofColumns: [string, Say][] = [
   ["is not a time zone Harbor knows, such as America/New_York", (c) => `${capital(the(c!))} is not one Harbor knows. Write it like "America/New_York".`],
   ["should be one of {}", (c, list) => `${capital(the(c!))} should be ${either(list!)}.`],
   ["can hold only {}", (c, list) => `${capital(the(c!))} can only be ${either(list!)}.`],
-  ["is before {}", (c, other) => (/^\d/.test(other!) ? `${capital(the(c!))} is before ${other}. Look at the year.` : `${capital(the(c!))} is before ${the(other!)}.`)],
+  ["is before {}", (c, other) => (/\d/.test(other!) ? `${capital(the(c!))} is before ${other}. Look at the year.` : `${capital(the(c!))} is before ${the(other!)}.`)],
   ["is the same as in line {}. If it is one company, use one id for it everywhere", (_, line) => `Line ${line} has a company with the same name. If it is one company, give it one number everywhere.`],
   ["is more than 365", (c) => `${capital(the(c!))} can be 365 at most.`],
   ["is needed when pays is {}", (c, pays) => `${capital(the(c!))} is missing. This row says that somebody pays by ${pays}.`],
@@ -132,7 +132,7 @@ export function sentence(text: string): string | undefined {
   }
   for (const [is, say] of known) {
     const said = is.exec(text)?.slice(1);
-    if (said) return typeof say === "string" ? say : local(say(...said));
+    if (said) return typeof say === "string" ? say : say(...said.map(local));
   }
   return undefined;
 }
