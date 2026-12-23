@@ -947,13 +947,30 @@ impl World {
 
     /// Takes the usual card away and chooses no other.
     pub async fn remove_card(&mut self, n: usize) -> Result<()> {
-        self.remove_card_after_asking(n).await?;
+        ensure!(self.change_method(n, &format!("100{n}"), "remove").await?, "the card could not be removed");
         self.bar(n, "the card was removed")
     }
 
-    /// The same while a question to charge it has gone out already and nobody can call it back.
-    pub async fn remove_card_after_asking(&mut self, n: usize) -> Result<()> {
-        ensure!(self.change_method(n, &format!("100{n}"), "remove").await?, "the card could not be removed");
+    /// While nobody knows how a charge of it ended, staff cannot take a card away. Nothing about it changes.
+    pub async fn staff_may_not_remove_card(&self, n: usize) -> Result<()> {
+        let path = format!("/v1/billing/accounts/{}", self.account(n));
+        let before = self.get(&path).await?["methods"].clone();
+        let card = list(&before).iter().find(|m| string(m, "/label").ends_with(&format!("100{n}"))).context("the card is not there")?;
+        let said = self.post(&format!("/v1/billing/methods/{}", string(card, "/id")), json!({ "action": "remove" })).await?;
+        let why = said.body.to_string();
+        ensure!(said.status == 409 && why.contains("still on its way"), "a card with an open charge could be removed: {} {why}", said.status);
+        let after = self.get(&path).await?["methods"].clone();
+        ensure!(after == before, "Harbor said no and changed something: {before} and then {after}");
+        Ok(())
+    }
+
+    /// The provider says that the card is not stored there any more, whatever is open.
+    pub async fn card_is_gone(&mut self, n: usize) -> Result<()> {
+        self.bank(Event::StoredIsGone { token: token(n) }).await?;
+        self.deliver().await?;
+        let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
+        let still = list(&account["methods"]).iter().any(|m| string(m, "/label").ends_with(&format!("100{n}")));
+        ensure!(!still, "the provider said that the card is gone, and Harbor keeps it: {}", account["methods"]);
         Ok(())
     }
 
@@ -1234,6 +1251,16 @@ impl World {
     /// No request to charge a member arrives at the provider, however often Harbor sends it, or they do again.
     pub async fn charges_are_lost(&self, n: usize, lost: bool) -> Result<()> {
         self.bank(Event::ChargesLost { token: token(n), lost }).await
+    }
+
+    /// From now on nobody hears from the provider about charges of a member, however often and in whatever way Harbor asks.
+    /// The next request `arrives` and is done all the same, or it does not.
+    pub async fn goes_silent(&self, n: usize, arrives: bool) -> Result<()> {
+        self.bank(Event::Silent { token: token(n), arrives }).await
+    }
+
+    pub async fn speaks(&self, n: usize) -> Result<()> {
+        self.bank(Event::Speaks { token: token(n) }).await
     }
 
     /// The provider alone, for something that goes on there while Harbor is being asked.
@@ -1739,6 +1766,10 @@ impl World {
             }
         }
         self.none_is_broken(&broken).await?;
+        let came_back = after.came_back();
+        if !came_back.is_empty() {
+            eprintln!("{}\n{}", came_back.join("\n"), history::told(&self.database, &self.provider.url, &self.whose()).await?);
+        }
         self.told_all.store(true, Ordering::Relaxed);
         Ok(())
     }

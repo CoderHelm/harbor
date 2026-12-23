@@ -232,3 +232,62 @@ async fn money_that_comes_late_after_cash_is_credit() -> Result<()> {
     w.paid_late(0, PRICE);
     both_were_paid(w, late, &first).await
 }
+
+/// A refund has left and nobody heard whether it goes through, and the bank takes the same debit back. Only the provider
+/// knows how the refund ends. Until it says so, Harbor calls it neither done nor failed, and names the payment to a person.
+async fn only_the_provider_ends_it(goes_out: bool) -> Result<()> {
+    let mut w = World::open(vec![Member::debit()]).await?;
+    w.bill().await?;
+    let debit = w.last_taken(0).await?;
+    w.bank(Event::Settle { payment: debit.clone() }).await?;
+    w.days(2).await?;
+    let path = format!("/v1/payments/{}", w.payment(0).await?["id"].as_str().unwrap_or_default());
+    w.bank(Event::RefundsUnchecked).await?;
+    w.bank(Event::RefundsLost { many: 100, done: true }).await?;
+    ensure!(w.refund(0, path.trim_start_matches("/v1/payments/"), false).await?, "the refund was not asked for, so this story shows nothing");
+    if !goes_out {
+        w.bank(Event::RefundFails { refund: w.last_refund().await?, told: true }).await?;
+    }
+    w.bank(Event::NoticesWait(true)).await?;
+    w.bank(Event::Chargeback { payment: debit, reason: "R10 Customer advises not authorized".into() }).await?;
+    w.bar(0, "the bank returned a debit as unauthorized")?;
+    for day in 0..3 {
+        w.days(1).await?;
+        let now = w.get(&path).await?;
+        let refunds = now["refunds"].as_array().context("a payment has no refunds")?;
+        ensure!(refunds.len() == 1, "{day} days later there is one refund, and Harbor shows {now}");
+        ensure!(
+            ["sent", "unknown"].contains(&refunds[0]["state"].as_str().unwrap_or_default()),
+            "the provider has not said how the refund ended, and Harbor says {now}"
+        );
+        let page = w.get("/v1/payments?state=look&limit=200").await?;
+        ensure!(
+            page["payments"].as_array().is_some_and(|all| all.iter().any(|p| p["id"] == now["id"])),
+            "the payer may have the money twice, and no list says so: {page}"
+        );
+    }
+    w.bank(Event::NoticesWait(false)).await?;
+    w.bank(Event::RefundsLost { many: 0, done: true }).await?;
+    w.deliver().await?;
+    w.days(3).await?;
+    let now = w.get(&path).await?;
+    let ends = if goes_out { "done" } else { "failed" };
+    ensure!(now["refunds"].as_array().is_some_and(|all| all.len() == 1 && all[0]["state"] == ends), "the refund is {ends}, and Harbor says {now}");
+    ensure!(w.book().await?.refunds.len() == 1, "the refund was asked for again");
+    if !goes_out {
+        return w.proven().await;
+    }
+    // The payer has it twice, which no rule allows and nobody could stop, so somebody has to be told.
+    ensure!(now["look"].as_str().is_some_and(|l| l.contains("twice")), "the payer has the money twice, and nothing says so: {now}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refund_on_its_way_stays_open_after_the_bank_took_the_debit_back_and_goes_out() -> Result<()> {
+    only_the_provider_ends_it(true).await
+}
+
+#[tokio::test]
+async fn a_refund_on_its_way_stays_open_after_the_bank_took_the_debit_back_and_fails() -> Result<()> {
+    only_the_provider_ends_it(false).await
+}

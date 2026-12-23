@@ -62,6 +62,15 @@ pub struct Refund {
     pub amount: i64,
     pub state: Back,
     pub at: DateTime<Utc>,
+    /// When the bank sent it back.
+    pub back_at: Option<DateTime<Utc>>,
+}
+
+impl Refund {
+    /// Whether the payer had this money at that moment, as far as the bank knew.
+    pub fn was_away(&self, at: DateTime<Utc>) -> bool {
+        matches!(self.state, Back::Given | Back::Returned) && self.at <= at && self.back_at.is_none_or(|back| back > at)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -132,6 +141,11 @@ pub struct Stored {
 #[serde(rename_all = "snake_case")]
 pub enum Event {
     Store(Stored),
+    /// A stored method was deleted at the provider, which tells the merchant so. A charge with it would still go through
+    /// here, so that one Harbor sends all the same is seen.
+    StoredIsGone {
+        token: String,
+    },
     /// Somebody types a card or bank account into the page that was asked for last.
     StoredOnPage {
         token: String,
@@ -264,6 +278,16 @@ pub enum Event {
         token: String,
         lost: bool,
     },
+    /// Nobody hears anything about charges of this method, neither from asking for one nor from a list. The next request
+    /// `arrives` and is done all the same, or it does not. No later one arrives.
+    Silent {
+        token: String,
+        arrives: bool,
+    },
+    /// The provider can be heard again about this method.
+    Speaks {
+        token: String,
+    },
     /// A reader is off the network and answers nothing, or is back. What it knows stays.
     ReaderSilent {
         device: String,
@@ -325,6 +349,8 @@ pub struct Bank {
     pub(crate) pay_pages: Pages,
     pub(crate) next: HashMap<String, VecDeque<Next>>,
     lost: HashSet<String>,
+    /// The methods nobody hears anything about, and whether the next request still arrives.
+    silent: HashMap<String, bool>,
     pub answers_wait: bool,
     pub(crate) readers: Readers,
     companies: Vec<Company>,
@@ -361,6 +387,7 @@ impl Default for Bank {
             pay_pages: Pages::default(),
             next: HashMap::new(),
             lost: HashSet::new(),
+            silent: HashMap::new(),
             answers_wait: false,
             readers: Readers::default(),
             companies: Vec::new(),
@@ -594,10 +621,21 @@ impl Bank {
         });
     }
 
+    /// Whether nobody hears what became of the charges of this payer, or of anybody when none is named.
+    pub(crate) fn silent_about(&self, shopper: Option<&String>) -> bool {
+        self.stored.iter().any(|s| self.silent.contains_key(&s.token) && shopper.is_none_or(|x| *x == s.shopper))
+    }
+
     /// `POST /payments` with a stored method.
     pub fn pay(&mut self, asked_by: &str, key: &str, request: &Value, now: DateTime<Utc>) -> Said {
         let token = text(request, "/paymentMethod/storedPaymentMethodId");
         if self.lost.contains(&token) {
+            return None;
+        }
+        if let Some(arrives) = self.silent.get_mut(&token) {
+            if std::mem::take(arrives) {
+                self.paid(asked_by, key, request, now, &token, None);
+            }
             return None;
         }
         let next = self.next.get_mut(&token).and_then(VecDeque::pop_front);
@@ -700,7 +738,7 @@ impl Bank {
             ""
         };
         let state = if why.is_empty() { Back::Given } else { Back::Refused };
-        self.book.refunds.push(Refund { psp: psp.clone(), payment: payment.into(), reference: reference.clone(), amount, state, at: now });
+        self.book.refunds.push(Refund { psp: psp.clone(), payment: payment.into(), reference: reference.clone(), amount, state, at: now, back_at: None });
         self.then_refuse();
         if state == Back::Given {
             self.moved(&c, &psp, "Refunded", -amount, now);
@@ -783,6 +821,7 @@ impl Bank {
     fn refund_is_back(&mut self, refund: &str, kind: &str, word: Option<&str>, now: DateTime<Utc>) -> Result<(), String> {
         let n = self.book.refunds.iter().position(|r| r.psp == refund && r.state == Back::Given).ok_or("this refund was not given")?;
         self.book.refunds[n].state = Back::Returned;
+        self.book.refunds[n].back_at = Some(now);
         let r = self.book.refunds[n].clone();
         let c = self.book.charges[self.charge_at(&r.payment)?].clone();
         self.moved(&c, &r.psp, kind, r.amount, now);
@@ -884,6 +923,26 @@ impl Bank {
     pub fn happen(&mut self, event: Event, now: DateTime<Utc>) -> Result<(), String> {
         match event {
             Event::Store(s) => self.stored.push(s),
+            Event::StoredIsGone { token } => {
+                let s = self.stored.iter().find(|s| s.token == token).cloned().ok_or("nothing is stored under this")?;
+                let psp = self.number();
+                self.outbox.push(Notice {
+                    merchant: s.merchant,
+                    event: GONE.into(),
+                    psp,
+                    original: String::new(),
+                    reference: String::new(),
+                    amount: 0,
+                    currency: String::new(),
+                    success: true,
+                    method: s.method,
+                    reason: String::new(),
+                    shopper: s.shopper,
+                    stored: Some((token, s.last_four)),
+                    page: None,
+                    at: now,
+                });
+            }
             Event::StoredOnPage { token, method, last_four } => self.stored_on_page(token, method, last_four, now)?,
             Event::Next { token, what } => self.next.entry(token).or_default().extend(what),
             Event::AnswersWait { on } => self.answers_wait = on,
@@ -892,6 +951,12 @@ impl Bank {
             }
             Event::ChargesLost { token, lost: false } => {
                 self.lost.remove(&token);
+            }
+            Event::Silent { token, arrives } => {
+                self.silent.insert(token, arrives);
+            }
+            Event::Speaks { token } => {
+                self.silent.remove(&token);
             }
             Event::KeysRefused(refused) => {
                 self.keys_refused = refused;
@@ -1040,15 +1105,34 @@ impl Bank {
     }
 }
 
+/// The notice about a stored method that was deleted.
+const GONE: &str = "recurring.token.disabled";
+
 /// Signs an item over its eight fields, as the documentation describes.
 pub fn sign(n: &Notice, key: &[u8]) -> String {
-    use base64::Engine;
-    use hmac::{KeyInit, Mac};
     let over =
         [&n.psp, &n.original, &n.merchant, &n.reference, &n.amount.to_string(), &n.currency, &n.event, &n.success.to_string()].map(String::as_str).join(":");
+    sign_all(&over, key)
+}
+
+fn sign_all(over: &str, key: &[u8]) -> String {
+    use base64::Engine;
+    use hmac::{KeyInit, Mac};
     let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(key).unwrap_or_else(|_| unreachable!("a key can have any length"));
     mac.update(over.as_bytes());
     base64::prelude::BASE64_STANDARD.encode(mac.finalize().into_bytes())
+}
+
+/// A notice about a stored method has another shape, and is signed as a whole in a header. Gives the body and the signature.
+pub fn token_letter(n: &Notice, key: &[u8]) -> Option<(String, String)> {
+    let (token, _) = n.stored.as_ref().filter(|_| n.event == GONE)?;
+    let body = json!({
+        "type": n.event, "version": "1", "environment": "test", "createdAt": n.at.to_rfc3339(), "eventId": n.psp,
+        "data": { "merchantAccount": n.merchant, "shopperReference": n.shopper, "storedPaymentMethodId": token, "type": n.method },
+    });
+    let body = body.to_string();
+    let signature = sign_all(&body, key);
+    Some((body, signature))
 }
 
 /// The body of one delivery.
@@ -1170,7 +1254,7 @@ mod tests {
             if !b.is_asked_by(who) {
                 return 401;
             }
-            let mut request = ask("T1", "p1");
+            let mut request = ask("CARD", "p1");
             request["merchantAccount"] = merchant.into();
             b.pay(who, merchant, &request, now).unwrap().0
         };

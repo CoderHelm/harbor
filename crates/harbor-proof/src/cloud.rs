@@ -86,8 +86,8 @@ pub struct Cloud {
     post: Mutex<HashMap<&'static str, VecDeque<Post>>>,
     /// How to stop each function that runs, by the name it signs its requests with.
     fallible: Mutex<HashMap<String, Arc<Notify>>>,
-    /// How many of the next answers are not saved, because the function stops right there.
-    falls: Mutex<usize>,
+    /// Where files are that the next functions do not save, because they stop right there, and how many more of them.
+    falls: Mutex<(&'static str, usize)>,
     fell: AtomicUsize,
     /// Messages a function failed on are not handed over again for now.
     kept_away: watch::Sender<bool>,
@@ -98,6 +98,8 @@ pub struct Cloud {
     /// The most seconds a function's clock was away from the story's.
     off_by: AtomicI64,
     on: watch::Sender<bool>,
+    /// A bucket that stores a file that may only be new over one that is there. Only breaks.py asks for it.
+    overwrites: bool,
 }
 
 fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -118,6 +120,20 @@ fn queue(key: &str) -> Option<(&'static str, usize, &'static str)> {
 fn not_there() -> Response {
     let said = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>";
     (StatusCode::NOT_FOUND, [("content-type", "application/xml")], said).into_response()
+}
+
+fn there_already() -> Response {
+    let said = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>PreconditionFailed</Code><Message>At least one of the pre-conditions you specified did not hold</Message><Condition>If-None-Match</Condition></Error>";
+    (StatusCode::PRECONDITION_FAILED, [("content-type", "application/xml")], said).into_response()
+}
+
+/// Whether a file was stored. The bucket's lock is held throughout, so of several at once one is the first.
+fn stored(files: &mut BTreeMap<String, Bytes>, key: &str, file: Bytes, only_new: bool) -> bool {
+    if only_new && files.contains_key(key) {
+        return false;
+    }
+    files.insert(key.into(), file);
+    true
 }
 
 /// A body as it was before it was cut into signed pieces, if it was.
@@ -169,7 +185,7 @@ async fn never_began(body: Bytes) -> StatusCode {
 /// Every answer says the story's time, because a function takes the time from the service when the two differ.
 async fn services(State(cloud): State<Arc<Cloud>>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     let Ok(now) = cloud.clock.now() else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
-    if method == Method::PUT && uri.path().contains("/payments/answers/") && cloud.falls_here(&headers) {
+    if method == Method::PUT && cloud.falls_here(uri.path(), &headers) {
         return std::future::pending().await;
     }
     let mut said = service(&cloud, method, uri, headers, body);
@@ -188,7 +204,10 @@ fn service(cloud: &Arc<Cloud>, method: Method, uri: Uri, headers: HeaderMap, bod
     let path = uri.path().trim_start_matches('/');
     let Some(key) = path.strip_prefix(BUCKET).map(|k| k.trim_start_matches('/').to_string()) else { return StatusCode::NOT_IMPLEMENTED.into_response() };
     if method == Method::PUT {
-        cloud.put(key, whole(&headers, body));
+        let only_new = headers.get("if-none-match").is_some_and(|v| v == "*") && !cloud.overwrites;
+        if !cloud.put(key, whole(&headers, body), only_new) {
+            return there_already();
+        }
         return ([("etag", "\"0\"")], "").into_response();
     }
     if method == Method::DELETE {
@@ -312,6 +331,7 @@ impl Cloud {
             made: AtomicU64::new(0),
             off_by: AtomicI64::new(0),
             on: watch::Sender::new(true),
+            overwrites: std::env::var("PROOF_BUCKET").is_ok_and(|b| b == "overwrites"),
         });
         for (listener, app) in [(inside, Router::new().fallback(services)), (outside, Router::new().fallback(gateway))] {
             let app = app.with_state(cloud.clone());
@@ -332,13 +352,16 @@ impl Cloud {
         }
     }
 
-    fn put(self: &Arc<Self>, key: String, file: Bytes) {
-        hold(&self.files).insert(key.clone(), file);
+    /// Stores a file and tells its queue. One that may only be new is left alone when there is one already.
+    fn put(self: &Arc<Self>, key: String, file: Bytes, only_new: bool) -> bool {
+        if !stored(&mut hold(&self.files), &key, file, only_new) {
+            return false;
+        }
         if let Some((name, tries, role)) = queue(&key) {
             let how = hold(&self.post).get_mut(name).and_then(VecDeque::pop_front);
             if how == Some(Post::Lost) {
                 eprintln!("nobody was told of {key}");
-                return;
+                return true;
             }
             let both = how == Some(Post::Twice);
             self.under_way.fetch_add(if both { 2 } else { 1 }, Ordering::SeqCst);
@@ -362,6 +385,7 @@ impl Cloud {
                 cloud.under_way.fetch_sub(1, Ordering::SeqCst);
             });
         }
+        true
     }
 
     /// Hands a message to a function until one of them is done with it.
@@ -374,7 +398,8 @@ impl Cloud {
                 Ok(_) => return,
                 Err(e) => why = format!("{key}: {e:#}"),
             }
-            eprintln!("a function failed on {why}");
+            let job = hold(&self.files).get(key).filter(|_| key.starts_with("jobs/")).map(|f| String::from_utf8_lossy(f).into_owned());
+            eprintln!("a function failed on {why} {}", job.unwrap_or_default());
             if *self.kept_away.borrow() {
                 self.under_way.fetch_sub(1, Ordering::SeqCst);
                 wait(&mut self.kept_away.subscribe(), false).await;
@@ -462,15 +487,20 @@ impl Cloud {
     /// With `keep_away` nobody gets its message until `hand_on`, as when a person takes it out of the holding
     /// queue later.
     pub fn stop_before_saving(&self, answers: usize, keep_away: bool) {
-        *hold(&self.falls) = answers;
+        *hold(&self.falls) = ("/payments/answers/", answers);
         self.kept_away.send_replace(keep_away);
+    }
+
+    /// Stops the function once it has saved a charge and is about to ask for it.
+    pub fn stop_before_asking(&self) {
+        *hold(&self.falls) = ("/payments/asks/", 1);
     }
 
     pub fn hand_on(&self) {
         self.kept_away.send_replace(false);
     }
 
-    /// How often a function was stopped right before it saved an answer.
+    /// How often a function was stopped right before it saved a file.
     pub fn stopped_before_saving(&self) -> usize {
         self.fell.load(Ordering::SeqCst)
     }
@@ -480,16 +510,16 @@ impl Cloud {
         hold(&self.files).keys().filter(|k| k.starts_with("payments/answers/")).count()
     }
 
-    fn falls_here(&self, headers: &HeaderMap) -> bool {
+    fn falls_here(&self, path: &str, headers: &HeaderMap) -> bool {
         let signed = headers.get("authorization").and_then(|a| a.to_str().ok()).unwrap_or_default();
         let name = signed.split_once("Credential=").and_then(|(_, rest)| rest.split('/').next()).unwrap_or_default();
         let Some(falls) = hold(&self.fallible).get(name).cloned() else { return false };
         {
             let mut left = hold(&self.falls);
-            if *left == 0 {
+            if left.1 == 0 || !path.contains(left.0) {
                 return false;
             }
-            *left -= 1;
+            left.1 -= 1;
         }
         self.fell.fetch_add(1, Ordering::SeqCst);
         falls.notify_one();
@@ -556,6 +586,17 @@ mod tests {
         headers.insert("content-encoding", "aws-chunked".parse().unwrap());
         let cut = Bytes::from_static(b"3;chunk-signature=x\r\nabc\r\n2\r\nde\r\n0\r\nx-amz-checksum-crc32:AA==\r\n\r\n");
         assert_eq!(whole(&headers, cut), "abcde");
+    }
+
+    #[test]
+    fn a_file_that_may_only_be_new_is_stored_once() {
+        let mut files = BTreeMap::new();
+        assert!(stored(&mut files, "a", Bytes::from_static(b"1"), true));
+        assert!(!stored(&mut files, "a", Bytes::from_static(b"2"), true));
+        assert_eq!(files["a"], "1");
+        assert!(stored(&mut files, "a", Bytes::from_static(b"3"), false));
+        assert_eq!(files["a"], "3");
+        assert_eq!(there_already().status(), StatusCode::PRECONDITION_FAILED);
     }
 
     #[test]

@@ -580,3 +580,139 @@ says = "nothing was on its way"
 file = "crates/harbor-server/src/billing/payments.rs"
 line = "Ok(NOT_SAVED)"
 instead = "Ok(ON_ITS_WAY)"
+
+# Harbor's mark that a question was put is a file that may only be new. A bucket that writes it anyway lets the same
+# question be put twice, so these stories have to notice when the mark is worth nothing.
+[[break]]
+name = "the bucket stores a file that may only be new over the one that is there"
+on = "aws"
+bucket = "overwrites"
+stories = [
+  "a_charge_nobody_saved_is_not_made_again_hours_later",
+  "a_charge_nobody_saved_is_not_made_again_when_the_keys_are_refused",
+  "a_refund_nobody_saved_is_not_made_again_hours_later",
+  "a_refund_nobody_saved_is_not_made_again_when_the_keys_are_refused",
+  "a_refund_two_functions_ask_for_is_made_once",
+]
+says = "it was done 2 times"
+
+# From here on are the stories that were green on the payments from before their last mend as well. That shows nothing by
+# itself, so each has the line that keeps it green.
+[[break]]
+name = "guard: a yes that comes after no answer is not written down"
+on = "aws"
+stories = [
+  "a_question_that_comes_between_two_rounds_is_paid_once",
+  "a_question_that_comes_after_two_rounds_is_paid_once_or_owed_once",
+  "a_question_that_comes_days_later_is_paid_once_or_owed_once",
+]
+says = "the money was taken 1 times, and Harbor says|rule [16]"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = """
+            if pay.state == "paid" {
+                return paid_already("""
+instead = """
+            if pay.state == "unknown" {
+                return Ok(());
+            }
+            if pay.state == "paid" {
+                return paid_already("""
+
+[[break]]
+name = "guard: a charge is asked for again although the bank questioned another"
+on = "server"
+stories = [
+  "a_charge_without_an_answer_is_not_taken_after_the_bank_questioned_another",
+  "a_charge_without_an_answer_is_not_taken_after_the_bank_questioned_another_at_stripe",
+]
+says = "it may not be taken any more, and asking what became of it took the money"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "    if held {"
+instead = "    if held && first {"
+
+# The provider answers a refund that comes under its first key as before, so the key has to go as well.
+[[break]]
+name = "guard: a refund is sent again after the bank took the payment back"
+on = "server"
+stories = [
+  "a_refund_that_never_arrived_is_not_sent_after_the_bank_took_the_debit_back",
+  "a_refund_nobody_heard_of_is_not_sent_again_after_the_bank_took_the_debit_back",
+  "a_refund_that_never_arrived_is_not_sent_when_the_bank_was_first",
+  "a_refund_nobody_heard_of_is_not_sent_again_when_the_bank_was_first",
+]
+says = "the bank had taken the debit back, and it was refunded"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "not_given_back(&mut *app.pool.acquire().await?, r.reference).await?,"
+instead = "not_given_back(&mut *app.pool.acquire().await?, r.reference).await?.filter(|_| false),"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/adyen.rs"
+line = 'match self.post(url, &body, Some(r.reference.to_string()), None).await {'
+instead = 'match self.post(url, &body, Some(Uuid::now_v7().to_string()), None).await {'
+
+[[break]]
+name = "guard: going back does not wait for a charge without an answer"
+on = "server"
+stories = [
+  "a_club_goes_back_only_when_every_charge_has_its_answer",
+  "a_few_payers_go_back_only_when_every_charge_has_its_answer",
+  "a_few_payers_go_back_only_when_every_charge_has_its_answer_at_stripe",
+  "a_change_of_payer_does_not_hide_a_charge_without_an_answer",
+]
+says = "a payment has no answer, and going back was answered"
+[[break.change]]
+file = "crates/harbor-server/src/moves/joins.rs"
+line = "WHERE y.club_id = $1 AND y.state IN ('sent', 'unknown', 'pending') AND"
+instead = "WHERE y.club_id = $1 AND y.state = 'never' AND"
+
+[[break]]
+name = "guard: what the old system runs can be changed in Harbor"
+on = "server"
+stories = ["a_payer_without_an_answer_is_not_made_one_with_somebody_the_old_system_charges"]
+says = "each is charged by another system"
+[[break.change]]
+file = "crates/harbor-server/migrations/0012_switch.sql"
+line = "  IF runner = 'there' AND NOT follows THEN"
+instead = "  IF runner = 'nobody' AND NOT follows THEN"
+
+[[break]]
+name = "guard: a card can be removed while its charge has no answer"
+on = "server"
+stories = ["a_card_stays_until_its_charge_has_an_answer_at_stripe"]
+says = "a card with an open charge could be removed"
+[[break.change]]
+file = "crates/harbor-server/src/billing/accounts.rs"
+line = "            if busy.is_some() {"
+instead = "            if busy.is_some_and(|n| n > 1) {"
+
+[[break]]
+name = "guard: a list that gives no answer is taken for an empty one"
+on = "server"
+stories = ["a_card_stays_until_its_charge_has_an_answer_at_stripe"]
+says = "Stripe said nothing, and Harbor knows how the charge ended"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/stripe.rs"
+line = 'or(self.all("/payment_intents", &query).await, |list| {'
+instead = 'or(Ok(self.all("/payment_intents", &query).await.unwrap_or_default()), |list| {'
+
+[[break]]
+name = "guard: a line of a payout is not looked at again"
+on = "server"
+stories = ["a_payout_can_be_reported_before_its_payments_are_known"]
+says = "rule 6"
+[[break.change]]
+file = "crates/harbor-server/src/billing/matching.rs"
+line = "    if problem.is_none() {"
+instead = "    if problem.is_none() || problem.is_some() {"
+
+[[break]]
+name = "guard: money of a dispute that comes back counts the wrong way"
+on = "server"
+stories = ["every_payout_is_matched_line_by_line"]
+says = "rule 6"
+[[break.change]]
+file = "crates/harbor-server/src/billing/matching.rs"
+line = "        placed.clearing = amount;"
+instead = "        placed.clearing = -amount;"

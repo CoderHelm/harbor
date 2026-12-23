@@ -148,6 +148,17 @@ fn untouched(book: &Book, c: &Charge) -> bool {
     !book.refunds.iter().any(|r| r.payment == c.psp && r.state != Back::Refused) && !book.disputes.iter().any(|d| d.payment == c.psp)
 }
 
+/// Fails when the provider took more than the one charge nobody knows the end of. The bank can write that one down a moment
+/// after Harbor asked for it, so it is told by its reference. No other charge has this reference, whoever it was taken from.
+fn charged_beside(book: &Book, payment: &str, name: &str, shopper: &str, since: DateTime<Utc>) -> Result<()> {
+    let own: Vec<_> = book.charges.iter().filter(|c| c.reference == payment).collect();
+    ensure!(own.len() < 2, "the charge {payment} of {name} was made {} times: {own:?}", own.len());
+    ensure!(own.iter().all(|c| c.shopper == shopper), "the charge {payment} of {name} was taken from somebody else: {own:?}");
+    let more: Vec<_> = book.charges.iter().filter(|c| c.reference != payment && c.shopper == shopper && c.token != READER && c.at > since).collect();
+    ensure!(more.is_empty(), "{name} was charged while nobody knew how the charge {payment} ended: {more:?}");
+    Ok(())
+}
+
 impl World {
     /// Lives through some steps and holds the books against each other at the end.
     pub async fn live(steps: &[Step]) -> Result<()> {
@@ -238,8 +249,7 @@ impl World {
             let payer = self.told.iter().find(|t| t.account == *account).context("nobody knows the payer of a charge")?;
             let there: Vec<_> = book.charges.iter().filter(|c| c.reference == *payment && c.state != State::Pending).collect();
             ensure!(there.is_empty(), "the provider has the charge {payment} of {}, sent word of it, and Harbor does not know: {there:?}", payer.name);
-            let more: Vec<_> = book.charges.iter().filter(|c| c.shopper == payer.shopper && c.token != READER && c.at > *since).collect();
-            ensure!(more.is_empty(), "{} was charged while nobody knew how the charge {payment} ended: {more:?}", payer.name);
+            charged_beside(&book, payment, &payer.name, &payer.shopper, *since)?;
         }
         Ok(())
     }
@@ -548,7 +558,36 @@ mod tests {
     #[test]
     fn every_kind_of_step_happens() {
         let kinds: HashSet<String> = (0..300).flat_map(steps).map(|s| format!("{s:?}").chars().take_while(|c| c.is_alphabetic()).collect()).collect();
-        assert_eq!(kinds.len(), 31, "{kinds:?}");
+        assert_eq!(kinds.len(), 32, "{kinds:?}");
+    }
+
+    #[test]
+    fn a_charge_without_an_end_is_not_taken_for_a_second_one() {
+        let since = DateTime::UNIX_EPOCH;
+        let charge = |psp: &str, reference: &str, shopper: &str, token: &str| Charge {
+            psp: psp.into(),
+            merchant: MERCHANT.into(),
+            reference: reference.into(),
+            shopper: shopper.into(),
+            token: token.into(),
+            amount: 12_900,
+            currency: "USD".into(),
+            method: "ach".into(),
+            state: State::Pending,
+            asked_by: "harbor-key".into(),
+            at: since + chrono::TimeDelta::milliseconds(1),
+        };
+        let beside = |charges: Vec<Charge>| charged_beside(&Book { charges, ..Book::default() }, "ours", "Ada2", "SHOP2", since);
+        let own = charge("1", "ours", "SHOP2", "TOK2");
+        assert!(beside(vec![]).is_ok());
+        assert!(beside(vec![own.clone()]).is_ok());
+        assert!(beside(vec![own.clone(), charge("2", "another", "SHOP1", "TOK1")]).is_ok());
+        assert!(beside(vec![own.clone(), charge("2", "another", "SHOP2", "TOK2")]).is_err());
+        assert!(beside(vec![own.clone(), charge("2", "ours", "SHOP2", "TOK2")]).is_err());
+        assert!(beside(vec![own.clone(), charge("2", "ours", "SHOP2", "SPARE2")]).is_err());
+        assert!(beside(vec![own.clone(), charge("2", "ours", "SHOP1", "TOK1")]).is_err());
+        assert!(beside(vec![own, Charge { at: since - chrono::TimeDelta::days(1), ..charge("2", "ours", "SHOP2", "TOK2") }]).is_err());
+        assert!(beside(vec![charge("1", "ours", "SHOP1", "TOK1")]).is_err());
     }
 
     #[test]

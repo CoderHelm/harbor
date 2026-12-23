@@ -63,6 +63,70 @@ async fn the_function_that_charges_is_stopped_anywhere() -> Result<()> {
     Ok(())
 }
 
+/// A charge that was saved right before a stop is asked for by the regular work once it is ten minutes old, and then the
+/// run ends with everybody paid once.
+async fn asked_for_after_all(w: &mut World, run: &str) -> Result<()> {
+    for _ in 0..2 {
+        w.minutes(11)?;
+        w.nightly().await?;
+    }
+    w.finished(run).await?;
+    ensure!(taken(w).await? == 3, "the provider took {} payments of 3", taken(w).await?);
+    Ok(())
+}
+
+/// The payers whose charge was saved and never asked for. The run still goes on and names them, and nobody at the desk can
+/// charge them as well.
+async fn nobody_else_may(w: &World, run: &str, time: u32) -> Result<Vec<usize>> {
+    let now = w.get(&format!("/v1/billing/runs/{run}")).await?;
+    ensure!(now["state"] == "running" && now["failure"].is_null(), "somebody is not charged yet, and the run says {now}");
+    let page = w.get(&format!("/v1/billing/runs/{run}/items?state=charging&limit=200")).await?;
+    let named = page["items"].as_array().context("the run names nobody")?;
+    let charges = w.book().await?.charges;
+    let mut left = Vec::new();
+    for n in 0..3 {
+        let payment = w.payment(n).await?;
+        if payment["state"] != "sent" {
+            continue;
+        }
+        ensure!(charges.iter().all(|c| payment["id"] != c.reference.as_str()), "the provider was asked, so this story shows nothing");
+        let item = named.iter().find(|i| i["account_id"] == w.account(n));
+        let item = item.with_context(|| format!("the run does not name payer {n} as one that is being charged: {page}"))?;
+        ensure!(item["payment_id"] == payment["id"] && item["payer"].as_str().is_some_and(|p| !p.is_empty()), "the run names somebody else: {item}");
+        let bill = w.bill_for(n).await?;
+        let for_the_bill = w.charge(n, PRICE, Some(&bill)).await?;
+        let for_none = w.charge_also(n, PRICE, &format!("by-hand-{n}-{time}"), json!({ "again": true })).await?;
+        for said in [for_the_bill, for_none] {
+            ensure!(said.status == 409 && said.body.to_string().contains("still on its way"), "a press by hand was answered {}: {}", said.status, said.body);
+        }
+        ensure!(w.payments(n).await?.len() == 1, "a press by hand made one more payment");
+        left.push(n);
+    }
+    ensure!(!left.is_empty() && named.len() == left.len(), "{left:?} wait to be asked for, and the run names {}", named.len());
+    ensure!(w.book().await?.charges.len() == charges.len(), "a press by hand took money");
+    Ok(left)
+}
+
+/// The function has saved a charge and is stopped before it asks anybody for it.
+#[tokio::test]
+async fn a_run_is_stopped_between_saving_a_charge_and_asking_for_it() -> Result<()> {
+    let Some((mut w, cloud)) = club(3).await? else { return Ok(()) };
+    let run = w.preview().await?;
+    cloud.stop_before_asking();
+    w.act(&run, json!({ "action": "start" })).await?;
+    w.until_quiet(Duration::from_secs(1)).await?;
+    ensure!(cloud.stopped_before_saving() == 1, "no function was stopped, so this story shows nothing");
+    let left = nobody_else_may(&w, &run, 1).await?;
+    // Within ten minutes the regular work leaves them alone as well.
+    w.minutes(8)?;
+    w.nightly().await?;
+    w.until_quiet(Duration::from_secs(1)).await?;
+    ensure!(nobody_else_may(&w, &run, 2).await? == left, "within ten minutes something became of a charge nobody was asked for");
+    asked_for_after_all(&mut w, &run).await?;
+    w.days(2).await?;
+    w.proven().await
+}
+
 #[tokio::test]
 async fn the_function_that_bills_is_stopped_anywhere() -> Result<()> {
     for after in [5, 20, 60, 120, 250, 500, 1000] {
@@ -72,7 +136,8 @@ async fn the_function_that_bills_is_stopped_anywhere() -> Result<()> {
             cloud.stop("worker", Duration::from_millis(after));
         }
         w.act(&run, json!({ "action": "start" })).await?;
-        w.finished(&run).await?;
+        w.until_quiet(Duration::from_secs(1)).await?;
+        asked_for_after_all(&mut w, &run).await?;
         w.days(2).await?;
         w.proven().await.with_context(|| format!("stopped after {after} ms"))?;
     }
@@ -262,9 +327,8 @@ async fn a_refund_two_functions_ask_for_is_made_once() -> Result<()> {
     Ok(())
 }
 
-/// The question to charge a card waited on its way, and the card was removed meanwhile. It comes to the provider
-/// after all, sooner or later. Nobody could call
-/// it back, so the money may be taken, and then it is paid and not owed as well.
+/// The question to charge a card waited on its way, and the card was deleted at the provider meanwhile. It comes there
+/// after all, sooner or later. Nobody could call it back, so the money may be taken, and then it is paid and not owed as well.
 async fn a_question_comes_late(rounds: u32, nights: u32) -> Result<()> {
     let Some((mut w, cloud)) = club(1).await? else { return Ok(()) };
     cloud.stop_before_saving(0, true);
@@ -273,7 +337,8 @@ async fn a_question_comes_late(rounds: u32, nights: u32) -> Result<()> {
     w.act(&run, json!({ "action": "start" })).await?;
     w.until_quiet(Duration::from_secs(5)).await?;
     ensure!(taken(&w).await? == 0, "the question had arrived already, so this story shows nothing");
-    w.remove_card_after_asking(0).await?;
+    w.staff_may_not_remove_card(0).await?;
+    w.card_is_gone(0).await?;
     for _ in 0..rounds {
         w.minutes(11)?;
         w.nightly().await?;

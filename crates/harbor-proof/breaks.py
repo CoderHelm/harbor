@@ -3,10 +3,12 @@
 stories beside each of them turn red.
 
   crates/harbor-proof/breaks.py --on server|aws   builds Harbor for each one, which takes hours
+  crates/harbor-proof/breaks.py --on aws --only bucket   only the ones with this in their name
   crates/harbor-proof/breaks.py --look            only looks whether every line is still there
 
 A break with `program = "before"` is one of the program from before the update that tests/updated.rs
-tells of, and Harbor as it is now runs beside it unbroken.
+tells of, and Harbor as it is now runs beside it unbroken. One with `bucket` takes nothing away from
+Harbor: the stand-in for the bucket does not keep what Harbor relies on.
 """
 
 import argparse
@@ -35,7 +37,7 @@ def without(text, change):
 def broken(breaks, root, name_of_file):
     """What each file of a break says once it is broken."""
     files = {}
-    for change in breaks["change"]:
+    for change in breaks.get("change", []):
         path = change["file"]
         before = files.get(path) or name_of_file(root / path)
         files[path] = without(before, change)
@@ -61,11 +63,14 @@ def program_before(folder):
     return folder
 
 
-def tell(harbor, story, on, before=None):
+def tell(harbor, story, on, before=None, bucket=None):
     """Runs one story with this Harbor, and gives whether it passed and what it printed."""
     env = {**os.environ, "PROOF_HARBOR": str(harbor), "PROOF_PLACES": "12"}
     env.pop("PROOF_PATH", None)
     env.pop("PROOF_BEFORE", None)
+    env.pop("PROOF_BUCKET", None)
+    if bucket:
+        env["PROOF_BUCKET"] = bucket
     if before:
         env["PROOF_BEFORE"] = str(before)
     if on == "aws":
@@ -92,10 +97,12 @@ def show(folder):
     ask = argparse.ArgumentParser()
     ask.add_argument("--on", choices=["server", "aws"])
     ask.add_argument("--look", action="store_true")
+    ask.add_argument("--only", default="")
     given = ask.parse_args()
     if not given.look and not given.on:
         ask.error("say --on server, --on aws or --look")
     breaks = tomllib.loads((HERE / "breaks.toml").read_text())["break"]
+    breaks = [b for b in breaks if given.only in b["name"]]
     lost = []
     older = program_before(folder) if any(b.get("program") == "before" for b in breaks) else None
     for b in breaks:
@@ -114,6 +121,9 @@ def show(folder):
         return 0
 
     mine = [b for b in breaks if b["on"] == given.on]
+    if not mine:
+        print("there is no such break")
+        return 1
     rows, good = [], True
 
     def note(name, story, result, fine):
@@ -156,7 +166,7 @@ def show(folder):
                 if story in red_already:
                     note(b["name"], story, "says nothing, it was red already", False)
                     continue
-                passed, said = tell(harbor, story, given.on, was)
+                passed, said = tell(harbor, story, given.on, was, b.get("bucket"))
                 if passed is None:
                     note(b["name"], story, "DID NOT RUN", False)
                     print(said[-3000:], flush=True)
