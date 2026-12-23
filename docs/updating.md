@@ -34,3 +34,5 @@ The update role cannot give itself more permission. If a release needs more, its
 ## If an update is taken back
 
 Harbor keeps running the release it had, and **Updates** says what happened. Alarms go to the email you installed with. Look at the stack's events in the CloudFormation console for the first thing that failed, and [open an issue](https://github.com/CoderHelm/harbor/issues) with it.
+
+Going back to a release from before the edge wrote down who calls can leave some minutes in which a caller can name any address. The limits for each address then count by the address they named, and that address is kept with what a payer agrees to in that time. It gives nobody access to anything.

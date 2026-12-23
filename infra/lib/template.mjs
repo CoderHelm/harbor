@@ -275,6 +275,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
     // Each holds a few connections for each of the teams it served last. This many can never use up what the database allows.
     ReservedConcurrentExecutions: when("HoldsMany", 60),
     // The program believes the address the edge writes down, so the edge has to do that before the program runs.
+    // Going back to a release whose edge does not do it yet may take that away some minutes before the program
+    // is changed. A caller can then name any address. Limits count by it, and it is kept with what a payer
+    // agrees to in that time. It opens nothing else.
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: ["Migration", "Edge"],
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
     statements: [connect("harbor_app"), canTellMissing],
