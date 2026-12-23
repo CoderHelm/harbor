@@ -700,7 +700,13 @@ impl<'a> Gate<'a> {
     async fn is_stopped(&self, what: &What, of: Uuid) -> anyhow::Result<bool> {
         let Some((files, run)) = self.marks else { return Ok(false) };
         files.put(&format!("payments/asking/{of}/{run}"), self.question.clone().into_bytes()).await?;
-        let stopped = files.get(&stopped(of)).await?.is_some();
+        let stopped = match files.get(&stopped(of)).await {
+            Ok(mark) => mark.is_some(),
+            Err(e) => {
+                self.nothing_sent(of).await;
+                return Err(e);
+            }
+        };
         let longest = Duration::from_secs(if matches!(what, What::DeskCharge(_)) { 180 } else { 100 });
         if !stopped && self.until.saturating_duration_since(tokio::time::Instant::now()) < longest {
             self.nothing_sent(of).await;
