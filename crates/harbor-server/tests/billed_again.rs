@@ -472,8 +472,11 @@ async fn a_club_that_bills_in_harbor_and_then_takes_in_files(pool: PgPool) {
             )],
         )
     };
-    let (id, _) = sent(&w, &who, &method(&[row("Ma0", before())])).await;
-    loaded(&w, &who, id).await;
+    // Harbor charges this club, so a person says yes to the membership first.
+    let (id, counts) = sent(&w, &who, &method(&[row("Ma0", before())])).await;
+    assert_eq!(counts["waiting"].as_array().unwrap().len(), 1, "{counts}");
+    allowed(&w, &who, id, &counts).await;
+    assert_eq!(loaded(&w, &who, id).await["created"], 1);
     assert_eq!(w.get(&format!("/v1/run-by?club_id={}", w.club)).await, json!([]), "nobody else is said to bill this club");
     bill(&w).await;
     assert_eq!(w.provider_took().await, MONTH);
