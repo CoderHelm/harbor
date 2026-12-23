@@ -355,7 +355,7 @@ pub async fn read_image(State(app): State<App>, caller: Caller, Path((id, width)
 }
 
 /// An image that something published shows. Open to anyone, so a website can point at it.
-#[utoipa::path(get, path = "/v1/published/images/{id}/{width}", operation_id = "readPublishedImage", tag = "Published", params(("id" = Uuid, Path), ("width" = u32, Path)),
+#[utoipa::path(get, path = "/v1/published/images/{id}/{width}", operation_id = "readPublishedImage", tag = "Published", security(()), params(("id" = Uuid, Path), ("width" = u32, Path)),
     responses((status = 200, description = "The image", content_type = "image/jpeg"), (status = 404, body = Problem)))]
 pub async fn published_image(State(app): State<App>, Path((id, width)): Path<(Uuid, u32)>) -> Result<Response> {
     // Out for everyone once its version has started, and not a day before.

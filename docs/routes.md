@@ -6,6 +6,8 @@ Every route says which permission it takes, and at which clubs. The server check
 
 A handler has `#[utoipa::path(...)]` with an `operation_id` and is added with `.routes(routes!(...))`. That puts it in the description of the API, and from there into the test below. A route added with `.route(...)` is in neither, and a test refuses it unless it is listed with the reason.
 
+A route that needs nobody signed in says `security(())` in there. Its line in `tests/routes` is then `Nothing`, and a test compares the two. Describe every part of the path with its real type, because the tests fill it in from that.
+
 ## 2. Ask for the permission first
 
 The handler takes a `Caller` and asks before it reads the body for mistakes or looks anything up. Otherwise a refusal tells someone what exists.

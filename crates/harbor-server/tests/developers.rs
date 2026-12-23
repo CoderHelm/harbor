@@ -11,7 +11,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
-use common::{Browser, actor, app, folder, with_key};
+use common::{Browser, Described, actor, app, described, folder, with_key};
 use harbor::address::{Address, COUNTED_AS};
 use harbor::app::{App, Job, router_with};
 use harbor::developer::parts::{NotYet, Shared};
@@ -228,22 +228,6 @@ fn came_back(r: &Reply) -> (String, String) {
     (get("code"), get("state"))
 }
 
-/// Every route of the API, with ids filled in.
-fn routes() -> Vec<(String, String)> {
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut all = Vec::new();
-    for (path, item) in spec["paths"].as_object().unwrap() {
-        let mut whole = path.clone();
-        while let (Some(a), Some(b)) = (whole.find('{'), whole.find('}')) {
-            whole.replace_range(a..=b, "0190a000-0000-7000-8000-000000000000");
-        }
-        for method in item.as_object().unwrap().keys().filter(|k| ["get", "post", "put", "patch", "delete"].contains(&k.as_str())) {
-            all.push((method.to_uppercase(), whole.clone()));
-        }
-    }
-    all
-}
-
 // ------------------------------------------------------------- who reaches what
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -253,15 +237,8 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
     let token = ada["access_token"].as_str().unwrap();
     let (bearer, mut tried) = (format!("Bearer {token}"), 0);
     let session = format!("harbor={token}; __Host-harbor={token}");
-    // What needs nobody signed in. The table in tests/routes says which those are.
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut open = Vec::new();
-    for (path, item) in spec["paths"].as_object().unwrap() {
-        open.extend(item.as_object().unwrap().iter().filter(|o| o.1["security"] == json!([])).map(|o| (o.0.to_uppercase(), path.clone())));
-    }
-    for (method, path) in routes() {
-        let theirs = path.starts_with("/v1/oauth/") || path == "/v1/me" || path.starts_with("/v1/me/");
-        if theirs || open.contains(&(method.clone(), path.clone())) {
+    for Described { method, path, .. } in described().into_iter().filter(|r| !r.open) {
+        if path == "/v1/me" || path.starts_with("/v1/me/") {
             continue;
         }
         for headers in [&[("authorization", bearer.as_str())][..], &[("x-api-key", token)], &[("cookie", &session), ("x-harbor-request", "1")]] {
@@ -281,7 +258,7 @@ async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
     let (key, refresh) = (format!("Bearer {}", w.key), format!("Bearer {}", ada["refresh_token"].as_str().unwrap()));
     let staff_bearer = format!("Bearer {staff}");
     let mut tried = 0;
-    for (method, path) in routes().into_iter().filter(|r| r.1 == "/v1/me" || r.1.starts_with("/v1/me/")) {
+    for Described { method, path, .. } in described().into_iter().filter(|r| r.path == "/v1/me" || r.path.starts_with("/v1/me/")) {
         for headers in [
             &[][..],
             &[("x-api-key", staff.as_str())],
@@ -302,15 +279,23 @@ async fn nothing_but_a_members_own_token_opens_their_things(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_publishable_key_opens_only_what_is_public(pool: PgPool) {
     let w = World::new(pool).await;
-    for (method, path) in routes() {
-        if path.starts_with("/v1/public/") || path.starts_with("/v1/oauth/") || path.starts_with("/v1/session") || path == "/v1/health" {
-            continue;
-        }
+    let (mut closed, mut open_to_all) = (0, 0);
+    for Described { method, path, open, .. } in described().into_iter().filter(|r| !r.path.starts_with("/v1/public/")) {
+        let body = || Some(("application/json", "{}".into()));
+        // What is open to anyone answers the key as it answers somebody without one.
+        let anyone = if open { Some(w.call(&method, &path, &[], body()).await) } else { None };
         for headers in [&[("x-harbor-key", w.key.as_str())][..], &[("x-api-key", w.key.as_str())]] {
-            let r = w.call(&method, &path, headers, Some(("application/json", "{}".into()))).await;
-            assert_eq!(r.status, 401, "{method} {path}");
+            let r = w.call(&method, &path, headers, body()).await;
+            if let Some(anyone) = &anyone {
+                assert_eq!((r.status, &r.text), (anyone.status, &anyone.text), "{method} {path}");
+                open_to_all += 1;
+            } else {
+                assert_eq!(r.status, 401, "{method} {path}");
+                closed += 1;
+            }
         }
     }
+    assert!(closed > 200 && open_to_all > 10, "{closed} {open_to_all}");
     let clubs = w.public("/v1/public/clubs").await;
     assert_eq!((clubs.status, clubs.body[0]["name"].as_str()), (200, Some("Tidewater North")));
     let plans = w.public(&format!("/v1/public/plans?club_id={}", w.club)).await;
