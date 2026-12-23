@@ -30512,6 +30512,13 @@
             ],
             "format": "int32"
           },
+          "old_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its number in the system it came from."
+          },
           "people_covered": {
             "type": "integer",
             "format": "int32"

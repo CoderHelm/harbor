@@ -1,40 +1,35 @@
+---
+description: Send the exports and tell Harbor what each column is. It remembers your answers.
+who: Somebody who knows your present reports
+needs: The exports, as they came, and your current system open beside you
+also: columns mapping headings import upload fields
+---
+
 # 2. Match
 
-**Goal:** Harbor knows what every column in your files is.
+At the end Harbor knows what every column in your files is. You do this once. The next time you send the same reports it does not ask again.
 
-**Who:** someone who knows your present reports.
-
-**How long:** an hour the first time. Never again after that, as long as the reports keep their headings.
-
-## Before you start
-
-- Put the files in one folder. Leave them as they came: do not rename columns, and do not open and save a CSV in a spreadsheet program, which likes to change dates and drop zeros in front of numbers.
-- Have your current system open beside you.
-
-## Do this
-
-1. Open **Move data** and drop all files at once, or a zip of them.
-2. Give your current system a short name, such as `old-system`. Use the same name every time. It is how Harbor recognises a member it has seen.
-3. For each file, see what Harbor thinks it holds. Correct it if it is wrong. Choose **Do not bring over** for a file you do not need.
-4. For each column, look at the example values and see whether the match is right.
-5. Answer the questions Harbor could not answer itself. With the invented files there are three: whether a balance is money owed or credit, what the status `Winding Down` means, and what to do with a `Prospect`.
+1. Open **Settings**, then **Move data**, and drop all the files at once, or a zip of them.
+2. Give your current system a short name, such as `old-system`. Use the same one every time: it is how Harbor recognises a member it has seen.
+3. For each file, look at what Harbor thinks it holds. Choose **Do not bring over** for one you do not need.
+4. For each column, compare the match with the values beside it.
+5. Answer the questions that the files leave open, such as whether a balance is owed or in credit.
 6. Press **Check every row**.
 
-![Matching columns, with values from the files beside each one](images/match.png)
+![Matching a file: each column of the export with its first values, and what Harbor thinks it is](../images/move-match-light.webp)
 
-[Matching columns](matching.md) has the details on dates, words and money.
+[Dates, words and money](matching.md) helps when a match looks odd. A new heading or a new status word in a later export is a new question, and that delivery waits until somebody answers it.
 
-## How to check
+## What can go wrong
 
-The step is done when the latest files went through with no question left. The next time you send the same reports, Harbor does not ask again. A new heading or a new status word is a new question, and the delivery waits until somebody answers it.
-
-## What goes wrong
-
-| | |
+| What happens | What to do |
 | --- | --- |
-| **Every birth date is off** | Day and month are swapped. Choose the order under the file. Harbor looks at the dates and asks when it cannot tell |
-| **A column of ours is not in the list** | Leave it out. Harbor says which columns stay behind, and you can keep the file |
-| **One file holds two things**, such as people and their memberships | Choose what most of it is, and ask for the other as its own report |
-| **Harbor says it cannot read a file** | Open it. Some systems write a web page and call it `.xls`. Export it as CSV |
+| Every birth date is off. | Day and month are swapped. Choose the order under the file. |
+| A column of yours is not in the list. | Leave it out and keep the file. Harbor names the columns that stay behind. |
+| One file holds people and their memberships. | Choose what most of it is, and ask for the other as a report of its own. |
+| Harbor cannot read a file. | Open it. Some systems write a web page and call it `.xls`. Export it as CSV. |
+| Numbers have lost the zeros in front. | A spreadsheet program did that when it saved the file. Send the export as it came. |
 
-Next: [Check](03-check.md)
+## Next
+
+[Check what was refused](03-check.md)

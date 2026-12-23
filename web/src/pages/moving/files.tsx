@@ -110,8 +110,12 @@ function Refusals({ move: m }: { move: Move }) {
           headed label="Refused rows" first="What is wrong" rows={q.data} id={(r) => r.key} name={(r) => plainly(r.message)} sub={(r) => [`${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`, columnOf(r.message)].filter(Boolean).join(", ")}
           columns={[
             { name: "Rows", right: true, cell: (r) => count(r.rows) },
-            { name: "Reason", phone: true, wraps: true, cell: (r) => (r.reason ? <>{r.reason}<small>{r.reason_by}</small></> : "None yet") },
-            { name: "Say why", quiet: true, right: true, cell: (r) => <TextButton onClick={() => setAbout(r)}>{r.reason ? "Change" : "Say why"}<span className="hidden"> {plainly(r.message)}</span></TextButton> },
+            { name: "Reason", phone: true, wraps: true, cell: (r) => (
+              <>
+                {r.reason ? <>{r.reason}<small>{r.reason_by}</small></> : "None yet"}
+                <span className="line"><TextButton onClick={() => setAbout(r)}>{r.reason ? "Change" : "Say why"}<span className="hidden"> {plainly(r.message)}</span></TextButton></span>
+              </>
+            ) },
           ]}
         />
       )}

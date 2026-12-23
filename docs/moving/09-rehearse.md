@@ -1,44 +1,42 @@
+---
+description: Do the whole switch on a quiet day with everybody who works on it, and go back.
+who: Everyone who has a line on the run sheet
+needs: A quiet morning before you open, and no billing run in those hours
+also: practice practise dry run test rehearsal drill
+---
+
 # 9. Rehearse
 
-**Goal:** everyone who works on the day has done it once, there and back.
+At the end everyone who works on the day has done it once, there and back. A rehearsal tells no member and charges nobody.
 
-**Who:** everyone who has a line on the run sheet.
+> [!WARNING]
+> Leave the billing of your current system on. It bills your members this month.
 
-**How long:** three hours, on a quiet day before you open.
+1. Open your move, choose **Switch**, and press **The rehearsal** beside the run sheet. Give each line one name, and print it.
+2. Follow the sheet from the first line, with a clock. Write down when each one really ended.
+3. Press **Stop the regular updates**, and send the last export as on the day.
+4. Press **Rehearse**, then **Start the rehearsal**.
+5. At the desk, change one phone number. Write down whose.
+6. Press **Go on with it**, then **Go back**. Say "rehearsal" as the reason.
+7. Find the phone number under **Changed in Harbor**. Type it into your current system.
+8. Look at the next billing run in your current system. It has to be on.
+9. Talk for ten minutes. What took too long? Who was missing?
 
-## Before you start
+![The run sheet: what to do, when, and who does it](../images/move-sheet-light.webp)
 
-- [Look](05-look.md) and [Prove billing](07-billing.md) are done, or nearly.
-- The [run sheet](run-sheet.md) has one name in every line.
-- Everybody can sign in to Harbor. Try it the day before, and not on the morning.
+Going back starts the regular updates again. If yours bring only what changed, send a complete export now, because the changes of these hours were left out.
 
-## Do this
+The step is done when one rehearsal went there and back, and every change made in it is dealt with.
 
-1. Open the move, then **Switch**, then **The rehearsal**. Print the sheet.
-2. Start at the first line, with a clock. Write down when each one really ended.
-3. Stop the regular updates for this club, and send the last export, as on the day.
-4. Press **Rehearse**. Harbor does everything it will do on the day. It tells no member and can charge nobody. Harbor does not run doors yet, so the doors go on as they are.
-5. At the desk, change one phone number. Write down which.
-6. Press **Go back**, and say "rehearsal" as the reason.
-7. Open the list of changes. The phone number has to be on it. Type it into your current system, or change it back.
-8. Going back starts the regular updates again by itself. Look under **Files** that the next one comes in. If yours bring only what changed, send a whole export now: changes that arrived while the updates were stopped were left out.
-9. Look at the next billing run in your current system. It has to be on.
-10. Talk for ten minutes. What took too long? Who was missing?
+## What can go wrong
 
-![The run sheet, with times and names](images/sheet.png)
-
-**Leave your current system's billing on.** It bills your members this month, and not Harbor. Choose hours without a billing run. If somebody turned it off all the same, turn it on again before you go home, and look at the next run there.
-
-## How to check
-
-The step is done when one rehearsal went all the way there and back, and every change made during it is dealt with. If your people are new to this, do it twice.
-
-## What goes wrong
-
-| | |
+| What happens | What to do |
 | --- | --- |
-| **The last export took two hours** | Now you know. Start two hours earlier, or make it in the night |
-| **Somebody could not sign in** | Good that it was today. Give them access and let them sign in once |
-| **The phone number is not on the list** | Stop, and do not switch. That should never happen, so [report it](https://github.com/CoderHelm/harbor/issues) with what you changed, and without the name of the member |
+| The last export took two hours. | Start two hours earlier on the day, or make it in the night. |
+| Somebody could not sign in. | [Invite them](../staff/invite.md), and let them sign in once. |
+| Somebody turned the old billing off. | Turn it on again before you go home, and look at the next run there. |
+| The phone number is not on the list. | Do not switch. [Tell us](https://github.com/CoderHelm/harbor/issues) what you changed, without the name of the member. |
 
-Next: [Switch](10-switch.md)
+## Next
+
+[Switch](10-switch.md)

@@ -9740,6 +9740,8 @@ export interface components {
             name: string;
             /** Format: int32 */
             notice_days?: number | null;
+            /** @description Its number in the system it came from. */
+            old_id?: string | null;
             /** Format: int32 */
             people_covered: number;
             /**

@@ -45,7 +45,7 @@ export function home({ photo, code }) {
 </section>
 
 <section class="part" id="moving"><div class="wrap beside">
-  <div><h2>Your data comes along</h2><p>Send the spreadsheets your current system exports, as they are. Every row is loaded, or refused with a reason.</p><p>Then the money is added up twice, from your files and from Harbor, club by club.</p><p><a href="/docs/how-a-move-goes/">How a move goes</a></p></div>
+  <div><h2>Your data comes along</h2><p>Send the spreadsheets your current system exports, as they are. Every row is loaded, or refused with a reason.</p><p>Then the money is added up twice, from your files and from Harbor, club by club.</p><p><a href="/docs/moving/">How a move goes</a></p></div>
   ${proof}
 </div></section>
 

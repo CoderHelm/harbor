@@ -41,6 +41,8 @@ pub struct Plan {
     /// The price most live memberships pay.
     pub usual_minor: Option<i64>,
     pub currency: Option<String>,
+    /// Its number in the system it came from.
+    pub old_id: Option<String>,
 }
 
 #[utoipa::path(get, path = "/v1/plans", operation_id = "listPlans", tag = "Catalog", responses((status = 200, body = [Plan])))]
@@ -55,7 +57,8 @@ pub async fn plans(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Pl
                  count(*) FILTER (WHERE state = 'ended') AS ended FROM memberships.membership
                WHERE $1::uuid[] IS NULL OR club_id = ANY($1) GROUP BY plan_id)
          SELECT p.id, p.name, p.description, p.billing_cadence, p.commitment_months, p.notice_days, p.people_covered,
-           coalesce(n.live, 0) AS live, coalesce(n.frozen, 0) AS frozen, coalesce(n.ended, 0) AS ended, u.amount_minor AS usual_minor, u.currency::text AS currency
+           coalesce(n.live, 0) AS live, coalesce(n.frozen, 0) AS frozen, coalesce(n.ended, 0) AS ended, u.amount_minor AS usual_minor, u.currency::text AS currency,
+           (SELECT min(r.source_key) FROM platform.import_record r WHERE r.target_id = p.id AND r.file = 'plans') AS old_id
          FROM catalog.plan p LEFT JOIN n ON n.plan_id = p.id
          LEFT JOIN LATERAL (SELECT amount_minor, currency FROM held WHERE plan_id = p.id AND state IN ('active', 'frozen') AND amount_minor IS NOT NULL
            GROUP BY amount_minor, currency ORDER BY count(*) DESC, amount_minor LIMIT 1) u ON true

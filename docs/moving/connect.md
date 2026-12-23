@@ -1,12 +1,17 @@
+---
+menu: Connect the database
+description: Let Harbor read the database of your current system by itself, so that nobody makes files.
+order: 25
+who: Whoever looks after your computers, for the first time
+needs: Permission to read the database, or a copy of it that is kept for reports
+also: database connection postgres mysql mariadb sql recipe reader sync password certificate
+---
+
 # Connect your current system
 
-**Goal:** nobody makes files. Harbor reads your current system's database by itself, every few minutes if you like, until the day you switch.
+At the end nobody makes files. Harbor reads the database of your current system by itself, as often as every few minutes, until the day you switch. It only reads.
 
-**Who:** whoever looks after your computers, for about an hour. After that it runs alone.
-
-**You need:** permission to read the database, or a copy of it that is kept for reports. [What to ask for](what-to-ask-for.md#the-best-answer-let-us-read-it) has a letter for that. If the answer is no, [files](06-current.md) work just as well. They are only more work.
-
-> **Honest first.** This is new and has not been proven with any database yet, not with PostgreSQL and not with MySQL or MariaDB. Databases that only speak the PostgreSQL language, such as older ones made for large reports, may need changes. Try yours with `--write` first, and tell us what it said.
+[Ask for permission](what-to-ask-for.md#the-best-answer-let-us-read-it) with the letter there. If the answer is no, [files](06-current.md) work as well. They are only more work.
 
 ## Two ways
 
@@ -16,7 +21,7 @@
 | **You do** | Type in the connection once | Install a program and keep it running |
 | **Costs** | Nothing much, or about $37 a month if your provider only lets in known addresses | Nothing |
 
-Both read the same way, with the same recipe, and both only read. What they bring goes through the same checks as any file.
+Both use the same recipe and only read. What they bring goes through the same checks as any file.
 
 ```mermaid
 flowchart LR
@@ -29,7 +34,7 @@ flowchart LR
 1. Open the move, then **Files**, and press **Connect the database**.
 2. If your provider only lets in known addresses, press **Get an address** first and send them the one that appears. More on [what it costs](#an-address-of-your-own) below.
 3. Type in the server, the port, the name, the user and the password. Paste [a recipe](../recipe.md) if somebody gave you one. Harbor asks you to sign in again, because a password is being saved.
-4. **What we found.** Harbor tries it at once and loads nothing. Without a recipe it looks at the tables and writes a first one, which you read, correct and save. With one it counts every file. Compare the numbers with what your current system says.
+4. Read **What we found**. Harbor tries the connection at once and loads nothing. Without a recipe it looks at the tables and writes a first one, which you read, correct and save. With one it counts every file. Compare the numbers with what your current system says.
 5. Press **Start reading**. Harbor brings everything, and then only what changed. **Change the updates** under Files says how often.
 
 ### The password
@@ -43,11 +48,9 @@ flowchart LR
 
 ### An address of your own
 
-Without one, Harbor calls from a different address each time. Many providers let in only addresses on a list. **Get an address** makes one that stays, in your AWS account, for [about $37 a month](../costs.md#only-while-you-read-another-system). It takes up to half an hour to appear.
+Without one, Harbor calls from a different address each time. Many providers let in only addresses on a list. **Get an address** makes one that stays, in your AWS account, for [about $37 a month](../costs.md#only-while-you-read-another-system). It can take half an hour to appear.
 
 Give it back when you have switched. If you forget, Harbor gives it back two weeks after nothing uses it. Another one later has another number, so tell your provider again.
-
-This part has not been tried in a real AWS account yet.
 
 ## A computer of yours reads
 
@@ -115,9 +118,9 @@ If the computer is off, nothing is lost and nothing is wrong. The data in Harbor
 - Three runs in a row ended with **Done**.
 - If a computer of yours reads: you turned it off for a while, and Harbor warned you.
 
-## What goes wrong
+## What can go wrong
 
-| It says | Do this |
+| What it says | What to do |
 | --- | --- |
 | **There is no server called …** | A typing mistake in the address |
 | **… did not answer** | They do not let you in yet. Send them the address you connect from |
@@ -129,6 +132,10 @@ If the computer is off, nothing is lost and nothing is wrong. The data in Harbor
 | **A table or a column … is not there any more** | They changed their tables. Correct the recipe. Until then nothing is loaded, and nothing in Harbor changes |
 | **The data there is from …** | Their copy is not being refreshed. Harbor would rather have none than old data. Ask them |
 | **The check in the recipe says …** | Part of the data was missing at that moment. Try again. If it stays, ask them |
-| **Harbor did not load this and changed nothing** | A delivery looks odd. [Look at it](06-current.md#a-delivery-that-looks-odd-waits-for-you) and decide |
+| **Harbor did not load this and changed nothing** | A delivery looks odd. [Look at it](06-current.md#when-a-delivery-waits-for-you) and decide |
 
 When you have switched, remove the connection or the key, and ask your provider to remove the reader.
+
+## Next
+
+[Read what each delivery changed](06-current.md)

@@ -1,50 +1,45 @@
-# Moving a few people first
+---
+description: Run a few members in Harbor for real while the rest of the club stays with your current system.
+order: 50
+who: The person who runs the move, signed in within the last ten minutes
+needs: A trial load that agrees
+also: pilot group test members staff early subset trial some
+---
 
-You do not have to move a whole club in one go. Start with some staff, one plan, or the members who offered to help.
+# Move some people first
 
-There are two ways to do it. They sound alike and are very different.
+At the end Harbor runs and bills a few members, and your current system runs everybody else. Ten people for one full month of billing tell you more than a hundred for a week.
 
-| | **Try** | **Move** |
-| --- | --- | --- |
-| What it is | A copy | The real thing |
-| Who runs them | Your current system | Harbor |
-| Who charges them | Your current system | Harbor, once you confirmed that the old system stopped and a new export agrees |
-| Can staff change them in Harbor | No | Yes |
-| How to end it | Nothing to end | [Go back](going-back.md) |
+1. Open your move, choose **Switch**, and press **Move some people first**.
+2. Choose members or plans.
+3. Read **Who comes along**. Harbor adds the family, the people who pay for them and the people they pay for, and says why each is on it.
+4. Press **Leave behind** for family who should stay. Harbor does not let you leave a payer behind, because then two systems would charge for one membership.
+5. Press **Move them**. Harbor has to know [who shares a bill](who-pays-what.md#say-who-shares-a-bill) first.
+6. Open the switch, and stop the billing of everybody on the list in your current system.
+7. Press **They are all off**.
+8. Send one more complete export made after that, and press **Let Harbor charge them**. Harbor charges none of them before.
 
-## Try
+![Who comes along, and why](../images/move-people-light.webp)
 
-Open the move, then **Files**, and press **Choose who comes**. Name plans, member numbers or clubs. From then on only these people are loaded from the files, with everyone who has to come along. All others stay out of Harbor.
+Put a note on these members in your current system, because it does not know that Harbor runs them. What still arrives about them is listed and not applied. When the whole club switches, they are part of it.
 
-Use this to look at a small group closely, before you load thousands.
+## Whom to choose
 
-## Move
+Staff with a membership, a family you know well, and somebody who pays once a year. Leave out people who owe money or whose card has expired.
 
-1. Open the move, then **Switch**, and press **Move some people first**.
-2. Choose people or plans, and press **Who comes along?**
-3. Read the list. Harbor adds the family, the people who pay for them, and the people they pay for, and says why each one is on it.
-4. Take off family who should stay. Harbor lets you leave a sister behind. It refuses to leave a payer behind, because then two systems would charge for one membership.
-5. Press **Move them**. Harbor first has to know [who shares a bill](10-switch.md#before-you-start).
-6. Take the payers out of your current system's billing. Download the list, work through it there, and press **They are all off**.
-7. Send one more complete export, made after that, and press **Let Harbor charge them**. [Why](10-switch.md#do-this).
+## If you only want to look
 
-![Who comes along, and why](images/people.png)
+You can load a few people without moving them. They stay with your current system, and nobody can change them in Harbor.
 
-**A company moves only with the whole club.** If one pays a part for somebody you chose, Harbor names it and asks you to leave that member out for now. The same holds later: if you share a bill in Harbor with somebody your current system still charges, Harbor does not let you confirm before that part has ended or that payer has moved.
+1. Open your move, choose **Files**, and press **Set up regular updates** or **Change the updates**.
+2. Under **Who comes** choose **Only some**, and write their numbers, plans or clubs.
+3. Press **Save**. The next delivery loads these people, with everyone who has to come along.
 
-**Harbor charges none of them before you say so.** Your current system cannot tell Harbor that it stopped, so a person has to, and a new export has to agree. If somebody was added in the meantime, the number on your list is another one, and Harbor asks you to look again.
+## What can go wrong
 
-If a payer has something at another club that has not moved, the list says what your current system must go on billing.
-
-## After that
-
-- Everyday work for these people is done in Harbor. If the desk opens the wrong system, the member's page in Harbor says who runs them. Your current system cannot say it, so put a note on these members there.
-- What still arrives about them from your current system is not applied. Harbor lists it, so that you see somebody changed them in the wrong place.
-- When the whole club switches, they are part of it. Nobody has to be moved again.
-- If it does not go well, [go back](going-back.md) with these people only.
-
-## Who to choose
-
-Good first ones are staff with a membership, a family you know well, and someone who pays once a year. Do not start with people who owe money or whose card just expired. You want to test Harbor, and not your patience.
-
-Ten people for one full billing month tell you more than a hundred for a week.
+| What happens | What to do |
+| --- | --- |
+| A company pays a part for somebody you chose. | Leave that member out. A company moves only with the whole club. |
+| There are 12 payers on the list now, not 11. | Somebody was added. Open the list again, and go through what is new. |
+| The list says that something goes on there. | The payer has something at another club. Your current system must go on billing that part. |
+| It does not go well. | [Go back](going-back.md) with these people only. |
