@@ -23,6 +23,7 @@ use crate::billing::pay_links;
 use crate::billing::payments::send;
 use crate::change::{Answer, Secret, audit, event};
 use crate::db::{fixed, not_long};
+use crate::developer::waiting;
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -136,7 +137,7 @@ pub struct LinkSecret {
 #[derive(Deserialize, ToSchema)]
 pub struct OpenLink {
     pub secret: String,
-    /// The version of the words on the page, which the payer agrees to by going on. A link to pay has none.
+    /// The version of the words on the page, which the payer agrees to by going on. A link to pay what is owed has none.
     #[serde(default)]
     pub agreed: Option<String>,
 }
@@ -153,7 +154,7 @@ pub struct LinkPage {
     /// and it is not certain yet that nothing was paid on it, and `settled` when nothing is due.
     pub state: String,
     pub url: Option<Secret>,
-    /// What the payer agrees to by going on, for a way to pay.
+    /// What the payer agrees to by going on: to store a way to pay, or to what comes after the first payment of a membership.
     pub words: Option<Wording>,
     /// What is due now, or what the page that is open asks for.
     pub amount_minor: Option<i64>,
@@ -194,7 +195,7 @@ async fn page(db: &mut PgConnection, secret: &str) -> Result<LinkPage> {
             kind: b.kind,
             state: now.state.into(),
             url: now.url,
-            words: None,
+            words: waiting::words(db, b.id).await?,
             amount_minor: Some(now.amount_minor),
             currency: Some(now.currency),
         });
@@ -224,6 +225,7 @@ pub async fn open(State(app): State<App>, from: Address, headers: HeaderMap, Jso
     let origin = origin(&app, &headers);
     if link.what == "pay" {
         ask = pay_links::begin(&mut tx, &payer, link.id, &link.kind, &origin).await?;
+        waiting::agree(&mut tx, link.id, agreed.as_deref(), &from, &headers).await?;
     } else if !matches!((link.state.as_deref(), link.stale), (Some("done"), _) | (Some("asked" | "ready"), false)) {
         let (setup, question) = begin_store(&mut tx, &payer, &link.kind, |_| format!("{origin}/pay")).await?;
         let by = agreements::Given {

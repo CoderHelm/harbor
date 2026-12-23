@@ -147,6 +147,9 @@ pub struct JoinQuote {
     pub starts_on: NaiveDate,
     /// What is paid now, which may be for part of a month.
     pub due_now: Money,
+    /// The first and the last day that `due_now` is for. Null when nothing is paid now, and for what is paid once.
+    pub due_from: Option<NaiveDate>,
+    pub due_to: Option<NaiveDate>,
     /// What each period costs after that.
     pub then: Money,
     /// `once`, `monthly` or `yearly`.

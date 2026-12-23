@@ -30,6 +30,26 @@ pub fn parse(text: &str, currency: &str) -> Result<i64, String> {
     Ok(if negative { -value } else { value })
 }
 
+/// Writes 129000 as "$1,290.00", the way people read it.
+pub fn said(minor: i64, currency: &str) -> String {
+    let plain = format(minor.saturating_abs(), currency);
+    let (whole, fraction) = plain.split_at(plain.find('.').unwrap_or(plain.len()));
+    let mut grouped = String::new();
+    for (n, digit) in whole.chars().enumerate() {
+        if n > 0 && (whole.len() - n).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    let sign = match currency {
+        "USD" => "$".into(),
+        "EUR" => "€".into(),
+        "GBP" => "£".into(),
+        other => format!("{other} "),
+    };
+    format!("{}{sign}{grouped}{fraction}", if minor < 0 { "-" } else { "" })
+}
+
 /// Writes 12900 as "129.00".
 pub fn format(minor: i64, currency: &str) -> String {
     let places = decimals(currency) as usize;

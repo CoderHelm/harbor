@@ -12,7 +12,7 @@ const ends: Record<string, { answer: Schemas["LinkPage"] | null; title: string; 
   "on its way": { answer: link("on_its_way"), title: "Your payment is on its way", says: /Please do not pay again/ },
   closing: { answer: link("closing"), title: "The payment page is closed", says: /If you did not, you owe nothing/, also: /We are checking that nothing was paid\. After that you can choose again on/ },
   closed: { answer: link("closing"), title: "The payment page is closed", says: /If you did not, you owe nothing/, also: /We are checking that nothing was paid\. You can choose again on the club's site at \d+:\d\d [AP]M\./, choose: 36 },
-  "no page": { answer: link("failed"), title: "Pay $62.44", says: /could not be opened. Try again/, button: "Pay" },
+  "no page": { answer: link("failed"), title: "Pay $62.44", says: /could not be opened. Try again/, button: "Pay $62.44" },
   expired: { answer: null, title: "This link no longer works", says: /The time to pay for One Club is over/ },
 };
 

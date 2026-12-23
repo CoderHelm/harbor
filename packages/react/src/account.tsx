@@ -208,7 +208,7 @@ function One({ m, returnUrl }: { m: Schemas["MyMembership"]; returnUrl?: string 
           m.covers.length > 1 && [words.coversLabel, write.list(m.covers)],
           [words.state, <>{standing}<Quiet>{m.state === "pending" || m.state === "waiting" ? words.starts(write.day(m.starts_on)) : words.since(write.day(m.starts_on))}</Quiet></>],
           m.pays && m.state !== "waiting" && [words.commitmentUntil, <>{m.commitment_ends_on && Date.parse(m.commitment_ends_on) > Date.now() ? words.until(write.day(m.commitment_ends_on)) : words.noCommitment}{m.notice_days != null && <Quiet>{words.notice(m.notice_days)}</Quiet>}</>],
-          m.next_payment && [words.nextPayment, words.nextPaymentOn(write.money(m.next_payment.amount), m.next_payment.on > new Date().toISOString().slice(0, 10) ? write.day(m.next_payment.on) : null)],
+          m.next_payment && [words.nextPayment, <>{words.nextPaymentOn(write.money(m.next_payment.amount), m.next_payment.on > new Date().toISOString().slice(0, 10) ? write.day(m.next_payment.on) : null)}{m.next_payment.parts.length > 1 && m.next_payment.parts.map((part, n) => <Quiet key={n}>{words.nextPaymentPart(part.what, write.money(part.amount), part.from ? write.day(part.from) : null, part.to ? write.day(part.to) : null)}</Quiet>)}</>],
           options?.note && [words.leave, options.note],
         ]}
       />

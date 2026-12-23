@@ -6,7 +6,7 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::paying::agree;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
@@ -19,7 +19,7 @@ use crate::auth::Caller;
 use crate::error::{Error, Problem, Result};
 
 /// The words a payer reads before a way to pay is stored.
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct Wording {
     /// Sent back to say that the payer agreed to these words and no others.
     pub version: String,
@@ -28,6 +28,11 @@ pub struct Wording {
 
 pub(crate) fn wording(kind: &str, club: &str) -> Wording {
     Wording { version: agree::VERSION.into(), text: agree::words(kind, club) }
+}
+
+/// What the browser says it is, as far as it is worth keeping.
+pub(crate) fn browser(headers: &HeaderMap) -> Option<String> {
+    headers.get("user-agent").and_then(|v| v.to_str().ok()).map(|v| v.chars().take(300).collect())
 }
 
 /// Somebody agreeing, and how Harbor knows.
@@ -46,7 +51,6 @@ pub(crate) async fn keep(tx: &mut PgConnection, payer: &Payer, setup: Uuid, kind
         return Err(Error::invalid("agreed", "The words have changed since. Read them again."));
     }
     let club: String = sqlx::query_scalar("SELECT name FROM platform.club WHERE id = $1").bind(payer.club_id).fetch_one(&mut *tx).await?;
-    let header = |name: &str| given.headers.get(name).and_then(|v| v.to_str().ok()).map(|v| v.chars().take(300).collect::<String>());
     sqlx::query(
         "INSERT INTO billing.agreement (id, account_id, setup_id, kind, how, words_version, words, came_from, browser, recorded_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
@@ -58,7 +62,7 @@ pub(crate) async fn keep(tx: &mut PgConnection, payer: &Payer, setup: Uuid, kind
     .bind(given.version)
     .bind(agree::words(kind, &club))
     .bind(given.from.known())
-    .bind(header("user-agent"))
+    .bind(browser(given.headers))
     .bind(given.by)
     .execute(tx)
     .await?;

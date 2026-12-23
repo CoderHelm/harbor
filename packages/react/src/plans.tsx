@@ -167,7 +167,7 @@ function JoinPanel({ plan, clubId, onClose, returnUrl, onJoined }: Back & { plan
           ) : (
             <Facts
               rows={[
-                [words.dueNow, write.money(q.due_now)],
+                [words.dueNow, q.due_from && q.due_to ? words.dueNowFor(write.money(q.due_now), write.day(q.due_from), write.day(q.due_to)) : write.money(q.due_now)],
                 q.billing_cadence !== "once" && [words.after, words.price(write.money(q.then), words.cadence(q.billing_cadence))],
                 [words.commitmentUntil, q.commitment_ends_on ? words.until(write.day(q.commitment_ends_on)) : words.noCommitment],
                 [words.notices, words.notice(q.notice_days)],

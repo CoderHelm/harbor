@@ -148,21 +148,34 @@ async fn harbor_from(db: &mut PgConnection, memberships: &[Uuid]) -> Result<Hash
     Ok(rows.into_iter().collect())
 }
 
-/// The first month from this one on for which a run at the club bills this membership something, by how it would stand then.
+/// The month of the next run that bills this membership something, by how it would stand then, with all that run bills for it.
+/// Once the run for this month is over that is the one for the month after, which also bills what was left out before it.
 pub(super) async fn next(db: &mut PgConnection, k: &Known, club: &Club) -> Result<Option<(NaiveDate, Vec<Owed>)>> {
-    Ok(coming(db, k, club, Since::LastBilled, 1).await?.pop())
+    let this = month_of(club.today).0;
+    let over: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state = 'done' AND period_start >= $2)")
+            .bind(club.id)
+            .bind(this)
+            .fetch_one(&mut *db)
+            .await?;
+    let first = if over { this + Months::new(1) } else { this };
+    Ok(from_month(db, k, club, Since::LastBilled, 1, first).await?.pop())
 }
 
 /// Up to `many` months from this one on for which a run bills this membership something, each as if the ones before it were billed.
 /// With `Since::AnySystem` also what the other system still bills.
 pub(super) async fn coming(db: &mut PgConnection, k: &Known, club: &Club, since: Since, many: usize) -> Result<Vec<(NaiveDate, Vec<Owed>)>> {
+    from_month(db, k, club, since, many, month_of(club.today).0).await
+}
+
+async fn from_month(db: &mut PgConnection, k: &Known, club: &Club, since: Since, many: usize, first: NaiveDate) -> Result<Vec<(NaiveDate, Vec<Owed>)>> {
     let all = std::slice::from_ref(k);
     let (billed, done) = behind(db, all).await?;
     let names = names(db, all).await?;
     let billed = billed.get(&k.membership_id).map(Vec::as_slice).unwrap_or_default();
     // A far day stands for one that is not known yet.
     let from_day = harbor_from(db, &[k.membership_id]).await?.remove(&k.membership_id).filter(|d| since == Since::LastBilled || d.year() < 9999);
-    let mut month = month_of(club.today.max(k.life.starts_on)).0;
+    let mut month = first.max(month_of(k.life.starts_on).0);
     let mut found = Vec::new();
     // Two years ahead is past the next payment of anything that still has one.
     for _ in 0..25 {

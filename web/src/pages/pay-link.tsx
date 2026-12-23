@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
 import api, { ask, Failure, type Schemas } from "../api";
-import { clock, date, difference, many, money, span, today } from "../format";
+import { clock, date, difference, money, span, today } from "../format";
 import { Button, Failed, Loading } from "../ui";
 import { useWayBack } from "./way-back";
 import "./moving-payments.css";
@@ -61,7 +61,8 @@ function words(l: Schemas["LinkPage"], from: Back = {}): Words {
   if (purchase && (purchase.changed || purchase.due_minor !== l.amount_minor)) return { title: "You cannot pay for this any more", says: `${purchase.changed ?? "The amount is not the one you agreed to any more."} Nothing was taken, and you owe nothing for ${buys}.`, more: `Choose again on the club's site, or ask ${l.club}.` };
   const where = `You pay by ${what} on the page of the club's payment provider. The club never sees the full number.`;
   if (l.state === "refused") return { title: bank ? "Your bank refused the payment" : "Your card was refused", says: `Nothing was taken. You can try again or use another ${what}.`, more: where, go: "Try again" };
-  return { title: `Pay ${amount}`, says: buys ? `This is your first payment for ${buys} at ${l.club}. It begins when the payment has arrived. Until then you owe nothing.` : `This is what you owe ${l.club} today.`, more: where, go: l.state === "ready" ? "Go on to pay" : "Pay" };
+  const begins = purchase && purchase.starts_on > today() ? `on ${date(purchase.starts_on)}, if the payment has arrived by then. If it has not, you owe nothing.` : "when the payment has arrived. Until then you owe nothing.";
+  return { title: `Pay ${amount}`, says: buys ? `This is your first payment for ${buys} at ${l.club}. Your membership begins ${begins}` : `This is what you owe ${l.club} today.`, more: where, go: `Pay ${amount}` };
 }
 
 /** What a membership costs after its first bill. */
@@ -70,17 +71,14 @@ const after = (p: Schemas["Purchase"]) => (p.then_on ? `After that you pay ${mon
 /** What is paid for, line by line, as it was shown to whoever agreed to it. */
 function Sum({ purchase: p }: { purchase: Schemas["Purchase"] }) {
   const tax = p.taxes.reduce((sum, t) => sum + t.amount_minor, 0), year = today().slice(0, 4);
-  const terms = [p.notice_days > 0 ? `To leave, tell the club ${many(p.notice_days, "day")} before.` : "You can leave on any day.", p.commitment_ends_on && `You stay until ${date(p.commitment_ends_on)} at least.`];
   return (
-    <>
-      <dl className="sum to-pay">
-        {p.lines.map((l, n) => <div key={n}><dt>{l.what}{l.from && l.to && `, ${span(l.from, l.to, year)}`}</dt><dd>{money(l.amount_minor, p.currency)}</dd></div>)}
-        {tax > 0 && !p.tax_included && <div><dt>Tax</dt><dd>{money(tax, p.currency)}</dd></div>}
-        {p.credit_minor > 0 && <div><dt>Your credit</dt><dd>{difference(-p.credit_minor, p.currency)}</dd></div>}
-        <div><dt>To pay now{tax > 0 && p.tax_included && <small>With {money(tax, p.currency)} tax</small>}</dt><dd>{money(p.due_minor, p.currency)}</dd></div>
-      </dl>
-      <p>{[after(p), p.billing_cadence !== "once" && terms.filter(Boolean).join(" ")].filter(Boolean).join(" ")} {p.payer} pays.</p>
-    </>
+    <dl className="sum to-pay">
+      {p.lines.map((l, n) => <div key={n}><dt>{l.what}{l.from && l.to && `, ${span(l.from, l.to, year)}`}</dt><dd>{money(l.amount_minor, p.currency)}</dd></div>)}
+      {tax > 0 && !p.tax_included && <div><dt>Tax</dt><dd>{money(tax, p.currency)}</dd></div>}
+      {p.credit_minor > 0 && <div><dt>Your credit</dt><dd>{difference(-p.credit_minor, p.currency)}</dd></div>}
+      <div><dt>To pay now{tax > 0 && p.tax_included && <small>With {money(tax, p.currency)} tax</small>}</dt><dd>{money(p.due_minor, p.currency)}</dd></div>
+      {p.payer && <div><dt>Paid by</dt><dd>{p.payer}</dd></div>}
+    </dl>
   );
 }
 

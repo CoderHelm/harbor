@@ -57,9 +57,9 @@ pub struct Purchase {
     pub billing_cadence: String,
     pub notice_days: i32,
     pub commitment_ends_on: Option<NaiveDate>,
-    /// Who pays: the first name and the first letter of the last.
+    /// Who pays, when that is somebody else than who bought it: the first name and the first letter of the last.
     #[schema(example = "Ada M.")]
-    pub payer: String,
+    pub payer: Option<String>,
     /// Why it can no longer be paid for. Then nothing is taken.
     pub changed: Option<String>,
 }
@@ -170,10 +170,14 @@ pub async fn read(State(app): State<App>, Json(body): Json<LinkSecret>) -> Resul
 async fn purchase(db: &mut PgConnection, w: &Waiting) -> Result<Purchase> {
     let (quote, first) = (waiting::quote(w)?, &w.agreed.first);
     let payer = invoices::payer(db, w.account_id).await?;
-    let name: String = sqlx::query_scalar("SELECT first_name || coalesce(' ' || nullif(left(last_name, 1), '') || '.', '') FROM people.person WHERE id = $1")
-        .bind(payer.person_id)
-        .fetch_one(&mut *db)
-        .await?;
+    let another: Option<String> = sqlx::query_scalar(
+        "SELECT first_name || coalesce(' ' || nullif(left(last_name, 1), '') || '.', '') FROM people.person
+         WHERE id = $1 AND id IS DISTINCT FROM (SELECT coalesce(merged_into, id) FROM people.person WHERE id::text = $2)",
+    )
+    .bind(payer.person_id)
+    .bind(w.made_by["id"].as_str())
+    .fetch_optional(&mut *db)
+    .await?;
     let changed = if w.state == "waiting" { waiting::in_its_way(db, &payer, w).await? } else { None };
     Ok(Purchase {
         lines: first.lines.clone(),
@@ -188,7 +192,7 @@ async fn purchase(db: &mut PgConnection, w: &Waiting) -> Result<Purchase> {
         billing_cadence: quote.billing_cadence,
         notice_days: quote.notice_days,
         commitment_ends_on: quote.commitment_ends_on,
-        payer: name,
+        payer: another,
         changed: changed.map(Into::into),
     })
 }
@@ -196,7 +200,8 @@ async fn purchase(db: &mut PgConnection, w: &Waiting) -> Result<Purchase> {
 async fn paid(db: &mut PgConnection, payment: Uuid) -> Result<Option<LinkPaid>> {
     Ok(sqlx::query_as(
         "SELECT p.taken_minor AS amount_minor, p.currency::text AS currency, (p.settled_at AT TIME ZONE c.time_zone)::date AS \"on\", p.paid_with AS \"with\",
-           p.settled_at > p.created_at + interval '25 hours' OR coalesce(w.state = 'ended' AND w.settled_at < p.settled_at, false) AS late,
+           p.settled_at > p.created_at + interval '25 hours' OR coalesce(w.state = 'ended' AND (w.settled_at < p.settled_at
+             OR w.starts_on < (p.settled_at AT TIME ZONE c.time_zone)::date AND w.starts_on > (w.created_at AT TIME ZONE c.time_zone)::date), false) AS late,
            (SELECT coalesce(sum(r.amount_minor), 0) FROM billing.refund r WHERE r.payment_id = p.id AND r.state = 'done')::bigint AS given_back_minor
          FROM billing.payment p JOIN platform.club c ON c.id = p.club_id LEFT JOIN members.waiting_membership w ON w.payment_id = p.id
          WHERE p.id = $1 AND p.state = 'paid'",

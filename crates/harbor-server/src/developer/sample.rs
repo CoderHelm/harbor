@@ -262,6 +262,8 @@ impl Parts for Sample {
                 plan,
                 starts_on,
                 due_now: price.clone(),
+                due_from: Some(starts_on),
+                due_to: Some(starts_on + Months::new(if billing_cadence == "yearly" { 12 } else { 1 }) - Days::new(1)),
                 then: price,
                 billing_cadence,
                 commitment_ends_on: commitment.filter(|c| *c > 0).map(|c| starts_on + Months::new(c as u32)),

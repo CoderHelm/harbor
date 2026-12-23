@@ -21,6 +21,7 @@ use crate::app::App;
 use crate::billing::ahead;
 use crate::change::{self, Answer, Begin};
 use crate::error::{Error, Problem, Result};
+use crate::memberships::effect::ExpectedPart;
 use crate::memberships::known;
 
 /// A membership the member pays for, or that covers them or a child of theirs.
@@ -62,6 +63,19 @@ pub struct NextPayment {
     /// The first day it can be taken. Today for days that have begun and are not billed yet: they come with the club's next bill.
     pub on: NaiveDate,
     /// With tax, less the credit there is.
+    pub amount: Money,
+    /// What it is made of, one row for each month or year of a plan and an extra. When a month was not billed in its time, the
+    /// next bill takes it too. The rows come to the amount.
+    pub parts: Vec<NextPart>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct NextPart {
+    pub what: String,
+    /// The days it is for. Null for tax, credit and what is owed once.
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    /// Below zero for what is taken off.
     pub amount: Money,
 }
 
@@ -140,7 +154,9 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
         if let Some(k) = bought.remove(&r.id) {
             if r.pays && r.state != "ended" {
                 let next = Box::pin(ahead::of(&mut db, &k)).await?.next.filter(|n| n.amount_minor > 0);
-                next_payment = next.map(|n| NextPayment { on: n.on, amount: Money { amount_minor: n.amount_minor, currency: r.currency.clone() } });
+                let money = |amount_minor| Money { amount_minor, currency: r.currency.clone() };
+                let part = |p: ExpectedPart| NextPart { what: p.text, from: p.from, to: p.to, amount: money(p.amount_minor) };
+                next_payment = next.map(|n| NextPayment { on: n.on, amount: money(n.amount_minor), parts: n.parts.into_iter().map(part).collect() });
             }
             let term = k.life.term_on(today);
             (r.billing_cadence, r.notice_days) = (term.cadence.text().into(), i32::try_from(term.notice_days).ok());

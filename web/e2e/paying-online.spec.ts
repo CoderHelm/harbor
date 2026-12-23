@@ -14,7 +14,7 @@ test.skip(!psql, "needs PSQL and harbor serve --sample-shop");
 type Bought = { id: string; url: string; club: string; person: string };
 
 /** Ada Moss is signed in on the club's site and joins. Comes back with the address of the page to pay. */
-async function joins(page: Page): Promise<Bought> {
+async function joins(page: Page, more: { starts_on?: string } = {}): Promise<Bought> {
   const [person, session, token] = [randomUUID(), randomUUID(), `hbm_a_${randomBytes(32).toString("hex")}`];
   const hash = createHash("sha256").update(token).digest("hex");
   sql(`INSERT INTO members.app (id, name, key, origins, redirects, scopes, may_join, made_by) VALUES ('${randomUUID()}', 'Website', 'hbp_paying_online', '{${site}}', '{${site}/account}', '{profile,membership,billing}', true, '{}') ON CONFLICT (key) DO NOTHING;
@@ -25,7 +25,7 @@ async function joins(page: Page): Promise<Bought> {
   const club = sql("SELECT id FROM platform.club WHERE name = 'Tidewater Harbour'"), plan = sql("SELECT id FROM catalog.plan WHERE name = 'One Club'");
   const joined = await page.request.post("/v1/me/memberships", {
     headers: { origin: site, authorization: `Bearer ${token}`, "idempotency-key": randomUUID() },
-    data: { plan_id: plan, club_id: club, return_url: `${site}/account` },
+    data: { plan_id: plan, club_id: club, return_url: `${site}/account`, ...more },
   });
   expect(joined.status(), await joined.text()).toBe(201);
   const { membership_id: id, pay_url } = await joined.json();
@@ -59,10 +59,14 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(rows.at(-1)).toBe(`To pay now${due}`);
       const cents = (t: string) => Math.round(Number(t.replace(/^.*\$/, "").replaceAll(",", "")) * 100);
       expect(rows.slice(0, -1).reduce((sum, r) => sum + cents(r), 0), "the rows come to the total").toBe(cents(due));
-      await expect(page.getByText(/^After that you pay \$[\d.]+ a month, from .*\. Ada M\. pays\.$/)).toBeVisible();
+      const words = page.locator(".agree");
+      await expect(words).toHaveText(/^From [A-Z][a-z]{2} 1, \d{4} you pay \$[\d.]+ a month, until you leave\. The card you pay with now is not kept, .* To leave, tell Tidewater Harbour \d+ days before\./);
+      expect(sql(`SELECT agreed #>> '{words,text}' FROM members.waiting_membership WHERE id = '${id}'`), "what is read is what is kept").toBe(await words.textContent());
+      await expect(page.getByText("Your membership begins when the payment has arrived. Until then you owe nothing.")).toBeVisible();
+      await expect(page.getByText("Paid by")).toHaveCount(0);
       await sound(page, `page to pay before paying ${colorScheme}`);
 
-      await page.getByRole("button", { name: "Pay", exact: true }).click();
+      await page.getByRole("button", { name: /^Pay \$/ }).click();
       await answers(page, "Try a card without money");
       await expect(page.getByText("The bank said no.")).toBeVisible();
       await page.goto("/pay");
@@ -81,10 +85,26 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(sql(`SELECT m.state || ' ' || count(p.id) FROM memberships.membership m JOIN billing.payment p ON p.account_id = m.account_id AND p.state = 'paid' WHERE m.id = '${id}' GROUP BY m.state`)).toBe("active 1");
     });
 
+    test("a start next month says for which days the payment is, and who pays for somebody else", async ({ page }) => {
+      const { id, url } = await joins(page, { starts_on: sql("SELECT (date_trunc('month', now()) + interval '1 month')::date") });
+      sql(`UPDATE members.waiting_membership SET made_by = made_by || '{"id": "somebody else"}' WHERE id = '${id}'`);
+      await page.goto(url);
+      await heading(page, /^Pay \$/);
+      await expect(page.locator(".to-pay > div").first()).toHaveText(/^One Club, [A-Z][a-z]{2} 1 to \d+/);
+      await expect(page.getByText(/Your membership begins on [A-Z][a-z]{2} 1, \d{4}, if the payment has arrived by then\. If it has not, you owe nothing\./)).toBeVisible();
+      await expect(page.locator(".to-pay > div").last()).toHaveText("Paid byAda M.");
+      await sound(page, `page to pay for next month ${colorScheme}`);
+      await page.getByRole("button", { name: /^Pay \$/ }).click();
+      await answers(page, "Pay");
+      await page.getByRole("link", { name: "Back to the link" }).click();
+      await expect(page.getByText(/Your membership begins on [A-Z][a-z]{2} 1, /)).toBeVisible();
+      expect(sql(`SELECT state FROM memberships.membership WHERE id = '${id}'`)).toBe("pending");
+    });
+
     test("money that comes too late begins nothing and is not lost", async ({ page }) => {
       const { id, url } = await joins(page);
       await page.goto(url);
-      await page.getByRole("button", { name: "Pay", exact: true }).click();
+      await page.getByRole("button", { name: /^Pay \$/ }).click();
       await expect(page).toHaveURL(/\/billing\/pretend-pay\//);
       sql(`UPDATE billing.payment SET created_at = created_at - interval '26 hours' WHERE id = (SELECT payment_id FROM members.waiting_membership WHERE id = '${id}')`);
       await answers(page, "Pay");
@@ -109,7 +129,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     test("staff see on the member's page what waits for its first payment", async ({ page }) => {
       const { person, url } = await joins(page);
       await page.goto(url);
-      await page.getByRole("button", { name: "Pay", exact: true }).click();
+      await page.getByRole("button", { name: /^Pay \$/ }).click();
       await expect(page).toHaveURL(/\/billing\/pretend-pay\//);
       await page.goto(`/members/${person}`);
       await heading(page, "Ada Moss");

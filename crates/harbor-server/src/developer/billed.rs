@@ -1,7 +1,7 @@
 //! Joining and paying on a club's own site, with the club's own memberships and bills.
 //!
-//! What costs something now begins when that is paid, as `waiting` says. What costs nothing now
-//! begins at once. Either way the membership and its first bill are written in one transaction, so
+//! What costs something begins when its first bill is paid, as `waiting` says, also when the first
+//! day is in a later month. What costs nothing begins at once. Either way the membership and its first bill are written in one transaction, so
 //! there is never one without the other. The bill is made by the functions of the monthly run and
 //! saves the days it is for, so a run never bills them again. Paying goes over the same page as a
 //! link that staff send. See `billing::pay_links` for why nobody pays there twice.
@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use chrono::{Days, NaiveDate, Utc};
 use harbor_core::membership::{Cadence, Life};
+use harbor_core::paying::agree::{AFTER_VERSION, After, Collects};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Connection, FromRow, PgConnection};
@@ -20,6 +21,7 @@ use super::shelf::Published;
 use super::waiting::{self, Agreed, Waiting};
 use super::way_back::{PurchaseLine, PurchaseTax};
 use crate::auth;
+use crate::billing::agreements::Wording;
 use crate::billing::invoices::{self, Line, New, Payer, hold};
 use crate::billing::owed::{self, Since, month_of};
 use crate::billing::settings::Club;
@@ -125,6 +127,13 @@ impl FirstBill {
         !self.lines.is_empty() && lines + taxes == self.total_minor
     }
 
+    /// The first and the last day it is for.
+    pub(super) fn days(&self) -> Option<(NaiveDate, NaiveDate)> {
+        let from = self.lines.iter().filter_map(|l| l.from).min()?;
+        let to = self.lines.iter().filter_map(|l| l.to).max()?;
+        self.next_on.map(|_| (from, to))
+    }
+
     /// What a whole period costs with tax.
     pub(super) fn of_a_period(&self, price_minor: i64) -> i64 {
         self.taxed.first().map_or(price_minor, |category| invoices::price(&[(price_minor, category.as_str())], &self.rates, self.with_tax).total())
@@ -178,26 +187,24 @@ pub(super) async fn write(
     };
     let then = first.of_a_period(price_minor);
     let (mut due, mut bill) = (0, None);
-    // A run bills what begins in a later month.
-    if month <= month_of(club.today).0 {
-        for o in &owed {
-            owed::billed(tx, o, club, &first.rates).await?;
-        }
+    // Also for a later month. Its run finds these days billed.
+    for o in &owed {
+        owed::billed(tx, o, club, &first.rates).await?;
+    }
+    stops::here().await;
+    let priced = invoices::priced(&lines, &first.rates, with_tax);
+    first.total_minor = priced.total();
+    first.taxes = PurchaseTax::of(&priced.taxes);
+    if agreed.is_some_and(|a| a.total_minor != first.total_minor) {
+        return Err(Error::conflict("Its first bill would not come to what they agreed to."));
+    }
+    if first.total_minor != 0 {
+        let days = lines.iter().filter_map(|l| l.period);
+        let period = days.clone().map(|d| d.0).min().zip(days.map(|d| d.1).max());
+        let new = New { lines, due_on: Some(club.today), period, run_id: None, taxed_on: month, actor };
+        let made = Box::pin(invoices::issue_at(tx, club, payer, new, &first.rates)).await?;
+        (due, bill) = (made.open, Some(made.id));
         stops::here().await;
-        let priced = invoices::priced(&lines, &first.rates, with_tax);
-        first.total_minor = priced.total();
-        first.taxes = PurchaseTax::of(&priced.taxes);
-        if agreed.is_some_and(|a| a.total_minor != first.total_minor) {
-            return Err(Error::conflict("Its first bill would not come to what they agreed to."));
-        }
-        if first.total_minor != 0 {
-            let days = lines.iter().filter_map(|l| l.period);
-            let period = days.clone().map(|d| d.0).min().zip(days.map(|d| d.1).max());
-            let new = New { lines, due_on: Some(club.today), period, run_id: None, taxed_on: month, actor };
-            let made = Box::pin(invoices::issue_at(tx, club, payer, new, &first.rates)).await?;
-            (due, bill) = (made.open, Some(made.id));
-            stops::here().await;
-        }
     }
     Ok(Sold { state: joined.state, bill, due, then, first })
 }
@@ -271,6 +278,42 @@ async fn may_pay(tx: &mut PgConnection, payer: &Payer) -> Result<()> {
     Ok(())
 }
 
+/// What the page to pay takes at a club: `card`, or `bank` where cards are not taken.
+async fn pays_by(db: &mut PgConnection, club: Uuid) -> Result<&'static str> {
+    let kinds: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT unnest(kinds) FROM billing.provider_account WHERE club_id = $1 AND state = 'on'").bind(club).fetch_all(db).await?;
+    let kind = ["card", "bank"].into_iter().find(|k| kinds.iter().any(|has| has == k));
+    kind.ok_or_else(|| Error::conflict("The club takes no payments online yet. Ask the club how to pay."))
+}
+
+/// What the payer agrees to for the time after the first bill. None for what is paid once.
+async fn after_it(db: &mut PgConnection, payer: &Payer, life: &Life, sold: &Sold) -> Result<Option<Wording>> {
+    let (Some(on), Some(term)) = (sold.first.next_on, life.terms.first()) else { return Ok(None) };
+    let (club, invoiced, stored): (String, bool, Option<String>) = sqlx::query_as(
+        "SELECT c.name, a.collect = 'invoice', (SELECT m.label FROM billing.payment_method m WHERE m.account_id = a.id AND m.is_default AND m.ended_at IS NULL)
+         FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1",
+    )
+    .bind(payer.id)
+    .fetch_one(&mut *db)
+    .await?;
+    let after = After {
+        club: &club,
+        on,
+        amount_minor: sold.then,
+        currency: &payer.currency,
+        cadence: term.cadence,
+        collects: match &stored {
+            _ if invoiced => Collects::Invoice,
+            Some(label) => Collects::Stored(label),
+            None => Collects::Nothing,
+        },
+        kind: pays_by(db, payer.club_id).await?,
+        notice_days: i32::try_from(term.notice_days).unwrap_or(i32::MAX),
+        commitment_ends_on: life.commitment_ends_on,
+    };
+    Ok(Some(Wording { version: AFTER_VERSION.into(), text: after.words() }))
+}
+
 /// Makes a link to Harbor's own page to pay or to store a way to pay, and remembers where the payer came from.
 async fn page(tx: &mut PgConnection, by: &Asker<'_>, payer: &Payer, purpose: PaymentPurpose, return_url: &str, buys: Option<Uuid>) -> Result<Page> {
     let harbor = at_home(by.harbor)?;
@@ -281,12 +324,7 @@ async fn page(tx: &mut PgConnection, by: &Asker<'_>, payer: &Payer, purpose: Pay
     if stopped {
         return Err(Error::conflict("The club takes no payments online right now. Try again later, or ask the club."));
     }
-    let kinds: Vec<String> = sqlx::query_scalar("SELECT DISTINCT unnest(kinds) FROM billing.provider_account WHERE club_id = $1 AND state = 'on'")
-        .bind(payer.club_id)
-        .fetch_all(&mut *tx)
-        .await?;
-    let kind = ["card", "bank"].into_iter().find(|k| kinds.iter().any(|has| has == k));
-    let kind = kind.ok_or_else(|| Error::conflict("The club takes no payments online yet. Ask the club how to pay."))?;
+    let kind = pays_by(tx, payer.club_id).await?;
     let (what, action) = match purpose {
         PaymentPurpose::Pay => ("pay", "pay_link.made"),
         PaymentPurpose::StoreMethod => ("store", "method_link.made"),
@@ -368,10 +406,12 @@ impl Parts for Billed {
             }
             let o = self.order(db, &by, ask).await?;
             let q = o.ready.quote;
-            let Sold { due, then, .. } = write(db, by.actor, Uuid::now_v7(), &o.club, &o.payer, o.ready.life, &o.new, None).await?;
+            let Sold { due, then, first, .. } = write(db, by.actor, Uuid::now_v7(), &o.club, &o.payer, o.ready.life, &o.new, None).await?;
             let money = |amount_minor| Money { amount_minor, currency: q.currency.clone() };
             Ok(JoinQuote {
                 due_now: money(due),
+                due_from: first.days().filter(|_| due > 0).map(|d| d.0),
+                due_to: first.days().filter(|_| due > 0).map(|d| d.1),
                 then: money(then),
                 plan: q.plan,
                 starts_on: q.starts_on,
@@ -405,6 +445,7 @@ impl Parts for Billed {
             // It showed what is due. Nothing of it stays before that is paid.
             inner.rollback().await?;
             stops::here().await;
+            let words = after_it(tx, &o.payer, &life, &sold).await?;
             let w = Waiting {
                 id,
                 account_id: o.payer.id,
@@ -416,11 +457,18 @@ impl Parts for Billed {
                 price_minor: quote.price_minor,
                 due_minor: sold.due,
                 currency: quote.currency,
-                agreed: sqlx::types::Json(Agreed { life, plan_version_id: Some(o.version_id), first: sold.first, cool_off_until: Some(quote.cool_off_until) }),
+                agreed: sqlx::types::Json(Agreed {
+                    life,
+                    plan_version_id: Some(o.version_id),
+                    first: sold.first,
+                    cool_off_until: Some(quote.cool_off_until),
+                    words,
+                }),
                 state: "waiting".into(),
                 payment_id: None,
                 made_by: by.actor.clone(),
                 expires_at: Utc::now(),
+                bought_on: o.club.today,
             };
             waiting::begin(tx, &o.payer, &w).await?;
             stops::here().await;
