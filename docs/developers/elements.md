@@ -1,3 +1,10 @@
+---
+menu: Elements
+description: Each ready element for your site, its options, and how to make it look like yours.
+order: 60
+also: react components widget css style theme color custom element
+---
+
 # Elements
 
 Put them inside one `<HarborProvider>`. They work in React 18 and 19, with server rendering, and with a content policy that allows no inline style or script.

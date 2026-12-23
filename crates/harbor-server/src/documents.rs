@@ -259,7 +259,7 @@ async fn insert_draft(tx: &mut PgConnection, template: Uuid, number: i32, text: 
     Ok(())
 }
 
-/// Save the draft of a template. Send `If-Match` with the draft's version, or 0 when there is no draft yet.
+/// Save the draft of a template. Send `If-Match` with the draft's version, or 0 for the first draft.
 #[utoipa::path(put, path = "/v1/document-templates/{id}/draft", operation_id = "saveDraft", tag = "Documents", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     request_body = Text, responses((status = 200, body = Template), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn save_draft(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Text>) -> Result<Answer> {

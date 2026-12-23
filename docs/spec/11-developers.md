@@ -139,9 +139,9 @@ The routes here hold the rules about who may do what. What a class, a price or a
 | `papers`, `sign_link` | documents |
 | `receipts`, `payment_page` | billing |
 
-Sending the code by email is one function, `send_code` in `developer/mail.rs`, which messages will answer. Until then a server on your own machine writes the message into its folder of files.
+Sending the code by email is one function, `send_code` in `developer/mail.rs`. A server on your own machine writes the message into its folder of files.
 
-Until a module answers, its routes return `501` with the type `not_ready`. For trying the elements, `harbor serve --sample-parts` answers with invented classes, prices and bills.
+A route whose module is not there returns `501` with the type `not_ready`. For trying the elements, `harbor serve --sample-parts` answers with invented classes, prices and bills.
 
 ## The packages
 
@@ -151,6 +151,6 @@ Until a module answers, its routes return `501` with the type `not_ready`. For t
 | `@harborforclubs/react` | Elements for a club's site, and the hooks they are made of |
 | `harbor.js` | The same elements as custom elements, for a site without React. Served by Harbor itself |
 
-Neither is on npm yet. Until then the guide says how to build them from the repository.
+They are built from the repository, as the guide says, and are not on npm.
 
 The elements never touch card data. Paying and storing a card happen on the payment provider's own page, whose address comes from billing.

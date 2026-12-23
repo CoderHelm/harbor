@@ -1,3 +1,10 @@
+---
+menu: Get events at your own address
+description: Hear about changes on your server, and check that a call came from Harbor.
+order: 90
+also: webhook signature hmac secret event callback push
+---
+
 # Webhooks
 
 Harbor can tell your server when something changes. Add the address in Harbor, choose the events, and keep the secret it shows once. It begins with `hbs_`.

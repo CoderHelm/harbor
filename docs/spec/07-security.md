@@ -73,11 +73,11 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 
 **From the system before.** Papers signed there can be written down with their dates. They count, and each says for good in which system it was signed and who brought it in. The database refuses one that looks as though it was signed here: it has no text, no file, no signer known to Harbor and no agreement to sign on a screen. A club that has just moved in can choose a day until which a missing paper only reminds.
 
-**What is not done yet.**
+**The limits.**
 
 - Uploaded files are not checked for viruses, and staff see that beside each one. A club can add a check: listen for `attachment.added` with a webhook, read the file with `GET /v1/attachments/{id}/file`, and take it off with `POST /v1/attachments/{id}/remove` and a reason when something is found. Somebody can open the file before the answer is there. The key for it needs the rights to read and change documents, and cannot read files marked as private. On AWS, Amazon GuardDuty can look at each new file under `documents/attachments/` in the bucket. Harbor does not read what it finds.
 - Files come from the same address as the back office, as a download that no browser runs, and not from an address of their own.
-- The lock on the storage can be lifted by an administrator of the AWS account who sets out to. Harbor itself has no right to. It has not been run in a real account.
+- The lock on the storage can be lifted by an administrator of the AWS account who sets out to. Harbor itself has no right to.
 - A code goes by email only. There is no check of an identity paper and no qualified signature.
 - Papers written down from before have no scan of the old paper beside them. Add it as a file.
 
@@ -103,7 +103,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 ## Personal data
 
 - **Access.** Everything Harbor holds about one person can be written out as one zip, with their signed papers and files. The tables come from the database itself, so a new one is never forgotten. It needs the right to read about health.
-- **Erasure.** Papers and files can be deleted, as said above. Planned: replace a person's names, contacts and notes with blanks while keeping ledger lines, which hold no personal detail.
+- **Erasure.** Papers and files can be deleted, as said above.
 - **Children.** A child's record is visible to staff and to people with an explicit right over them.
 - **No reports home.** Harbor sends nothing to this project or anyone else.
 

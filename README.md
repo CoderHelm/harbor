@@ -1,8 +1,8 @@
 # Harbor
 
-Open source club management: members, households, memberships, billing, bookings and access. Rust and PostgreSQL, serverless in your own AWS account, with a documented way to move your data in and out.
+Open source club management: members, households, memberships, billing and bookings. Rust and PostgreSQL, serverless in your own AWS account, with a documented way to move your data in and out.
 
-[Look around the demo](https://demo.harborforclubs.com) or read [the docs](https://harborforclubs.com/docs/).
+[Look around the demo](https://demo.harborforclubs.com). It needs no account, and everybody in it is invented.
 
 ## Why
 

@@ -14,7 +14,7 @@
 | Limits | Routes for other sites count requests and answer with `RateLimit` and `RateLimit-Policy`, and `429` with `Retry-After` over the limit |
 | Compatibility | Within `/v1` fields are only added. Removing or changing one needs `/v2`, with the old version kept for at least twelve months |
 
-A read only GraphQL endpoint for screens that need many related records is planned. Changes will always go through the routes above, so there is one path to audit.
+Every change goes through these routes, so there is one path to audit.
 
 ## Permissions
 
@@ -121,7 +121,7 @@ A reader that keeps its own copy of members needs `person.merged`.
 
 ### Messages
 
-Every message Harbor can send is a **kind**, such as `booking_made`. `GET /v1/message-kinds` lists all of them, on or off, with the event that sets each one off. Where that event does not exist yet, `missing` says so, and the kind cannot be switched on.
+Every message Harbor can send is a **kind**, such as `booking_made`. `GET /v1/message-kinds` lists all of them, on or off, with the event that sets each one off. Where no part of Harbor writes that event, `missing` says so, and the kind cannot be switched on.
 
 - **A club sends nothing until it begins.** `sends_from` in `/v1/message-rules` is the moment it began. What happened before sets nothing off, and an import sets nothing off either.
 - **One event makes one message** for each kind, person and way, also after a restart. Before it leaves, Harbor asks again whether it is still true, still wanted and still allowed. A reminder for a class that moved is not sent.

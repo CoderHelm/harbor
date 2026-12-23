@@ -1,3 +1,10 @@
+---
+menu: Hooks
+description: Draw the page yourself, with the data and the actions the elements are made of.
+order: 70
+also: react hook usebook useschedule custom ui headless
+---
+
 # Hooks
 
 Everything the elements know, for a page that is entirely yours. Use them inside `<HarborProvider>`. No styles come with them.

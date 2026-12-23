@@ -1,0 +1,136 @@
+---
+menu: How we write docs
+description: The kinds of page, how each is built, the words we use, and how pictures and examples are made.
+order: 10
+needs: Node.js 22 or newer
+also: style guide documentation markdown screenshots pictures template
+---
+
+# How we write docs
+
+After this page you can write a page that fits, see it on your machine, and add its pictures and examples.
+
+## See it while you write
+
+```sh
+cd site
+npm ci
+npm run dev
+```
+
+Open `http://127.0.0.1:4720`. It builds again when you save. A link to a file that does not exist, a heading that is gone or a picture without words stops the build and says where.
+
+## One page, one question
+
+Before you write, say the question in the words of whoever has it: "How do I freeze a membership?" That is the page. If you need "and" to say it, make two pages.
+
+There are four kinds. Do not mix them on one page.
+
+| Kind | For somebody who | Begins with |
+| --- | --- | --- |
+| **First steps**, such as [Your first day at the desk](../start/first-day.md) | wants to learn and has never done it | What they can do at the end |
+| **How to**, such as [Freeze a membership](../memberships/freeze.md) | has a job to do now | The result, in one or two sentences |
+| **Look up**, such as [the import format](../import-format-v1.md) | knows what they want to know | What is in the list |
+| **How it works**, such as [Moving your data](../spec/05-moving-your-data.md) | wants to understand | The answer in short |
+
+## How to: the pattern
+
+1. **The result**, in one or two sentences. Not "This page describes".
+2. **The steps**, numbered. One thing to do in each, with the words of the screen in **bold**. Say where first, then what: "Open **Members** and press **Add a member**."
+3. **The picture** of the screen, right after the steps it belongs to.
+4. **What the screen tells you**, if it needs saying.
+5. **What can go wrong**: a table with the exact words of the screen, and what to do.
+6. **Next**, only if there is a clear next thing.
+
+Copy [Freeze a membership](../memberships/freeze.md) and change it.
+
+## What stands at the top of the file
+
+```md
+---
+menu: Freeze a membership
+description: Pause a membership for some weeks or months.
+order: 20
+who: Any role that can change memberships
+needs: The invitation your administrator sent
+also: pause hold suspend
+---
+```
+
+All of it is optional.
+
+| Line | What it does |
+| --- | --- |
+| `menu` | A shorter name for the menu. Without it, the heading |
+| `description` | One sentence for search and for link previews |
+| `order` | Where it stands in its section. A number at the front of the file's name does the same |
+| `time`, `who`, `needs` | The three lines under the first sentence. Write `time` only if somebody has measured it |
+| `also` | Words people type when they look for this page and do not know our word for it |
+| `print: true` | A button that prints the page |
+
+## Where a file goes
+
+A file in one of these folders is in the menu by itself: `start`, `using`, `desk`, `members`, `memberships`, `payments`, `schedule`, `papers`, `messages`, `staff`, `moving`, `running`, `sign-in`, `developers`, `contributing`. `README.md` is the first page of its section. Everything else about the order is in `site/config.mjs`.
+
+If you move or split a page, add its old address to `MOVED` in that file. The old address then sends people on.
+
+**A page says what is there.** Write it in the same pull request as the feature. What is missing is not mentioned, and there is no list of what is ready. If something could cost somebody money or data, say what to do about it once, in the step it belongs to. A test looks for phrases that promise or excuse.
+
+## Words
+
+- Talk to one person: "you". Say "somebody" or "they" about others, and never he or she.
+- Short sentences and plain words. If a word needs explaining, add it to [the words Harbor uses](../start/words.md).
+- Use the words of the screen. If the screen says **Freeze**, the page does not say "suspend". Put "suspend" in `also`.
+- Say what Harbor does today. If a part is missing that people will expect, say so in one sentence where they would look for it.
+- No praise, no "simply" and no "just".
+- Only the invented clubs Tidewater and Saltmarsh. Never the name of a real club, company or vendor. For the system somebody moves away from, say "your current system".
+- A note is for what somebody must not miss. More than one on a page is too many.
+
+## Pictures
+
+They are taken from a running Harbor by a script, in light and dark, so that anybody can take them again when a screen changes.
+
+1. Start Harbor with `./dev`, and copy the sign in link it prints.
+2. If you need a new picture, add a line to `SHOTS` in `site/shots/docs.mjs`: the page to open, what to press, and which part to show.
+3. Take it by its name:
+
+```sh
+HARBOR_LINK="http://127.0.0.1:4600/sign-in#..." node shots/docs.mjs freeze
+```
+
+4. Put it on the page: `![What it shows](../images/freeze-light.webp)`. The dark one is found by itself.
+
+Show the part the step is about, not the whole screen. The words in the brackets say what is on it, for somebody who cannot see it.
+
+## Examples of the API
+
+The reference is made from three things, so nothing in it is written by hand:
+
+- the words and the fields, from the description of the routes in the code
+- what a route asks of a key, from the table in `crates/harbor-server/tests/routes`
+- the request and the answer, from a run against a real Harbor
+
+To add an example, add the route to `site/record/api.mjs` and run it against an invented club:
+
+```sh
+HARBOR=http://127.0.0.1:4600 HARBOR_KEY=... node record/api.mjs
+```
+
+A route nobody has asked yet shows a request made from its description, and no answer.
+
+## More that a page can have
+
+| To get | Write |
+| --- | --- |
+| A note or a warning | `> [!NOTE]` or `> [!WARNING]`, and the text on the next lines, each starting with `>` |
+| Boxes to tick on a run sheet | `- [ ] Reconcile passes` |
+| Languages side by side | Blocks in a row that start with `` ```sh tab="curl" `` and `` ```js tab="Node.js" `` |
+| A file's name on its code | `` ```js title="classes.mjs" `` |
+| Another picture on a phone | `match-phone-light.webp` beside `match-wide-light.webp` |
+
+## Before you send it
+
+- [ ] Somebody who has never seen Harbor can do it with this page alone
+- [ ] Every step was done on a real screen, in this order
+- [ ] The words in bold are the words on the screen
+- [ ] `npm test` in `site` passes

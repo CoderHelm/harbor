@@ -1,3 +1,10 @@
+---
+menu: Your own site
+description: Show classes and prices on your own website, and let members join, book and see their account.
+order: 5
+also: website embed react elements script widget overview
+---
+
 # Harbor on your own site
 
 Show a club's classes and prices on its own website, let people join and book there, and let members see their account. Use the ready React elements, one script on any page, or only the API.
@@ -74,7 +81,7 @@ Add the page members come back to as a redirect address of the app, letter by le
 
 ## With React
 
-The two packages are **not on npm yet**. Do not install `@harborforclubs/client` or `@harborforclubs/react` by name until this page says you can: whatever answers to those names there is not ours. Build them from the repository, and install the two files together:
+Build the two packages from the repository, and install the two files together. Do not install `@harborforclubs/client` or `@harborforclubs/react` by name: they are not on npm, and whatever answers to those names there is not ours.
 
 ```sh
 git clone https://github.com/CoderHelm/harbor.git

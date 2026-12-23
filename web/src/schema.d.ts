@@ -1786,7 +1786,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Save the draft of a template. Send `If-Match` with the draft's version, or 0 when there is no draft yet. */
+        /** Save the draft of a template. Send `If-Match` with the draft's version, or 0 for the first draft. */
         put: operations["saveDraft"];
         post?: never;
         delete?: never;

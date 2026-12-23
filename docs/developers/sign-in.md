@@ -1,3 +1,10 @@
+---
+menu: Sign members in
+description: Let members sign in on your site or in your app with OAuth and PKCE, with the client or by hand.
+order: 50
+also: oauth pkce login token refresh scope member phone app
+---
+
 # Signing members in
 
 Members sign in on a page of Harbor's own, with their email and a code. Your site never sees the email or the code, and gets tokens that open that member's things and nothing else. Staff sign in somewhere else, and no member token opens anything of theirs.

@@ -9428,7 +9428,7 @@
         "tags": [
           "Documents"
         ],
-        "summary": "Save the draft of a template. Send `If-Match` with the draft's version, or 0 when there is no draft yet.",
+        "summary": "Save the draft of a template. Send `If-Match` with the draft's version, or 0 for the first draft.",
         "operationId": "saveDraft",
         "parameters": [
           {

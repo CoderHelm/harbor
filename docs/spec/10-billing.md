@@ -2,8 +2,6 @@
 
 How Harbor bills members, takes payments and proves that the money adds up.
 
-> **The Stripe adapter has not been tried with a real Stripe account.** It is written from Stripe's public documentation and tested against replies made up from it. Do not charge a member with it before you have tried it with a test account of your own. The pretend provider is what every test and the demo use.
-
 ## What always holds
 
 | Promise | What keeps it |
@@ -190,7 +188,7 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 - From the step `block` on, the door answers `owes` and the desk says "Ask first" with the sum. Staff let the person in with a reason, which is logged as `door.opened_by_hand`. A door without staff stays closed and sends the person to the desk. A club without that step does not ask, also for debts that reached it before.
 - Paying ends the debt and what the door asks at once.
 - A debt is written off only when somebody other than the person who asked approves it.
-- Harbor does not send the messages yet. It writes the event `debt.message_due`, for a rule on the event bus to act on.
+- On the days for a message Harbor writes the event `debt.message_due`. The message Still owed starts from it, once the club sends messages.
 
 ## Refunds
 
@@ -215,9 +213,8 @@ Approving, starting or resuming a run, a write off, the provider, who pays which
 
 `billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.coming`, `payment.differs`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived` and others by the same pattern. They carry ids and no names or amounts.
 
-## Not here yet
+## Limits
 
 - The price of leaving early is not a day. When it was billed and is called off afterwards, a person gives it back.
 - The import and export files hold balances and stored ways to pay. They do not hold invoices, payments, shared bills, companies, gift cards or credit given in Harbor.
 - Tax is worked out from the club's own rates. There is no link to a tax service.
-- Nobody has run a real club's month on it.

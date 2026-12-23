@@ -1,8 +1,14 @@
+---
+also: price money aws bill month cheap expensive sleep budget
+---
+
 # What it costs
 
 Harbor is free. You pay AWS for what your install uses, in your own account, and nothing goes to this project.
 
-There is no measured bill to show you yet, so this page gives the parts, the price AWS lists for each, and the sums you can check. Prices are for US East (N. Virginia), before tax, read in December 2026. Look at the linked pages for today's.
+This page gives the parts, the price AWS lists for each, and the sums you can check. Prices are for US East (N. Virginia), before tax, read in December 2026. Look at the linked pages for today's.
+
+With the database always awake, the fixed parts come to about **$53 a month**. What it stores, and what your club uses, come on top.
 
 ## The database is most of it
 
@@ -13,7 +19,11 @@ Aurora Serverless is billed by capacity units and by the hour. A unit is [$0.12 
 | `0.5`, which you get when you change nothing | It stays awake at half a unit | 0.5 × $0.12 × 730 hours = **$43.80** |
 | `1` | It stays awake at one unit | 1 × $0.12 × 730 hours = **$87.60** |
 
-The database never sleeps unless you ask for it. To try Harbor out for less, set `DatabaseMin` to `0`. The database then sleeps after 30 minutes without use, and AWS charges [nothing for capacity while it sleeps](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html): what is left is storage, and about half an hour awake each day for tidying up. The first person after that waits about 15 seconds, or 30 and more after a whole day. In a club that is open, that is somebody standing at the door in the morning, so do not use it there. An update keeps the choice an install was made with: to change an older one, set `DatabaseMin` when you update the stack.
+The database never sleeps unless you ask for it. To try Harbor out for less, set `DatabaseMin` to `0`. The database then sleeps after 30 minutes without use, and AWS charges [nothing for capacity while it sleeps](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html). What is left is storage, and about half an hour awake each day for tidying up.
+
+The first person after that waits about 15 seconds, or 30 and more after a whole day. In a club that is open, that is somebody standing at the door in the morning, so do not use it there.
+
+An update keeps the choice an install was made with. To change an older one, set `DatabaseMin` when you update the stack.
 
 It grows with use, up to `DatabaseMax`, and you pay for the hours it does. `Standby` keeps a second copy, which costs as much again.
 
@@ -22,9 +32,11 @@ It grows with use, up to `DatabaseMax`, and you pay for the hours it does. `Stan
 | Part | Price | Why Harbor has it |
 | --- | --- | --- |
 | Firewall, AWS WAF | [$5 for the list and $1 for each of its 3 rules](https://aws.amazon.com/waf/pricing/), so $8, and $0.60 for each million requests. AWS changes how it charges for this in February 2027 | It limits how fast one address can ask, and stops known bad ones. Set `Firewall` to `off` to leave it out |
-| Database password, AWS Secrets Manager | [$0.40](https://aws.amazon.com/secrets-manager/pricing/) | AWS makes and keeps the administrator's password, so no person has it |
+| Two secrets, AWS Secrets Manager | [$0.40 each](https://aws.amazon.com/secrets-manager/pricing/), so $0.80 | The database password, which AWS makes and no person has, and a place for the keys of your payment provider |
 
-With the database at its least, that is about **$52 a month** for a real install: $43.80 for the database, $8.00 for the firewall and $0.40 for the password. What the database stores and the hours it runs at more than half a unit come on top.
+The $53 a month is $43.80 for the database at half a unit, $8.00 for the firewall and $0.80 for the secrets.
+
+What the database stores, and the hours it runs at more than half a unit, come on top.
 
 Alarms, logs and stored files are billed by [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) and [S3](https://aws.amazon.com/s3/pricing/) by how much there is.
 

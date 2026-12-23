@@ -1,0 +1,30 @@
+---
+description: Stop a person from coming in, booking, buying or signing in online, with a reason.
+order: 30
+who: Any role that can edit members
+also: ban refuse stop suspend door access behavior
+---
+
+# Block somebody
+
+The person cannot do what you ticked until the block ends or somebody lifts it, and staff who open the page see why.
+
+1. Open the person and choose **More**, **Block**.
+2. Tick what to stop: coming in, booking, buying or signing in online.
+3. Write the reason. The desk sees it.
+4. Choose one club or every club.
+5. If it should end by itself, tick **Ends by itself** and choose the last day.
+6. Press **Block**.
+
+![The box for a block, with what to stop, a reason and where](../images/block-light.webp)
+
+The block stands in red at the top of the person's page. To end it, press **Lift the block** there. It ends at once.
+
+## What each one stops
+
+| You tick | What happens |
+| --- | --- |
+| Coming in | No card and no code opens a door, and the desk cannot let them in anyway. |
+| Booking | No class and no program, also when staff book for them. Places they already have stay theirs. |
+| Buying | No membership, and nothing at the desk. |
+| Signing in online | No app or website of your club lets them in. Where they are signed in, they are signed out. |
