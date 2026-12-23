@@ -11,8 +11,6 @@ pub enum Files {
     Bucket {
         client: aws_sdk_s3::Client,
         bucket: String,
-        /// Where signed papers and seals are: a bucket that lets nobody change or delete before the day it was told.
-        kept: String,
     },
     /// The part of another store that belongs to one place, such as `imports/<place>/`.
     Within {
@@ -22,9 +20,9 @@ pub enum Files {
 }
 
 /// What a place may keep. Everything that leaves Harbor leaves as a file of another kind,
-/// such as `events/`, `outgoing/` or `payments/asks/`, so nothing can leave a place. The last is where the
+/// such as `events/` or `payments/asks/`, so nothing can leave a place. The last is where the
 /// pretend payment provider keeps its books.
-pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "photos", "documents", "payments/demo"];
+pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos", "payments/demo"];
 
 /// Where a browser sends a file.
 pub enum Upload {
@@ -34,80 +32,7 @@ pub enum Upload {
     Here,
 }
 
-/// What is kept where the storage itself refuses a change.
-fn is_kept(key: &str) -> bool {
-    key.starts_with("documents/signed/") || key.starts_with("seals/")
-}
-
 impl Files {
-    /// The bucket a file is in.
-    #[cfg(feature = "aws")]
-    fn home<'a>(bucket: &'a str, kept: &'a str, key: &str) -> &'a str {
-        if is_kept(key) { kept } else { bucket }
-    }
-
-    /// Stores a file that nobody can change, and that nobody can delete before that day.
-    pub async fn keep(&self, key: &str, bytes: Vec<u8>, until: chrono::DateTime<chrono::Utc>) -> anyhow::Result<()> {
-        if !is_kept(key) {
-            bail!("this place does not keep files from change");
-        }
-        match self {
-            // A place is thrown away with all that is in it, so nothing there is locked.
-            Files::Within { files, place } => Box::pin(files.put(&Self::within(place, key)?, bytes)).await,
-            Files::Folder(folder) => {
-                let _ = until;
-                let path = Self::path(folder, key)?;
-                tokio::task::spawn_blocking(move || {
-                    use std::io::Write;
-                    if let Some(parent) = path.parent() {
-                        std::fs::create_dir_all(parent)?;
-                    }
-                    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).context("could not store a file")?;
-                    file.write_all(&bytes)?;
-                    file.sync_all()?;
-                    let mut may = file.metadata()?.permissions();
-                    may.set_readonly(true);
-                    std::fs::set_permissions(&path, may).context("could not lock a file")
-                })
-                .await?
-            }
-            #[cfg(feature = "aws")]
-            Files::Bucket { client, kept, .. } => {
-                client
-                    .put_object()
-                    .bucket(kept)
-                    .key(key)
-                    .if_none_match("*")
-                    .checksum_algorithm(aws_sdk_s3::types::ChecksumAlgorithm::Sha256)
-                    .object_lock_mode(aws_sdk_s3::types::ObjectLockMode::Governance)
-                    .object_lock_retain_until_date(aws_sdk_s3::primitives::DateTime::from_secs(until.timestamp()))
-                    .body(bytes.into())
-                    .send()
-                    .await
-                    .context("could not store a file")?;
-                Ok(())
-            }
-        }
-    }
-
-    /// Deletes a kept file for good. The storage refuses before its day.
-    pub async fn let_go(&self, key: &str) -> anyhow::Result<()> {
-        match self {
-            Files::Within { .. } | Files::Folder(_) => self.remove(key).await,
-            #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket, kept } => {
-                let home = Self::home(bucket, kept, key);
-                let all = client.list_object_versions().bucket(home).prefix(key).send().await.context("could not look up a file")?;
-                let versions = all.versions().iter().filter(|v| v.key() == Some(key)).filter_map(|v| v.version_id());
-                let marks = all.delete_markers().iter().filter(|v| v.key() == Some(key)).filter_map(|v| v.version_id());
-                for version in versions.chain(marks) {
-                    client.delete_object().bucket(home).key(key).version_id(version).send().await.context("could not remove a file")?;
-                }
-                Ok(())
-            }
-        }
-    }
-
     fn path(folder: &Path, key: &str) -> anyhow::Result<PathBuf> {
         let key = Path::new(key);
         if !key.components().all(|c| matches!(c, Component::Normal(_))) {
@@ -135,7 +60,7 @@ impl Files {
                 tokio::fs::write(&path, bytes).await.context("could not store a file")
             }
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket, .. } => {
+            Files::Bucket { client, bucket } => {
                 client.put_object().bucket(bucket).key(key).body(bytes.into()).send().await.context("could not store a file")?;
                 Ok(())
             }
@@ -152,7 +77,7 @@ impl Files {
                 Err(e) => Err(e).context("could not read a file"),
             },
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket, kept } => match client.get_object().bucket(Self::home(bucket, kept, key)).key(key).send().await {
+            Files::Bucket { client, bucket } => match client.get_object().bucket(bucket).key(key).send().await {
                 Ok(object) => Ok(Some(object.body.collect().await?.to_vec())),
                 Err(e) if e.as_service_error().is_some_and(|s| s.is_no_such_key()) => Ok(None),
                 Err(e) => Err(e).context("could not read a file"),
@@ -160,7 +85,7 @@ impl Files {
         }
     }
 
-    /// The keys in a folder.
+    /// The keys of all files in a folder and in the folders inside it.
     pub async fn list(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
         match self {
             Files::Within { files, place } => {
@@ -170,23 +95,29 @@ impl Files {
             }
             Files::Folder(folder) => {
                 let mut out = Vec::new();
-                let mut entries = match tokio::fs::read_dir(Self::path(folder, prefix)?).await {
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
-                    other => other?,
-                };
-                while let Some(entry) = entries.next_entry().await? {
-                    out.push(format!("{prefix}/{}", entry.file_name().to_string_lossy()));
+                let mut open = vec![prefix.trim_end_matches('/').to_string()];
+                while let Some(at) = open.pop() {
+                    let mut entries = match tokio::fs::read_dir(Self::path(folder, &at)?).await {
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        entries => entries.context("could not list files")?,
+                    };
+                    while let Some(entry) = entries.next_entry().await? {
+                        let key = format!("{at}/{}", entry.file_name().to_string_lossy());
+                        if entry.file_type().await?.is_dir() { open.push(key) } else { out.push(key) }
+                    }
                 }
                 out.sort();
                 Ok(out)
             }
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket, .. } => {
+            Files::Bucket { client, bucket } => {
+                let mut pages = client.list_objects_v2().bucket(bucket).prefix(format!("{}/", prefix.trim_end_matches('/'))).into_paginator().send();
                 let mut out = Vec::new();
-                let mut pages = client.list_objects_v2().bucket(bucket).prefix(format!("{prefix}/")).into_paginator().send();
                 while let Some(page) = pages.next().await {
-                    out.extend(page.context("could not list files")?.contents().iter().filter_map(|o| o.key().map(Into::into)));
+                    out.extend(page.context("could not list files")?.contents().iter().filter_map(|o| o.key().map(String::from)));
                 }
+                // Some programs make an empty file for a folder.
+                out.retain(|k| !k.ends_with('/'));
                 Ok(out)
             }
         }
@@ -200,7 +131,7 @@ impl Files {
                 _ => Ok(()),
             },
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket, .. } => {
+            Files::Bucket { client, bucket } => {
                 client.delete_object().bucket(bucket).key(key).send().await.context("could not remove a file")?;
                 Ok(())
             }
@@ -216,7 +147,7 @@ impl Files {
                 _ => Ok(()),
             },
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket, .. } => loop {
+            Files::Bucket { client, bucket } => loop {
                 // What was listed is gone before the next look, so the first page is always enough.
                 let found = client.list_objects_v2().bucket(bucket).prefix(prefix).send().await.context("could not list files")?;
                 if found.contents().is_empty() {
@@ -237,7 +168,7 @@ impl Files {
                 Ok(Upload::Here)
             }
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket, .. } => {
+            Files::Bucket { client, bucket } => {
                 let good_for = aws_sdk_s3::presigning::PresigningConfig::expires_in(std::time::Duration::from_secs(900))?;
                 let request = client.put_object().bucket(bucket).key(key).content_length(size).presigned(good_for).await?;
                 Ok(Upload::Url(request.uri().to_string()))
@@ -254,7 +185,7 @@ impl Files {
                 Ok(None)
             }
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket, .. } => {
+            Files::Bucket { client, bucket } => {
                 let good_for = aws_sdk_s3::presigning::PresigningConfig::expires_in(std::time::Duration::from_secs(300))?;
                 let named = format!("attachment; filename=\"{name}\"");
                 let request = client.get_object().bucket(bucket).key(key).response_content_disposition(named).presigned(good_for).await?;
@@ -282,15 +213,6 @@ mod tests {
         assert!(b.list("payments/demo/charges").await.unwrap().is_empty());
         for key in ["payments/asks/1.json", "payments/answers/1.json", "payments/demo", "events/1", "updates/status.json", "hosted/1", "imports", ""] {
             assert!(a.put(key, vec![]).await.is_err() && a.get(key).await.is_err(), "{key}");
-        }
-        // A signed paper is one of its own too. It is not locked, so it can go when the place does.
-        a.keep("documents/signed/1.pdf", b"paper".to_vec(), chrono::Utc::now() + chrono::Duration::days(9)).await.unwrap();
-        assert_eq!(whole.get("documents/a/signed/1.pdf").await.unwrap().unwrap(), b"paper");
-        assert_eq!(b.get("documents/signed/1.pdf").await.unwrap(), None);
-        whole.remove_under("documents/a/").await.unwrap();
-        assert_eq!(a.get("documents/signed/1.pdf").await.unwrap(), None);
-        for key in ["outgoing/1", "outbox/1", "sent/1", "seals/1"] {
-            assert!(a.put(key, vec![]).await.is_err(), "{key}");
         }
         // Not even with a key made to climb out.
         assert!(b.get("imports/../a/1/0").await.is_err());

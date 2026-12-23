@@ -1,5 +1,7 @@
 # 5. Moving your data
 
+This page says how it works and why. To move a club, read [the guide](../moving/README.md).
+
 Changing a member system is frightening because it touches money and doors on the same day. Harbor treats the move as a feature with its own screens, commands and tests. The aim is that nothing about the final day is being done for the first time.
 
 ## Principles
@@ -33,7 +35,7 @@ Values that look like a password or a card number are hidden on this page and ne
 
 ## The format
 
-A folder, or a zip of it, with a small `harbor.json` and up to fourteen CSV files. Only `clubs.csv` and `people.csv` are needed to start.
+A folder, or a zip of it, with a small `harbor.json` and the CSV files you have. Only `clubs.csv` and `people.csv` are needed to start.
 
 | File | What it brings |
 | --- | --- |
@@ -50,30 +52,62 @@ A folder, or a zip of it, with a small `harbor.json` and up to fourteen CSV file
 | `payment_methods.csv` | References held by the payment provider |
 | `balances.csv` | What each payer owes, or has in credit, on a date |
 | `notes.csv` | Staff notes with their dates |
+| `class_types.csv`, `rooms.csv`, `coaches.csv` | What the class schedule is made of |
+| `class_series.csv`, `class_sessions.csv` | Weekly times, and every class ahead |
+| `class_bookings.csv` | Who is booked and who waits, in order |
 
-Papers signed in the old system are written down with `POST /v1/documents/signed-before`, up to 500 at a time, by the old id of each person and with the name of that system. Sending them again writes nothing twice.
+The class files are in Harbor's own format only. They may lie in the same folder as foreign exports, and then go along as they are. New files and new optional columns are additions, so a version 1 folder keeps working.
 
-Bookings, documents, entries, packs and gift cards join the format as those modules are built. New files and new optional columns are additions, so a version 1 folder keeps working.
+## A move as a project
 
-## The steps of a move
+Every club has a move of its own, with its own dates. One that is not ready holds up no other.
 
-| Step | What you do | You are done when |
-| --- | --- | --- |
-| 1. Map | Send your exports and match their columns on screen. Decide what to leave behind, such as old leads | Every file you need has a source |
-| 2. Check | Run the check and fix the export, not the files by hand | No refusals you cannot explain |
-| 3. Trial load | Load into a test install | Reconcile passes |
-| 4. Look | Staff open twenty members they know well, on both systems | They agree on every one |
-| 5. Keep current | Export and import on a schedule, daily or hourly | Each run is quiet |
-| 6. Prove billing | Work out a month in Harbor without charging and compare it line by line with the old system | Every difference is fixed or explained, two months in a row |
-| 7. Rehearse | Do the switch from start to finish on the test install, and switch back | The rehearsal fits in the time you have |
-| 8. Switch | One club at a time: stop changes in the old system, run the last import, reconcile, open | Reconcile passes and the desk is open |
-| 9. Keep the old copy | Leave the old system readable until a full billing month has closed | Finance has signed it off |
+| Step | It is done when |
+| --- | --- |
+| 1. Collect | Every kind of data that is needed is here, or somebody wrote down why not |
+| 2. Match | The latest files went through with no column or word left open |
+| 3. Check | No refused row is without a reason |
+| 4. Trial load | Every row is accounted for, and the money of this club agrees |
+| 5. Look | Everyone in a fair sample was compared by eye, and nobody is wrong |
+| 6. Keep current | Three deliveries in a row came in on time and whole |
+| 7. Prove billing | Two months in a row have no difference that nobody explained |
+| 8. Rehearse | The whole switch went there and back once |
+| 9. Switch | Harbor runs the club |
+| 10. Close | The first billing month has closed, and somebody closed the move |
 
-Choose the smallest or newest club to go first. Move billing on its own date, right after a run closes and never in the middle of one.
+Harbor reads its own data to say which steps are done. Nobody can tick one.
 
-### Switching back
+The steps, what to ask a provider for, the letter, the run sheet and the dates are data in `harbor-core`. The screens, the printed plan and the guide all come from there, and a test fails when the guide says something else.
 
-Until step 9, switching back must stay possible. Export from Harbor writes the same files, including everything changed since the switch, so the old system can be brought up to date. Rehearse this once. A plan to go back that has not been tried is not a plan.
+## Who runs what
+
+Each club has one answer for each kind of data: **there**, the system it comes from, or **here**, Harbor. The answers are in `platform.run_by`, and for members who moved before their club in `platform.person_here`. There is no second record of it.
+
+- A club that is moving starts as run there for everything. Harbor shows it read only, with the age of the data.
+- The database asks before every write. A write to something that is run there is refused, unless it comes from an import. A write by an import to something that is run here is refused as well. Program code cannot forget it.
+- What an import brings for something Harbor runs is kept as an incoming change, listed for a person, and never applied.
+- Names, descriptions and photographs of classes belong to Harbor from the first day.
+- **Charging is a step of its own.** After a switch nobody may be charged until a person confirms how many payers were taken off the old billing, and the number has to match Harbor's list. A trigger refuses any earlier charge or bill.
+
+### Following
+
+A followed system sends deliveries: everything, or only what changed. They come through the page, the API, `harbor import deliver`, or the club's own bucket under `incoming/<source>/<any name>/`, with `ready.json` written last. A delivery is loaded without a person when nothing is odd about it. It is held, and changes nothing, when it is older than the newest one here, when a file is missing or shrank more than the club allows, when it has a heading or a word nobody has settled, or when it says it is from another system. Silence for twice the expected time is an event and a warning.
+
+Only a complete delivery can show that something is gone. It is marked then, and never erased.
+
+### Some people first
+
+People can be chosen by member, plan or club, in two ways. **Trying** loads only them, and the old system goes on running them. **Moving** gives them to Harbor. Who pays, what they pay for and everyone it covers always stay together: a choice that would part them is refused. Other family comes along and may be left behind.
+
+### Switching, and going back
+
+- A switch is one transaction in a job. It has happened or it has not. It can be asked for twice and stopped before.
+- Five gates come first: the data agrees, billing matches, every payer can be charged, desk staff are trained and signed in, going back was rehearsed. Somebody with the right to manage settings can pass one over with a reason, which is audited.
+- A copy of what Harbor held is written at the switch. Going back compares with it, and gives out every change as a list to type in and as files in the import format. While a change is not in the old system yet, no import writes over it.
+- Going back is refused while a payment is on its way, because the old system could take the same money again.
+- A rehearsal is the same code, and Harbor can charge nobody in it. The old system goes on billing.
+- Going back lets the regular deliveries change the club again. What a delivery of changes brought while they were stopped comes with the next whole one.
+- Closing the move ends the way back.
 
 ## How a load works
 
@@ -110,6 +144,8 @@ flowchart TD
 | `harbor import check <folder>` | Lists every problem. Needs no database |
 | `harbor import preview <folder>` | Says what a load would do |
 | `harbor import run <folder>` | Loads it |
+| `harbor import deliver <folder> --source <name>` | Hands over an export of a system Harbor follows |
+| `harbor import example <folder>` | Writes the exports of an invented club, dated today, to practise with |
 | `harbor import reconcile <folder>` | Proves the load, or says exactly where it differs |
 | `harbor export <folder>` | Writes everything back out in the same format |
 
