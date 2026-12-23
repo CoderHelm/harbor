@@ -238,10 +238,11 @@ async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
         holds: Option<Value>,
         barred: bool,
         notice: bool,
+        about_limited: bool,
     }
     let mut tx = app.pool.begin().await?;
     let due: Vec<Due> = sqlx::query_as(
-        "SELECT m.id, m.person_id, m.channel, m.address, m.subject, m.body, m.tries, a.kind, a.settings, m.html, m.news, m.stop_code, m.holds, m.has_link AND a.links_by IS NULL AS barred, m.notice FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
+        "SELECT m.id, m.person_id, m.channel, m.address, m.subject, m.body, m.tries, a.kind, a.settings, m.html, m.news, m.stop_code, m.holds, m.has_link AND a.links_by IS NULL AS barred, m.notice, m.about_id IS NOT NULL AND privacy.limited(m.about_id, 'use') AS about_limited FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
          WHERE m.state = 'waiting' AND m.due_at <= now() AND (a.switched_on OR m.notice) ORDER BY m.due_at LIMIT $1 FOR UPDATE OF m SKIP LOCKED",
     )
     .bind(AT_ONCE)
@@ -260,6 +261,8 @@ async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
             && !messages::agreed(&mut tx, person, &m.channel, if m.news { "news" } else { "service" }).await?
         {
             Some("They have not agreed to get these messages.".into())
+        } else if m.about_limited {
+            Some("The data of the person it is about is not used.".into())
         } else {
             messages::setup::stopped(&mut tx, &m.channel, &m.address).await?
         };

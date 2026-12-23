@@ -29,7 +29,7 @@ macro_rules! begun {
         }
     };
 }
-pub(super) use begun;
+pub(crate) use begun;
 
 // ------------------------------------------------------------ who may act for whom
 

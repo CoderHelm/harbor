@@ -86,4 +86,32 @@ pub const HELD: &[Held] = &[
         .secret("object_key"),
     held("privacy.print_key", "The key of the prints", Club).secret("secret"),
     held("privacy.held", "This list, for the database", Club).plain("table_name of_people ends sets_now sets_later file_column"),
+    held("privacy.request", "What they asked about their data, and the answer", Privacy)
+        .of("person_id = ANY($1)")
+        .see("asked_by_id = ANY($1)")
+        .end(End::Loose(&[
+            ("what", "''"),
+            ("asker", "NULL"),
+            ("proven_how", "CASE WHEN proven_how IS NOT NULL THEN 'Erased' END"),
+            ("longer_why", "CASE WHEN longer_why IS NOT NULL THEN 'Erased' END"),
+            ("answer", "CASE WHEN answer IS NOT NULL THEN 'Erased' END"),
+        ]))
+        .them("asker what")
+        .free("proven_how longer_why answer")
+        .staff("made_by closed_by")
+        .plain("kind came_by state"),
+    held("privacy.limit_on", "Whether their data is used, and whether they object to news", Privacy)
+        .of("person_id = ANY($1)")
+        .goes()
+        .free("why agreed_how")
+        .staff("made_by ended_by")
+        .plain("what goes_on"),
+    held("privacy.consent", "What they agreed to beside messages, and how", Privacy).of("person_id = ANY($1)").goes().staff("actor").them("how").plain("about"),
+    held("privacy.wording", "The words people agree to", Club).staff("made_by").plain("about words"),
+    held("privacy.period", "How long each kind is kept", Club).staff("chosen_by").plain("kind"),
+    held("privacy.sweep", "When something went because its time was up, and how much", Club).plain("kind"),
+    held("privacy.breach", "Breaches, and what the club did", Privacy).staff("made_by").plain("name what effects measures risk late_why"),
+    held("privacy.setting", "Who answers for the data", Club)
+        .plain("controller address contact_name contact_email officer representative authority region receivers security"),
+    held("privacy.notice", "The club's privacy notice", Club).staff("made_by").plain("link words"),
 ];

@@ -141,7 +141,7 @@ async fn look(db: &mut PgConnection, person: Uuid) -> Result<Erasing> {
     // Each paper with its day, and the health answers on it by themselves, as the club keeps those for their own time.
     let papers: Vec<(String, Option<NaiveDate>)> = sqlx::query_as(
         "SELECT d.title, documents.kept_until(d.person_id, d.kind, greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) FROM documents.document d WHERE d.person_id = ANY($1)
-         UNION ALL SELECT 'Health answers on ' || d.title, documents.kept_until(d.person_id, 'health', greatest(documents.day_of(d.created_at, d.club_id), d.good_until))
+         UNION ALL SELECT 'Health answers on ' || d.title, CASE WHEN privacy.health_chosen() THEN documents.kept_until(d.person_id, 'health', greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) END
            FROM documents.document d WHERE d.person_id = ANY($1) AND EXISTS (SELECT 1 FROM documents.answer a WHERE a.document_id = d.id AND a.health) ORDER BY 1",
     )
     .bind(&ids)
@@ -426,6 +426,7 @@ pub async fn finish(app: &App) -> Result<()> {
         list.sort();
         list.dedup();
         app.files.put(LIST, serde_json::to_vec(&list)?).await?;
+        super::moved::take_out(app, &new.iter().flat_map(|(_, ids)| ids).copied().collect::<Vec<_>>()).await?;
         let done: Vec<Uuid> = new.iter().map(|n| n.0).collect();
         sqlx::query("UPDATE privacy.erasure SET listed_at = now() WHERE id = ANY($1)").bind(done).execute(&mut *tx).await?;
     }

@@ -1556,3 +1556,37 @@ async fn the_description_is_complete_and_the_reference_has_every_route(pool: PgP
         assert_eq!(w.call("GET", &format!("/v1/pages/{file}"), &[], None).await.status, 200, "{file}");
     }
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_asks_about_their_own_data_and_a_childs(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (ada, ben, eve) = (w.person("Ada").await, w.person("Ben").await, w.person("Eve").await);
+    let token = w.sign_in("ada@example.com", &[]).await;
+    let ask = async |token: &Value, body: Value| w.me(token, "POST", "/v1/me/privacy-requests", Some(body)).await;
+    let mine = ask(&token, json!({ "kind": "copy", "what": "Everything, please", "no_news": true })).await;
+    assert_eq!((mine.status, &mine.body["state"], &mine.body["person_id"]), (201, &json!("open"), &json!(ada)), "{}", mine.body);
+    assert!(mine.body["due_on"].is_string());
+    assert!(sqlx::query_scalar::<_, bool>("SELECT privacy.limited($1, 'news')").bind(ada).fetch_one(&w.app.pool).await.unwrap());
+
+    // Somebody who is there and somebody who is not get the same answer.
+    let stranger = ask(&token, json!({ "person_id": eve, "kind": "copy", "what": "x" })).await;
+    let made_up = ask(&token, json!({ "person_id": Uuid::now_v7(), "kind": "copy", "what": "x" })).await;
+    assert_eq!((stranger.status, stranger.body.to_string()), (404, made_up.body.to_string()));
+    // A child only once staff noted how they know.
+    let child = json!({ "person_id": ben, "kind": "erase", "what": "Please erase it" });
+    assert_eq!(ask(&token, child.clone()).await.status, 409);
+    sqlx::query("INSERT INTO documents.right_proof (relationship_id, how, noted_by) SELECT id, 'Birth certificate seen', '{}' FROM people.relationship WHERE from_person_id = $1 AND to_person_id = $2")
+        .bind(ada)
+        .bind(ben)
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    let r = ask(&token, child).await;
+    assert_eq!((r.status, &r.body["person_id"]), (201, &json!(ben)), "{}", r.body);
+    let list = w.me(&token, "GET", "/v1/me/privacy-requests", None).await.body;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    // Another member sees none of it, and nothing staff noted is in it.
+    let other = w.sign_in("eve@example.com", &[]).await;
+    assert_eq!(w.me(&other, "GET", "/v1/me/privacy-requests", None).await.body, json!([]));
+    assert!(list[0].get("handled_by").is_none() && list[0].get("proven_how").is_none());
+}

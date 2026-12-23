@@ -284,6 +284,7 @@ impl App {
             self.work_on(Job::Schedule, deadline),
             self.work_on(Job::Keep, deadline),
             Box::pin(privacy::erase::daily(self)),
+            Box::pin(privacy::periods::sweep(self)),
             Box::pin(seal::run(self)),
             Box::pin(async {
                 self.work_on(Job::Remind, deadline).await?;
@@ -401,6 +402,28 @@ fn privacy_routes() -> OpenApiRouter<App> {
         .routes(routes!(privacy::erase::stop))
         .routes(routes!(privacy::erase::gone_there))
         .routes(routes!(privacy::erase::done))
+        .routes(routes!(privacy::requests::list, privacy::requests::add))
+        .routes(routes!(privacy::requests::read, privacy::requests::change))
+        .routes(routes!(privacy::requests::longer))
+        .routes(routes!(privacy::requests::answer))
+        .routes(routes!(privacy::requests::my_list, privacy::requests::my_ask))
+        .routes(routes!(privacy::limits::read))
+        .routes(routes!(privacy::limits::add))
+        .routes(routes!(privacy::limits::end))
+        .routes(routes!(privacy::periods::list))
+        .routes(routes!(privacy::periods::preview))
+        .routes(routes!(privacy::periods::choose))
+        .routes(routes!(privacy::consent::wordings, privacy::consent::add_wording))
+        .routes(routes!(privacy::consent::agreed, privacy::consent::add))
+        .routes(routes!(privacy::breach::list, privacy::breach::add))
+        .routes(routes!(privacy::breach::update))
+        .routes(routes!(privacy::breach::people))
+        .routes(routes!(privacy::breach::file))
+        .routes(routes!(privacy::about::read, privacy::about::save))
+        .routes(routes!(privacy::about::notices, privacy::about::add_notice))
+        .routes(routes!(privacy::about::notice))
+        .routes(routes!(privacy::about::record))
+        .routes(routes!(privacy::about::record_file))
 }
 
 fn staff_routes() -> OpenApiRouter<App> {

@@ -42,7 +42,7 @@ pub const STORES: &[Store] = &[
         "Members as they were before a switch, and the files of the last import when the club keeps them",
         Moving,
         "The days the club sets after the move is closed",
-        "Their rows are taken out",
+        "Their rows are taken out. The files of the last import go whole, and so do all files of a move that is closed",
     ),
     store("jobs/", "Work that waits, by ids", Log, "15 days at most", "Not changed. It holds ids only"),
     store("events/", "What happened, by ids", Log, "For good", "Not changed. It holds ids only, and the id leads to an empty record"),

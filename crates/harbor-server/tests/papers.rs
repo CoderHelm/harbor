@@ -34,7 +34,7 @@ fn holder(p: &Place, made: &Value) -> Client {
 }
 
 fn signature(paper: &Value, more: Value) -> Value {
-    let mut body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": "Ada Moss", "agreed": true, "may_sign": true });
+    let mut body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": "Ada Moss", "agreed": true, "may_sign": true, "health_agreed": true });
     body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     body
 }

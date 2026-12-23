@@ -1,9 +1,16 @@
 //! What a club needs to answer people about their data: what is held, a copy of it, and erasing it.
 
+pub mod about;
+pub mod breach;
+pub mod consent;
 pub mod copy;
 pub mod erase;
 pub mod held;
+pub mod limits;
+pub mod moved;
+pub mod periods;
 pub mod prints;
+pub mod requests;
 
 use sqlx::PgConnection;
 use uuid::Uuid;

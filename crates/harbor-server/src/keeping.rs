@@ -673,7 +673,8 @@ pub async fn sweep(app: &App) -> Result<()> {
     // Answers about health may go sooner than the paper they stand beside.
     let answers: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT DISTINCT d.id, d.person_id FROM documents.answer a JOIN documents.document d ON d.id = a.document_id WHERE a.health
-           AND ((SELECT by_itself FROM documents.keep_rule WHERE kind = 'health') OR EXISTS (SELECT 1 FROM documents.forget_request f WHERE f.person_id = d.person_id AND f.approved_at IS NOT NULL))
+           AND ((SELECT by_itself FROM documents.keep_rule WHERE kind = 'health') OR EXISTS (SELECT 1 FROM documents.forget_request f WHERE f.person_id = d.person_id AND f.approved_at IS NOT NULL)
+             AND (privacy.health_chosen() OR NOT EXISTS (SELECT 1 FROM people.person p WHERE p.id = d.person_id AND p.erased_at IS NOT NULL)))
            AND documents.kept_until(d.person_id, 'health', greatest(documents.day_of(d.created_at, d.club_id), d.good_until)) <= platform.today(NULL) LIMIT 500",
     )
     .fetch_all(&app.pool)

@@ -458,7 +458,7 @@ pub async fn stop_news(State(app): State<App>, Path(code): Path<String>) -> Resu
     let mut tx = app.pool.begin().await?;
     let (person, channel, club) = stop_link(&mut tx, &code).await?;
     sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;
-    if super::agreed(&mut tx, person, &channel, "news").await? {
+    if super::said_yes(&mut tx, person, &channel, "news").await? {
         let (id, actor) = (Uuid::now_v7(), json!({ "kind": "person", "id": person, "name": "The link in a message" }));
         sqlx::query("INSERT INTO messages.consent (id, person_id, channel, purpose, agreed, how, actor) VALUES ($1, $2, $3, 'news', false, 'Stopped it with the link in a message', $4)")
             .bind(id)

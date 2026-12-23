@@ -67,5 +67,9 @@
   "platform.place": { "name": "harbor_demo_0123456789abcdef", "state": "making" },
   "platform.run_by": { "area": "classes", "runner": "here", "charge_from": null },
   "platform.staff_user": { "role": "admin" },
-  "platform.team_database": { "name": "harbor_team_0123456789abcdef", "state": "ending" }
+  "platform.team_database": { "name": "harbor_team_0123456789abcdef", "state": "ending" },
+  "privacy.limit_on": { "ended_by": null, "goes_on": ["billing"] },
+  "privacy.notice": { "link": null },
+  "privacy.period": { "chosen_at": "now" },
+  "privacy.request": { "longer_told_on": "2026-01-01", "kind": "erase", "state": "open", "answered_on": null }
 }

@@ -183,8 +183,12 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
 /// Who is stopped from this at the club on this day, and why.
 pub async fn blocked(db: &mut PgConnection, club: Uuid, people: &[Uuid], from: &str, day: NaiveDate) -> Result<Vec<(Uuid, String)>> {
     Ok(sqlx::query_as(
-        "SELECT DISTINCT ON (person_id) person_id, reason FROM people.block WHERE person_id = ANY($1) AND (club_id IS NULL OR club_id = $2) AND $3 = ANY(scope)
-           AND lifted_at IS NULL AND starts_on <= $4 AND (ends_on IS NULL OR ends_on >= $4) ORDER BY person_id, id",
+        "SELECT DISTINCT ON (person_id) person_id, reason FROM (
+           SELECT person_id, reason, id FROM people.block WHERE person_id = ANY($1) AND (club_id IS NULL OR club_id = $2) AND $3 = ANY(scope)
+             AND lifted_at IS NULL AND starts_on <= $4 AND (ends_on IS NULL OR ends_on >= $4)
+           UNION ALL SELECT person_id, 'Their data is kept and not used. Look under Privacy on their page.', NULL FROM privacy.limit_on
+             WHERE person_id = ANY($1) AND what = 'use' AND ended_at IS NULL
+               AND CASE $3 WHEN 'enter' THEN NOT 'entry' = ANY(goes_on) WHEN 'book' THEN NOT 'classes' = ANY(goes_on) ELSE $3 = 'buy' END) x ORDER BY person_id, id",
     )
     .bind(people)
     .bind(club)

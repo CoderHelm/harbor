@@ -594,6 +594,8 @@ pub struct PaperToSign {
     pub document_id: Option<Uuid>,
     /// Since this day the club uses a newer text for whoever is asked now. This page keeps the one it was made for.
     pub newer_since: Option<NaiveDate>,
+    /// What to agree to before an answer about health is kept. Empty when nothing about health is asked.
+    pub health_words: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -765,7 +767,10 @@ async fn page(db: &mut PgConnection, link: &LinkRow) -> Result<SignPage> {
         }
         let values = values(&mut *db, i.person_id, Some(link.signer_person_id), None, club.as_ref()).await?;
         let (title, body) = (i.was_title.unwrap_or_else(|| fill(&i.title, &values)), i.was.unwrap_or_else(|| fill(&i.body, &values)));
+        let asks_health = i.document_id.is_none() && i.questions.iter().any(|q| q.health);
+        let health_words = if asks_health { crate::privacy::consent::current(&mut *db, "health").await?.map(|w| w.1) } else { None };
         papers.push(PaperToSign {
+            health_words,
             person_id: i.person_id,
             template_version_id: i.template_version_id,
             person: i.person,
@@ -916,6 +921,9 @@ pub struct Signature {
     /// Signing for a child, they said that they are its parent or guardian.
     #[serde(default)]
     pub may_sign: bool,
+    /// They agree that the club keeps the answers about health. Needed as soon as one of those is answered.
+    #[serde(default)]
+    pub health_agreed: bool,
 }
 
 /// An answer in words, when it fits its question.
@@ -1032,6 +1040,12 @@ pub async fn sign(State(app): State<App>, link: SignLink, address: Address, head
         answers.push((q, value, words));
     }
 
+    // Consent of its own, and never part of agreeing to the paper.
+    let about_health = answers.iter().any(|(q, ..)| q.health);
+    if about_health && !body.health_agreed {
+        return Err(Error::invalid("health_agreed", "Please agree that the club keeps your answers about health. Without that, leave them empty."));
+    }
+
     let (id, now) = (Uuid::now_v7(), Utc::now());
     let from = came_from(&address, &headers);
     let there = club.as_ref().map_or_else(String::new, |c| format!("{} at the club, ", c.clock(now).format("%B %-d, %Y %H:%M")));
@@ -1114,6 +1128,17 @@ pub async fn sign(State(app): State<App>, link: SignLink, address: Address, head
             .bind(q.health)
             .execute(&mut *tx)
             .await?;
+    }
+    if about_health {
+        let actor = json!({ "kind": "person", "id": link.signer_person_id, "name": name });
+        let given_by = (link.signer_person_id != body.person_id).then_some(link.signer_person_id);
+        let how = format!("Ticked while signing {}", paper.title);
+        crate::privacy::consent::note(
+            &mut tx,
+            &actor,
+            crate::privacy::consent::Said { person: body.person_id, about: "health", agreed: true, how: &how, given_by },
+        )
+        .await?;
     }
     // Every link that asks the same signer for this paper has its answer now.
     sqlx::query(

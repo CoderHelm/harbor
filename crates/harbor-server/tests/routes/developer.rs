@@ -23,6 +23,8 @@ pub fn routes() -> Vec<Route> {
         ("changeMe", ItsOwnKey, none()),
         ("readMyHousehold", ItsOwnKey, none()),
         ("listMySessions", ItsOwnKey, none()),
+        ("listMyPrivacyRequests", ItsOwnKey, none()),
+        ("askAboutMyData", ItsOwnKey, none()),
         ("endMySession", ItsOwnKey, none()),
         ("listMyBookings", ItsOwnKey, none()),
         ("bookClass", ItsOwnKey, none()),

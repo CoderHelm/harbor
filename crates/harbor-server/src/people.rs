@@ -126,9 +126,10 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
     };
     let pattern = search.as_deref().map(like);
     let phone = digits.as_deref().map(like);
+    let used = if matches!(caller, Caller::Key { .. }) { "AND NOT privacy.limited(p.id, 'use')" } else { "" };
     let sql = format!(
         "WITH page AS (
-           SELECT p.* FROM people.person p WHERE {MATCHES}
+           SELECT p.* FROM people.person p WHERE {MATCHES} {used}
              AND ($7::text IS NULL OR (lower(p.last_name), lower(p.first_name), p.id) > ($7, $8, $9))
            ORDER BY lower(p.last_name), lower(p.first_name), p.id LIMIT $10)
          SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.status, c.name AS home_club,
@@ -148,7 +149,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
            WHERE a.person_id = p.id AND ($6::uuid[] IS NULL OR a.club_id = ANY($6)) HAVING count(*) > 0 AND count(DISTINCT l.currency) <= 1) owed ON true
          ORDER BY lower(p.last_name), lower(p.first_name), p.id"
     );
-    let count_sql = format!("SELECT count(*) FROM (SELECT 1 FROM people.person p WHERE {MATCHES} LIMIT 1000) x");
+    let count_sql = format!("SELECT count(*) FROM (SELECT 1 FROM people.person p WHERE {MATCHES} {used} LIMIT 1000) x");
     let mut people: Vec<PersonRow> = sqlx::query_as(fixed(sql))
         .bind(&pattern)
         .bind(&phone)
@@ -359,7 +360,17 @@ pub async fn known_at(db: &mut PgConnection, id: Uuid, clubs: &Option<Vec<Uuid>>
 /// A caller who sees no people at all, such as a key that only books, goes by the clubs where they may do this.
 pub async fn seen(db: &mut PgConnection, caller: &Caller, doing: &str, id: Uuid) -> Result<Uuid> {
     let clubs = caller.clubs("people.read").or_else(|_| caller.clubs(doing))?;
-    known_at(db, id, &clubs).await
+    let id = known_at(&mut *db, id, &clubs).await?;
+    used(db, caller, id).await?;
+    Ok(id)
+}
+
+/// Programs do not get to know people whose data is kept and not used. Staff see them, and see why.
+async fn used(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<()> {
+    if matches!(caller, Caller::Key { .. }) && sqlx::query_scalar::<_, bool>("SELECT privacy.limited($1, 'use')").bind(id).fetch_one(db).await? {
+        return Err(Error::not_found("person"));
+    }
+    Ok(())
 }
 
 /// Says that there is nobody by that id in the words of a form.
@@ -374,6 +385,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let mine = caller.clubs("people.read")?;
     let mut db = app.pool.acquire().await?;
     let id = known_at(&mut db, id, &mine).await?;
+    used(&mut db, &caller, id).await?;
     let profile = profile(&mut db, id, false).await?;
     let contacts: Vec<Contact> = sqlx::query_as(
         "SELECT id, kind, value, label, line1, line2, city, region, postal_code, country::text AS country, is_primary

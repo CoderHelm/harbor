@@ -376,8 +376,15 @@ pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
     sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
+    if body.agreed && body.purpose == "news" {
+        let objects: bool = sqlx::query_scalar("SELECT privacy.limited($1, 'news')").bind(id).fetch_one(&mut **tx).await?;
+        if objects {
+            return Err(Error::conflict("They objected to news. When they want it again, end that first under Privacy."));
+        }
+    }
+    let wording = if body.purpose == "news" { crate::privacy::consent::current(tx, "news").await?.map(|w| w.0) } else { None };
     let (consent, actor) = (Uuid::now_v7(), caller.actor());
-    sqlx::query("INSERT INTO messages.consent (id, person_id, channel, purpose, agreed, how, actor) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+    sqlx::query("INSERT INTO messages.consent (id, person_id, channel, purpose, agreed, how, actor, wording_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
         .bind(consent)
         .bind(id)
         .bind(&body.channel)
@@ -385,6 +392,7 @@ pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<
         .bind(body.agreed)
         .bind(body.how.trim())
         .bind(&actor)
+        .bind(wording)
         .execute(&mut **tx)
         .await?;
     audit(tx, &actor, if body.agreed { "consent.given" } else { "consent.refused" }, ("consent", consent), Some(id), None, Some(serde_json::to_value(&body)?))
@@ -395,6 +403,16 @@ pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<
 
 /// The newest word on it. With none, what they hold may be written about by email. News and every text message need a yes.
 pub async fn agreed(db: &mut PgConnection, person: Uuid, channel: &str, purpose: &str) -> Result<bool> {
+    let limited: bool = sqlx::query_scalar("SELECT privacy.limited($1, 'use') OR $2 = 'news' AND privacy.limited($1, 'news')")
+        .bind(person)
+        .bind(purpose)
+        .fetch_one(&mut *db)
+        .await?;
+    Ok(!limited && said_yes(db, person, channel, purpose).await?)
+}
+
+/// What they last said, whatever else keeps a message from them now.
+pub async fn said_yes(db: &mut PgConnection, person: Uuid, channel: &str, purpose: &str) -> Result<bool> {
     let row: Option<(bool,)> =
         sqlx::query_as("SELECT agreed FROM messages.consent WHERE person_id = $1 AND channel = $2 AND purpose = $3 ORDER BY id DESC LIMIT 1")
             .bind(person)
