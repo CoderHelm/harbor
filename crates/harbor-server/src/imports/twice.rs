@@ -41,6 +41,8 @@ pub struct Arrival {
     /// `monthly`, `yearly` or `once`.
     pub cadence: String,
     pub starts_on: NaiveDate,
+    /// The last billed day in the files. Without one Harbor charges from the day it begins.
+    pub billed_through: Option<NaiveDate>,
     pub other_starts_on: Option<NaiveDate>,
     /// The other one, when it is in Harbor already.
     pub membership_id: Option<Uuid>,
@@ -384,6 +386,7 @@ impl Listed {
             currency: b.currency.clone(),
             cadence: c.cadence.clone().unwrap_or_else(|| self.name("cadence", &b.plan)),
             starts_on: b.starts,
+            billed_through: self.billed(&c.number).0,
             other_starts_on: None,
             membership_id: None,
         })

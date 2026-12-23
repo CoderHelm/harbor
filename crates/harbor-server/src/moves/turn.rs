@@ -809,7 +809,7 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
     }
     out.retain(|u| u.amount_minor > 0);
     // One that is paid by the year, or costs nothing just now, has no bill that fell due. What was billed for it has to be said all the same.
-    for u in joins::unsaid(db, club, &payers.keys().copied().collect::<Vec<_>>()).await? {
+    for u in joins::unsaid(db, club, Some(&payers.keys().copied().collect::<Vec<_>>())).await? {
         if out.iter().any(|o| o.membership_id == u.membership_id) {
             continue;
         }

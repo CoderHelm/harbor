@@ -5,6 +5,8 @@ mod adyen_help;
 mod billing_help;
 mod common;
 
+use std::collections::BTreeSet;
+
 use adyen_help::moved;
 use axum::http::StatusCode;
 use billing_help::{World, month, send, world};
@@ -174,6 +176,8 @@ async fn a_new_membership_says_how_far_it_is_billed(pool: PgPool) {
     why(0, "has no last billed day");
     why(1, "Harbor would charge for One Club of Ben Mossa");
     why(2, "Harbor would charge for One Club of Cleo Mossa");
+    let days: Vec<_> = memberships(&i).waiting.iter().map(|d| (d.number.as_str(), d.billed_through)).collect();
+    assert_eq!(days, [("Mn2", Some(before())), ("Mn3", None)]);
 }
 
 /// The way of a file through the API, up to the check.
@@ -513,6 +517,14 @@ async fn harbor_charges_nobody_whose_last_day_is_not_said(pool: PgPool) {
     let m = moved(app(pool), f, 4).await;
     m.proved().await;
     // The whole club, and one of them before the others.
+    // The club learns it before the switch: at the question about billing, and by name on the list of who pays.
+    let path = m.the_move().await;
+    let about = m.lead.get(&path).await.body;
+    let said = about["gates"].as_array().unwrap().iter().find(|g| g["key"] == "billing").unwrap()["evidence"].as_str().unwrap().to_string();
+    assert!(said.contains("3 memberships have no last billed day: Ada1 Moss, Ada2 Moss, Ada3 Moss."), "{said}");
+    let payers = m.lead.get(&format!("{path}/payers")).await.body;
+    let open: Vec<&Value> = payers.as_array().unwrap().iter().filter(|p| p["no_last_day"] != json!([])).collect();
+    assert_eq!(open.iter().map(|p| p["name"].as_str().unwrap()).collect::<BTreeSet<_>>(), BTreeSet::from(["Ada1 Moss", "Ada2 Moss", "Ada3 Moss"]), "{payers}");
     let ben: Uuid = sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE source_key = 'P2'").fetch_one(&m.pool).await.unwrap();
     for (what, names) in
         [(json!({ "what": "people", "who": { "people": [ben] } }), vec!["Ada2 Moss"]), (json!({ "what": "club" }), vec!["Ada1 Moss", "Ada3 Moss"])]

@@ -528,7 +528,7 @@ impl Mover {
     }
 
     /// The guided move of the club.
-    async fn the_move(&self) -> String {
+    pub async fn the_move(&self) -> String {
         let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM platform.move").fetch_optional(&self.pool).await.unwrap();
         if let Some(id) = known {
             return format!("/v1/moves/{id}");

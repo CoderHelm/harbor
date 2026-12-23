@@ -161,21 +161,33 @@ const cadences: Record<string, string> = { monthly: "a month", yearly: "a year",
 /** New memberships at a club that Harbor charges. Nobody is charged because of a file alone, so a person says yes to them. */
 function Waiting({ import: i }: { import: Import }) {
   const client = useQueryClient();
-  const [said, setSaid] = useState<Record<string, string>>({});
+  const [said, setSaid] = useState<Record<string, string>>({}), [most, setMost] = useState(100);
   const save = useMutation({
     mutationFn: (choices: Schemas["ArrivalChoice"][]) => sure(() => api.POST("/v1/imports/{id}/arrivals", { params: { path: { id: i.id } }, body: { choices } })),
     onSuccess: (saved) => { setSaid({}); client.setQueryData(["import", i.id], saved); client.invalidateQueries({ queryKey: ["problems", i.id] }); },
   });
   const rows = (i.preview ?? []).flatMap((c) => c.waiting ?? []);
   if (!rows.length) return null;
-  const plain = rows.filter((d) => !d.other), choices = rows.filter((d) => said[d.number]).map((d) => ({ number: d.number, other: d.other, same: said[d.number] === "same" }));
+  // Only what is plain can be answered with one press: nobody has the same plan already, and the files say how far it is billed.
+  const plain = rows.filter((d) => !d.other && d.billed_through), sums = new Map<string, { minor: number; currency: string; cadence: string }>();
+  for (const d of plain) {
+    const at = d.currency + d.cadence, sum = sums.get(at) ?? { minor: 0, currency: d.currency, cadence: d.cadence };
+    sums.set(at, { ...sum, minor: sum.minor + d.amount_minor });
+  }
+  const choices = rows.filter((d) => said[d.number]).map((d) => ({ number: d.number, other: d.other, same: said[d.number] === "same" }));
   return (
-    <Section title="New memberships Harbor would charge for" aside={plain.length > 1 && <TextButton onClick={() => setSaid((s) => ({ ...s, ...Object.fromEntries(plain.map((d) => [d.number, "charge"])) }))}>Charge for all {count(plain.length)}</TextButton>}>
+    <Section title="New memberships Harbor would charge for">
       <p>Harbor charges this club, so these stay out until you say yes.{i.state === "done" && " Your answers count when you send the files again."}</p>
+      {plain.length > 1 && (
+        <p>
+          {count(plain.length)} of them {plain.length === rows.length ? "" : "have a last billed day and nobody on the same plan already. They "}come to {[...sums.values()].map((s) => `${money(s.minor, s.currency)} ${cadences[s.cadence]}`).join(" and ")}. <TextButton onClick={() => setSaid((s) => ({ ...s, ...Object.fromEntries(plain.map((d) => [d.number, "charge"])) }))}>Charge for these {count(plain.length)}</TextButton>
+        </p>
+      )}
       <List
-        label="New memberships Harbor would charge for" first="Member" rows={rows.slice(0, 100)} id={(d) => d.number} name={(d) => d.person} sub={(d) => d.plan}
+        label="New memberships Harbor would charge for" first="Member" rows={rows.slice(0, most)} id={(d) => d.number} name={(d) => d.person} sub={(d) => d.plan}
         columns={[
           { name: "Number", cell: (d) => <><span className="code">{d.number}</span><small>From {date(d.starts_on)}</small></> },
+          { name: "Billed up to", cell: (d) => (d.billed_through ? date(d.billed_through) : "Not in the files") },
           { name: "Price", right: true, cell: (d) => <>{money(d.amount_minor, d.currency)}<small>{cadences[d.cadence]}</small></> },
           { name: "May be the same as", cell: (d) => d.other && <><span className="code">{d.other}</span>{d.other_starts_on && <small>From {date(d.other_starts_on)}</small>}</> },
           { name: "Your answer", phone: true, right: true, cell: (d) => (
@@ -187,7 +199,7 @@ function Waiting({ import: i }: { import: Import }) {
           ) },
         ]}
       />
-      {rows.length > 100 && <p className="quiet">The first 100 of {count(rows.length)}.</p>}
+      {rows.length > most && <More busy={false} load={() => setMost(most + 100)} />}
       {save.error && <Failed error={save.error} />}
       <Button disabled={!choices.length} busy={save.isPending} onClick={() => save.mutate(choices)}>Save {choices.length ? many(choices.length, "answer") : "answers"}</Button>
     </Section>
