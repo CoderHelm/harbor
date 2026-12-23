@@ -70,6 +70,65 @@ async fn an_answer_lost_at_the_reader_is_not_paid_again() -> Result<()> {
     w.proven().await
 }
 
+/// The answer got lost, and minutes later the regular work and staff ask for it at the same moment.
+/// All of them hear that it was paid, and it counts once.
+#[tokio::test]
+async fn an_answer_that_many_ask_for_at_once_counts_once() -> Result<()> {
+    let (mut w, reader) = somebody_owes().await?;
+    w.notices_come(2);
+    w.at_reader(DESK, vec![AtReader::PaysUnheard { shopper: shopper(0) }]).await?;
+    let payment = id(&w.pay_at_reader(&reader, 0, PRICE).await?.done()?);
+    w.all_ask_at_once(DESK, &payment).await?;
+    let now = w.get(&format!("/v1/payments/{payment}")).await?;
+    assert!(now["state"] == "paid" && now["look"].is_null(), "the reader said that it was paid: {now}");
+    w.holds().await?;
+    w.deliver().await?;
+    assert_eq!(w.told_others("payment.paid", &payment).await?, 1, "other programs hear once that it was paid");
+    w.days(8).await?;
+    assert_eq!(taken(&w).await?, PRICE);
+    w.proven().await
+}
+
+/// The same when the member left. It failed once, and the month is charged to their card once.
+#[tokio::test]
+async fn a_no_that_many_ask_for_at_once_counts_once() -> Result<()> {
+    let (mut w, reader) = somebody_owes().await?;
+    w.at_reader(DESK, vec![AtReader::Waits]).await?;
+    let payment = id(&w.pay_at_reader(&reader, 0, PRICE).await?.done()?);
+    w.bank(Event::NobodyAtReader { device: DESK.into() }).await?;
+    w.all_ask_at_once(DESK, &payment).await?;
+    let now = w.get(&format!("/v1/payments/{payment}")).await?;
+    assert_eq!(now["state"], "declined", "{now}");
+    assert_eq!(w.told_others("payment.declined", &payment).await?, 1, "other programs hear once that it failed");
+    assert_eq!(taken(&w).await?, 0);
+    w.days(12).await?;
+    w.rest().await?;
+    assert_eq!(taken(&w).await?, PRICE, "the month is owed, once");
+    w.proven().await
+}
+
+/// The same when the reader was reset. Nobody takes that for a no, and the notice settles it.
+#[tokio::test]
+async fn a_reader_that_forgot_and_is_asked_by_many_at_once_is_listed_once() -> Result<()> {
+    let (mut w, reader) = somebody_owes().await?;
+    w.at_reader(DESK, vec![AtReader::PaysUnheard { shopper: shopper(0) }, pays()]).await?;
+    let payment = id(&w.pay_at_reader(&reader, 0, PRICE).await?.done()?);
+    w.bank(Event::ReaderForgets { device: DESK.into() }).await?;
+    w.all_ask_at_once(DESK, &payment).await?;
+    let now = w.get(&format!("/v1/payments/{payment}")).await?;
+    assert!(now["state"] == "unknown" && now["look"].is_string(), "nobody is told that the reader does not know it: {now}");
+    assert!(!w.pay_at_reader(&reader, 0, PRICE).await?.went()?, "the reader was asked again before anybody looked");
+    w.nights_without_word(4).await?;
+    assert_eq!(taken(&w).await?, PRICE, "something else was taken while nobody knew");
+    assert_eq!(w.told_others("payment.pending_long", &payment).await?, 1, "other programs hear once that nobody knows");
+    w.deliver().await?;
+    let now = w.get(&format!("/v1/payments/{payment}")).await?;
+    assert!(now["state"] == "paid" && now["look"].is_null(), "the notice says that it was paid: {now}");
+    w.days(8).await?;
+    assert_eq!(taken(&w).await?, PRICE);
+    w.proven().await
+}
+
 /// The member looks for the card while staff try everything else.
 #[tokio::test]
 async fn nothing_else_is_taken_while_a_member_stands_at_the_reader() -> Result<()> {

@@ -51,6 +51,13 @@ pub struct Readers {
     asked: HashMap<(String, String), Asked>,
     under_way: Vec<((String, String), Asked)>,
     silent: HashSet<String>,
+    held: HashMap<String, Held>,
+}
+
+/// Questions a reader answers only when enough of them are there.
+struct Held {
+    until: u32,
+    came: u32,
 }
 
 fn minor(v: Option<&Value>) -> Option<i64> {
@@ -110,6 +117,29 @@ impl Bank {
         } else {
             self.readers.silent.remove(&device);
         }
+    }
+
+    pub(crate) fn reader_holds_answers(&mut self, device: String, until: u32) {
+        self.readers.held.insert(device, Held { until, came: 0 });
+    }
+
+    /// Counts what a reader is sent, if it is a question about a payment.
+    pub fn question_comes(&mut self, device: &str, message: &Value) {
+        if text(message, "/SaleToPOIRequest/MessageHeader/MessageCategory") == "TransactionStatus"
+            && let Some(held) = self.readers.held.get_mut(device)
+        {
+            held.came += 1;
+        }
+    }
+
+    /// How many asked since the reader began to hold its answers.
+    pub fn questions(&self, device: &str) -> u32 {
+        self.readers.held.get(device).map_or(0, |h| h.came)
+    }
+
+    pub fn holds_answers(&self, device: &str, message: &Value) -> bool {
+        text(message, "/SaleToPOIRequest/MessageHeader/MessageCategory") == "TransactionStatus"
+            && self.readers.held.get(device).is_some_and(|h| h.came < h.until)
     }
 
     /// The requests that were slow are at the reader now, which waits for a card.
@@ -253,6 +283,22 @@ mod tests {
             "MessageHeader": { "SaleID": "Desk", "ServiceID": service, "POIID": "R1", "MessageCategory": category },
             name: body,
         }})
+    }
+
+    #[test]
+    fn answers_are_held_until_enough_have_asked() {
+        let mut b = Bank::default();
+        let question = message("TransactionStatus", "S1", "TransactionStatusRequest", json!({}));
+        let payment = message("Payment", "P1", "PaymentRequest", json!({}));
+        assert!(!b.holds_answers("R1", &question));
+        b.reader_holds_answers("R1".into(), 2);
+        for came in 0..2 {
+            assert_eq!(b.questions("R1"), came);
+            assert!(b.holds_answers("R1", &question) && !b.holds_answers("R1", &payment) && !b.holds_answers("R2", &question));
+            b.question_comes("R1", &payment);
+            b.question_comes("R1", &question);
+        }
+        assert!(!b.holds_answers("R1", &question));
     }
 
     fn pay(b: &mut Bank, service: &str, amount: Value) -> Said {

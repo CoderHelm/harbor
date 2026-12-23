@@ -3,6 +3,7 @@
 
 use std::io::Write;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -50,6 +51,10 @@ async fn sync(State(s): State<Shared>, headers: HeaderMap, Path((merchant, devic
     let who = head(&headers, "x-api-key");
     if who.is_empty() {
         return signed_out();
+    }
+    s.bank().question_comes(&device, &body);
+    while s.bank().holds_answers(&device, &body) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
     match s.bank().sync(&who, &merchant, &device, &body, Utc::now()) {
         Some(said) => answer(said),
@@ -118,6 +123,10 @@ async fn book(State(s): State<Shared>) -> Response {
     Json(s.bank().book.clone()).into_response()
 }
 
+async fn questions(State(s): State<Shared>, Path(device): Path<String>) -> Response {
+    Json(s.bank().questions(&device)).into_response()
+}
+
 async fn report(State(s): State<Shared>, headers: HeaderMap, Path((merchant, file)): Path<(String, String)>) -> Response {
     if head(&headers, "x-api-key").is_empty() {
         return signed_out();
@@ -179,6 +188,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/merchants/{merchant}/devices/{device}/sync", post(sync))
         .route("/reports/download/MerchantAccount/{merchant}/{file}", get(report))
         .route("/bank/book", get(book))
+        .route("/bank/questions/{device}", get(questions))
         .route("/bank/happen", post(happen))
         .route("/bank/deliver", post(deliver))
         .with_state(shared);

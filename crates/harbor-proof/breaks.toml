@@ -145,6 +145,28 @@ line = '> super::READER_HEARS => Answer::Charge(Outcome::NotKnown)'
 instead = '> super::READER_HEARS => Answer::Charge(Outcome::Never)'
 
 [[break]]
+name = "nobody asks a reader again unless somebody presses"
+on = "server"
+stories = ["an_answer_that_many_ask_for_at_once_counts_once"]
+says = "did not ask the reader by itself"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "WHERE p.terminal_id IS NOT NULL AND p.state IN ('sent', 'unknown') AND p.created_at BETWEEN"
+instead = "WHERE p.terminal_id IS NULL AND p.state IN ('sent', 'unknown') AND p.created_at BETWEEN"
+
+[[break]]
+name = "every answer about a payment counts"
+on = "server"
+stories = ["an_answer_that_many_ask_for_at_once_counts_once"]
+says = "rule|500"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = '''            if pay.state == "paid" {
+                return paid_already('''
+instead = '''            if pay.state == "paid" && pay.terminal_id.is_none() {
+                return paid_already('''
+
+[[break]]
 name = "a payment can be given back again"
 on = "server"
 stories = ["money_from_the_reader_is_given_back_once"]

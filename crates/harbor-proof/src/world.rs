@@ -909,6 +909,37 @@ impl World {
         self.quiet().await
     }
 
+    /// Minutes later the regular work asks a reader what became of a payment, and staff press for the
+    /// same twice before it answers. Then the reader answers all of them at once.
+    pub async fn all_ask_at_once(&self, device: &str, payment: &str) -> Result<()> {
+        self.bank(Event::ReaderHoldsAnswers { device: device.into(), until: 3 }).await?;
+        self.minutes(6)?;
+        let by_itself = async { if self.cloud().is_some() { self.regular_work().await } else { Ok(()) } };
+        let staff = async {
+            let url = format!("{}/bank/questions/{device}", self.provider.url);
+            for _ in 0..900 {
+                if self.http.get(&url).send().await?.json::<u32>().await? > 0 {
+                    return tokio::try_join!(self.ask_again(payment), self.ask_again(payment)).map(drop);
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(anyhow!("Harbor did not ask the reader by itself"))
+        };
+        tokio::try_join!(by_itself, staff)?;
+        for _ in 0..200 {
+            let (open,): (i64,) =
+                sqlx::query_as("SELECT count(*) FROM billing.provider_ask WHERE subject_id = $1::uuid AND what = 'desk_state' AND answered_at IS NULL")
+                    .bind(payment)
+                    .fetch_one(&self.pool)
+                    .await?;
+            if open == 0 {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("the reader answered, and Harbor did not record every answer")
+    }
+
     // ------------------------------------------------------------- the provider
 
     pub async fn bank(&self, event: Event) -> Result<()> {

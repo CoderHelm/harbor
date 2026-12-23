@@ -201,6 +201,11 @@ pub enum Event {
         device: String,
         silent: bool,
     },
+    /// A reader answers nobody who asks what became of a payment until this many have asked, and then all at once.
+    ReaderHoldsAnswers {
+        device: String,
+        until: u32,
+    },
     /// A request that was slow reaches the reader.
     ArrivesAtReader {
         device: String,
@@ -659,6 +664,7 @@ impl Bank {
             Event::NobodyAtReader { device } => self.nobody_at_reader(&device, now),
             Event::ReaderForgets { device } => self.reader_forgets(&device),
             Event::ReaderSilent { device, silent } => self.reader_silent(device, silent),
+            Event::ReaderHoldsAnswers { device, until } => self.reader_holds_answers(device, until),
             Event::ArrivesAtReader { device } => self.arrives_at_reader(&device)?,
             Event::FinishAtReader { device, shopper } => self.finish_at_reader(&device, &shopper, now)?,
             Event::Settle { payment } => {
