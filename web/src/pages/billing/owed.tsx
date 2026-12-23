@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
-import { useClub } from "../../club";
+import { useClub, useToday } from "../../club";
 import { date, dayOf, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Facts, Failed, Field, List, Loading, Menu, MoneyField, Page, Problem, SidePanel, toast, Views } from "../../ui";
 import { useSession } from "../../session";
@@ -92,12 +92,13 @@ function Decide({ debt: d, off }: { debt: Debt; off: Off }) {
 }
 
 function PayBy({ debt: d, onClose }: { debt: Debt; onClose: () => void }) {
+  const today = useToday(d.club_id);
   const [on, setOn] = useState<string | null>(null), [minor, setMinor] = useState<number | null>(d.due_minor), [note, setNote] = useState("");
   const save = useDo((_: void, key) => ask(api.POST("/v1/billing/debts/{id}/promise", { params: { path: { id: d.id } }, headers: key, body: { on, amount_minor: minor, note: note.trim() || null } })), () => { toast("Promise saved."); onClose(); });
   return (
     <Dialog title="Promise to pay" onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!save.isPending && on) save.mutate(); }}>
-        <div className="two"><DateField label="By" value={on} onChange={setOn} error={wrong(save.error, "on")} hint="Nothing else happens until then." /><MoneyField label="Amount" currency={d.currency} value={minor} onChange={setMinor} error={wrong(save.error, "amount_minor")} /></div>
+        <div className="two"><DateField label="By" from={today} value={on} onChange={setOn} error={wrong(save.error, "on")} hint="Nothing else happens until then." /><MoneyField label="Amount" currency={d.currency} value={minor} onChange={setMinor} error={wrong(save.error, "amount_minor")} /></div>
         <Field label="Note" optional value={note} onChange={(e) => setNote(e.target.value)} />
         <Wrong error={save.error} fields={["on", "amount_minor"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!on}>Save promise</Button></footer>

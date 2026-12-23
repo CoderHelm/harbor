@@ -20,12 +20,6 @@ use crate::error::{Error, Problem, Result, Sent};
 /// How long somebody looks every day.
 const DAYS: u64 = 7;
 
-/// The first day Harbor bills, and the day that month has settled.
-fn first_billing(about: &MoveRow) -> Option<NaiveDate> {
-    let from = about.switched_at?.date_naive();
-    billing_days(about.billing_day.unsigned_abs(), from, from + Days::new(62)).first().copied()
-}
-
 /// What still has to happen before a move can close, and a word on where it stands.
 pub(crate) async fn left(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<String>, String)> {
     let Some(since) = about.switched_at else { return Ok((Vec::new(), "Opens after the switch.".into())) };
@@ -43,8 +37,13 @@ pub(crate) async fn left(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<
     if looked < DAYS as i64 {
         left.push(format!("{looked} of the {DAYS} daily checks are done."));
     }
-    let today = Utc::now().date_naive();
-    if let Some(day) = first_billing(about) {
+    let (from, today): (NaiveDate, NaiveDate) =
+        sqlx::query_as("SELECT ($2::timestamptz AT TIME ZONE time_zone)::date, platform.today(id) FROM platform.club WHERE id = $1")
+            .bind(about.club()?)
+            .bind(since)
+            .fetch_one(&mut *db)
+            .await?;
+    if let Some(day) = billing_days(about.billing_day.unsigned_abs(), from, from + Days::new(62)).first().copied() {
         if today <= day {
             left.push(format!("The first bills from Harbor go out on {day}."));
         } else if joins::first_bills(db, about.club()?, since).await? == 0 {
