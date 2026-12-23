@@ -3,7 +3,7 @@
 //! Everything goes the way real billing goes. Only a few days are moved back afterwards.
 
 use chrono::{Days, Months, NaiveDate};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 

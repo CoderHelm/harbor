@@ -149,7 +149,14 @@ async fn owed(w: &mut Walk, town: &World) {
 }
 
 async fn payouts(w: &mut Walk, town: &World) {
-    let line = PayoutLine { line_ref: "1".into(), kind: "payment".into(), provider_ref: Some("demo_nobody".into()), gross_minor: 700, fee_minor: 0 };
+    let line = PayoutLine {
+        line_ref: "1".into(),
+        kind: "payment".into(),
+        provider_ref: Some("demo_nobody".into()),
+        payment_ref: None,
+        gross_minor: 700,
+        fee_minor: 0,
+    };
     let payout = Payout { provider_ref: "po_lines".into(), arrived_on: month().0, net_minor: 700, currency: "USD".into(), lines: vec![line] };
     assert_eq!(town.notice(About::Payouts(vec![payout]), "lines").await, 200);
     let line = w.sql("SELECT l.id::text FROM billing.payout_line l JOIN billing.payout p ON p.id = l.payout_id WHERE p.provider_ref = 'po_lines'").await;
