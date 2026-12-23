@@ -31,7 +31,7 @@ export function MessageList({ query, person }: { query: ReturnType<typeof useMes
     <>
       <List label="Messages" first="Subject" rows={rows} old={query.isPlaceholderData} id={(x) => x.id} name={(x) => x.subject} sub={(x) => (x.test ? "Test" : names.get(x.kind) ?? (x.kind === "way_changed" ? "To those who run Harbor" : undefined))} open={(x) => setOpen(x.id)} current={open} columns={[
         ...(person ? [] : [{ name: "To", cell: (x: Message) => <>{x.person ?? x.address}{x.about && x.about !== x.person && <small>About {x.about}</small>}</> }]),
-        { name: "When", cell: (x) => when(x.sent_at ?? x.created_at) }, { name: "Status", phone: true, cell: (x) => <>{stateOf(x)}{x.state === "waiting" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>Goes {when(x.due_at)}</small>}{x.state === "would_send" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>Goes {when(x.due_at)}</small>}</> },
+        { name: "When", cell: (x) => when(x.sent_at ?? x.created_at) }, { name: "Status", phone: true, cell: (x) => <>{stateOf(x)}{x.state === "waiting" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>{`Goes ${when(x.due_at)}`.replaceAll(" ", "\u00a0")}</small>}{x.state === "would_send" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>{`Goes ${when(x.due_at)}`.replaceAll(" ", "\u00a0")}</small>}</> },
       ]} more={query.hasNextPage ? { busy: query.isFetchingNextPage, load: () => query.fetchNextPage() } : undefined} />
       {m && (
         <SidePanel title={m.subject} about={when(m.sent_at ?? m.created_at)} onClose={() => setOpen(undefined)}>

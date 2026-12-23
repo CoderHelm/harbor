@@ -21,7 +21,10 @@ export function standsNow(t: Template) {
   return [live ? `Version ${live.number} is in use since ${began(live)}.` : "Not in use yet.", next && `Version ${next.number} begins on ${date(next.starts_on!)}.`].filter(Boolean).join(" ");
 }
 
-const asked = (t: Template) => Boolean(t.second_person && t.review?.asked_at);
+/** Somebody asked, and nobody answered since. */
+export function waits({ second_person, review: r }: Template) {
+  return Boolean(second_person && r?.asked_at && !(r.answered_at && new Date(r.answered_at) > new Date(r.asked_at)));
+}
 export const approved = (t: Template) => !t.second_person || Boolean(t.review?.approved && t.review.same_text);
 
 /** Whoever wrote a draft asks, and somebody else reads it and answers. */
@@ -33,8 +36,7 @@ export function Review({ template: t, draft }: { template: Template; draft: Vers
   const answer = useChange((body: Schemas["ApprovalAnswer"], key) => ask(api.POST("/v1/document-templates/{id}/answer", { params, headers: key, body })), { fresh, done: (_, a) => { setSending(false); toast(a.approved ? "Approved." : "Sent back."); } });
   if (!t.second_person || !r) return null;
   if (r.approved && r.same_text) return <Now title={`${r.answered_by} approved this text`}><p>It can be published as it is. A change to it has to be read again.</p></Now>;
-  if (!asked(t)) return r.approved === false ? <Now title={`${r.answered_by} sent it back`}><p>{r.answer_note}</p></Now> : null;
-  if (r.approved === false && r.same_text && r.answered_at! > r.asked_at!) return <Now title={`${r.answered_by} sent it back`}><p>{r.answer_note}</p></Now>;
+  if (!waits(t)) return r.approved === false ? <Now title={`${r.answered_by} sent it back`}><p>{r.answer_note}</p></Now> : null;
   return (
     <Now title={wrote ? "Somebody else has to read this" : `${r.asked_by} asks you to read this`} action={!wrote && <><Button onClick={() => { answer.clear(); setSending(true); }}>Send back</Button><Button kind="main" busy={answer.busy} onClick={() => answer.go({ approved: true })}>Approve</Button></>}>
       <p>{r.asked_note ?? (wrote ? `${r.asked_by} asked for it on ${date(dayOf(r.asked_at!))}.` : "It can be published once you approve it.")}</p>

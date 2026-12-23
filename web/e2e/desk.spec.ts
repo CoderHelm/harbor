@@ -442,6 +442,8 @@ test("where a club wants it, a second person reads a text before it is published
   await dialog.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(page.getByText("Somebody else has to read this")).toBeVisible();
   await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  await expect(page.getByText("This draft waits for approval.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ask for approval" })).toHaveCount(0);
   await pictures("text-asked");
   await second.goto(text);
   await expect(second.getByText("Grace Lin asks you to read this")).toBeVisible();
@@ -501,6 +503,8 @@ test("a message begins on a day, and is called off before it", async () => {
   await pictures("message-publish");
   await dialog.getByRole("button", { name: "Publish" }).click();
   await expect(page.getByText(/^Begins on /)).toBeVisible();
+  await expect(page.getByLabel("Subject")).not.toHaveValue("Good to have you with us");
+  await expect(page.getByText("You have changes that are not saved.")).toHaveCount(0);
   await pictures("message-waits");
   await page.getByRole("button", { name: "Call off" }).click();
   await dialog.getByRole("button", { name: "Call it off" }).click();

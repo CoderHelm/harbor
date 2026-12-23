@@ -6,7 +6,7 @@ import { useEverywhere } from "../../session";
 import { Area, Button, Choose, Failed, Field, Finish, IconButton, Loading, Menu, Page, Section, TextButton, Tick, toast } from "../../ui";
 import { Sure, useChange } from "./common";
 import { kindWords } from "./documents";
-import { approved, AskApproval, draftOf, liveOf, Publish, Review, standsNow, Versions } from "./paper-texts";
+import { approved, AskApproval, draftOf, liveOf, Publish, Review, standsNow, Versions, waits } from "./paper-texts";
 import { Words } from "./words";
 
 type Text = Schemas["Text"];
@@ -37,7 +37,7 @@ function Read({ template: t }: { template: Schemas["Template"] }) {
 
 function Write({ template: t }: { template: Schemas["Template"] }) {
   const go = useNavigate();
-  const draft = draftOf(t), from = draft ?? t.versions.find((v) => v.state !== "called_off"), ready = approved(t);
+  const draft = draftOf(t), from = draft ?? t.versions.find((v) => v.state !== "called_off"), ready = approved(t), waiting = waits(t);
   const start: Text = { title: from?.title ?? "", body: from?.body ?? "", questions: from?.questions ?? [] };
   const [text, setText] = useState(start);
   const [publishing, setPublishing] = useState(false);
@@ -75,7 +75,11 @@ function Write({ template: t }: { template: Schemas["Template"] }) {
       )}
       <Versions template={t} loses={changed || Boolean(draft)} onStart={(v) => { setText({ title: v.title, body: v.body, questions: v.questions }); toast(`These are the words of version ${v.number}. Save them as a draft when they are right.`); }} />
       {(changed || draft) && (
-        <Finish actions={<><Button busy={save.busy} disabled={!changed} onClick={() => save.go(text)}>Save draft</Button>{ready ? <Button kind="main" disabled={changed || !draft} onClick={() => setPublishing(true)}>Publish</Button> : <Button kind="main" disabled={changed || !draft} onClick={() => setAsking(true)}>Ask for approval</Button>}</>}>{changed ? "You have changes that are not saved." : ready ? "This draft is not published yet." : "Somebody else has to approve this draft before it is published."}</Finish>
+        <Finish actions={<>
+          <Button busy={save.busy} disabled={!changed} onClick={() => save.go(text)}>Save draft</Button>
+          {ready ? <Button kind="main" disabled={changed || !draft} onClick={() => setPublishing(true)}>Publish</Button>
+            : (changed || !waiting) && <Button kind="main" disabled={changed || !draft} onClick={() => setAsking(true)}>Ask for approval</Button>}
+        </>}>{changed ? "You have changes that are not saved." : ready ? "This draft is not published yet." : waiting ? "This draft waits for approval." : "Somebody else has to approve this draft before it is published."}</Finish>
       )}
       {save.error && !save.wrong("title") && !save.wrong("body") && <Failed error={save.error} />}
       {asking && draft && <AskApproval template={t} draft={draft} onClose={() => setAsking(false)} />}

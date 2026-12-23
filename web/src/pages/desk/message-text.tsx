@@ -185,15 +185,15 @@ function Write({ data: d, scope }: { data: Loaded; scope: Scope }) {
           {changed ? "You have changes that are not saved." : wrongs.length ? "It can be published once what is marked is put right." : "This draft is not sent yet."}
         </Finish>
       )}
-      {publishing && d.draft && <Publish kind={d.kind} scope={scope} version={d.draft.version} onClose={() => setPublishing(false)} />}
+      {publishing && d.draft && <Publish kind={d.kind} scope={scope} version={d.draft.version} onLater={() => setText(d.text)} onClose={() => setPublishing(false)} />}
     </>
   );
 }
 
-function Publish({ kind: k, scope, version, onClose }: { kind: Schemas["MessageKind"]; scope: Scope; version: number; onClose: () => void }) {
+function Publish({ kind: k, scope, version, onLater, onClose }: { kind: Schemas["MessageKind"]; scope: Scope; version: number; /** It goes out on another day, so what is sent now is shown again. */ onLater: () => void; onClose: () => void }) {
   const { clubs } = useClub();
   const [day, setDay] = useState<string | null>(null);
-  const publish = useChange((_: null, key) => ask(api.POST("/v1/message-kinds/{kind}/publish", { params: { path: { kind: k.kind } }, headers: key, body: { ...scope, version, starts_on: day } })), { fresh: ["message-text", "message-kinds"], done: () => { toast(day ? `It is sent from ${date(day)}.` : "It is sent from now on."); onClose(); } });
+  const publish = useChange((_: null, key) => ask(api.POST("/v1/message-kinds/{kind}/publish", { params: { path: { kind: k.kind } }, headers: key, body: { ...scope, version, starts_on: day } })), { fresh: ["message-text", "message-kinds"], done: () => { if (day) onLater(); toast(day ? `It is sent from ${date(day)}.` : "It is sent from now on."); onClose(); } });
   return (
     <Dialog title={`Publish ${k.name}`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); publish.go(null); }}>
