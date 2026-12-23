@@ -35,6 +35,10 @@ const FREE: &[&str] = &[
     "POST /v1/enrolments/{id}/cancel",
     "POST /v1/programs/{id}/enrolments",
     "POST /v1/schedule/sessions/{id}/attendance",
+    "POST /v1/me/bookings",
+    "DELETE /v1/me/bookings/{id}",
+    // Each code and each refresh token works once.
+    "POST /v1/oauth/token",
     // Moving a club. These find what the first one made or did, or write the same again, and none of them charges.
     "POST /v1/moves",
     "PUT /v1/moves/{id}",
@@ -60,11 +64,31 @@ const FREE: &[&str] = &[
     "PUT /v1/moves/{id}/turns/{turn}/unbilled",
     "PUT /v1/feeds/{source}",
     // Nothing is written.
+    "POST /v1/me/memberships/quote",
+    "POST /v1/me/memberships/{id}/changes/preview",
     "POST /v1/billing/splits/preview",
     "POST /v1/imports/{id}/mapping/try",
     "POST /v1/memberships/preview",
     "POST /v1/memberships/{id}/changes/preview",
     // No money.
+    "POST /v1/apps",
+    "PUT /v1/apps/{id}",
+    "DELETE /v1/apps/{id}",
+    "PUT /v1/apps/{id}/proof",
+    "POST /v1/apps/{id}/secret",
+    "PUT /v1/apps/{id}/own-sign-in",
+    "DELETE /v1/apps/{id}/own-sign-in",
+    "PUT /v1/member-sign-in",
+    "POST /v1/member-sign-in/providers",
+    "DELETE /v1/member-sign-in/providers/{id}",
+    "POST /v1/email-changes/{id}/settle",
+    "POST /v1/me/identity",
+    "PATCH /v1/me",
+    "DELETE /v1/me/sessions/{id}",
+    "POST /v1/me/sign-links",
+    "POST /v1/oauth/revoke",
+    "PUT /v1/people/{id}/adult",
+    "DELETE /v1/people/{id}/sign-ins",
     "POST /v1/activities",
     "PUT /v1/activities/{id}",
     "PUT /v1/activities/{id}/club",
@@ -162,6 +186,19 @@ const FREE: &[&str] = &[
 /// Names that sound like a secret and are none: codes a club gives its own accounts and taxes, and addresses that need signing in.
 const NO_SECRET: &[(&str, &str)] = &[
     ("Export", "url"),
+    // Where a member pays. A repeat gets the same page again, so nobody pays on two.
+    ("JoinedPlan", "pay_url"),
+    ("Page", "url"),
+    // The answer with a member's tokens is never kept.
+    ("Tokens", "access_token"),
+    ("Tokens", "refresh_token"),
+    // Neither is the answer with a new secret for an app.
+    ("AppSecret", "secret"),
+    // Whether there is one, and whether passwords are used.
+    ("AppProof", "has_secret"),
+    ("MemberSignInSettings", "old_password"),
+    ("MemberSignInSettings", "password"),
+    ("HomeAddress", "postal_code"),
     ("LedgerAccount", "code"),
     ("LedgerAccount", "export_code"),
     ("PlanAccounting", "ledger_code"),
@@ -196,7 +233,8 @@ fn every_change_says_whether_it_needs_a_key() {
 async fn without_a_key_no_money_moves(pool: PgPool) {
     let app = app(pool);
     let desk = with_person(&app, harbor::auth::PERMISSIONS).await;
-    for (method, path) in NEEDS_KEY {
+    // Those of members are tried in developers.rs, with a member.
+    for (method, path) in NEEDS_KEY.iter().filter(|r| !r.1.starts_with("/v1/me/")) {
         let part = |p: &str| if p.starts_with('{') { "0190a000-0000-7000-8000-000000000000".to_string() } else { p.to_string() };
         let path = path.split('/').map(part).collect::<Vec<_>>().join("/");
         let desk = || Client { app: app.clone(), headers: desk.headers.clone() };

@@ -233,7 +233,7 @@ fn routes() -> Vec<(String, String)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut all = Vec::new();
     for (path, item) in spec["paths"].as_object().unwrap() {
-        let mut whole = path.clone();
+        let mut whole = path.replace("{day}", "2030-01-07");
         while let (Some(a), Some(b)) = (whole.find('{'), whole.find('}')) {
             whole.replace_range(a..=b, "0190a000-0000-7000-8000-000000000000");
         }
@@ -251,7 +251,7 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
     let w = World::new(pool).await;
     let ada = w.sign_in("ada@example.com", &[]).await;
     let token = ada["access_token"].as_str().unwrap();
-    let (bearer, mut tried) = (format!("Bearer {token}"), 0);
+    let (bearer, mut tried, mut moving) = (format!("Bearer {token}"), 0, 0);
     let session = format!("harbor={token}; __Host-harbor={token}");
     // What needs nobody signed in. The table in tests/routes says which those are.
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
@@ -268,9 +268,11 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
             let r = w.call(&method, &path, headers, Some(("application/json", "{}".into()))).await;
             assert_eq!(r.status, 401, "{method} {path} with {headers:?}: {}", r.text);
             tried += 1;
+            moving += i32::from(path.starts_with("/v1/moves") || path.starts_with("/v1/feeds"));
         }
     }
     assert!(tried > 60, "{tried}");
+    assert!(moving > 150, "moving a club is for staff only, each route tried in three ways: {moving}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
