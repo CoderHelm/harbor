@@ -49,7 +49,7 @@ function Attention({ club }: { club: string }) {
   return (
     <Section title="Needs attention">
       {failed ? <Failed error={failed.error} again={() => all.forEach((q) => q.refetch())} /> : all.some((q) => q.isPending) ? <Loading rows={4} /> : !rows.length ? <p className="quiet">Nothing right now.</p> : (
-        <List label="Needs attention" rows={rows} id={(r) => r.standing} name={(r) => problemOf(r.standing, r.n)} to={(r) => `/members?standing=${r.standing}`} columns={[{ name: "Open", quiet: true, right: true, phone: true, cell: () => <span className="link" aria-hidden="true">View</span> }]} />
+        <List label="Needs attention" rows={rows} id={(r) => r.standing} name={(r) => problemOf(r.standing, r.n)} to={(r) => `/members?standing=${r.standing}`} columns={[]} />
       )}
     </Section>
   );
@@ -58,7 +58,7 @@ function Attention({ club }: { club: string }) {
 function Clubs({ clubs }: { clubs: Schemas["ClubStanding"][] }) {
   return (
     <>
-      <table className="headed">
+      <table className="headed few">
         <thead><tr><th scope="col">Club</th><th scope="col" className="right">Active</th><th scope="col" className="right">Frozen</th><th scope="col" className="right">Memberships a month</th></tr></thead>
         <tbody>{clubs.map((c) => <tr key={c.id}><th scope="row"><Link to={`/members?club=${c.id}`} className="plain">{c.name}</Link></th><td className="right">{count(c.active)}</td><td className="right">{count(c.frozen)}</td><td className="right">{money(c.monthly_minor, c.currency)}</td></tr>)}</tbody>
       </table>
@@ -69,7 +69,7 @@ function Clubs({ clubs }: { clubs: Schemas["ClubStanding"][] }) {
 
 function Months({ months }: { months: Schemas["Month"][] }) {
   return (
-    <table className="headed">
+    <table className="headed few">
       <thead><tr><th scope="col">Month</th><th scope="col" className="right">Started</th><th scope="col" className="right">Ended</th></tr></thead>
       <tbody>{months.slice(-6).toReversed().map((m) => <tr key={m.month}><th scope="row">{month(m.month, true)}</th><td className="right">{count(m.started)}</td><td className="right">{count(m.ended)}</td></tr>)}</tbody>
     </table>

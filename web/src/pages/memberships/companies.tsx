@@ -66,7 +66,7 @@ export function CompanyPage() {
       <Columns aside={<Aside title="Contact"><ul>{c.contact_name && <li>{c.contact_name}</li>}{c.contact_email && <li><a href={`mailto:${c.contact_email}`}>{c.contact_email}</a></li>}{!c.contact_name && !c.contact_email && <li className="quiet">Nobody yet</li>}</ul>{writes && <TextButton onClick={() => setDoing("details")}>Change</TextButton>}</Aside>}>
         <Section title="Agreements" aside={writes && <TextButton onClick={() => setDoing("agreement")}>Add</TextButton>}>
           {c.agreements_list.length ? (
-            <table className="log headed">
+            <table className="log headed few">
               <thead><tr><th scope="col">Agreement</th><th scope="col">Pays</th><th scope="col">Dates</th><th scope="col"><span className="hidden">Change</span></th></tr></thead>
               <tbody>{c.agreements_list.map((a) => (
                 <tr key={a.id}>

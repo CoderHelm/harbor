@@ -1,7 +1,7 @@
 /* Billing: a line of a sum that opens, the progress of a run, and an invoice on paper */
 .sum .link { font-weight: 400; text-align: left; } .sum .link[aria-pressed="true"] { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .sum small { white-space: normal; } .sum > div { align-items: baseline; } .lines { white-space: pre-line; }
-.listed thead th { border-color: var(--line); }
+.listed { --head: var(--line); } .listed thead th { border-color: var(--line); }
 /* Who may do what is not shown stands under the head of the page */
 .top + .quiet { margin: -12px 0 28px; }
 .half { max-width: 640px; } .part { margin-top: 28px; }

@@ -86,11 +86,9 @@ function Day({ table: t, day, groups, open, filtered, onOpen, onAdd }: { table: 
   if (!rows.length) return <Empty title={filtered ? "Nothing here matches" : "Nothing on this day"} action={!filtered && onAdd && <Button onClick={onAdd}>Add a class</Button>} />;
   return (
     <table className="agenda" aria-label={longDay(day)}>
-      <thead><tr><th scope="col">Time</th><th scope="col">Class</th><th scope="col">Coach</th><th scope="col">Room</th><th scope="col">Booked</th><th scope="col"><span className="hidden">Open</span></th></tr></thead>
+      <thead><tr><th scope="col">Time</th><th scope="col">Class</th><th scope="col">Coach</th><th scope="col">Room</th><th scope="col">Booked</th><th scope="col"><span className="hidden">Do</span></th></tr></thead>
       <tbody>{rows.map((s) => {
         const wrong = trouble(s), over = endOf(s) <= now;
-        const soon = !over && minutesOf(s.starts_local) - now <= 60 && dayOf(t.now_local) === day && s.taken > 0 && s.state === "published";
-        const words = s.state === "cancelled" ? "View" : wrong ? "Find cover" : soon ? "Check in" : "View";
         return (
           <tr key={s.id} aria-current={open === s.id || undefined} className={over ? "over" : undefined}>
             <td className="time"><b>{clockOf(s.starts_local)}</b><small>{s.minutes} min</small></td>
@@ -98,7 +96,7 @@ function Day({ table: t, day, groups, open, filtered, onOpen, onAdd }: { table: 
             <td className="coach">{wrong ? <Problem>{wrong}</Problem> : s.staff.map((x) => x.name).join(", ")}</td>
             <td className="room">{s.space ?? "No room"}</td>
             <td className="booked">{s.state === "cancelled" ? "" : <>{s.taken} of {s.capacity}{s.waiting > 0 && <small>{s.waiting} waiting</small>}</>}</td>
-            <td className="act"><Button small tabIndex={-1} aria-hidden="true" onClick={() => onOpen(s)}>{words}</Button></td>
+            <td className="act">{wrong && !over && s.state !== "cancelled" && <Button small tabIndex={-1} aria-hidden="true" onClick={() => onOpen(s)}>Find cover</Button>}</td>
           </tr>
         );
       })}</tbody>

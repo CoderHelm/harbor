@@ -1557,7 +1557,7 @@ async fn the_description_is_complete_and_the_reference_has_every_route(pool: PgP
             }
         }
     }
-    for file in ["page.css", "figtree.woff2"] {
+    for file in ["page.css", "inter-latin.woff2", "inter-latin-ext.woff2"] {
         assert_eq!(w.call("GET", &format!("/v1/pages/{file}"), &[], None).await.status, 200, "{file}");
     }
 }

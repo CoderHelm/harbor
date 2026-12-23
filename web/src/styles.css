@@ -74,7 +74,7 @@ code, .code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .columns { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 56px; padding-top: 4px; }
 .section { margin-bottom: 32px; } .section > header { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding-bottom: 6px; border-bottom: 1px solid var(--ink); } .links { flex: none; display: flex; gap: 24px; } .links a { color: var(--blue); font-weight: 600; } .links a:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* A table under a heading has the line already */
-.section > header + table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .section > header + table.headed > thead { position: static; width: auto; height: auto; clip-path: none; overflow: visible; } .headed thead th { padding-top: 8px; border-color: var(--line); }
+.section > header + table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .section > header + table.headed > thead { position: static; width: auto; height: auto; clip-path: none; overflow: visible; } .headed { --head: var(--line); } .headed thead th { padding-top: 8px; border-color: var(--line); }
 .section > header + :is(p, form, div) { margin-top: 12px; } .section > :is(p, .hint) { max-width: 50em; } table + .section { margin-top: 32px; } table + .hint { margin-top: 12px; }
 .facts > div { display: grid; grid-template-columns: 160px minmax(0, 1fr); border-bottom: 1px solid var(--line); } .facts :is(dt, dd) { padding: min(14px, var(--row)) 0; } .facts dt { padding-right: 16px; color: var(--mute); } .facts dd { color: var(--ink); overflow-wrap: anywhere; }
 .aside { overflow-wrap: anywhere; } .aside + .aside { margin-top: 24px; } .aside h3 { margin-bottom: 4px; } .aside li + li { margin-top: 2px; } .aside a:not(.link) { color: inherit; font-weight: 400; } .aside a:not(.link):hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -86,6 +86,17 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; font-weight: 400; }
 thead th { padding: 0 16px 8px 0; border-bottom: 1px solid var(--ink); font-size: .8125rem; font-weight: 500; color: var(--mute); white-space: nowrap; }
 tbody > tr > * { padding: var(--row) 16px var(--row) 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; } tbody > tr:has(small) > * { padding-block: var(--row-two); }
+/* A list of a few columns keeps them together. The first is as wide on every page, the others as what is in them, and the room left over is at the end */
+@media (min-width: 1300px) {
+  body:not(:has(.drawer)) main.wide .few:not(.narrow *, dialog *) {
+    > * > tr > * { padding-right: 48px; white-space: nowrap; } > * > tr > td small { white-space: nowrap; } > * > tr > :first-child { min-width: clamp(300px, 25vw, 400px); white-space: normal; } > * > tr > .right + .right { padding-left: 0; }
+    > * > tr::after { content: ""; display: table-cell; width: 100%; border-bottom: 1px solid var(--line); } > thead > tr::after { border-color: var(--head, var(--ink)); }
+    > * > tr > .wraps, > * > tr > .wraps small { width: 100%; white-space: normal; } > * > tr:has(> .wraps)::after { content: none; } > * > tr:has(> .wraps) > :last-child { padding-right: 0; }
+    .even & > * > tr > * { white-space: normal; } .opens { display: inline-block; width: max-content; max-width: min(34vw, 560px); } .even & .opens { max-width: 100%; }
+  }
+}
+/* When something was done takes little room */
+@media (min-width: 1300px) { .log:not(.few) thead th { &:nth-child(1) { width: 200px; } &:nth-child(2) { width: 50%; } } }
 /* A button in a row stands on the line of its words and does not make the row taller */
 @media (min-width: 821px) and (pointer: fine) { :where(td, .lines > li, .plain-rows > li) .button.small { margin-block: -4px; } }
 tbody th, .log td { overflow-wrap: anywhere; } .list tbody th { min-width: 168px; } .log td:last-child { overflow-wrap: break-word; } .log time { white-space: nowrap; } .log .by { display: none; }
@@ -146,7 +157,7 @@ dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
 /* Nothing, waiting, wrong */
 .empty { padding: 20px 0; } .empty p { max-width: 40em; margin-top: 4px; color: var(--mute); } .empty .button { margin-top: 16px; }
 .failed { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 12px 0; overflow-wrap: anywhere; } form .failed { padding: 0; }
-.loading { animation: appear .2s .3s both; } .loading p { padding-bottom: 12px; color: var(--mute); } .loading span { display: block; height: calc(2 * var(--row-two) + 39px); border-bottom: 1px solid var(--line); } .loading span::before { content: ""; display: block; width: 32%; height: 12px; translate: 0 14px; border-radius: 4px; background: var(--soft); }
+.loading { animation: appear .2s .3s both; } .loading p { padding-bottom: 12px; color: var(--mute); } .loading span { display: block; height: calc(2 * var(--row-two) + 39px); border-bottom: 1px solid var(--line); } .loading span::before { content: ""; display: block; width: min(60%, 240px); height: 12px; translate: 0 14px; border-radius: 4px; background: var(--soft); }
 
 /* Nothing inside a section is a quiet line, not a second heading */
 :is(.failed, .loading, .empty) + .section { margin-top: 36px; } .section > .empty { margin-top: 16px; padding: 0; } .section > .empty h2 { color: var(--mute); font-size: .875rem; line-height: 1.25rem; font-weight: 400; letter-spacing: 0; }

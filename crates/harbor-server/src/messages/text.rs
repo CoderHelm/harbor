@@ -269,7 +269,7 @@ fn bold(line: &str) -> String {
     out
 }
 
-const FONT: &str = "Figtree,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+const FONT: &str = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 const DARK: &str = ".page{background:#0f0f10!important}.ink{color:#fafafa!important}.text{color:#e9e9ec!important}.mute{color:#a1a1aa!important}\
 .line{border-color:#2b2b2f!important}.main{background:#fff!important;color:#0a0a0a!important}.blue{background:#6ea8ff!important;color:#0a0a0a!important}.link{color:#6ea8ff!important}";
 
@@ -278,8 +278,8 @@ fn button(out: &mut String, text: &str, url: &str, link: &str) {
     let (class, color) = if link == "pay" { ("blue", "#0058d6") } else { ("main", "#000000") };
     let _ = write!(
         out,
-        "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"margin:28px 0\"><tr><td class=\"{class}\" style=\"background:{color};border-radius:24px\">\
-         <a class=\"{class}\" href=\"{}\" style=\"display:inline-block;padding:13px 28px;border-radius:24px;background:{color};color:#ffffff;font:600 16px/22px {FONT};text-decoration:none\">{}</a></td></tr></table>",
+        "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"margin:28px 0\"><tr><td class=\"{class}\" style=\"background:{color};border-radius:6px\">\
+         <a class=\"{class}\" href=\"{}\" style=\"display:inline-block;padding:11px 20px;border-radius:6px;background:{color};color:#ffffff;font:600 16px/22px {FONT};text-decoration:none\">{}</a></td></tr></table>",
         escape(url),
         escape(text)
     );
@@ -291,7 +291,7 @@ fn html_text(out: &mut String, text: &str, values: &Values, small: bool) {
         let mut open = "";
         for line in &p {
             let (tag, start, body, style) = match line {
-                Line::Heading(t) => ("", "<h2", bold(t), format!(" class=\"ink\" style=\"margin:28px 0 12px;color:#0a0a0a;font:700 24px/30px {FONT}\">")),
+                Line::Heading(t) => ("", "<h2", bold(t), format!(" class=\"ink\" style=\"margin:28px 0 12px;color:#0a0a0a;font:600 21px/28px {FONT}\">")),
                 Line::Item(t) => ("ul", "<li", bold(t), " style=\"margin:0 0 8px\">".to_string()),
                 Line::Says(t) => ("p", "", bold(t), String::new()),
             };
@@ -429,7 +429,7 @@ pub fn mail(text: &MessageText, values: &Values, frame: &Frame<'_>) -> Option<Ma
          <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"max-width:600px\"><tr><td style=\"padding:20px 24px;color:#ffffff;font:700 18px/24px {FONT}\">{}</td></tr></table></td></tr></table>\
          <table role=\"presentation\" class=\"page\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background:#ffffff\"><tr><td align=\"center\">\
          <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"max-width:600px;text-align:left\"><tr><td align=\"left\" style=\"padding:36px 24px 20px\">\
-         <h1 class=\"ink\" style=\"margin:0 0 20px;color:#0a0a0a;font:700 28px/34px {FONT};letter-spacing:-0.02em\">{}</h1>",
+         <h1 class=\"ink\" style=\"margin:0 0 20px;color:#0a0a0a;font:600 26px/32px {FONT};letter-spacing:-0.02em\">{}</h1>",
         escape(frame.club),
         escape(&subject)
     );

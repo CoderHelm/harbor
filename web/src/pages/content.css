@@ -1,6 +1,7 @@
 /* The form of a record, and beside it what people see */
 .editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 56px; align-items: start; } .editor.alone { grid-template-columns: minmax(0, 760px); }
-.editor > aside { position: sticky; top: 24px; max-height: calc(100dvh - 48px); overflow-y: auto; margin-right: -2px; padding-right: 2px; }
+/* A plan stands on a page at about this width */
+.editor > aside { max-width: 560px; width: 100%; position: sticky; top: 24px; max-height: calc(100dvh - 48px); overflow-y: auto; margin-right: -2px; padding-right: 2px; }
 .bare { min-width: 0; padding: 0; border: 0; }
 .saving { min-height: 1.375rem; margin-bottom: 24px; }
 .write { display: grid; gap: 18px; } .section > header + .write { margin-top: 20px; }

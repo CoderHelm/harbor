@@ -6,9 +6,11 @@ body:has(.days, .weeks):has(.drawer) .top { flex-wrap: wrap; gap: 16px; } body:h
 .row-actions { display: inline-flex; justify-content: flex-end; gap: 8px; }
 .season-line { padding: 14px 0; border-bottom: 1px solid var(--line); color: var(--mute); } .season-line .button { margin-left: 10px; }
 .section > header + .season-line { margin-top: 0; } .season-line + p { margin-top: 12px; } .season-line + .list > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.section > header + .with-heads { margin-top: 0; } .with-heads thead th { padding-top: 14px; border-color: var(--line); }
+.section > header + .with-heads { margin-top: 0; } .with-heads { --head: var(--line); } .with-heads thead th { padding-top: 14px; border-color: var(--line); }
 /* Tables under one another that share their columns */
 @media (min-width: 821px) { .even .list { table-layout: fixed; } .even .list thead th:first-child { width: 46%; } .even .season-line + .list thead th:first-child { width: 30%; } .teams { display: grid; grid-template-columns: 1fr 1fr; gap: 0 40px; } }
+@media (min-width: 1300px) { main.wide .even .list.few { thead tr::after { width: auto; border: 0; } thead th:nth-child(1) { width: clamp(300px, 25vw, 400px); } thead th:nth-child(2) { width: 300px; } thead th:nth-child(3) { width: 200px; } thead th:nth-child(4) { width: 160px; } } }
+.section > .season-line { max-width: none; }
 /* A table takes its widths from its first row, so the names of the columns stay in place and take no room */
 .section .even .list > thead, .even .section .list > thead { position: static; width: auto; height: auto; clip-path: none; } .even .section .list thead th { height: 0; padding-block: 0; border: 0; font-size: 0; line-height: 0; }
 .plain-rows > li { display: flex; justify-content: space-between; gap: 16px; min-height: 44px; padding: min(14px, var(--row)) 0; border-bottom: 1px solid var(--line); } .plain-rows span { color: var(--mute); }
@@ -28,7 +30,8 @@ body:has(.days, .weeks):has(.drawer) .top { flex-wrap: wrap; gap: 16px; } body:h
 
 /* One day */
 .agenda { table-layout: fixed; } .agenda thead th:nth-child(1) { width: 12.2%; } .agenda thead th:nth-child(2) { width: 21.9%; } .agenda thead th:nth-child(3) { width: 16.3%; } .agenda thead th:nth-child(4) { width: 14.7%; } .agenda thead th:nth-child(5) { width: 14%; }
-.agenda tbody tr { position: relative; } .agenda tbody th { width: auto; } .agenda .time b { font-weight: 500; } .agenda .act { text-align: right; } .agenda tbody tr:hover .opens { text-decoration: underline; text-underline-offset: 3px; }
+@media (min-width: 1200px) { body:not(:has(.drawer)) .agenda thead th { &:nth-child(1) { width: 120px; } &:nth-child(2) { width: 25vw; max-width: 400px; } &:nth-child(3), &:nth-child(4) { width: 200px; } &:nth-child(5) { width: 120px; } } }
+.agenda tbody tr { position: relative; } .agenda tbody th { width: auto; } .agenda .time b { font-weight: 500; } .agenda .act .button { position: relative; z-index: 1; } .agenda tbody tr:hover .opens { text-decoration: underline; text-underline-offset: 3px; }
 .agenda .over :is(b, th, td) { color: var(--mute); }
 
 /* The week of a whole club: rows grow with what is in the hour */

@@ -15,7 +15,13 @@ pub fn safe(text: &str) -> String {
 pub async fn file(Path(name): Path<String>) -> Response {
     let (kind, bytes): (&str, &'static [u8]) = match name.as_str() {
         "page.css" => ("text/css; charset=utf-8", include_bytes!("page.css")),
-        "figtree.woff2" => ("font/woff2", include_bytes!("figtree.woff2")),
+        "inter-cyrillic-ext.woff2" => ("font/woff2", include_bytes!("../../../../web/src/fonts/inter-cyrillic-ext.woff2")),
+        "inter-cyrillic.woff2" => ("font/woff2", include_bytes!("../../../../web/src/fonts/inter-cyrillic.woff2")),
+        "inter-greek-ext.woff2" => ("font/woff2", include_bytes!("../../../../web/src/fonts/inter-greek-ext.woff2")),
+        "inter-greek.woff2" => ("font/woff2", include_bytes!("../../../../web/src/fonts/inter-greek.woff2")),
+        "inter-latin-ext.woff2" => ("font/woff2", include_bytes!("../../../../web/src/fonts/inter-latin-ext.woff2")),
+        "inter-latin.woff2" => ("font/woff2", include_bytes!("../../../../web/src/fonts/inter-latin.woff2")),
+        "inter-vietnamese.woff2" => ("font/woff2", include_bytes!("../../../../web/src/fonts/inter-vietnamese.woff2")),
         _ => return crate::error::Error::not_found("file").into_response(),
     };
     ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=3600")], bytes).into_response()
