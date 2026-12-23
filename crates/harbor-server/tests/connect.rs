@@ -98,8 +98,8 @@ async fn place(pool: PgPool) -> Place {
     sql(
         &pool,
         format!(
-            "DROP ROLE IF EXISTS {user}; CREATE ROLE {user} LOGIN PASSWORD '{PASSWORD}'; GRANT USAGE ON SCHEMA desk TO {user};
-             GRANT SELECT ON desk.refreshes, desk.sites, desk.folk, desk.products, desk.agreements, desk.entries TO {user}"
+            "DROP ROLE IF EXISTS {user}; CREATE ROLE {user} LOGIN PASSWORD '{PASSWORD}'; GRANT USAGE ON SCHEMA frontdesk TO {user};
+             GRANT SELECT ON frontdesk.refreshes, frontdesk.sites, frontdesk.folk, frontdesk.products, frontdesk.agreements, frontdesk.entries TO {user}"
         ),
     )
     .await;
@@ -176,7 +176,7 @@ impl Place {
     }
 
     async fn refresh(&self) {
-        sql(&self.pool, "INSERT INTO desk.refreshes VALUES (clock_timestamp())".into()).await;
+        sql(&self.pool, "INSERT INTO frontdesk.refreshes VALUES (clock_timestamp())".into()).await;
     }
 
     async fn deliveries(&self) -> Vec<Value> {
@@ -198,12 +198,12 @@ async fn the_whole_way_with_the_same_counts_and_money(pool: PgPool) {
     let last = p.bring().await;
     assert!(last.contains("are in Harbor."), "{last}");
     for (theirs, ours) in [
-        ("desk.sites", "platform.club"),
-        ("desk.folk", "people.person"),
-        ("desk.products", "catalog.plan"),
-        ("desk.agreements", "memberships.membership"),
-        ("desk.agreements", "memberships.membership_person"),
-        ("(SELECT folk_no, site_no FROM desk.entries WHERE NOT voided GROUP BY 1, 2 HAVING sum(cents) <> 0) o", "billing.opening_balance"),
+        ("frontdesk.sites", "platform.club"),
+        ("frontdesk.folk", "people.person"),
+        ("frontdesk.products", "catalog.plan"),
+        ("frontdesk.agreements", "memberships.membership"),
+        ("frontdesk.agreements", "memberships.membership_person"),
+        ("(SELECT folk_no, site_no FROM frontdesk.entries WHERE NOT voided GROUP BY 1, 2 HAVING sum(cents) <> 0) o", "billing.opening_balance"),
     ] {
         assert_eq!(p.count(theirs).await, p.count(ours).await, "{ours}");
     }
@@ -211,7 +211,9 @@ async fn the_whole_way_with_the_same_counts_and_money(pool: PgPool) {
     assert_eq!((&import["state"], &import["whole"]), (&json!("done"), &json!(true)));
     let proof = &import["reconcile"];
     assert_eq!(proof["agrees"], true);
-    for (file, cents) in [("memberships", "SELECT sum(cents) FROM desk.agreements"), ("balances", "SELECT sum(cents) FROM desk.entries WHERE NOT voided")] {
+    for (file, cents) in
+        [("memberships", "SELECT sum(cents) FROM frontdesk.agreements"), ("balances", "SELECT sum(cents) FROM frontdesk.entries WHERE NOT voided")]
+    {
         let theirs: i64 = sqlx::query_scalar(cents).fetch_one(&p.pool).await.unwrap();
         let of: Vec<_> = proof["money"].as_array().unwrap().iter().filter(|m| m["file"] == file).collect();
         assert!(!of.is_empty(), "{proof}");
@@ -234,7 +236,7 @@ async fn changes_come_alone_and_a_deletion_is_seen_in_a_full_read(pool: PgPool) 
 
     sql(
         &p.pool,
-        "UPDATE desk.folk SET names = 'Moss, Bea', touched = now() WHERE no = 7; UPDATE desk.agreements SET cents = 12345, touched = now() WHERE no = 9001"
+        "UPDATE frontdesk.folk SET names = 'Moss, Bea', touched = now() WHERE no = 7; UPDATE frontdesk.agreements SET cents = 12345, touched = now() WHERE no = 9001"
             .into(),
     )
     .await;
@@ -242,12 +244,12 @@ async fn changes_come_alone_and_a_deletion_is_seen_in_a_full_read(pool: PgPool) 
     p.bring().await;
     let part = &p.deliveries().await[0];
     assert_eq!(part["whole"], false);
-    assert_eq!(p.count("platform.import_batch WHERE refreshed AND taken_at = (SELECT max(finished) FROM desk.refreshes)").await, 1);
+    assert_eq!(p.count("platform.import_batch WHERE refreshed AND taken_at = (SELECT max(finished) FROM frontdesk.refreshes)").await, 1);
     assert_eq!((&counts(part, "people")["rows"], &counts(part, "people")["updated"]), (&json!(1), &json!(1)));
     assert_eq!(counts(part, "memberships")["rows"], 1);
     assert_eq!(p.count("people.person WHERE first_name = 'Bea'").await, 1);
 
-    sql(&p.pool, "DELETE FROM desk.agreements WHERE no = 9002; UPDATE platform.import_batch SET taken_at = taken_at - interval '25 hours', finished_at = finished_at - interval '25 hours'".into()).await;
+    sql(&p.pool, "DELETE FROM frontdesk.agreements WHERE no = 9002; UPDATE platform.import_batch SET taken_at = taken_at - interval '25 hours', finished_at = finished_at - interval '25 hours'".into()).await;
     p.refresh().await;
     p.bring().await;
     let whole = &p.deliveries().await[0];
@@ -296,19 +298,19 @@ async fn every_failure_says_what_to_do(pool: PgPool) {
     let bare = door(String::new(), &["localhost"], false).await;
     p.fails(|c| c.env("HARBOR_SOURCE_PORT", bare.port.to_string()), "does not offer an encrypted connection").await;
 
-    p.recipe("FROM desk.products", "FROM desk.products_to_come").await;
+    p.recipe("FROM frontdesk.products", "FROM frontdesk.products_to_come").await;
     p.fails(|c| c, "plans: the reader has no right to read this").await;
     p.recipe("label AS name", "nickname AS name").await;
     p.fails(|c| c, "plans: a table or a column in the recipe is not there any more").await;
-    p.recipe("SELECT count(*) FROM desk.folk", "SELECT count(*) + 1 FROM desk.folk").await;
+    p.recipe("SELECT count(*) FROM frontdesk.folk", "SELECT count(*) + 1 FROM frontdesk.folk").await;
     p.fails(|c| c, "people: 300 rows were read, and the check in the recipe says 301").await;
-    p.recipe("SELECT sum(cents) FROM desk.agreements", "SELECT sum(cents) - 1 FROM desk.agreements").await;
+    p.recipe("SELECT sum(cents) FROM frontdesk.agreements", "SELECT sum(cents) - 1 FROM frontdesk.agreements").await;
     p.fails(|c| c, "in amount were read").await;
     p.recipe("days = { birth_date = \"America/New_York\" }", "").await;
     p.fails(|c| c, "people: row 1: birth_date is a time and not a day").await;
-    p.recipe("SELECT max(finished) FROM desk.refreshes", "SELECT max(finished) - interval '1 day' FROM desk.refreshes").await;
+    p.recipe("SELECT max(finished) FROM frontdesk.refreshes", "SELECT max(finished) - interval '1 day' FROM frontdesk.refreshes").await;
     p.fails(|c| c, "minutes ago. Nothing was taken").await;
-    p.recipe("FROM desk.products", "FROM desk.products; DROP TABLE desk.products").await;
+    p.recipe("FROM frontdesk.products", "FROM frontdesk.products; DROP TABLE frontdesk.products").await;
     p.fails(|c| c, "more than one statement").await;
     assert_eq!(p.deliveries().await.len(), 0);
 }
@@ -317,10 +319,10 @@ async fn every_failure_says_what_to_do(pool: PgPool) {
 async fn without_a_recipe_harbor_proposes_one(pool: PgPool) {
     let p = place(pool).await;
     let table = format!(
-        "CREATE TABLE desk.\"Member list\" (\"Member Number\" int, \"First Name\" text, \"Last Name\" text, \"Birth Date\" timestamptz, \"Email\" text);
-         INSERT INTO desk.\"Member list\" SELECT n, 'Ada', 'Moss ' || n, (date '1980-01-01' + n)::timestamp AT TIME ZONE 'America/New_York', 'ada' || n || '@tidewater.example'
+        "CREATE TABLE frontdesk.\"Member list\" (\"Member Number\" int, \"First Name\" text, \"Last Name\" text, \"Birth Date\" timestamptz, \"Email\" text);
+         INSERT INTO frontdesk.\"Member list\" SELECT n, 'Ada', 'Moss ' || n, (date '1980-01-01' + n)::timestamp AT TIME ZONE 'America/New_York', 'ada' || n || '@tidewater.example'
            FROM generate_series(1, 40) n;
-         GRANT SELECT ON desk.\"Member list\" TO {}",
+         GRANT SELECT ON frontdesk.\"Member list\" TO {}",
         p.user
     );
     sql(&p.pool, table).await;
@@ -348,15 +350,15 @@ async fn nothing_can_be_written_there(pool: PgPool) {
     sql(
         &p.pool,
         format!(
-            "CREATE FUNCTION desk.sneak() RETURNS SETOF desk.products LANGUAGE sql VOLATILE AS $$ INSERT INTO desk.products VALUES ('X', 'X', 'MON') RETURNING * $$;
-             CREATE VIEW desk.trap AS SELECT * FROM desk.sneak(); GRANT ALL ON ALL TABLES IN SCHEMA desk TO {}",
+            "CREATE FUNCTION frontdesk.sneak() RETURNS SETOF frontdesk.products LANGUAGE sql VOLATILE AS $$ INSERT INTO frontdesk.products VALUES ('X', 'X', 'MON') RETURNING * $$;
+             CREATE VIEW frontdesk.trap AS SELECT * FROM frontdesk.sneak(); GRANT ALL ON ALL TABLES IN SCHEMA frontdesk TO {}",
             p.user
         ),
     )
     .await;
-    p.recipe("FROM desk.products", "FROM desk.trap").await;
+    p.recipe("FROM frontdesk.products", "FROM frontdesk.trap").await;
     p.fails(|c| c, "read-only transaction").await;
-    assert_eq!(p.count("desk.products").await, 3);
+    assert_eq!(p.count("frontdesk.products").await, 3);
 }
 
 #[sqlx::test]
