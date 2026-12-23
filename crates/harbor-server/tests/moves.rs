@@ -1659,7 +1659,7 @@ async fn everyone_who_pays_a_part_is_on_every_list_and_billed_to_the_cent(pool: 
     assert_eq!(states().await, of(json!("unproven"), json!("missing"), json!("unproven"), json!("missing")));
     sqlx::query("UPDATE billing.account SET collect = 'invoice' WHERE company_id = $1").bind(foods).execute(&pool).await.unwrap();
     let card = "INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind, is_default, expires_on)
-      SELECT gen_random_uuid(), id, 'demo', 'tok_cy', 'card', true, current_date - 1 FROM billing.account WHERE person_id = $1 AND club_id = $2";
+      SELECT gen_random_uuid(), id, 'demo', 'tok_cy', 'card', true, platform.today(NULL) - 1 FROM billing.account WHERE person_id = $1 AND club_id = $2";
     sqlx::query(card).bind(cy).bind(n).execute(&pool).await.unwrap();
     assert_eq!(states().await[1].1, "missing", "that card has expired");
     sqlx::query("UPDATE billing.payment_method SET expires_on = NULL WHERE token_ref = 'tok_cy'").execute(&pool).await.unwrap();
@@ -2951,7 +2951,7 @@ async fn some_members_wait_for(pool: PgPool, name: &str, of_a_company: bool, how
     assert_eq!(refused.status, 409);
     assert!(refused.body["detail"].as_str().unwrap().starts_with(&says), "{}", refused.body);
     // Whoever stopped paying may still have a charge out from before.
-    sqlx::query("UPDATE billing.split SET ends_on = current_date - 1 WHERE membership_id = $1").bind(membership).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE billing.split SET ends_on = platform.today(NULL) - 1 WHERE membership_id = $1").bind(membership).execute(&pool).await.unwrap();
     let refused = back().await;
     assert_eq!(refused.status, 409);
     assert!(refused.body["detail"].as_str().unwrap().starts_with(&says), "{}", refused.body);
@@ -2983,7 +2983,7 @@ async fn nobody_is_charged_by_harbor_while_the_other_system_charges_whoever_else
     let refused = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 1 }))).await;
     assert_eq!(refused.status, 409);
     assert!(refused.body["detail"].as_str().unwrap().starts_with("Cy Moss pays for these people too, and the current system still"), "{}", refused.body);
-    sqlx::query("UPDATE billing.split SET ends_on = current_date - 1 WHERE membership_id = $1").bind(membership).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE billing.split SET ends_on = platform.today(NULL) - 1 WHERE membership_id = $1").bind(membership).execute(&pool).await.unwrap();
     let past = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 1 }))).await;
     assert!(!past.body["detail"].as_str().unwrap_or_default().contains("Cy Moss"), "{}", past.body);
 }
