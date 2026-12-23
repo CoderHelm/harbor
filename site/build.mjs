@@ -25,20 +25,13 @@ export function build(dist = join(HERE, "dist")) {
   // fonts/README.md says where the typefaces come from and under which license.
   for (const f of ["inter.woff2", "jetbrains-mono.woff2"]) names[f] = files.keep(f, readFileSync(join(HERE, "fonts", f)));
   names["site.css"] = files.keep("site.css", ["base", "home", "docs"].map((f) => read(`styles/${f}.css`)).concat(rules()).join("\n").replace("INTER", asset("inter.woff2")).replace("MONO", asset("jetbrains-mono.woff2")));
-  /** A photograph across the page. photos/README.md says where each comes from. */
-  const photo = (name, alt, { first = false, half = false } = {}) => {
-    const [small, large] = half ? [files.file(join(HERE, `photos/${name}-960.webp`))] : [1100, 2200].map((w) => files.file(join(HERE, `photos/${name}-${w}.webp`)));
-    const { url, size: [w, h] } = large ?? small;
-    return `<div class="photo"><img src="${url}"${large ? ` srcset="${small.url} 1100w, ${large.url} 2200w" sizes="100vw"` : ""} width="${w}" height="${h}" alt="${esc(alt)}" ${first ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"></div>`;
-  };
-
   /** A few words of Markdown, without the paragraph around them. */
   const inline = (file) => (text) => render(text, file, { picture }).html.trim().replace(/^<p>|<\/p>$/g, "");
   write("openapi.json", SPEC_TEXT);
 
   const pages = [], index = [], whole = [];
   const add = (path, options) => { pages.push({ path, ...options }); };
-  add("/", { title: "Harbor: club software that belongs to your club", front: true, kind: "home-page", about: "Members, families, memberships and classes in one place. Open source, hosted by us or run in your own AWS account. Use it while your current system still decides, and switch when you are ready.", body: home({ photo, code: codeBlock }) });
+  add("/", { title: "Harbor: club management software for members, billing and classes", front: true, kind: "home-page", about: "Members, families, memberships, billing and classes for every club you run, in one system. Open source, in your own AWS account.", body: home({ file: files.file, code: codeBlock }) });
   add("/docs/", { title: "Docs", about: "How to use Harbor at a club, move to it, run it on AWS and build on its API.", kind: "docs-page docs-front", body: docsHome() });
   for (const p of PAGES) {
     const out = render(p.body, p.file, { picture });
