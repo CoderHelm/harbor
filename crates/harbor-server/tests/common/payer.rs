@@ -49,9 +49,10 @@ impl Club {
     pub async fn pay(&self, amount: i64) -> Reply {
         self.send(Uuid::now_v7(), json!({ "account_id": self.account, "amount_minor": amount, "how": "stored" })).await
     }
-    /// What goes wrong with the payment itself. Before it Harbor asks what is there already, and that goes well.
+    /// What goes wrong with the payment itself. Before it Harbor asks for the payments and the memberships that are there
+    /// already, and both answers come.
     pub async fn next(&self, fault: Fault) {
-        self.f.next(&[Fault::Slow(0), fault]).await;
+        self.f.next(&[Fault::Slow(0), Fault::Slow(0), fault]).await;
     }
     /// The same club over another copy of its database.
     pub fn over(&self, pool: PgPool) -> Self {

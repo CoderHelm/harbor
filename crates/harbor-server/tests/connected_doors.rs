@@ -145,13 +145,14 @@ async fn no_answer_is_never_a_no(pool: PgPool) {
     let f = club(pool).await;
     copied_plan(&f).await;
     let door = door(&f).await;
+    // More than one scan needs, because the visit of the scan before may still be on its way and meets them too.
     for fault in [Fault::Down, Fault::LostOnTheWay, Fault::Nonsense, Fault::BadGateway, Fault::WrongKey] {
         sqlx::query("UPDATE platform.connected SET missed = 0, quiet_until = NULL").execute(&f.pool).await.unwrap();
-        f.next(&[fault, fault]).await;
+        f.next(&[fault; 6]).await;
         assert_eq!(at_door(&door, "TW0007").await["allowed"], json!(true), "{fault:?}");
     }
     sqlx::query("UPDATE platform.connected SET missed = 0, quiet_until = NULL").execute(&f.pool).await.unwrap();
-    f.next(&[Fault::Down, Fault::Down]).await;
+    f.next(&[Fault::Down; 6]).await;
     let got = scan(&f, "TW0007").await;
     assert_eq!(says(&got), (json!(true), json!("ok"), json!("copy")));
 
@@ -159,7 +160,7 @@ async fn no_answer_is_never_a_no(pool: PgPool) {
     for sql in ["UPDATE platform.import_batch SET finished_at = now() - interval '49 hours'", "UPDATE platform.connected SET without_answer = 'desk'"] {
         sqlx::raw_sql(sql).execute(&f.pool).await.unwrap();
         sqlx::query("UPDATE platform.connected SET missed = 0, quiet_until = NULL").execute(&f.pool).await.unwrap();
-        f.next(&[Fault::Down, Fault::Down]).await;
+        f.next(&[Fault::Down; 6]).await;
         let no = at_door(&door, "TW0007").await;
         assert!(no["reason"] == "copy_old" || no["reason"] == "ask_desk", "{no}");
     }
@@ -170,7 +171,7 @@ async fn after_three_silences_nobody_waits_for_a_while(pool: PgPool) {
     let f = club(pool).await;
     copied_plan(&f).await;
     let door = door(&f).await;
-    f.next(&[Fault::Down; 4]).await;
+    f.next(&[Fault::Down; 12]).await;
     for _ in 0..4 {
         assert_eq!(at_door(&door, "TW0007").await["allowed"], json!(true));
     }

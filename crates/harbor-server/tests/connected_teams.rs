@@ -187,6 +187,7 @@ async fn a_payment_on_its_way_is_looked_up_ended_and_waited_for_only_by_its_team
 /// other system is not put back, and it says what this database does not know any more.
 #[sqlx::test]
 async fn a_database_put_back_to_an_older_day_never_asks_for_a_payment_again(pool: PgPool) {
+    // Ada owes 80.00 there, so the other system would take 30.00 a second time.
     for by_bank in [false, true] {
         let [day, night] = ["day", "night"].map(|n| format!("{n}_{}", Uuid::now_v7().simple()));
         sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {day}"))).execute(&pool).await.unwrap();
@@ -197,10 +198,10 @@ async fn a_database_put_back_to_an_older_day_never_asks_for_a_payment_again(pool
         sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {night} TEMPLATE {day}"))).execute(&pool).await.unwrap();
 
         let morning = c.over(beside(&pool, &day).await);
-        let (key, body) = (Uuid::now_v7(), json!({ "account_id": c.account, "amount_minor": 5000, "how": "stored" }));
+        let (key, body) = (Uuid::now_v7(), json!({ "account_id": c.account, "amount_minor": 3000, "how": "stored" }));
         assert_eq!(morning.send(key, body.clone()).await.status, 202);
         let paid = morning.payments().await;
-        assert_eq!(paid, taken(5000));
+        assert_eq!(paid, taken(3000));
 
         let noon = c.over(beside(&pool, &night).await);
         noon.f.faults(morning.f.system().await.other, &[]).await;
@@ -208,7 +209,7 @@ async fn a_database_put_back_to_an_older_day_never_asks_for_a_payment_again(pool
         // The browser asks with the same key, and the answer to it is gone too.
         let no = noon.send(key, body.clone()).await;
         assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("changed_meanwhile")), "{}", no.body);
-        assert!(no.body["detail"].as_str().unwrap().contains("A payment of $50.00 was taken there"), "{}", no.body);
+        assert!(no.body["detail"].as_str().unwrap().contains("A payment of $30.00 was taken there"), "{}", no.body);
         assert_eq!(noon.payments().await, paid, "it is asked for once");
         let mark = noon.f.system().await.other.payments[0].note.clone().unwrap();
         let found = noon.staff.get(&format!("/v1/requests/{mark}")).await.body;
@@ -238,9 +239,12 @@ async fn a_database_put_back_to_an_older_day_never_asks_for_a_payment_again(pool
 async fn a_payment_is_not_sent_while_nobody_can_say_what_is_there(pool: PgPool) {
     let c = club(pool, false).await;
     for fault in [Fault::Down, Fault::LostOnTheWay, Fault::Nonsense, Fault::BadGateway, Fault::WrongKey] {
-        c.f.next(&[fault]).await;
-        let no = c.pay(5000).await;
-        assert_eq!((no.status.as_u16(), &no.body["detail"]), (503, &json!("This was not done. Please try again.")), "{fault:?}: {}", no.body);
+        // The payments cannot be had, or the memberships.
+        for faults in [vec![fault], vec![Fault::Slow(0), fault]] {
+            c.f.next(&faults).await;
+            let no = c.pay(5000).await;
+            assert_eq!((no.status.as_u16(), &no.body["detail"]), (503, &json!("This was not done. Please try again.")), "{faults:?}: {}", no.body);
+        }
     }
     assert_eq!(c.payments().await, []);
     assert_eq!(c.pay(5000).await.body["state"], "done");
