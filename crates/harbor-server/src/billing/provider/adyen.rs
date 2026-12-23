@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    About, Answer, AtDesk, Charge, Held, Keys, Look, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, Seen,
-    StorePage, account_print, hmac_sha256, same, send, text,
+    About, Answer, AtDesk, Charge, Held, Keys, Look, NOT_COLLECTED, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome,
+    Reply, Seen, StorePage, account_print, hmac_sha256, same, send, text,
 };
 
 const VERSION: &str = "v72";
@@ -228,7 +228,7 @@ fn payment_of(item: &Value, provider_ref: &str) -> String {
 }
 
 fn dispute(item: &Value, second: bool, state: &str) -> About {
-    let Some(provider_ref) = text(item, "/pspReference") else { return About::Other };
+    let Some(provider_ref) = text(item, "/pspReference") else { return About::Unknown };
     let payment_ref = payment_of(item, &provider_ref);
     // Without an amount nothing can be counted, and a person has to look.
     let amount_minor = item.pointer("/amount/value").and_then(Value::as_i64).unwrap_or(0);
@@ -243,7 +243,7 @@ fn about(item: &Value) -> About {
     let yes = item.get("success").is_some_and(|v| v == "true" || v == &json!(true));
     // A cancel is named after the payment it stops.
     let reference = text(item, "/merchantReference").and_then(|t| t.strip_prefix("cancel-").unwrap_or(&t).parse::<Uuid>().ok());
-    let Some(provider_ref) = text(item, "/pspReference") else { return About::Other };
+    let Some(provider_ref) = text(item, "/pspReference") else { return About::Unknown };
     let original = text(item, "/originalReference").unwrap_or_else(|| provider_ref.clone());
     let amount = item.pointer("/amount/value").and_then(Value::as_i64).zip(text(item, "/amount/currency"));
     let reason = || text(item, "/reason").unwrap_or_else(|| "Adyen gave no reason.".into());
@@ -287,20 +287,23 @@ fn about(item: &Value) -> About {
                     outcome: Outcome::Declined { provider_ref: Some(provider_ref), code, text: reason() },
                 }
             }
-            _ => About::Other,
+            _ => About::Unknown,
         },
+        "PENDING" if yes => About::Charge { reference, provider_ref: provider_ref.clone(), outcome: Outcome::Pending { provider_ref } },
         // A bank debit is over. For a card, Adyen can try again by itself for ten days.
         "CAPTURE_FAILED" if debit => failed(&Some(codes(item)).filter(|c| c != "refused").unwrap_or_else(|| "capture_failed".into()), original),
-        "CAPTURE_FAILED" | "CAPTURE" => match amount.filter(|_| yes || kind == "CAPTURE_FAILED") {
-            Some((amount_minor, _)) if !debit => About::Dispute {
-                provider_ref: format!("capture:{}", payment_of(item, &provider_ref)),
+        // The money can still come after this one, also for a bank debit.
+        "CAPTURE_FAILED" | "SETTLED_REVERSED" | "CAPTURE" => match amount.filter(|_| yes || kind != "CAPTURE") {
+            Some((amount_minor, _)) if !debit || kind == "SETTLED_REVERSED" => About::Dispute {
+                provider_ref: format!("{NOT_COLLECTED}{}", payment_of(item, &provider_ref)),
                 payment_ref: payment_of(item, &provider_ref),
                 amount_minor,
                 state: if kind == "CAPTURE" { "won" } else { "open" }.into(),
                 reason: Some(reason()),
                 code: Some("capture_failed".into()),
             },
-            _ => About::Other,
+            _ if kind == "CAPTURE" => About::Other,
+            _ => About::Unknown,
         },
         "CANCELLATION" | "TECHNICAL_CANCEL" if yes => failed("cancelled", original),
         "REFUND" | "REFUND_FAILED" | "REFUNDED_REVERSED" => {
@@ -333,7 +336,18 @@ fn about(item: &Value) -> About {
                 answer_by: extra(item, "defensePeriodEndsAt").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
             }
         }
-        _ => About::Other,
+        "CANCELLATION"
+        | "TECHNICAL_CANCEL"
+        | "RECURRING_CONTRACT"
+        | "OFFER_CLOSED"
+        | "ORDER_OPENED"
+        | "ORDER_CLOSED"
+        | "EXPIRE"
+        | "INFORMATION_SUPPLIED"
+        | "ISSUER_COMMENTS"
+        | "PREARBITRATION_OPEN"
+        | "SCHEME_ARBITRATION" => About::Other,
+        _ => About::Unknown,
     }
 }
 
@@ -388,7 +402,8 @@ pub fn settlement(bytes: &[u8], account: &str) -> Result<Vec<Payout>, String> {
         let gross = if gross_in == net_in { amount("Gross Credit (GC)", "Gross Debit (GC)", &gross_in)? } else { net };
         let (kind, provider_ref) = match kind.as_str() {
             "Settled" | "SettledBulk" => ("payment", get("Psp Reference")),
-            "Refunded" | "RefundedReversed" => ("refund", get("Modification Reference")),
+            "CaptureFailed" | "SettledReversed" => ("dispute", format!("{NOT_COLLECTED}{}", get("Psp Reference"))),
+            "Refunded" | "RefundedReversed" | "RefundFailed" => ("refund", get("Modification Reference")),
             "Chargeback" | "ChargebackReversed" => ("dispute", get("Modification Reference")),
             "SecondChargeback" => ("dispute", format!("{}-second", get("Modification Reference"))),
             "Fee" | "MiscCosts" | "InvoiceDeduction" => ("fee", String::new()),
@@ -603,9 +618,10 @@ impl Adyen {
                     },
                     Err(answer) => return answer,
                 },
-                None => About::Other,
+                None => About::Unknown,
             },
-            _ => About::Other,
+            ("recurring.token.created" | "recurring.token.alreadyExisting", _) => About::Other,
+            _ => About::Unknown,
         };
         Answer::Notices(vec![Notice { id, kind, about, seen: Seen::default() }])
     }
@@ -989,5 +1005,25 @@ mod tests {
         );
         assert_eq!(p.lines.iter().map(|l| l.gross_minor - l.fee_minor).sum::<i64>(), p.net_minor);
         assert!(settlement(report.as_bytes(), "AnotherAccount").is_err());
+
+        let report = "Merchant Account,Psp Reference,Creation Date,Type,Modification Reference,Net Currency,Net Debit (NC),Net Credit (NC),Batch Number\n\
+            TidewaterCards,R1,2030-04-02 01:00:00,CaptureFailed,M1,USD,129.00,,8\n\
+            TidewaterCards,R2,2030-04-02 01:00:00,SettledReversed,M2,USD,129.00,,8\n\
+            TidewaterCards,R3,2030-04-02 01:00:00,RefundFailed,F3,USD,,29.00,8\n\
+            TidewaterCards,R4,2030-04-02 01:00:00,RefundNotCleared,F4,USD,,29.00,8\n\
+            TidewaterCards,R5,2030-04-02 01:00:00,SomethingNew,X5,USD,,300.00,8\n\
+            TidewaterCards,,2030-04-03 02:00:00,MerchantPayout,x,USD,100.00,,8\n";
+        let payouts = settlement(report.as_bytes(), "TidewaterCards").unwrap();
+        let lines: Vec<_> = payouts[0].lines.iter().map(|l| (l.kind.as_str(), l.provider_ref.as_deref(), l.gross_minor)).collect();
+        assert_eq!(
+            lines,
+            [
+                ("dispute", Some("capture:R1"), -12_900),
+                ("dispute", Some("capture:R2"), -12_900),
+                ("refund", Some("F3"), 2_900),
+                ("other", Some("R4"), 2_900),
+                ("other", Some("R5"), 30_000)
+            ]
+        );
     }
 }

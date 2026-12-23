@@ -20,7 +20,7 @@ const kindWord: Record<string, string> = { declined: "Refused", returned: "The b
 const happened = (f: PaymentFailure) => f.code === "let_go" ? "Somebody let go of it" : f.collects_until ? "The provider could not collect it" : kindWord[f.kind] ?? f.kind;
 const cause = (f: PaymentFailure) => f.code === "let_go" ? "Nobody found it at the provider" : causeWord[f.cause] ?? f.cause;
 const due = (f: PaymentFailure) => Boolean(f.collects_until) && new Date(f.collects_until!) <= new Date();
-const unplaced: Record<string, string> = { not_ours: "Nobody here made it", several: "Fits more than one payer", other_club: "Belongs to another club", waiting: "Harbor never heard of this payment" };
+const unplaced: Record<string, string> = { not_ours: "Nobody here made it", several: "Fits more than one payer", other_club: "Belongs to another club", unknown: "Harbor does not know what this means", waiting: "Harbor never heard of this payment" };
 
 /** Payments where Harbor does nothing more by itself, the soonest deadline first. */
 export function ToDecide({ club }: { club?: string }) {

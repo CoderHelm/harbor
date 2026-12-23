@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::invoices::hold;
 use super::ledger::{PAYER, Post, post};
 use super::payments::{self, ByHand, ProviderAccount, by_hand, question, send};
-use super::provider::{Payout as Sent, PayoutLine as SentLine, What};
+use super::provider::{About, NOT_COLLECTED, Payout as Sent, PayoutLine as SentLine, RefundOutcome, What};
 use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
@@ -94,6 +94,42 @@ async fn taken_before(tx: &mut PgConnection, account: Uuid, line: &SentLine) -> 
     .await?)
 }
 
+/// A payout can say that a payment was not collected, or that a refund came back, before any notice does or without one.
+async fn hear(tx: &mut PgConnection, account: Uuid, line: &SentLine) -> Result<()> {
+    let Some(provider_ref) = &line.provider_ref else { return Ok(()) };
+    let about = match (line.kind.as_str(), provider_ref.strip_prefix(NOT_COLLECTED)) {
+        ("dispute", Some(payment)) if line.gross_minor < 0 => {
+            let known: Option<i32> = sqlx::query_scalar(
+                "SELECT 1 FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.provider_account_id = $1 AND d.provider_ref IN ($2, 'returned:' || $3) LIMIT 1",
+            )
+            .bind(account)
+            .bind(provider_ref)
+            .bind(payment)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if known.is_some() {
+                return Ok(());
+            }
+            About::Dispute {
+                payment_ref: payment.into(),
+                provider_ref: provider_ref.clone(),
+                amount_minor: -line.gross_minor,
+                state: "open".into(),
+                reason: Some("The payout says that the money did not come.".into()),
+                code: Some("capture_failed".into()),
+            }
+        }
+        ("refund", _) if line.gross_minor > 0 => About::Refund {
+            reference: None,
+            provider_ref: provider_ref.clone(),
+            outcome: RefundOutcome::Failed { provider_ref: None, why: "The payout says that the refund came back.".into() },
+        },
+        _ => return Ok(()),
+    };
+    payments::told_by_payout(tx, account, &about).await?;
+    Ok(())
+}
+
 /// Finds what a line of a payout is for.
 async fn place(tx: &mut PgConnection, account: Uuid, line: &SentLine, except: Option<Uuid>) -> Result<Placed> {
     let unknown = Placed { problem: Some("unknown"), ..Placed::default() };
@@ -105,7 +141,8 @@ async fn place(tx: &mut PgConnection, account: Uuid, line: &SentLine, except: Op
             -1,
         ),
         "dispute" => (
-            "SELECT d.id, coalesce((SELECT counted_minor FROM billing.dispute WHERE id = d.same_as), d.counted_minor), true FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.provider_account_id = $1 AND d.provider_ref = $2",
+            "SELECT d.id, coalesce((SELECT counted_minor FROM billing.dispute WHERE id = d.same_as), d.counted_minor), true FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.provider_account_id = $1
+               AND d.provider_ref IN ($2, 'returned:' || nullif(split_part($2, 'capture:', 2), '')) ORDER BY d.provider_ref = $2 DESC LIMIT 1",
             -1,
         ),
         _ => return Ok(unknown),
@@ -152,6 +189,9 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
     let provider = payments::provider_account(tx, account).await?;
     let club = settings::club(tx, provider.club_id).await?;
     let actor = harbor();
+    for line in payouts.iter().flat_map(|p| &p.lines) {
+        hear(tx, account, line).await?;
+    }
     for p in payouts {
         let id = Uuid::now_v7();
         let fresh = sqlx::query("INSERT INTO billing.payout (id, provider_account_id, provider_ref, arrived_on, net_minor, currency) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING")
@@ -258,22 +298,21 @@ pub(crate) async fn learned(tx: &mut PgConnection, account: Uuid, provider_ref: 
 
 /// Looks again at a line that waits.
 async fn place_later(tx: &mut PgConnection, club: &Club, id: Uuid) -> Result<()> {
-    let problem: Option<String> = sqlx::query_scalar(fixed(format!("SELECT l.problem FROM billing.payout_line l WHERE l.id = $1 AND {WAITS} FOR UPDATE")))
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if problem.is_none() {
+    type Row = (String, Uuid, String, String, Option<String>, i64, i64, Option<String>);
+    let waits = format!(
+        "SELECT l.problem, o.provider_account_id, o.currency::text, l.kind, l.provider_ref, l.gross_minor, l.unmatched_minor, l.payment_ref
+         FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id WHERE l.id = $1 AND {WAITS} FOR UPDATE OF l"
+    );
+    let row: Option<Row> = sqlx::query_as(fixed(waits.clone())).bind(id).fetch_optional(&mut *tx).await?;
+    let Some((problem, account, currency, kind, provider_ref, gross_minor, held, payment_ref)) = row else { return Ok(()) };
+    let line = SentLine { line_ref: String::new(), kind, provider_ref, payment_ref, gross_minor, fee_minor: 0 };
+    hear(tx, account, &line).await?;
+    // What was heard may have placed it already.
+    if sqlx::query_as::<_, Row>(fixed(waits)).bind(id).fetch_optional(&mut *tx).await?.is_none() {
         return Ok(());
     }
-    let (account, currency, kind, provider_ref, gross_minor, held, payment_ref): (Uuid, String, String, Option<String>, i64, i64, Option<String>) = sqlx::query_as(
-        "SELECT o.provider_account_id, o.currency::text, l.kind, l.provider_ref, l.gross_minor, l.unmatched_minor, l.payment_ref FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id WHERE l.id = $1",
-    )
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
-    let line = SentLine { line_ref: String::new(), kind, provider_ref, payment_ref, gross_minor, fee_minor: 0 };
     let placed = place(tx, account, &line, Some(id)).await?;
-    if placed.problem == Some("unknown") || placed.problem == problem.as_deref() {
+    if placed.problem == Some("unknown") || placed.problem == Some(problem.as_str()) {
         return Ok(());
     }
     let (to, found) = if placed.before { ("opening", held) } else { ("clearing", placed.clearing) };

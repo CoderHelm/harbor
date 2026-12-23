@@ -844,3 +844,49 @@ async fn a_refund_of_what_was_taken_back_is_only_looked_for(pool: PgPool) {
     assert!(b.look(refunds[1]).await.unwrap().contains("refunded and also taken back"));
     b.w.sound().await;
 }
+
+/// The names of the news that is listed for a person.
+async fn news(b: &Bucket) -> Vec<(String, String, Option<String>)> {
+    let all = b.w.get("/v1/billing/notices").await;
+    let text = |v: &serde_json::Value| v.as_str().map(String::from);
+    all.as_array().unwrap().iter().map(|n| (text(&n["kind"]).unwrap(), text(&n["why"]).unwrap(), text(&n["provider_ref"]))).collect()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_notice_harbor_does_not_know_is_kept_and_listed(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.tell(&key).await;
+    b.record().await;
+    let psp = b.fake.taken().remove(0).psp;
+    for event in ["SOMETHING_NEW", "REFUND_NOT_CLEARED"] {
+        for _ in 0..2 {
+            b.notice(item(event, &format!("{event}1"), &psp, &payment.to_string(), OWED, true, json!({}))).await;
+        }
+    }
+    b.notice(item("OFFER_CLOSED", "OFFER1", "", "", 0, true, json!({}))).await;
+    let mut all = news(&b).await;
+    all.sort();
+    let one = |kind: &str| (kind.to_string(), "unknown".to_string(), Some(psp.clone()));
+    assert_eq!(all, [one("REFUND_NOT_CLEARED"), one("SOMETHING_NEW")]);
+    assert_eq!((b.state(payment).await.as_str(), b.w.owes(0).await), ("paid", 0));
+    b.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn money_that_never_came_is_listed_once_and_nothing_is_charged_again(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.tell(&key).await;
+    b.record().await;
+    let psp = b.fake.taken().remove(0).psp;
+    for event in ["SETTLED_REVERSED", "CAPTURE_FAILED"] {
+        b.notice(item(event, &format!("{event}1"), &psp, &payment.to_string(), OWED, true, json!({}))).await;
+        let disputes: Vec<(String, i64)> = sqlx::query_as("SELECT state, counted_minor FROM billing.dispute").fetch_all(&b.w.pool).await.unwrap();
+        assert_eq!(disputes, [("open".to_string(), OWED)], "{event}");
+        assert!(b.look(payment).await.unwrap().contains("could not collect"));
+    }
+    b.regular_work(&HashMap::new()).await;
+    assert_eq!(b.fake.taken().len(), 1);
+    b.w.sound().await;
+}

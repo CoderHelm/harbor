@@ -23,7 +23,7 @@ use uuid::Uuid;
 use super::failures::COLLECTS_UNTIL;
 use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
-use super::provider::{self, About, Answer as Said, Ask, Charge, Moves, Notice, Outcome, PageNow, Refund as RefundAsk, RefundOutcome, What};
+use super::provider::{self, About, Answer as Said, Ask, Charge, Moves, NOT_COLLECTED, Notice, Outcome, PageNow, Refund as RefundAsk, RefundOutcome, What};
 use super::settings::{self, Club};
 use super::{debts, failures, harbor, matching, pay_links, provider_said, stops, terminals};
 use crate::app::{App, Job, Work};
@@ -1335,7 +1335,7 @@ async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
     if outcome == "not_ours" {
         outcome = history::told(&mut tx, account, notice).await?;
     }
-    let kept = matches!(outcome, "waiting" | "not_ours" | "several" | "other_club");
+    let kept = matches!(outcome, "waiting" | "not_ours" | "several" | "other_club" | "unknown");
     if outcome == "waiting" && matches!(notice.about, About::Dispute { .. }) {
         // Money left and nobody knows whose, which cannot wait.
         event(&mut tx, &harbor(), "notice.needs_a_person", ("provider_account", account), 1, json!({ "notice_id": id })).await?;
@@ -1387,6 +1387,11 @@ async fn meant(tx: &mut PgConnection, same: &[Uuid], payment_ref: &str, dispute:
     .bind(dispute.trim_end_matches("-second"))
     .fetch_optional(tx)
     .await?)
+}
+
+/// Acts on what the lines of a payout say, as on a notice that says the same.
+pub(crate) fn told_by_payout<'a>(tx: &'a mut PgConnection, account: Uuid, about: &'a About) -> Pin<Box<dyn Future<Output = Result<&'static str>> + Send + 'a>> {
+    Box::pin(act_on(tx, account, about))
 }
 
 async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&'static str> {
@@ -1457,6 +1462,7 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
         About::NewDetails { payment_ref, payer, code } => return new_details(tx, &same, payment_ref.as_deref(), payer.as_deref(), code).await,
         About::Payouts(payouts) => matching::arrived(tx, account, payouts, payouts.iter().map(|p| p.arrived_on).max()).await?,
         About::PayoutReady | About::Other => return Ok("not_needed"),
+        About::Unknown => return Ok("unknown"),
     }
     Ok("taken")
 }
@@ -1744,6 +1750,9 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
     event(tx, &actor, &format!("dispute.{state}"), ("payment", pay.id), pay.version + 1, json!({ "account_id": payer.id })).await?;
     if let Some(account) = pay.provider_account_id {
         matching::learned(tx, account, provider_ref).await?;
+        if let Some(payment) = provider_ref.strip_prefix("returned:") {
+            matching::learned(tx, account, &format!("{NOT_COLLECTED}{payment}")).await?;
+        }
     }
     if owed_again { debts::open(tx, &club, payer.id).await } else { debts::look(tx, &club, payer.id).await }
 }

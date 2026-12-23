@@ -411,12 +411,12 @@ impl Stripe<'_> {
             "payment_intent.succeeded" | "payment_intent.payment_failed" | "payment_intent.processing" | "payment_intent.canceled" => {
                 match (intent(object), text(object, "/id")) {
                     (Answer::Charge(outcome), Some(provider_ref)) => About::Charge { reference: our(object, "harbor_payment"), provider_ref, outcome },
-                    _ => About::Other,
+                    _ => About::Unknown,
                 }
             }
             "refund.created" | "refund.updated" | "refund.failed" => match (refund_outcome(object), text(object, "/id")) {
                 (Answer::Refund(outcome), Some(provider_ref)) => About::Refund { reference: our(object, "harbor_refund"), provider_ref, outcome },
-                _ => About::Other,
+                _ => About::Unknown,
             },
             "charge.dispute.created" | "charge.dispute.closed" => {
                 let state = match text(object, "/status").as_deref() {
@@ -425,7 +425,7 @@ impl Stripe<'_> {
                     // A warning takes no money yet.
                     Some("warning_needs_response" | "warning_under_review") => {
                         let answer_by = object.pointer("/evidence_details/due_by").and_then(Value::as_i64).and_then(|t| chrono::DateTime::from_timestamp(t, 0));
-                        return Ok(text(object, "/payment_intent").map_or(About::Other, |payment_ref| About::Warned {
+                        return Ok(text(object, "/payment_intent").map_or(About::Unknown, |payment_ref| About::Warned {
                             payment_ref,
                             kind: "inquiry".into(),
                             code: text(object, "/reason"),
@@ -443,12 +443,30 @@ impl Stripe<'_> {
                         reason: text(object, "/reason").map(|r| r.replace('_', " ")),
                         code: text(object, "/reason"),
                     },
-                    _ => About::Other,
+                    _ => About::Unknown,
                 }
             }
             "checkout.session.completed" if text(object, "/mode").as_deref() == Some("setup") => self.stored(object).await?,
             "payout.paid" => About::PayoutReady,
-            _ => About::Other,
+            // Each of these comes beside one that Harbor reads, or moves no money.
+            "charge.succeeded"
+            | "charge.pending"
+            | "charge.failed"
+            | "charge.captured"
+            | "charge.updated"
+            | "charge.refunded"
+            | "charge.refund.updated"
+            | "charge.dispute.updated"
+            | "charge.dispute.funds_withdrawn"
+            | "charge.dispute.funds_reinstated"
+            | "payment_intent.created"
+            | "payment_intent.requires_action"
+            | "payout.created"
+            | "payout.updated"
+            | "payout.reconciliation_completed"
+            | "balance.available" => About::Other,
+            _ if ["checkout.session.", "setup_intent.", "customer."].iter().any(|k| kind.starts_with(k)) => About::Other,
+            _ => About::Unknown,
         })
     }
 }
