@@ -15,6 +15,9 @@ Every command prints its own help with `--help`.
 | `harbor serve` | Runs Harbor on this machine, and applies database changes first. With `--demo` it runs [a public demo](demo.md) |
 | `harbor migrate` | Applies database changes and stops |
 | `harbor demo` | Loads Tidewater, an invented group of clubs |
+| `harbor serve --teams <address>` | The same for [many teams](spec/09-hosted-clubs.md), each at a name below that address |
+| `harbor serve --teams <address> --sign-up <terms>` | Lets anybody make a team there who agrees to the terms at that address |
+| `harbor teams ...` | Looks after those teams on this machine: `list`, `close`, `open`, `help`, `invite`, `copies` and `restore` |
 | `harbor sign-in-link <email>` | Prints a link that signs a staff member in once, within fifteen minutes |
 | `harbor api-key <name> <permission>...` | Makes a key another program can use. It is shown once |
 | `harbor import ...` | Moves data in. See below |
@@ -79,6 +82,11 @@ npx -y github:CoderHelm/harbor
 | *(none)* | Installs Harbor, one question at a time |
 | `status` | Where it is, what it runs and whether an alarm is ringing. Fails if something is wrong |
 | `update` | [Updates](updating.md) to the newest release |
+| `teams` | On a server with many teams: which there are, their version, size and last use |
+| `teams close <team>`, `teams open <team>` | Lets nobody in any more, or opens it again. Nothing is thrown away |
+| `teams copies <team>` | The copies there are of a team, when each was last put back to try it, and every restore |
+| `teams restore <team> --from <copy>` | [Puts one team back](spec/09-hosted-clubs.md#putting-one-team-back). The others are not touched |
+| `teams help <team>` | A link into a team, to read, while an administrator of that team lets support in |
 | `uninstall` | [Deletes it](uninstalling.md), after you type its name |
 
 | Option | What it does |
@@ -88,6 +96,8 @@ npx -y github:CoderHelm/harbor
 | `--version v1.2.3` | A release other than the newest |
 | `--email you@example.com` | The first admin, who also gets the alarms |
 | `--restore <snapshot>` | Installs with the database kept from an earlier install |
+| `--by "Your name"` | Who closes, opens or helps a team. The team sees it |
+| `--from <copy>` | For `teams restore`: the id of a copy, `before` to take back the last restore, or the address of a server that AWS brought back |
 | `--yes` | Answers yes, for a script. Installing with it needs `--email` too |
 
 It uses the AWS account you are signed in to in that terminal, and says which one before it does anything.

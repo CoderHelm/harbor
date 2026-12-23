@@ -50,7 +50,7 @@ Above the list Harbor counts what each word left out, such as "214 rows were lef
 
 A membership that your last import does not have at all is listed too, because Harbor would charge for it. One that ended in Harbor before the first day that is not billed is no question.
 
-> **Not joined yet.** The third question needs what the payment part of Harbor finds out. Until your version has it, that question stays shut, and can only be passed over with a reason. Do not pass over it with real cards.
+The third question is answered under [Moving payments](payments.md). Passing over it does not let Harbor charge anybody: when you confirm that your present system has stopped, Harbor looks at every payer again, and refuses until each open one is settled or taken on by name.
 
 > **Not built yet.** Harbor does not run doors. What opens them today has to go on working after the switch. [Find that out](questions.md#what-opens-the-doors) before you choose a date.
 

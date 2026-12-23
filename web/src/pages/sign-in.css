@@ -2,3 +2,4 @@
 .sign-in .button { width: 100%; min-height: 44px; border-radius: 22px; } .sign-in .failed .button { width: auto; }
 .sign-in pre { overflow-x: auto; padding: 12px 14px; border: 1px solid var(--edge); border-radius: 8px; }
 .sign-in .ways { display: grid; gap: 10px; } .sign-in .waiting { display: flex; align-items: center; gap: 10px; }
+@media (max-width: 820px) { .sign-in main { padding: 44px 0 72px; } }

@@ -10,15 +10,29 @@ use rust_embed::Embed;
 struct Built;
 
 pub async fn page(uri: Uri) -> Response {
-    serve(&uri, false)
+    serve(&uri, "")
 }
 
 /// The same pages, told that they are the demo.
 pub fn demo_page(uri: &Uri) -> Response {
-    serve(uri, true)
+    serve(uri, "data-demo ")
 }
 
-fn serve(uri: &Uri, demo: bool) -> Response {
+/// The same pages on a server with many teams, told what is at the address they were opened at.
+pub(crate) fn marked_page(uri: &Uri, hosting: &'static str) -> Response {
+    let mark = match hosting {
+        "" => "",
+        "team" => "data-hosting=\"team\" ",
+        "front" => "data-hosting=\"front\" ",
+        "closed" => "data-hosting=\"closed\" ",
+        "updating" => "data-hosting=\"updating\" ",
+        "making" => "data-hosting=\"making\" ",
+        _ => "data-hosting=\"nothing\" ",
+    };
+    serve(uri, mark)
+}
+
+fn serve(uri: &Uri, mark: &str) -> Response {
     let path = uri.path().trim_start_matches('/');
     if let Some(file) = Built::get(path).filter(|_| !path.is_empty()) {
         // Files under assets carry a fingerprint in their name, so they never change.
@@ -31,10 +45,7 @@ fn serve(uri: &Uri, demo: bool) -> Response {
     }
     match Built::get("index.html") {
         Some(file) => {
-            let mut html = String::from_utf8_lossy(&file.data).into_owned();
-            if demo {
-                html = html.replacen("<html ", "<html data-demo ", 1);
-            }
+            let html = String::from_utf8_lossy(&file.data).replacen("<html ", &format!("<html {mark}"), 1);
             ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], html).into_response()
         }
         None => (StatusCode::NOT_FOUND, "The back office is not built into this program. Run: npm --prefix web run build").into_response(),

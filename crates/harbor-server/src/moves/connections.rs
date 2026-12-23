@@ -390,7 +390,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<Str
     }
     let id = was.as_ref().map_or_else(Uuid::now_v7, |w| w.id);
     let sealed = match typed {
-        Some(password) => Some(when_ready(|| outside::seal(&app.files, id, password), || app.read(Uuid::now_v7(), Question::Ready)).await?),
+        Some(password) => Some(when_ready(|| outside::seal(&app.files, app.team_id(), id, password), || app.read(Uuid::now_v7(), Question::Ready)).await?),
         None => None,
     };
     // The password is not part of what is compared for a repeat, not even as a fingerprint.
@@ -541,7 +541,7 @@ pub async fn remove(State(app): State<App>, caller: Caller, Path(source): Path<S
 /// Where the reader calls from.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct ReaderAddress {
-    /// Only an install on AWS can have an address that never changes.
+    /// Only an install on AWS for one organization can have an address that never changes.
     pub can: bool,
     /// The address to let in. Nothing while it is another one each time.
     pub address: Option<String>,
@@ -551,7 +551,7 @@ pub struct ReaderAddress {
 }
 
 async fn address_now(app: &App) -> Result<ReaderAddress> {
-    let can = app.work == Work::Queue && app.place.is_none();
+    let can = app.work == Work::Queue && app.place.is_none() && app.team.is_none();
     if !can {
         return Ok(ReaderAddress { can, address: None, changing: false, problem: None });
     }
@@ -582,6 +582,9 @@ pub async fn fix_address(State(app): State<App>, caller: Caller, headers: Header
     caller.proved_person()?;
     let Json(body) = body?;
     let now = address_now(&app).await?;
+    if app.team.is_some() {
+        return Err(Error::conflict("One team cannot change the address that all teams on this server are read from."));
+    }
     if !now.can {
         return Err(Error::conflict("This copy of Harbor is not installed on AWS, so it reads from the address of the computer it runs on."));
     }

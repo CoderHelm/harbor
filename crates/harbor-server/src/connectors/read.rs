@@ -110,6 +110,8 @@ impl Asked<'_> {
     }
 
     async fn read(&self, files: &Files, wire: &mut dyn Wire) -> anyhow::Result<Result<Went, Stop>> {
+        // Without a time to stop there is never a part, and a visitor's copy has no place for one.
+        let parts = self.go_on || self.until.is_some();
         let before = match self.go_on {
             true => files.get(&kept_at(self.connection)).await?.map(|k| serde_json::from_slice::<Kept>(&k)).transpose()?.filter(|k| k.place == self.place),
             false => None,
@@ -126,12 +128,16 @@ impl Asked<'_> {
                     now = Kept { place: now.place, at: Utc::now(), since: now.since, tries: now.tries + 1, so_far: Gathered::default() };
                 }
                 Err(stop) => {
-                    forget_part(files, self.connection).await?;
+                    if parts {
+                        forget_part(files, self.connection).await?;
+                    }
                     return Ok(Err(stop));
                 }
             }
         }
-        forget_part(files, self.connection).await?;
+        if parts {
+            forget_part(files, self.connection).await?;
+        }
         Ok(Ok(Went::Done { at: now.at, whole: now.since.is_none(), so_far: now.so_far }))
     }
 }
@@ -173,10 +179,11 @@ fn in_words(p: &Problem) -> String {
 
 async fn deliver(files: &Files, source: &str, at: DateTime<Utc>, whole: bool, folder: Folder) -> anyhow::Result<()> {
     let name = format!("{}-{}", at.format("%Y%m%dT%H%M%S%3fZ"), Uuid::new_v4().simple());
+    let names: Vec<String> = folder.keys().cloned().collect();
     for (file, bytes) in folder {
         files.put(&feeds::key(source, &name, &file), bytes).await?;
     }
-    feeds::ready(files, source, &name, &Ready { whole, taken_at: Some(at), refreshed: false }).await
+    feeds::ready(files, source, &name, names, &Ready { whole, taken_at: Some(at), refreshed: false }).await
 }
 
 /// What is left for pages, when a read has `time` for everything.

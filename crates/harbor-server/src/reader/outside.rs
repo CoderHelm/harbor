@@ -21,8 +21,8 @@ use uuid::Uuid;
 use super::{Ask, Connection, Failure, Reader, Secret, Taken, clear, own_folder};
 use crate::connectors::read::{self, AppFound, Asked};
 use crate::connectors::{PRETEND_CODE, PRETEND_KEY};
-use crate::directory::Keep;
-use crate::files::Files;
+use crate::directory::{Keep, whose};
+use crate::files::{Files, TEAM_KINDS};
 use crate::moves::feeds::{self, Ready};
 use crate::sealed;
 
@@ -64,6 +64,8 @@ pub enum Question {
     ReadApp { connection: Uuid, source: String, connector: String, settings: Settings, since: Option<DateTime<Utc>>, go_on: bool },
     /// Throw a password or a key away.
     Forget { connection: Uuid },
+    /// Throw everything away that is kept for the team that asks.
+    Close,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -94,6 +96,7 @@ pub struct Trouble {
 
 /// What a read found there.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[schema(as = DatabaseFound)]
 pub struct FoundThere {
     /// The moment the data is from.
     pub at: DateTime<Utc>,
@@ -140,26 +143,34 @@ fn print_of(place: &Place) -> anyhow::Result<String> {
 }
 
 /// What a sealed password is, and whose. It can never be opened as anything else.
-fn password_of(connection: Uuid) -> String {
-    format!("connection/{connection}/password")
+fn password_of(team: Option<Uuid>, connection: Uuid) -> String {
+    whose(team, &format!("connection/{connection}/password"))
 }
 
 /// What a sealed key of an app is, and whose.
-fn key_of(connection: Uuid) -> String {
-    format!("app/{connection}/reading/key")
+fn key_of(team: Option<Uuid>, connection: Uuid) -> String {
+    whose(team, &format!("app/{connection}/reading/key"))
 }
 
 pub struct Outside {
     keep: Keep,
     /// Where files are written while they are read. Emptied after each read.
     work: PathBuf,
+    /// The team everything here is for, on a server that holds many. Its key and its passwords are
+    /// its own, and what is sealed names it.
+    team: Option<Uuid>,
     /// Lets it reach a database on this machine or in its network. Never where strangers' questions could arrive.
     local: bool,
 }
 
 impl Outside {
     pub fn new(keep: Keep, work: PathBuf, local: bool) -> Self {
-        Self { keep, work, local }
+        Self { keep, work, team: None, local }
+    }
+
+    /// The same for one team, which reaches nothing of another.
+    pub fn of_team(&self, team: Uuid) -> Self {
+        Self { keep: self.keep.within(team), work: self.work.join(team.to_string()), team: Some(team), local: self.local }
     }
 
     /// Removes what a read that was cut off left behind.
@@ -178,10 +189,16 @@ impl Outside {
                 self.keep.remove(&connection.to_string()).await?;
                 read::forget_part(files, connection).await?;
             }
+            Question::Close => {
+                let Some(team) = self.team else { return Err(trouble("Only a team can be thrown away.")) };
+                tracing::info!(%team, "the passwords and keys of a team are thrown away");
+                self.keep.clear().await?;
+                self.clean().map_err(anyhow::Error::from)?;
+            }
             Question::LookAtApp { connection, connector, settings, key, go_on } => {
                 let (it, place) = app_at(&connector, &settings)?;
                 let typed = match key {
-                    Some(sealed) => Some(self.open(&key_of(connection), &sealed).await?),
+                    Some(sealed) => Some(self.open(&key_of(self.team, connection), &sealed).await?),
                     None => None,
                 };
                 let key = self.key(connection, &place, typed.clone()).await?;
@@ -201,7 +218,7 @@ impl Outside {
             }
             Question::Look { connection, place, password, source, time_zone, recipe } => {
                 let sent = match password {
-                    Some(sealed) => Some(self.open(&password_of(connection), &sealed).await?),
+                    Some(sealed) => Some(self.open(&password_of(self.team, connection), &sealed).await?),
                     None => None,
                 };
                 let to = self.connection(connection, &place, sent.clone()).await?;
@@ -306,6 +323,11 @@ impl Outside {
 
     /// Does what a question file asks. Queues may deliver a notice twice, and everything here can be done twice.
     pub async fn act_on_file(&self, files: &Files, key: &str, time: Duration) -> anyhow::Result<()> {
+        if let Some((team, name)) = key.strip_prefix("reading/requests/").and_then(|k| k.split_once('/')) {
+            let team: Uuid = team.parse()?;
+            let its = Files::Within { files: Box::new(files.clone()), place: team.to_string(), kinds: TEAM_KINDS };
+            return Box::pin(self.of_team(team).act_on_file(&its, &format!("reading/requests/{name}"), time)).await;
+        }
         let id: Uuid = key.strip_prefix("reading/requests/").and_then(|k| k.strip_suffix(".json")).context("not a question")?.parse()?;
         let Some(file) = files.get(key).await? else { return Ok(()) };
         self.act(files, id, serde_json::from_slice(&file)?, Some(time)).await?;
@@ -376,13 +398,15 @@ fn said(failure: Failure, to: &Connection) -> Trouble {
 async fn deliver(files: &Files, source: &str, taken: &Taken, folder: &Path) -> anyhow::Result<()> {
     // Two reads of one moment must not write into each other's folder.
     let name = format!("{}-{}", taken.at.format("%Y%m%dT%H%M%S%3fZ"), Uuid::new_v4().simple());
+    let mut names = Vec::new();
     let mut entries = tokio::fs::read_dir(folder).await?;
     while let Some(entry) = entries.next_entry().await? {
         let file = entry.file_name();
         let file = file.to_str().context("a file has an odd name")?;
         files.put(&feeds::key(source, &name, file), tokio::fs::read(entry.path()).await?).await?;
+        names.push(file.to_string());
     }
-    feeds::ready(files, source, &name, &Ready { whole: taken.whole, taken_at: Some(taken.at), refreshed: taken.refreshed }).await
+    feeds::ready(files, source, &name, names, &Ready { whole: taken.whole, taken_at: Some(taken.at), refreshed: taken.refreshed }).await
 }
 
 fn request(id: Uuid) -> String {
@@ -408,15 +432,15 @@ pub async fn forget_answer(files: &Files, id: Uuid) -> anyhow::Result<()> {
 
 /// Seals the password of a connection for the reader. Nothing else can open it, this program included.
 /// None when the install has not made its key yet.
-pub async fn seal(files: &Files, connection: Uuid, password: &str) -> anyhow::Result<Option<String>> {
+pub async fn seal(files: &Files, team: Option<Uuid>, connection: Uuid, password: &str) -> anyhow::Result<Option<String>> {
     let Some(key) = files.get(PUBLIC_KEY).await? else { return Ok(None) };
-    sealed::seal(&serde_json::from_slice::<String>(&key)?, &password_of(connection), password.as_bytes()).map(Some)
+    sealed::seal(&serde_json::from_slice::<String>(&key)?, &password_of(team, connection), password.as_bytes()).map(Some)
 }
 
 /// Seals the key of an app for the reader, in the same way.
-pub async fn seal_key(files: &Files, connection: Uuid, key: &str) -> anyhow::Result<Option<String>> {
+pub async fn seal_key(files: &Files, team: Option<Uuid>, connection: Uuid, key: &str) -> anyhow::Result<Option<String>> {
     let Some(public) = files.get(PUBLIC_KEY).await? else { return Ok(None) };
-    sealed::seal(&serde_json::from_slice::<String>(&public)?, &key_of(connection), key.as_bytes()).map(Some)
+    sealed::seal(&serde_json::from_slice::<String>(&public)?, &key_of(team, connection), key.as_bytes()).map(Some)
 }
 
 #[cfg(test)]

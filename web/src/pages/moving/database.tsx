@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, moment } from "../../format";
 import { Area, Aside, Button, Choose, Columns, Dialog, Facts, Failed, Field, List, Loading, Now, Problem, Section, TextButton, toast } from "../../ui";
-import { useMay } from "../../session";
+import { useMay, useSession } from "../../session";
 import { failure, match, type Move, other, useDo } from "./use";
 
 type Connection = Schemas["SourceConnection"];
@@ -187,12 +187,14 @@ function Beside() {
 function Address() {
   const q = useQuery({ queryKey: ["feeds", "address"], queryFn: () => ask(api.GET("/v1/connections/address")), refetchInterval: (x) => (x.state.data?.changing ? 15_000 : false) });
   const may = useMay("settings.manage");
+  const shared = useSession().data?.team;
   const [asking, setAsking] = useState(false);
   const fix = useDo((on: boolean, key) => sure(() => api.PUT("/v1/connections/address", { headers: key, body: { on } })), () => setAsking(false));
   const a = q.data;
   if (!a) return null;
   let says: ReactNode = "Your provider has to let in the computer Harbor runs on.";
-  if (a.changing) says = "AWS is changing the address. It takes up to half an hour.";
+  if (shared) says = "Harbor calls from a different address each time. If your provider only lets in known addresses, send files instead.";
+  else if (a.changing) says = "AWS is changing the address. It takes up to half an hour.";
   else if (a.address) says = <>Your provider has to let in <strong>{a.address}</strong>. It goes away by itself two weeks after nothing uses it.</>;
   else if (a.can) says = "Harbor calls from a different address each time. If your provider only lets in known addresses, Harbor needs one of its own.";
   return (

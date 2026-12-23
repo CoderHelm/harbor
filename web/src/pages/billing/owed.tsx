@@ -6,12 +6,13 @@ import { useClub, useToday } from "../../club";
 import { date, dayOf, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Facts, Failed, Field, List, Loading, Menu, MoneyField, Page, Problem, SidePanel, toast, Views } from "../../ui";
 import { useSession } from "../../session";
+import { ToDecide } from "./decide";
 import { TakePayment } from "./payment";
 import { NothingHere, sums, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Debt = Schemas["Debt"];
 const next: Record<string, string> = { retry: "Try again", message: "Send a message", block: "Block at the door", person: "Call" };
-const views: [string, string][] = [["", "Everyone"], ["person", "To call"], ["promised", "Promised"], ["declined", "Refused"], ["no_method", "No way to pay"], ["blocked", "Blocked"], ["write_off", "Write offs"]];
+const views: [string, string][] = [["", "Everyone"], ["person", "To call"], ["decide", "To decide"], ["promised", "Promised"], ["declined", "Refused"], ["no_method", "No way to pay"], ["blocked", "Blocked"], ["write_off", "Write offs"]];
 
 /** Who owes, the ones a person has to deal with first. */
 export function Owed() {
@@ -20,9 +21,10 @@ export function Owed() {
   const [search, setSearch] = useState(""), [sort, setSort] = useState("first"), [limit, setLimit] = useState(50), [open, setOpen] = useState<string>();
   const filter = params.get("filter") ?? "";
   const q = useQuery({
-    queryKey: ["billing", "debts", club, filter, sort, search.trim(), limit], placeholderData: keepPreviousData,
+    queryKey: ["billing", "debts", club, filter, sort, search.trim(), limit], placeholderData: keepPreviousData, enabled: filter !== "decide",
     queryFn: () => ask(api.GET("/v1/billing/debts", { params: { query: { club_id: club || undefined, filter: filter || undefined, sort, search: search.trim() || undefined, limit } } })),
   });
+  if (filter === "decide") return <Page title="Owed"><Views label="Owed" items={views.map(([key, name]) => ({ to: key ? `?filter=${key}` : ".", name, on: filter === key }))} /><ToDecide club={club} /></Page>;
   const debts = q.data?.debts ?? [], one = debts.find((d) => d.id === open);
   return (
     <Page title="Owed" about={q.data && `${many(q.data.count, "payer")}${q.data.total.length ? `, ${sums(q.data.total)}` : ""}${at ? ` at ${at.name}` : ""}.`}>
@@ -35,7 +37,7 @@ export function Owed() {
         <List label="Owed" first="Payer" rows={debts} id={(d) => d.id} name={(d) => d.payer ?? "Unknown"} sub={(d) => (club ? `Since ${date(d.opened_on)}` : d.club)} open={(d) => setOpen(d.id)} current={open} old={q.isPlaceholderData}
           more={q.data.count > debts.length && limit < 200 ? { busy: q.isFetching, load: () => setLimit(200) } : undefined} columns={[
             { name: "What happened", cell: (d) => <>{happened(d)}{d.promised_on ? <small>Promised for {date(d.promised_on)}</small> : d.promises_broken > 0 && <small>{many(d.promises_broken, "promise")} not kept</small>}</> },
-            { name: "Next", cell: (d) => <>{d.needs_person ? "Call" : d.next_action ? next[d.next_action] : "Nothing planned"}{!d.needs_person && d.next_on && <small>{date(d.next_on)}</small>}</> },
+            { name: "Next", cell: (d) => <>{d.needs_person ? "Call" : d.next_action ? next[d.next_action] : "Nothing planned"}{d.needs_person ? d.cannot_charge && <small>{d.cannot_charge}</small> : d.next_on && <small>{date(d.next_on)}</small>}</> },
             { name: "Late", right: true, cell: (d) => late(d.days) },
             { name: "Owes", right: true, phone: true, cell: (d) => money(d.due_minor, d.currency) },
           ]} />
@@ -72,7 +74,7 @@ function OneDebt({ debt: d, onClose }: { debt: Debt; onClose: () => void }) {
       <Facts rows={[
         ["What happened", <>{happened(d)}{d.last_at && <small>{date(dayOf(d.last_at))}</small>}</>], ["Tried", many(d.tries, "time")], ["Since", `${date(d.opened_on)}, ${d.days ? many(d.days, "day") : "today"}`], ["Pays with", d.method ?? <Problem>Nothing stored</Problem>],
         ["Promised", d.promised_on && <>{date(d.promised_on)}{d.promised_minor ? `, ${money(d.promised_minor, d.currency)}` : ""}{d.promise_note && <small>{d.promise_note}</small>}</>], ["Not kept", d.promises_broken > 0 && many(d.promises_broken, "promise")],
-        ["Next", d.needs_person ? "Call" : d.next_action && <>{next[d.next_action]}{d.next_on && <small>{date(d.next_on)}</small>}</>], ["Blocked", d.blocked_since && `Since ${date(d.blocked_since)}`], ["Club", d.club],
+        ["Next", d.needs_person ? <>Call{d.cannot_charge && <small>{d.cannot_charge}</small>}</> : d.next_action && <>{next[d.next_action]}{d.next_on && <small>{date(d.next_on)}</small>}</>], ["Blocked", d.blocked_since && `Since ${date(d.blocked_since)}`], ["Club", d.club],
       ]} />
       {asking === "pay" && account.data && <TakePayment account={account.data} amount={d.due_minor} onClose={() => setAsking(undefined)} />}
       {asking === "promise" && <PayBy debt={d} onClose={() => setAsking(undefined)} />}

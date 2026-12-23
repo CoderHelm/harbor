@@ -234,9 +234,39 @@ pub fn key(source: &str, name: &str, file: &str) -> String {
     format!("{INCOMING}{source}/{name}/{file}")
 }
 
+/// The newest delivery the reader left for a team, whose rights do not let it list files.
+#[derive(Serialize, Deserialize)]
+struct Newest {
+    name: String,
+    files: Vec<String>,
+}
+
+fn newest(source: &str) -> String {
+    format!("{INCOMING}{source}/newest.json")
+}
+
 /// Says that every file of a delivery is there. Only then is it taken.
-pub async fn ready(files: &Files, source: &str, name: &str, ready: &Ready) -> anyhow::Result<()> {
-    files.put(&key(source, name, READY), serde_json::to_vec(ready)?).await
+pub async fn ready(files: &Files, source: &str, name: &str, all: Vec<String>, ready: &Ready) -> anyhow::Result<()> {
+    files.put(&key(source, name, READY), serde_json::to_vec(ready)?).await?;
+    if matches!(files, Files::Within { .. }) {
+        files.put(&newest(source), serde_json::to_vec(&Newest { name: name.into(), files: all })?).await?;
+    }
+    Ok(())
+}
+
+/// The files of deliveries that may have come.
+async fn there(app: &App) -> Result<Vec<String>> {
+    if app.team.is_none() {
+        return Ok(app.files.list(INCOMING).await?);
+    }
+    let sources: Vec<String> = sqlx::query_scalar("SELECT source FROM platform.feed WHERE stopped_at IS NULL ORDER BY source").fetch_all(&app.pool).await?;
+    let mut keys = Vec::new();
+    for source in sources {
+        let Some(file) = app.files.get(&newest(&source)).await? else { continue };
+        let it: Newest = serde_json::from_slice(&file)?;
+        keys.extend(it.files.iter().map(String::as_str).chain([READY]).map(|f| key(&source, &it.name, f)));
+    }
+    Ok(keys)
 }
 
 /// Puts a delivery where the next look finds it. What says that it is complete goes last.
@@ -247,16 +277,18 @@ pub async fn put(app: &App, source: &str, files: &Folder, whole: bool, taken_at:
         return Err(Error::invalid("source", format!("Nobody set up regular updates from {source} yet, or they were stopped.")));
     }
     let name = taken_at.format("%Y%m%dT%H%M%S%3fZ").to_string();
+    let mut all = Vec::new();
     for (file, bytes) in files.iter().filter(|f| f.0 != READY) {
         app.files.put(&key(source, &name, file), bytes.clone()).await?;
+        all.push(file.clone());
     }
-    ready(&app.files, source, &name, &Ready { whole, taken_at: Some(taken_at), refreshed: false }).await?;
+    ready(&app.files, source, &name, all, &Ready { whole, taken_at: Some(taken_at), refreshed: false }).await?;
     Ok(name)
 }
 
 async fn collect(app: &App) -> Result<()> {
     let mut folders: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for key in app.files.list(INCOMING).await? {
+    for key in there(app).await? {
         if let Some((folder, _)) = key.rsplit_once('/') {
             folders.entry(folder.into()).or_default().push(key);
         }

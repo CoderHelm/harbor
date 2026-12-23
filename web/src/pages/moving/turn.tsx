@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
+import { useClub } from "../../club";
 import { ago, count, date, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
@@ -41,6 +42,17 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
       {back && <GoBack move={m} turn={t} onClose={() => setBack(false)} />}
     </>
   );
+}
+
+/** What the payments of these people still need. The confirmation is refused until it is settled or taken on by name. */
+function Payments({ move: m, turn: t }: { move: Move; turn: Turn }) {
+  const { choose } = useClub();
+  const club = m.club_id;
+  const q = useQuery({ queryKey: ["moving", "ready", club, t.id], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/clubs/{id}/moving/ready", { params: { path: { id: club! }, query: { turn: t.id } } })) });
+  const left = q.data?.blockers.reduce((sum, b) => sum + b.count - b.accepted, 0) ?? 0;
+  if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
+  if (!club || !left) return null;
+  return <p><Problem>{many(left, "thing")} about their payments {left === 1 ? "is" : "are"} still to be looked at.</Problem> <Link className="link" to={`/moving-payments/open${t.what === "people" ? `?turn=${t.id}` : ""}`} onClick={() => choose(club)}>See them</Link></p>;
 }
 
 /** The current system bills again after this, so it has to know of every bill that several people share. */
@@ -86,6 +98,7 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
             { name: "Pays for", phone: true, wraps: true, cell: (p) => p.plans }, { name: "Goes on there", cell: (p) => p.stays && <Problem>{p.stays}</Problem> },
           ]} />
           {q.data.length > most && <More busy={false} load={() => setMost(most + 100)} />}
+          <Payments move={m} turn={t} />
           <p><Button kind="blue" onClick={() => setAsking(true)}>They are all off</Button></p>
           {asking && (
             <Dialog title="Your current system bills none of them" onClose={() => setAsking(false)}>
