@@ -22,7 +22,7 @@ body:has(.days, .weeks):has(.drawer) .top { flex-wrap: wrap; gap: 16px; } body:h
 .days [aria-current="date"] { background: var(--main); border-color: var(--main); } .days [aria-current="date"] :is(b, span span) { color: var(--on-main); }
 .days > .icon-button { position: absolute; top: 50%; translate: 0 -50%; } .days > .icon-button:first-child { right: 100%; margin-right: 4px; } .days > .icon-button:last-child { left: 100%; margin-left: 4px; }
 .days .short { display: none; } .days + .section { margin-top: 28px; }
-.weeks { display: flex; gap: 4px; }
+.weeks { display: flex; gap: 4px; margin-block: -4px; }
 .day-links { display: flex; gap: 24px; min-height: 22px; margin-bottom: 28px; }
 .day-choice { margin-bottom: 6px; }
 

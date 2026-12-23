@@ -60,7 +60,7 @@ code, .code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .offline { padding: 12px 0; border-bottom: 1px solid var(--ink); font-weight: 600; }
 
 /* A page */
-.top { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; padding: 44px 0 28px; } .top > div:not(.actions) { flex: 1; min-width: 0; } .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+.top { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; padding: 44px 0 28px; } .top > div:not(.actions) { flex: 1; min-width: 0; } .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
 .top p { margin-top: 6px; max-width: 46em; font-size: 1.0625rem; line-height: 1.625rem; color: var(--mute); font-variant-numeric: normal; }
 .person { align-items: center; gap: 24px; } .initials { display: grid; place-items: center; flex: none; width: 88px; height: 88px; border-radius: 50%; background: var(--soft); color: var(--mute); font-size: 1.625rem; font-weight: 600; }
 .views { display: flex; gap: 28px; margin-bottom: 24px; font-size: 1rem; overflow-x: auto; scrollbar-width: none; } .views a { flex: none; padding-bottom: 6px; border-bottom: 2px solid transparent; color: var(--mute); white-space: nowrap; } .views a:hover { color: var(--ink); } .views [aria-current] { border-color: var(--ink); color: var(--ink); font-weight: 600; } .views a:focus-visible { outline-offset: -2px; }
@@ -70,7 +70,7 @@ code, .code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .section { margin-bottom: 44px; } .section > header { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding-bottom: 12px; border-bottom: 1px solid var(--ink); } .links { flex: none; display: flex; gap: 24px; } .links a { color: var(--blue); font-weight: 600; } .links a:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* A table under a heading has the line already */
 .section > header + table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .section > header + table.headed > thead { position: static; width: auto; height: auto; clip-path: none; overflow: visible; } .headed thead th { padding-top: 14px; border-color: var(--line); }
-.section > header + :is(p, form, div) { margin-top: 16px; } table + .section { margin-top: 44px; }
+.section > header + :is(p, form, div) { margin-top: 16px; } table + .section { margin-top: 44px; } table + .hint { margin-top: 14px; }
 .facts > div { display: grid; grid-template-columns: 160px minmax(0, 1fr); border-bottom: 1px solid var(--line); } .facts :is(dt, dd) { padding: 14px 0; } .facts dt { padding-right: 16px; color: var(--mute); } .facts dd { color: var(--ink); overflow-wrap: anywhere; }
 .aside { overflow-wrap: anywhere; } .aside + .aside { margin-top: 28px; } .aside h3 { margin-bottom: 6px; } .aside li + li { margin-top: 2px; } .aside a:not(.link) { color: inherit; font-weight: 400; } .aside a:not(.link):hover { text-decoration: underline; text-underline-offset: 3px; }
 .now { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 44px; padding: 22px 24px; border: 1px solid var(--edge); border-radius: 10px; } .now p { color: var(--mute); }
@@ -176,6 +176,7 @@ input[list]:not([type="checkbox"], [type="radio"]) { padding-right: 36px; backgr
   .facts > div { grid-template-columns: 120px minmax(0, 1fr); } .now { flex-wrap: wrap; padding: 18px; } .now .actions, .now .button { width: 100%; }
   .button.small, .link { min-height: 40px; } .links { align-items: center; } .search > input[type] { width: 100%; } .search select { flex: 1; }
   /* A row is its name, and at the right the one thing most needed */
+  .right + :is(th, td):not(.right) { padding-left: 8px; }
   .list :is(td, thead th):not(:first-child, .phone) { display: none; } .list tbody > tr > * { padding-block: 14px; } .list tbody th { min-width: 0; } .list .phone { text-align: right; padding-right: 0; white-space: nowrap; } .list .phone small { white-space: normal; } .list .phone.wraps { width: 50%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
   .log tr > :last-child { display: none; } .log .by { display: block; }
   dialog, dialog.large { width: 100%; max-width: none; margin: auto 0 0; border-width: 1px 0 0; border-radius: 10px 10px 0 0; } .dialog > header { padding: 20px 12px 0 20px; } .dialog-body { padding: 16px 20px 20px; } .dialog footer { flex-direction: column-reverse; } .palette { width: 100%; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; } .palette ul { max-height: calc(100dvh - 60px); }
