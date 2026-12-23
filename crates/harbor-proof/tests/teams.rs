@@ -11,7 +11,7 @@ const EACH_ONCE: [i64; 3] = [1; 3];
 
 /// The server looks after the first of them first.
 async fn two_teams() -> Result<(World, World)> {
-    let members = vec![Member::with_nothing(); 3];
+    let members = vec![Member::with_nothing().who_paid_before(); 3];
     let teams = World::open_as_teams(vec![("tidewater", members.clone()), ("quayside", members)]).await?;
     <[World; 2]>::try_from(teams).ok().map(|[first, second]| (first, second)).context("there are not two teams")
 }
@@ -99,4 +99,35 @@ async fn one_team_fails_again_and_again_and_the_other_sends_its_bills() -> Resul
     failing.refuses_nothing().await?;
     failing.bill().await?;
     both_paid_once([failing, other]).await
+}
+
+/// What a payer opens and what staff look up about the old system go by the team's own address, and
+/// nothing of it can be reached by way of the other's.
+#[tokio::test]
+async fn links_and_old_payments_are_only_at_the_address_of_their_own_team() -> Result<()> {
+    let (mut one, mut other) = two_teams().await?;
+    let link = one.link_for_a_card(0).await?;
+    let (address, secret) = link.split_once('#').context("the link has no secret")?;
+    assert_eq!(address, format!("http://{}/pay", one.host()), "the link leads somewhere else");
+    let read = one.payer_sends("read", json!({ "secret": secret })).await?.done()?;
+    assert_eq!((&read["what"], &read["state"], read["words"]["version"].is_string()), (&json!("store"), &json!("new"), true), "{read}");
+    // No team can use a provider yet, and the payer has to be told so.
+    let opened = one.payer_sends("open", json!({ "secret": secret, "agreed": read["words"]["version"] })).await?;
+    assert_eq!(opened.status, 409, "{}", opened.body);
+    let there = other.payer_sends("read", json!({ "secret": secret })).await?;
+    assert_eq!(there.status, 404, "the other team knows a link that is not its own: {}", there.body);
+
+    let old = one.old_payments(0).await?;
+    assert_eq!((old.len(), &old[0]["amount_minor"], &old[0]["payment_ref"]), (1, &json!(PRICE), &json!("FEBRUARY0")), "{old:?}");
+    let id = old[0]["id"].as_str().context("the old payment has no id")?;
+    // It was over before Harbor began, so nobody has to say what it was for.
+    let said = one.was_for_something_else(id).await?;
+    assert_eq!(said.status, 409, "{}", said.body);
+    let said = other.was_for_something_else(id).await?;
+    assert_eq!(said.status, 404, "the other team knows a payment that is not its own: {}", said.body);
+
+    one.bill().await?;
+    assert_eq!(other.bills_sent().await?, NOBODY, "the other team was billed as well");
+    other.bill().await?;
+    both_paid_once([one, other]).await
 }

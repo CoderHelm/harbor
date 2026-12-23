@@ -104,11 +104,13 @@ pub struct Member {
     pub spare: bool,
     /// What they pay with is kept in the club's other account at the provider.
     pub elsewhere: bool,
+    /// The old system took their February, and its files say so.
+    pub paid_before: bool,
 }
 
 impl Member {
     pub fn card() -> Self {
-        Self { method: "visa".into(), spare: false, elsewhere: false }
+        Self { method: "visa".into(), spare: false, elsewhere: false, paid_before: false }
     }
 
     pub fn debit() -> Self {
@@ -122,6 +124,10 @@ impl Member {
     /// Nobody knows what they pay with.
     pub fn with_nothing() -> Self {
         Self { method: String::new(), ..Self::card() }
+    }
+
+    pub fn who_paid_before(self) -> Self {
+        Self { paid_before: true, ..self }
     }
 
     pub fn with_a_card_elsewhere() -> Self {
@@ -413,7 +419,13 @@ impl World {
         let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n");
         let mut covered = String::from("id,membership_id,person_id\n");
         let mut methods = String::from("id,payer_person_id,club_id,provider,token_ref,payer_ref,kind,label,last_four,is_default,merchant_account\n");
+        let mut payments = String::from(
+            "id,payer_person_id,club_id,membership_id,paid_on,period_from,period_to,kind,cause,result,amount,currency,provider,payment_ref,merchant_account\n",
+        );
         for (n, m) in self.members.iter().enumerate() {
+            if m.paid_before {
+                payments += &format!("C{n},P{n},C1,M{n},2031-02-01,2031-02-01,2031-02-28,card,recurring,paid,129.00,USD,adyen,FEBRUARY{n},{MERCHANT}\n");
+            }
             people += &format!("P{n},Ada{n},Moss,1980-02-03\n");
             memberships += &format!("M{n},L1,C1,P{n},active,2030-08-01,2031-02-28,129.00,USD\n");
             covered += &format!("MP{n},M{n},P{n}\n");
@@ -425,7 +437,7 @@ impl World {
                 methods += &format!("S{n},P{n},C1,adyen,{},{},card,Ending 200{n},200{n},false,{MERCHANT}\n", spare(n), shopper(n));
             }
         }
-        vec![
+        let mut files = vec![
             ("harbor.json", "{ \"format\": \"harbor-import\", \"version\": 1, \"source\": \"old\" }".to_string()),
             ("clubs.csv", "id,name,time_zone,currency,country\nC1,Tidewater North,America/New_York,USD,US\n".into()),
             ("plans.csv", "id,name,billing_cadence\nL1,One Club,monthly\n".into()),
@@ -433,7 +445,11 @@ impl World {
             ("memberships.csv", memberships),
             ("membership_people.csv", covered),
             ("payment_methods.csv", methods),
-        ]
+        ];
+        if self.members.iter().any(|m| m.paid_before) {
+            files.push(("payments.csv", payments));
+        }
+        files
     }
 
     /// Loads a folder with the command line tool.
@@ -988,6 +1004,17 @@ impl World {
     /// The bill a payment paid.
     pub async fn bill_of(&self, payment: &str) -> Result<String> {
         Ok(string(&self.get(&format!("/v1/payments/{payment}")).await?, "/paid/0/invoice_id"))
+    }
+
+    /// What the old system took from a member, as the club's list of old payments shows it.
+    pub async fn old_payments(&self, n: usize) -> Result<Vec<Value>> {
+        let all = self.get(&format!("/v1/clubs/{}/moving/payments?account_id={}", self.club, self.account(n))).await?;
+        Ok(list(&all["payments"]).to_vec())
+    }
+
+    /// Somebody at the desk says that an old payment was for no days of a membership.
+    pub async fn was_for_something_else(&self, old_payment: &str) -> Result<Reply> {
+        self.post_as(FINANCE, &format!("/v1/old-payments/{old_payment}/what-for"), json!({ "days": [], "reason": "A locker" })).await
     }
 
     /// How many bills each member was ever sent.

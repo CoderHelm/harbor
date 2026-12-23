@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::bank::{Event, Next, State};
 use crate::page::{Habits, OnPage};
 use crate::relay::Cut;
-use crate::world::{World, string};
+use crate::world::{Reply, World, list, string};
 
 impl World {
     /// Staff make a link for a member who owes something. Gives what follows the # in it.
@@ -21,11 +21,30 @@ impl World {
 
     /// The payer's browser asks. It has no session and no key.
     async fn payer_asks(&self, what: &str, secret: &str) -> Result<Value> {
-        let said = self.http.post(format!("{}/v1/method-links/{what}", self.doors[0])).json(&json!({ "secret": secret })).send().await?;
+        let said = self.payer_sends(what, json!({ "secret": secret })).await?;
+        ensure!(said.status == 200, "{what} was answered {}: {}", said.status, said.body);
+        Ok(said.body)
+    }
+
+    /// The same, whatever the answer is.
+    pub async fn payer_sends(&self, what: &str, body: Value) -> Result<Reply> {
+        let to = format!("/v1/method-links/{what}");
+        let said = self.ask(0, "POST", &to)?.json(&body).send().await?;
         let status = said.status().as_u16();
-        let body: Value = serde_json::from_slice(&said.bytes().await?).unwrap_or(Value::Null);
-        ensure!(status == 200, "{what} was answered {status}: {body}");
-        Ok(body)
+        Ok(Reply { to, status, body: serde_json::from_slice(&said.bytes().await?).unwrap_or(Value::Null) })
+    }
+
+    /// Staff make a link with which a member can store a card. Gives the whole link.
+    pub async fn link_for_a_card(&self, n: usize) -> Result<String> {
+        let what = json!({ "account_ids": [self.account(n)], "kind": "card" });
+        let made = self.post(&format!("/v1/clubs/{}/method-links", self.club), what).await?.done()?;
+        ensure!(list(&made).len() == 1, "one link was asked for: {made}");
+        Ok(string(&made, "/0/url"))
+    }
+
+    /// The host name of this club, when it shares its server with others.
+    pub fn host(&self) -> &str {
+        self.host.as_deref().unwrap_or_default()
     }
 
     /// Presses the button behind a link once, and gives how the link stands when Harbor knows.
@@ -80,8 +99,8 @@ impl World {
 
     /// The payer is back and presses again and again. Harbor may say no, and it has to say something.
     pub async fn is_impatient(&self, secret: &str) -> Result<()> {
-        let said = self.http.post(format!("{}/v1/method-links/back", self.doors[0])).json(&json!({ "secret": secret })).send().await?;
-        ensure!(!said.status().is_server_error(), "coming back was answered {}", said.status());
+        let said = self.payer_sends("back", json!({ "secret": secret })).await?;
+        ensure!(said.status < 500, "coming back was answered {}", said.status);
         Ok(())
     }
 
