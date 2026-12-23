@@ -1,8 +1,14 @@
-# Moving your data in
+---
+who: Administrator, or a role that may move data in
+needs: The files your current system exports
+also: import upload migrate spreadsheet excel csv switch
+---
 
-Send the spreadsheets your old system exports, as they are. Harbor works out what the columns mean, you correct it, and nothing is saved until every row has been read and you say so.
+# Bring your data in
 
-This page is the walk through. [How a move goes](spec/05-moving-your-data.md) is the plan around it, from the first test to the day you switch.
+At the end your members, families, memberships and balances are in Harbor, and you have seen that every row and every amount is accounted for. Send the spreadsheets your current system exports, as they are. Harbor works out what the columns mean, you correct it, and nothing is saved until every row has been read and you say so.
+
+This page is the walk through. [How a move goes](how-a-move-goes.md) is the plan around it, from the first test to the day you switch.
 
 ## What to export
 
@@ -25,11 +31,11 @@ Look for an export or report of each of these. One file can hold several of them
 
 Open **Settings**, then **Move data**, and drop the files. They are read, and nothing is saved.
 
-![The Move data page: a place to drop files, a button to take everything out, and earlier imports](images/move-data-light.webp)
-
 ## 2. Match
 
 Harbor guesses what each file holds and what each column is, from its heading. Beside every column are the first values found in it, so a wrong guess is easy to see.
+
+![Matching a file: each column of the export with its first values, and what Harbor thinks it is](images/match-light.webp)
 
 - Put right what is wrong. Choose **Not brought over** for a column you do not need.
 - A file you do not want at all is set to **Do not bring over**.
@@ -45,7 +51,7 @@ Use the same name for the old system every time. It is how Harbor recognizes wha
 
 Press **Check every row**. Every row is read, and every link between the files. Then Harbor says how many rows are new, how many changed, and how many are refused, with a reason, the file and the line for each.
 
-A bad row never holds up a good one. Fix refused rows in your old system and export again, or load the rest now. The list can be downloaded as a spreadsheet to hand to someone.
+A bad row never holds up a good one. Fix refused rows in your current system and export again, or load the rest now. The list can be downloaded as a spreadsheet to hand to someone.
 
 ## 4. Load
 
