@@ -29,4 +29,10 @@ export function Ask({ title, button, save, ready = true, onClose, fields = [], c
     </Dialog>
   );
 }
-export const wrongIn = (save: { error: Error | null }) => (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
+export const wrongIn = (save: { error: Error | null; variables?: unknown }, needed: string[] = []) => (field: string) => {
+  if (!(save.error instanceof Failure) || !save.error.field) return undefined;
+  if (save.error.field === field) return save.error.message;
+  // Harbor answers with the first one. The other empty ones are marked too, so nobody finds them one by one.
+  const first = needed.includes(save.error.field) && save.variables instanceof FormData && !String(save.variables.get(save.error.field) ?? "").trim();
+  return first && needed.includes(field) && !String((save.variables as FormData).get(field) ?? "").trim() ? save.error.message : undefined;
+};

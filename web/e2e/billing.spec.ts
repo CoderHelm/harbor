@@ -127,6 +127,87 @@ for (const [who, cents, turned] of [
   });
 }
 
+// The key says that it is the same payment. A new key would be asked whether it is meant once more.
+for (const [way, cents] of [["cash", 141], ["what is on file", 142]] as const) {
+  test(`a part of one invoice paid by ${way}, whose answer was lost, is taken once`, async ({ page }) => {
+    type Account = { methods: { id: string; expired: boolean }[] };
+    const { invoices } = await get<{ invoices: { id: string; account_id: string; open_minor: number }[] }>(page, "/v1/invoices?state=open&limit=100");
+    const busy = new Set((await debts(page)).filter((d) => d.in_flight).map((d) => d.account_id));
+    const taken = async (account: string) => (await get<{ payments: { amount_minor: number; state: string }[] }>(page, `/v1/payments?account_id=${account}&limit=100`)).payments.filter((p) => p.amount_minor === cents && p.state === "paid").length;
+    let invoice: (typeof invoices)[number] | undefined;
+    for (const i of invoices.filter((x) => x.open_minor > 1000 && !busy.has(x.account_id))) {
+      if (way === "cash" || (await get<Account>(page, `/v1/billing/accounts/${i.account_id}`)).methods.some((m) => !m.expired)) { invoice = i; break; }
+    }
+    const before = await taken(invoice!.account_id), keys: (string | undefined)[] = [];
+    await page.route("**/v1/payments", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      keys.push(route.request().headers()["idempotency-key"]);
+      if (keys.length === 1) {
+        const answer = await route.fetch();
+        expect(await answer.json()).toMatchObject({ state: "paid", amount_minor: cents });
+        return route.fulfill({ status: 504, body: "" });
+      }
+      return keys.length === 2 ? route.fulfill({ status: 429, contentType: "application/json", body: '{"message":"Too Many Requests"}' }) : route.fallback();
+    });
+    await page.goto(`/invoices/${invoice!.id}`);
+    await page.getByRole("button", { name: "Take payment" }).click();
+    const dialog = page.getByRole("dialog"), press = dialog.getByRole("button", { name: /^(Record|Charge) / });
+    if (way === "cash") await dialog.getByLabel("How").selectOption("cash");
+    await dialog.getByLabel("Amount").fill(String(cents / 100));
+    for (const n of [1, 2]) {
+      await press.click();
+      await expect.poll(() => keys.length).toBe(n);
+      await expect(press).toBeEnabled();
+    }
+    const third = page.waitForResponse((r) => r.url().endsWith("/v1/payments") && r.request().method() === "POST");
+    await press.click();
+    const said = await third;
+    // What was taken comes first, whatever the form says.
+    expect(await taken(invoice!.account_id), `the third press was answered ${said.status()} ${await said.text()}`).toBe(before + 1);
+    expect(new Set(keys).size).toBe(1);
+    await expect(dialog).toBeHidden();
+  });
+}
+
+test("the same part of one invoice is taken once more only by whoever says so", async ({ page }) => {
+  const cents = 143, { invoices } = await get<{ invoices: { id: string; account_id: string; open_minor: number }[] }>(page, "/v1/invoices?state=open&limit=100");
+  const busy = new Set((await debts(page)).filter((d) => d.in_flight).map((d) => d.account_id));
+  const invoice = invoices.find((i) => i.open_minor > 1000 && !busy.has(i.account_id))!;
+  const taken = async () => (await get<{ payments: { amount_minor: number; state: string }[] }>(page, `/v1/payments?account_id=${invoice.account_id}&limit=100`)).payments.filter((p) => p.amount_minor === cents && p.state === "paid").length;
+  const before = await taken(), dialog = page.getByRole("dialog");
+  const pay = async () => {
+    await page.getByRole("button", { name: "Take payment" }).click();
+    await dialog.getByLabel("How").selectOption("cash");
+    await dialog.getByLabel("Amount").fill("1.43");
+    await dialog.getByRole("button", { name: /^Record / }).click();
+  };
+  await page.goto(`/invoices/${invoice.id}`);
+  await pay();
+  await expect(dialog).toBeHidden();
+  expect(await taken()).toBe(before + 1);
+
+  await pay();
+  await expect(page.getByRole("dialog", { name: "Taken a moment ago" })).toContainText("Nothing was taken now.");
+  expect(await taken()).toBe(before + 1);
+  await dialog.getByRole("button", { name: "Take $1.43 once more" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await taken()).toBe(before + 2);
+});
+
+test("who owes is one number on every page", async ({ page }) => {
+  // Again when somebody pays in another test between two answers.
+  await expect(async () => {
+    const { attention } = await get<{ attention: { code: string; count: number }[] }>(page, "/v1/overview");
+    const people = attention.find((a) => a.code === "owes")!.count;
+    const owed = await get<{ people: number }>(page, "/v1/billing/debts");
+    const members = await get<{ count: number }>(page, "/v1/people?standing=owes");
+    expect([owed.people, members.count]).toEqual([people, people]);
+    await page.goto("/owed");
+    await expect(page.getByText(new RegExp(`^${people} people`))).toBeVisible({ timeout: 3000 });
+  }).toPass();
+  await expect(page.getByText(/^Pays by invoice, due /).first()).toBeVisible();
+});
+
 test("a total opens to what it is made of", async ({ page }) => {
   await page.goto(`/billing/${(await billed(page)).id}`);
   await page.locator("table a, table button.opens").first().click();
@@ -149,6 +230,20 @@ test("a paid bill gives the money back or keeps it as credit, and never both", a
   await expect(page).toHaveURL(/\/payments\?open=/);
   await expect(page.getByRole("dialog").getByRole("button", { name: /^Refund / })).toBeVisible();
   await page.screenshot({ path: "shots/billing-refund.png" });
+});
+
+test("with all clubs chosen the pages of one club open with a line about each", async ({ page }) => {
+  for (const [at, says] of [["/billing", "Newest run"], ["/matching", "To look at"], ["/billing-setup", "Status"]] as const) {
+    await page.goto(at);
+    await page.evaluate(() => localStorage.removeItem("harbor-club"));
+    await page.reload();
+    const clubs = page.getByRole("table", { name: "Clubs" });
+    await expect(clubs.getByRole("columnheader", { name: says })).toBeVisible();
+    const first = clubs.locator(".opens").first(), club = await first.innerText();
+    await first.click();
+    await expect(clubs).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Club: / })).toHaveAccessibleName(`Club: ${club}. Change`);
+  }
 });
 
 test("a page to pay on that the desk closed says so, and asks for nothing", async ({ page }) => {

@@ -227,6 +227,7 @@ export const REFERENCE = [
     ] },
     { slug: "billing", name: "Billing settings", object: "BillingSettings", about: "What a club decided about its billing, and how it stands today.", routes: [
       ["readBilling", "Get the billing overview", "Returns a club's billing at a glance."],
+      ["listBillingClubs", "List the billing of every club", "Returns a line for each club, with its newest billing run and what waits there."],
       ["readBillingSettings", "Get billing settings", "Returns everything a club decided about its billing."],
       ["changeBillingSettings", "Update billing settings", "Changes a club's billing settings."],
       ["setBillingPart", "Set one part of the settings", "Adds or replaces one part of a club's billing settings. Only a person can change the payment provider."],
@@ -238,7 +239,7 @@ export const REFERENCE = [
     { slug: "payments", name: "Payments", object: "Payment", about: "Money that came in, and what was given back.", routes: [
       ["findPayments", "List payments", "Lists payments, newest first."],
       ["readPayment", "Get a payment", "Returns one payment, with what it paid for and what was refunded."],
-      ["takePayment", "Create a payment", "Takes a payment. A payment method on file is charged, and the answer says how that went. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`."],
+      ["takePayment", "Create a payment", "Takes a payment. A payment method on file is charged, and the answer says how that went. On a hosted install the answer can take a few seconds: read the payment again while it is `sent`. The same amount within ten minutes is refused with the field `again` until you send `again` as true. When you name an invoice, an earlier payment for another invoice does not count."],
       ["refundPayment", "Refund a payment", "Refunds a payment or a part of it, the way it was paid."],
       ["askAboutPayment", "Refresh a payment", "Asks the provider again what became of a payment and its refunds."],
       ["cancelPayment", "Cancel a payment", "Asks the provider to stop a payment that has no answer yet. The provider says later whether that worked."],
@@ -257,7 +258,7 @@ export const REFERENCE = [
     { slug: "card-readers", name: "Card readers", object: "Terminal", about: "The readers at a club's desk that members hold a card to.", routes: [
       ["listTerminals", "List card readers", "Lists the card readers of a club."],
       ["addTerminal", "Create a card reader", "Adds a card reader to a club."],
-      ["payAtTerminal", "Take a payment at a card reader", "Takes a payment at a card reader. The answer comes once the member has held the card to it, or a little later."],
+      ["payAtTerminal", "Take a payment at a card reader", "Takes a payment at a card reader. The answer comes once the member has held the card to it, or a little later. The same amount within ten minutes is refused with the field `again`, as when you create a payment."],
       ["removeTerminal", "Remove a card reader", "Takes a card reader out of use."],
     ] },
     { slug: "payment-methods", name: "Payment methods", object: "StoreSetup", about: "Storing a card or a bank account at the club's payment provider.", routes: [
@@ -271,7 +272,7 @@ export const REFERENCE = [
       ["useGiftCard", "Pay with a gift card", "Pays with a gift card."],
     ] },
     { slug: "debts", name: "Debts", object: "DebtNow", about: "What is due and not paid, and the steps taken to collect it.", routes: [
-      ["findDebts", "List debts", "Lists every account that owes something that is due."],
+      ["findDebts", "List debts", "Lists every account with something that is not paid, and why nothing is done about it yet when Harbor does not collect it."],
       ["chargeDebt", "Charge a debt", "Charges what is due now to the usual payment method."],
       ["promiseToPay", "Record a promise to pay", "Records that the payer promised to pay. No step is taken until that day has passed."],
       ["askToWriteOff", "Request a write off", "Asks to give up on a debt. Another person has to approve it."],
@@ -625,6 +626,11 @@ export const SAMPLES = {
   "Invoice.credit_notes": [], "Invoice.settlements": [], "Installment.amount_minor": 13020, "BillingAccount.entries": [], "BillingAccount.booking_fees": [], "BillingAccount.way_to_pay": "chosen",
   "BillingRun.kind": "bill", "BillingRun.odd": [], "BillingRun.payers": 185, "BillingRun.total_minor": 4216404, "BillingRun.net_minor": 3900094, "BillingRun.tax_minor": 316310, "BillingRun.previous_minor": 3575658,
   "Payment.refunds": [], "Payment.disputes": [], "DepositRow.payments": 0,
+  "DebtPage.count": 1, "DebtPage.people": 1, "DebtPage.companies": 0, "DebtPage.total": [{ amount_minor: 12900, currency: "USD" }],
+  "Debt.open_minor": 12900, "Debt.due_minor": 12900, "Debt.by_invoice": false, "Debt.method_expired": false, "Debt.in_flight": false, "Debt.needs_person": false, "Debt.ask_for_card": true, "Debt.promises_broken": 0, "Debt.tries": 0,
+  "PayoutRow.net_minor": 11400, "PayoutRow.problems": 0, "Matching.problems": [], "Matching.late": [], "Matching.reports": true, "Waiting.how": "cash", "Waiting.days": 1,
+  "PayoutLine.payout_ref": "demo_po_2030-01-14", "BillingOverview.left_out": [], "BillingOverview.next_month": "2030-02-01", "ClubBilling.left_out": [], "ClubBilling.missing": [], "ClubBilling.late": 0,
+  "BillingOverview.look": 0, "BillingOverview.decide": 0, "BillingOverview.unmatched": 0, "BillingOverview.unanswered": 0, "BillingOverview.needs_person": 0, "BillingOverview.write_offs": 0, "ClubBilling.look": 0, "ClubBilling.decide": 0, "ClubBilling.unmatched": 0, "ClubBilling.unanswered": 0, "ClubBilling.needs_person": 0, "ClubBilling.write_offs": 0,
   "ContentChecked.ready": false, "ContentRelease.ready": false, "ContentDraft.outdated": false, "ContentDraft.retires": false, "ContentVersion.retires": false, "ContentReleaseItem.retires": false, "ContentChange.long": false, "Content.missing": [], "Content.later": [],
   "Import.held_why": [], "NewImportFile.name": "members.csv", "SendTo.name": "members.csv", "Feed.full_late": false, "Feed.waiting": 0, "RunBy.waits_to_charge": false, "Refused.rows": 1,
   "AskNow.why": "Everything else points at a person by member number.", "AskNow.holds": "Member number, name and birth date.", "AskNow.state": "here", "AskNow.later": false, "AskNow.from_payments": false, "Asks.cannot_move": [["Passwords", "No system can read them back. Members choose a new one."]],

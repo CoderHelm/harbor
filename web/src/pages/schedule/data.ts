@@ -2,7 +2,7 @@ import { type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanst
 import { useMemo, useSyncExternalStore } from "react";
 import api, { ask as plainAsk, Failure, type Schemas } from "../../api";
 import { useKept } from "../../kept";
-import { useClub } from "../../club";
+import { useClub, useOnly } from "../../club";
 import { local } from "../../format";
 import { toast } from "../../ui";
 import { sayTime, type Session, type Timetable } from "./plan";
@@ -21,13 +21,20 @@ export type Instructor = Schemas["Instructor"];
 
 /** A schedule is always of one club. With none chosen at the top it is the last one used, or else the one with the most classes today. */
 export function useOneClub() {
+  const its = useFirstClub();
+  useOnly(its.id);
+  return its;
+}
+
+/** The same for a form that has its own choice of club, on a page about all of them. */
+export function useFirstClub() {
   const client = useQueryClient();
-  const { clubs, club, last, id, choose } = useClub();
+  const { clubs, club, last } = useClub();
   const asks = !club && !last && clubs.length > 1;
   // Asked once, so that nobody is moved to another club while they work.
   const busiest = useQuery({ queryKey: ["busiest-club"], enabled: asks, staleTime: Infinity, queryFn: async () => (await client.fetchQuery(setupQuery)).busiest_club_id ?? null });
   const one = club ?? last ?? (asks && busiest.isPending ? undefined : (clubs.find((c) => c.id === busiest.data) ?? clubs[0]));
-  return { clubs, club: one, id: one?.id ?? "", chosen: id !== "", choose };
+  return { clubs, club: one, id: one?.id ?? "" };
 }
 
 const narrow = window.matchMedia("(max-width: 820px)");

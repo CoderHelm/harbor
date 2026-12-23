@@ -53,10 +53,6 @@ A program that watches Harbor for you can ask two addresses, without signing in:
 | `/v1/health` | Which version answers |
 | `/v1/ready` | `{"ok":true}` when Harbor could read its database in the last few seconds, and `{"ok":false}` with `503` when it could not |
 
-## A page for everybody
-
-If many teams use your server, they will want to know whether it is down or only their own connection. The repository has a [status page](../infra/status/README.md) that you can put up beside Harbor, in a stack of its own. It checks each part once a minute, shows the last 90 days and what you write about incidents, and stays there when Harbor does not. Nothing makes it for you.
-
 ## The first request after a quiet time
 
 When nobody has asked for a while, AWS puts the function away, and the next request starts it again. Harbor does little at that moment: it reads its settings and connects at the first question to the database. How long this takes on AWS has not been measured yet. The log of `api` says it for your install, as `Init Duration`:
