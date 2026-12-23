@@ -10,6 +10,13 @@ import { paymentWord, Sure, useCan, useDo, WhoCan, Wrong, wrong } from "./shared
 
 const needs = ["settings.manage", "billing.write"];
 
+const WHY: Record<string, string> = {
+  older: "The database was put back to an earlier time, and payments were asked for since.",
+  elsewhere: "The database was put back from a copy, and Harbor cannot tell whether payments were asked for since.",
+  restored: "Your organization was put back to an earlier time.",
+  closed: "Your organization was closed and is open again. Payments may have come in meanwhile.",
+};
+
 /** Above every billing page while no payments are taken, because the database was put back to an earlier time. */
 export function PutBack() {
   const enabled = useMay("billing.read");
@@ -22,7 +29,7 @@ function Stopped({ of }: { of: Schemas["PutBack"] }) {
   const go = useDo((_: void, key) => signedIn(() => api.POST("/v1/billing/put-back/{id}/go-on", { headers: key, params: { path: { id: of.id } } })), () => setSure(false));
   return (
     <Now problem title="No payments are taken" action={needs.every(can) && <Button kind="main" onClick={() => setSure(true)}>Take payments again</Button>}>
-      <p>{of.why === "older" ? "The database was put back to an earlier time, and payments were asked for since." : "The database was put back from a copy, and Harbor cannot tell whether payments were asked for since."} Nobody is charged until somebody has looked at this.</p>
+      <p>{WHY[of.why]} Nobody is charged until somebody has looked at this.</p>
       {of.before_first && <p>This copy is from before Harbor began to keep a list of what it asks for. Payments from before that are not on the list, so look at the payment provider for everything that was taken since the time of the copy.</p>}
       {!of.all_known && !of.before_first && <p>Harbor cannot list all of them. Look at the payment provider for what was taken since the time of the copy.</p>}
       {of.open > 0 && <p>{of.open === 1 ? "One payment or refund has" : `${count(of.open)} payments and refunds have`} no answer yet. Harbor sends none of them again, and charges these people nothing else until somebody has said what became of each. <Link className="link" to="/billing/put-back">See the list</Link></p>}

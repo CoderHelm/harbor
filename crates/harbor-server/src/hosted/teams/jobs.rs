@@ -35,7 +35,11 @@ impl Teams {
         let files = &self.parts.main.files;
         // No file means the job was already done.
         let Some(job) = files.get(key).await? else { return forget(self.main(), key).await };
-        let Some(team) = self.of_job(key).await? else {
+        let team = match self.of_job(key).await? {
+            None => self.answer_while_closed(key, &job).await?,
+            open => open,
+        };
+        let Some(team) = team else {
             let id = key.split('/').nth(1).and_then(|p| Uuid::parse_str(p).ok());
             let state: Option<(String,)> = sqlx::query_as("SELECT state FROM platform.team WHERE id = $1").bind(id).fetch_optional(self.main()).await?;
             if let (Some(id), Some("open")) = (id, state.as_ref().map(|s| s.0.as_str())) {

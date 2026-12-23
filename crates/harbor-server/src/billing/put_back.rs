@@ -72,9 +72,9 @@ struct Asked {
     terminal_id: Option<Uuid>,
 }
 
-/// Whether this Harbor keeps marks. The demo takes no real money, and neither does a team yet.
+/// Whether this Harbor keeps marks. The demo takes no real money, and neither do invented people.
 fn watched(app: &App) -> bool {
-    app.place.is_none() && app.team.is_none()
+    app.place.is_none() && app.team.as_ref().is_none_or(|t| !t.invents())
 }
 
 /// Asking what became of a charge can send it again, so that counts too.
@@ -183,6 +183,16 @@ async fn put_open_on_the_list(tx: &mut PgConnection, put_back: Uuid, asking: Opt
            'currency', currency, 'asked_at', created_at, 'refund_of', payment_id, 'owes_less', owes_less) FROM open
          ON CONFLICT (id) DO UPDATE SET put_back_id = excluded.put_back_id, was_open = true, state = 'waiting'";
     sqlx::query(refunds).bind(put_back).bind(PRETEND).bind(asking).execute(tx).await?;
+    Ok(())
+}
+
+/// Lets payments wait for a person after something that Harbor itself did, if there ever was a payment provider.
+pub(crate) async fn wait(db: &mut PgConnection, why: &str) -> Result<()> {
+    let id = Uuid::now_v7();
+    let sql = "INSERT INTO billing.put_back (id, why, knows_until) SELECT $1, $2, (SELECT max(occurred_at) FROM platform.audit_log) WHERE EXISTS (SELECT 1 FROM billing.provider_account WHERE provider <> $3) ON CONFLICT DO NOTHING";
+    if sqlx::query(sql).bind(id).bind(why).bind(PRETEND).execute(&mut *db).await?.rows_affected() == 1 {
+        put_open_on_the_list(db, id, None).await?;
+    }
     Ok(())
 }
 

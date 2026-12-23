@@ -10,7 +10,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    About, Answer, ByNumber, Charge, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage,
+    About, Account, Answer, ByNumber, Charge, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage,
     hmac_sha256, same, send, text,
 };
 use crate::files::Files;
@@ -28,6 +28,8 @@ pub struct Stripe<'a> {
     pub http: reqwest::Client,
     pub host: String,
     pub files: &'a Files,
+    /// On a server with many teams a notice is read again at Stripe, with the keys of the team.
+    pub team: bool,
 }
 
 /// Where money was asked for, kept from before the first request. Accounts of one organization can share payers and
@@ -259,6 +261,16 @@ pub fn place(reference: Uuid) -> String {
 }
 
 impl Stripe<'_> {
+    /// The account these keys belong to.
+    pub async fn whose(&self) -> Result<Account, Answer> {
+        let reply = self.get("/account", &[]).await?;
+        match (reply.status, text(&reply.body, "/id")) {
+            (200, Some(reference)) => Ok(Account { reference, live: self.keys.api_key.contains("_live_") }),
+            (200, None) => Err(Answer::Unknown { why: "Stripe did not say whose keys these are.".into() }),
+            _ => Err(trouble(&reply)),
+        }
+    }
+
     async fn post(&self, path: &str, form: &Form, key: String) -> Result<Reply, Answer> {
         send(
             self.http
@@ -578,11 +590,29 @@ impl Provider for Stripe<'_> {
         if !signed(header, body, &self.keys.notice_secret, Utc::now().timestamp()) {
             return Answer::Refused { why: "The signature is not right.".into() };
         }
-        let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::Refused { why: "The notice could not be read.".into() } };
+        let Ok(mut v) = serde_json::from_slice::<Value>(body) else { return Answer::Refused { why: "The notice could not be read.".into() } };
+        if self.team {
+            // It names no account, so it counts only as Stripe tells it to these keys.
+            let Some(id) = text(&v, "/id").filter(|id| id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')) else {
+                return Answer::Refused { why: "The notice has no id.".into() };
+            };
+            match self.get(&format!("/events/{id}"), &[]).await {
+                Ok(reply) if reply.status == 200 => v = reply.body,
+                Ok(reply) => return trouble(&reply),
+                Err(answer) => return answer,
+            }
+        }
         let (Some(id), Some(kind)) = (text(&v, "/id"), text(&v, "/type")) else { return Answer::Refused { why: "The notice has no id.".into() } };
         or(self.about(&kind, v.pointer("/data/object").unwrap_or(&Value::Null)).await, |about| {
             Answer::Notices(vec![Notice { id, kind, about, seen: Default::default() }])
         })
+    }
+
+    async fn works(&self) -> Answer {
+        match self.whose().await {
+            Ok(account) => Answer::Works { note: format!("Stripe knows the account {}.", account.reference), account: Some(account) },
+            Err(answer) => answer,
+        }
     }
 }
 
