@@ -92,7 +92,7 @@ pub async fn grant(pool: &PgPool, user: &str) {
         if let Err(e) = sqlx::raw_sql(AssertSqlSafe(one.to_string())).execute(pool).await {
             // Only something that a later change brings may be missing.
             let code = e.as_database_error().and_then(|d| d.code()).unwrap_or_default().to_string();
-            assert!(["42P01", "3F000"].contains(&code.as_str()), "{one}: {e}");
+            assert!(["42P01", "3F000", "42883"].contains(&code.as_str()), "{one}: {e}");
         }
     }
 }

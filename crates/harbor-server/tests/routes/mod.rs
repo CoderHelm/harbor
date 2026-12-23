@@ -5,6 +5,7 @@ mod billing;
 mod content;
 mod memberships;
 mod moves;
+mod payments;
 mod schedule;
 
 use serde_json::Value;
@@ -50,7 +51,10 @@ pub enum Where {
 pub type Route = (&'static str, Asks, Value);
 
 pub fn all() -> Vec<Route> {
-    [back_office::routes(), billing::routes(), content::routes(), memberships::routes(), moves::routes(), schedule::routes()].into_iter().flatten().collect()
+    [back_office::routes(), billing::routes(), content::routes(), memberships::routes(), moves::routes(), payments::routes(), schedule::routes()]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 fn none() -> Value {

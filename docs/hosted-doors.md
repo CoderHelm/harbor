@@ -37,6 +37,9 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Plans, prices, pages and images | The records are in the team's own database, and the files under its own name. What anybody may read is given out only at the address of the team that published it | `what_a_team_publishes_is_shown_only_at_its_own_address` |
 | Job | The team is in the name of its file | `links_files_jobs_events_and_exports_stay_in_their_team`, `a_team_has_so_many_jobs_at_once_and_the_others_wait` |
 | Work of the clock | One job for each open team. What a team publishes for a later day begins in its own database | `what_a_team_publishes_is_shown_only_at_its_own_address` |
+| Regular work on payments | Part of that one job for each team, in its own database: pages payers have open, card readers, and cards that are looked up before a switch | `the_regular_work_on_payments_is_done_for_each_team` |
+| Old payments, exceptions of a switch and card readers | The records are in the team's own database, and the clubs they belong to as well | `old_payments_exceptions_and_card_readers_stay_in_their_team` |
+| Link to pay or to add a card | Its secret is in the team's own database, and it leads to that team's own address, whoever asks for it | `a_link_leads_to_the_address_of_its_own_team`, and `old_payments_exceptions_and_card_readers_stay_in_their_team` for the secret |
 | Event | Written to the team's own table, and says the team when it leaves | `links_files_jobs_events_and_exports_stay_in_their_team` |
 | Moving a club here | The move, the files it brings and the picture of the club from before the switch are in that team's database and files. Deliveries come through the API of the team. The folder `incoming` that an install for one organization has is not looked at | `links_files_jobs_events_and_exports_stay_in_their_team` |
 | Export and copy | Made from one database, into that team's files | The same test |
@@ -55,7 +58,7 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Copy and restore | A copy is found only under the team it was made of, only one program reaches copies, and a restore opens the databases of that team alone. Staff, roles and keys stay as they are now | `one_team_is_put_back_and_the_others_are_not_touched`, `a_copy_that_is_not_whole_changes_nothing`, and in `infra/test/template.test.mjs` "only the program that looks after teams reaches the copies of them" |
 | Support | Only while an administrator lets it in, to read, and every visit is in the team's activity | `support_comes_in_only_when_let_in_and_can_change_nothing` |
 | Whoever runs the server | A command that shows names, versions, sizes and last use | `a_closed_team_is_closed_and_can_be_opened_again` |
-| Payment providers | None can be switched on, a team's files have no place for a question to one, and the function that calls them is not made on such a server | `no_payment_provider_can_be_switched_on_for_a_team`, and in `infra/test/template.test.mjs` "a demo has nothing that could reach a payment provider" for the condition both share |
+| Payment providers | None can be switched on, a team's files have no place for a question to one, and the function that calls them is not made on such a server. A notice from one is refused before anything is looked up, in the same words for every account | `no_payment_provider_can_be_switched_on_for_a_team`, and in `infra/test/template.test.mjs` "a demo has nothing that could reach a payment provider" for the condition both share |
 | An install for one organization | Has none of these routes | `an_install_for_one_team_has_none_of_it` |
 
 ## One person in two teams

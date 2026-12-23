@@ -20,6 +20,9 @@ pub struct Problem {
     pub field: Option<String>,
 }
 
+/// Said when somebody else held a row for too long.
+pub const BUSY: &str = "Somebody is working on this right now. Nothing was changed. Try again in a moment.";
+
 #[derive(Debug)]
 pub enum Error {
     Told(Box<Problem>),
@@ -79,6 +82,17 @@ impl Error {
     }
 }
 
+impl Error {
+    /// A statement was older than a change of the database. Its transaction was not saved, and another connection can do it.
+    pub(crate) fn old_plan(&self) -> bool {
+        matches!(self, Error::Broken(e) if e.chain().any(|e| e.downcast_ref::<sqlx::Error>().is_some_and(crate::db::old_plan)))
+    }
+}
+
+/// Marks the answer to a request that another connection may do.
+#[derive(Clone, Copy)]
+pub(crate) struct OldPlan;
+
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -91,8 +105,10 @@ impl std::fmt::Display for Error {
 impl From<sqlx::Error> for Error {
     fn from(e: sqlx::Error) -> Self {
         // The database's own guard, whichever change ran into it.
-        if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("HB001") {
-            return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first.");
+        match e.as_database_error().and_then(|d| d.code()).as_deref() {
+            Some("HB001") => return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first."),
+            Some("55P03") => return Error::conflict(BUSY),
+            _ => {}
         }
         // Limits a team can run into on a server that holds many.
         match e.as_database_error().and_then(|d| d.code()).as_deref() {
@@ -137,6 +153,7 @@ impl From<Error> for anyhow::Error {
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
+        let old = self.old_plan();
         let problem = match self {
             Error::Told(p) => *p,
             Error::Broken(e) => {
@@ -145,6 +162,10 @@ impl IntoResponse for Error {
             }
         };
         let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response()
+        let mut answer = (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response();
+        if old {
+            answer.extensions_mut().insert(OldPlan);
+        }
+        answer
     }
 }

@@ -267,6 +267,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       HARBOR_EDGE_KEY: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] },
       HARBOR_SIGN_UP: when("HoldsMany", ref("SignUp")), HARBOR_TERMS: when("HoldsMany", ref("Terms")),
       HARBOR_MAY_CALL: sub(`https://${bucketName("files")}.s3.\${AWS::Region}.amazonaws.com`),
+      HARBOR_URL: withAddress("https://${Address}"),
       HARBOR_SIGN_IN: when("HoldsMany", "{}", withAddress(`{"password":{"authorize_url":"${signInPage}/oauth2/authorize","client_id":"\${SignInClient}",`
         + `"sign_out_url":"${signInPage}/logout?client_id=\${SignInClient}&logout_uri=https%3A%2F%2F\${Address}%2Fsign-in",`
         + `"add_passkey_url":"${signInPage}/passkeys/add?client_id=\${SignInClient}&redirect_uri=https%3A%2F%2F\${Address}%2Fsign-in"},"first_admin":"\${AdminEmail}"}`)),
@@ -336,11 +337,14 @@ export function template({ version, files, source, helper, updater, mailer }) {
     // A deleted secret keeps its name for a month, so each stack has its own.
     Name: { "Fn::Join": ["-", [sub(`${NAME}-payments`), { "Fn::Select": [0, { "Fn::Split": ["-", { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] }] }] }]] }, Description: "Keys of the payment providers Harbor charges through. The Harbor docs show the shape.", SecretString: "{}", Tags: tags,
   }, { ...clubOnly, DeletionPolicy: "Delete", UpdateReplacePolicy: "Retain" });
+  // Somebody may stand at a card reader for some minutes.
   fn("Teller", "payments", {
-    ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), ...clubOnly, Timeout: 60, MemorySize: 256, DependsOn: "Release",
+    ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), ...clubOnly, Timeout: 240, MemorySize: 256, DependsOn: "Release",
     statements: [
       inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")), pretends,
-      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
+      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")),
+      // What it wrote down before it asked, so that a question that comes twice is known as one.
+      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/begun/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
     ],
   });
   fn("Updater", "updater", {
