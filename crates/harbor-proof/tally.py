@@ -17,7 +17,7 @@ TEST = re.compile(r"^#\[(?:tokio::)?test(?:\([^\n]*\))?\]\n(?:#\[[^\n]*\]\n|///[
 
 # Told by a job of their own, which nothing waits for: Harbor does not do yet what they ask for. A name
 # goes from here, and into a job of the matrix, in the change that mends it.
-NOT_YET = ("settlement",)
+NOT_YET = ("settlement", "billed_again")
 
 
 def meant_for(path, part, story):

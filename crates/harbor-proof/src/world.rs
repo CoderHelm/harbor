@@ -532,12 +532,20 @@ impl World {
 
     /// Loads a folder with the command line tool.
     pub(crate) async fn bring(&self, files: Vec<(&'static str, String)>) -> Result<()> {
+        self.bring_with(files, false).await.map(drop)
+    }
+
+    /// The same, and it can replace what was changed in Harbor since. Gives what the tool said.
+    pub(crate) async fn bring_with(&self, files: Vec<(&'static str, String)>, overwrite: bool) -> Result<String> {
         let folder = self.files.path().join(format!("bring-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir(&folder).with_context(|| format!("making {}", folder.display()))?;
         for (file, text) in files {
             std::fs::write(folder.join(file), text).with_context(|| format!("writing {file}"))?;
         }
-        self.command(&["import", "run", &folder.to_string_lossy()]).await.map(drop)
+        let (folder, mut what) = (folder.to_string_lossy(), vec!["import", "run"]);
+        what.extend(overwrite.then_some("--overwrite"));
+        what.push(&folder);
+        self.command(&what).await
     }
 
     /// Brings the club in, as somebody would at the start.
