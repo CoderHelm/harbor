@@ -125,9 +125,9 @@ pub struct DeskPayment {
     pub amount_minor: i64,
     /// The bill it is for. The oldest ones when left out.
     pub invoice_id: Option<Uuid>,
-    /// What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
+    /// What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken. Not looked at with an invoice.
     pub owed_minor: Option<i64>,
-    /// Take the same amount although it was taken from them in the last ten minutes. With an invoice, one for another invoice does not count.
+    /// Take the same amount although it was taken from them in the last ten minutes. Not needed with an invoice.
     #[serde(default)]
     pub again: bool,
     /// Take more than they owe. The rest becomes account credit.
@@ -162,8 +162,9 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     let actor = caller.actor();
     let at = settings::club(tx, club).await?;
-    let meant = payments::Meant { bill: body.invoice_id, amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again };
-    payments::as_seen(tx, &payer, &meant).await?;
+    if body.invoice_id.is_none() {
+        payments::as_seen(tx, &payer, &payments::Meant { amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again }).await?;
+    }
     payments::not_too_much(tx, &at, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
     let account = provider_account(tx, account).await?;
     let payment = Uuid::now_v7();
