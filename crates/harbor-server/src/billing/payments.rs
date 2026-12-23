@@ -1667,7 +1667,7 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
                 state,
                 reason: reason.as_deref(),
                 code: code.as_deref().unwrap_or("disputed"),
-                answer_by: *answer_by,
+                answer_by: answer_by.filter(|_| false),
                 by: None,
             };
             if *amount_minor <= 0 {
