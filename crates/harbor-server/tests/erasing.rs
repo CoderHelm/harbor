@@ -307,6 +307,9 @@ async fn records_that_became_one_go_together(pool: PgPool) {
     let left: i64 =
         sqlx::query_scalar("SELECT count(*) FROM people.person_contact WHERE person_id = ANY($1)").bind([p.ada, twin]).fetch_one(&db).await.unwrap();
     assert_eq!(left, 0);
+    // An import is stopped by what either record was known by.
+    let known: i64 = sqlx::query_scalar("SELECT count(*) FROM privacy.print WHERE kind = 'email'").fetch_one(&db).await.unwrap();
+    assert_eq!(known, 2, "the print of the record that came last is missing");
 
     // After it, nobody becomes one with somebody who was erased.
     let new = person(&db, p.club, "Ada", "1985-02-03").await;

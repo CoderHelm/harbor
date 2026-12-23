@@ -452,6 +452,10 @@ pub async fn run(app: &App, erasure: Uuid) -> Result<()> {
 }
 
 async fn now(app: &App, erasure: Uuid) -> Result<()> {
+    now_or_again(app, erasure, 5).await
+}
+
+async fn now_or_again(app: &App, erasure: Uuid, left: u8) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let person: Option<(Uuid, Value, bool)> = sqlx::query_as(
         "SELECT person_id, agreed_by, again FROM privacy.erasure WHERE id = $1 AND agreed_at IS NOT NULL AND done_at IS NULL AND stopped_at IS NULL FOR UPDATE",
@@ -464,6 +468,15 @@ async fn now(app: &App, erasure: Uuid) -> Result<()> {
         // In the order everything else in Harbor takes them.
         sqlx::query("SELECT 1 FROM billing.account WHERE person_id = ANY($1) ORDER BY id FOR UPDATE").bind(&ids).execute(&mut *tx).await?;
         sqlx::query("SELECT 1 FROM people.person WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&ids).execute(&mut *tx).await?;
+        // Another record may have become one with theirs while this waited. What is kept and asked below is about
+        // all of them, so it begins again. Whoever still changes them after that is tried again the next day.
+        if self::ids(&mut tx, person).await? != ids {
+            tx.rollback().await?;
+            if left == 0 {
+                return Err(Error::conflict("Their records are being changed. Try again in a moment."));
+            }
+            return Box::pin(now_or_again(app, erasure, left - 1)).await;
+        }
         let stops = stops(&mut tx, &ids).await?;
         if !stops.is_empty() && !again {
             // Something changed since it was agreed to. The page says what, and it is tried again each day.
