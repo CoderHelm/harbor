@@ -113,8 +113,14 @@ async fn a_payment_is_late_only_where_payouts_are_reported(pool: PgPool) {
     assert_eq!((before["reports"].as_bool(), before["late"].as_array().map(Vec::len)), (Some(false), Some(0)), "{before}");
 
     let (a, b) = (w.last(0).await.2, w.last(1).await.2);
-    let line =
-        |n: &str, provider_ref: Option<String>| PayoutLine { line_ref: n.into(), kind: "payment".into(), provider_ref, gross_minor: 12_900, fee_minor: 345 };
+    let line = |n: &str, provider_ref: Option<String>| PayoutLine {
+        line_ref: n.into(),
+        kind: "payment".into(),
+        provider_ref,
+        payment_ref: None,
+        gross_minor: 12_900,
+        fee_minor: 345,
+    };
     let lines = vec![line("1", a), line("2", b)];
     let net_minor = lines.iter().map(|l| l.gross_minor - l.fee_minor).sum();
     let payout = Payout { provider_ref: "po_1".into(), arrived_on: today() - Days::new(8), net_minor, currency: "USD".into(), lines };
