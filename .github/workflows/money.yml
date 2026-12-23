@@ -157,7 +157,7 @@ jobs:
       - run: crates/harbor-proof/run.sh
         env:
           PROOF_PATH: ${{ matrix.path }}
-          PROOF_PARTS: settlement billed_again
+          PROOF_PARTS: settlement billed_again stopped
 
   memberships:
     name: Memberships

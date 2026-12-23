@@ -130,8 +130,9 @@ prove companies "$@"
 prove waiting "$@"
 prove changed "$@"
 prove crossed "$@"
-# These two are only told when they are named. tally.py says why.
+# These are only told when they are named. tally.py says why.
 prove settlement "$@"
+prove stopped "$@"
 prove billed_again "$@"
 prove worlds "$@"
 prove beside "$@"

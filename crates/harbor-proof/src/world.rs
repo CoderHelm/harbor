@@ -1052,6 +1052,13 @@ impl World {
         Ok(())
     }
 
+    /// Takes a bill off again that is for no membership, such as a locker.
+    pub async fn credit_locker(&mut self, n: usize, invoice: &str, amount: i64) -> Result<()> {
+        self.post_as(FINANCE, &format!("/v1/invoices/{invoice}/credit"), json!({ "reason": "Agreed with the manager" })).await?.done()?;
+        self.told[n].owed_besides -= amount;
+        Ok(())
+    }
+
     pub async fn pays_by_invoice(&mut self, n: usize) -> Result<()> {
         let path = format!("/v1/billing/accounts/{}", self.account(n));
         let version = number(&self.get(&path).await?, "/version");
@@ -1101,12 +1108,12 @@ impl World {
         Ok(said)
     }
 
-    /// Staff take cash for one bill, and say that they know of a charge without an answer.
-    pub async fn cash_all_the_same(&mut self, n: usize, amount: i64, bill: &str) -> Result<()> {
+    /// Staff take cash for one bill, and say that they know of a charge without an answer. Gives what they are told.
+    pub async fn cash_all_the_same(&mut self, n: usize, amount: i64, bill: &str) -> Result<Value> {
         let also = json!({ "how": "cash", "invoice_id": bill, "even_if_open": true });
-        self.charge_also(n, amount, &Self::fresh_key().1, also).await?.done()?;
+        let said = self.charge_also(n, amount, &Self::fresh_key().1, also).await?.done()?;
         self.told[n].hand_in += amount;
-        Ok(())
+        Ok(said)
     }
 
     /// Puts a card reader on the desk and gives Harbor's id of it.

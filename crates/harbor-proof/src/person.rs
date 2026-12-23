@@ -39,6 +39,11 @@ impl Press {
         Self::new(format!("/v1/payments/{payment}/refunds"), json!({ "reason": "Asked at the desk", "owes_less": false, "amount_minor": amount }))
     }
 
+    /// They looked in the provider's own records, and say that it is not there.
+    pub fn let_go(payment: &str) -> Self {
+        Self::new(format!("/v1/payments/{payment}/let-go"), json!({ "looked_there": true, "reason": "It is not in the provider's records" }))
+    }
+
     pub fn cash(account: &str, amount: i64) -> Self {
         Self::new("/v1/payments".into(), json!({ "account_id": account, "amount_minor": amount, "how": "cash" }))
     }

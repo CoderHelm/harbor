@@ -100,6 +100,10 @@ name = "settlement"
 required-features = ["stories"]
 
 [[test]]
+name = "stopped"
+required-features = ["stories"]
+
+[[test]]
 name = "worlds"
 required-features = ["stories"]
 
