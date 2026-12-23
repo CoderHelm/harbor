@@ -13425,6 +13425,59 @@
         }
       }
     },
+    "/v1/plans-for-sale": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "The plans of a club on a day, with their published prices.",
+        "operationId": "listPlansForSale",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "on",
+            "in": "query",
+            "description": "The day it begins. Leave out for today.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PlanForSale"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/price-increases": {
       "get": {
         "tags": [
@@ -13774,6 +13827,145 @@
             }
           },
           "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prices-for-new-members": {
+      "get": {
+        "tags": [
+          "Content"
+        ],
+        "summary": "The draft prices for new members, with where each number comes from.",
+        "operationId": "listPricesForNewMembers",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Leave out for every club you look after.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewMemberPrices"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prices-for-new-members/publish": {
+      "post": {
+        "tags": [
+          "Content"
+        ],
+        "summary": "Publish these draft prices together, all of them or none. They count at once, for new members only.\nIt is your approval of each one that nobody has approved yet, so it is refused for one you changed yourself.",
+        "operationId": "publishPricesForNewMembers",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishNewMemberPrices"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewMemberPrices"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prices-for-new-members/step": {
+      "get": {
+        "tags": [
+          "Content"
+        ],
+        "summary": "How many plans have a price for new members, in words and numbers, and which have none.",
+        "operationId": "readPricesForNewMembersStep",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Leave out for every club you look after.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewMemberPricesStep"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -18097,6 +18289,25 @@
               "null"
             ],
             "description": "`lead`, `assistant` or `cover`. Lead when it is left out."
+          }
+        }
+      },
+      "AtFirst": {
+        "type": "object",
+        "description": "A lower price at the beginning.",
+        "required": [
+          "until",
+          "price_minor"
+        ],
+        "properties": {
+          "price_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "until": {
+            "type": "string",
+            "format": "date",
+            "description": "Its last day."
           }
         }
       },
@@ -22887,6 +23098,24 @@
           }
         }
       },
+      "DraftLookedAt": {
+        "type": "object",
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version you looked at. A draft that changed since is not published."
+          }
+        }
+      },
       "Effect": {
         "type": "object",
         "description": "Exactly what a change would do.",
@@ -22952,6 +23181,17 @@
             "type": "integer",
             "format": "int64",
             "description": "The same for days that another system billed. Harbor does not give this back or take it by itself."
+          },
+          "plan_price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanPrice",
+                "description": "The published price it takes, when it takes one. Send it back as `shown` to save."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "set_aside": {
             "type": "array",
@@ -24703,7 +24943,8 @@
           "price_minor",
           "code",
           "reason",
-          "for_a_while"
+          "for_a_while",
+          "versions"
         ],
         "properties": {
           "approved_by": {
@@ -24743,6 +24984,14 @@
               "null"
             ],
             "format": "date"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The published versions it was taken from, the plan's own price first."
           }
         }
       },
@@ -29135,6 +29384,189 @@
           }
         }
       },
+      "NewMemberPrice": {
+        "type": "object",
+        "description": "A draft price that nobody can buy at yet.",
+        "required": [
+          "id",
+          "version",
+          "plan_id",
+          "plan",
+          "billing_cadence",
+          "club_id",
+          "club",
+          "amount_minor",
+          "currency",
+          "status",
+          "members",
+          "others",
+          "pay_else",
+          "may_change"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "billing_cadence": {
+            "type": "string"
+          },
+          "changed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who changed it last, when somebody has."
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "may_change": {
+            "type": "boolean"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "not_publish": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why you cannot publish it, in words. Missing when you can."
+          },
+          "others": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaidByOthers"
+            },
+            "description": "What the members who do not pay this amount pay, the most common first. Ten at most."
+          },
+          "pay_else": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many do not pay this amount."
+          },
+          "plan": {
+            "type": "string"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PriceSource",
+                "description": "Where the number came from. Missing when nobody pays for the plan in this currency any more."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/ContentStatus"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the draft, to send back when you change or publish it."
+          }
+        }
+      },
+      "NewMemberPrices": {
+        "type": "object",
+        "required": [
+          "step",
+          "prices",
+          "no_draft",
+          "no_members"
+        ],
+        "properties": {
+          "no_draft": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoPriceYet"
+            }
+          },
+          "no_members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Plans for sale that have neither members nor a price, so there was no number to take."
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewMemberPrice"
+            }
+          },
+          "step": {
+            "$ref": "#/components/schemas/NewMemberPricesStep"
+          }
+        }
+      },
+      "NewMemberPricesStep": {
+        "type": "object",
+        "description": "How far the prices for new members are, for a page that lists the steps of a move.",
+        "required": [
+          "text",
+          "published",
+          "total",
+          "done",
+          "without",
+          "page"
+        ],
+        "properties": {
+          "done": {
+            "type": "boolean",
+            "description": "Whether each of them has a price, or had its draft thrown away on purpose."
+          },
+          "page": {
+            "type": "string",
+            "description": "The page to do it on."
+          },
+          "published": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "text": {
+            "type": "string",
+            "description": "Such as \"Prices for new members: 14 of 16 published.\""
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Plans with members, counted once for each club."
+          },
+          "warning": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to say before a switch. Missing when every plan has its price. It is no reason to stop."
+          },
+          "without": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanWithoutPrice"
+            }
+          }
+        }
+      },
       "NewMembership": {
         "allOf": [
           {
@@ -29168,6 +29600,13 @@
                 "type": "string",
                 "format": "uuid"
               },
+              "code": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The code of an offer."
+              },
               "covers": {
                 "type": "array",
                 "items": {
@@ -29193,6 +29632,17 @@
               "reason": {
                 "type": "string",
                 "description": "Why they join, or how they found the club. Needed to save."
+              },
+              "shown": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PlanPrice",
+                    "description": "The `plan_price` its preview gave. Needed to save, unless the price is set by hand."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "starts_on": {
                 "type": [
@@ -30069,6 +30519,41 @@
           "total_minor": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "NoPriceYet": {
+        "type": "object",
+        "description": "A plan with members at a club, and no price and no draft for it.",
+        "required": [
+          "plan_id",
+          "plan",
+          "club_id",
+          "club",
+          "members",
+          "why"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "why": {
+            "type": "string"
           }
         }
       },
@@ -31259,6 +31744,27 @@
           },
           "number": {
             "type": "string"
+          }
+        }
+      },
+      "PaidByOthers": {
+        "type": "object",
+        "required": [
+          "amount_minor",
+          "currency",
+          "members"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -33035,6 +33541,134 @@
           }
         }
       },
+      "PlanForSale": {
+        "type": "object",
+        "description": "A plan somebody can join on, or why they cannot.",
+        "required": [
+          "id",
+          "name",
+          "billing_cadence",
+          "people_covered"
+        ],
+        "properties": {
+          "billing_cadence": {
+            "type": "string"
+          },
+          "commitment_months": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "people_covered": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanPrice",
+                "description": "What it costs somebody nothing is known about. An offer may make it less."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it cannot be sold, when it has no price."
+          }
+        }
+      },
+      "PlanPrice": {
+        "type": "object",
+        "description": "What a plan costs somebody at a club from a day on, as it was published. The preview shows it, and\nsaving sends it back, so that nobody is charged a price that was not on the screen.",
+        "required": [
+          "on",
+          "price_minor",
+          "currency",
+          "at_first",
+          "offers",
+          "lasting",
+          "versions"
+        ],
+        "properties": {
+          "at_first": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AtFirst"
+            },
+            "description": "One after another, from `on`."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "lasting": {
+            "type": "boolean",
+            "description": "Whether one of them stays."
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The offers it is lower for."
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The price of a period, once it is no longer lower for a while."
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The published versions it was taken from, the plan's own price first."
+          }
+        }
+      },
+      "PlanWithoutPrice": {
+        "type": "object",
+        "required": [
+          "plan_id",
+          "plan",
+          "clubs"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the clubs where it has members and no published price."
+          },
+          "plan": {
+            "type": "string"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Planned": {
         "type": "object",
         "required": [
@@ -33124,6 +33758,35 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "PriceSource": {
+        "type": "object",
+        "description": "Where the number of a draft comes from.",
+        "required": [
+          "amount_minor",
+          "from",
+          "members",
+          "of"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "from": {
+            "type": "string",
+            "description": "`newest` is what most of the last members to join pay, and `most` what most members pay."
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them pay it."
+          },
+          "of": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -33745,6 +34408,20 @@
           }
         }
       },
+      "PublishNewMemberPrices": {
+        "type": "object",
+        "required": [
+          "prices"
+        ],
+        "properties": {
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftLookedAt"
+            }
+          }
+        }
+      },
       "PublishReview": {
         "type": "object",
         "required": [
@@ -34005,6 +34682,7 @@
           "starts_on",
           "currency",
           "price_minor",
+          "plan_price",
           "first_minor",
           "company_minor",
           "outlook",
@@ -34054,14 +34732,6 @@
             ],
             "format": "date"
           },
-          "list_minor": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The plan's own price, to see a price set by hand against."
-          },
           "notice_days": {
             "type": "integer",
             "format": "int32",
@@ -34072,6 +34742,10 @@
           },
           "plan": {
             "type": "string"
+          },
+          "plan_price": {
+            "$ref": "#/components/schemas/PlanPrice",
+            "description": "The plan's published price, also to see a price set by hand against. Send it back as `shown` to save."
           },
           "price_minor": {
             "type": "integer",
@@ -39542,6 +40216,13 @@
                   "plan_id"
                 ],
                 "properties": {
+                  "code": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The code of an offer."
+                  },
                   "keep": {
                     "type": [
                       "array",
@@ -39556,6 +40237,17 @@
                   "plan_id": {
                     "type": "string",
                     "format": "uuid"
+                  },
+                  "shown": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/PlanPrice",
+                        "description": "The `plan_price` its preview gave. Needed to save, unless the price is set by hand."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               },
@@ -39599,6 +40291,21 @@
                 ],
                 "format": "int64",
                 "description": "Leave out to keep the price, or for the new club's own when its currency is another one."
+              },
+              "shown": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PlanPrice",
+                    "description": "The `plan_price` its preview gave. Needed to save when the new club's price is taken."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "take_price": {
+                "type": "boolean",
+                "description": "Take the price the plan has at the new club."
               }
             }
           },
