@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use adyen_help::{ACCOUNT, files, item, moved};
 use axum::http::StatusCode;
-use billing_help::{World, paid, world};
+use billing_help::{World, away_after_the_answer, back_again, paid, world};
 use common::app;
 use harbor::billing::provider::{About, Answer, Ask, Charge, Outcome, RefundOutcome, What, answer};
 use harbor::billing::{debts, payments, runs};
@@ -658,5 +658,40 @@ async fn a_change_of_the_database_under_a_server_at_work_costs_nobody_a_charge(p
     new_shape(&pool, "address").await;
     payments::send(&w.app, *ask).await.unwrap();
     assert_eq!((w.provider_took().await, w.owes(0).await, tries(&w).await), (9_000, 0, 3));
+    w.sound().await;
+}
+
+/// Two members with a debt, whose cards work again.
+async fn in_debt(pool: PgPool) -> (World, Vec<String>) {
+    let w = world(app(pool), &["declined", "declined"]).await;
+    w.billed().await;
+    sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_good_' || id").execute(&w.pool).await.unwrap();
+    let debts: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.debt_case WHERE state = 'open' ORDER BY array_position($1::uuid[], account_id)")
+        .bind(&w.accounts)
+        .fetch_all(&w.pool)
+        .await
+        .unwrap();
+    let buttons = debts.iter().map(|d| format!("/v1/billing/debts/{d}/charge")).collect();
+    (w, buttons)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_button_of_a_debt_never_calls_a_charge_nothing(pool: PgPool) {
+    let (w, buttons) = in_debt(pool).await;
+    // The answer cannot be written down.
+    cannot_write(&w.pool, "billing.payment").await;
+    let said = w.ask("POST", &buttons[0], json!({})).await;
+    assert!(said.status == StatusCode::OK && said.body["debt"].is_object(), "{} {}", said.status, said.body);
+    assert_eq!(w.ask("POST", &buttons[0], json!({})).await.status, StatusCode::CONFLICT);
+    can_write(&w.pool, "billing.payment").await;
+    payments::loose_ends(&w.app, w.club, None).await.unwrap();
+    assert_eq!((w.owes(0).await, w.credit(0).await, w.provider_took().await), (0, 0, PRICE));
+    // It is written down, and only the last look at the debt fails.
+    away_after_the_answer(&w.pool, "debt_case").await;
+    let said = w.ask("POST", &buttons[1], json!({})).await;
+    back_again(&w.pool, "debt_case").await;
+    assert!(said.status == StatusCode::OK && said.body["debt"].is_object(), "{} {}", said.status, said.body);
+    assert!(!w.ask("POST", &buttons[1], json!({})).await.status.is_success());
+    assert_eq!((w.owes(1).await, w.credit(1).await, w.provider_took().await), (0, 0, 2 * PRICE));
     w.sound().await;
 }

@@ -102,6 +102,7 @@ impl App {
 
     /// Asks the directory something. The answer is found under this id.
     pub async fn ask(&self, id: Uuid, question: Question) -> Result<()> {
+        change::something_left();
         let Some(directory) = self.directory.clone() else { return Ok(directory::send(&self.files, id, &question).await?) };
         if self.work == Work::Caller {
             return Ok(directory.act(&self.files, id, question).await?);
