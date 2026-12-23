@@ -12,6 +12,7 @@ Changing a member system is frightening because it touches money and doors on th
 - **Preview before loading.** The preview compares the folder with Harbor and says how many rows are new, changed, the same, edited here since, or refused.
 - **Run it as often as you like.** The same folder twice changes nothing. A newer folder applies only what changed. That is how the two systems are kept together for weeks.
 - **A bad row never blocks a good one.** It is refused with a reason, along with rows that depend on it, and listed for fixing. Good rows load.
+- **What was billed is never guessed.** A membership that costs money and does not say up to which day it was billed is refused. One that says `never`, and began more than 31 days before the files were made, waits until a person signs for it by name.
 - **Work done in Harbor is not lost.** If staff changed a record after it was loaded, a later import leaves it alone and reports it. Overwriting is a deliberate choice.
 - **A removed card stays removed.** A way to pay that was removed in Harbor is not in an export, and no import brings it back, not even one that overwrites. The member can store it again.
 - **Nothing is deleted.** A row that disappears from a newer folder is reported.
@@ -27,7 +28,7 @@ Send the exports without touching them: Excel, OpenDocument, CSV or a zip of the
 3. **Look.** A few people from your file are shown the way they will look in Harbor, and change as you answer.
 4. **Check, load and prove**, as below. A problem names the line in the file you sent, not one of Harbor's.
 
-Nobody is lost on the way. An agreement listed twice with another payer, price or date is refused the second time, not merged. A person listed on several rows is one person: the first row is kept, and the check names everybody whose home club, status or joining day another row has differently. A file with a quotation mark that is never closed, which would hide the rows after it, is sent back with the line to correct.
+Nobody is lost on the way. An agreement listed twice with another payer, price, state or dates is not merged: both rows are refused. A row that ends and a row without a last day differ too. An empty day it is paid to is filled in from the other row. A person listed on several rows is one person: the first row is kept, and the check names everybody whose home club, status or joining day another row has differently. A file with a quotation mark that is never closed, which would hide the rows after it, is sent back with the line to correct.
 
 Harbor remembers the answers, so the next export of the same shape needs no questions. The answers can be downloaded as `mapping.json`. Put that file in the folder and the command line and a scheduled import use them too.
 
@@ -45,8 +46,10 @@ A folder, or a zip of it, with a small `harbor.json` and the CSV files you have.
 | `contacts.csv` | Emails, phones, addresses. Several per person, and an address can be shared |
 | `households.csv`, `household_members.csv` | Families |
 | `relationships.csv` | Who may book, pay, view, sign or pick up for whom |
+| `companies.csv` | Companies that pay, and how they get their bills |
 | `plans.csv` | What people hold |
 | `memberships.csv` | Each membership with its payer, state, dates and price |
+| `membership_payers.csv` | Everybody who pays for a membership, when it is more than one or a company |
 | `membership_people.csv` | Everyone a membership covers |
 | `freezes.csv` | Past, current and coming freezes |
 | `payment_methods.csv` | References held by the payment provider |
@@ -57,6 +60,19 @@ A folder, or a zip of it, with a small `harbor.json` and the CSV files you have.
 | `class_bookings.csv` | Who is booked and who waits, in order |
 
 The class files are in Harbor's own format only. They may lie in the same folder as foreign exports, and then go along as they are. New files and new optional columns are additions, so a version 1 folder keeps working.
+
+### Other data to ask for
+
+Harbor does not load these. Ask your current provider for them all the same, in these columns, because you may not get them later.
+
+| File | Columns | What decides |
+| --- | --- | --- |
+| `documents.csv` and a folder of files | id, person_id, signed_by_person_id, kind, version, signed_at, file | The file goes to storage unread, by its hash. A row without its file is refused. Harbor shows it and never asks for it to be signed again unless the kind says so |
+| `entries.csv` | id, person_id, club_id, entered_at, door | Only for reading and for reports. An entry never opens a door |
+| `packs.csv` | id, person_id, club_id, name, bought, left, expires_on, price, currency | The rest is one opening entry, as with a balance. A changed rest posts the difference |
+| `gift_cards.csv` | id, code, club_id, left, currency, expires_on | The code is stored as a fingerprint. The rest is owed by the club, so it is part of the money that must agree |
+| `programs.csv`, `program_people.csv` | A fixed group with its dates, and who is in it | People are enrolled without a charge. What is still to pay is a balance |
+| `appointments.csv` | id, person_id, staff_id, club_id, starts_at, minutes, kind | Copied like a class with one place |
 
 ## A move as a project
 
@@ -71,9 +87,10 @@ Every club has a move of its own, with its own dates. One that is not ready hold
 | 5. Look | Everyone in a fair sample was compared by eye, and nobody is wrong |
 | 6. Keep current | Three deliveries in a row came in on time and whole |
 | 7. Prove billing | Two months in a row have no difference that nobody explained |
-| 8. Rehearse | The whole switch went there and back once |
-| 9. Switch | Harbor runs the club |
-| 10. Close | The first billing month has closed, and somebody closed the move |
+| 8. Prices for new members | Every plan with members has a published price, or somebody left it out |
+| 9. Rehearse | The whole switch went there and back once |
+| 10. Switch | Harbor runs the club |
+| 11. Close | The first billing month has closed, and somebody closed the move |
 
 Harbor reads its own data to say which steps are done. Nobody can tick one.
 
@@ -87,13 +104,26 @@ Each club has one answer for each kind of data: **there**, the system it comes f
 - The database asks before every write. A write to something that is run there is refused, unless it comes from an import. A write by an import to something that is run here is refused as well. Program code cannot forget it.
 - What an import brings for something Harbor runs is kept as an incoming change, listed for a person, and never applied.
 - Names, descriptions and photographs of classes belong to Harbor from the first day.
-- **Charging is a step of its own.** After a switch nobody may be charged until a person confirms how many payers were taken off the old billing, and the number has to match Harbor's list. A trigger refuses any earlier charge or bill.
+- **Charging is a step of its own.** After a switch nobody may be charged until a person has said that the old system bills none of these payers any more, with their number, and has then let Harbor charge them. In between comes one more complete import, made after the first of the two. Payers, price, currency, freezes and end of each membership are compared with it. An import from before that may be looked at and does not pass, because what changed there in between is not in it. When the files do not say when they were made, the person has to. A trigger refuses any earlier charge or bill.
 
 ### Following
 
 A followed system sends deliveries: everything, or only what changed. They come through the page, the API, `harbor import deliver`, or the club's own bucket under `incoming/<source>/<any name>/`, with `ready.json` written last. A delivery is loaded without a person when nothing is odd about it. It is held, and changes nothing, when it is older than the newest one here, when a file is missing or shrank more than the club allows, when it has a heading or a word nobody has settled, or when it says it is from another system. Silence for twice the expected time is an event and a warning.
 
 Only a complete delivery can show that something is gone. It is marked then, and never erased.
+
+### Reading the other database
+
+`harbor bring` reads the other system's database with a [recipe](../recipe.md) and hands over a delivery like any other. There is no second import: the files, the checks, the rules for holding a delivery and the load are the same.
+
+- **It only reads.** Harbor sends one kind of statement: a SELECT that was taken apart, compared with a short list of allowed parts, and written anew. The transaction is read only as well, and the club asks for a user who can only read.
+- **One moment.** All SELECTs of a read run in one transaction that sees one moment. Because not every engine keeps to that, the time of the last refresh is read before and after. When it moved, the read starts again, three times at most.
+- **Nothing half.** Files are sent after every SELECT and every check in the recipe went well. A read that breaks off sends nothing, and the next one starts from the beginning.
+- **Nothing missed.** A read of changes starts a day before the newest data here, or as long before as the recipe says. A file whose SELECT does not say when a row changed is read whole each time. Everything is read again as often as the regular updates ask for it, and only then can a deletion be seen.
+- **Nothing guessed.** A time without a zone, a day kept as a time, an amount that is not exact, a lost column: each stops the read and says what the recipe has to say.
+- **One system, one key.** The key it uses can hand over files for one source and read how that went. It opens nothing else.
+
+PostgreSQL is read with the simplest part of its protocol, where every value is text, so that older databases that speak the same language should be readable too. **None of this has been proven yet,** not with PostgreSQL, not with MySQL or MariaDB, and not with any other database.
 
 ### Some people first
 
@@ -105,9 +135,22 @@ People can be chosen by member, plan or club, in two ways. **Trying** loads only
 - Five gates come first: the data agrees, billing matches, every payer can be charged, desk staff are trained and signed in, going back was rehearsed. Somebody with the right to manage settings can pass one over with a reason, which is audited.
 - A copy of what Harbor held is written at the switch. Going back compares with it, and gives out every change as a list to type in and as files in the import format. While a change is not in the old system yet, no import writes over it.
 - Going back is refused while a payment is on its way, because the old system could take the same money again.
+- Some people go back only without anybody they pay for staying in Harbor, because two systems would then charge one payer for one membership. Harbor names both.
 - A rehearsal is the same code, and Harbor can charge nobody in it. The old system goes on billing.
 - Going back lets the regular deliveries change the club again. What a delivery of changes brought while they were stopped comes with the next whole one.
 - Closing the move ends the way back.
+
+### Prices for new members
+
+Nothing is sold without a published price, and an old system's files seldom say what a plan costs today. They say what each member pays. So a load writes a draft price for each plan at each club that has members and no published price.
+
+- The number is what most of the last five to join pay, when at least two of those who joined in the last 180 days agree. One alone may have been given a price of their own. Otherwise it is what most members pay. Somebody who pays nothing is counted and never followed.
+- Each club has its own draft, in its own currency.
+- A draft sells nothing. All of them stand on one page with where the number comes from and who pays something else, and are published together or not at all. The rule of the second person holds: the import wrote the draft, so one person can look and publish, and whoever changed a price cannot approve it.
+- A later load refreshes a draft nobody has touched. It never changes one that somebody edited, approved, sent for review or put in a release, never writes one again that was thrown away, and never touches a published price.
+- Step 8 of a move says how many are published. Before a switch, plans that still have no price are named. It is a warning and no reason to stop, because a club may have stopped selling a plan.
+
+Members keep the price they came with. It is their own, and no published price changes it.
 
 ## How a load works
 
@@ -130,6 +173,12 @@ flowchart TD
 - Files load in the order of their links: clubs, people, then everything that points at them.
 - Rows are written in batches. Each batch is one transaction together with the record of what was loaded, so a stopped load carries on from where it was.
 - Two loads from the same source cannot run at once.
+- A membership whose payers do not come to its price is refused, with everything that points at it. So is one that is there twice with two payers, two prices or two ends. Loaded all the same, one payer would get the whole bill, a price nobody agreed to, or bills after the last day.
+- Every membership of the files that is paid for and was refused, for whatever reason, is on the list of who pays how much as one that nobody would bill. The club cannot switch before each is corrected or a person has said why for that one. One request can answer for one of them only. A row that does not say clearly whether it is paid counts as paid. So each paid membership is billed by Harbor, or a person has decided about it. That goes for rows left out by a word in the matching as well, when they have a price and no last day that has passed. What a word left out is counted, with its prices.
+- A club switches only when no changes came in after the last complete import. For some members first it is enough that no membership was refused among those changes.
+- When the payers of a membership change, all its parts are written again, because their order counts. Parts that Harbor billed or somebody changed in Harbor stay, and the import says so.
+- What a payer owes never moves to somebody else through a file. The import asks `billing.days_to_settle` which days Harbor may still correct, as the billing run does.
+- An import that stopped halfway bills nobody. Until it is finished, Harbor makes no run, no preview and no membership invoice at the clubs it is for. In a move, who runs the payments decides instead.
 - A move can be up to 150 MB of files, zipped or not. A larger one can be split: later folders may point at rows loaded earlier.
 - Uploaded files are deleted after seven days.
 - A row is recognized by the source name, the file and the old id. A fingerprint of its content says whether it changed.
@@ -145,6 +194,8 @@ flowchart TD
 | `harbor import preview <folder>` | Says what a load would do |
 | `harbor import run <folder>` | Loads it |
 | `harbor import deliver <folder> --source <name>` | Hands over an export of a system Harbor follows |
+| `harbor bring --recipe <file>` | Reads another system's database and hands over what is there. `--every 15m` keeps doing it |
+| `harbor recipe <file>` | Looks at another system's tables and writes a first recipe |
 | `harbor import example <folder>` | Writes the exports of an invented club, dated today, to practise with |
 | `harbor import reconcile <folder>` | Proves the load, or says exactly where it differs |
 | `harbor export <folder>` | Writes everything back out in the same format |
