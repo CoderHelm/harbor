@@ -22,6 +22,8 @@ const bar = (of = page) => of.getByRole("region", { name: "About this demo" });
 
 /** Looks at the page on every screen, and keeps a picture of it. */
 async function works(name: string) {
+  await expect(page.locator("h1").first()).toBeVisible();
+  await expect(page.locator(".loading")).toHaveCount(0);
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     for (const width of [1440, 1024, 390]) {

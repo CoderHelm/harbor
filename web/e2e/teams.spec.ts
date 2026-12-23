@@ -42,6 +42,8 @@ async function codeFor(email: string) {
 
 /** Looks at the page on every screen, and keeps a picture of it. */
 async function works(name: string) {
+  await expect(page.locator("h1").first()).toBeVisible();
+  await expect(page.locator(".loading")).toHaveCount(0);
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     for (const width of [1440, 1024, 390]) {
@@ -58,10 +60,16 @@ async function works(name: string) {
 }
 const heading = (name: string | RegExp, of = page) => of.getByRole("heading", { level: 1, name });
 
-test("while sign up is closed the page says so", async () => {
+test("while sign up is closed the page says how to ask", async () => {
   await page.route("**/v1/hosting/start", (route) => route.fulfill({ json: { open: false, terms: null, base: "teams.localhost" } }));
   await page.goto(`${base}/start`);
-  await expect(heading("Not open yet")).toBeVisible();
+  await expect(heading("By invitation")).toBeVisible();
+  await expect(page.getByText("ask whoever runs this server")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Host it yourself" })).toBeVisible();
+  await page.unrouteAll();
+  await page.route("**/v1/hosting/start", (route) => route.fulfill({ json: { open: false, terms: null, base: "app.harborforclubs.com" } }));
+  await page.reload();
+  await expect(page.getByRole("link", { name: "ask us on GitHub" })).toBeVisible();
   await works("start-closed");
   await page.unrouteAll();
 });
@@ -126,6 +134,7 @@ test("a team is deleted by its administrator, and opened again", async () => {
   await dialog.getByRole("button", { name: "Delete the organization" }).click();
   await expect(dialog.getByRole("alert")).toContainText("not the name of the organization");
   await dialog.getByLabel("Type Harbor Point to go on").fill("Harbor Point");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
   await works("delete");
   await dialog.getByRole("button", { name: "Delete the organization" }).click();
   await expect(heading("Your organizations")).toBeVisible();

@@ -3,12 +3,12 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router";
 import { ask, Failure } from "../api";
 import { clock, count } from "../format";
+import { INSTALL } from "../hosting";
 import { Button, Facts, Failed, Logo, Menu, TextButton } from "../ui";
 import "./demo.css";
 
 /** Whether the demo served this page. The server marks the page, so an install never asks. */
 export const DEMO = "demo" in document.documentElement.dataset;
-const INSTALL = "https://github.com/CoderHelm/harbor/blob/main/docs/install.md";
 const ENDS = "harbor-demo-ends";
 
 type Staff = { id: string; name: string; job: string };

@@ -39,7 +39,7 @@ Somebody who forgot their address types their email on the first page and gets a
 
 Whatever stops halfway, such as a limit of AWS, is carried on by the keeper, which looks every minute. Until then the address says that the team is being made. One that is not finished in a day is thrown away whole, and whoever asked for it is told to try again with the same address.
 
-**Sign up is off** until `SignUp` is set to `on`, and it needs `Terms`, the page people agree to. While it is off, `/start` says so, and `teams invite <email>` lets one person make a team.
+**Sign up is off** until `SignUp` is set to `on`, and it needs `Terms`, the page people agree to. While it is off, `/start` says how to ask, and `teams invite <email>` lets one person make a team.
 
 ### Looking around first
 

@@ -142,7 +142,7 @@ function Close({ name, onClose }: { name: string; onClose: () => void }) {
     <Dialog title={`Delete ${name}?`} onClose={onClose}>
       <form noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (!close.isPending) close.mutate(); }}>
         <Effect><p>Nobody can sign in from now on, and API keys stop. In 30 days everything is deleted for good, and nobody gets the address again.</p></Effect>
-        <Field label={`Type ${name} to go on`} autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
+        <Field label={`Type ${name} to go on`} autoComplete="off" value={typed} onChange={(e) => { setTyped(e.target.value); close.reset(); }} />
         {close.error && <Failed error={close.error} />}
         <div className="actions end"><Button onClick={onClose}>Keep it</Button><Button type="submit" kind="main" busy={close.isPending}>Delete the organization</Button></div>
       </form>

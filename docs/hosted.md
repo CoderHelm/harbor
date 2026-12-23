@@ -14,9 +14,11 @@ If you want your club on our servers, [tell us on GitHub](https://github.com/Cod
 
 ## Start
 
-1. Open `/start` and give the name of your organization, an address, your name and your email.
-2. Type the code we email you.
+1. Open the address in your invitation and type your email. We send you a link that signs you in.
+2. Give the name of your organization, an address for it, your country and your name.
 3. Wait a minute or two. You can close the page: we email you when it is ready.
+
+Where sign up is open to everybody, begin at `/start`. A code by email takes the place of the link.
 
 You are in, as the first administrator. The first page says what to do next:
 

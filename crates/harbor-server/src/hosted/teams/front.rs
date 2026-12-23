@@ -264,7 +264,7 @@ async fn ask_code(
 }
 
 fn closed() -> Error {
-    Error::because(403, "sign_up_closed", "Harbor takes no new organizations here yet.")
+    Error::because(403, "sign_up_closed", "New organizations come here by invitation.")
 }
 
 fn code_hash(id: &str, code: &str) -> String {

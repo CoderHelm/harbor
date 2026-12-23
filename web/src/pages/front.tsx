@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ask, Failure } from "../api";
 import { countries, likelyCountry } from "../countries";
-import { frontDoor, HOSTING } from "../hosting";
+import { frontDoor, HOSTING, INSTALL, OURS } from "../hosting";
 import { moment } from "../format";
 import { Button, Choose, Dialog, Failed, Field, Labelled, List, Loading, Logo, TextButton, Tick } from "../ui";
 import "./front.css";
@@ -92,8 +92,11 @@ function Start() {
   const foot = me.data && <About email={me.data.email} />;
   if (made) return <Waiting team={made} foot={foot} />;
   if (!(me.data ? me.data.may_make : start.data.open)) return (
-    <Frame title="Not open yet">
-      <p>Harbor takes no new organizations here yet. You can install Harbor in your own AWS account today.</p>
+    <Frame title="By invitation">
+      {start.data.base === OURS
+        ? <p>To have your organization here, <a className="link" href="https://github.com/CoderHelm/harbor/issues/new?title=Hosting">ask us on GitHub</a>. That page is public, so write no names of members.</p>
+        : <p>To have your organization here, ask whoever runs this server.</p>}
+      <p>Or have Harbor in your own AWS account. <a className="link" href={INSTALL}>Host it yourself</a></p>
       <p>Were you invited, or is your organization here already? <a className="link" href="/">Sign in</a></p>
       {foot}
     </Frame>

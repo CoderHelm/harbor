@@ -176,11 +176,19 @@ impl Visitor {
         self.send("POST", path, Some(body)).await
     }
 
+    /// The full names in the list of people, as asked for.
+    async fn people(&mut self, ask: &str) -> Vec<String> {
+        let r = self.get(&format!("/v1/people{ask}")).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        r.body["people"].as_array().unwrap().iter().map(|p| format!("{} {}", p["first_name"].as_str().unwrap(), p["last_name"].as_str().unwrap())).collect()
+    }
+
     /// Asks for a link at the front door and opens the one that is mailed.
     async fn prove(&mut self, email: &str) {
         let r = self.at(BASE).post("/v1/hosting/links", json!({ "email": email })).await;
         assert_eq!(r.status, 202, "{}", r.body);
-        let token = mails(&self.files, email).await.last().unwrap().split_once("/#").unwrap().1.split_whitespace().next().unwrap().to_string();
+        let token =
+            mails(&self.files, &email.trim().to_lowercase()).await.last().unwrap().split_once("/#").unwrap().1.split_whitespace().next().unwrap().to_string();
         assert_eq!(self.post("/v1/hosting/session", json!({ "token": token })).await.status, 204);
         assert_eq!(self.post("/v1/hosting/session", json!({ "token": token })).await.status, 401, "a link works once");
     }
@@ -430,8 +438,14 @@ async fn links_files_jobs_events_and_exports_stay_in_their_team(pool: PgPool) {
     bring(&of_a, "Alderton").await;
     bring(&of_b, "Birchwood").await;
     // Search.
-    assert_eq!(a.at("tidewater").get("/v1/people?q=Birchwood").await.body["people"].as_array().unwrap().len(), 0);
-    assert_eq!(a.get("/v1/people?q=Alderton").await.body["people"].as_array().unwrap().len(), 1);
+    a.at("tidewater");
+    b.at("saltmarsh");
+    for (own, mine, other) in [(&mut a, "Alderton", "Birchwood"), (&mut b, "Birchwood", "Alderton")] {
+        assert_eq!(own.people("").await, [format!("Cleo {mine}")]);
+        assert_eq!(own.people(&format!("?search={mine}")).await, [format!("Cleo {mine}")]);
+        assert_eq!(own.people(&format!("?search={other}")).await, Vec::<String>::new());
+        assert_eq!(own.people("?search=Cleo").await, [format!("Cleo {mine}")]);
+    }
 
     // A sign-in link.
     let (token, _) = auth::sign_in_link(&of_a.pool, "ada@example.com", "Ada Moss").await.unwrap();
@@ -696,7 +710,7 @@ async fn a_team_that_has_to_wait_is_carried_on_and_never_left_half_made(pool: Pg
     assert_eq!((made.status.as_u16(), &made.body["state"]), (201, &json!("making")));
     let id = made.body["id"].as_str().unwrap().to_string();
     let path = format!("/v1/hosting/teams/{id}");
-    // Not open yet, and it says so.
+    // Still being made, and it says so.
     assert_eq!(v.post(&format!("{path}/enter"), json!({})).await.status, 503);
     assert_eq!(v.at("tidewater").get("/v1/session").await.body["type"], "making");
     // Somebody else cannot have the address meanwhile.
@@ -1391,7 +1405,8 @@ async fn a_team_closes_itself_and_is_gone_after_a_month(pool: PgPool) {
     assert_eq!(b.at(BASE).post(&path, json!({})).await.status, 404);
     let r = a.at(BASE).post(&path, json!({})).await;
     assert_eq!((r.status.as_u16(), &r.body["state"]), (200, &json!("open")), "{}", r.body);
-    assert_eq!(a.at("tidewater").get("/v1/people?q=Alderton").await.body["people"].as_array().unwrap().len(), 1);
+    assert_eq!(a.at("tidewater").people("").await, ["Cleo Alderton"]);
+    assert_eq!(a.people("?search=Alderton").await, ["Cleo Alderton"]);
     let log = a.get("/v1/audit-log").await.body.to_string();
     assert!(log.contains("team.closed") && log.contains("team.opened"), "{log}");
 
