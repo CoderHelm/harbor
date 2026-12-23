@@ -148,13 +148,13 @@ async fn pass_on(front: &Front, host: &str, request: Request) -> Result<Response
         Found::Team(team) => team,
         found => {
             let (status, kind, says) = match found {
-                Found::Not("closed") => (410, "closed", "This team is closed."),
+                Found::Not("closed") => (410, "closed", "This organization is closed."),
                 Found::Not("updating") => {
                     teams.ask_keeper().await?;
-                    (503, "updating", "Harbor is updating this team. It takes a few minutes.")
+                    (503, "updating", "Harbor is updating. It takes a few minutes.")
                 }
-                Found::Not(_) => (503, "making", "This team is being made. It takes a minute."),
-                _ => (404, "no_team", "There is no team at this address."),
+                Found::Not(_) => (503, "making", "This organization is being made. It takes a minute."),
+                _ => (404, "no_team", "There is no organization at this address."),
             };
             if path.starts_with("/v1/") {
                 return Err(Error::because(status, kind, says));
@@ -173,7 +173,7 @@ async fn pass_on(front: &Front, host: &str, request: Request) -> Result<Response
     }
     if !OPEN.contains(&area) {
         return Err(if CLOSED.contains(&area) {
-            Error::forbidden("Harbor is kept up to date for you here, for all teams at once.")
+            Error::forbidden("Harbor is kept up to date for you here, for everybody at once.")
         } else {
             Error::not_found("page")
         });
@@ -260,7 +260,7 @@ async fn ask_code(
 }
 
 fn closed() -> Error {
-    Error::because(403, "sign_up_closed", "Harbor takes no new teams here yet.")
+    Error::because(403, "sign_up_closed", "Harbor takes no new organizations here yet.")
 }
 
 fn code_hash(id: &str, code: &str) -> String {
@@ -454,7 +454,7 @@ async fn one(front: &Front, email: &str, id: Uuid) -> Result<Mine> {
     let row =
         sqlx::query_as(crate::db::fixed(format!("{MINE} AND t.id = $3"))).bind(email).bind(person(email)).bind(id).fetch_optional(front.teams.main()).await?;
     // The same answer for a team that is not theirs and one that is not there.
-    Ok(mine(front, row.ok_or_else(|| Error::not_found("team"))?))
+    Ok(mine(front, row.ok_or_else(|| Error::not_found("organization"))?))
 }
 
 /// Whether an address can be had. While sign up is open anybody may ask, and learns no more than from going there.
@@ -533,8 +533,11 @@ async fn enter(State(front): Shared, headers: HeaderMap, Path(id): Path<Uuid>) -
     same_site(&headers)?;
     let email = who(&front, &headers).await?;
     one(&front, &email, id).await?;
-    let team =
-        front.teams.open(id).await?.ok_or_else(|| Error::because(503, "updating", "This team cannot be opened right now. Try again in a few minutes."))?;
+    let team = front
+        .teams
+        .open(id)
+        .await?
+        .ok_or_else(|| Error::because(503, "updating", "This organization cannot be opened right now. Try again in a few minutes."))?;
     Ok(Json(json!({ "url": front.teams.way_in(team, &email).await? })))
 }
 

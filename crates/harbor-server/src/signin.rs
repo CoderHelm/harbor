@@ -169,7 +169,7 @@ pub fn origin(address: &str) -> Result<String> {
 pub fn own_origin(app: &App, address: &str) -> Result<String> {
     let given = origin(address)?;
     match &app.team {
-        Some(team) if team.origin != given => Err(Error::invalid("address", format!("Your team is open at {}. Use that address.", team.origin))),
+        Some(team) if team.origin != given => Err(Error::invalid("address", format!("Your organization is open at {}. Use that address.", team.origin))),
         _ => Ok(given),
     }
 }
