@@ -897,7 +897,7 @@ impl World {
         self.send(0, "GET", path, &[], None).await?.done()
     }
 
-    fn fresh_key() -> (&'static str, String) {
+    pub(crate) fn fresh_key() -> (&'static str, String) {
         ("idempotency-key", uuid::Uuid::new_v4().to_string())
     }
 

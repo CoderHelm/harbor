@@ -15,7 +15,7 @@ use crate::bank::{Back, Next, State};
 use crate::old::KEY as OLD_KEY;
 use crate::plain;
 use crate::random::Dice;
-use crate::world::{MERCHANT, Member, PRICE, World, shopper, string, token};
+use crate::world::{FINANCE, MERCHANT, Member, PRICE, World, list, shopper, string, token};
 
 /// Which last day a file gives a membership.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +83,8 @@ pub enum Step {
     RunAfterLoad(File),
     /// The same, and the file is loaded while the run goes on.
     RunDuringLoad(File),
+    /// A person says that what waits in the last file is what Harbor has under another number, and the file is loaded again.
+    SaysSame,
     /// The next charge of the family is refused, so Harbor tries again on a later day.
     CardRefuses,
     Nights(u32),
@@ -115,6 +117,7 @@ struct Held {
 pub struct Club {
     w: World,
     held: Vec<Held>,
+    last: File,
 }
 
 /// The day on which everybody joined.
@@ -136,7 +139,7 @@ impl Club {
         let w = World::open(vec![Member::card(); 2]).await?;
         let held = |number: &str, payer, who: &str, name: &str| Held { number: number.into(), payer, who: who.into(), name: name.into(), march: String::new() };
         let held = vec![held("M0", 0, "P0", "Ada0"), held("M1", 1, "P1", "Ada1"), held("M1a", 1, "P1a", "Bea1"), held("M1b", 1, "P1b", "Cal1")];
-        let mut club = Self { w, held };
+        let mut club = Self { w, held, last: first };
         club.w.told[1].monthly = 3 * PRICE;
         for n in 0..club.held.len() {
             club.held[n].march = club.old_system_takes_march(&club.held[n]).await?;
@@ -144,6 +147,10 @@ impl Club {
         club.w.month_is_billed()?;
         club.w.deliver().await?;
         club.w.bring(club.files(first)).await.context("loading the true files")?;
+        // The two children are new. Where nobody is billed without a person's word, somebody says that they are not the parent.
+        if club.answer(false).await? {
+            club.w.bring(club.files(first)).await.context("loading the children")?;
+        }
         // New memberships from another system are charged there until somebody says otherwise, and here Harbor does it.
         sqlx::query("DELETE FROM platform.run_by").execute(&club.w.pool).await?;
         let (known,): (i64,) = sqlx::query_as("SELECT count(*) FROM memberships.membership").fetch_one(&club.w.pool).await?;
@@ -232,9 +239,51 @@ impl Club {
     async fn load(&self, file: File) -> Result<()> {
         match self.w.bring_with(self.files(file), file.overwrite).await {
             Err(e) if format!("{e:#}").contains(" ended with ") => eprintln!("{file:?} was refused: {e:#}"),
-            said => drop(said.with_context(|| format!("loading {file:?}"))?),
+            said => {
+                said.with_context(|| format!("loading {file:?}"))?;
+                self.is_in_or_waits(file).await?;
+            }
         }
         Ok(())
+    }
+
+    /// The last import, and what of it waits for a person.
+    async fn waiting(&self) -> Result<(String, Vec<Value>)> {
+        let all = self.w.get("/v1/imports").await?;
+        let last = list(&all).iter().max_by_key(|i| string(i, "/created_at")).context("there was no import")?.clone();
+        let waits = list(&last["preview"]).iter().filter(|c| c["file"] == "memberships").flat_map(|c| list(&c["waiting"]).to_vec()).collect();
+        Ok((string(&last, "/id"), waits))
+    }
+
+    /// Each membership of a file is in Harbor afterwards, or a person is shown whose it is and what it costs. A row
+    /// that is wrong in itself is on the list of what was refused. Its people are billed under their old number.
+    async fn is_in_or_waits(&self, file: File) -> Result<()> {
+        let known: Vec<(String,)> = sqlx::query_as("SELECT source_key FROM platform.import_record WHERE file = 'memberships'").fetch_all(&self.w.pool).await?;
+        let (import, waits) = self.waiting().await?;
+        let refused = self.w.get(&format!("/v1/imports/{import}/problems?file=memberships")).await?;
+        for h in &self.held {
+            let number = Self::number(h, file.numbers);
+            let shown = |w: &&Value| w["number"] == number.as_str() && string(w, "/person").contains(&h.name) && w["amount_minor"] == PRICE;
+            let wrong = |p: &&Value| p["severity"] == "refused" && p["old_id"] == number.as_str() && file.last_day != LastDay::True;
+            let told = known.iter().any(|k| k.0 == number) || waits.iter().any(|w| shown(&w)) || list(&refused).iter().any(|p| wrong(&p));
+            ensure!(told, "NOBODY IS TOLD: {number} of {} is not in Harbor after {file:?}, and what waits is {waits:?}", h.name);
+        }
+        Ok(())
+    }
+
+    /// Somebody who signed in answers for everything that waits. A key may not. Gives whether anything did.
+    async fn answer(&self, same: bool) -> Result<bool> {
+        let (import, waits) = self.waiting().await?;
+        if waits.is_empty() {
+            return Ok(false);
+        }
+        let choices: Vec<Value> = waits.iter().map(|w| json!({ "number": w["number"], "other": w["other"], "same": same })).collect();
+        ensure!(!same || waits.iter().all(|w| w["other"].is_string()), "NOBODY IS TOLD which membership this could be: {waits:?}");
+        let (path, body) = (format!("/v1/imports/{import}/arrivals"), json!({ "choices": choices }));
+        let said = self.w.send(0, "POST", &path, &[World::fresh_key()], Some(body.clone())).await?;
+        ensure!(said.status == 403, "a key said whom Harbor charges: {} was answered {}: {}", said.to, said.status, said.body);
+        self.w.post_as(FINANCE, &path, body).await?.done()?;
+        Ok(true)
     }
 
     /// Bills the month of today. A second run of a month can be refused.
@@ -270,7 +319,16 @@ impl Club {
     }
 
     async fn step(&mut self, step: Step) -> Result<()> {
+        if let Step::Load(file) | Step::RunAfterLoad(file) | Step::RunDuringLoad(file) = step {
+            self.last = file;
+        }
         match step {
+            Step::SaysSame => {
+                if self.answer(true).await? {
+                    self.load(self.last).await?;
+                }
+                Ok(())
+            }
             Step::Load(file) => self.load(file).await,
             Step::Run => self.run(None, None).await,
             Step::RunAfterLoad(file) => self.run(Some(file), None).await,
@@ -401,8 +459,9 @@ fn any(dice: &mut Dice, months: &mut u32) -> Step {
         without_payments: dice.below(2) == 0,
         overwrite: dice.below(2) == 0,
     };
-    match dice.below(10) {
+    match dice.below(11) {
         0..4 => Step::Load(file),
+        10 => Step::SaysSame,
         4 => Step::Run,
         5 => Step::RunAfterLoad(file),
         6 => Step::RunDuringLoad(file),
@@ -427,7 +486,7 @@ pub async fn clubs(seeds: impl IntoIterator<Item = u64>, patience: Duration) -> 
             let mut fewer = left.clone();
             fewer.remove(n);
             match told(&fewer).await {
-                Err(e) if ["PAID TWICE", "NOBODY CHARGES"].iter().any(|w| format!("{e:#}").contains(w)) => (left, why) = (fewer, e),
+                Err(e) if ["PAID TWICE", "NOBODY CHARGES", "NOBODY IS TOLD"].iter().any(|w| format!("{e:#}").contains(w)) => (left, why) = (fewer, e),
                 _ => n += 1,
             }
         }
