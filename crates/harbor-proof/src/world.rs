@@ -190,7 +190,7 @@ pub struct World {
     /// Where Harbor finds Stripe, when that is what the club pays through.
     pub(crate) proxy: Option<String>,
     /// What a command may complain about in this story.
-    pub(crate) grumbles: Option<&'static str>,
+    pub grumbles: Option<&'static str>,
     /// Where Harbor is reached, one after the other.
     pub(crate) doors: Vec<String>,
     /// Harbor's functions, when the stories run on the path it takes on AWS.
