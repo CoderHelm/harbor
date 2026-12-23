@@ -5,9 +5,10 @@ import MarkdownIt from "markdown-it";
 import { renderMermaidSVG } from "beautiful-mermaid";
 import { REPO, SITE } from "../config.mjs";
 import { esc, noComments, plain, slug } from "./html.mjs";
-import { PAGES, ROOT } from "./pages.mjs";
+import { instead, PAGES, ROOT } from "./pages.mjs";
 
-const byFile = new Map(PAGES.map((p) => [p.file, p]));
+const byFile = new Map(PAGES.filter((p) => !p.api).map((p) => [p.file, p]));
+for (const [gone, now] of instead) if (byFile.has(now)) byFile.set(gone, byFile.get(now));
 
 const WORDS = {
   js: "async|await|break|case|catch|class|const|default|else|export|extends|false|finally|for|from|function|if|import|in|let|new|null|of|return|switch|throw|true|try|type|typeof|undefined|while",
@@ -64,7 +65,7 @@ function diagram(code, count) {
   let svg = renderMermaidSVG(code.replace(/^flowchart \w+/, "flowchart TD"));
   const [, w, h] = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
   svg = svg.replace(/<style>[\s\S]*?<\/style>/, "").replace(/^<svg[^>]*>/, `<svg viewBox="0 0 ${w} ${h}" width="${Math.ceil(w)}" height="${Math.ceil(h)}" role="img" aria-label="Diagram. The text around it says the same.">`)
-    .replace(/ style="[^"]*"/g, "").replace(/arrowhead/g, `tip-${count}`);
+    .replace(/ style="[^"]*"/g, "").replace(/arrowhead/g, `tip-${count}`).replace(/seq-arrow/g, `seq-${count}`);
   return `<div class="diagram" tabindex="0" role="region" aria-label="Diagram ${count}">${svg}</div>`;
 }
 
@@ -160,13 +161,6 @@ export function twin({ file, body }, { file: keep }) {
     if (bang) return `![${text}](${SITE}${keep(join(ROOT, posix.dirname(file), href)).url})`;
     return `[${text}](${address(file, href, at)})`;
   });
-  // The build puts the routes at this one marker, so it stays.
-  return text.split("<!-- api -->").map(noComments).join("<!-- api -->").trim() + "\n";
-}
-
-/** The part of a page between two markers, such as the short status that other pages show. */
-export function part(source, name) {
-  const found = source.match(new RegExp(`<!-- ${name} -->\\n([\\s\\S]*?)\\n<!-- /${name} -->`));
-  if (!found) throw new Error(`There is no part called ${name}`);
-  return found[1];
+  // The build puts the routes at these markers, so they stay.
+  return text.split(/(<!-- (?:api|routes) -->)/).map((t, n) => (n % 2 ? t : noComments(t))).join("").trim() + "\n";
 }

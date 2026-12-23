@@ -6,13 +6,13 @@
 - Ids are `uuid` version 7. Times are `timestamptz` in UTC. A business date, such as a billing date, is a `date` in the club's time zone.
 - Money is `amount_minor bigint` with `currency char(3)`.
 - A record that can change has `version int`, raised on each change. The API returns it as the `ETag` and expects it back in `If-Match`.
-- Rows are not deleted. A record that stops applying gets an end date or a closed state. Erasing a person on request is the one planned exception, covered on the [security page](07-security.md).
+- Rows are not deleted. A record that stops applying gets an end date or a closed state. 
 - A list of allowed values is a `CHECK`. A list the club can extend is a table.
 - No key from another system is ever a primary key.
 
 ## Tables
 
-Tables marked **built** exist today. The others are the agreed shape for later work and may gain detail when they are built.
+Tables marked **built** exist. The others are the agreed shape for whoever builds that part.
 
 ### People
 
@@ -126,13 +126,13 @@ A membership that was moved in and never changed in Harbor has no start of its o
 
 A weekly pattern makes dated sessions a set number of weeks ahead and keeps doing so. It holds the time on the wall, so a class at 18:00 stays at 18:00 when the clocks change. A date it cannot fill is kept as a gap with the reason and tried again.
 
-A club that is moving can keep its classes in its old system for a while and have them copied here. A copy is found again by its outside id, so sending it twice changes nothing. Nobody is told and nothing is charged. A copied pattern has `makes` off: Harbor makes no sessions from it and staff cannot change them. Turning it on is the moment Harbor takes over, and the pattern carries on after the last copied session. The functions for this are in `schedule/outside.rs`. No import uses them yet.
+A club that is moving can keep its classes in its old system for a while and have them copied here. A copy is found again by its outside id, so sending it twice changes nothing. Nobody is told and nothing is charged. A copied pattern has `makes` off: Harbor makes no sessions from it and staff cannot change them. Turning it on is the moment Harbor takes over, and the pattern carries on after the last copied session. The functions for this are in `schedule/outside.rs`.
 
 A course, a camp or a league season is an `offering` that people enroll in. An enrollment gives a place in each of its sessions. A room held for upkeep is a `space_hold`, so nobody needs to invent a fake class to block a room.
 
 ### Access and documents
 
-`desk`, `door`, `machine`, `entry_credential`, `entry`, `allow_list_version`, `file`, `document`, `signature`, `form_answer`, `message_log`. None are built yet.
+`desk`, `door`, `machine`, `entry_credential`, `entry`, `allow_list_version`, `file`, `document`, `signature`, `form_answer`, `message_log`.
 
 ### Platform
 
