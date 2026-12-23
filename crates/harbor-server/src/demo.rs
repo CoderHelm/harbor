@@ -93,6 +93,8 @@ pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
     let actor = json!({ "kind": "command", "name": "Command line" });
     let import = Box::pin(imports::run_folder(app, &folder, "Tidewater demo", false, &actor)).await?;
     demo_staff::load(&app.pool).await?;
+    // Before the stories of the members, because a plan without a published price cannot be sold or changed to.
+    Box::pin(content::demo::prices(app)).await?;
     if !mistakes {
         Box::pin(demo_memberships::more(app)).await?;
     }

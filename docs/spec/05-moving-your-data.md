@@ -79,6 +79,18 @@ Harbor reads its own data to say which steps are done. Nobody can tick one.
 
 The steps, what to ask a provider for, the letter, the run sheet and the dates are data in `harbor-core`. The screens, the printed plan and the guide all come from there, and a test fails when the guide says something else.
 
+### Prices for new members
+
+Nothing is sold without a published price, and an old system's files seldom say what a plan costs today. They say what each member pays. So a load writes a draft price for each plan at each club that has members and no published price.
+
+- The number is what most of the last five to join pay, when at least two of those who joined in the last 180 days agree. One alone may have been given a price of their own. Otherwise it is what most members pay. Somebody who pays nothing is counted and never followed.
+- Each club has its own draft, in its own currency.
+- A draft sells nothing. All of them stand on one page with where the number comes from and who pays something else, and are published together or not at all. The rule of the second person holds: the import wrote the draft, so one person can look and publish, and whoever changed a price cannot approve it.
+- A later load refreshes a draft nobody has touched. It never changes one that somebody edited, approved, sent for review or put in a release, never writes one again that was thrown away, and never touches a published price.
+- Before a switch, plans that still have no price are named. It is a warning and no reason to stop, because a club may have stopped selling a plan.
+
+Members keep the price they came with. It is their own, and no published price changes it.
+
 ## Who runs what
 
 Each club has one answer for each kind of data: **there**, the system it comes from, or **here**, Harbor. The answers are in `platform.run_by`, and for members who moved before their club in `platform.person_here`. There is no second record of it.

@@ -48,7 +48,7 @@ A JPEG, PNG, WebP or GIF of up to 15 MB. It is recognised by what is in it and n
 ## Limits today
 
 - A club with one member of staff cannot publish a price, because there is nobody to approve it.
-- Imports and exports carry plans and none of the other kinds.
+- Imports and exports carry plans and none of the other kinds. An import writes [draft prices](05-moving-your-data.md#prices-for-new-members) from what members pay.
 - Offers for a company wait for companies on a person's record.
 
 ## Somebody who works for some clubs
