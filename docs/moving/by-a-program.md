@@ -1,9 +1,9 @@
 ---
 menu: Send files by a program
-description: Let a program of yours deliver each new export through the API, with a key and three requests.
+description: Let a program of yours deliver each new export through the API, with a key and a few requests.
 order: 41
 who: A developer, or whoever looks after your computers
-needs: Regular updates that are set up, files that have been matched once, and a terminal with curl
+needs: Regular updates that are set up, files that have been matched once, and a terminal with curl, jq and zip
 also: api deliver automatic upload feed schedule key hosted import
 ---
 
@@ -14,6 +14,7 @@ At the end a program sends each new export to Harbor, and Harbor loads what chan
 ## 1. Make a key
 
 Open **Settings**, **API keys**, and make a key that can **Move data in** at every club. It can send files and read what became of them. It cannot switch a club.
+
 Say where your Harbor is, and what the key is:
 
 ```sh
@@ -21,48 +22,69 @@ export HARBOR=https://your-club.example.com
 export HARBOR_KEY=the-key-you-made
 ```
 
-## 2. Announce the files
+## 2. Pack the export
 
-Name each file, with its size in bytes. `source` is the short name of your current system, as in your move:
+As soon as your current system has written its files into a folder, here `exports`, put them into one new zip of up to 150 MB, and note the time:
 
 ```sh
-curl -X POST $HARBOR/v1/imports \
+TAKEN_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+rm -f export.zip
+zip -q -j export.zip exports/*.csv
+SIZE=$(wc -c < export.zip | tr -d ' ')
+```
+
+## 3. Announce it
+
+`source` is the short name of your current system, as in your move. Write `"whole": false` when the files hold only what changed.
+
+```sh
+ANSWER=$(curl -sS --fail-with-body -X POST "$HARBOR/v1/imports" \
   -H "X-Api-Key: $HARBOR_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"files": [{"name": "members.csv", "size": 48210}],
-       "delivery": {"source": "old-system", "whole": true,
-                    "taken_at": "2030-01-15T06:00:00Z"}}'
+  -d @- <<JSON
+{
+  "files": [{"name": "export.zip", "size": $SIZE}],
+  "delivery": {"source": "old-system", "whole": true, "taken_at": "$TAKEN_AT"}
+}
+JSON
+)
+ID=$(jq -r '.id' <<< "$ANSWER")
+URL=$(jq -r '.files[0].url' <<< "$ANSWER")
 ```
 
-The answer has the `id` of the import, and a `url` for each file in the order you named them.
+The answer names the import and the address for the file. The next steps use both.
 
-## 3. Send them
+## 4. Send it
 
-Send each file to its `url` within 15 minutes:
+The address is good for 15 minutes:
 
 ```sh
-curl -X PUT --data-binary @members.csv "$URL"
+case "$URL" in
+  /*) curl -sS --fail-with-body -T export.zip \
+        -H "X-Api-Key: $HARBOR_KEY" "$HARBOR$URL" ;;
+  *)  curl -sS --fail-with-body -T export.zip "$URL" ;;
+esac
 ```
 
-An address that begins with `/` is one of Harbor itself. Put `$HARBOR` in front of it, and send the `X-Api-Key` header too. Send your key to no other address.
+An address that begins with `/` is one of Harbor itself, and takes your key. Any other is storage, and must not get it.
 
-## 4. Say that all are there
+Then say that the file is there:
 
 ```sh
-curl -X POST $HARBOR/v1/imports/$ID/check -H "X-Api-Key: $HARBOR_KEY"
+curl -sS --fail-with-body -X POST "$HARBOR/v1/imports/$ID/check" \
+  -H "X-Api-Key: $HARBOR_KEY"
 ```
 
-Harbor checks the files and loads them by itself.
+Harbor checks the file and loads it by itself.
 
 ## 5. See what became of it
 
-Read the import until its `state` is `done`:
+Ask again every few seconds, until `state` is `done`:
 
 ```sh
-curl $HARBOR/v1/imports/$ID -H "X-Api-Key: $HARBOR_KEY"
+curl -sS --fail-with-body "$HARBOR/v1/imports/$ID" \
+  -H "X-Api-Key: $HARBOR_KEY" | jq '{state, held_why, failure}'
 ```
-
-All files of one delivery together can be 150 MB, also as one zip.
 
 ## What can go wrong
 
@@ -72,7 +94,8 @@ All files of one delivery together can be 150 MB, also as one zip.
 | `state` stays `ready`. | `held_why` says what looks odd. Open it under **Files**, and load it or leave it. |
 | `state` is `mapping`. | A column or a word is new. Open the import and answer the question. |
 | `state` is `failed`. | `failure` says why. |
-| A file is not the size that was announced. | Count the bytes after the export is written, and announce it again. |
+| The file is not the size that was announced. | Something wrote to it after it was counted. Pack it and announce it again. |
+| The address no longer works. | The 15 minutes are over. Announce the file again. |
 
 ## Next
 

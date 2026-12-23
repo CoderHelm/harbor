@@ -22,7 +22,7 @@ At the end a new export comes in by itself, and Harbor loads what changed. It go
 | Way | Hosted | Own install | How |
 | --- | --- | --- | --- |
 | By hand | Yes | Yes | Press **Send files now** |
-| By a program | Yes | Yes | [A key and three requests](by-a-program.md) |
+| By a program | Yes | Yes | [A key and a few requests](by-a-program.md) |
 | By a command, where the `harbor` program reaches your database | No | Yes | `harbor import deliver <folder> --source old-system` |
 | Into the storage of your install | No | Yes | Put the files in `incoming/old-system/<a new folder>/`, and `ready.json` last, with `{}` in it |
 
