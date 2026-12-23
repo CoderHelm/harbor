@@ -293,8 +293,8 @@ async fn a_contract_names_the_price_of_today_and_every_one_to_come(pool: PgPool)
     p.made("/v1/letter-rules", json!({ "event_type": "membership.state_changed:active", "template_id": letter })).await;
     p.app.run(Job::Route, None).await.unwrap();
     let mut tx = c.pool.begin().await.unwrap();
-    let happened = harbor::change::event(&mut tx, &json!({}), "membership.state_changed", ("membership", ada.parse().unwrap()), 90, json!({ "to": "active" }));
-    happened.await.unwrap();
+    let (nobody, membership) = (json!({}), ("membership", ada.parse().unwrap()));
+    harbor::change::event(&mut tx, &nobody, "membership.state_changed", membership, 90, json!({ "to": "active" })).await.unwrap();
     tx.commit().await.unwrap();
     p.app.run(Job::Route, None).await.unwrap();
     assert_eq!(p.one::<String>("SELECT body FROM documents.document WHERE kind = 'letter'").await, format!("You pay 79.00 USD (89.00 USD from {}).", long(20)));
