@@ -110,6 +110,9 @@ pub fn passes(connector: &dyn Connector, stand: &dyn Stand) {
         let find = about.can(case.act.kind()).unwrap_or_else(|| panic!("{}: the connector does not say that it can do this", case.name));
         one(connector, stand, case, find);
     }
+    if about.can.iter().any(|c| c.kind.could_come_twice()) {
+        assert!(stand.asks().iter().any(|(a, _)| matches!(a, Ask::Asked { .. })), "nothing asks for what is there with a mark");
+    }
     for (ask, word) in stand.asks() {
         let name = format!("{ask:?}");
         let asked = |faults: &[Fault]| Try::new(connector, stand, faults).run(&name, false, |c, place, heard| c.ask(place, &ask, heard));
@@ -140,6 +143,15 @@ fn one(connector: &dyn Connector, stand: &dyn Stand, case: &Case, find: Find) {
     };
     let once = before + u64::from(made.is_some());
     assert_eq!(t.world.other.changes(), once, "{name}: a refusal changes nothing, and anything else changes it once");
+
+    // What could come twice is shown with its mark, so that a Harbor that was put back to an older day finds it.
+    if case.act.kind().could_come_twice() && made.is_some() {
+        let person = case.act.payer().expect("a payment and a new membership name a person").to_string();
+        let said = t.run(name, false, |c, place, heard| c.ask(place, &Ask::Asked { person: person.clone() }, heard));
+        let Ended::Said(Word::Asked(all)) = &said else { panic!("{name}: asked for what is there with its mark, it says {said:?}") };
+        let mine: Vec<_> = all.iter().filter(|m| m.mark == "harbor-1").collect();
+        assert!(mine.len() == 1 && mine[0].act == case.act, "{name}: it is there once with its mark, and the connector says {all:?}");
+    }
 
     let sends = t.changing;
 

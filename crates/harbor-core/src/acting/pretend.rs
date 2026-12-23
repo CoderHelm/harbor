@@ -69,6 +69,8 @@ pub struct Membership {
     pub ends_on: Option<NaiveDate>,
     pub frozen: Option<(NaiveDate, NaiveDate)>,
     pub mark: Option<String>,
+    #[serde(default)]
+    pub made_at: DateTime<Utc>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -268,7 +270,7 @@ impl System {
             "/payments/list" => {
                 let (person, note) = (text("person"), text("note"));
                 let rows = self.payments.iter().filter(|p| p.person == person || (!note.is_empty() && p.note.as_ref() == Some(&note)));
-                Ok(rows.map(|p| json!({ "id": p.id, "state": p.state })).collect())
+                Ok(rows.map(|p| json!({ "id": p.id, "state": p.state, "amount_minor": p.amount_minor, "at": p.at, "note": p.note })).collect())
             }
             "/people/new" => {
                 let details: Details = serde_json::from_value(body["details"].clone()).unwrap_or_default();
@@ -298,7 +300,7 @@ impl System {
                 if self.prices.get(&plan).ok_or(GONE)? != &body["price"].as_i64().unwrap_or(-1) {
                     return Err(no("price", "The price is another one now."));
                 }
-                let made = Membership { person, plan, starts_on: day("starts_on")?, ends_on: None, frozen: None, mark: Some(text("note")) };
+                let made = Membership { person, plan, starts_on: day("starts_on")?, ends_on: None, frozen: None, mark: Some(text("note")), made_at: now };
                 let id = self.id("membership");
                 self.memberships.insert(id.clone(), made);
                 Ok(json!({ "id": id }))
@@ -323,9 +325,10 @@ impl System {
                 Ok(json!({}))
             }
             "/memberships/list" => {
-                let (id, note) = (text("id"), text("note"));
-                let rows = self.memberships.iter().filter(|(m, v)| **m == id || (!note.is_empty() && v.mark.as_ref() == Some(&note)));
-                Ok(rows.map(|(id, m)| json!({ "id": id, "ends_on": m.ends_on, "frozen": m.frozen })).collect())
+                let (id, person, note) = (text("id"), text("person"), text("note"));
+                let rows = self.memberships.iter().filter(|(m, v)| **m == id || v.person == person || (!note.is_empty() && v.mark.as_ref() == Some(&note)));
+                let row = |(id, m): (&String, &Membership)| json!({ "id": id, "ends_on": m.ends_on, "frozen": m.frozen, "plan": m.plan, "starts_on": m.starts_on, "price": self.prices.get(&m.plan), "at": m.made_at, "note": m.mark });
+                Ok(rows.map(row).collect())
             }
             _ => Err(GONE),
         }
@@ -403,6 +406,17 @@ fn paid(reply: &Reply) -> Sight {
         },
         many => Sight::Open(Still::TooOften, format!("This payment is there {} times. Give back what is too much.", many.len())),
     }
+}
+
+/// This invented system knows only dollars.
+fn marked(person: &str, row: &Value, membership: bool) -> Option<Marked> {
+    let (person, currency, text) = (person.to_string(), "USD".to_string(), |name: &str| row[name].as_str());
+    let act = if membership {
+        Act::Join { person, plan: text("plan")?.into(), starts_on: text("starts_on")?.parse().ok()?, price_minor: row["price"].as_i64()?, currency }
+    } else {
+        Act::Pay { person, amount_minor: row["amount_minor"].as_i64()?, currency }
+    };
+    Some(Marked { mark: text("note").filter(|n| !n.is_empty())?.into(), act, at: text("at")?.parse().ok()? })
 }
 
 impl Connector for Pretend {
@@ -499,11 +513,9 @@ impl Connector for Pretend {
             Act::EndFreeze { .. } => row["frozen"].is_null(),
             Act::CancelMembership { last_day, .. } => row["ends_on"] == json!(last_day),
         });
-        Step::Say(
-            found.map_or(Sight::NotThere, |row| {
-                Sight::There(Made { id: row["id"].as_str().map(Into::into), waiting: row["state"] == "waiting", ..Made::default() })
-            }),
-        )
+        Step::Say(found.map_or(Sight::NotThere, |row| {
+            Sight::There(Made { id: row["id"].as_str().map(Into::into), waiting: row["state"] == "waiting", ..Made::default() })
+        }))
     }
 
     fn ask(&self, _: Place<'_>, ask: &Ask, heard: &[Reply]) -> Step<Word> {
@@ -512,10 +524,19 @@ impl Connector for Pretend {
                 Ask::WhoHas { text } => ("/codes/who", json!({ "text": text })),
                 Ask::MayEnter { person, place } => ("/entry", json!({ "person": person, "place": place })),
                 Ask::CodeFor { person } => ("/codes/new", json!({ "person": person })),
-                Ask::LastCharge { person } => ("/payments/list", json!({ "person": person })),
+                Ask::LastCharge { person } | Ask::Asked { person } => ("/payments/list", json!({ "person": person })),
             };
             return Step::Send(Call::json(path, &body, false));
         };
+        if let Ask::Asked { person } = ask {
+            let Some(Ok(Value::Array(payments))) = read(reply) else { return Step::Say(Word::Unclear(STRANGE.into())) };
+            let Some(second) = heard.get(1) else { return Step::Send(Call::json("/memberships/list", &json!({ "person": person }), false)) };
+            let Some(Ok(Value::Array(memberships))) = read(second) else { return Step::Say(Word::Unclear(STRANGE.into())) };
+            let asked = payments.iter().filter_map(|p| marked(person, p, false)).chain(memberships.iter().filter_map(|m| marked(person, m, true)));
+            let mut asked: Vec<Marked> = asked.collect();
+            asked.sort_by_key(|m| m.at);
+            return Step::Say(Word::Asked(asked));
+        }
         let word = match (ask, read(reply)) {
             (Ask::WhoHas { .. }, Some(Ok(said))) if said.get("person").is_some() => Some(Word::Person(said["person"].as_str().map(Into::into))),
             (Ask::MayEnter { .. }, Some(Ok(said))) => {
@@ -554,6 +575,7 @@ mod tests {
                 ends_on: None,
                 frozen,
                 mark: None,
+                made_at: now(),
             };
             for (id, card, blocked) in [("ada", Some("0042"), false), ("ben", None, false), ("cy", None, false), ("dee", None, true)] {
                 s.people.insert(id.into(), Person { card: card.map(Into::into), blocked, ..Default::default() });
@@ -609,6 +631,7 @@ mod tests {
             vec![
                 (last("ada"), Word::LastCharge { ended: true }),
                 (last("cy"), Word::LastCharge { ended: false }),
+                (Ask::Asked { person: "cy".into() }, Word::Asked(vec![])),
                 (Ask::WhoHas { text: "0042".into() }, Word::Person(Some("ada".into()))),
                 (Ask::WhoHas { text: "9999".into() }, Word::Person(None)),
                 (enter("ada"), says(true, "Welcome.")),

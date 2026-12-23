@@ -30,7 +30,15 @@ async fn club(pool: PgPool) -> Club {
     assert_eq!(saved.status, 200, "{}", saved.body);
     let mut system = System::default();
     system.people.insert("P1".into(), Person::default());
-    let one = Membership { person: "P1".into(), plan: "monthly".into(), starts_on: common::day(), ends_on: None, frozen: None, mark: None };
+    let one = Membership {
+        person: "P1".into(),
+        plan: "monthly".into(),
+        starts_on: common::day(),
+        ends_on: None,
+        frozen: None,
+        mark: None,
+        made_at: Default::default(),
+    };
     system.memberships.insert("M1".into(), one);
     system.sessions.insert("S1".into(), Session { places: 1, line: 0, starts_at: starts });
     f.faults(system, &[]).await;

@@ -2,7 +2,7 @@
 
 use harbor::connected::command::due;
 use harbor_core::acting::Call;
-use harbor_core::acting::faults::Other;
+use harbor_core::acting::faults::{Fault, Other};
 use harbor_core::acting::pretend::{Person, System};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -48,6 +48,17 @@ impl Club {
     }
     pub async fn pay(&self, amount: i64) -> Reply {
         self.send(Uuid::now_v7(), json!({ "account_id": self.account, "amount_minor": amount, "how": "stored" })).await
+    }
+    /// What goes wrong with the payment itself. Before it Harbor asks what is there already, and that goes well.
+    pub async fn next(&self, fault: Fault) {
+        self.f.next(&[Fault::Slow(0), fault]).await;
+    }
+    /// The same club over another copy of its database.
+    pub fn over(&self, pool: PgPool) -> Self {
+        let app = super::app(pool.clone());
+        let same = |c: &Client| Client { app: app.clone(), headers: c.headers.clone() };
+        let f = Front { boss: same(&self.f.boss), app: app.clone(), pool, club: self.f.club, ada: self.f.ada };
+        Self { staff: same(&self.staff), person: same(&self.person), account: self.account, f }
     }
     pub async fn later(&self, seconds: i32) {
         self.f.pass(seconds).await;

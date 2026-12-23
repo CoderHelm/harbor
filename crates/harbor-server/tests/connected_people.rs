@@ -7,6 +7,7 @@ use common::front::{Front, followed_with, nobody_knows_yet};
 use common::{A_NEW_KEY, Client, Reply, actor, folder, with_key};
 use harbor::connected::command::due;
 use harbor::imports::run_folder;
+use harbor_core::acting::Call;
 use harbor_core::acting::faults::{Fault, Other};
 use harbor_core::acting::pretend::{Membership, Person, System};
 use serde_json::{Value, json};
@@ -41,7 +42,7 @@ async fn club(pool: PgPool) -> Club {
         system.people.insert(id.into(), Person::default());
     }
     let starts_on = "2024-01-01".parse().unwrap();
-    let one = Membership { person: "P1".into(), plan: "monthly".into(), starts_on, ends_on: None, frozen: None, mark: None };
+    let one = Membership { person: "P1".into(), plan: "monthly".into(), starts_on, ends_on: None, frozen: None, mark: None, made_at: Default::default() };
     system.memberships.insert("M1".into(), one);
     system.prices.insert("monthly".into(), 8000);
     f.faults(system, &[]).await;
@@ -184,6 +185,23 @@ async fn a_membership_is_sold_there_at_the_price_that_was_shown(pool: PgPool) {
     let no = c.staff.send("POST", "/v1/memberships", Some(cheaper)).await;
     assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("not_possible_there")), "{}", no.body);
     assert_eq!(c.f.system().await.other.memberships.len(), 2);
+}
+
+/// This database was put back to an older day, and the sale came after it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_membership_that_only_the_other_system_knows_is_not_sold_again(pool: PgPool) {
+    let c = club(pool).await;
+    let mark = Uuid::now_v7();
+    let mut there = c.f.system().await.other;
+    let sale = json!({ "person": "P1", "plan": "monthly", "starts_on": common::day(), "price": there.prices["monthly"], "note": mark });
+    assert_eq!(there.answer(&Call::json("/memberships/new", &sale, true), chrono::Utc::now()).status, 200);
+    c.f.faults(there, &[]).await;
+    let no = c.staff.send("POST", "/v1/memberships", Some(c.sale(c.f.ada))).await;
+    assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("changed_meanwhile")), "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("A membership was sold there"), "{}", no.body);
+    assert_eq!(c.f.system().await.other.memberships.len(), 2, "it is there once, beside the one from before");
+    let found: (String, String) = sqlx::query_as("SELECT kind, state FROM platform.command WHERE id = $1").bind(mark).fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(found, ("join".to_string(), "done".to_string()));
 }
 
 /// Harbor itself fails after it was sent. Nobody hears that nothing was done.

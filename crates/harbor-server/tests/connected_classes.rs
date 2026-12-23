@@ -41,7 +41,15 @@ async fn class(pool: PgPool) -> Class {
     let mut system = System::default();
     for p in ["P1", "P2"] {
         system.people.insert(p.into(), Person::default());
-        let one = Membership { person: p.into(), plan: "monthly".into(), starts_on: common::day(), ends_on: None, frozen: None, mark: None };
+        let one = Membership {
+            person: p.into(),
+            plan: "monthly".into(),
+            starts_on: common::day(),
+            ends_on: None,
+            frozen: None,
+            mark: None,
+            made_at: Default::default(),
+        };
         system.memberships.insert(format!("M{p}"), one);
     }
     system.sessions.insert("S1".into(), Session { places: 1, line: 1, starts_at: starts });

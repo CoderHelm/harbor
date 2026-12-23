@@ -213,6 +213,8 @@ The last column is the test that proves it. A row without one is not proven yet.
 | One bill charged twice? | While connected Harbor charges nothing. Dues change hands payer by payer, and nobody charges in between | |
 | A payer charged again while the first try is unknown? | A payer has one request about money at a time, and only a person says that it was not done | `a_payer_has_one_request_about_money_at_a_time`, `a_payment_whose_answer_is_lost_is_found_and_never_asked_for_again`, `a_payment_that_never_arrived_waits_for_a_person` |
 | Harbor itself fails after sending something? | It says that it is being checked, never that nothing was done. The same key asks again | `a_failure_of_harbor_after_sending_is_never_told_as_nothing_done`, `a_booking_or_a_cancel_that_was_sent_is_never_told_as_nothing_done`, `a_mark_in_the_roster_that_was_sent_is_never_told_as_nothing_done`, `what_was_sent_about_people_and_memberships_is_never_told_as_nothing_done`, `a_membership_whose_sale_was_sent_is_never_told_as_not_sold`, `no_failure_claims_that_nothing_was_done` |
+| A Harbor that was put back to an older day, or a copy of it, asks again for what it does not know any more? | Before a payment or a new membership, the other system says which ones are there with a mark of Harbor. One that Harbor has no record of comes onto the list, and nothing is sent | `a_database_put_back_to_an_older_day_never_asks_for_a_payment_again`, `a_membership_that_only_the_other_system_knows_is_not_sold_again`, `a_payment_is_not_sent_while_nobody_can_say_what_is_there` |
+| A payment of one team reaches another, on a server with many teams? | Each team has a database of its own, and everything that is passed on is saved, sent and looked up from there | `a_payment_of_one_team_is_taken_only_there`, `a_payment_on_its_way_is_looked_up_ended_and_waited_for_only_by_its_team` |
 | Its own run charges what was just paid? | It took the payment itself, so nothing is owed | `a_debt_is_paid_there_once_and_its_own_run_charges_nobody_again` |
 | One payment there twice? | It is no yes. A person gives one back | `a_payment_that_is_there_twice_is_on_the_list_with_the_payer` |
 | A bank that returns a debit? | It is open until the bank has said how it ended | `a_bank_debit_is_open_until_the_bank_has_said_how_it_ended`, `a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person` |
@@ -249,6 +251,8 @@ The last column is the test that proves it. A row without one is not proven yet.
 A connector is a Rust type that implements `harbor_core::acting::Connector`. It can live outside Harbor. It says what it can do, turns an action into calls, and reads the answers. It is never given the database.
 
 `harbor_core::acting::trial` holds the tests that every connector has to pass, against its own recorded answers. They are the ones the pretend system passes: lost answers before and after the work was done, late arrivals, refusals, answers nobody expected, and the same command twice.
+
+**One that can take a payment or sell a membership also lists what is there with a mark of Harbor.** Harbor asks for that list right before each of them, and sends nothing when it cannot have it.
 
 ## Making it fail on purpose
 

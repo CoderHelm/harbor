@@ -41,7 +41,7 @@ async fn a_debt_is_paid_there_once_and_its_own_run_charges_nobody_again(pool: Pg
 #[sqlx::test]
 async fn a_payment_whose_answer_is_lost_is_found_and_never_asked_for_again(pool: PgPool) {
     let c = club(pool, false).await;
-    c.f.next(&[Fault::AnswerLost]).await;
+    c.next(Fault::AnswerLost).await;
     let first = c.pay(5000).await;
     assert_eq!((first.status.as_u16(), &first.body["state"]), (202, &json!("checking")), "{}", first.body);
     let other = c.pay(3000).await;
@@ -66,7 +66,7 @@ async fn a_switch_is_refused_at_once_while_a_payment_is_open(pool: PgPool) {
         let passed = boss.send("PUT", &format!("/v1/moves/{id}/gates/{gate}/pass"), Some(json!({ "reason": "This is only a test club." }))).await;
         assert_eq!(passed.status, 200, "{}", passed.body);
     }
-    c.f.next(&[Fault::AnswerLost]).await;
+    c.next(Fault::AnswerLost).await;
     assert_eq!(c.pay(8000).await.body["state"], "checking");
     for what in [json!({ "what": "club" }), json!({ "what": "people", "who": { "people": [c.f.ada] } })] {
         let no = boss.send("POST", &format!("/v1/moves/{id}/turns"), Some(what.clone())).await;
@@ -130,7 +130,7 @@ async fn a_failure_of_harbor_after_sending_is_never_told_as_nothing_done(pool: P
 #[sqlx::test]
 async fn a_payment_that_never_arrived_waits_for_a_person(pool: PgPool) {
     let c = club(pool, false).await;
-    c.f.next(&[Fault::LostOnTheWay]).await;
+    c.next(Fault::LostOnTheWay).await;
     let first = c.pay(8000).await;
     c.later(30).await;
     let open = c.request(&first).await;
@@ -144,7 +144,7 @@ async fn a_payment_that_never_arrived_waits_for_a_person(pool: PgPool) {
 #[sqlx::test]
 async fn a_payment_that_is_there_twice_is_on_the_list_with_the_payer(pool: PgPool) {
     let c = club(pool, false).await;
-    c.f.next(&[Fault::Twice]).await;
+    c.next(Fault::Twice).await;
     let first = c.pay(4000).await;
     assert_eq!(first.body["state"], "checking", "{}", first.body);
     assert_eq!(c.payments().await.len(), 2);
@@ -198,7 +198,7 @@ async fn a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person(pool: PgP
 #[sqlx::test]
 async fn a_slow_answer_that_still_comes_is_a_plain_yes(pool: PgPool) {
     let c = club(pool, false).await;
-    c.f.next(&[Fault::Slow(2)]).await;
+    c.next(Fault::Slow(2)).await;
     assert_eq!(c.pay(8000).await.body["state"], "done");
 }
 
@@ -212,7 +212,7 @@ async fn money_that_harbor_cannot_write_there_is_refused(pool: PgPool) {
         let no = c.send(Uuid::now_v7(), body).await;
         assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("not_possible_there")), "{}", no.body);
     }
-    c.f.next(&[Fault::Down]).await;
+    c.next(Fault::Down).await;
     let down = c.pay(8000).await;
     assert_eq!((down.status.as_u16(), &down.body["detail"]), (503, &json!("This was not done. Please try again.")));
     assert_eq!(c.payments().await, []);
@@ -255,7 +255,7 @@ async fn the_other_system_fills_the_list_of_last_payments(pool: PgPool) {
 #[sqlx::test]
 async fn harbor_looks_there_before_it_believes_that_nothing_was_taken(pool: PgPool) {
     let c = club(pool, true).await;
-    c.f.next(&[Fault::AnswerLost]).await;
+    c.next(Fault::AnswerLost).await;
     let first = c.pay(8000).await;
     c.f.pass(4).await;
     let no = c.settle(&c.person, &first, false).await;
@@ -303,7 +303,7 @@ async fn money_in_the_hand_is_refused_wherever_the_other_system_bills(pool: PgPo
 async fn a_payment_that_arrives_after_it_was_called_not_done_is_shown_to_a_person(pool: PgPool) {
     let c = club(pool, false).await;
     c.there("/people/owes", json!({ "person": "P1", "amount_minor": 16_000 })).await;
-    c.f.next(&[Fault::Late(3000)]).await;
+    c.next(Fault::Late(3000)).await;
     let first = c.pay(8000).await;
     c.later(30).await;
     assert_eq!(c.settle(&c.person, &first, false).await.status, 200);

@@ -349,7 +349,15 @@ async fn with_memberships(pool: PgPool) -> (Front, Uuid) {
     let mut system = System::default();
     for id in ["1", "2"] {
         system.people.insert(format!("P{id}"), Person::default());
-        let one = Membership { person: format!("P{id}"), plan: "monthly".into(), starts_on: common::day(), ends_on: None, frozen: None, mark: None };
+        let one = Membership {
+            person: format!("P{id}"),
+            plan: "monthly".into(),
+            starts_on: common::day(),
+            ends_on: None,
+            frozen: None,
+            mark: None,
+            made_at: Default::default(),
+        };
         system.memberships.insert(format!("M{id}"), one);
     }
     f.faults(system, &[]).await;

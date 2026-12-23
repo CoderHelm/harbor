@@ -19,7 +19,15 @@ fn system() -> System {
     let mut s = System::default();
     s.people.insert("P1".into(), Person { card: Some("TW0007".into()), ..Default::default() });
     s.people.insert("P2".into(), Person::default());
-    let gold = Membership { person: "P1".into(), plan: "gold".into(), starts_on: "2020-01-01".parse().unwrap(), ends_on: None, frozen: None, mark: None };
+    let gold = Membership {
+        person: "P1".into(),
+        plan: "gold".into(),
+        starts_on: "2020-01-01".parse().unwrap(),
+        ends_on: None,
+        frozen: None,
+        mark: None,
+        made_at: Default::default(),
+    };
     s.memberships.insert("M1".into(), gold);
     s
 }

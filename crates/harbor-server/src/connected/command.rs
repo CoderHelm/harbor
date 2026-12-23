@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, TimeDelta, Utc};
-use harbor_core::acting::{Act, Came, Ended, Find, Kind, Made, Sight, Still};
+use harbor_core::acting::{Act, Ask, Came, Ended, Find, Kind, Made, Marked, Sight, Still, Word};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -19,6 +19,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::messages::facts::money;
 
 /// Days in which a bank can return a debit for no reason, and some more for the news to arrive.
 const RETURNS_WITHIN: i32 = 70;
@@ -73,11 +74,6 @@ const COLUMNS: &str =
   tries, looked, by_hand, still, reason, words, copy_problem IS NOT NULL AS behind";
 
 impl Command {
-    /// Two of these are two of them there, and each is found by its own mark.
-    fn could_come_twice(&self) -> bool {
-        matches!(self.act.kind(), Kind::Pay | Kind::Join)
-    }
-
     pub fn is_open(&self) -> bool {
         !matches!(self.state.as_str(), "done" | "refused")
     }
@@ -223,6 +219,9 @@ pub async fn seen(db: &mut PgConnection, id: Uuid) -> Result<()> {
 }
 
 async fn send(app: &App, id: Uuid) -> Result<()> {
+    if !nothing_unknown_there(app, id).await? {
+        return Ok(());
+    }
     // Whoever writes this mark sends it, and nobody else ever does.
     let mine: Option<Command> = sqlx::query_as(fixed(format!(
         "UPDATE platform.command SET state = 'sent', sent_at = now(), look_at = now() + make_interval(secs => $2) WHERE id = $1 AND state = 'saved' RETURNING {COLUMNS}"
@@ -249,6 +248,70 @@ async fn send(app: &App, id: Uuid) -> Result<()> {
             not_known(app, &link, &command, None).await
         }
     }
+}
+
+/// How long the other system may take to say what is there.
+const SAYS_WITHIN: Duration = Duration::from_secs(10);
+
+/// Before anything that could come twice, the other system says what is there with a mark of Harbor. A database that was
+/// put back to an older day, or a copy of one, does not know what was asked for after that day, and would ask again.
+/// What it does not know comes onto the list first, and this one is not sent.
+async fn nothing_unknown_there(app: &App, id: Uuid) -> Result<bool> {
+    let command = read(&mut *app.pool.acquire().await?, id).await?;
+    let Some(person) = command.act.payer().filter(|_| command.state == "saved") else { return Ok(true) };
+    let Some(link) = link(&mut *app.pool.acquire().await?, command.club_id).await? else { return Ok(true) };
+    let Ended::Said(Word::Asked(there)) = wire::ask(app, &link, &Ask::Asked { person: person.into() }, SAYS_WITHIN).await else {
+        // Who cannot see what is there does not add to it.
+        decide(app, id, never_sent()).await?;
+        return Ok(false);
+    };
+    let marks: Vec<Uuid> = there.iter().filter_map(|m| m.mark.parse().ok()).collect();
+    let known: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.command WHERE id = ANY($1)").bind(&marks).fetch_all(&app.pool).await?;
+    let new: Vec<(Uuid, &Marked)> = there.iter().filter_map(|m| Some((m.mark.parse().ok()?, m))).filter(|(mark, _)| !known.contains(mark)).collect();
+    let Some((_, first)) = new.first() else { return Ok(true) };
+    let words = match &first.act {
+        Act::Pay { amount_minor, currency, .. } => {
+            let sum = money(*amount_minor, currency);
+            format!("A payment of {sum} was taken there through Harbor before, and Harbor had no record of it. It is on the list now. Look at what is still owed before you ask again.")
+        }
+        _ => "A membership was sold there through Harbor before, and Harbor had no record of it. It is on the list now. Look at what this person has before you sell another one.".into(),
+    };
+    decide(app, id, End::NeverSent("changed_meanwhile".into(), words)).await?;
+    for (mark, there) in new {
+        // One request about money at a time. What does not fit now comes with the next one.
+        if !found(app, &link, &command, mark, there).await? {
+            break;
+        }
+        look(app, mark).await?;
+    }
+    Ok(false)
+}
+
+/// Takes something onto the list that only the other system knows. How it ended is looked up like everything else.
+async fn found(app: &App, link: &Link, before: &Command, mark: Uuid, there: &Marked) -> Result<bool> {
+    let mut tx = app.pool.begin().await?;
+    sqlx::query("SELECT platform.steady()").execute(&mut *tx).await?;
+    let made: Option<Command> = sqlx::query_as(fixed(format!(
+        "INSERT INTO platform.command (id, club_id, area, kind, person_id, about, subject_id, asked, act, state, actor, payer_id, asked_at, sent_at, look_at)
+         SELECT $2, club_id, $3, $4, person_id, $5, $6, '{{}}', $7, 'not_known', $8, payer_id, $9, $9, now() FROM platform.command WHERE id = $1
+         ON CONFLICT DO NOTHING RETURNING {COLUMNS}"
+    )))
+    .bind(before.id)
+    .bind(mark)
+    .bind(if there.act.kind() == Kind::Pay { "payments" } else { "memberships" })
+    .bind(there.act.kind().text())
+    .bind(format!("found {mark}"))
+    .bind(Uuid::now_v7())
+    .bind(sqlx::types::Json(&there.act))
+    .bind(json!({ "kind": "former", "name": link.connector.about().name }))
+    .bind(there.at)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(made) = &made {
+        noted(&mut tx, made, "found", None).await?;
+    }
+    tx.commit().await?;
+    Ok(made.is_some())
 }
 
 async fn not_known(app: &App, link: &Link, command: &Command, open: Option<(Still, &str)>) -> Result<()> {
@@ -280,13 +343,17 @@ pub enum End {
     Done(Made),
     /// A stable name for the reason, and words for whoever asked.
     Refused(String, String),
-    /// Nobody sent it, and nobody will. It holds only for what has no mark of a sender yet.
-    NeverSent,
+    /// Nobody sent it, and nobody will: a reason and words. It holds only for what has no mark of a sender yet.
+    NeverSent(String, String),
 }
 
 /// Certain only when nothing left, when it was turned away unread, or when it can no longer arrive and is not there.
 fn not_done() -> End {
     End::Refused("not_reachable".into(), NOT_DONE.into())
+}
+
+fn never_sent() -> End {
+    End::NeverSent("not_reachable".into(), NOT_DONE.into())
 }
 
 async fn decide(app: &App, id: Uuid, end: End) -> Result<()> {
@@ -333,7 +400,7 @@ async fn tell(tx: &mut PgConnection, command: &Command, actor: &Value, state: &s
 async fn decided(tx: &mut PgConnection, id: Uuid, end: End, by: Option<(&Value, &str)>) -> Result<()> {
     sqlx::query("SELECT platform.steady()").execute(&mut *tx).await?;
     let command = locked(&mut *tx, id).await?;
-    if !command.is_open() || (matches!(end, End::NeverSent) && command.sent_at.is_some()) {
+    if !command.is_open() || (matches!(end, End::NeverSent(..)) && command.sent_at.is_some()) {
         return Ok(());
     }
     let (state, made, reason, words, copy_problem) = match end {
@@ -350,8 +417,7 @@ async fn decided(tx: &mut PgConnection, id: Uuid, end: End, by: Option<(&Value, 
             };
             ("done", Some(serde_json::to_value(made)?), None, None, problem)
         }
-        End::Refused(reason, words) => ("refused", None, Some(reason), Some(words), None),
-        End::NeverSent => ("refused", None, Some("not_reachable".to_string()), Some(NOT_DONE.to_string()), None),
+        End::Refused(reason, words) | End::NeverSent(reason, words) => ("refused", None, Some(reason), Some(words), None),
     };
     sqlx::query(
         "UPDATE platform.command SET state = $2, decided_at = now(), look_at = NULL, by_hand = NULL, made = $3, reason = $4, words = $5, copy_problem = $6,
@@ -368,7 +434,7 @@ async fn decided(tx: &mut PgConnection, id: Uuid, end: End, by: Option<(&Value, 
     .execute(&mut *tx)
     .await?;
     // Somebody looked and did not find it. Should it arrive later after all, beside the one that was asked for again, a person hears of it.
-    if by.is_some() && state == "refused" && command.could_come_twice() && command.still.as_deref() != Some("too_late") {
+    if by.is_some() && state == "refused" && command.act.kind().could_come_twice() && command.still.as_deref() != Some("too_late") {
         sqlx::query("UPDATE platform.command SET look_at = now() + interval '1 minute', looked = 0, still = NULL WHERE id = $1")
             .bind(id)
             .execute(&mut *tx)
@@ -441,7 +507,7 @@ async fn go_on(app: &App, id: Uuid, state: &str) -> Result<()> {
             let command = read(&mut *app.pool.acquire().await?, id).await?;
             // Whoever asked for something about money was there, and is told to try again.
             if command.act.kind().is_money() || (command.age() > TOO_LATE_TO_SEND && command.kind != "write_visit") {
-                return decide(app, id, End::NeverSent).await;
+                return decide(app, id, never_sent()).await;
             }
             send(app, id).await
         }
@@ -579,7 +645,7 @@ async fn release(app: &App, id: Uuid) -> Result<()> {
         Way::There(link) if link.holding => Ok(()),
         Way::There(_) if command.age() > HELD_TOO_LONG => {
             drop(tx);
-            decide(app, id, End::NeverSent).await
+            decide(app, id, never_sent()).await
         }
         Way::There(_) => {
             sqlx::query("UPDATE platform.command SET state = 'saved' WHERE id = $1").bind(id).execute(&mut *tx).await?;

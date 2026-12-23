@@ -116,6 +116,14 @@ pub enum Kind {
 }
 
 impl Act {
+    /// Whose it is there, when it could come twice.
+    pub fn payer(&self) -> Option<&str> {
+        match self {
+            Self::Pay { person, .. } | Self::Join { person, .. } => Some(person),
+            _ => None,
+        }
+    }
+
     pub fn kind(&self) -> Kind {
         match self {
             Self::Book { .. } => Kind::Book,
@@ -134,6 +142,11 @@ impl Act {
 }
 
 impl Kind {
+    /// Two of these are two of them there. Before one is sent, Harbor asks which ones are there with its mark.
+    pub fn could_come_twice(self) -> bool {
+        matches!(self, Self::Pay | Self::Join)
+    }
+
     /// It decides what somebody pays. Then a payer has one at a time, it is never held back for later, and only a person
     /// says that it was not done, however sure Harbor is.
     pub fn is_money(self) -> bool {
@@ -175,6 +188,10 @@ pub enum Ask {
     },
     /// Whether everything this person was charged there has ended, or a bank may still collect or return some of it.
     LastCharge {
+        person: String,
+    },
+    /// What programs asked for there that could come twice: every payment of this person, and every membership.
+    Asked {
         person: String,
     },
 }
@@ -392,6 +409,14 @@ pub enum Drawn {
     Code128,
 }
 
+/// Something a program asked for there, by the mark that came with it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Marked {
+    pub mark: String,
+    pub act: Act,
+    pub at: DateTime<Utc>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Word {
     /// Empty only when it is certain that nobody there has it. A door refuses a copied card then. A system that knows
@@ -409,6 +434,8 @@ pub enum Word {
     LastCharge {
         ended: bool,
     },
+    /// Oldest first, with whatever mark each one has.
+    Asked(Vec<Marked>),
     Unclear(String),
 }
 
