@@ -1,0 +1,6 @@
+Membership Type,Description,Billing Frequency,Minimum Months,Notice Days,Max Members
+Single,"The whole club, every day",Monthly,12,30,1
+Family,Two adults and their children,Monthly,12,30,6
+Student,With a student card,Monthly,12,30,1
+Junior,Up to 17 years,Monthly,,30,1
+Annual,"The whole club, paid once a year",Annual,,30,1

@@ -29,6 +29,7 @@ pub mod keys;
 pub mod mapping;
 pub mod memberships;
 pub mod merge;
+pub mod moves;
 pub mod overview;
 pub mod people;
 pub mod plans;
