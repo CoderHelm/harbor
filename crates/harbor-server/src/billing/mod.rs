@@ -14,6 +14,7 @@ pub mod fees;
 pub mod invoices;
 pub mod ledger;
 pub mod matching;
+pub mod money;
 pub mod overview;
 pub mod owed;
 pub mod pay_links;
@@ -87,6 +88,9 @@ pub async fn daily(app: &App) -> Vec<&'static str> {
         left.extend(part(app, "debts", Some(club), || debts::daily(app, club)).await);
         left.extend(part(app, "payments that hang", Some(club), || failures::daily(app, club)).await);
         left.extend(part(app, "payouts", Some(club), || matching::ask_payouts(app, club)).await);
+        left.extend(
+            part(app, "the sums of the payments page", Some(club), || async move { money::check_sums(app, club, chrono::Utc::now()).await.map(drop) }).await,
+        );
     }
     left
 }

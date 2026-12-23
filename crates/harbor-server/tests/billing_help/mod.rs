@@ -260,6 +260,11 @@ impl World {
             "the parts of all payers come to the whole, once"
         );
         assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
+        assert_eq!(
+            self.number("SELECT count(*) FROM billing.money_off($1, '2000-01-01', '2100-01-01')").await,
+            0,
+            "the sums of the payments page are those of their lines"
+        );
         // Invoice numbers run from one without a hole.
         assert_eq!(
             self.number("SELECT coalesce(max(number) - count(*), 0)::bigint FROM billing.invoice WHERE club_id = $1 AND kind = 'invoice'").await,

@@ -204,6 +204,9 @@ impl App {
         if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
             tracing::error!(error = %e, "could not follow the pages payers have open");
         }
+        if let Err(e) = billing::money::add_up(self).await {
+            tracing::error!(error = %e, "the sums of the payments page could not be brought up to date");
+        }
         let fed = Box::pin(feeds::look(self)).await;
         if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
             tracing::error!(error = %e, "could not ask the card readers");
@@ -418,6 +421,9 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(content::published_image))
         .merge(schedule::routes())
         .routes(routes!(billing::overview::read))
+        .routes(routes!(billing::money::read))
+        .routes(routes!(billing::money::by))
+        .routes(routes!(billing::money::lines))
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))

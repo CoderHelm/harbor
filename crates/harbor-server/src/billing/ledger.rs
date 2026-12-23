@@ -34,6 +34,8 @@ pub async fn post(tx: &mut PgConnection, p: Post<'_>, lines: &[(&str, Option<Uui
     if lines.is_empty() {
         return Ok(());
     }
+    let named = || super::money::known(p.kind, &lines.iter().map(|l| l.0).collect::<Vec<_>>());
+    debug_assert!(named(), "say in billing/money.rs which number `{}` belongs to", p.kind);
     let txn = Uuid::now_v7();
     sqlx::query("INSERT INTO billing.ledger_txn (id, club_id, kind, source_id) VALUES ($1, $2, $3, $4)")
         .bind(txn)

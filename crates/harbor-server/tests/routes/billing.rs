@@ -12,6 +12,9 @@ pub fn routes() -> Vec<Route> {
     let deposit = json!({ "club_id": NOBODY, "kind": "wire", "amount_minor": 1, "received_on": day, "payment_ids": [] });
     vec![
         ("readBilling", May("billing.read", Named), club()),
+        ("readMoney", May("billing.read", Its), json!("from=2030-01-01&to=2030-01-31")),
+        ("readMoneyBy", May("billing.read", Its), json!("from=2030-01-01&to=2030-01-31")),
+        ("listMoneyLines", May("billing.read", Its), json!("number=billed&from=2030-01-01&to=2030-01-31")),
         ("readLedger", May("billing.read", Named), club()),
         ("readJournal", May("billing.read", Named), days()),
         ("downloadJournal", May("billing.read", Named), days()),
