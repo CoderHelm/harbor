@@ -60,7 +60,7 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
               ["By command", <code key="c">harbor import deliver &lt;folder&gt; --source {source}</code>],
               ["Into storage", <code key="s">incoming/{source}/&lt;new folder&gt;/, ready.json last</code>],
             ] as [string, ReactNode][]),
-            ["By a program", <a key="p" href="https://github.com/CoderHelm/harbor/blob/main/docs/moving/by-a-program.md" target="_blank" rel="noreferrer">A key and three requests</a>],
+            ["By a program", <a key="p" href="https://github.com/CoderHelm/harbor/blob/main/docs/moving/by-a-program.md" target="_blank" rel="noreferrer">A key and a few requests</a>],
           ]} />
         </Section>
       )}

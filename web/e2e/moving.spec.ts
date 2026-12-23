@@ -1,7 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { promisify } from "node:util";
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { picture, type Shows } from "./guide";
@@ -199,6 +202,34 @@ test("a database is connected once, and a mistake in it is said", async () => {
   await fine("connect-found");
   await page.unroute("**/v1/connections");
   await page.unroute("**/v1/connections/address");
+});
+
+test("a program sends a delivery with the commands of the guide", async ({ baseURL }) => {
+  const guide = readFileSync("../docs/moving/by-a-program.md", "utf8");
+  const [where, pack, announce, put, there, look] = [...guide.matchAll(/```sh\n(.*?)```/gs)].map((m) => m[1]!);
+  expect(where).toMatch(/^export HARBOR=\S+\nexport HARBOR_KEY=\S+\n$/);
+  const made = await page.request.post("/v1/keys", {
+    headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data: { name: "Nightly export", permissions: ["imports.run"] },
+  });
+  expect(made.status(), await made.text()).toBe(201);
+  const { key } = await made.json();
+  const run = async (script: string, more = {}) =>
+    (await promisify(execFile)("bash", ["-euo", "pipefail", "-c", script], { cwd: folder, env: { ...process.env, HARBOR: baseURL, HARBOR_KEY: key, ...more } })).stdout;
+
+  const ID = (await run(`${pack}${announce}${put}${there} >/dev/null\necho "$ID"`)).trim();
+  await expect.poll(async () => JSON.parse(await run(look!, { ID })), { timeout: 60_000 }).toEqual({ state: "done", held_why: [], failure: null });
+
+  let sent: { key?: unknown; size: number; method?: string } | undefined;
+  const storage = createServer(async (request, reply) => {
+    let size = 0;
+    for await (const part of request) size += part.length;
+    sent = { key: request.headers["x-api-key"], size, method: request.method };
+    reply.end();
+  }).listen(0, "127.0.0.1");
+  await new Promise((ready) => storage.once("listening", ready));
+  await run(put!, { URL: `http://127.0.0.1:${(storage.address() as AddressInfo).port}/file` });
+  storage.close();
+  expect(sent, "storage never gets the key").toEqual({ key: undefined, size: readFileSync(join(folder, "export.zip")).length, method: "PUT" });
 });
 
 test("staff compare members and say what is wrong", async () => {

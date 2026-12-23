@@ -550,7 +550,7 @@ async fn loses_jobs(pool: &PgPool) -> (App, App, Client) {
 /// A complete delivery that was laid in the folder and taken.
 async fn arrives(app: &App, minute: u32) -> Uuid {
     let taken = Utc.with_ymd_and_hms(2030, 1, 1, 10, minute, 0).unwrap();
-    harbor::moves::feeds::put(app, "old", &clubs(&[]), true, taken).await.unwrap();
+    harbor::moves::feeds::put(app, "old", &clubs(&[]), true, Some(taken)).await.unwrap();
     app.run(Job::Follow, None).await.unwrap();
     sqlx::query_scalar("SELECT id FROM platform.import_batch ORDER BY created_at DESC LIMIT 1").fetch_one(&app.pool).await.unwrap()
 }

@@ -6,7 +6,7 @@ mod common;
 use common::shape::{self, BEFORE, differ, rows};
 use common::{Browser, app};
 use harbor::{db, demo};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
@@ -116,4 +116,36 @@ async fn what_an_installation_held_is_there_after_an_update(pool: PgPool) {
     let plans = "SELECT count(*) FROM catalog.plan p JOIN catalog.version v ON v.id = p.content_version_id AND v.item_id = p.id";
     assert_eq!(sqlx::query_scalar::<_, i64>(plans).fetch_one(updated).await.unwrap(), held.4);
     beside.end().await;
+}
+
+/// A club that Harbor charges already goes on being charged by Harbor after the update.
+#[sqlx::test(migrations = false)]
+async fn a_switch_that_was_confirmed_stays_confirmed(pool: PgPool) {
+    shape::begin_before(&pool).await;
+    let (club, moving, turn) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let who = json!({ "kind": "staff", "name": "Ada Moss" });
+    sqlx::query(
+        "WITH c AS (INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater North', 'America/New_York', 'USD', 'US')),
+           m AS (INSERT INTO platform.move (id, name, club_id, size, switch_on, billing_day, state, switched_at) VALUES ($2, 'Tidewater North', $1, 'small', current_date, 1, 'switched', now())),
+           r AS (INSERT INTO platform.run_by (id, club_id, area, runner, charge_from) VALUES ($3, $1, 'payments', 'here', now()))
+         INSERT INTO platform.move_turn (id, move_id, what, name, state, snapshot_key, started_by, switched_at, confirmed_by, confirmed_at)
+         VALUES ($3, $2, 'club', 'The club', 'switched', 'x', $4, now(), $4, now())",
+    )
+    .bind(club)
+    .bind(moving)
+    .bind(turn)
+    .bind(&who)
+    .execute(&pool)
+    .await
+    .unwrap();
+    db::migrate(&pool).await.unwrap();
+    let same: (bool, bool, bool) =
+        sqlx::query_as("SELECT off_at = confirmed_at, off_by = confirmed_by, platform.may_charge($2, $3) FROM platform.move_turn WHERE id = $1")
+            .bind(turn)
+            .bind(club)
+            .bind(Uuid::now_v7())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(same, (true, true, true));
 }
