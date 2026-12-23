@@ -21,6 +21,8 @@ const POINTS_ONLY: &[(&str, &str, &str)] = &[
     ("platform.export", "given_to", "the guardian who got the copy of a child"),
     ("bookings.enrolment", "booked_by_id", "who booked a course for somebody else"),
     ("documents.withdrawal", "said_by", "who took back a paper about somebody else"),
+    ("messages.consent", "given_by_id", "the guardian who agreed for a child, by id only"),
+    ("privacy.consent", "given_by_id", "the guardian who agreed for a child, by id only"),
 ];
 
 /// A table or a column that is new belongs in crates/harbor-server/src/privacy/held, in the list of its part.

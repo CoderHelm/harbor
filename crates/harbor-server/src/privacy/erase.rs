@@ -447,11 +447,18 @@ async fn send(app: &App, ask: Ask) {
 /// Erases one person that a second member of staff agreed to, and then lets go of the files.
 pub async fn run(app: &App, erasure: Uuid) -> Result<()> {
     now(app, erasure).await?;
+    after(app).await
+}
+
+/// What follows once one or more people were erased.
+pub(super) async fn after(app: &App) -> Result<()> {
     finish(app).await?;
+    // Papers whose day has come go now, and the others on theirs.
+    app.start(Job::Keep).await?;
     crate::seal::store_cuts(app).await
 }
 
-async fn now(app: &App, erasure: Uuid) -> Result<()> {
+pub(super) async fn now(app: &App, erasure: Uuid) -> Result<()> {
     now_or_again(app, erasure, 5).await
 }
 
@@ -502,8 +509,6 @@ async fn now_or_again(app: &App, erasure: Uuid, left: u8) -> Result<()> {
                 tracing::error!(session = %session, error = %e, "nobody was moved up from the waitlist");
             }
         }
-        // Papers whose day has come go now, and the others on theirs.
-        app.start(Job::Keep).await?;
     }
     Ok(())
 }
@@ -601,7 +606,10 @@ pub async fn daily(app: &App) -> Result<()> {
             .fetch_all(&app.pool)
             .await?;
     for erasure in left {
-        run(app, erasure).await?;
+        // One that fails does not keep the others.
+        if let Err(e) = run(app, erasure).await {
+            tracing::error!(erasure = %erasure, error = %e, "a person who was to be erased is still there");
+        }
     }
     sqlx::query("SELECT privacy.after_papers()").execute(&app.pool).await?;
     ask_again(app).await?;

@@ -95,6 +95,8 @@ pub enum Job {
     Sender(Uuid),
     /// Deletes papers whose time is up.
     Keep,
+    /// Clears records the club keeps for a time of its choice, once that is over.
+    Periods,
     /// Erases somebody a second member of staff agreed to.
     Erase(Uuid),
     /// Look stored ways to pay up at their provider.
@@ -253,6 +255,7 @@ impl App {
             Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
             Job::Schedule => Box::pin(self.keep_schedule(deadline)),
             Job::Keep => Box::pin(keeping::sweep(self)),
+            Job::Periods => Box::pin(async move { self.or_later(job, privacy::periods::sweep(self, deadline).await?).await }),
             Job::Erase(id) => Box::pin(privacy::erase::run(self, id)),
         }
     }
@@ -284,7 +287,7 @@ impl App {
             self.work_on(Job::Schedule, deadline),
             self.work_on(Job::Keep, deadline),
             Box::pin(privacy::erase::daily(self)),
-            Box::pin(privacy::periods::sweep(self)),
+            self.work_on(Job::Periods, deadline),
             Box::pin(seal::run(self)),
             Box::pin(async {
                 self.work_on(Job::Remind, deadline).await?;

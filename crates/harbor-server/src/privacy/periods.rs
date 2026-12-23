@@ -1,5 +1,7 @@
 //! How long each kind of record is kept. Nothing goes by itself before a person has chosen it.
 
+use std::time::Instant;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -122,7 +124,7 @@ pub struct Period {
     pub ask: String,
     pub chosen_by: Option<String>,
     pub chosen_at: Option<DateTime<Utc>>,
-    /// When something last went, and how much.
+    /// When something last went, and how much on that day.
     pub last_ran_at: Option<DateTime<Utc>>,
     pub last_went: Option<i64>,
     pub version: i32,
@@ -142,7 +144,7 @@ struct Row {
 async fn one(db: &mut PgConnection, kind: &Kind) -> Result<Period> {
     let row: Row = sqlx::query_as(
         "SELECT p.months, p.by_itself, p.chosen_by->>'name' AS chosen_by, p.chosen_at, s.ran_at AS last_ran_at, s.went AS last_went, p.version FROM privacy.period p
-         LEFT JOIN LATERAL (SELECT ran_at, went FROM privacy.sweep WHERE kind = p.kind ORDER BY ran_at DESC LIMIT 1) s ON true WHERE p.kind = $1",
+         LEFT JOIN LATERAL (SELECT max(ran_at) AS ran_at, sum(went)::bigint AS went FROM privacy.sweep WHERE kind = p.kind AND ran_at > (SELECT max(ran_at) - interval '12 hours' FROM privacy.sweep WHERE kind = p.kind)) s ON true WHERE p.kind = $1",
     )
     .bind(kind.code)
     .fetch_one(db)
@@ -251,27 +253,59 @@ pub async fn choose(State(app): State<App>, caller: Caller, Path(kind): Path<Str
 // ------------------------------------------------------------- once a day
 
 /// Everything whose time is up, for the kinds a person has switched on. One that fails does not keep the others.
-pub async fn sweep(app: &App) -> Result<()> {
+/// Says whether it got to the end before its time was up.
+pub async fn sweep(app: &App, deadline: Option<Instant>) -> Result<bool> {
     let on: Vec<(String, i32, Value)> =
         sqlx::query_as("SELECT kind, months, chosen_by FROM privacy.period WHERE by_itself ORDER BY kind").fetch_all(&app.pool).await?;
     for (kind, months, chosen_by) in on {
-        if let Err(e) = Box::pin(clear(app, &kind, months, &chosen_by)).await {
-            tracing::error!(kind, error = %e, "records whose time is up are still there");
+        loop {
+            match Box::pin(clear(app, &kind, months, &chosen_by, deadline)).await {
+                Ok(Went::All) => break,
+                Ok(Went::Some) if late(deadline) => return Ok(false),
+                Ok(Went::Some) => {}
+                Err(e) => {
+                    tracing::error!(kind, error = %e, "records whose time is up are still there");
+                    break;
+                }
+            }
         }
     }
-    Ok(())
+    Ok(true)
 }
 
-async fn clear(app: &App, kind: &str, months: i32, chosen_by: &Value) -> Result<()> {
+fn late(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|d| Instant::now() >= d)
+}
+
+/// Whether there may be more of a kind.
+enum Went {
+    All,
+    Some,
+}
+
+/// How many people or books go before the time is looked at again.
+const AT_ONCE: i64 = 100;
+
+async fn clear(app: &App, kind: &str, months: i32, chosen_by: &Value, deadline: Option<Instant>) -> Result<Went> {
     let before = day(&mut *app.pool.acquire().await?, months).await?;
+    let mut more = Went::All;
     let went: i64 = match kind {
-        "former" | "leads" => people(app, kind, before, chosen_by).await?,
+        "former" | "leads" => people(app, kind, before, chosen_by, deadline).await?,
         "books" => books(app, before).await?,
         "moves" => super::moved::clear(app, before).await?,
-        _ => sqlx::query_scalar("SELECT privacy.clear($1)").bind(kind).fetch_one(&app.pool).await?,
+        _ => {
+            let (went, all) = by_month(app, kind, before, deadline).await?;
+            if !all {
+                more = Went::Some;
+            }
+            went
+        }
     };
     if went == 0 {
-        return Ok(());
+        return Ok(more);
+    }
+    if ["former", "leads", "books"].contains(&kind) {
+        more = Went::Some;
     }
     if ["former", "leads", "books", "moves"].contains(&kind) {
         sqlx::query("INSERT INTO privacy.sweep (id, kind, before, went) VALUES ($1, $2, $3, $4)")
@@ -285,12 +319,29 @@ async fn clear(app: &App, kind: &str, months: i32, chosen_by: &Value) -> Result<
     let mut db = app.pool.acquire().await?;
     let about = Uuid::nil();
     let actor = json!({ "kind": "clock", "name": "Harbor" });
-    audit(&mut db, &actor, "period.cleared", ("period", about), None, None, Some(json!({ "kind": kind, "before": before, "rows": went }))).await
+    audit(&mut db, &actor, "period.cleared", ("period", about), None, None, Some(json!({ "kind": kind, "before": before, "rows": went }))).await?;
+    Ok(more)
+}
+
+/// Records there can be millions of go a month at a time, each month on its own.
+async fn by_month(app: &App, kind: &str, before: NaiveDate, deadline: Option<Instant>) -> Result<(i64, bool)> {
+    let oldest: Option<NaiveDate> = sqlx::query_scalar("SELECT privacy.oldest($1)").bind(kind).fetch_one(&app.pool).await?;
+    let (mut up_to, mut went) = (oldest.unwrap_or(before).min(before), 0);
+    loop {
+        up_to = up_to.checked_add_months(Months::new(1)).unwrap_or(before).min(before);
+        went += sqlx::query_scalar::<_, i64>("SELECT privacy.clear($1, $2)").bind(kind).bind(up_to).fetch_one(&app.pool).await?;
+        if up_to >= before {
+            return Ok((went, true));
+        }
+        if late(deadline) {
+            return Ok((went, false));
+        }
+    }
 }
 
 /// People go one by one, the same way as when they ask for it. Whoever chose the time has agreed to it.
-async fn people(app: &App, kind: &str, before: NaiveDate, chosen_by: &Value) -> Result<i64> {
-    let past: Vec<Uuid> = sqlx::query_scalar("SELECT * FROM privacy.past($1, $2) LIMIT 200").bind(kind).bind(before).fetch_all(&app.pool).await?;
+async fn people(app: &App, kind: &str, before: NaiveDate, chosen_by: &Value, deadline: Option<Instant>) -> Result<i64> {
+    let past: Vec<Uuid> = sqlx::query_scalar("SELECT * FROM privacy.past($1, $2) LIMIT $3").bind(kind).bind(before).bind(AT_ONCE).fetch_all(&app.pool).await?;
     let mut went = 0;
     for person in past {
         let erasure = Uuid::now_v7();
@@ -307,9 +358,18 @@ async fn people(app: &App, kind: &str, before: NaiveDate, chosen_by: &Value) -> 
         .execute(&app.pool)
         .await?;
         if made.rows_affected() > 0 {
-            erase::run(app, erasure).await?;
+            // One that fails is tried again the next day, and does not keep the others.
+            if let Err(e) = erase::now(app, erasure).await {
+                tracing::error!(erasure = %erasure, error = %e, "a person whose time is up is still there");
+            }
             went += 1;
         }
+        if late(deadline) {
+            break;
+        }
+    }
+    if went > 0 {
+        erase::after(app).await?;
     }
     Ok(went)
 }
@@ -318,9 +378,10 @@ async fn books(app: &App, before: NaiveDate) -> Result<i64> {
     let due: Vec<Uuid> = sqlx::query_scalar(
         "SELECT e.id FROM privacy.erasure e WHERE e.done_at IS NOT NULL AND e.books_done_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM billing.ledger_entry l JOIN billing.account a ON a.id = l.account_id WHERE a.person_id = ANY (privacy.ids_of(e.person_id)) AND l.created_at >= $1)
-           AND NOT EXISTS (SELECT 1 FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id WHERE a.person_id = ANY (privacy.ids_of(e.person_id)) AND i.issued_on >= $1) LIMIT 1000",
+           AND NOT EXISTS (SELECT 1 FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id WHERE a.person_id = ANY (privacy.ids_of(e.person_id)) AND i.issued_on >= $1) LIMIT $2",
     )
     .bind(before)
+    .bind(AT_ONCE)
     .fetch_all(&app.pool)
     .await?;
     for erasure in &due {

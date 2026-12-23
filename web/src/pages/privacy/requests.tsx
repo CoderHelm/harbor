@@ -1,25 +1,38 @@
-import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { type FormEvent, useDeferredValue, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date } from "../../format";
-import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, PersonField, Problem, SidePanel, type Someone, Tick, toast } from "../../ui";
+import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, PersonField, Problem, Search, SidePanel, type Someone, Tick, toast } from "../../ui";
 import { useChange } from "../desk/common";
 import { type Ask, kinds, nameOf, states, ways } from "./words";
 
 const fresh = ["privacy-requests", "person-privacy"];
+/** As many as the server sends at a time. */
+const PAGE = 100;
 const version = (r: Ask) => ({ "If-Match": `"${r.version}"` });
 const due = (r: Ask) => (r.state !== "open" ? "" : r.due_on ? (r.late ? <Problem>{`Overdue since ${date(r.due_on)}`}</Problem> : date(r.due_on)) : "Waiting for proof of identity");
 
 export function Requests({ closed }: { closed: boolean }) {
-  const all = useQuery({ queryKey: ["privacy-requests", closed], queryFn: () => ask(api.GET("/v1/privacy-requests", { params: { query: { state: closed ? "closed" : "open" } } })) });
+  const [text, setText] = useState(""), [kind, setKind] = useState("");
+  const search = useDeferredValue(text.trim());
+  const all = useInfiniteQuery({
+    queryKey: ["privacy-requests", closed, search, kind],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => ask(api.GET("/v1/privacy-requests", { params: { query: { state: closed ? "closed" : "open", search: search || undefined, kind: kind || undefined, skip: pageParam } } })),
+    getNextPageParam: (last, pages) => (last.length === PAGE ? pages.length * PAGE : undefined),
+    placeholderData: (before) => before,
+  });
   const [open, setOpen] = useState<string>();
-  const one = all.data?.find((r) => r.id === open);
+  const rows = all.data?.pages.flat(), one = rows?.find((r) => r.id === open), looking = Boolean(search || kind);
   return (
     <>
-      {all.error ? <Failed error={all.error} again={() => all.refetch()} /> : !all.data ? <Loading /> : !all.data.length ? <Empty title={closed ? "Nothing answered yet" : "No open requests"}>{!closed && "Add a request here when someone asks for their data by email, by phone or at the desk. It has to be answered within a month."}</Empty> : (
-        <List label="Privacy requests" rows={all.data} id={(r) => r.id} name={nameOf} sub={(r) => kinds[r.kind]} open={(r) => setOpen(r.id)} current={open} columns={[
+      <Search label="Search privacy requests" hint="Search by name" value={text} onChange={setText}>
+        <select aria-label="Request" value={kind} onChange={(e) => setKind(e.target.value)}><option value="">Any request</option>{Object.entries(kinds).map(([k, w]) => <option key={k} value={k}>{w}</option>)}</select>
+      </Search>
+      {all.error ? <Failed error={all.error} again={() => all.refetch()} /> : !rows ? <Loading /> : !rows.length && looking ? <Empty title="No request matches" /> : !rows.length ? <Empty title={closed ? "Nothing answered yet" : "No open requests"}>{!closed && "Add a request here when someone asks for their data by email, by phone or at the desk. It has to be answered within a month."}</Empty> : (
+        <List label="Privacy requests" rows={rows} old={all.isPlaceholderData} more={all.hasNextPage ? { busy: all.isFetchingNextPage, load: () => void all.fetchNextPage() } : undefined} id={(r) => r.id} name={nameOf} sub={(r) => kinds[r.kind]} open={(r) => setOpen(r.id)} current={open} columns={[
           { name: "Received", cell: (r) => date(r.came_in) },
           { name: "Assigned to", cell: (r) => r.handled_by ?? "No one yet" },
           closed ? { name: "Answer", phone: true, cell: (r) => <>{states[r.state]}{r.answered_on && <small>{date(r.answered_on)}</small>}</> } : { name: "Due", phone: true, wraps: true, cell: due },

@@ -554,7 +554,7 @@ async fn everything_at_the_desk_follows_a_merge(pool: PgPool) {
     let phone = opened(&p, other).await;
     agrees(&phone).await;
     let paper = phone.get("/v1/sign").await.body["papers"][0].clone();
-    let body = json!({ "person_id": other, "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": "Ada Moss", "agreed": true, "answers": { "asthma": "An inhaler" } });
+    let body = json!({ "person_id": other, "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": "Ada Moss", "agreed": true, "health_agreed": true, "answers": { "asthma": "An inhaler" } });
     let signed = phone.send("POST", "/v1/sign", Some(body)).await;
     assert_eq!(signed.status, 200, "{}", signed.body);
     p.made(&format!("/v1/people/{other}/cards"), json!({ "value": "TW77" })).await;

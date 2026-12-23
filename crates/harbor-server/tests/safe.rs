@@ -64,7 +64,7 @@ async fn signs(phone: &Client, who: Uuid, name: &str, answers: Value) -> Reply {
     agrees(phone).await;
     let page = phone.get("/v1/sign").await.body;
     let paper = page["papers"].as_array().unwrap().iter().find(|x| x["person_id"] == json!(who)).unwrap_or_else(|| panic!("{page}")).clone();
-    let body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": name, "agreed": true, "may_sign": true, "answers": answers });
+    let body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": name, "agreed": true, "may_sign": true, "health_agreed": true, "answers": answers });
     phone.send("POST", "/v1/sign", Some(body)).await
 }
 

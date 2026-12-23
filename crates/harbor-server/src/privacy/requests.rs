@@ -82,9 +82,15 @@ pub async fn of(db: &mut PgConnection, people: &[Uuid]) -> Result<Vec<PrivacyReq
 pub struct RequestFind {
     /// `open` or `closed`. Leave out for `open`.
     pub state: Option<String>,
+    /// Part of the name of the person, or of whoever wrote.
+    pub search: Option<String>,
+    /// One kind only.
+    pub kind: Option<String>,
+    /// How many to pass over. A page has 100.
+    pub skip: Option<u32>,
 }
 
-/// Requests about personal data. The one that is due first comes first.
+/// Requests about personal data, 100 at a time. The one that is due first comes first.
 #[utoipa::path(get, path = "/v1/privacy-requests", operation_id = "listPrivacyRequests", tag = "Privacy", params(RequestFind), responses((status = 200, body = Vec<PrivacyRequest>)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<RequestFind>) -> Result<Json<Vec<PrivacyRequest>>> {
     caller.need("settings.manage")?;
@@ -94,8 +100,13 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Reques
         Some(_) => return Err(Error::invalid("state", "Use open or closed.")),
     };
     let order = if closed { "x.answered_on DESC, x.id DESC" } else { "x.due_on NULLS LAST, x.id" };
-    let sql = format!("{ROWS} WHERE (x.state <> 'open') = $1 ORDER BY {order} LIMIT 500");
-    Ok(Json(sqlx::query_as(fixed(sql)).bind(closed).fetch_all(&app.pool).await?))
+    let search = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
+    let sql = format!(
+        "{ROWS} WHERE (x.state <> 'open') = $1 AND ($2::text IS NULL OR strpos(lower(concat_ws(' ', x.person, x.asked_by, x.asker)), $2) > 0)
+           AND ($3::text IS NULL OR x.kind = $3) ORDER BY {order} LIMIT 100 OFFSET $4"
+    );
+    let rows = sqlx::query_as(fixed(sql)).bind(closed).bind(search).bind(q.kind).bind(i64::from(q.skip.unwrap_or(0))).fetch_all(&app.pool).await?;
+    Ok(Json(rows))
 }
 
 #[utoipa::path(get, path = "/v1/privacy-requests/{id}", operation_id = "readPrivacyRequest", tag = "Privacy", params(("id" = Uuid, Path)),

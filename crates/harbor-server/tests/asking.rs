@@ -81,6 +81,15 @@ async fn an_answer_is_due_in_a_month(pool: PgPool) {
     );
     // Due first comes first. Answered ones leave the list.
     let list = ivy.get("/v1/privacy-requests").await.body;
+    let kinds = async |find: &str| -> Vec<Value> {
+        ivy.get(&format!("/v1/privacy-requests?{find}")).await.body.as_array().unwrap().iter().map(|r| r["kind"].clone()).collect()
+    };
+    assert_eq!(kinds("kind=erase").await, ["erase"]);
+    assert_eq!(kinds("search=nobody+of+that+name").await.len(), 0);
+    let whole = list.as_array().unwrap().len();
+    assert_eq!(kinds("skip=1").await.len(), whole - 1);
+    let name = list[0]["person"].as_str().or(list[0]["asker"].as_str()).unwrap().split(' ').next().unwrap().to_uppercase();
+    assert!(!kinds(&format!("search={name}")).await.is_empty(), "capitals do not matter");
     assert_eq!((list.as_array().unwrap().len(), &list[0]["id"]), (2, &late["id"]));
     let answer = json!({ "state": "refused", "answer": "The books have to stay. You can complain to the authority.", "answered_on": day(0) });
     assert_eq!(ivy.send("POST", &format!("/v1/privacy-requests/{}/answer", id(&late)), Some(1), Some(answer.clone())).await.status, 200);
@@ -188,7 +197,7 @@ async fn nothing_goes_before_a_person_has_chosen(pool: PgPool) {
     assert!(list.as_array().unwrap().iter().all(|k| k["months"].is_null() && k["by_itself"] == false), "{list}");
     let books = list.as_array().unwrap().iter().find(|k| k["kind"] == "books").unwrap();
     assert!(books["proposal"].is_null(), "a law decides that one");
-    periods::sweep(&p.app).await.unwrap();
+    periods::sweep(&p.app, None).await.unwrap();
     assert_eq!((visits().await, p.one::<i64>("SELECT count(*) FROM people.person WHERE erased_at IS NOT NULL").await), (2, 0));
 
     // Not without having seen the number.
@@ -202,7 +211,7 @@ async fn nothing_goes_before_a_person_has_chosen(pool: PgPool) {
         let r = choose(kind, look(kind).await).await;
         assert_eq!(r.status, 200, "{}", r.body);
     }
-    periods::sweep(&p.app).await.unwrap();
+    periods::sweep(&p.app, None).await.unwrap();
     // The visit is still counted, without a name.
     assert_eq!((visits().await, p.one::<i64>("SELECT count(*) FROM access.entry").await), (1, 2));
     let erased: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM people.person WHERE erased_at IS NOT NULL").fetch_all(db).await.unwrap();
@@ -210,7 +219,7 @@ async fn nothing_goes_before_a_person_has_chosen(pool: PgPool) {
     let again = ivy.get("/v1/privacy/periods").await.body;
     assert_eq!(again.as_array().unwrap().iter().find(|k| k["kind"] == "visits").unwrap()["last_went"], 1);
     // The database looks for itself whether somebody chose it.
-    assert!(sqlx::query("SELECT privacy.clear('messages')").execute(db).await.is_err());
+    assert!(sqlx::query("SELECT privacy.clear('messages', NULL)").execute(db).await.is_err());
     // A program chooses nothing.
     let r = p.if_match(2, "PUT", "/v1/privacy/periods/visits", json!({ "months": 1, "by_itself": false })).await;
     assert_eq!(r.status, 403, "{}", r.body);
@@ -233,12 +242,51 @@ async fn old_messages_bookings_and_log_details_go(pool: PgPool) {
         let r = ivy.send("PUT", &format!("/v1/privacy/periods/{kind}"), Some(1), Some(json!({ "months": 24, "by_itself": true, "seen_rows": rows }))).await;
         assert_eq!(r.status, 200, "{kind}: {}", r.body);
     }
-    periods::sweep(&p.app).await.unwrap();
+    periods::sweep(&p.app, None).await.unwrap();
     assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.message").await, 1);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE before->>'phone' = 'old'").await, 0);
     assert!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE after IS NOT NULL").await > kept, "newer details stay");
     // And the log is only added to again.
     assert!(sqlx::query("UPDATE platform.audit_log SET after = NULL").execute(&p.app.pool).await.is_err());
+}
+
+/// A club with many years of records does not get through them in one go. What is left is carried on with.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn many_records_go_a_part_at_a_time(pool: PgPool) {
+    let p = place(pool).await;
+    held::write_down(&p.app.pool).await.unwrap();
+    let ivy = admin(&p).await;
+    sqlx::query("INSERT INTO access.entry (id, club_id, person_id, let_in, how, reason, words, actor, happened_at) SELECT gen_random_uuid(), $1, $2, true, 'no_card', 'ok', 'Ada came', '{}', now() - make_interval(months => m) FROM generate_series(1, 40) m")
+        .bind(p.club)
+        .bind(p.ada)
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
+    // More people than go at a time.
+    sqlx::query("INSERT INTO people.person (id, first_name, last_name, home_club_id, created_at) SELECT gen_random_uuid(), 'Lead', 'Number ' || n, $1, now() - interval '5 years' FROM generate_series(1, 103) n")
+        .bind(p.club)
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
+    for kind in ["visits", "leads"] {
+        let path = format!("/v1/privacy/periods/{kind}");
+        let rows = ivy.get(&format!("{path}/preview?months=24")).await.body["rows"].clone();
+        let r = ivy.send("PUT", &path, Some(1), Some(json!({ "months": 24, "by_itself": true, "seen_rows": rows }))).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    let visits = async || p.one::<i64>("SELECT count(*) FROM access.entry WHERE person_id IS NOT NULL").await;
+    let leads = async || p.one::<i64>("SELECT count(*) FROM people.person WHERE first_name = 'Lead'").await;
+    assert_eq!((visits().await, leads().await), (40, 103));
+    // Each time there is time for one part only.
+    let mut turns = 0;
+    while !periods::sweep(&p.app, Some(std::time::Instant::now())).await.unwrap() {
+        turns += 1;
+        assert!(turns < 200, "it never ends");
+    }
+    assert!(turns > 10, "{turns}");
+    assert_eq!(leads().await, 0);
+    let left = visits().await;
+    assert!((23..=25).contains(&left), "{left} visits are left");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

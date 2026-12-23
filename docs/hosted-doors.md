@@ -51,6 +51,7 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Webhook to another program | Read from the events of the team alone, and signed with a secret of its own | `papers_messages_doors_and_webhooks_stay_in_their_team` |
 | Event | Written to the team's own table, and says the team when it leaves | `links_files_jobs_events_and_exports_stay_in_their_team` |
 | Moving a club here | The move, the files it brings and the picture of the club from before the switch are in that team's database and files. Deliveries come through the API of the team. The folder `incoming` that an install for one organization has is not looked at | `links_files_jobs_events_and_exports_stay_in_their_team` |
+| Privacy requests, consent, breaches and erasing | In the team's own database. The ids of who was erased are in its own files, and are looked at when the team is opened | `no_route_opens_for_the_login_or_the_key_of_another_team` |
 | Export and copy | Made from one database, into that team's files | The same test |
 | Direct way into the database | `CONNECT` on a team's database is for its own user only | `the_database_user_of_a_team_can_enter_no_other_database` |
 | A connection used again | Asked which database it is in at every checkout | `a_connection_to_another_database_is_never_handed_out`, in `hosted/teams/mod.rs` |

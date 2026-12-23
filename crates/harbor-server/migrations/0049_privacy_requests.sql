@@ -273,15 +273,26 @@ END $$;
 
 ALTER TABLE platform.move ADD COLUMN files_gone_at timestamptz;
 
--- Clears one kind, as the club has chosen. People are erased one by one, through `privacy.erase`.
-CREATE FUNCTION privacy.clear(of_kind text) RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+-- The day of the oldest record of a kind that can have very many, so that they go a month at a time.
+CREATE FUNCTION privacy.oldest(of_kind text) RETURNS date LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  RETURN CASE of_kind
+    WHEN 'visits' THEN (SELECT min(happened_at)::date FROM access.entry WHERE person_id IS NOT NULL AND NOT documents.held(person_id))
+    WHEN 'messages' THEN (SELECT min(created_at)::date FROM messages.message WHERE state NOT IN ('waiting', 'sending') AND (person_id IS NULL OR NOT documents.held(person_id)))
+    WHEN 'bookings' THEN (SELECT min(s.ends_at)::date FROM bookings.session s WHERE EXISTS (SELECT 1 FROM bookings.booking b WHERE b.session_id = s.id AND NOT documents.held(b.person_id)))
+    WHEN 'log' THEN (SELECT min(occurred_at)::date FROM platform.audit_log WHERE before IS NOT NULL OR after IS NOT NULL)
+  END;
+END $$;
+
+-- Clears one kind, as the club has chosen, or the part of it before an earlier day. People are erased one by one, through `privacy.erase`.
+CREATE FUNCTION privacy.clear(of_kind text, up_to date) RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE p privacy.period; day date; this uuid := gen_random_uuid(); n bigint; sets text;
 BEGIN
   SELECT * INTO p FROM privacy.period WHERE kind = of_kind FOR UPDATE;
   IF p.kind IS NULL OR NOT p.by_itself OR of_kind IN ('former', 'leads', 'books', 'moves') THEN
     RAISE EXCEPTION 'nobody has chosen that this goes by itself' USING ERRCODE = 'HB020';
   END IF;
-  day := (platform.today(NULL) - make_interval(months => p.months))::date;
+  day := least(up_to, (platform.today(NULL) - make_interval(months => p.months))::date);
   n := privacy.waiting(of_kind, day);
   IF n = 0 THEN RETURN 0; END IF;
   INSERT INTO privacy.sweep (id, kind, before, done_in) VALUES (this, of_kind, day, pg_current_xact_id());

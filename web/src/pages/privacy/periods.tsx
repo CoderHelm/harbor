@@ -44,7 +44,7 @@ function ChoosePeriod({ of: p, onClose }: { of: Period; onClose: () => void }) {
         <Field label="Keep for how many months" inputMode="numeric" autoComplete="off" value={text} onChange={(e) => { setText(e.target.value); setSeen(false); }} hint={p.proposal ? `Suggestion: ${months(p.proposal)}. ${p.ask}` : p.ask} error={save.wrong("months")} />
         <Tick label="Delete automatically after that" checked={auto} onChange={(e) => { setAuto(e.target.checked); setSeen(false); }} />
         {look.error ? <Failed error={look.error} again={() => look.refetch()} /> : look.data && <p role="status">{rows ? `${count(rows)} would be deleted today, from before ${date(look.data.before)}.` : "Nothing would be deleted today."}</p>}
-        {auto && Boolean(rows) && <Tick label={`Delete these ${count(rows!)} now. They cannot be restored`} checked={seen} onChange={(e) => setSeen(e.target.checked)} />}
+        {auto && Boolean(rows) && <Tick label={`Delete these ${count(rows!)} within a day. They cannot be restored`} checked={seen} onChange={(e) => setSeen(e.target.checked)} />}
         {save.error && !save.wrong("months") && <Failed error={save.error} again={() => { save.clear(); look.refetch(); }} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.busy} disabled={n === undefined || !look.data || (auto && Boolean(rows) && !seen)}>Save</Button></footer>
       </form>

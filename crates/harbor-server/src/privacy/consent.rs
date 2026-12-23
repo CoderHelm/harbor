@@ -20,7 +20,7 @@ use crate::keeping::words;
 const ABOUT: &[&str] = &["news", "health", "photo"];
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
-pub struct Wording {
+pub struct ConsentWording {
     pub id: Uuid,
     /// `news`, `health` or `photo`.
     pub about: String,
@@ -39,23 +39,23 @@ pub async fn current(db: &mut PgConnection, about: &str) -> Result<Option<(Uuid,
 }
 
 /// The words people agree to, with every version before.
-#[utoipa::path(get, path = "/v1/privacy/wordings", operation_id = "listWordings", tag = "Privacy", responses((status = 200, body = [Wording])))]
-pub async fn wordings(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Wording>>> {
+#[utoipa::path(get, path = "/v1/privacy/wordings", operation_id = "listWordings", tag = "Privacy", responses((status = 200, body = [ConsentWording])))]
+pub async fn wordings(State(app): State<App>, caller: Caller) -> Result<Json<Vec<ConsentWording>>> {
     caller.need_any(&["people.write"])?;
     Ok(Json(sqlx::query_as(crate::db::fixed(format!("{WORDINGS} ORDER BY w.about, w.number DESC"))).fetch_all(&app.pool).await?))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct NewWording {
+pub struct NewConsentWording {
     pub about: String,
     /// Plain words: what the club does, what for, and that it can be taken back.
     pub words: String,
 }
 
 /// Change the words from now on. Whoever agreed before keeps the words they agreed to.
-#[utoipa::path(post, path = "/v1/privacy/wordings", operation_id = "addWording", tag = "Privacy", request_body = NewWording,
-    responses((status = 201, body = Wording), (status = 422, body = Problem)))]
-pub async fn add_wording(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewWording>) -> Result<Answer> {
+#[utoipa::path(post, path = "/v1/privacy/wordings", operation_id = "addWording", tag = "Privacy", request_body = NewConsentWording,
+    responses((status = 201, body = ConsentWording), (status = 422, body = Problem)))]
+pub async fn add_wording(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewConsentWording>) -> Result<Answer> {
     caller.need("settings.manage")?;
     caller.person()?;
     if !ABOUT.contains(&body.about.as_str()) {
@@ -73,7 +73,7 @@ pub async fn add_wording(State(app): State<App>, caller: Caller, headers: Header
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    let made: Wording = sqlx::query_as(crate::db::fixed(format!("{WORDINGS} WHERE w.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
+    let made: ConsentWording = sqlx::query_as(crate::db::fixed(format!("{WORDINGS} WHERE w.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
     audit(tx, &actor, "wording.added", ("wording", id), None, None, Some(json!({ "about": made.about, "number": made.number, "words": made.words }))).await?;
     event(tx, &actor, "wording.added", ("wording", id), made.number, json!({ "about": made.about })).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await

@@ -47,7 +47,7 @@ export function Today() {
 function Attention({ club }: { club: string }) {
   const all = useQueries({ queries: attention.map((standing) => counting(standing, club)) });
   const manages = useEverywhere("settings.manage");
-  const requests = useQuery({ queryKey: ["privacy-requests", false], enabled: manages, queryFn: () => ask(api.GET("/v1/privacy-requests", { params: { query: { state: "open" } } })) });
+  const requests = useQuery({ queryKey: ["privacy-requests", "today"], enabled: manages, queryFn: () => ask(api.GET("/v1/privacy-requests", { params: { query: { state: "open" } } })) });
   const breaches = useQuery({ queryKey: ["breaches"], enabled: manages && useMay("audit.read"), queryFn: () => ask(api.GET("/v1/breaches")) });
   const failed = all.find((q) => q.error) ?? [requests, breaches].find((q) => q.error);
   const soon = Date.now() + 14 * 86_400_000, due = (requests.data ?? []).filter((r) => r.due_on && new Date(r.due_on).getTime() < soon), late = due.filter((r) => r.late).length;
