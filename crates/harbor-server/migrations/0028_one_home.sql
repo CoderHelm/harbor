@@ -85,7 +85,7 @@ BEGIN
   END IF;
   SELECT * INTO answer FROM documents.text_approval WHERE version_id = NEW.id ORDER BY created_at DESC, id DESC LIMIT 1;
   IF answer.approved IS NOT TRUE OR answer.title <> NEW.title OR answer.body <> NEW.body OR answer.questions <> NEW.questions
-    OR answer.by ->> 'kind' <> 'staff' OR NEW.writers @> jsonb_build_array(answer.by -> 'id')
+    OR answer."by" ->> 'kind' <> 'staff' OR NEW.writers @> jsonb_build_array(answer."by" -> 'id')
   THEN
     RAISE EXCEPTION 'version % of this paper was not approved by a second person', NEW.number;
   END IF;
