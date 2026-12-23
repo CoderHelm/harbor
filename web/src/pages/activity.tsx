@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { clock, count, date, dayOf, local, many, moment, today } from "../format";
+import { clock, count, date, dayOf, local, moment, today } from "../format";
 import { useAddress } from "./content/data";
 import { Addresses } from "./settings/email";
 import { moneyDetail, moneyWords } from "./billing/words";
@@ -32,13 +32,12 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "content.approved": return "Approved";
     case "content.sent_back": return "Sent back";
     case "content.published": return "Published";
+    case "content.taken_away": return "Took away";
     case "content.called_off": return "Called off";
     case "content.brought_back": return `Brought back version ${after.number} of`;
     case "release.started": return "Began the release";
     case "release.changed": return "Changed the release";
     case "release.published": return "Published the release";
-    case "price.taken_from_members": return "Wrote a draft price for";
-    case "prices.published_together": return `Published ${many(Number(after.count ?? 0), "price")} for new members`;
     case "image.added": return "Added the image";
     case "image.described": return "Changed the words for an image";
     case "membership.joined": return `Sold ${after.plan ?? "a membership"} to`;
@@ -65,10 +64,10 @@ const says = (after: unknown) => (after && typeof after === "object" && "says" i
 /** The record or the release an entry is about. */
 function About({ entry: e }: { entry: AuditEntry }) {
   const address = useAddress();
-  const { title, kind, note } = ((e.after ?? e.before ?? {}) as Record<string, string | undefined>);
+  const { title, kind, reason } = ((e.after ?? e.before ?? {}) as Record<string, string | undefined>);
   if (!title || !/^(content|release|image)$/.test(e.subject_type)) return null;
   const to = e.subject_type === "content" ? address(kind ?? "", e.subject_id) : e.subject_type === "release" ? `/changes/releases/${e.subject_id}` : "/images";
-  return <> <Link className="link" to={to}>{title}</Link>{note && <small>{note}</small>}</>;
+  return <> <Link className="link" to={to}>{title}</Link>{reason && <small>{reason}</small>}</>;
 }
 
 /** The audit log in words, one row for each change. `own` leaves out the person when the page is about them. */

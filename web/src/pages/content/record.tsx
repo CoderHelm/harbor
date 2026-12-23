@@ -4,8 +4,9 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { ago, date, local, many } from "../../format";
+import { useSession } from "../../session";
 import { type Action, Button, Empty, Failed, LinkButton, List, Loading, Menu, Now, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
-import { type Change, clubNames, type Item, type Kind, listed, type Money, pageOf, price, useAddress, useKinds, useTop, type Version, words } from "./data";
+import { type Change, clubNames, draftWord, type Item, type Kind, listed, type Money, pageOf, price, useAddress, useKinds, useTop, type Version, words } from "./data";
 import { IntoRelease, New, Note, Publish, Sure } from "./dialogs";
 import { Form } from "./fields";
 import { Preview } from "./preview";
@@ -15,6 +16,8 @@ import "../content.css";
 const small = window.matchMedia("(max-width: 820px)");
 const useSmall = () => useSyncExternalStore((f) => { small.addEventListener("change", f); return () => small.removeEventListener("change", f); }, () => small.matches);
 
+type Related = Schemas["ContentRelated"];
+type Next = Schemas["ContentNext"];
 type Open = "send" | "back" | "publish" | "release" | "drop" | "retire" | { add: "price" | "account_map" | "entitlement"; clubs?: string[] };
 
 /** One record: the form, and beside it what people would see. */
@@ -109,15 +112,15 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
   return (
     <Page title={item.title || `New ${kind.name.toLowerCase()}`} about={stands(item, kind)} actions={(main || more.length > 0) && <>{more.length > 0 && <Menu words="More" items={more} />}{main}</>}>
       {waiting && (
-        <Now title={`${draft.asked?.by.name ?? "Somebody"} asks for a review`} action={item.may.not_approve ? undefined : <><Button onClick={() => setOpen("back")}>Send back</Button><Button kind="main" busy={approve.isPending} onClick={() => approve.mutate()}>Approve</Button></>}>
+        <Now label="Review" title={`${draft.asked?.by.name ?? "Somebody"} asks for a review`} action={item.may.not_approve ? undefined : <><Button onClick={() => setOpen("back")}>Send back</Button><Button kind="main" busy={approve.isPending} onClick={() => approve.mutate()}>Approve</Button></>}>
           {draft.asked?.note && <p className="their-words">{draft.asked.note}</p>}
           {item.may.not_approve && <p>{item.may.not_approve}</p>}
           {approve.error && <p className="wrong" role="alert">{approve.error.message}</p>}
         </Now>
       )}
-      {draft?.status === "sent_back" && draft.answer && <Now title={`${draft.answer.by.name} sent it back`}><p className="their-words">{draft.answer.note}</p></Now>}
-      {draft?.outdated && <Now title="An import changed this after the draft was begun" action={<Button busy={seen.isPending} onClick={() => seen.mutate()}>Keep the draft as it is</Button>}><p>What changed shows how the draft differs from what is live now.</p></Now>}
-      {draft?.retires && <Now title="This draft takes it away" action={item.may.write && <Button onClick={() => void d.save({ retires: false })}>Keep offering it</Button>}><p>Once published, nobody can buy or see it. People who have it keep it.</p></Now>}
+      {draft?.status === "sent_back" && draft.answer && <Now label="Sent back" title={`${draft.answer.by.name} sent it back`}><p className="their-words">{draft.answer.note}</p></Now>}
+      {draft?.outdated && <Now label="Changed by an import" title="An import changed this after the draft was begun" action={<Button busy={seen.isPending} onClick={() => seen.mutate()}>Keep the draft as it is</Button>}><p>What changed shows how the draft differs from what is live now.</p></Now>}
+      {draft?.retires && <Now label="Taken away" title="This draft takes it away" action={item.may.write && <Button onClick={() => void d.save({ retires: false })}>Keep offering it</Button>}><p>Once published, nobody can buy or see it. People who have it keep it.</p></Now>}
       <Views label={item.title} items={tabs} />
       {view === "history" ? <History item={item} kind={kind} onBack={(next) => { fresh(next); void go(base); }} onChange={fresh} />
         : view === "changes" ? draft && <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
@@ -154,13 +157,42 @@ function Another({ what, item, clubs, onClose, onMade }: { what: string; item: I
   return <New kind={kind} start={start} goesWith={item.draft ? item.id : undefined} onClose={onClose} onMade={onMade} />;
 }
 
+/** What a record will be, and from when. */
+function willBe(r: Related, next: Next) {
+  const from = next.starts_on ? `from ${date(next.starts_on)}` : "once it is published", on = next.starts_on ? `on ${date(next.starts_on)}` : from;
+  if (next.retires) return `Goes away ${on}`;
+  if (!r.live) return `Starts ${on}`;
+  const other = next.summary.filter((part) => !r.summary.includes(part));
+  return other.length ? `${listed(other.map(local))} ${from}` : `Changes ${on}`;
+}
+
+/** What it still waits for. */
+function waitsFor(next: Next, me?: string) {
+  if (!next.status) return;
+  const who = next.approvers && [...next.approvers].sort((a, b) => Number(b.id === me) - Number(a.id === me)).map((p) => (p.id === me ? "you" : p.name));
+  const names = who && (who.length > 2 ? `${who[0]}, ${who[1]} or ${who.length === 3 ? who[2] : `${who.length - 2} others`}` : who.join(" or "));
+  if (next.status === "approved") return next.release ? `Approved, goes out with ${next.release}` : "Approved, not published yet";
+  if (names === "") return `${draftWord(next.status)}. Nobody else here can approve it`;
+  if (next.status === "asked") return names ? `Waits for approval by ${names}` : draftWord(next.status);
+  return names ? `${draftWord(next.status)}, needs approval by ${names}` : draftWord(next.status);
+}
+
 /** The records that make this one whole: what it costs, where it is booked, what it allows. */
 function Around({ item, address, add }: { item: Item; address: ReturnType<typeof useAddress>; add: (kind: "price" | "account_map" | "entitlement", clubs?: string[]) => void }) {
   const kinds = useKinds().data;
   const { clubs } = useClub();
   const missing = (["price", "account_map"] as const).map((kind) => ({ kind, at: item.missing.filter((m) => m.kind === kind) })).filter((m) => m.at.length);
   const prices = item.related.filter((r) => r.kind === "price"), others = item.related.filter((r) => r.kind !== "price");
-  const row = (r: Schemas["ContentRelated"], name: string, what?: string) => <li key={`${r.id}${r.field}`}><span><Link to={address(r.kind, r.id)}>{name}</Link>{what && <small>{what}</small>}</span><span className="quiet">{r.live ? r.draft ? "Live, has a draft" : "Live" : "Draft"}</span></li>;
+  const me = useSession().data?.id;
+  const row = (r: Related, name: string, what?: string) => {
+    const waits = r.next && waitsFor(r.next, me);
+    return (
+      <li key={`${r.id}${r.field}`}>
+        <span><Link to={address(r.kind, r.id)}>{name}</Link>{what && <small>{what}</small>}{r.next && <small className="next">{willBe(r, r.next)}</small>}{waits && <small>{waits}</small>}</span>
+        <span className="quiet">{r.live ? "Live" : r.next?.status ? "Draft" : "Published"}</span>
+      </li>
+    );
+  };
   return (
     <>
       <Section title="Price" aside={item.may.write && <TextButton onClick={() => add("price")}>Add a price</TextButton>}>
@@ -193,10 +225,10 @@ function Both({ clash, who, onChoose }: { clash: Clash; who?: string; onChoose: 
   );
 }
 
-/** What differs, field by field, the old beside the new. */
-export function Changes({ changes, back }: { changes: Change[]; back?: (change: Change) => void }) {
+/** What differs, field by field, the old beside the new. The names are headings, one level below what stands above. */
+export function Changes({ changes, back, as: Name = "h2" }: { changes: Change[]; back?: (change: Change) => void; as?: "h2" | "h4" }) {
   if (!changes.length) return <Empty title="Nothing differs">The draft says the same as what is published.</Empty>;
-  return <ul className="changes">{changes.map((c) => <li key={c.field}><h3>{c.label}</h3><Differs change={c} />{back && <p><TextButton aria-label={`Put back ${c.label}`} onClick={() => back(c)}>Put back</TextButton></p>}</li>)}</ul>;
+  return <ul className="changes">{changes.map((c) => <li key={c.field}><Name>{c.label}</Name><Differs change={c} />{back && <p><TextButton aria-label={`Put back ${c.label}`} onClick={() => back(c)}>Put back</TextButton></p>}</li>)}</ul>;
 }
 
 function Differs({ change: c }: { change: Change }): ReactNode {

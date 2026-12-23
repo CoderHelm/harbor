@@ -30,6 +30,7 @@ function Send({ file, onClose, onDone }: { file: File; onClose: () => void; onDo
   const send = useMutation({
     mutationFn: async () => {
       const made = await ask(api.POST("/v1/content/images", { headers: once(), body: { name: file.name, size: file.size, alt } }));
+      if (!made.url) throw new Failure("This image was announced before. Add it again.", 0);
       const reply = await fetch(made.url, { method: "PUT", body: file, headers: made.url.startsWith("/") ? { "x-harbor-request": "1" } : {} }).catch(() => undefined);
       if (!reply?.ok) throw new Failure("The image did not arrive. Check your connection and try again.", 0);
       return ask(api.POST("/v1/content/images/{id}/finish", { params: { path: { id: made.id } } }));
@@ -79,7 +80,7 @@ export function ImagePicker({ onClose, onPick }: { onClose: () => void; onPick: 
   return (
     <>
       <Dialog title="Choose an image" onClose={onClose} wide>
-        <div className="search"><input type="search" aria-label="Search images" placeholder="What does it show?" value={search} onChange={(e) => setSearch(e.target.value)} /><Button onClick={sending.choose}>Add an image</Button></div>
+        <div className="search"><input type="search" aria-label="Search images" placeholder="Search images" value={search} onChange={(e) => setSearch(e.target.value)} /><Button onClick={sending.choose}>Add an image</Button></div>
         {sending.error && <p className="wrong" role="alert">{sending.error}</p>}
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : (
           <ul className={sending.over ? "pictures small aimed" : "pictures small"} {...sending.drop}>
@@ -107,7 +108,7 @@ export function Images() {
   return (
     <Page title="Images" about={writes ? `JPEG, PNG, WebP or GIF${largest ? `, up to ${megabytes(largest)}` : ""}. Drop one anywhere on this page.` : "What your pages and plans show."} actions={!none && add}>
       <div {...(writes ? sending.drop : {})} className={sending.over ? "library aimed" : "library"}>
-        {!none && <Search label="Search images" hint="What does it show?" value={search} onChange={setSearch} />}
+        {!none && <Search label="Search images" hint="Search images" value={search} onChange={setSearch} />}
         {sending.error && <p className="wrong" role="alert">{sending.error}</p>}
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={5} /> : !all.length ? <Empty title={search ? `No image shows "${search}"` : "No images yet"} action={search ? <Button onClick={() => setSearch("")}>Show all images</Button> : add} /> : (
           <ul className="pictures">

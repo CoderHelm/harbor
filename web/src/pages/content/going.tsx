@@ -117,7 +117,7 @@ export function OneRelease() {
                 <div>
                   <h3><Link to={address(i.kind, i.id)}>{i.title || "Unnamed"}</Link></h3>
                   <small>{listed([kindName(i.kind), ...i.summary.map(local)])}</small>
-                  {i.retires ? <p>Not offered any more.</p> : i.changes.length > 0 && <Changes changes={i.changes} />}
+                  {i.retires ? <p>Not offered any more.</p> : i.changes.length > 0 && <Changes changes={i.changes} as="h4" />}
                 </div>
                 {!out && <p>{i.to_fix ? <Problem>{many(i.to_fix, "thing")} to put right</Problem> : <span>{draftWord(i.status ?? "")}</span>}{writes && <TextButton aria-label={`Take out ${i.title}`} disabled={change.isPending} onClick={() => change.mutate({ remove: [i.id] }, { onSuccess: () => toast(`${i.title} is out of the release. Its draft stays.`, () => ask(api.GET("/v1/content/releases/{id}", { params: { path: { id } } })).then((now) => ask(api.PATCH("/v1/content/releases/{id}", { params: { path: { id }, header: { "If-Match": `"${now.version}"` } }, body: { add: [i.id] } }))).then(keep)) })}>Take out</TextButton>}</p>}
               </li>
