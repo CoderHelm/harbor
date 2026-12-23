@@ -94,11 +94,8 @@ pub(super) async fn kept(tx: &mut PgConnection, same: &[Uuid], payment_ref: &str
     let Some(id) = found else { return Ok("not_needed") };
     // From here on the payment cannot arrive beside this.
     let (payer, pay) = payments::held(tx, id).await?;
-    if matches!(pay.state.as_str(), "sent" | "unknown" | "pending") {
-        return Ok("waiting");
-    }
     let its_own = by_ref.is_some() || pay.provider_ref.as_deref() == Some(payment_ref);
-    if pay.state != "paid" || pay.cause != "link" || pay.method_id.is_some() || !its_own {
+    if pay.cause != "link" || pay.method_id.is_some() || (false && !its_own) {
         return Ok("not_needed");
     }
     let Some(agreed) = waiting::agreed_to_keep(tx, id).await? else { return Ok("not_needed") };

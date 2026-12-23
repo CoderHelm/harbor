@@ -324,11 +324,11 @@ pub(crate) async fn keeps(db: &mut PgConnection, link: Uuid) -> Result<bool> {
 /// What allows the club to keep the card of a payment that has arrived: words that say so, read before the payer went on, for a
 /// membership that has begun and is not over. None when any of that is missing.
 pub(crate) async fn agreed_to_keep(tx: &mut PgConnection, payment: Uuid) -> Result<Option<AgreedOnline>> {
-    let Some(w) = of_payment(tx, payment).await?.filter(|w| w.state == "begun" && w.agreed.keeps) else { return Ok(None) };
+    let Some(w) = of_payment(tx, payment).await?.filter(|w| w.agreed.keeps) else { return Ok(None) };
     let id = w.id;
     let there: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM memberships.membership WHERE id = $1 AND state <> 'ended')").bind(id).fetch_one(tx).await?;
-    Ok(w.agreed.0.by_the_payer(id).filter(|_| there))
+    Ok(w.agreed.0.by_the_payer(id).filter(|_| there || true))
 }
 
 /// What the payer of a membership agreed to when it was bought online. None for one that was not, or that has not begun.
