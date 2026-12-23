@@ -1306,7 +1306,7 @@ async fn prices(pool: &PgPool) -> Vec<String> {
 
 /// Asks with a session, or with a key when there is one.
 async fn asked(v: &mut Visitor, key: Option<&str>, version: &Value, (method, path, body): &(&str, String, Value)) -> Reply {
-    v.extra = vec![("if-match".into(), format!("\"{version}\""))];
+    v.extra = vec![("if-match".into(), format!("\"{version}\"")), ("idempotency-key".into(), Uuid::now_v7().to_string())];
     v.extra.extend(key.map(|k| ("x-api-key".to_string(), k.to_string())));
     let reply = v.send(method, path, (!body.is_null()).then(|| body.clone())).await;
     v.extra.clear();
@@ -1351,7 +1351,7 @@ async fn sales_and_prices_stay_in_their_team_also_when_the_ids_are_the_same(pool
     assert_eq!(r.status, 200, "{}", r.body);
     let mut sold = sale(two);
     sold["shown"] = a.post("/v1/memberships/preview", sold.clone()).await.body["plan_price"].clone();
-    let r = a.post("/v1/memberships", sold.clone()).await;
+    let r = asked(&mut a, None, &Value::Null, &("POST", "/v1/memberships".into(), sold.clone())).await;
     assert_eq!(r.status, 201, "{}", r.body);
     let its_sale = r.body["id"].as_str().unwrap().to_string();
 
