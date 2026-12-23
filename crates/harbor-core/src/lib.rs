@@ -4,6 +4,7 @@ pub mod bring;
 pub mod check;
 pub mod connect;
 pub mod connectors;
+pub mod content;
 pub mod format;
 pub mod membership;
 pub mod money;

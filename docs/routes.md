@@ -17,7 +17,7 @@ A handler that takes `Json<T>` answers `422` to a body it cannot read before it 
 | All clubs, such as settings or something every club shares | `caller.need("x.write")?` |
 | A club named in the body or the query | `caller.need_at("x.write", body.club_id)?` |
 | A record that belongs to a club | `caller.need_any(&["x.write"])?`, then read the record, then at once `caller.need_of("x.write", record.club_id, "session")?` |
-| A person | `let id = people::known_at(tx, id, &caller.clubs("x.write")?).await?`. They are known at their home club, where they pay, and where they hold a membership |
+| A person | `let id = people::known_at(tx, id, &caller.clubs("x.write")?).await?`. They are known at their home club, where they pay, where they hold a membership, and where their plan works |
 | A list | `let clubs = caller.clubs("x.read")?` and filter by it in the SQL. `None` is every club |
 
 `need_of` answers `404` with the words of a record that is not there. So nobody learns which ids exist, and nothing else is said about the record before it, such as that it was cancelled.
