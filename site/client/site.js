@@ -147,6 +147,11 @@ if (box) {
     for (const bit of text.split(rule)) out.push(words.includes(bit.toLowerCase()) ? make("mark", { textContent: bit }) : bit);
     return out;
   };
+  /** Some 130 letters from there on, in whole words. */
+  const cut = (text, from) => {
+    const start = from ? text.indexOf(" ", from) + 1 : 0, rest = text.slice(start), end = rest.length > 130 ? rest.lastIndexOf(" ", 130) : -1;
+    return (start ? "... " : "") + (end > 0 ? `${rest.slice(0, end)} ...` : rest);
+  };
   const pick = (n) => {
     const all = [...list.children];
     at = all.length ? (n + all.length) % all.length : -1;
@@ -159,7 +164,7 @@ if (box) {
     const hits = words.length ? pages.map((p) => [score(p, wanted), p]).filter(([s]) => s).sort((a, b) => b[0] - a[0]).slice(0, 12) : [];
     list.replaceChildren(...hits.map(([, [href, page, heading, text]], n) => {
       const from = Math.max(0, Math.min(...words.map((w) => text.toLowerCase().indexOf(w)).filter((i) => i >= 0), text.length) - 40);
-      const line = from >= text.length - 40 ? text.slice(0, 130) : (from ? "..." : "") + text.slice(from, from + 130);
+      const line = from >= text.length - 40 ? cut(text, 0) : cut(text, from);
       const li = make("li", { id: `hit-${n}`, role: "option" }, make("a", { href, tabIndex: -1 }, make("strong", {}, ...marked(heading || page, words)), heading ? make("span", { textContent: page }) : "", make("small", {}, ...marked(line, words))));
       li.addEventListener("click", () => box.close());
       return li;

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MOVED, SAME, SITE } from "./config.mjs";
 import { api, indexOf, plainRoutes, routesOf } from "./lib/api.mjs";
+import { rules } from "./lib/draw.mjs";
 import { store } from "./lib/files.mjs";
 import { esc, noComments, plain } from "./lib/html.mjs";
 import { codeBlock, page as render, twin } from "./lib/markdown.mjs";
@@ -22,7 +23,7 @@ export function build(dist = join(HERE, "dist")) {
   const files = store(dist), { picture } = files, names = {};
   const asset = (name) => names[name];
   names["figtree.woff2"] = files.keep("figtree.woff2", readFileSync(join(HERE, "node_modules/@fontsource-variable/figtree/files/figtree-latin-wght-normal.woff2")));
-  names["site.css"] = files.keep("site.css", ["base", "home", "docs"].map((f) => read(`styles/${f}.css`)).join("\n").replace("FIGTREE", asset("figtree.woff2")));
+  names["site.css"] = files.keep("site.css", ["base", "home", "docs"].map((f) => read(`styles/${f}.css`)).concat(rules()).join("\n").replace("FIGTREE", asset("figtree.woff2")));
   names["theme.js"] = files.keep("theme.js", read("client/theme.js"));
   /** A photograph across the page. photos/README.md says where each comes from. */
   const photo = (name, alt, { first = false, half = false } = {}) => {
@@ -63,7 +64,7 @@ export function build(dist = join(HERE, "dist")) {
     const parts = out.html.replace(/<div class="sample">[\s\S]*?<\/div><\/section>(?=<section class="route|<h2|$)/g, "").replace(/<div class="index-of">[\s\S]*?<\/div>/, "").split(/(?=<h[23] id=")/);
     parts.forEach((text, n) => {
       const id = text.match(/^<h[23] id="([^"]+)"/)?.[1], heading = out.headings.find((h) => h.id === id);
-      const words = plain(text.replace(/<a class="here"[\s\S]*?<\/a>/g, "").replace(/^<h\d[\s\S]*?<\/h\d>/, "").replace(/<svg[\s\S]*?<\/svg>/g, ""));
+      const words = plain(text.replace(/<a class="here"[\s\S]*?<\/a>/g, "").replace(/^<h\d[\s\S]*?<\/h\d>/, "").replace(/<svg[\s\S]*?<\/svg>/g, "").replace(/<\/?(?:a|b|code|em|strong|wbr)\b[^>]*>/g, ""));
       index.push([p.path + (n ? `#${id}` : ""), p.name, n ? heading?.text ?? "" : "", words.slice(0, 700), n ? "" : [p.meta.also, p.about].filter(Boolean).join(" ")]);
     });
   }
