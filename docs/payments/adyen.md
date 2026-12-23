@@ -64,7 +64,7 @@ The credential has to have access to every merchant account you name. Leave out 
 | --- | --- |
 | **Charge** | `POST /payments` with the stored method, the shopper reference, `ContAuth`, and `Subscription` for a scheduled charge or `UnscheduledCardOnFile` for any other |
 | **The same charge is never made twice** | Harbor's own id of the payment is the idempotency key. If no answer comes, the same request goes again with the same key, and Adyen gives the first answer |
-| **After 20 hours** | Nothing is sent again, because Adyen forgets a key after some days and would charge once more. The payment stays open until a notice or a person says what became of it |
+| **After 20 hours** | Nothing is sent again, because Adyen forgets a key after some days and would charge once more. The payment stays open until a notice or a person says what became of it, and stands under **Needs attention** from then on. The note names the merchant account and the merchant reference to look for in Adyen under **Transactions**, **Payments** |
 | **A link to pay** | `POST /paymentLinks` for one payment. Harbor asks for the link by its id, closes it after an hour, and charges nothing else until Adyen has said twice that it is `expired`. [What happens in between](../spec/10-billing.md#a-link-to-pay) |
 | **Refund** | Adyen first says only that it has the request. The refund counts once the `REFUND` notice arrives |
 | **Notices** | The signature is checked over Adyen's eight fields before anything is read. A copy counts once, and any order works |

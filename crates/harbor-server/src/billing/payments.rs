@@ -216,7 +216,12 @@ async fn ask_now(app: App, ask: Ask) -> Result<Taken> {
         provider::answer(&app.files, &provider::local_keys(), &ask).await
     };
     stops::here().await;
-    record(app, Heard { ask, said }).await
+    let (files, h) = (app.files.clone(), Heard { ask, said });
+    let taken = record(app, Heard { ask: h.ask.clone(), said: h.said.clone() }).await?;
+    if let Err(e) = provider::over(&files, &h.ask, &h.said).await {
+        tracing::warn!(error = %e, "a note about a finished payment could not be removed");
+    }
+    Ok(taken)
 }
 
 /// Boxed, since an answer can lead to another question.
@@ -237,8 +242,8 @@ pub struct Heard {
     pub said: Said,
 }
 
-pub async fn heard_file(app: &App, id: Uuid) -> Result<()> {
-    let key = format!("payments/answers/{id}.json");
+pub async fn heard_file(app: &App, answer: Uuid) -> Result<()> {
+    let key = format!("payments/answers/{answer}.json");
     // No file means it was recorded already.
     let Some(bytes) = app.files.get(&key).await? else { return Ok(()) };
     heard(app, &serde_json::from_slice(&bytes)?).await?;
@@ -275,11 +280,10 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
     let mut tx = app.pool.begin().await?;
     let subject: Option<Uuid> = sqlx::query_scalar("SELECT subject_id FROM billing.provider_ask WHERE id = $1").bind(h.ask.id).fetch_optional(&mut *tx).await?;
     let subject = subject.ok_or_else(|| Error::not_found("question"))?;
-    // A question that was refused says nothing about the money.
-    let said = match &h.said {
-        Said::Refused { why } if h.ask.what.only_asks() => &Said::Unknown { why: why.clone() },
-        said => said,
-    };
+    // That a question was turned down says nothing about the money, unless it is the only one there ever was.
+    let turned_down =
+        h.said.turned_down().is_some() && (h.ask.what.only_asks() || (h.ask.what.moves_money() && asked_beside(&mut tx, &h.ask, subject).await?));
+    let said = if turned_down { &h.said.clone().for_a_repeat() } else { &h.said };
     match (&h.ask.what, said) {
         (What::Charge(_) | What::ChargeState(_), said) => Box::pin(charge_said(&mut tx, subject, said)).await?,
         (What::Refund(_) | What::RefundState(_), said) => Box::pin(refund_said(&mut tx, subject, said)).await?,
@@ -333,12 +337,17 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
         Said::Works { note: why } | Said::Refused { why } | Said::Unknown { why } => Some(why),
         _ => None,
     };
-    sqlx::query("UPDATE billing.provider_ask SET answer = $2, note = $3, answered_at = now() WHERE id = $1")
-        .bind(h.ask.id)
-        .bind(short)
-        .bind(note)
-        .execute(&mut *tx)
-        .await?;
+    // The same question can be answered twice, and what is certain stays.
+    sqlx::query(
+        "UPDATE billing.provider_ask SET answer = $2, note = $3, answered_at = now()
+         WHERE id = $1 AND (answer IS NULL OR NOT $4 OR answer IN ('unknown', 'refused', 'begun', 'not_known'))",
+    )
+    .bind(h.ask.id)
+    .bind(short)
+    .bind(note)
+    .bind(h.said.leaves_open())
+    .execute(&mut *tx)
+    .await?;
     stops::here().await;
     tx.commit().await?;
     stops::here().await;
@@ -353,6 +362,24 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
         Box::pin(again(app, subject, true)).await?;
     }
     Ok(Taken::Recorded)
+}
+
+/// Whether the same money was also asked for by another question, which may still be on its way. One that came before the
+/// provider said that it never had any does not count. Whoever asks holds the payer, so that no question is added meanwhile.
+async fn asked_beside(tx: &mut PgConnection, ask: &Ask, subject: Uuid) -> Result<bool> {
+    let payment: Option<Uuid> = match ask.what {
+        What::Refund(_) => sqlx::query_scalar("SELECT payment_id FROM billing.refund WHERE id = $1").bind(subject).fetch_optional(&mut *tx).await?,
+        _ => Some(subject),
+    };
+    held(tx, payment.ok_or_else(|| Error::not_found("refund"))?).await?;
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.provider_ask o WHERE o.subject_id = $1 AND o.id <> $2
+           AND (o.answered_at IS NULL OR NOT EXISTS (SELECT 1 FROM billing.provider_ask n WHERE n.subject_id = $1 AND n.answer = 'never' AND n.id >= o.id)))",
+    )
+    .bind(subject)
+    .bind(ask.id)
+    .fetch_one(tx)
+    .await?)
 }
 
 pub async fn provider_account(db: &mut PgConnection, id: Uuid) -> Result<ProviderAccount> {
@@ -402,8 +429,20 @@ pub(super) const ON_ITS_WAY_AT_MOST: chrono::TimeDelta = chrono::TimeDelta::days
 
 pub(super) const READER_LOST_IT: &str = "The card reader does not know this payment. It may never have begun, or the reader was reset or exchanged since. Look for it at the provider, and let go of it if it is not there. Until then, nothing else is charged.";
 
+/// The same at Adyen, which cannot be asked for a payment by its reference once it may have forgotten the key.
+pub(super) const ADYEN_CANNOT_SAY: &str = "Adyen gave no answer and cannot be asked any more. In Adyen, open the merchant account {account} and look under Transactions, Payments for the merchant reference {id}. If it is there, note its PSP reference here. If it is not, let go of it. A notice can still come after that, and then the payment counts. Until then, nothing else is charged.";
+
 pub(super) const NOBODY_KNOWS: &str =
     "Nobody knows whether this was taken. Look for it at the provider, and let go of it if it is not there. Until then, nothing else is charged.";
+
+/// The merchant account a payment or refund was asked for at, as SQL, with the id of the thing in place of `{id}`.
+pub(super) const ASKED_AT: &str =
+    "coalesce((SELECT k.body -> 'settings' ->> 'merchant_account' FROM billing.provider_ask k WHERE k.subject_id = {id} ORDER BY k.id LIMIT 1), 'of the club')";
+
+/// How long Harbor asks a provider what became of a charge before a person looks for it.
+pub(super) fn asks_for(provider: Option<&str>, at_reader: bool) -> chrono::TimeDelta {
+    if provider == Some("adyen") && !at_reader { provider::KEYS_LAST } else { NO_ANSWER }
+}
 
 /// Whether something was asked for so long ago that it must not be asked for again.
 fn old(asked_at: DateTime<Utc>) -> bool {
@@ -1070,7 +1109,7 @@ async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
         Said::Refund(RefundOutcome::Accepted { provider_ref }) => {
             // It counts once the provider says that it went through.
             if open {
-                sqlx::query("UPDATE billing.refund SET state = 'sent', provider_ref = $2, version = version + 1 WHERE id = $1 AND (state, provider_ref) IS DISTINCT FROM ('sent', $2)")
+                sqlx::query("UPDATE billing.refund SET state = 'sent', provider_ref = $2, failure = NULL, version = version + 1 WHERE id = $1 AND (state, provider_ref) IS DISTINCT FROM ('sent', $2)")
                     .bind(id)
                     .bind(provider_ref)
                     .execute(tx)
@@ -1083,7 +1122,8 @@ async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
             failed(None, "It never reached the provider, and nothing was given back.".into())
         }
         Said::Refused { why } if open => failed(None, why.clone()),
-        Said::Unknown { .. } if back.state == "sent" => {
+        // One the provider has taken is waited for, whatever a second question brought.
+        Said::Unknown { .. } if back.state == "sent" && back.provider_ref.is_none() => {
             sqlx::query("UPDATE billing.refund SET state = 'unknown', version = version + 1 WHERE id = $1").bind(id).execute(tx).await?;
             return Ok(());
         }
@@ -2498,7 +2538,7 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .await?;
     let ask = match through {
         Some((account, payment_ref)) => {
-            let account = provider_account(tx, account).await?;
+            let account = where_it_was_asked(tx, account, id).await?;
             let what = What::Refund(RefundAsk { reference: refund, payment_ref, amount_minor: amount, currency: pay.currency.clone(), asked_at });
             Some(question(tx, &account, "refund", refund, what).await?)
         }
@@ -2573,12 +2613,29 @@ pub async fn looked(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 }
 
 /// What the function outside the network does with one question from the bucket.
-#[cfg(feature = "aws")]
+///
+/// The bucket can announce one file twice, also at the same moment, and a question comes back when this stops halfway.
+/// So a mark that only one can write comes before anything that moves money. Whoever finds it only asks what became of it.
 pub async fn tell(files: &crate::files::Files, keys: &std::collections::HashMap<String, provider::Keys>, key: &str) -> anyhow::Result<()> {
     // No file means it was answered already.
     let Some(bytes) = files.get(key).await? else { return Ok(()) };
     let mut ask: Ask = serde_json::from_slice(&bytes)?;
-    let said = provider::answer(files, keys, &ask).await;
+    let (begun, ended) = (format!("payments/begun/{}", ask.id), format!("payments/begun/{}.end", ask.id));
+    let first = !ask.what.moves_money() || files.put_new(&begun, Vec::new()).await?;
+    // The second mark is written by whoever asks once more, or by the first when it was turned down. After that nobody asks
+    // again, so only then is it certain that nothing was taken.
+    let closed = if first || files.put_new(&ended, serde_json::to_vec(&None::<Said>)?).await? { None } else { closed(files, &ended).await? };
+    let said = match closed {
+        Some(said) => said,
+        None => {
+            if !first {
+                ask.what = ask.what.once_more();
+            }
+            let said = provider::answer(files, keys, &ask).await;
+            let alone = !ask.what.moves_money() || said.turned_down().is_none() || files.put_new(&ended, serde_json::to_vec(&Some(&said))?).await?;
+            if alone { said } else { said.for_a_repeat() }
+        }
+    };
     if let (What::Notice { .. }, Said::Unknown { why }) = (&ask.what, &said) {
         anyhow::bail!("a notice could not be read yet: {why}");
     }
@@ -2587,8 +2644,14 @@ pub async fn tell(files: &crate::files::Files, keys: &std::collections::HashMap<
         headers.clear();
         body.clear();
     }
-    let id = ask.id;
-    files.put(&format!("payments/answers/{id}.json"), serde_json::to_vec(&Heard { ask, said })?).await?;
-    files.put(&format!("jobs/{id}.json"), serde_json::to_vec(&crate::app::Job::Heard(id))?).await?;
+    // Each answer has a file of its own, so none is written over before it is recorded.
+    let answer = Uuid::now_v7();
+    files.put(&format!("payments/answers/{answer}.json"), serde_json::to_vec(&Heard { ask, said })?).await?;
+    files.put(&format!("jobs/{answer}.json"), serde_json::to_vec(&Job::Heard(answer))?).await?;
     files.remove(key).await
+}
+
+/// How a question was turned down for good. None when it was asked once more instead.
+async fn closed(files: &crate::files::Files, ended: &str) -> anyhow::Result<Option<Said>> {
+    Ok(serde_json::from_slice(&files.get(ended).await?.unwrap_or_else(|| b"null".to_vec()))?)
 }

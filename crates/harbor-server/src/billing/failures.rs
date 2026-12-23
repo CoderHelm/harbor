@@ -357,20 +357,38 @@ pub(super) async fn hangs(tx: &mut PgConnection, payment: Uuid) -> Result<()> {
 /// not paid, not owed again, and not charged a second time.
 pub(crate) async fn daily(app: &App, club: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
-    let late: Vec<Uuid> = sqlx::query_scalar(
-        "UPDATE billing.payment SET look = CASE state WHEN 'pending' THEN $3 ELSE $4 END, version = version + 1
-         WHERE club_id = $1 AND cause <> 'link' AND look IS NULL AND ((state = 'pending' AND created_at < $2) OR (state IN ('sent', 'unknown') AND created_at < $5)) RETURNING id",
-    )
+    let (paid_at, refunded_at) = (payments::ASKED_AT.replace("{id}", "payment.id"), payments::ASKED_AT.replace("{id}", "r.id"));
+    let late: Vec<Uuid> = sqlx::query_scalar(fixed(format!(
+        "UPDATE billing.payment SET look = CASE WHEN state = 'pending' THEN $3 WHEN provider = 'adyen' AND terminal_id IS NULL THEN replace(replace($6, '{{id}}', id::text), '{{account}}', {paid_at}) ELSE $4 END, version = version + 1
+         WHERE club_id = $1 AND cause <> 'link' AND look IS NULL AND ((state = 'pending' AND created_at < $2)
+           OR (state IN ('sent', 'unknown') AND created_at < CASE WHEN provider = 'adyen' AND terminal_id IS NULL THEN $7 ELSE $5 END)) RETURNING id"
+    )))
     .bind(club)
     .bind(Utc::now() - payments::ON_ITS_WAY_AT_MOST)
     .bind("This has been on its way for much longer than usual. Look at the provider what became of it, and let go of it if it was not collected. Until it is known, nothing else is charged.")
     .bind(payments::NOBODY_KNOWS)
     .bind(Utc::now() - payments::NO_ANSWER)
+    .bind(payments::ADYEN_CANNOT_SAY)
+    .bind(Utc::now() - payments::asks_for(Some("adyen"), false))
     .fetch_all(&mut *tx)
     .await?;
     for id in late {
         hangs(&mut tx, id).await?;
     }
+    // Said once for each refund, which keeps the words. Nothing ends it but the provider, so it is never given back twice.
+    sqlx::query(fixed(format!(
+        "WITH late AS (UPDATE billing.refund r SET state = 'unknown', failure = replace(replace($4, '{{id}}', r.id::text), '{{account}}', CASE WHEN p.provider = 'adyen' THEN 'In the merchant account ' || {refunded_at} ELSE 'At the provider' END), version = r.version + 1 FROM billing.payment p
+           WHERE p.id = r.payment_id AND p.club_id = $1 AND r.state IN ('sent', 'unknown') AND r.provider_ref IS NULL AND r.failure IS NULL
+             AND r.created_at < CASE WHEN p.provider = 'adyen' THEN $3 ELSE $2 END RETURNING r.payment_id, r.failure)
+         UPDATE billing.payment p SET look = concat_ws(' ', p.look, l.said), version = p.version + 1
+         FROM (SELECT payment_id, string_agg(failure, ' ') AS said FROM late GROUP BY payment_id) l WHERE p.id = l.payment_id"
+    )))
+    .bind(club)
+    .bind(Utc::now() - payments::NO_ANSWER)
+    .bind(Utc::now() - payments::asks_for(Some("adyen"), false))
+    .bind("Nobody knows whether a refund went out. {account}, look for the refund with the reference {id}. If it is not there, give the money back there. Harbor does not send it a second time.")
+    .execute(&mut *tx)
+    .await?;
     let high = rates(&mut tx, Some(&[club])).await?.iter().any(|r| r.warning);
     if high {
         let said: bool = sqlx::query_scalar(
