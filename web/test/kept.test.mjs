@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+/**
+ * Every change is sent with a key that stays the same until Harbor has answered, or a press after a lost answer does it twice.
+ * These go without one, each for the reason above it. A new one is added only when doing it twice does nothing.
+ */
+const WITHOUT = [
+  // Only asks, and saves nothing.
+  "POST /v1/billing/splits/preview", "POST /v1/content/{id}/check", "POST /v1/imports/{id}/mapping/try", "POST /v1/memberships/preview", "POST /v1/memberships/{id}/changes/preview",
+  "POST /v1/method-links/read", "POST /v1/moves/{id}/people",
+  // Asks with dry_run first. The same routes save with a key.
+  "POST /v1/schedule/patterns", "POST /v1/schedule/publish", "POST /v1/seasons/{id}/roll",
+  // Names the version it was made for, and the second finds another.
+  "PATCH /v1/content/{id}/draft", "DELETE /v1/content/{id}/draft", "POST /v1/content/{id}/ask", "POST /v1/content/{id}/answer", "POST /v1/content/{id}/publish", "PATCH /v1/content/releases/{id}",
+  "POST /v1/content/releases/{id}/publish", "PATCH /v1/content/images/{id}", "PATCH /v1/people/{id}", "PATCH /v1/household-people/{id}", "POST /v1/household-people/{id}/leave", "POST /v1/households/{id}/people",
+  // Sets something to what it is already, or takes away what is gone.
+  "POST /v1/schedule/sessions/{id}/attendance", "PUT /v1/imports/{id}/mapping", "POST /v1/content/{id}/draft", "POST /v1/content/{id}/call-off", "POST /v1/content/{id}/restore", "POST /v1/content/images/{id}/finish",
+  "DELETE /v1/moves/{id}/gates/{gate}/pass", "DELETE /v1/switch-exceptions/{id}", "DELETE /v1/terminals/{id}", "DELETE /v1/session", "DELETE /v1/session/open/{id}", "POST /v1/session/lock",
+  // Refused while the first one is under way.
+  "POST /v1/imports/{id}/check", "POST /v1/imports/{id}/load", "POST /v1/updates",
+  // The answer holds an address that is given out once, so a repeat has to make a new one. What was begun before stays empty.
+  "POST /v1/imports", "POST /v1/content/images", "POST /v1/content/{id}/preview",
+  // Before anybody is signed in. The code in a link says who it is.
+  "POST /v1/session", "POST /v1/session/begin", "POST /v1/session/return", "POST /v1/method-links/open", "POST /v1/method-links/back",
+];
+
+/** These send to routes that are not in the published API, or a file to storage, with a fetch of their own. */
+const FETCHES = ["pages/content/images.tsx", "pages/demo.tsx", "pages/front.tsx", "pages/schedule/coach.tsx", "pages/send.ts", "pages/team.tsx"];
+
+/** What sends a change without its key, in one file of the web app. */
+function wrongIn(name, text, used = new Set()) {
+  const found = [];
+  const say = (at, what) => found.push(`${name}:${text.slice(0, at).split("\n").length} ${what}`);
+  for (const m of text.matchAll(/\b\w+\.(POST|PUT|PATCH|DELETE)\(\s*(?:"([^"]+)")?/g)) {
+    let end = m.index + m[0].indexOf("(") + 1;
+    for (let depth = 1; depth && end < text.length; end++) depth += { "(": 1, ")": -1 }[text[end]] ?? 0;
+    const call = text.slice(m.index, end), route = `${m[1]} ${m[2]}`;
+    if (/headers: (key\b|\{ \.\.\.key\b|onceFor\(|\{ "idempotency-key": `\$\{key\[)/.test(call)) continue;
+    if (WITHOUT.includes(route)) used.add(route);
+    else say(m.index, `${route} is sent without a key. Send it with useKept from kept.ts.`);
+  }
+  if (!["api.ts", "kept.ts"].includes(name)) for (const m of text.matchAll(/\bonce\(\)|\bconst key = useState|useState\(once\)|useRef\(once/g)) say(m.index, "makes a key of its own. Use useKept from kept.ts.");
+  if (!FETCHES.includes(name)) for (const m of text.matchAll(/(?<![\w.])fetch\(/g)) say(m.index, "sends a request past api.ts.");
+  return found;
+}
+
+test("every change the web app sends keeps its key until Harbor has answered", () => {
+  const src = new URL("../src/", import.meta.url), used = new Set();
+  const names = readdirSync(src, { recursive: true }).map((n) => n.replaceAll("\\", "/")).filter((n) => /\.tsx?$/.test(n) && n !== "schema.d.ts");
+  assert.deepEqual(names.flatMap((n) => wrongIn(n, readFileSync(new URL(n, src), "utf8"), used)), []);
+  assert.deepEqual(WITHOUT.filter((r) => !used.has(r)), [], "These are not sent without a key any more. Take them off the list.");
+});
+
+test("a new page that forgets the key is found", () => {
+  const wrong = (text) => wrongIn("pages/new.tsx", text).length;
+  assert.equal(wrong('useKept((_: void, key) => ask(api.POST("/v1/payments", { headers: key, body })))'), 0);
+  assert.equal(wrong('ask(api.POST("/v1/payments", { body }))'), 1);
+  assert.equal(wrong('ask(api.POST("/v1/payments", { headers: once(), body }))'), 2);
+  assert.equal(wrong('const key = once(); ask(api.POST("/v1/payments", { headers: key, body }))'), 1);
+  assert.equal(wrong('fetch("/v1/payments", { method: "POST" })'), 1);
+});

@@ -283,6 +283,11 @@ async fn somebody_makes_a_team_and_is_in_it(pool: PgPool) {
         assert_eq!((r.status.as_u16(), &r.body["field"]), (422, &json!(field)), "{}", r.body);
     }
     let r = v.post("/v1/hosting/teams", json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada Moss", "agreed": true })).await;
+    // The answer may be lost on the way. Pressing again leads to the same team, and does not say that somebody has the address.
+    let second =
+        v.post("/v1/hosting/teams", json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada Moss", "agreed": true })).await;
+    assert_eq!((second.status.as_u16(), &second.body["id"]), (201, &r.body["id"]), "{}", second.body);
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.team").fetch_one(&s.main.pool).await.unwrap(), 1);
     assert_eq!((r.status.as_u16(), &r.body["state"], &r.body["host"]), (201, &json!("open"), &json!("tidewater.app.example.com")), "{}", r.body);
     let id = r.body["id"].as_str().unwrap().to_string();
     // The address is taken now, and so is one that looks like it.

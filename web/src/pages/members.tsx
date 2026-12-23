@@ -1,7 +1,8 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useDeferredValue, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import api, { ask, Failure, once, spent } from "../api";
+import api, { ask, Failure } from "../api";
+import { useKept } from "../kept";
 import { useClub } from "../club";
 import { age, count, money, phone } from "../format";
 import { useMay } from "../session";
@@ -74,15 +75,13 @@ export function AddPerson({ onClose, clubs, club, typed = "", onAdded }: { onClo
   const [first = "", ...last] = typed.split(/\s+/);
   const go = useNavigate();
   const client = useQueryClient();
-  const [key] = useState(once);
-  const add = useMutation({
-    mutationFn: (form: FormData) => {
+  const add = useKept(
+    (form: FormData, key) => {
       const get = (name: string) => String(form.get(name) ?? "").trim() || null;
       return ask(api.POST("/v1/people", { headers: key, body: { first_name: get("first_name") ?? "", last_name: get("last_name") ?? "", birth_date: get("birth_date"), email: get("email"), phone: get("phone"), home_club_id: get("home_club_id") } }));
     },
-    onSuccess: (p) => { client.invalidateQueries({ queryKey: ["people"] }); client.invalidateQueries({ queryKey: ["overview"] }); if (onAdded) onAdded({ id: p.id, name: `${p.first_name} ${p.last_name}` }); else go(`/members/${p.id}`); },
-    onError: (e) => { if (spent(e)) Object.assign(key, once()); },
-  });
+    (p) => { client.invalidateQueries({ queryKey: ["people"] }); client.invalidateQueries({ queryKey: ["overview"] }); if (onAdded) onAdded({ id: p.id, name: `${p.first_name} ${p.last_name}` }); else go(`/members/${p.id}`); },
+  );
   const wrong = (field: string) => (add.error instanceof Failure && add.error.field === field ? add.error.message : undefined);
   const placed = add.error instanceof Failure && ["first_name", "last_name", "birth_date", "email", "phone"].includes(add.error.field ?? "");
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); if (!add.isPending) add.mutate(new FormData(e.currentTarget)); };

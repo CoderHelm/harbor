@@ -61,7 +61,10 @@ export async function sure<T>(request: () => Promise<Reply<T>>): Promise<T> {
 }
 
 /** One key for one intention, so pressing twice or a retry never does it twice. */
-export const once = () => ({ "idempotency-key": crypto.randomUUID() });
+export const once = (): Key => ({ "idempotency-key": crypto.randomUUID() });
+/** The same without a place to keep it, for what can be done to this version of a record a single time. */
+export const onceFor = (id: string, version: number): Key => ({ "idempotency-key": `${id}-${version}` });
+export type Key = { "idempotency-key": string };
 
 export const queries = new QueryClient({
   defaultOptions: {
