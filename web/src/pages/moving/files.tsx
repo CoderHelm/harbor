@@ -4,7 +4,7 @@ import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, local, many, moment } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton } from "../../ui";
-import { plainly } from "../plainly";
+import { columnOf, plainly } from "../plainly";
 import { send } from "../send";
 import { Actions } from "./actions";
 import { Connect } from "./connect";
@@ -107,7 +107,7 @@ function Refusals({ move: m }: { move: Move }) {
       {nobody && <p><Problem>{nobody.message}</Problem> <Link className="link" to={viewOf(m.id, "switch")}>Go to Switch</Link></p>}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.length ? <p className="quiet">{nobody ? "No other rows in the last complete import." : "None in the last complete import."}</p> : (
         <List
-          headed label="Refused rows" first="What is wrong" rows={q.data} id={(r) => r.key} name={(r) => plainly(r.message)} sub={(r) => `${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`}
+          headed label="Refused rows" first="What is wrong" rows={q.data} id={(r) => r.key} name={(r) => plainly(r.message)} sub={(r) => [`${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`, columnOf(r.message)].filter(Boolean).join(", ")}
           columns={[
             { name: "Rows", right: true, cell: (r) => count(r.rows) },
             { name: "Reason", phone: true, wraps: true, cell: (r) => (r.reason ? <>{r.reason}<small>{r.reason_by}</small></> : "None yet") },
