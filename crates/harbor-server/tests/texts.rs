@@ -39,11 +39,16 @@ async fn opened(p: &Place, who: Uuid, club: Uuid) -> Client {
 async fn shown(phone: &Client) -> Value {
     phone.get("/v1/sign").await.body["papers"][0].clone()
 }
+/// Signs all that the page asks for, a child's paper too.
 async fn signs(phone: &Client) -> Reply {
     agrees(phone).await;
-    let x = shown(phone).await;
-    let body = json!({ "person_id": x["person_id"], "template_version_id": x["template_version_id"], "text_sha256": x["text_sha256"], "name": "Ada Moss", "agreed": true, "may_sign": true });
-    phone.send("POST", "/v1/sign", Some(body)).await
+    let page = phone.get("/v1/sign").await;
+    for x in page.body["papers"].as_array().unwrap() {
+        let body = json!({ "person_id": x["person_id"], "template_version_id": x["template_version_id"], "text_sha256": x["text_sha256"], "name": "Ada Moss", "agreed": true, "may_sign": true });
+        let r = phone.send("POST", "/v1/sign", Some(body)).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    page
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -239,6 +244,8 @@ async fn a_message_changes_on_its_day_at_each_club(pool: PgPool) {
 async fn a_paper_that_runs_out_is_written_about_once_and_not_when_it_was_signed_again(pool: PgPool) {
     let p = place(pool).await;
     p.sends().await;
+    // For a while already, so the day to write about these papers is not one from before it began.
+    sql(&p, "UPDATE messages.club_rule SET sends_from = now() - interval '60 days'").await;
     let db = &p.app.pool;
     let waiver = p.template("waiver", "Waiver", "I agree.", json!([])).await;
     p.made("/v1/document-requirements", json!({ "template_id": waiver, "renew_months": 12 })).await;

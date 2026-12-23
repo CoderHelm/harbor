@@ -117,7 +117,7 @@ async fn every_kind_that_is_shown_has_a_text_and_is_sent(pool: PgPool) {
     assert_eq!(p.staff.send("PUT", &format!("/v1/message-kinds/{one}"), Some(choice)).await.status, 404);
     assert_eq!(p.staff.get(&format!("/v1/message-kinds/{one}/text?language=en")).await.status, 404);
     let tried = json!({ "club_id": p.club, "language": "en" });
-    assert_eq!(p.post(&format!("/v1/message-kinds/{one}/test"), tried).await.status, 404);
+    assert_eq!(p.post(&format!("/v1/message-kinds/{one}/preview"), tried).await.status, 404);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.text_version").await, 1);
 }
 
