@@ -6,7 +6,7 @@ order: 1500
 
 # Memberships
 
-What a membership owes goes on the next bill, see [Billing](../spec/10-billing.md). No payment provider has been tried with a real account yet, so do not charge real people with it. See [what works today](../status.md).
+What a membership owes goes on the next bill, see [Billing](../spec/10-billing.md). Before you charge real people, make a test account at your payment provider and do a whole run with it.
 
 ## Sell one
 

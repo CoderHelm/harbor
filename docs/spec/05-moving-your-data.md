@@ -61,9 +61,9 @@ A folder, or a zip of it, with a small `harbor.json` and the CSV files you have.
 
 The class files are in Harbor's own format only. They may lie in the same folder as foreign exports, and then go along as they are. New files and new optional columns are additions, so a version 1 folder keeps working.
 
-### Not built yet
+### Other data to ask for
 
-These join the format as their modules are built. The columns are the plan, so that a club can ask for the data today.
+Harbor does not load these. Ask your current provider for them all the same, in these columns, because you may not get them later.
 
 | File | Columns | What decides |
 | --- | --- | --- |
