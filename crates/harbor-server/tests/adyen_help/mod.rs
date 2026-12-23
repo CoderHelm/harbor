@@ -26,7 +26,7 @@ use crate::billing_help::{EVERYTHING, month, send};
 use crate::common::{Client, Reply, actor, folder, with_person};
 
 pub const ACCOUNT: &str = "TidewaterCards";
-const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
+pub const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
 
 /// One charge the bank really made.
 #[derive(Clone, Debug, PartialEq)]
