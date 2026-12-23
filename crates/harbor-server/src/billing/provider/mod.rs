@@ -319,6 +319,9 @@ pub struct Seen {
     pub on_file: Option<bool>,
 }
 
+/// In the code of a payment that was allowed and then could not be collected, after the bank's own code if there is one.
+pub const CAPTURE_FAILED: &str = "capture_failed";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum About {

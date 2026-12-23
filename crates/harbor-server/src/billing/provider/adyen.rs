@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    About, Answer, AtDesk, Charge, Held, Keys, Look, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, Seen,
-    StorePage, account_print, hmac_sha256, same, send, text,
+    About, Answer, AtDesk, CAPTURE_FAILED, Charge, Held, Keys, Look, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome,
+    Reply, Seen, StorePage, account_print, hmac_sha256, same, send, text,
 };
 
 const VERSION: &str = "v72";
@@ -290,7 +290,10 @@ fn about(item: &Value) -> About {
             _ => About::Other,
         },
         // A bank debit is over. For a card, Adyen can try again by itself for ten days.
-        "CAPTURE_FAILED" if debit => failed(&Some(codes(item)).filter(|c| c != "refused").unwrap_or_else(|| "capture_failed".into()), original),
+        "CAPTURE_FAILED" if debit => {
+            let own = Some(codes(item)).filter(|c| c != "refused");
+            failed(&own.into_iter().chain([CAPTURE_FAILED.into()]).collect::<Vec<_>>().join(" "), original)
+        }
         "CAPTURE_FAILED" | "CAPTURE" => match amount.filter(|_| yes || kind == "CAPTURE_FAILED") {
             Some((amount_minor, _)) if !debit => About::Dispute {
                 provider_ref: format!("capture:{}", payment_of(item, &provider_ref)),
