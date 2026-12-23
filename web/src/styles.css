@@ -52,10 +52,13 @@ code, .code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .bar button.account { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #fff; color: #000; font-size: .8125rem; font-weight: 600; } .bar button.account:hover { color: #000; }
 .only-small, #menu { display: none; }
 .pages { border-bottom: 1px solid var(--line); } .pages > div { display: flex; align-items: center; gap: 28px; height: 60px; white-space: nowrap; }
-.pages b { margin-right: 8px; font-size: 1.125rem; font-weight: 700; } .pages nav { display: flex; gap: 28px; } .pages :is(a, .club) { color: var(--mute); } .pages a:hover, button.club:hover { color: var(--ink); } .pages [aria-current] { color: var(--ink); font-weight: 600; }
+.pages b { margin-right: 8px; font-size: 1.125rem; font-weight: 700; } .pages nav { display: flex; align-items: center; gap: 28px; } .more button, .more button > [aria-hidden] { display: inline-flex; align-items: center; gap: 4px; } .pages :is(nav > a, .club) { color: var(--mute); } .pages nav > a:hover, button.club:hover { color: var(--ink); } .pages [aria-current] { color: var(--ink); font-weight: 600; }
 /* The open one is bolder. Its place is kept, so the others do not move */
 [data-words]::after { content: attr(data-words); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 .club { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+/* Out of sight, and still measured */
+@media (min-width: 821px) { .pages .out { position: absolute; visibility: hidden; } }
+@media (max-width: 900px) { .bar > div:first-child, .bar nav { gap: 20px; } }
 .skip { position: fixed; top: -60px; left: 12px; z-index: 9; padding: 10px 20px; border-radius: 20px; background: var(--main); color: var(--on-main); } .skip:focus { top: 12px; }
 .offline { padding: 12px 0; border-bottom: 1px solid var(--ink); font-weight: 600; }
 
@@ -157,7 +160,7 @@ dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
   .bar > div:first-child { gap: 20px; } .bar > div:first-child nav, .bar .only-large { display: none; } .bar .home { margin-right: auto; } .bar > div:first-child button { min-height: 44px; font-weight: 500; } .only-small { display: block; }
   #menu { display: block; padding-bottom: 20px; } #menu nav { display: block; } #menu nav a { display: flex; align-items: center; min-height: 48px; border-top: 1px solid #38383c; font-size: 1.0625rem; } #menu .menu-of { display: flex; border-top: 1px solid #38383c; } .named { width: 100%; min-height: 48px; text-align: left; font-size: 1.0625rem; font-weight: 500; }
   /* The club stays in sight, and the pages get a line of their own that scrolls */
-  .pages > div { flex-wrap: wrap; gap: 0 22px; height: auto; min-height: 52px; } .pages b { margin: 0; line-height: 52px; } .pages nav { order: 1; flex: 1 0 calc(100% + 40px); margin-inline: -20px; padding-inline: 20px; gap: 22px; overflow-x: auto; scrollbar-width: none; } .pages nav a:focus-visible { outline-offset: -2px; } .pages button { display: inline-flex; align-items: center; min-height: 44px; } .pages a { display: inline-grid; align-content: center; min-height: 44px; }
+  .pages > div { flex-wrap: wrap; gap: 0 22px; height: auto; min-height: 52px; } .pages b { margin: 0; line-height: 52px; } .pages nav { order: 1; flex: 1 0 calc(100% + 40px); margin-inline: -20px; padding-inline: 20px; gap: 22px; overflow-x: auto; scrollbar-width: none; } .pages nav a:focus-visible { outline-offset: -2px; } .pages .more { display: none; } .pages button { display: inline-flex; align-items: center; min-height: 44px; } .pages a { display: inline-grid; align-content: center; min-height: 44px; }
   h1 { font-size: 1.75rem; line-height: 2.125rem; } .top { flex-wrap: wrap; gap: 16px; padding: 28px 0 24px; } .top > div:not(.actions) { flex: 1 0 100%; } .top p { font-size: 1rem; line-height: 1.5rem; } .top .actions { width: 100%; }
   .person { gap: 16px; } .person .initials { width: 64px; height: 64px; font-size: 1.25rem; } .person > div:not(.actions) { flex: 1 0 calc(100% - 80px); }
   .views { margin-inline: -20px; padding-inline: 20px; } .views a { padding-top: 10px; padding-bottom: 8px; }
