@@ -1,18 +1,18 @@
 ---
-menu: Host it yourself on AWS
+menu: Install on AWS
 description: Put Harbor in your own AWS account, from a browser or a terminal, and sign in as its first administrator.
 time: 10 to 25 minutes, most of it waiting for the database and the address
 needs: An AWS account that you administer, and an email address
 also: self host hosting deploy cloudformation setup own server aws
 ---
 
-# Host Harbor yourself
+# Install on AWS
 
-At the end Harbor runs in your own AWS account, at an address of its own, and you are its first administrator. Harbor is free. You pay AWS for what it uses, see [What it costs](costs.md).
+These steps put Harbor in your own AWS account, at an address of its own, with you as its first administrator. Harbor is free. You pay AWS for what it uses, see [AWS costs](costs.md).
 
 Everything Harbor makes is in one CloudFormation stack, named `harbor-<name>`. Use an account that holds nothing else you need. When you delete the stack, Harbor is gone from the account, and [a last copy of the database is kept](uninstalling.md).
 
-## From your browser
+## Install from a browser
 
 1. Download `harbor.json` from the [newest release](https://github.com/CoderHelm/harbor/releases). If that page has none, [run Harbor on your machine](try-it.md) instead.
 2. Open [CloudFormation](https://console.aws.amazon.com/cloudformation/home#/stacks/create) in the region you want. `us-east-1` is the only one where the firewall can be on. Choose **Upload a template file** and pick `harbor.json`.
@@ -21,7 +21,7 @@ Everything Harbor makes is in one CloudFormation stack, named `harbor-<name>`. U
 5. When the stack says `CREATE_COMPLETE`, open **Outputs** and follow **Address**. AWS has emailed you a first password. You choose your own and set up an authenticator app, such as the one in your password manager or phone.
 6. AWS also asks you by email to confirm a subscription to alerts. Choose **Confirm subscription**. Without it you are not told when something in Harbor is stuck.
 
-## From a terminal
+## Install from a terminal
 
 You need Node.js 20 or newer and the AWS CLI, version 2.
 
@@ -41,7 +41,7 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 | `npx -y github:CoderHelm/harbor update` | Updates to the newest release |
 | `npx -y github:CoderHelm/harbor uninstall` | Deletes it, after you type its name |
 
-## Choices
+## Parameters
 
 | Parameter | When to change it |
 | --- | --- |
@@ -57,15 +57,15 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 
 More staff are invited in Harbor, under **Settings, Users**. [Signing in](sign-in.md) says how to connect Microsoft, Okta, Google or another directory.
 
-## Taking payments
+## Set up payments
 
-The stack makes an empty secret whose name begins with `harbor-<name>-payments`. Put the provider's keys in it by hand, in AWS Secrets Manager. The update role cannot read it. What to write in it, and how to switch a provider on for a club, is in [Billing](spec/10-billing.md#switching-a-provider-on).
+The stack makes an empty secret whose name begins with `harbor-<name>-payments`. Put the provider's keys in it by hand, in AWS Secrets Manager. The update role cannot read it. What to write in it, and how to switch a provider on for a club, is in [Billing](spec/10-billing.md#set-up-a-provider).
 
 Begin with a test account of the provider, and take a payment and give it back. Charge real members only after that.
 
-## Next
+## Next steps
 
 1. [Connect the way your staff sign in](sign-in.md), and [invite a colleague](staff/invite.md).
-2. [Bring your data in](moving-in.md).
-3. Set a budget with an alert, as [What it costs](costs.md#keep-an-eye-on-it) says.
-4. [Restore a backup once](backups.md#rehearse-it), before you rely on it.
+2. [Import data](moving-in.md).
+3. Set a budget with an alert, as [AWS costs](costs.md#set-a-budget) says.
+4. [Restore a backup once](backups.md#test-a-restore), before you rely on it.

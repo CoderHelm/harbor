@@ -1,12 +1,12 @@
 # Adding a route
 
-Every route says which permission it takes, and at which clubs. The server checks both. A screen that hides a button is only being polite.
+Every route says which permission it takes, and at which clubs. The server checks both. Hiding a button on a screen protects nothing.
 
-## 1. Register it with `routes!`
+## 1. Register the route with `routes!`
 
 A handler has `#[utoipa::path(...)]` with an `operation_id` and is added with `.routes(routes!(...))`. That puts it in the description of the API, and from there into the test below. A route added with `.route(...)` is in neither, and a test refuses it unless it is listed with the reason.
 
-## 2. Ask for the permission first
+## 2. Check the permission first
 
 The handler takes a `Caller` and asks before it reads the body for mistakes or looks anything up. Otherwise a refusal tells someone what exists.
 
@@ -35,7 +35,7 @@ Money has two rules more. Approving, starting or resuming a run, approving a wri
 
 A new permission goes in `PERMISSIONS` in `auth.rs`, in the table in [the API page](spec/04-api-and-events.md), in the roles of a migration where it belongs, and with words people understand in `web/src/pages/settings/rights.ts`.
 
-## 3. Give it a line in `tests/routes`
+## 3. Add the route to `tests/routes`
 
 Each area has a file in `crates/harbor-server/tests/routes`. A new area adds its file and names it in `mod.rs`. A line is the operation, what it asks for, and a body the handler can read. For a GET it is the query.
 
@@ -67,10 +67,10 @@ What only a person may do is written `person(...)`:
 
 A route that changes something also goes in one of two lists. `NEEDS_KEY` in `change.rs` is for what moves money or changes what somebody owes, so it is refused without an `Idempotency-Key`. `FREE` in `tests/keys.rs` is for the rest. A field that is a secret is a `change::Secret`, which is shown once and not kept. `cargo test --test keys` fails for a route in neither list.
 
-## 4. Prove the club of a record
+## 4. Test the club of a record
 
 The table asks for a record that does not exist, so it cannot see whether `Its` looks at the club. That takes a test of its own, with two clubs: someone with the permission at the first one works there, and gets for the same thing at the second the very answer an id that does not exist gets. `a_manager_of_one_club_changes_the_schedule_there` in `tests/roles.rs` is one to copy, and `the_money_of_another_club_is_not_there` in `tests/billing_clubs.rs` does it for every record of an area at once. For a list, check that nothing of the second club is in it, counts and totals included.
 
-## 5. Show it to those who may use it
+## 5. Hide what a person may not use
 
 A page names what it `needs` in `web/src/areas.tsx`. A button inside a page asks `useMay("x.write")`, or `everywhere(session, "x.write")` for what every club shares.

@@ -1,6 +1,6 @@
 ---
 menu: Invite a colleague
-description: Give somebody a way to sign in and a role, and turn it off again when they leave.
+description: Give a colleague a way to sign in and a role, and turn it off again when they leave.
 order: 10
 who: Any role that can invite people, such as Administrator or Club manager
 also: add user staff employee account invite remove offboarding leave
@@ -18,13 +18,13 @@ With a password, Harbor sends a first password by email and asks for an authenti
 
 Without a role a person can sign in and see nothing.
 
-## When somebody leaves
+## Remove access when a colleague leaves
 
 Open the person under **Users** and press **Turn off access**. They are signed out everywhere. What they did stays under **Activity** with their name.
 
 If they signed in with your company's directory and are removed there, they are out of Harbor within the hour.
 
-## What can go wrong
+## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |
