@@ -15,14 +15,7 @@ use super::provider::{Payout, PayoutLine};
 use super::settings::{self, Club};
 use super::{debts, matching, runs};
 use crate::app::App;
-use crate::db::fixed;
 use crate::error::Result;
-
-/// The order in which accounts `a` get their stories. Ids are new each time, so they would give the same person another card in every
-/// demo. It begins at the end of the alphabet, which keeps the odd ones away from the top of every list.
-const BY_NAME: &str = "(SELECT lower(p.last_name || ' ' || p.first_name) COLLATE \"C\" FROM people.person p WHERE p.id = a.person_id) DESC NULLS LAST,
-    (SELECT min(r.source_key) FROM platform.import_record r WHERE r.file = 'people' AND r.target_id = a.person_id),
-    (SELECT k.name FROM people.company k WHERE k.id = a.company_id)";
 
 /// Fills in what is missing. Clubs that have billed anything are left alone.
 pub async fn fill(app: &App) -> Result<()> {
@@ -60,13 +53,10 @@ pub async fn fill(app: &App) -> Result<()> {
         if n == 0 {
             let run = a_run(app, id, this).await?;
             // A few first, and then the others.
-            sqlx::query(fixed(format!(
-                "UPDATE billing.run_item SET first = true WHERE id IN (SELECT i.id FROM billing.run_item i JOIN billing.account a ON a.id = i.account_id
-                   WHERE i.run_id = $1 AND i.state = 'new' ORDER BY {BY_NAME}, i.total_minor LIMIT 5)"
-            )))
-            .bind(run)
-            .execute(&app.pool)
-            .await?;
+            sqlx::query("UPDATE billing.run_item SET first = true WHERE id IN (SELECT id FROM billing.run_item WHERE run_id = $1 AND state = 'new' ORDER BY id LIMIT 5)")
+                .bind(run)
+                .execute(&app.pool)
+                .await?;
             for first in [true, false] {
                 sqlx::query("UPDATE billing.run SET state = 'running', first_only = $3, approved_by = $4, started_by = $2, started_at = coalesce(started_at, now()), version = version + 1 WHERE id = $1")
                     .bind(run)
@@ -134,13 +124,13 @@ async fn decide(tx: &mut PgConnection, club: &Club, n: usize) -> Result<()> {
 
 /// Some cards are out of money, one was stolen, and one answer gets lost.
 async fn behave(tx: &mut PgConnection, club: Uuid) -> Result<()> {
-    sqlx::query(fixed(format!(
+    sqlx::query(
         "UPDATE billing.payment_method m SET token_ref = m.token_ref || x.word FROM (
            SELECT m.id, CASE WHEN n % 29 = 7 THEN '_declined' WHEN n % 97 = 11 THEN '_stolen' WHEN n = 20 THEN '_silent' END AS word
-           FROM (SELECT m.id, row_number() OVER (ORDER BY {BY_NAME}, m.token_ref) AS n FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id
+           FROM (SELECT m.id, row_number() OVER (ORDER BY a.created_at, a.id) AS n FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id
              WHERE a.club_id = $1 AND EXISTS (SELECT 1 FROM memberships.membership s WHERE s.account_id = a.id AND s.state = 'active' AND s.ends_on IS NULL)) m) x
-         WHERE x.id = m.id AND x.word IS NOT NULL"
-    )))
+         WHERE x.id = m.id AND x.word IS NOT NULL",
+    )
     .bind(club)
     .execute(tx)
     .await?;
@@ -164,11 +154,10 @@ async fn company(tx: &mut PgConnection, club: &Club) -> Result<()> {
     .await?;
     let account = account_for(tx, (club.id, &club.currency), None, Some(id)).await?;
     sqlx::query("UPDATE billing.account SET terms_days = 30, po_number = 'PO 2210' WHERE id = $1").bind(account).execute(&mut *tx).await?;
-    let staff: Vec<Uuid> = sqlx::query_scalar(fixed(format!(
-        "SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN catalog.plan p ON p.id = m.plan_id WHERE m.club_id = $1 AND m.state = 'active' AND m.ends_on IS NULL AND p.name = 'One Club'
-           AND NOT EXISTS (SELECT 1 FROM memberships.membership_share WHERE membership_id = m.id) ORDER BY {BY_NAME}, m.starts_on,
-             (SELECT min(r.source_key) FROM platform.import_record r WHERE r.file = 'memberships' AND r.target_id = m.id) LIMIT 6"
-    )))
+    let staff: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT m.id FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.club_id = $1 AND m.state = 'active' AND m.ends_on IS NULL AND p.name = 'One Club'
+           AND NOT EXISTS (SELECT 1 FROM memberships.membership_share WHERE membership_id = m.id) ORDER BY m.created_at, m.id LIMIT 6",
+    )
     .bind(club.id)
     .fetch_all(&mut *tx)
     .await?;
@@ -220,9 +209,9 @@ async fn after(app: &App, club: &Club) -> Result<()> {
     let actor = staff();
     let mut tx = app.pool.begin().await?;
     // People paying at the desk.
-    let some: Vec<Uuid> = sqlx::query_scalar(fixed(format!(
-        "SELECT a.id FROM billing.account a WHERE a.club_id = $1 AND a.person_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id) ORDER BY {BY_NAME} LIMIT 8"
-    )))
+    let some: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT a.id FROM billing.account a WHERE a.club_id = $1 AND a.person_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id) ORDER BY a.created_at, a.id LIMIT 8",
+    )
     .bind(club.id)
     .fetch_all(&mut *tx)
     .await?;
@@ -277,10 +266,9 @@ async fn after(app: &App, club: &Club) -> Result<()> {
     super::ledger::post(&mut tx, p, &[("bank", None, 77_400), ("unmatched", None, -77_400)]).await?;
     payout(&mut tx, club).await?;
     // Debts that are not all from today.
-    sqlx::query(fixed(format!(
-        "UPDATE billing.debt_case d SET opened_on = opened_on - (ARRAY[0, 3, 4, 7, 9, 15, 22, 1])[1 + n % 8]
-         FROM (SELECT c.id, row_number() OVER (ORDER BY {BY_NAME})::int AS n FROM billing.debt_case c JOIN billing.account a ON a.id = c.account_id WHERE c.club_id = $1) x WHERE x.id = d.id"
-    )))
+    sqlx::query(
+        "UPDATE billing.debt_case d SET opened_on = opened_on - (ARRAY[0, 3, 4, 7, 9, 15, 22, 1])[1 + n % 8] FROM (SELECT id, row_number() OVER (ORDER BY id)::int AS n FROM billing.debt_case WHERE club_id = $1) x WHERE x.id = d.id",
+    )
     .bind(club.id)
     .execute(&mut *tx)
     .await?;
@@ -289,9 +277,7 @@ async fn after(app: &App, club: &Club) -> Result<()> {
 
     let mut tx = app.pool.begin().await?;
     let owing: Vec<(Uuid, i64)> =
-        sqlx::query_as(fixed(format!(
-            "SELECT c.id, billing.overdue(c.account_id, $2) FROM billing.debt_case c JOIN billing.account a ON a.id = c.account_id WHERE c.club_id = $1 AND c.state = 'open' ORDER BY c.opened_on, {BY_NAME}"
-        )))
+        sqlx::query_as("SELECT id, billing.overdue(account_id, $2) FROM billing.debt_case WHERE club_id = $1 AND state = 'open' ORDER BY opened_on, id")
             .bind(club.id)
             .bind(club.today + Days::new(1))
             .fetch_all(&mut *tx)
@@ -325,9 +311,7 @@ async fn payout(tx: &mut PgConnection, club: &Club) -> Result<()> {
     let provider: Uuid =
         sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE club_id = $1 AND provider = 'demo'").bind(club.id).fetch_one(&mut *tx).await?;
     let paid: Vec<(String, i64)> =
-        sqlx::query_as(fixed(format!(
-            "SELECT m.provider_ref, m.taken_minor FROM billing.payment m JOIN billing.account a ON a.id = m.account_id WHERE m.provider_account_id = $1 AND m.state = 'paid' ORDER BY {BY_NAME}, m.taken_minor LIMIT 60"
-        )))
+        sqlx::query_as("SELECT provider_ref, taken_minor FROM billing.payment WHERE provider_account_id = $1 AND state = 'paid' ORDER BY id LIMIT 60")
             .bind(provider)
             .fetch_all(&mut *tx)
             .await?;
