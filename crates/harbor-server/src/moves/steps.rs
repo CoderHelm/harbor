@@ -182,7 +182,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     .await?;
     let mut check = match (&last, open.len()) {
         (None, _) => found(false, "Nothing was loaded yet."),
-        (_, 0) if nobody > 0 => found(false, format!("{} would be billed by nobody.", count(nobody, "membership", "memberships"))),
+        (_, 0) if nobody > 0 => found(false, format!("{} would not be billed by either system.", count(nobody, "membership", "memberships"))),
         (_, 0) if lost.is_some() => found(false, "Balances did not come in."),
         (_, 0) if refused.is_empty() => found(true, "No row was refused."),
         (_, 0) => found(true, format!("{} refused, each with a reason.", count(refused.iter().map(|r| r.rows).sum(), "row was", "rows were"))),
@@ -196,7 +196,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         ),
     };
     if nobody > 0 && last.is_some() {
-        way(&mut check, "switch", format!("{} would be billed by nobody. Look at each under Switch.", count(nobody, "membership", "memberships")));
+        way(&mut check, "switch", format!("{} would not be billed by either system. Look at each under Switch.", count(nobody, "membership", "memberships")));
     }
     if let Some(why) = lost.as_ref().filter(|_| last.is_some()) {
         way(&mut check, "balances", why.clone());
@@ -434,7 +434,15 @@ async fn current(db: &mut PgConnection, about: &MoveRow, explained: bool) -> Res
         format!("{good} of the last three deliveries went through. {old}"),
     );
     if feed.late {
-        way(&mut out, "current", "The next delivery is overdue.");
+        way(
+            &mut out,
+            "current",
+            match feed.late_why.as_deref() {
+                Some("waits") => "The next delivery is overdue. One came and waits for you.",
+                Some("not_checked") => "The next delivery is overdue. One came, and Harbor did not come to the end of checking or loading it.",
+                _ => "The next delivery is overdue. None came.",
+            },
+        );
     }
     if feed.full_late {
         way(&mut out, "current", "A complete delivery is overdue, so somebody who was deleted there may still be shown.");

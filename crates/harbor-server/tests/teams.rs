@@ -805,6 +805,18 @@ async fn an_updated_team_has_the_database_of_a_new_one(pool: PgPool) {
     shape::empty(&older).await;
     shape::begin_before(&older).await;
     shape::grant(&older, &names[0]).await;
+    // Nothing but a card that was stolen, and the charge that said so.
+    sqlx::raw_sql(
+        "BEGIN; SET LOCAL session_replication_role = replica;
+         INSERT INTO billing.account (id, person_id, club_id, currency) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'USD');
+         INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind) SELECT gen_random_uuid(), id, 'demo', 'tok_stolen', 'card' FROM billing.account;
+         INSERT INTO billing.payment (id, club_id, account_id, method_id, how, amount_minor, currency, state, cause, provider, decline_code, actor, settled_at)
+           SELECT gen_random_uuid(), a.club_id, a.id, m.id, 'card', 12900, 'USD', 'declined', 'run', 'demo', '5 raw:41', '{\"kind\": \"harbor\"}', now() FROM billing.account a JOIN billing.payment_method m ON m.account_id = a.id;
+         COMMIT;",
+    )
+    .execute(&older)
+    .await
+    .unwrap();
     older.close().await;
     sqlx::query("UPDATE platform.team_database SET version = $2 WHERE name = $1")
         .bind(&names[0])
@@ -818,6 +830,13 @@ async fn an_updated_team_has_the_database_of_a_new_one(pool: PgPool) {
     let mut shapes = vec![];
     for (address, name) in ["tidewater", "saltmarsh"].iter().zip(&names) {
         let pool = owner_of(&s, address).await;
+        let kept: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT f.next, m.finished FROM billing.payment_failure f JOIN billing.payment_method m ON m.id = f.method_id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let stolen = ("another".to_string(), Some("another".to_string()));
+        assert_eq!(kept, if *address == "tidewater" { vec![stolen] } else { vec![] }, "{address}");
         // Each has a user of its own, named like its database.
         let own = |(k, v): (String, String)| (k.replace(name.as_str(), "the team"), v.replace(name.as_str(), "the team"));
         shapes.push(shape::shape(&pool).await.into_iter().map(own).collect::<shape::Shape>());
@@ -996,8 +1015,28 @@ async fn a_lost_import_is_taken_up_in_its_own_team(pool: PgPool) {
         let told: i32 = sqlx::query_scalar("SELECT cardinality(brought) FROM platform.connection").fetch_one(&app.pool).await.unwrap();
         (told, app.files.list("incoming/old").await.unwrap().len())
     };
+    // A switch that was lost at both as well, and somebody is at the first one.
+    let turn = Uuid::now_v7();
+    for app in &apps {
+        sqlx::raw_sql("INSERT INTO platform.move (id, name, size, switch_on, billing_day) VALUES (gen_random_uuid(), 'Tidewater', 'small', current_date, 1);")
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO platform.move_turn (id, move_id, what, name, started_by, begun_at) SELECT $1, id, 'club', name, '{}', now() - interval '6 minutes' FROM platform.move")
+            .bind(turn)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    let mut switching = apps[0].pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)").bind(db::lock_key(&format!("turn {turn}"))).execute(&mut *switching).await.unwrap();
     // Nobody does the jobs that are started here, so both checks are lost.
     s.teams.tidy_all().await.unwrap();
+    for (app, tries) in apps.iter().zip([0i16, 1]) {
+        assert_eq!(sqlx::query_scalar::<_, i16>("SELECT taken_up FROM platform.move_turn").fetch_one(&app.pool).await.unwrap(), tries);
+    }
+    sqlx::query("SELECT pg_advisory_unlock_all()").execute(&mut *switching).await.unwrap();
+    drop(switching);
     let stand_still = async || {
         for app in &apps {
             sqlx::query("UPDATE platform.import_batch SET updated_at = now() - interval '21 minutes'").execute(&app.pool).await.unwrap();
@@ -1426,9 +1465,11 @@ async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
     }
     let mut stuck = apps[0].pool.begin().await.unwrap();
     sqlx::query("SELECT id FROM billing.run FOR UPDATE").execute(&mut *stuck).await.unwrap();
-    let billed = async |app: &App| sqlx::query_scalar::<_, String>("SELECT state FROM billing.run").fetch_one(&app.pool).await.unwrap();
+    let billed = async |app: &App| {
+        sqlx::query_scalar::<_, String>("SELECT state FROM billing.run ORDER BY period_start DESC LIMIT 1").fetch_one(&app.pool).await.unwrap()
+    };
     let ends = async |app: &App| {
-        for _ in 0..200 {
+        for _ in 0..600 {
             if billed(app).await == "done" {
                 return;
             }
@@ -1436,15 +1477,31 @@ async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
         }
         panic!("the billing run did not end");
     };
+    // A server that does its jobs itself, as a real one does.
+    let busy = Server::of(App { work: Work::Here, ..s.main.clone() }).await;
     let work = tokio::spawn({
-        let teams = s.teams.clone();
+        let teams = busy.teams.clone();
         async move { teams.tidy_all().await }
     });
     ends(&apps[1]).await;
     assert_eq!(billed(&apps[0]).await, "running");
     stuck.commit().await.unwrap();
     work.await.unwrap().unwrap();
+    // Whoever gave up in the meantime is taken up by the next regular work.
+    busy.teams.tidy_all().await.unwrap();
     ends(&apps[0]).await;
+
+    // The work of the first team fails altogether, and the other team's is done.
+    sqlx::query("ALTER TABLE platform.import_batch RENAME TO gone").execute(&owner_of(&s, "tidewater").await).await.unwrap();
+    assert!(apps[0].run(Job::Tidy, None).await.is_err());
+    sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_by) VALUES ($1, $2, '2030-02-01', '2030-02-28', 'running', '{}', '{}')")
+        .bind(Uuid::now_v7())
+        .bind(club)
+        .execute(&apps[1].pool)
+        .await
+        .unwrap();
+    busy.teams.tidy_all().await.unwrap();
+    ends(&apps[1]).await;
     s.end().await;
 }
 
@@ -1873,6 +1930,34 @@ async fn a_team_closes_itself_and_is_gone_after_a_month(pool: PgPool) {
     let again = json!({ "name": "T", "country": "NL", "address": "tidewater", "your_name": "Eve", "agreed": true });
     assert_eq!(eve.post("/v1/hosting/teams", again).await.status, 422);
     assert_eq!(words(&s.app("saltmarsh").await.pool).await, other);
+    s.end().await;
+}
+
+/// How many hold a lock of their own in the main database.
+async fn locks(s: &Server) -> i64 {
+    let sql = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+    sqlx::query_scalar(sql).fetch_one(&s.main.pool).await.unwrap()
+}
+
+/// A round that finds the lock held does nothing, so the lock has to be free as soon as the round before is over.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_next_round_can_begin_at_once(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut held = (0, 0, 0);
+    for _ in 0..40 {
+        s.teams.keep().await.unwrap();
+        held.0 += locks(&s).await;
+        s.teams.copy_all(None).await.unwrap();
+        held.1 += locks(&s).await;
+    }
+    // Also after a round that failed.
+    sqlx::query("ALTER TABLE platform.team_database RENAME TO away").execute(&s.main.pool).await.unwrap();
+    for _ in 0..40 {
+        assert!(s.teams.keep().await.is_err());
+        held.2 += locks(&s).await;
+    }
+    sqlx::query("ALTER TABLE platform.away RENAME TO team_database").execute(&s.main.pool).await.unwrap();
+    assert_eq!(held, (0, 0, 0), "after keeping, after copying, after failing");
     s.end().await;
 }
 

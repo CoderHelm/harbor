@@ -7,7 +7,7 @@ also: load test import proof totals compare reconcile
 
 # 4. Trial load
 
-At the end a copy of your club is in Harbor and agrees with your files. Your staff go on working in your current system. Harbor sends the members nothing and charges nobody.
+Load a copy of your club into Harbor and compare it with your files. Your staff go on working in your current system. Harbor sends the members nothing and charges nobody.
 
 1. Under the import, press **Load**. You can close the page.
 2. Read whether every row is accounted for. Harbor counts what it was sent, what it saved and what it refused.
@@ -19,7 +19,7 @@ At the end a copy of your club is in Harbor and agrees with your files. Your sta
 
 The step is done when every row that came in is accounted for and its money is the same on both sides for this club. What was refused is a matter of the step before. Another club's trouble does not hold this one up.
 
-## What can go wrong
+## Troubleshooting
 
 | What happens | What to do |
 | --- | --- |
@@ -48,6 +48,6 @@ Press **Decide** beside it, choose one and say why. It is kept with your name, a
 
 If the next export says another amount for it, Harbor asks again.
 
-## Next
+## Next steps
 
 [Compare members you know](05-look.md)

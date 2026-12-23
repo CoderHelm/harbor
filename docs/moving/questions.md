@@ -4,72 +4,80 @@ order: 90
 also: faq questions doors cards passwords contracts waivers gift cards double charge
 ---
 
-# Questions people ask
+# Common questions
 
-## Will somebody be charged twice?
+Short answers for the people who plan the move, and for members who ask.
 
-Harbor does not do its part of that. It charges nobody until a person confirms that the old system has stopped and a new export agrees, and the database refuses to bill a day twice, whichever system billed it. It cannot stop your old system. That is your part, and it has a line on the [run sheet](run-sheet.md).
+## Double charges
 
-## What if two parents, or a parent and an employer, share a bill?
+Three things keep a member from paying twice:
 
-Each gets a bill for their own part. Your files [say who pays how much](matching.md#who-pays). Once Harbor has billed a membership, you change who pays in Harbor, and no file changes it any more.
+- Harbor charges nobody until a person confirms that the old system has stopped, and an export made after that agrees.
+- Harbor keeps the last day each membership was billed for. Once Harbor charges a club, no file can move that day back.
+- A membership whose last billed day nobody knows is listed by name, and a person says who billed it before Harbor charges.
 
-## Will somebody be forgotten?
+Harbor cannot stop your old system, and it believes the days your files say. Stopping the old billing is your part, and it has a line on the [run sheet](run-sheet.md).
 
-Harbor lists every day that nobody has billed. The move does not close while that list is open, unless somebody writes why.
+## Importing after the switch
 
-## Do members notice?
+You can still load files at a club Harbor charges. A new membership that costs something stays out until a person who signed in says on the import that Harbor should charge for it. [Nobody is billed twice](../spec/05-moving-your-data.md#nobody-is-billed-twice) has every rule.
 
-Hardly. Their price is the same and their bookings are there. They may see a new name on an email. Tell them a week before, in two sentences.
+## Missed bills
 
-## Do members have to enter their card again?
+Harbor lists every day that nobody has billed. The move does not close while that list is open, unless a person writes why.
 
-Usually not. If you keep your payment provider, the stored cards stay where they are. If you change it, the two providers can pass them on. Some cards and many bank debits cannot move, and those members give you a new one. [Ask for the references](what-to-ask-for.md#payment-references) first, because this takes longest.
+## What members notice
 
-## What opens the doors?
+Little changes for members. Their price is the same and their bookings are there. They may see a new name on an email. Tell them a week before, in two sentences.
 
-Whatever opens them today. Harbor does not. Before you choose a date, find out whether your doors go on working when nobody keeps your current system up to date. If they do not, wait.
+## Stored cards
 
-## Do bookings come along?
+Members usually do not have to enter their card again. If you keep your payment provider, the stored cards stay where they are. If you change it, the two providers can pass them on. Some cards and many bank debits cannot move, and those members give you a new one. [Ask for the references](what-to-ask-for.md#payment-references) first, because this takes longest.
 
-Yes, with the class schedule and the waiting lists, in the same order. [Take over the classes](classes.md) says how.
+## Doors
 
-## What about signed contracts and waivers?
+Harbor does not open your doors. What opens them today has to go on doing it. Before you choose a date, find out whether your doors go on working when nobody keeps your current system up to date. If they do not, wait.
+
+## Bookings
+
+Bookings come along with the class schedule and the waiting lists, in the same order. [Take over the classes](classes.md) says how.
+
+## Signed contracts and waivers
 
 Harbor does not load them. Ask for the files, named by member number, and keep them somewhere safe. A signature belongs to an agreement between you and the member, and not to a program.
 
-## And packs, gift cards and visits?
+## Packs, gift cards and visits
 
-Harbor does not load these either. Ask for the lists early, and again on the day of the switch, because the balance on that day counts. Honour them by hand.
+Harbor does not load these. Ask for the lists early, and again on the day of the switch, because the balance on that day counts. Honour them by hand.
 
-## Can members use their old password?
+## Passwords
 
-No. No system can hand passwords over. Members choose a new one.
+Members choose a new password, because no system can hand passwords over.
 
-## Who bills a missed class from around the switch?
+## Fees for missed classes around the switch
 
-Whoever charged that member at that moment. Harbor never bills a fee by itself from before it began to charge. It shows such a fee on the page of the payer, and somebody bills it once or lets it go.
+The system that charged the member at that moment bills the fee. Harbor never bills a fee by itself from before it began to charge. It shows such a fee on the page of the payer, and a person bills it once or lets it go.
 
-## Can both systems run side by side?
+## Running both systems
 
-Yes, for weeks. But only one is in charge of a thing at any time: the old one until the switch, and Harbor after it. Two systems that both take changes disagree within a day.
+Both systems can run side by side for weeks, but only one is in charge of a thing at any time: the old one until the switch, and Harbor after it. Two systems that both take changes disagree within a day.
 
-## Can we move one club and leave the others?
+## Moving one club at a time
 
-Yes. Every club has its own dates. If somebody pays for memberships at two clubs, each system charges for its own, and Harbor tells you which.
+Every club has its own dates, so you can move one and leave the others. If a person pays for memberships at two clubs, each system charges for its own, and Harbor tells you which.
 
-## What if our provider switches us off early?
+## Losing access to the old system early
 
 Harbor has a copy as old as the last delivery. Switch, go without what is not ready and write why, and prove the billing before the first run.
 
-## Where does our data go on the way?
+## Where your data goes
 
-From your computer to the storage of your own Harbor, and nowhere else. The files of an import are deleted when they are no longer needed, unless you choose to keep the last ones.
+Your data goes from your computer to the storage of your own Harbor, and nowhere else. The files of an import are deleted when they are no longer needed, unless you choose to keep the last ones.
 
-## Can we leave Harbor again?
+## Leaving Harbor
 
-Yes. Press **Make a copy** under **Move data**. [You get everything](../taking-data-out.md) as plain files, on the last day as on the first.
+Press **Make a copy** under **Move data**. [You get everything](../taking-data-out.md) as plain files, on the last day as on the first.
 
-## Who helps us?
+## Getting help
 
 Ask in the [project](https://github.com/CoderHelm/harbor/issues). Never write the name or the data of a member there.

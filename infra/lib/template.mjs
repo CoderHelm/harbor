@@ -394,7 +394,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), ...clubOnly, Timeout: 240, MemorySize: 256, DependsOn: "Release",
     statements: [
       inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")), pretends,
-      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
+      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")),
+      // What it wrote down before it asked, so that a question that comes twice is known as one.
+      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/begun/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
     ],
   });
   fn("Updater", "updater", {

@@ -8,10 +8,10 @@ also: schedule timetable bookings waitlist coaches sessions sync
 
 # Take over the classes
 
-Classes can move on a day of their own, before the club or together with it. Bookings and waiting lists come along in the same order, and no member has to book again.
+Take over the classes from your current system, before the club switches or together with it. Bookings and waiting lists come along in the same order, and no member has to book again.
 
 1. Open your move and choose **Classes**. You see each type of class, what is ahead and who runs it.
-2. Tick the types you want. All the yoga is a good start.
+2. Tick the types you want. One type, such as yoga, is a good start.
 3. Tell the coaches and the desk the day and the hour.
 4. Stop bookings for these classes in your current system, and send one more delivery.
 5. Press **Take these over**, read what comes along, and press **Take over now**.
@@ -20,13 +20,13 @@ Classes can move on a day of their own, before the club or together with it. Boo
 
 From then on Harbor makes the weekly classes, and staff change them here.
 
-## Before that: show them
+## Show the classes before you take them over
 
 If your current system can export its classes, put the [class files](matching.md#classes) in the folder with your other exports. If members look at the schedule in Harbor, send them every few minutes. If it cannot, make the [weekly plan](../schedule/weekly-plan.md) in Harbor before the switch.
 
-A class that is missing from a delivery is not cancelled, because a file with a hole in it must not send twelve people home. Cancel it in your current system, and let the file say `cancelled`.
+A class that is missing from a delivery is not cancelled, because an incomplete file must not cancel a class that takes place. Cancel it in your current system, and let the file say `cancelled`.
 
-## Who writes what
+## Which system changes what
 
 | Part of a class | Before Harbor takes over | After |
 | --- | --- | --- |
@@ -40,14 +40,14 @@ A class that is missing from a delivery is not cancelled, because a file with a 
 
 So you can write the descriptions and choose the photographs from the first day. No import writes over them.
 
-## What does not come along
+## Limitations
 
 Harbor does not load courses with a fixed group, camps, private lessons and appointments. Ask for the lists, and [set them up in Harbor](../schedule/programs.md). Blocked rooms and cleaning times are not classes: leave them out of the files, and [close the room](../schedule/close-a-room.md) in Harbor.
 
-## What can go wrong
+## Troubleshooting
 
 | What happens | What to do |
 | --- | --- |
-| Some classes are without a coach or a room. | Take them over all the same, and settle it afterwards. |
-| **Still changed in your current system** has rows. | Somebody still works there. Harbor applied none of it. If the change is right, make it in Harbor. |
-| It does not go well. | Under **Taken over so far** open it and press **Go back**. Harbor lists each booking and change made since, [to type in there](changes-to-type-in.md). |
+| Some classes are without a coach or a room. | Take them over, and add the coach or the room afterwards. |
+| **Still changed in your current system** has rows. | A colleague still works there. Harbor applied none of it. If the change is right, make it in Harbor. |
+| You want to give the classes back. | Under **Taken over so far** open it and press **Go back**. Harbor lists each booking and change made since, [to type in there](changes-to-type-in.md). |

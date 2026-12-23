@@ -5,6 +5,7 @@ import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, date, many } from "../../format";
 import { Button, Dialog, Effect, Failed, Finish, List, Loading, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { type Move, turnWords, useDo } from "./use";
+import { UnderWay } from "./under-way";
 
 type Kind = Schemas["ClassKind"];
 
@@ -14,7 +15,6 @@ export function Classes({ move: m }: { move: Move }) {
   const [chosen, setChosen] = useState<string[]>([]);
   const [asking, setAsking] = useState(false);
   const take = useDo((activities: string[], key) => sure(() => api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "classes", activities, rehearsal: false, who: { people: [], plans: [], leave_out: [] } } })), () => { setAsking(false); setChosen([]); });
-  const stop = useDo((turn: string, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/stop", { params: { path: { id: m.id, turn } }, headers: key })));
   if (!m.club_id) return <p className="quiet">Load the club first.</p>;
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={8} />;
@@ -29,7 +29,7 @@ export function Classes({ move: m }: { move: Move }) {
   return (
     <>
       <p className="lead">{!kinds.length ? "No class with a time ahead has come in for this club." : there.length === 0 ? "Harbor runs all classes of this club." : there.length === kinds.length ? "Your current system runs all classes. Names, descriptions and photographs are yours to write in Harbor already." : `Harbor runs ${kinds.length - there.length} of ${kinds.length} types of class.`}</p>
-      {busy && <Now label="Progress" title={`${turnWords[busy.state]}: ${busy.name}`} action={busy.state === "switching" && <Button busy={stop.isPending} onClick={() => stop.mutate(busy.id)}>Stop</Button>}><p role="status">This takes a few seconds.{busy.state === "switching" && " If it is still here after a minute, stop it and try again. Until it is done, nothing has changed."}</p>{busy.failure && <p><Problem>{busy.failure}</Problem></p>}{stop.error && <Failed error={stop.error} />}</Now>}
+      {busy && <UnderWay move={m} turn={busy} label="Progress" title={`${turnWords[busy.state]}: ${busy.name}`} />}
       {failed && <Now label="Progress" title={`${turnWords[failed.state]}: ${failed.name}`} problem><p role="status"><Problem>{failed.failure} Nothing changed.</Problem></p></Now>}
       {kinds.length > 0 && (
         <Section title="Types of class" aside={there.length > 0 && <TextButton onClick={() => setChosen(all ? [] : there.map((k) => k.activity_id))}>{all ? "Choose none" : "Choose all"}</TextButton>}>

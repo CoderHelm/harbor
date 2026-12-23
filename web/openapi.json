@@ -7944,121 +7944,6 @@
         }
       }
     },
-    "/v1/imports/{id}/balances": {
-      "get": {
-        "tags": [
-          "Moving data"
-        ],
-        "summary": "The balances that did not come in from the system of this import, and what was decided about each. One that a later import had right is not among them.",
-        "operationId": "listBalancesOut",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/BalanceOut"
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/imports/{id}/balances/{balance}": {
-      "post": {
-        "tags": [
-          "Moving data"
-        ],
-        "summary": "Decide what becomes of a balance that did not come in. It is kept with your name and the reason. A key cannot decide it.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
-        "operationId": "decideBalanceOut",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "balance",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DecideBalance"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/BalanceOut"
-                  }
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/imports/{id}/check": {
       "post": {
         "tags": [
@@ -8311,66 +8196,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Review"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/imports/{id}/never-billed": {
-      "post": {
-        "tags": [
-          "Moving data"
-        ],
-        "summary": "Say that nobody was ever billed for these memberships, although they began long ago.",
-        "description": "Files that wait to be loaded are checked again. Files that were loaded have to be sent again for these to come in.",
-        "operationId": "sayNeverBilled",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SayNeverBilled"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Import"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -12240,14 +12065,14 @@
         }
       }
     },
-    "/v1/moves/{id}/turns/{turn}/off": {
+    "/v1/moves/{id}/turns/{turn}/go-on": {
       "post": {
         "tags": [
           "Moving data"
         ],
-        "summary": "Say that the previous system bills none of these payers any more. Harbor charges nobody yet: first it compares an export made after this.",
+        "summary": "Go on with a switch or a way back that stands still. It does what was asked for before, and nothing twice.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
-        "operationId": "sayBillingIsOff",
+        "operationId": "goOnWithSwitch",
         "parameters": [
           {
             "name": "id",
@@ -12268,18 +12093,8 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AllOff"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
@@ -12288,7 +12103,7 @@
               }
             }
           },
-          "409": {
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -12297,7 +12112,7 @@
               }
             }
           },
-          "422": {
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -13204,7 +13019,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.",
+        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.",
         "operationId": "letGoOfPayment",
         "parameters": [
           {
@@ -14164,59 +13979,6 @@
         }
       }
     },
-    "/v1/plans-for-sale": {
-      "get": {
-        "tags": [
-          "Memberships"
-        ],
-        "summary": "The plans of a club on a day, with their published prices.",
-        "operationId": "listPlansForSale",
-        "parameters": [
-          {
-            "name": "club_id",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "on",
-            "in": "query",
-            "description": "The day it begins. Leave out for today.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "date"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PlanForSale"
-                  }
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/price-increases": {
       "get": {
         "tags": [
@@ -14566,145 +14328,6 @@
             }
           },
           "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/prices-for-new-members": {
-      "get": {
-        "tags": [
-          "Content"
-        ],
-        "summary": "The draft prices for new members, with where each number comes from.",
-        "operationId": "listPricesForNewMembers",
-        "parameters": [
-          {
-            "name": "club_id",
-            "in": "query",
-            "description": "Leave out for every club you look after.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NewMemberPrices"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/prices-for-new-members/publish": {
-      "post": {
-        "tags": [
-          "Content"
-        ],
-        "summary": "Publish these draft prices together, all of them or none. They count at once, for new members only.\nIt is your approval of each one that nobody has approved yet, so it is refused for one you changed yourself.",
-        "operationId": "publishPricesForNewMembers",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PublishNewMemberPrices"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NewMemberPrices"
-                }
-              }
-            }
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/prices-for-new-members/step": {
-      "get": {
-        "tags": [
-          "Content"
-        ],
-        "summary": "How many plans have a price for new members, in words and numbers, and which have none.",
-        "operationId": "readPricesForNewMembersStep",
-        "parameters": [
-          {
-            "name": "club_id",
-            "in": "query",
-            "description": "Leave out for every club you look after.",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NewMemberPricesStep"
-                }
-              }
-            }
-          },
-          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -18187,6 +17810,442 @@
           }
         }
       }
+    },
+    "/v1/imports/{id}/balances": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The balances that did not come in from the system of this import, and what was decided about each. One that a later import had right is not among them.",
+        "operationId": "listBalancesOut",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BalanceOut"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/imports/{id}/balances/{balance}": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Decide what becomes of a balance that did not come in. It is kept with your name and the reason. A key cannot decide it.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "decideBalanceOut",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "balance",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideBalance"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BalanceOut"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/imports/{id}/never-billed": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say that nobody was ever billed for these memberships, although they began long ago.",
+        "description": "Files that wait to be loaded are checked again. Files that were loaded have to be sent again for these to come in.",
+        "operationId": "sayNeverBilled",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SayNeverBilled"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Import"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/off": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say that the previous system bills none of these payers any more. Harbor charges nobody yet: first it compares an export made after this.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "sayBillingIsOff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllOff"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Turn"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/plans-for-sale": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "The plans of a club on a day, with their published prices.",
+        "operationId": "listPlansForSale",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "on",
+            "in": "query",
+            "description": "The day it begins. Leave out for today.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PlanForSale"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prices-for-new-members": {
+      "get": {
+        "tags": [
+          "Content"
+        ],
+        "summary": "The draft prices for new members, with where each number comes from.",
+        "operationId": "listPricesForNewMembers",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Leave out for every club you look after.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewMemberPrices"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prices-for-new-members/publish": {
+      "post": {
+        "tags": [
+          "Content"
+        ],
+        "summary": "Publish these draft prices together, all of them or none. They count at once, for new members only.\nIt is your approval of each one that nobody has approved yet, so it is refused for one you changed yourself.",
+        "operationId": "publishPricesForNewMembers",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishNewMemberPrices"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewMemberPrices"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/prices-for-new-members/step": {
+      "get": {
+        "tags": [
+          "Content"
+        ],
+        "summary": "How many plans have a price for new members, in words and numbers, and which have none.",
+        "operationId": "readPricesForNewMembersStep",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Leave out for every club you look after.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewMemberPricesStep"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -18762,19 +18821,6 @@
           }
         }
       },
-      "AllOff": {
-        "type": "object",
-        "required": [
-          "payers"
-        ],
-        "properties": {
-          "payers": {
-            "type": "integer",
-            "format": "int64",
-            "description": "How many payers are on the list you worked through. Harbor refuses when its list has another number."
-          }
-        }
-      },
       "Apart": {
         "type": "object",
         "description": "Where Harbor and the last complete import do not agree.",
@@ -19092,25 +19138,6 @@
           }
         }
       },
-      "AtFirst": {
-        "type": "object",
-        "description": "A lower price at the beginning.",
-        "required": [
-          "until",
-          "price_minor"
-        ],
-        "properties": {
-          "price_minor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "until": {
-            "type": "string",
-            "format": "date",
-            "description": "Its last day."
-          }
-        }
-      },
       "Attention": {
         "type": "object",
         "required": [
@@ -19249,139 +19276,6 @@
           "owed",
           "credit"
         ]
-      },
-      "BalanceOut": {
-        "type": "object",
-        "description": "A balance that did not come in.",
-        "required": [
-          "id",
-          "old_id",
-          "payer",
-          "currency",
-          "amount_text",
-          "file",
-          "line",
-          "cause",
-          "why",
-          "open"
-        ],
-        "properties": {
-          "amount_minor": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "Below zero is credit. Nothing when it cannot be read."
-          },
-          "amount_text": {
-            "type": "string",
-            "description": "The amount as it is in the file."
-          },
-          "cause": {
-            "type": "string",
-            "description": "What several have in common."
-          },
-          "club": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "club_currency": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "In what Harbor bills at that club."
-          },
-          "club_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Nothing when it cannot be told."
-          },
-          "company_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "currency": {
-            "type": "string",
-            "description": "As the row says it. Empty when it does not."
-          },
-          "decided_by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "decision": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "`again` when it is to be loaded again corrected, `by_hand` when somebody entered it, and `left_out`."
-          },
-          "entered_minor": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "file": {
-            "type": "string"
-          },
-          "harbor_minor": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "What Harbor has as the opening balance of this payer there."
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "line": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "old_id": {
-            "type": "string",
-            "description": "The number of the row in the current system. Empty when it has none."
-          },
-          "open": {
-            "type": "boolean",
-            "description": "It holds the switch, and nobody charges its payer when it may be credit."
-          },
-          "payer": {
-            "type": "string",
-            "description": "Whoever the row names, by name when Harbor has them."
-          },
-          "person_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "why": {
-            "type": "string"
-          }
-        }
       },
       "Begin": {
         "type": "object",
@@ -23842,30 +23736,6 @@
           }
         }
       },
-      "DecideBalance": {
-        "type": "object",
-        "required": [
-          "decision",
-          "reason"
-        ],
-        "properties": {
-          "amount_minor": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "Only with `by_hand`: all this payer owes at this club. Below zero is credit. It takes the place of an opening balance Harbor has."
-          },
-          "decision": {
-            "type": "string",
-            "description": "`again`: it is corrected in the current system and loaded again. The switch waits for that. `by_hand`: enter it now.\n`left_out`: nobody is asked for it, and nobody gets it as credit."
-          },
-          "reason": {
-            "type": "string"
-          }
-        }
-      },
       "Defaults": {
         "type": "object",
         "description": "What the files do not say.",
@@ -24195,24 +24065,6 @@
         "properties": {
           "do": {
             "$ref": "#/components/schemas/ConnectionAct"
-          }
-        }
-      },
-      "DraftLookedAt": {
-        "type": "object",
-        "required": [
-          "id",
-          "version"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "version": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The version you looked at. A draft that changed since is not published."
           }
         }
       },
@@ -25028,6 +24880,20 @@
           "late": {
             "type": "boolean",
             "description": "No delivery was loaded for more than twice the expected time."
+          },
+          "late_why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is late: `none_came`, `not_checked` when one came whose check or load did not come to its end, or `waits` when one\nwaits for a person."
+          },
+          "not_taken": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a delivery that lies in the folder could not be taken."
           },
           "shrink_percent": {
             "type": "integer",
@@ -26714,13 +26580,6 @@
           "step"
         ],
         "properties": {
-          "message": {
-            "type": "string"
-          },
-          "step": {
-            "type": "string",
-            "description": "Where to deal with it: the key of a step."
-          },
           "import_id": {
             "type": [
               "string",
@@ -26728,6 +26587,13 @@
             ],
             "format": "uuid",
             "description": "The import to open, when it is dealt with there."
+          },
+          "message": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string",
+            "description": "Where to deal with it: the key of a step."
           }
         }
       },
@@ -29190,86 +29056,6 @@
           }
         }
       },
-      "MoneyOut": {
-        "type": "object",
-        "description": "What did not come in, and so is in no sum of `money`.",
-        "required": [
-          "memberships",
-          "prices",
-          "price_unknown",
-          "owed",
-          "owed_unknown",
-          "club_ids",
-          "club_unknown",
-          "as_before",
-          "balances",
-          "balances_sum",
-          "balances_unknown"
-        ],
-        "properties": {
-          "as_before": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Memberships that did not come in this time and that Harbor goes on billing as an earlier import left them."
-          },
-          "balances": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Balances that did not come in, whoever owes them."
-          },
-          "balances_sum": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/OwedOut"
-            }
-          },
-          "balances_unknown": {
-            "type": "integer",
-            "format": "int64",
-            "description": "How many of those have no amount that can be read. They are not in the sum."
-          },
-          "club_ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "The clubs they are at, as far as that can be told."
-          },
-          "club_unknown": {
-            "type": "boolean",
-            "description": "For some of them it cannot be told."
-          },
-          "memberships": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Memberships somebody pays for that did not come in. Harbor bills nobody for them."
-          },
-          "owed": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/OwedOut"
-            },
-            "description": "What whoever pays for them owes at that club by the balances that did come in."
-          },
-          "owed_unknown": {
-            "type": "integer",
-            "format": "int64",
-            "description": "How many of them name nobody who pays, or are of a load without balances. What is owed for them is not known."
-          },
-          "price_unknown": {
-            "type": "integer",
-            "format": "int64",
-            "description": "How many of them have no price that can be read, or more than one. They are in none of `prices`."
-          },
-          "prices": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PriceOut"
-            }
-          }
-        }
-      },
       "MoneyProof": {
         "type": "object",
         "required": [
@@ -29690,38 +29476,6 @@
           "table": {
             "type": "string",
             "description": "The table it is about. Empty for the whole move."
-          }
-        }
-      },
-      "NeverBilled": {
-        "type": "object",
-        "description": "A membership that nobody was ever billed for, by the files.",
-        "required": [
-          "id",
-          "payer",
-          "starts_on",
-          "amount_minor",
-          "currency"
-        ],
-        "properties": {
-          "amount_minor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "currency": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string",
-            "description": "Its number in the other system."
-          },
-          "payer": {
-            "type": "string",
-            "description": "Who pays, by name."
-          },
-          "starts_on": {
-            "type": "string",
-            "format": "date"
           }
         }
       },
@@ -30697,189 +30451,6 @@
           "kind": {
             "type": "string",
             "description": "`card` or `bank`."
-          }
-        }
-      },
-      "NewMemberPrice": {
-        "type": "object",
-        "description": "A draft price that nobody can buy at yet.",
-        "required": [
-          "id",
-          "version",
-          "plan_id",
-          "plan",
-          "billing_cadence",
-          "club_id",
-          "club",
-          "amount_minor",
-          "currency",
-          "status",
-          "members",
-          "others",
-          "pay_else",
-          "may_change"
-        ],
-        "properties": {
-          "amount_minor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "billing_cadence": {
-            "type": "string"
-          },
-          "changed_by": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Who changed it last, when somebody has."
-          },
-          "club": {
-            "type": "string"
-          },
-          "club_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "currency": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "may_change": {
-            "type": "boolean"
-          },
-          "members": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "not_publish": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why you cannot publish it, in words. Missing when you can."
-          },
-          "others": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PaidByOthers"
-            },
-            "description": "What the members who do not pay this amount pay, the most common first. Ten at most."
-          },
-          "pay_else": {
-            "type": "integer",
-            "format": "int64",
-            "description": "How many do not pay this amount."
-          },
-          "plan": {
-            "type": "string"
-          },
-          "plan_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "source": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PriceSource",
-                "description": "Where the number came from. Missing when nobody pays for the plan in this currency any more."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "status": {
-            "$ref": "#/components/schemas/ContentStatus"
-          },
-          "version": {
-            "type": "integer",
-            "format": "int32",
-            "description": "The version of the draft, to send back when you change or publish it."
-          }
-        }
-      },
-      "NewMemberPrices": {
-        "type": "object",
-        "required": [
-          "step",
-          "prices",
-          "no_draft",
-          "no_members"
-        ],
-        "properties": {
-          "no_draft": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/NoPriceYet"
-            }
-          },
-          "no_members": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Plans for sale that have neither members nor a price, so there was no number to take."
-          },
-          "prices": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/NewMemberPrice"
-            }
-          },
-          "step": {
-            "$ref": "#/components/schemas/NewMemberPricesStep"
-          }
-        }
-      },
-      "NewMemberPricesStep": {
-        "type": "object",
-        "description": "How far the prices for new members are, for a page that lists the steps of a move.",
-        "required": [
-          "text",
-          "published",
-          "total",
-          "done",
-          "without",
-          "page"
-        ],
-        "properties": {
-          "done": {
-            "type": "boolean",
-            "description": "Whether each of them has a price, or had its draft thrown away on purpose."
-          },
-          "page": {
-            "type": "string",
-            "description": "The page to do it on."
-          },
-          "published": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "text": {
-            "type": "string",
-            "description": "Such as \"Prices for new members: 14 of 16 published.\""
-          },
-          "total": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Plans with members, counted once for each club."
-          },
-          "warning": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "What to say before a switch. Missing when every plan has its price. It is no reason to stop."
-          },
-          "without": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PlanWithoutPrice"
-            }
           }
         }
       },
@@ -31890,41 +31461,6 @@
           "whole": {
             "type": "boolean",
             "description": "The next delivery has to hold everything."
-          }
-        }
-      },
-      "NoPriceYet": {
-        "type": "object",
-        "description": "A plan with members at a club, and no price and no draft for it.",
-        "required": [
-          "plan_id",
-          "plan",
-          "club_id",
-          "club",
-          "members",
-          "why"
-        ],
-        "properties": {
-          "club": {
-            "type": "string"
-          },
-          "club_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "members": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "plan": {
-            "type": "string"
-          },
-          "plan_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "why": {
-            "type": "string"
           }
         }
       },
@@ -32990,7 +32526,8 @@
           "clubs",
           "months",
           "attention",
-          "nobody_charges"
+          "nobody_charges",
+          "stands_still"
         ],
         "properties": {
           "attention": {
@@ -33019,30 +32556,15 @@
             },
             "description": "Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well."
           },
+          "stands_still": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StandsStill"
+            },
+            "description": "Switches to Harbor, or back, that do not come to their end by themselves. Empty when all is well."
+          },
           "totals": {
             "$ref": "#/components/schemas/Totals"
-          }
-        }
-      },
-      "OwedOut": {
-        "type": "object",
-        "description": "Money that is owed, and credit apart from it, by currency.",
-        "required": [
-          "currency",
-          "owed_minor",
-          "credit_minor"
-        ],
-        "properties": {
-          "credit_minor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "currency": {
-            "type": "string"
-          },
-          "owed_minor": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },
@@ -33159,27 +32681,6 @@
           },
           "number": {
             "type": "string"
-          }
-        }
-      },
-      "PaidByOthers": {
-        "type": "object",
-        "required": [
-          "amount_minor",
-          "currency",
-          "members"
-        ],
-        "properties": {
-          "amount_minor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "currency": {
-            "type": "string"
-          },
-          "members": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },
@@ -35119,134 +34620,6 @@
           }
         }
       },
-      "PlanForSale": {
-        "type": "object",
-        "description": "A plan somebody can join on, or why they cannot.",
-        "required": [
-          "id",
-          "name",
-          "billing_cadence",
-          "people_covered"
-        ],
-        "properties": {
-          "billing_cadence": {
-            "type": "string"
-          },
-          "commitment_months": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          },
-          "people_covered": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "price": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PlanPrice",
-                "description": "What it costs somebody nothing is known about. An offer may make it less."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "why": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why it cannot be sold, when it has no price."
-          }
-        }
-      },
-      "PlanPrice": {
-        "type": "object",
-        "description": "What a plan costs somebody at a club from a day on, as it was published. The preview shows it, and\nsaving sends it back, so that nobody is charged a price that was not on the screen.",
-        "required": [
-          "on",
-          "price_minor",
-          "currency",
-          "at_first",
-          "offers",
-          "lasting",
-          "versions"
-        ],
-        "properties": {
-          "at_first": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AtFirst"
-            },
-            "description": "One after another, from `on`."
-          },
-          "currency": {
-            "type": "string"
-          },
-          "lasting": {
-            "type": "boolean",
-            "description": "Whether one of them stays."
-          },
-          "offers": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The offers it is lower for."
-          },
-          "on": {
-            "type": "string",
-            "format": "date"
-          },
-          "price_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The price of a period, once it is no longer lower for a while."
-          },
-          "versions": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "The published versions it was taken from, the plan's own price first."
-          }
-        }
-      },
-      "PlanWithoutPrice": {
-        "type": "object",
-        "required": [
-          "plan_id",
-          "plan",
-          "clubs"
-        ],
-        "properties": {
-          "clubs": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The names of the clubs where it has members and no published price."
-          },
-          "plan": {
-            "type": "string"
-          },
-          "plan_id": {
-            "type": "string",
-            "format": "uuid"
-          }
-        }
-      },
       "Planned": {
         "type": "object",
         "required": [
@@ -35319,35 +34692,6 @@
           }
         }
       },
-      "PriceOut": {
-        "type": "object",
-        "description": "The price of memberships that did not come in, by how often it is billed and by currency.",
-        "required": [
-          "currency",
-          "amount_minor",
-          "memberships"
-        ],
-        "properties": {
-          "amount_minor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "cadence": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "`once`, `monthly` or `yearly`. Nothing when their plan is not known."
-          },
-          "currency": {
-            "type": "string"
-          },
-          "memberships": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
       "PriceReason": {
         "type": "object",
         "required": [
@@ -35365,35 +34709,6 @@
           },
           "name": {
             "type": "string"
-          }
-        }
-      },
-      "PriceSource": {
-        "type": "object",
-        "description": "Where the number of a draft comes from.",
-        "required": [
-          "amount_minor",
-          "from",
-          "members",
-          "of"
-        ],
-        "properties": {
-          "amount_minor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "from": {
-            "type": "string",
-            "description": "`newest` is what most of the last members to join pay, and `most` what most members pay."
-          },
-          "members": {
-            "type": "integer",
-            "format": "int64",
-            "description": "How many of them pay it."
-          },
-          "of": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },
@@ -36012,20 +35327,6 @@
           "only_open": {
             "type": "boolean",
             "description": "With `start`: only the ones that were not found to be right the last time."
-          }
-        }
-      },
-      "PublishNewMemberPrices": {
-        "type": "object",
-        "required": [
-          "prices"
-        ],
-        "properties": {
-          "prices": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DraftLookedAt"
-            }
           }
         }
       },
@@ -38059,26 +37360,6 @@
               "type": "string"
             },
             "description": "Why this member was picked."
-          }
-        }
-      },
-      "SayNeverBilled": {
-        "type": "object",
-        "required": [
-          "name",
-          "memberships"
-        ],
-        "properties": {
-          "memberships": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The memberships it is about, by their numbers in the other system."
-          },
-          "name": {
-            "type": "string",
-            "description": "The name of whoever says it, as a signature."
           }
         }
       },
@@ -40476,6 +39757,48 @@
           }
         }
       },
+      "StandsStill": {
+        "type": "object",
+        "description": "A switch or a way back that a person has to look at.",
+        "required": [
+          "move_id",
+          "turn_id",
+          "club",
+          "state",
+          "rehearsal",
+          "since"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "move_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rehearsal": {
+            "type": "boolean"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "description": "`switching` or `returning`."
+          },
+          "turn_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "StepNow": {
         "type": "object",
         "required": [
@@ -41336,6 +40659,7 @@
           "rehearsal",
           "activities",
           "state",
+          "stands_still",
           "started_at",
           "people",
           "open_changes"
@@ -41375,20 +40699,6 @@
           "name": {
             "type": "string"
           },
-          "off_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          },
-          "off_by": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Who said that the previous system bills none of them any more. The export that is compared before the first charge\nhas to be made after that."
-          },
           "open_changes": {
             "type": "integer",
             "format": "int64",
@@ -41408,6 +40718,10 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "stands_still": {
+            "type": "boolean",
+            "description": "It takes longer than it should, or Harbor could not come to its end. A person can go on with it."
           },
           "started_at": {
             "type": "string",
@@ -41439,6 +40753,20 @@
               "string",
               "null"
             ]
+          },
+          "off_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "off_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who said that the previous system bills none of them any more. The export that is compared before the first charge\nhas to be made after that."
           }
         }
       },
@@ -42710,6 +42038,806 @@
           "version": {
             "type": "string",
             "description": "Sent back to say that the payer agreed to these words and no others."
+          }
+        }
+      },
+      "AllOff": {
+        "type": "object",
+        "required": [
+          "payers"
+        ],
+        "properties": {
+          "payers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many payers are on the list you worked through. Harbor refuses when its list has another number."
+          }
+        }
+      },
+      "AtFirst": {
+        "type": "object",
+        "description": "A lower price at the beginning.",
+        "required": [
+          "until",
+          "price_minor"
+        ],
+        "properties": {
+          "price_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "until": {
+            "type": "string",
+            "format": "date",
+            "description": "Its last day."
+          }
+        }
+      },
+      "BalanceOut": {
+        "type": "object",
+        "description": "A balance that did not come in.",
+        "required": [
+          "id",
+          "old_id",
+          "payer",
+          "currency",
+          "amount_text",
+          "file",
+          "line",
+          "cause",
+          "why",
+          "open"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Below zero is credit. Nothing when it cannot be read."
+          },
+          "amount_text": {
+            "type": "string",
+            "description": "The amount as it is in the file."
+          },
+          "cause": {
+            "type": "string",
+            "description": "What several have in common."
+          },
+          "club": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "club_currency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "In what Harbor bills at that club."
+          },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing when it cannot be told."
+          },
+          "company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string",
+            "description": "As the row says it. Empty when it does not."
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`again` when it is to be loaded again corrected, `by_hand` when somebody entered it, and `left_out`."
+          },
+          "entered_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "file": {
+            "type": "string"
+          },
+          "harbor_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What Harbor has as the opening balance of this payer there."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "line": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "old_id": {
+            "type": "string",
+            "description": "The number of the row in the current system. Empty when it has none."
+          },
+          "open": {
+            "type": "boolean",
+            "description": "It holds the switch, and nobody charges its payer when it may be credit."
+          },
+          "payer": {
+            "type": "string",
+            "description": "Whoever the row names, by name when Harbor has them."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
+      "DecideBalance": {
+        "type": "object",
+        "required": [
+          "decision",
+          "reason"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only with `by_hand`: all this payer owes at this club. Below zero is credit. It takes the place of an opening balance Harbor has."
+          },
+          "decision": {
+            "type": "string",
+            "description": "`again`: it is corrected in the current system and loaded again. The switch waits for that. `by_hand`: enter it now.\n`left_out`: nobody is asked for it, and nobody gets it as credit."
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "DraftLookedAt": {
+        "type": "object",
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version you looked at. A draft that changed since is not published."
+          }
+        }
+      },
+      "MoneyOut": {
+        "type": "object",
+        "description": "What did not come in, and so is in no sum of `money`.",
+        "required": [
+          "memberships",
+          "prices",
+          "price_unknown",
+          "owed",
+          "owed_unknown",
+          "club_ids",
+          "club_unknown",
+          "as_before",
+          "balances",
+          "balances_sum",
+          "balances_unknown"
+        ],
+        "properties": {
+          "as_before": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships that did not come in this time and that Harbor goes on billing as an earlier import left them."
+          },
+          "balances": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Balances that did not come in, whoever owes them."
+          },
+          "balances_sum": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwedOut"
+            }
+          },
+          "balances_unknown": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of those have no amount that can be read. They are not in the sum."
+          },
+          "club_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The clubs they are at, as far as that can be told."
+          },
+          "club_unknown": {
+            "type": "boolean",
+            "description": "For some of them it cannot be told."
+          },
+          "memberships": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships somebody pays for that did not come in. Harbor bills nobody for them."
+          },
+          "owed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwedOut"
+            },
+            "description": "What whoever pays for them owes at that club by the balances that did come in."
+          },
+          "owed_unknown": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them name nobody who pays, or are of a load without balances. What is owed for them is not known."
+          },
+          "price_unknown": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them have no price that can be read, or more than one. They are in none of `prices`."
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PriceOut"
+            }
+          }
+        }
+      },
+      "NeverBilled": {
+        "type": "object",
+        "description": "A membership that nobody was ever billed for, by the files.",
+        "required": [
+          "id",
+          "payer",
+          "starts_on",
+          "amount_minor",
+          "currency"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "Its number in the other system."
+          },
+          "payer": {
+            "type": "string",
+            "description": "Who pays, by name."
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "NewMemberPrice": {
+        "type": "object",
+        "description": "A draft price that nobody can buy at yet.",
+        "required": [
+          "id",
+          "version",
+          "plan_id",
+          "plan",
+          "billing_cadence",
+          "club_id",
+          "club",
+          "amount_minor",
+          "currency",
+          "status",
+          "members",
+          "others",
+          "pay_else",
+          "may_change"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "billing_cadence": {
+            "type": "string"
+          },
+          "changed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who changed it last, when somebody has."
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "may_change": {
+            "type": "boolean"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "not_publish": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why you cannot publish it, in words. Missing when you can."
+          },
+          "others": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaidByOthers"
+            },
+            "description": "What the members who do not pay this amount pay, the most common first. Ten at most."
+          },
+          "pay_else": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many do not pay this amount."
+          },
+          "plan": {
+            "type": "string"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PriceSource",
+                "description": "Where the number came from. Missing when nobody pays for the plan in this currency any more."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/ContentStatus"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the draft, to send back when you change or publish it."
+          }
+        }
+      },
+      "NewMemberPrices": {
+        "type": "object",
+        "required": [
+          "step",
+          "prices",
+          "no_draft",
+          "no_members"
+        ],
+        "properties": {
+          "no_draft": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoPriceYet"
+            }
+          },
+          "no_members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Plans for sale that have neither members nor a price, so there was no number to take."
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewMemberPrice"
+            }
+          },
+          "step": {
+            "$ref": "#/components/schemas/NewMemberPricesStep"
+          }
+        }
+      },
+      "NewMemberPricesStep": {
+        "type": "object",
+        "description": "How far the prices for new members are, for a page that lists the steps of a move.",
+        "required": [
+          "text",
+          "published",
+          "total",
+          "done",
+          "without",
+          "page"
+        ],
+        "properties": {
+          "done": {
+            "type": "boolean",
+            "description": "Whether each of them has a price, or had its draft thrown away on purpose."
+          },
+          "page": {
+            "type": "string",
+            "description": "The page to do it on."
+          },
+          "published": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "text": {
+            "type": "string",
+            "description": "Such as \"Prices for new members: 14 of 16 published.\""
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Plans with members, counted once for each club."
+          },
+          "warning": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to say before a switch. Missing when every plan has its price. It is no reason to stop."
+          },
+          "without": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanWithoutPrice"
+            }
+          }
+        }
+      },
+      "NoPriceYet": {
+        "type": "object",
+        "description": "A plan with members at a club, and no price and no draft for it.",
+        "required": [
+          "plan_id",
+          "plan",
+          "club_id",
+          "club",
+          "members",
+          "why"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
+      "OwedOut": {
+        "type": "object",
+        "description": "Money that is owed, and credit apart from it, by currency.",
+        "required": [
+          "currency",
+          "owed_minor",
+          "credit_minor"
+        ],
+        "properties": {
+          "credit_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "owed_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PaidByOthers": {
+        "type": "object",
+        "required": [
+          "amount_minor",
+          "currency",
+          "members"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PlanForSale": {
+        "type": "object",
+        "description": "A plan somebody can join on, or why they cannot.",
+        "required": [
+          "id",
+          "name",
+          "billing_cadence",
+          "people_covered"
+        ],
+        "properties": {
+          "billing_cadence": {
+            "type": "string"
+          },
+          "commitment_months": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "people_covered": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlanPrice",
+                "description": "What it costs somebody nothing is known about. An offer may make it less."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it cannot be sold, when it has no price."
+          }
+        }
+      },
+      "PlanPrice": {
+        "type": "object",
+        "description": "What a plan costs somebody at a club from a day on, as it was published. The preview shows it, and\nsaving sends it back, so that nobody is charged a price that was not on the screen.",
+        "required": [
+          "on",
+          "price_minor",
+          "currency",
+          "at_first",
+          "offers",
+          "lasting",
+          "versions"
+        ],
+        "properties": {
+          "at_first": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AtFirst"
+            },
+            "description": "One after another, from `on`."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "lasting": {
+            "type": "boolean",
+            "description": "Whether one of them stays."
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The offers it is lower for."
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "price_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The price of a period, once it is no longer lower for a while."
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The published versions it was taken from, the plan's own price first."
+          }
+        }
+      },
+      "PlanWithoutPrice": {
+        "type": "object",
+        "required": [
+          "plan_id",
+          "plan",
+          "clubs"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the clubs where it has members and no published price."
+          },
+          "plan": {
+            "type": "string"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "PriceOut": {
+        "type": "object",
+        "description": "The price of memberships that did not come in, by how often it is billed and by currency.",
+        "required": [
+          "currency",
+          "amount_minor",
+          "memberships"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cadence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`once`, `monthly` or `yearly`. Nothing when their plan is not known."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "memberships": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PriceSource": {
+        "type": "object",
+        "description": "Where the number of a draft comes from.",
+        "required": [
+          "amount_minor",
+          "from",
+          "members",
+          "of"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "from": {
+            "type": "string",
+            "description": "`newest` is what most of the last members to join pay, and `most` what most members pay."
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them pay it."
+          },
+          "of": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PublishNewMemberPrices": {
+        "type": "object",
+        "required": [
+          "prices"
+        ],
+        "properties": {
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftLookedAt"
+            }
+          }
+        }
+      },
+      "SayNeverBilled": {
+        "type": "object",
+        "required": [
+          "name",
+          "memberships"
+        ],
+        "properties": {
+          "memberships": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The memberships it is about, by their numbers in the other system."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name of whoever says it, as a signature."
           }
         }
       }

@@ -1,14 +1,14 @@
 ---
-menu: What each difference means
+menu: Billing differences
 description: Every cause of a difference between your bills and Harbor's, what it usually is and what to do.
 order: 40
 who: Finance
 also: billing proof causes differences tax rounding freeze audit auditor reconcile
 ---
 
-# What each difference in the billing means
+# Billing differences
 
-When you [compare a month](07-billing.md), Harbor puts every payer whose amount is not the same to the last cent in one group. The first cause that explains it wins.
+Look up what each cause of a difference means and what to do about it. When you [compare a month](07-billing.md), Harbor puts every payer whose amount is not the same to the last cent in one group, by the first cause that explains it.
 
 | Cause | What it usually is | What to do |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ When you [compare a month](07-billing.md), Harbor puts every payer whose amount 
 | **Billed there only** | A membership is missing from the export | Look at each. You would stop collecting this |
 | **No common cause** | Everything else | One by one |
 
-## The list to send
+## Billing file format
 
 One CSV file for one club and one month, with the member number of the payer and the amount. Harbor finds the two columns by their headings. It reads `$1,290.50` and `(45.00)`, and lists a line it cannot read.
 
@@ -37,9 +37,9 @@ One CSV file for one club and one month, with the member number of the payer and
 
 Make the export of your members right after the billing run, and compare that month.
 
-## Which side is right
+## Decide which amount is right
 
-Not always your current system. A move finds members who have been billed the wrong amount for years.
+Your current system is not always right. A move finds members who have been billed the wrong amount for years.
 
 1. Look at what the member agreed to.
 2. If your current system is wrong, correct it there now, tell the member, and give money back if you owe it.
@@ -47,16 +47,18 @@ Not always your current system. A move finds members who have been billed the wr
 
 Never correct only Harbor. The next delivery would bring the mistake back.
 
-## A reason somebody can read in a year
+## Write a reason
 
-"Fee of 15.00 while on hold, ends with the old contract" is a reason. "OK" is not. It counts for everybody in the group. A reason about a plan, tax or rounding holds for other months too. The others you give again each month, because other people are in the group.
+"Fee of 15.00 while on hold, ends with the old contract" is a reason. "OK" is not. A reason counts for everyone in the group. A reason about a plan, tax or rounding holds for other months too. The others you give again each month, because other people are in the group.
 
-## What this does not prove
+## Limitations
+
+The comparison does not show:
 
 - **That the cards can be charged.** The list **Can Harbor charge them?** on the same page is about that.
 - **What people already owe.** That comes with the balances, and the sums are compared at every load.
 - **Past years.** They stay in your old system, so keep read access.
 
-## For the auditors
+## Records for auditors
 
 Harbor keeps every comparison: the file name, the month, who made it, both sums, and each cause with its reason and who gave it. Payers who were excused from needing a card are listed by name.

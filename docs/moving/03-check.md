@@ -7,7 +7,7 @@ also: errors refused rejected rows clean up data quality reasons
 
 # 3. Check
 
-At the end every refused row is corrected, or has a reason with a name under it. Harbor never loads a row halfway and never drops one in silence.
+Correct the rows Harbor refused, or give each a reason, which is kept with your name. Harbor never loads part of a row, and lists every row it leaves out.
 
 1. Look at the counts. If half of the members are missing, stop and ask for the export again.
 2. Read the refused rows. Each says the file, the line and what is wrong.
@@ -18,19 +18,21 @@ At the end every refused row is corrected, or has a reason with a name under it.
 
 ![Refused rows, grouped by what is wrong, each with its reason](../images/move-refused-light.webp)
 
-A membership that somebody pays for, and that was refused, stands under **Switch** instead, because nobody would be billed for it. [Settle those one by one](who-pays-what.md#nobody-would-be-billed). A refused balance stands on the page of the import and [needs a decision of its own](04-trial.md#a-balance-that-did-not-come-in).
+A membership that somebody pays for, and that was refused, stands under **Switch** instead, because neither system would bill it. [Settle those one by one](who-pays-what.md#billed-by-neither-system). A refused balance stands on the page of the import and [needs a decision of its own](04-trial.md#a-balance-that-did-not-come-in).
 
-In the invented files two people need you. Abe Nolan has a birth date that does not exist: correct it to 11/12/1986. The agreement of member 1999 belongs to nobody, and its reason is "test account".
+In the invented files two rows need a decision. Abe Nolan has a birth date that does not exist: correct it to 11/12/1986. The agreement of member 1999 belongs to nobody, and its reason is "test account".
 
-## What can go wrong
+## Troubleshooting
 
 | What happens | What to do |
 | --- | --- |
 | Hundreds of rows are refused for one reason. | It is nearly always one wrong match. Go back to [Match](02-match.md). |
 | Memberships belong to people who are not on the list. | The export of people was filtered. Ask for everyone. |
 | The same person is there twice. | Decide in your current system which one stays. Harbor does not join people by itself. |
+| New memberships stay out. | Harbor charges this club already, so a person decides about each one that costs something. Open the import and answer under **New memberships Harbor would charge for**. When one may be a membership Harbor has under another number, it shows both. |
+| The last billed day is missing, or earlier than the one Harbor has. | At a club Harbor charges the row stays out, because those days would be billed again. Correct the day in the export. If days were given back, give the member a credit in Harbor. |
 | An email address is not valid. | The person comes over without it, with a warning. Ask them at the desk. |
 
-## Next
+## Next steps
 
 [Load a copy](04-trial.md)

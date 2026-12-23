@@ -1,10 +1,13 @@
 //! An installation that is updated has to end with the database a new one gets, whatever order the changes came in.
 #![allow(clippy::unwrap_used)]
 
+mod billing_help;
 mod common;
 
+use billing_help::{dispute, paid, world};
 use common::shape::{self, BEFORE, differ, rows};
 use common::{Browser, app};
+use harbor::billing::provider::{About, Outcome};
 use harbor::{db, demo};
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
@@ -148,4 +151,51 @@ async fn a_switch_that_was_confirmed_stays_confirmed(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(same, (true, true, true));
+}
+
+#[sqlx::test(migrations = false)]
+async fn why_a_payment_failed_is_there_after_an_update(pool: PgPool) {
+    let beside = Beside::two(pool).await;
+    let [new, updated] = &beside.pools[..] else { unreachable!() };
+    db::migrate(new).await.unwrap();
+    let w = world(app(new.clone()), &["pending", "pending", "declined"]).await;
+    w.billed().await;
+    let payment = w.last(0).await.0;
+    let outcome = Outcome::Declined { provider_ref: None, code: "5 raw:41".into(), text: "Stolen".into() };
+    let stolen = About::Charge { reference: Some(payment), provider_ref: format!("demo_{}", payment.simple()), outcome };
+    w.notice(stolen, "stolen").await;
+    w.notice(paid(w.last(1).await.0, 12_900), "paid").await;
+    w.notice(dispute(w.last(1).await.0, 12_900, "open"), "disputed").await;
+
+    // This one was brought over and Harbor has never billed it.
+    let other = billing_help::club(app(new.clone()), "b", &["good"]).await;
+
+    shape::begin_before(updated).await;
+    shape::pour(new, updated).await;
+    db::migrate(updated).await.unwrap();
+    for sql in [
+        "SELECT concat_ws(' ', payment_id, method_id, kind, code, cause, next, created_at, lifted_at) FROM billing.payment_failure WHERE $1::uuid IS NOT NULL ORDER BY payment_id",
+        "SELECT concat_ws(' ', id, finished, finished_cause) FROM billing.payment_method WHERE account_id IN (SELECT id FROM billing.account WHERE club_id = $1) ORDER BY id",
+        "SELECT concat_ws(' ', id, state, tried_on, retry_of) FROM billing.payment WHERE club_id = $1 ORDER BY id",
+    ] {
+        let one: Vec<String> = sqlx::query_scalar(sql).bind(w.club).fetch_all(new).await.unwrap();
+        let other: Vec<String> = sqlx::query_scalar(sql).bind(w.club).fetch_all(updated).await.unwrap();
+        assert_eq!((one.len(), &one), (3, &other), "{sql}");
+    }
+
+    let there: Vec<(Uuid, String)> = sqlx::query_as("SELECT club_id, runner FROM platform.run_by WHERE area = 'payments'").fetch_all(updated).await.unwrap();
+    assert_eq!(there, [(other.club, "there".to_string())], "its old system charges it until somebody confirms that it stopped");
+
+    // The steps of the debts come due. Only what may be tried again is tried, and not twice on one day.
+    let after = app(updated.clone());
+    let charges = async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.payment").fetch_one(updated).await.unwrap();
+    sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 3").execute(updated).await.unwrap();
+    harbor::billing::daily(&after).await;
+    assert_eq!(charges().await, 3, "each was tried today already, or may not be");
+    sqlx::query("UPDATE billing.payment SET tried_on = tried_on - 3").execute(updated).await.unwrap();
+    sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 4").execute(updated).await.unwrap();
+    harbor::billing::daily(&after).await;
+    let again: Vec<Uuid> = sqlx::query_scalar("SELECT account_id FROM billing.payment WHERE cause = 'retry'").fetch_all(updated).await.unwrap();
+    assert_eq!(again, [w.accounts[2]]);
+    beside.end().await;
 }

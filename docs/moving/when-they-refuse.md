@@ -1,15 +1,15 @@
 ---
-menu: When they will not give you the data
+menu: Data your provider withholds
 description: What to do when a provider offers only a PDF, refuses, does not answer or charges for an export.
 order: 21
 also: refuse pdf no answer contract lawyer cost charge fee export hostage
 ---
 
-# When your provider will not give you the data
+# Get data your provider withholds
 
-There is nearly always another way. Start with what you can export yourself, and do it today: if it comes to a quarrel, access is the first thing to go.
+What to do when your provider refuses an export, sends only a PDF or charges for each one. Export what you can yourself first, and do it today, because you may lose your access in a dispute.
 
-## They refuse, or do not answer
+## No answer, or a refusal
 
 1. Read your contract. Look for the words data, export, return and termination.
 2. Ask in writing, name a date, and say that you will need it again on the day of the move.
@@ -17,7 +17,7 @@ There is nearly always another way. Start with what you can export yourself, and
 
 Do not end the old contract before you have the files and have loaded them once.
 
-## They only give you a PDF
+## Only a PDF
 
 Ask once more, and say what you want: "the same report as Excel or CSV". Many people at a help desk do not know that their system can do it. If the answer stays no:
 
@@ -27,6 +27,6 @@ Ask once more, and say what you want: "the same report as Excel or CSV". Many pe
 
 Never load a list that was scanned and read by a machine without comparing every amount.
 
-## They charge for each export
+## A charge for each export
 
 Ask for one price that covers them all. You need at least five: one to try with, one after each of the two months you prove, one for the rehearsal and one on the day of the switch. Regular updates are more.

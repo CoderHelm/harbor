@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use adyen_help::{ACCOUNT, Fake, bring, files, into_folder, item, moved};
 use axum::http::StatusCode;
-use billing_help::month;
+use billing_help::{away_after_the_answer, back_again, month};
 use chrono::{Days, Months};
 use common::{Browser, actor, app};
 use harbor::app::Job;
@@ -535,8 +535,8 @@ async fn what_the_old_system_really_took_is_held_against_what_harbor_would(pool:
     f[4].1 += &format!("T3x,P3,C1,adyen,TOK3x,SHOP3,card,Visa ending 2003,2003,false,{ACCOUNT}\n");
     f.push(("price_changes", format!("id,membership_id,starts_on,ends_on,amount,currency\nF6,M6,{last},{before},0,USD\n")));
     f[5].1 += &format!("Y7,P7,C1,M7,{},{},{before},card,recurring,paid,387.00,USD,T7,adyen,OLD7\n", first - Months::new(3), first - Months::new(3));
-    // Less than the whole price looks like a shared bill, and the files say that it was none.
-    f.push(("membership_payers", "id,membership_id,person_id,company_id,pays,amount,currency,percent\nW2,M2,P2,,rest,,,\n".into()));
+    // Whoever paid less than the price could share the bill, so a file has to say that 2 pays alone.
+    f.push(("membership_payers", "id,membership_id,person_id,company_id,pays,amount,currency,percent\nS2,M2,P2,,rest,,,\n".into()));
     let m = moved(app(pool), f, 7).await;
     m.fake.holds(ACCOUNT, "SHOP3", "TOK3x", "2003");
     m.proved().await;
@@ -1370,6 +1370,27 @@ async fn after_days_without_harbor_a_person_is_told_what_to_do(pool: PgPool) {
     r.allowed(payment).await;
 }
 
+/// The daily work finds it first, then the reader answers this and that. It is one payment that hangs.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn that_a_payment_hangs_is_told_once_whoever_finds_it(pool: PgPool) {
+    const TOLD: &str = "SELECT count(*) FROM platform.outbox_event WHERE type = 'payment.pending_long'";
+    let r = no_answer_from_the_reader(pool).await;
+    sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '50 hours'").execute(&r.m.pool).await.unwrap();
+    let mut said = vec![];
+    for (away, busy) in [(true, false), (false, false), (false, true), (false, false), (false, true), (false, false)] {
+        {
+            let mut books = r.m.fake.books.lock().unwrap();
+            (books.terminal_away, books.terminal_busy) = (away, busy);
+            books.terminal.clear();
+        }
+        r.nights(1).await;
+        said.push(r.at_reader().await.2.expect("it stays listed"));
+        assert_eq!(r.m.number(TOLD).await, 1, "{said:?}");
+    }
+    assert!(said[0] != said[1] && said[2] == said[0] && said[3] == said[1], "what is said about it changes: {said:?}");
+    assert_eq!(r.charged(), 0);
+}
+
 /// A reader that was reset or exchanged forgets sooner than one that is only old.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_reader_that_does_not_know_a_payment_ends_nothing(pool: PgPool) {
@@ -1623,7 +1644,7 @@ async fn a_charge_that_hangs(pool: PgPool, state: &str, days: i32, waits_for: &s
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_charge_that_was_never_answered_can_be_let_go(pool: PgPool) {
-    a_charge_that_hangs(pool, "sent", 3, "two days").await;
+    a_charge_that_hangs(pool, "sent", 3, "20 hours").await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1912,8 +1933,9 @@ async fn the_database_charges_nobody_who_was_charged_there_meanwhile(pool: PgPoo
     m.proved().await;
     assert_eq!(m.take_over().await.status, StatusCode::OK);
     assert_eq!(m.notice(&[there(1, "NEW1", chrono::Utc::now())]).await, StatusCode::OK);
-    let refused = sqlx::query(REFUSED).execute(&m.pool).await.unwrap_err().to_string();
-    assert!(refused.contains("may not be charged: there"), "{refused}");
+    assert_eq!(sqlx::query(REFUSED).execute(&m.pool).await.unwrap().rows_affected(), 0);
+    let why = "SELECT billing.why_not(account_id, id, 'run') FROM billing.payment_method";
+    assert_eq!(sqlx::query_scalar::<_, Option<String>>(why).fetch_one(&m.pool).await.unwrap().as_deref(), Some("there"));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -2125,4 +2147,43 @@ async fn what_is_taken_on_for_one_group_is_asked_again_for_the_next_and_for_the_
     assert_eq!(m.ask("DELETE", &path, json!({})).await.status, StatusCode::CONFLICT);
     m.done("POST", &format!("{path}/settle"), json!({ "reason": "Asked them" })).await;
     assert_eq!(listed().await.len(), 2);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_reader_that_took_the_money_is_believed_once_it_can_be_written_down(pool: PgPool) {
+    let (m, account) = owes_a_locker(pool).await;
+    let made = m.done("POST", &m.at("terminals"), json!({ "provider_account_id": m.provider, "device": "V400m-324688179", "name": "Desk" })).await;
+    let reader = format!("/v1/terminals/{}/payments", made["id"].as_str().unwrap());
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.cannot() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'not now'; END $$;
+         CREATE TRIGGER cannot BEFORE UPDATE ON billing.payment FOR EACH ROW EXECUTE FUNCTION public.cannot()",
+    )
+    .execute(&m.pool)
+    .await
+    .unwrap();
+    let ask = json!({ "account_id": account, "amount_minor": LOCKER });
+    let said = m.ask("POST", &reader, ask.clone()).await;
+    assert_eq!((said.status, said.body["state"].as_str()), (StatusCode::CREATED, Some("sent")), "{}", said.body);
+    assert_eq!(m.ask("POST", &reader, ask).await.status, StatusCode::CONFLICT);
+    sqlx::raw_sql("DROP TRIGGER cannot ON billing.payment").execute(&m.pool).await.unwrap();
+    for _ in 0..2 {
+        payments::loose_ends(&m.app, m.club, None).await.unwrap();
+    }
+    assert_eq!(m.texts("SELECT state FROM billing.payment WHERE terminal_id IS NOT NULL").await, ["paid"]);
+    assert_eq!(m.number("SELECT count(*) FROM billing.payment WHERE terminal_id IS NOT NULL").await, 1);
+    let owed = m.number("SELECT coalesce(sum(open_minor), 0)::bigint FROM billing.invoice_standing").await;
+    let books = m.fake.books.lock().unwrap();
+    assert_eq!((books.terminal.len(), books.taken.len(), owed), (1, 0, 0), "the reader took it once");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn stopping_a_payment_is_never_called_nothing(pool: PgPool) {
+    let at = no_answer_from_the_reader(pool).await;
+    let (payment, ..) = at.at_reader().await;
+    away_after_the_answer(&at.m.pool, "payment").await;
+    let said = at.m.ask("POST", &format!("/v1/payments/{payment}/cancel"), json!({})).await;
+    back_again(&at.m.pool, "payment").await;
+    assert_eq!((said.status, said.body["state"].as_str()), (StatusCode::OK, Some("unknown")), "{}", said.body);
+    assert_eq!(at.m.fake.books.lock().unwrap().cancels.len(), 1);
+    at.takes_nothing_else().await;
 }

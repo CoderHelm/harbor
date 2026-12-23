@@ -1,5 +1,5 @@
 ---
-description: Compare two months your current system billed with what Harbor would have billed, without charging anybody.
+description: Compare two months your current system billed with what Harbor would have billed, without charging anyone.
 who: Finance
 needs: One file for each month, with the member number of each payer and the amount billed
 also: compare bills invoices parallel run dues tax differences reconcile
@@ -7,7 +7,7 @@ also: compare bills invoices parallel run dues tax differences reconcile
 
 # 7. Prove billing
 
-At the end you know that Harbor would have billed the same people the same amounts, two months in a row. Harbor works each month out and bills nobody.
+Compare two months in a row, to see that Harbor would have billed the same people the same amounts. Harbor works each month out and bills nobody.
 
 1. Open your move, choose **Billing**, and press **Compare a month**.
 2. Choose the month and the file, and press **Compare**.
@@ -18,23 +18,23 @@ At the end you know that Harbor would have billed the same people the same amoun
 
 ![A month compared: each cause of a difference, with the payers and both amounts](../images/move-billing-light.webp)
 
-[What each difference means](billing-proof.md) goes through every cause. The invented files have two months to try: students pay 4.00 less than their agreement says, one member on hold is still billed 15.00, and one bill has an old debt in it.
+[Billing differences](billing-proof.md) goes through every cause. The invented files have two months to try: students pay 4.00 less than their agreement says, one member on hold is still billed 15.00, and one bill has an old debt in it.
 
-Two months, because some mistakes show only when a freeze ends or a price goes up.
+Compare two months, because some mistakes show only when a freeze ends or a price goes up.
 
 > [!WARNING]
 > A reason is not a correction. From the switch on, members are billed what Harbor says.
 
-## What can go wrong
+## Troubleshooting
 
 | What happens | What to do |
 | --- | --- |
-| Nearly everybody differs by the same share. | It is tax. Send the list without it. |
+| Nearly every payer differs by the same share. | It is tax. Send the list without it. |
 | The first month is right and the second is not. | Look for prices that changed, and for freezes that ended. |
-| Members are frozen with no last day. | Nobody bills them until somebody ends the freeze. Ask the desk for the day, and write it in your current system. |
+| Members are frozen with no last day. | Nobody bills them until a person ends the freeze. Ask the desk for the day, and write it in your current system. |
 | The amounts match and the people do not. | The list names the member and not the payer. Ask for the payer. |
 | Harbor cannot tell which column has the amount. | Open **Name the columns yourself** and write the headings. |
 
-## Next
+## Next steps
 
 [Set the prices for new members](08-prices.md)

@@ -9,7 +9,7 @@ print: true
 
 # Run sheet for the day of the switch
 
-Write **one name** in every line. Two names mean nobody. Your move has the same sheet under **Switch**, with your own times and names, and ticks the lines it can see for itself.
+Print this sheet for the morning of the switch and for the rehearsal. Write **one name** in every line, so that one person is responsible for it. Your move has the same sheet under **Switch**, with your own times and names, and ticks the lines it can see for itself.
 
 The times suit a club that opens at 7:00. Move every line together if yours opens at another hour.
 
@@ -35,16 +35,16 @@ The times suit a club that opens at 7:00. Move every line together if yours open
 | 07:00 | 5 min | **Open the doors.** The person who runs the move says so out loud. Until then your current system is still in charge. | | |
 | 20:00 | 20 min | **Decide to stay or to go back.** Read the daily check together. If you go back, follow the page Going back to the end: billing in your current system is still off, and may only be turned on after the paid through dates are set there. | | |
 
-**Stop and go home** if the last import refuses rows you have not seen before, if the files and Harbor do not agree, or if you are more than an hour late. Nothing has changed until you press Switch. Try again another day.
+**Do not switch** if the last import refuses rows you have not seen before, if the files and Harbor do not agree, or if you are more than an hour late. Nothing has changed until you press Switch. Try again another day.
 
 **If you go back,** in the evening or at any time, follow [Go back](going-back.md). Billing in your old system is still off then. [Set the paid through dates](money-when-you-go-back.md) first and turn it on after that, or members pay twice, or not at all.
 
-## After you open
+## After opening
 
 | When | What | Who | Done |
 | --- | --- | --- | --- |
-| The same day | The people who pay are off the billing of the old system, and somebody confirmed it in Harbor | | |
-| After that | One more complete export is in, and somebody pressed Let Harbor charge them. Until then Harbor charges nobody | | |
+| The same day | The people who pay are off the billing of the old system, and a person confirmed it in Harbor | | |
+| After that | One more complete export is in, and a person pressed Let Harbor charge them. Until then Harbor charges nobody | | |
 | Every day for a week | Open the daily check and write what you saw | | |
 | The first billing day | Look at the run before it is approved, and at a few bills after it | | |
 | When that month has closed | Close the move | | |

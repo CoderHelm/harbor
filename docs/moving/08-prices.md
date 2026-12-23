@@ -20,7 +20,7 @@ Files from another system rarely say what a plan costs today. So Harbor writes a
 
 The step says how many are published, such as 14 of 16. The missing two are those you left out.
 
-## What can go wrong
+## Troubleshooting
 
 | What happens | What to do |
 | --- | --- |
@@ -28,6 +28,6 @@ The step says how many are published, such as 14 of 16. The missing two are thos
 | The same plan costs something else at another club. | That is right. Each club has its own price, in its own currency. |
 | You are not ready with all of them. | Go on. Harbor names the plans without a price before the switch, and does not stop you. The desk cannot sell those until you publish them. |
 
-## Next
+## Next steps
 
 [Rehearse the switch](09-rehearse.md)

@@ -7,7 +7,7 @@ also: columns mapping date format status balance payer paid through next billing
 
 # Dates, words and money
 
-Look here when a [match](02-match.md) looks odd, or when Harbor asks something you are not sure about.
+Look up how Harbor reads dates, status words, amounts and member numbers when a [match](02-match.md) looks wrong, or when you are not sure how to answer a question.
 
 ## Dates
 
@@ -31,7 +31,7 @@ If you are not sure, find three people with that word and look at how your curre
 
 ## Balances and prices
 
-- **Owed or in credit.** Harbor asks. Look up somebody of whom you know that they owe something.
+- **Owed or in credit.** Harbor asks. Look up a member who you know owes something.
 - **Brackets and minus.** `(20.00)` and `-20.00` are the opposite of the others in the column.
 - **The price.** Take the one the member really pays, not the one on the price list.
 - **Tax.** Use the price without tax if your system adds it on the bill, and with tax if it is inside the price.
@@ -66,7 +66,7 @@ A membership that costs money and has no last billed day is **refused**, because
 | The membership | What to write |
 | --- | --- |
 | Nobody was ever billed for it, because it starts next month | `never` |
-| It began long ago and nobody was ever billed | `never`. Harbor lists it under **Never billed**, and somebody signs that it is right |
+| It began long ago and nobody was ever billed | `never`. Harbor lists it under **Never billed**, and a person signs that it is right |
 | It is free | A price of 0. The day may be empty |
 | It has ended | The day may be empty. What is still owed comes with the balances |
 

@@ -1,13 +1,13 @@
 ---
 description: Send the exports and tell Harbor what each column is. It remembers your answers.
-who: Somebody who knows your present reports
+who: A person who knows your current reports
 needs: The exports, as they came, and your current system open beside you
 also: columns mapping headings import upload fields
 ---
 
 # 2. Match
 
-At the end Harbor knows what every column in your files is. You do this once. The next time you send the same reports it does not ask again.
+Tell Harbor what each column in your files holds. You do this once: when you send the same reports again, Harbor uses your answers.
 
 1. Open **Settings**, then **Move data**, and drop all the files at once, or a zip of them.
 2. Give your current system a short name, such as `old-system`. Use the same one every time: it is how Harbor recognises a member it has seen.
@@ -18,18 +18,18 @@ At the end Harbor knows what every column in your files is. You do this once. Th
 
 ![Matching a file: each column of the export with its first values, and what Harbor thinks it is](../images/move-match-light.webp)
 
-[Dates, words and money](matching.md) helps when a match looks odd. A new heading or a new status word in a later export is a new question, and that delivery waits until somebody answers it.
+[Dates, words and money](matching.md) helps when a match looks wrong. A new heading or a new status word in a later export is a new question, and that delivery waits until a person answers it.
 
-## What can go wrong
+## Troubleshooting
 
 | What happens | What to do |
 | --- | --- |
-| Every birth date is off. | Day and month are swapped. Choose the order under the file. |
+| Every birth date is wrong. | Day and month are swapped. Choose the order under the file. |
 | A column of yours is not in the list. | Leave it out and keep the file. Harbor names the columns that stay behind. |
 | One file holds people and their memberships. | Choose what most of it is, and ask for the other as a report of its own. |
 | Harbor cannot read a file. | Open it. Some systems write a web page and call it `.xls`. Export it as CSV. |
 | Numbers have lost the zeros in front. | A spreadsheet program did that when it saved the file. Send the export as it came. |
 
-## Next
+## Next steps
 
 [Check what was refused](03-check.md)

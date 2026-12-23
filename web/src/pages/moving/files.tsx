@@ -27,6 +27,8 @@ export function Files({ move: m }: { move: Move }) {
   return <Follow move={m} source={m.source} feed={feeds.data.find((f) => f.source === m.source)} />;
 }
 
+const late: Record<string, string> = { none_came: "None came.", not_checked: "One came, and Harbor did not come to the end of checking or loading it.", waits: "One came and waits for you." };
+
 function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: Feed }) {
   const go = useNavigate();
   const picker = useRef<HTMLInputElement>(null);
@@ -46,7 +48,7 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
         <Button kind="main" busy={Boolean(sending)} onClick={() => picker.current?.click()}>{sending ? `Sending ${sending}` : "Send files now"}</Button>
         <input ref={picker} type="file" multiple hidden data-testid="delivery" onChange={(e) => { deliver([...(e.target.files ?? [])]); e.target.value = ""; }} />
       </Actions>
-      <p className="lead">{!feed ? "Until the switch Harbor can follow your current system by itself, so that the copy is never old." : feed.stopped_at ? <Problem>Regular updates are stopped.</Problem> : <>{feed.data_from ? <>The newest data is from {moment(feed.data_from)}, {ago(feed.data_from)}. </> : "Nothing came yet. "}{feed.late && <Problem>The next delivery is overdue. </Problem>}{feed.full_late && <Problem>A complete delivery is overdue, so a deleted member may still be shown.</Problem>}</>}</p>
+      <p className="lead">{!feed ? "Until the switch Harbor can follow your current system by itself, so that the copy is never old." : feed.stopped_at ? <Problem>Regular updates are stopped.</Problem> : <>{feed.data_from ? <>The newest data is from {moment(feed.data_from)}, {ago(feed.data_from)}. </> : "Nothing came yet. "}{feed.late && <Problem>The next delivery is overdue. {late[feed.late_why ?? ""]} {feed.not_taken} </Problem>}{feed.full_late && <Problem>A complete delivery is overdue, so a deleted member may still be shown.</Problem>}</>}</p>
       {error !== undefined && <Failed error={error} />}
       {feed && (
         <Section title="How the updates come">

@@ -9,7 +9,7 @@ also: database connection postgres mysql mariadb sql recipe reader sync password
 
 # Connect your current system
 
-At the end nobody makes files. Harbor reads the database of your current system by itself, as often as every few minutes, until the day you switch. It only reads.
+Let Harbor read the database of your current system by itself, as often as every few minutes, until the day you switch. It only reads, and nobody makes files any more.
 
 [Ask for permission](what-to-ask-for.md#the-best-answer-let-us-read-it) with the letter there. If the answer is no, [files](06-current.md) work as well. They are only more work.
 
@@ -44,7 +44,7 @@ Both use the same recipe and only read. What they bring goes through the same ch
 
 Without one, Harbor calls from a different address each time. Many providers let in only addresses on a list. **Get an address** makes one that stays, in your AWS account, for [about $37 a month](../costs.md#only-while-you-read-another-system). It can take half an hour to appear.
 
-Give it back when you have switched. If you forget, Harbor gives it back two weeks after nothing uses it. Another one later has another number, so tell your provider again.
+Press **Release address** when you have switched. If you forget, Harbor releases it two weeks after nothing uses it. Another one later has another number, so tell your provider again.
 
 On a server that many teams share, whoever runs the server decides about the address, and it is the same for every team. Harbor reads there once an hour at most.
 
@@ -114,7 +114,12 @@ If the computer is off, nothing is lost and nothing is wrong. The data in Harbor
 - Three runs in a row ended with **Done**.
 - If a computer of yours reads: you turned it off for a while, and Harbor warned you.
 
-## What can go wrong
+## Limitations
+
+- Harbor has read PostgreSQL 16, MariaDB 11.8 and MySQL 8.4 with invented data. A database that only speaks the PostgreSQL language, such as an older one made for large reports, may need changes to the recipe. Try yours with `--write` first.
+- An address of your own is untested in a real AWS account.
+
+## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |
@@ -132,6 +137,6 @@ If the computer is off, nothing is lost and nothing is wrong. The data in Harbor
 
 When you have switched, remove the connection or the key, and ask your provider to remove the reader.
 
-## Next
+## Next steps
 
 [Read what each delivery changed](06-current.md)
