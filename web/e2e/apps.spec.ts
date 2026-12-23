@@ -79,8 +79,8 @@ test("a key is tried, refused, corrected, and then the app is followed", async (
   await works("connect");
   const type = async (key: string) => {
     await page.getByLabel("Account name").fill("tidewater");
-    await page.getByLabel("Currency you charge in").fill("USD");
-    await page.getByLabel("Country of your clubs").fill("US");
+    await page.getByLabel("Currency you charge in").selectOption("USD");
+    await page.getByLabel("Country of your clubs").selectOption("US");
     await page.getByLabel("API key").fill(key);
   };
   await type("a-wrong-key");

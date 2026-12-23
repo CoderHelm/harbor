@@ -172,7 +172,7 @@ fn found(at: DateTime<Utc>, whole: bool, folder: &Folder, rows: Vec<(String, u64
 
 /// A refusal for somebody who never saw the files, because Harbor made them.
 fn in_words(p: &Problem) -> String {
-    let file = p.file.replace('_', " ");
+    let file = if p.file == "membership_people" { "people on memberships".into() } else { p.file.replace('_', " ") };
     let file = file.get(..1).map(str::to_uppercase).unwrap_or_default() + file.get(1..).unwrap_or_default();
     let what = p.old_id.as_ref().map_or_else(|| file.clone(), |id| format!("{file}, {id}"));
     let no_day = p.column.as_deref() == Some("billed_through") && p.message.contains("is not a date");

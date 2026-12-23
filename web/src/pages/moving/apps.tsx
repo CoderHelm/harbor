@@ -2,19 +2,28 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
+import { currencyOf, likelyCountry } from "../../countries";
 import { count, month } from "../../format";
-import { Aside, Button, Columns, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, Now, Problem, Search, Section, TextButton } from "../../ui";
+import { countries, currencies, zones } from "../../places";
+import { Aside, Button, Choose, Columns, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, Now, Problem, Search, Section, TextButton } from "../../ui";
+import { useClubs } from "../settings/parts";
 import { failure, match, type Move, other, useDo, when } from "./use";
 
 type App = Schemas["Connector"];
 type Connection = Schemas["AppConnection"];
 
 const words = (file: string) => file.replaceAll("_", " ");
-const title = (file: string) => words(file.charAt(0).toUpperCase() + file.slice(1));
+const title = (file: string) => (file === "membership_people" ? "People on memberships" : words(file.charAt(0).toUpperCase() + file.slice(1)));
 const does = (a: App) => (a.acts ? "Works together with Harbor" : "Brings your data over");
 const tried = (a: App) => (a.tried ? `Tried with a real account, ${month(`${a.tried}-01`, true)}` : "Tried with test data only");
-const listed = (all: string[]) => new Intl.ListFormat("en").format(all);
-const brings = (a: App) => (a.gives.length ? title(listed(a.gives.map(words))) : "What its exports hold");
+const listed = (all: string[]) => new Intl.ListFormat("en-GB").format(all);
+const brings = (a: App) => (a.gives.length ? title(listed(a.gives.map((file, n, all) => (file !== "membership_people" ? words(file) : all[n - 1] === "memberships" ? "who is on each" : "who is on each membership")))) : "What its exports hold");
+
+type Asks = App["asks"][number];
+/** What a question can be answered with, by the code Harbor keeps. A name is typed. */
+const choices = (kind: Asks["kind"]): (readonly [string, string])[] | undefined =>
+  ({ name: undefined, currency: currencies(), country: countries(), time_zone: zones().map((z) => [z, z.replaceAll("_", " ")] as const) })[kind];
+const said = (x: Asks, value?: string) => choices(x.kind)?.find(([code]) => code === value)?.[1] ?? value;
 
 /** The apps Harbor reads by itself. Asked again quickly while one of them is being read. */
 export const useApp = (source: string) => useQuery({
@@ -32,7 +41,7 @@ export function Apps({ move: m, source, code }: { move: Move; source: string; co
   if (!apps.data || app.data === undefined) return <Loading rows={8} />;
   const wanted = apps.data.find((a) => a.code === code);
   if (code && !wanted) return <Empty title="This app is not in the list" action={<LinkButton to={`${to}/app`}>All apps</LinkButton>} />;
-  if (wanted) return <Connect app={wanted} source={source} saved={app.data} files={to} />;
+  if (wanted) return <Connect app={wanted} club={m.club_id} source={source} saved={app.data} files={to} />;
   const now = apps.data.find((a) => a.code === app.data?.connector);
   return app.data ? <Connected key={app.data.version} app={now} connection={app.data} files={to} /> : <Pick apps={apps.data} to={to} />;
 }
@@ -69,9 +78,10 @@ function Beside({ app: a }: { app: App }) {
 
 const Guide = ({ app: a }: { app: App }) => <ol className="guide">{a.guide.map((g) => <li key={g}>{g}</li>)}</ol>;
 
-function Connect({ app: a, source, saved, files }: { app: App; source: string; saved: Connection | null; files: string }) {
+function Connect({ app: a, club, source, saved, files }: { app: App; club?: string | null; source: string; saved: Connection | null; files: string }) {
   const go = useNavigate();
   const mine = saved?.connector === a.code ? saved : null;
+  const clubs = useClubs();
   const save = useDo(
     (body: Schemas["ConnectApp"], key) => sure(() => api.PUT("/v1/feeds/{source}/app", { params: { path: { source } }, headers: { ...key, ...(saved && match(saved.version)) }, body })),
     () => go(`${files}/app`),
@@ -93,18 +103,27 @@ function Connect({ app: a, source, saved, files }: { app: App; source: string; s
       </Columns>
     );
   }
+  if (clubs.isPending) return <Loading rows={6} />;
+  // Suggested only where the clubs here leave no doubt.
+  const near = clubs.data?.filter((c) => !club || c.id === club) ?? [];
+  const currency = near.every((c) => c.currency === near[0]?.currency) ? near[0]?.currency : undefined;
+  const likely = { name: undefined, currency, country: currency && currencyOf(likelyCountry()) === currency ? likelyCountry() : undefined, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+  const field = (x: Asks) => {
+    const its = { label: x.label, name: x.name, required: true, hint: x.hint, defaultValue: mine?.settings[x.name] ?? likely[x.kind] ?? "", error: failure(save.error, `settings.${x.name}`) }, list = choices(x.kind);
+    return list ? <Choose key={x.name} {...its}><option value="">Choose</option>{list.map(([code, name]) => <option key={code} value={code}>{name}</option>)}</Choose> : <Field key={x.name} {...its} autoCapitalize="none" spellCheck={false} />;
+  };
+  const beside = a.asks.filter((x) => x.kind === "currency" || x.kind === "country");
   return (
     <Columns aside={<Beside app={a} />}>
       <Section title={`Connect ${a.name}`}>
         <Guide app={a} />
-        <form onSubmit={submit} autoComplete="off">
-          {a.asks.map((x) => (
-            <Field key={x.name} label={x.label} name={x.name} required hint={x.hint} autoCapitalize="none" spellCheck={false} defaultValue={mine?.settings[x.name] ?? (x.kind === "time_zone" ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined)} error={failure(save.error, `settings.${x.name}`)} />
-          ))}
+        <form className="connect-app" onSubmit={submit} autoComplete="off">
+          {a.asks.filter((x) => !beside.includes(x)).map(field)}
+          {beside.length > 1 ? <div className="two">{beside.map(field)}</div> : beside.map(field)}
           <Field label={a.key} name="key" type="password" autoComplete="new-password" required={!mine} hint={mine ? "Leave it empty to keep the one there is." : "Kept encrypted, and never shown again."} error={failure(save.error, "key")} />
           {other(save.error, "key", ...fields) !== undefined && <Failed error={save.error} />}
           <p>Harbor only reads there. It tries the key at once and loads nothing before you say so.</p>
-          <div className="actions"><LinkButton to={`${files}/app`}>{saved ? "Cancel" : "Another app"}</LinkButton><Button type="submit" kind="main" busy={save.isPending}>{mine ? "Save and try it" : "Connect"}</Button></div>
+          <div className="actions"><Button type="submit" kind="main" busy={save.isPending}>{mine ? "Save and try it" : "Connect"}</Button><LinkButton to={`${files}/app`}>{saved ? "Cancel" : "Another app"}</LinkButton></div>
         </form>
       </Section>
     </Columns>
@@ -123,7 +142,7 @@ function Connected({ app: a, connection: c, files }: { app?: App; connection: Co
     <Columns aside={a && <Beside app={a} />}>
       {c.problem && quiet && <Now problem title="Harbor could not read it"><p>{c.problem}</p>{c.read_at && <p>What was brought before is still in Harbor.</p>}</Now>}
       <Section title={c.name} aside={<Link to={`${files}/app/${c.connector}`}>Change</Link>}>
-        <Facts rows={[...(a?.asks.map((x): [string, string | undefined] => [x.label, c.settings[x.name]]) ?? []), [a?.key ?? "Key", "Kept encrypted, and never shown"]]} />
+        <Facts rows={[...(a?.asks.map((x): [string, string | undefined] => [x.label, said(x, c.settings[x.name])]) ?? []), [a?.key ?? "Key", "Kept encrypted, and never shown"]]} />
       </Section>
       <Section title="What we found" aside={quiet && <TextButton onClick={() => act.mutate("try")}>Look again</TextButton>}>
         {c.doing === "trying" ? <p role="status">Harbor is reading there now. A large club takes some minutes, and nothing is loaded yet.</p> : !found ? <p className="quiet">Nothing was counted yet.</p> : (
