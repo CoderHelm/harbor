@@ -1091,12 +1091,24 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 // A bank payment that had cleared and was sent back.
                 let back = format!("returned:{}", pay.provider_ref.as_deref().unwrap_or_default());
                 let amount = pay.taken_minor.unwrap_or(0);
-                return dispute_said(tx, &payer, &pay, TakenBack { provider_ref: &back, amount, state: "lost", reason: Some(text), code, by: None }).await;
+                return dispute_said(
+                    tx,
+                    &payer,
+                    &pay,
+                    TakenBack { provider_ref: &back, amount, state: "lost", reason: Some(text), code, answer_by: None, by: None },
+                )
+                .await;
             }
             if pay.state == "paid" && code == CANCELLED {
                 let back = format!("cancelled:{}", pay.provider_ref.as_deref().unwrap_or_default());
                 let amount = pay.taken_minor.unwrap_or(0);
-                return dispute_said(tx, &payer, &pay, TakenBack { provider_ref: &back, amount, state: "lost", reason: Some(text), code, by: None }).await;
+                return dispute_said(
+                    tx,
+                    &payer,
+                    &pay,
+                    TakenBack { provider_ref: &back, amount, state: "lost", reason: Some(text), code, answer_by: None, by: None },
+                )
+                .await;
             }
             let heard = failures::Heard { kind: "declined", code, answer_by: None };
             if pay.state == "declined" {
@@ -1648,9 +1660,16 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
             let Some(id) = ours else { return Ok("not_ours") };
             Box::pin(refund_said(tx, id, &Said::Refund(outcome.clone()))).await?;
         }
-        About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code } => {
-            let back =
-                TakenBack { provider_ref, amount: *amount_minor, state, reason: reason.as_deref(), code: code.as_deref().unwrap_or("disputed"), by: None };
+        About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code, answer_by } => {
+            let back = TakenBack {
+                provider_ref,
+                amount: *amount_minor,
+                state,
+                reason: reason.as_deref(),
+                code: code.as_deref().unwrap_or("disputed"),
+                answer_by: *answer_by,
+                by: None,
+            };
             if *amount_minor <= 0 {
                 return Ok("waiting");
             }
@@ -1902,6 +1921,8 @@ pub(crate) struct TakenBack<'a> {
     pub state: &'a str,
     pub reason: Option<&'a str>,
     pub code: &'a str,
+    /// Until when the provider takes an answer, if it says so.
+    pub answer_by: Option<DateTime<Utc>>,
     /// Who said so, when it was not the provider.
     pub by: Option<&'a Value>,
 }
@@ -1927,6 +1948,9 @@ async fn warned(tx: &mut PgConnection, payer: &Payer, pay: &Pay, kind: &str, cod
     let left: Option<i32> = sqlx::query_scalar("SELECT 1 FROM billing.dispute WHERE payment_id = $1 LIMIT 1").bind(pay.id).fetch_optional(&mut *tx).await?;
     if left.is_some() {
         return Ok(());
+    }
+    if kind == "inquiry" && failures::asked_already(tx, pay.id).await? {
+        return failures::answer_until(tx, pay.id, answer_by).await;
     }
     failures::note(tx, pay, failures::Heard { kind, code, answer_by }).await?;
     let look = match kind {
@@ -1958,6 +1982,9 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
     let counted: i64 = all.iter().filter(|d| d.state != "won").map(|d| d.counted_minor).sum();
     let mut owed_again = false;
     let mut look: Option<String> = None;
+    if state == "open" && before.is_some_and(|d| d.state == "open") {
+        failures::answer_until(tx, pay.id, back.answer_by).await?;
+    }
     match before {
         // Won for good, after the money had come back already.
         Some(d) if d.state == "won" && said == "won" => return failures::over(tx, pay.id, "The dispute was won.").await,
@@ -2059,7 +2086,7 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
         failures::over(tx, pay.id, "The dispute was won.").await?;
     } else if state != "won" {
         let kind = if pay.how == "bank" && state == "lost" { "returned" } else { "dispute" };
-        failures::note(tx, pay, failures::Heard { kind, code, answer_by: None }).await?;
+        failures::note(tx, pay, failures::Heard { kind, code, answer_by: back.answer_by }).await?;
     }
     if state == "won" && next_counts(tx, &club, payer, pay).await? {
         failures::note(tx, pay, failures::Heard { kind: "dispute", code: "disputed", answer_by: None }).await?;

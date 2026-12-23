@@ -7553,6 +7553,8 @@ export interface components {
             payment_id: string;
             /** Format: uuid */
             person_id?: string | null;
+            /** @description Whether the bank waits for an answer. Without `answer_by`, the provider has not said until when. */
+            to_answer: boolean;
             /** @description What the payer can be told. */
             to_say: string;
         };
@@ -12718,6 +12720,11 @@ export interface components {
             usual_days?: number | null;
         };
         Waits: {
+            /**
+             * Format: int64
+             * @description Of these, the ones the bank takes an answer for during less than three more days.
+             */
+            answer_soon: number;
             /**
              * Format: int64
              * @description Taken this month, less what was given back.

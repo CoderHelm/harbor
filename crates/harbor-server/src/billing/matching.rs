@@ -164,6 +164,7 @@ async fn hear(tx: &mut PgConnection, account: Uuid, line: &SentLine) -> Result<(
                 state: "open".into(),
                 reason: Some(MISSING.into()),
                 code: Some("capture_failed".into()),
+                answer_by: None,
             }
         }
         ("payment", _) if line.gross_minor > 0 => {
@@ -181,7 +182,15 @@ async fn hear(tx: &mut PgConnection, account: Uuid, line: &SentLine) -> Result<(
             .fetch_optional(&mut *tx)
             .await?;
             let Some((missing, amount_minor)) = missing else { return Ok(()) };
-            About::Dispute { payment_ref: provider_ref.clone(), provider_ref: missing, amount_minor, state: "won".into(), reason: None, code: None }
+            About::Dispute {
+                payment_ref: provider_ref.clone(),
+                provider_ref: missing,
+                amount_minor,
+                state: "won".into(),
+                reason: None,
+                code: None,
+                answer_by: None,
+            }
         }
         ("refund", _) if line.gross_minor > 0 => About::Refund {
             reference: None,

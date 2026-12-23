@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use chrono::{Months, NaiveDate, SecondsFormat, Utc};
+use chrono::{DateTime, Months, NaiveDate, SecondsFormat, Utc};
 use harbor_core::money;
 use harbor_core::paying::Listed;
 use serde_json::{Value, json};
@@ -230,7 +230,7 @@ fn seen(item: &Value) -> Seen {
         kind: Some(if debit { "bank" } else { "card" }.into()),
         payment_ref: text(item, "/originalReference"),
         amount_minor: item.pointer("/amount/value").and_then(Value::as_i64),
-        at: text(item, "/eventDate").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
+        at: text(item, "/eventDate").and_then(|t| DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
         on_file: extra(item, "shopperInteraction").map(|i| i == "ContAuth"),
     }
 }
@@ -248,7 +248,12 @@ fn dispute(item: &Value, second: bool, state: &str) -> About {
     let amount_minor = item.pointer("/amount/value").and_then(Value::as_i64).unwrap_or(0);
     // The money can leave a second time after a dispute was won, so that is a dispute of its own.
     let provider_ref = if second { format!("{provider_ref}-second") } else { provider_ref };
-    About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason: text(item, "/reason"), code: extra(item, "chargebackReasonCode") }
+    let (reason, code) = (text(item, "/reason"), extra(item, "chargebackReasonCode"));
+    About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason, code, answer_by: answer_by(item) }
+}
+
+fn answer_by(item: &Value) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(&extra(item, "defensePeriodEndsAt")?).ok().map(Into::into)
 }
 
 /// What a notice is about, when the notice itself says it all.
@@ -318,6 +323,7 @@ fn about(item: &Value) -> About {
                 state: if kind == "CAPTURE" { "won" } else { "open" }.into(),
                 reason: Some(if kind == "SETTLED_REVERSED" { MISSING.into() } else { reason() }),
                 code: Some("capture_failed".into()),
+                answer_by: None,
             },
             _ if kind == "CAPTURE" => About::Other,
             _ => About::Unknown,
@@ -346,12 +352,7 @@ fn about(item: &Value) -> About {
                 "REQUEST_FOR_INFORMATION" => ("inquiry", "rfiReasonCode"),
                 _ => ("incoming", "chargebackReasonCode"),
             };
-            About::Warned {
-                payment_ref: payment_of(item, &provider_ref),
-                kind: kind.into(),
-                code: extra(item, code),
-                answer_by: extra(item, "defensePeriodEndsAt").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
-            }
+            About::Warned { payment_ref: payment_of(item, &provider_ref), kind: kind.into(), code: extra(item, code), answer_by: answer_by(item) }
         }
         "CANCELLATION"
         | "TECHNICAL_CANCEL"
@@ -1001,6 +1002,15 @@ mod tests {
         let ask = json!({ "eventCode": "REQUEST_FOR_INFORMATION", "pspReference": "D1", "originalReference": "R1", "paymentMethod": "visa", "amount": { "value": 100, "currency": "USD" },
             "success": "true", "additionalData": { "rfiReasonCode": "28", "defensePeriodEndsAt": "2026-05-06T22:09:50+02:00" } });
         assert!(matches!(about(&ask), About::Warned { answer_by: Some(at), .. } if at.to_rfc3339() == "2026-05-06T20:09:50+00:00"));
+        let disputed = |ends: &str| {
+            json!({ "eventCode": "CHARGEBACK", "pspReference": "D1", "originalReference": "R1", "paymentMethod": "visa", "amount": { "value": 100, "currency": "USD" }, "success": "true",
+                "additionalData": { "chargebackReasonCode": "10.4", "defensePeriodEndsAt": ends } })
+        };
+        assert!(
+            matches!(about(&disputed("2026-05-06T22:09:50+02:00")), About::Dispute { answer_by: Some(at), .. } if at.to_rfc3339() == "2026-05-06T20:09:50+00:00")
+        );
+        assert!(matches!(about(&disputed("")), About::Dispute { answer_by: None, .. }));
+        assert!(matches!(about(&back), About::Dispute { answer_by: None, .. }));
     }
 
     #[test]

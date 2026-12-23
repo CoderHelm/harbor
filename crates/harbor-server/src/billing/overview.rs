@@ -8,7 +8,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::failures::{self, COLLECTS_UNTIL, ReturnRate};
+use super::failures::{self, COLLECTS_UNTIL, ReturnRate, TO_ANSWER};
 use super::ledger::OWING;
 use super::matching::{LATE, MatchFind, USUAL};
 use super::runs::{RunFind, RunRow};
@@ -34,6 +34,8 @@ pub struct Waits {
     pub look: i64,
     /// Payments that wait until a person decides what follows.
     pub decide: i64,
+    /// Of these, the ones the bank takes an answer for during less than three more days.
+    pub answer_soon: i64,
     /// Payout lines and deposits that do not match.
     pub unmatched: i64,
     /// Taken this month, less what was given back.
@@ -94,6 +96,8 @@ async fn glances(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<
              + (SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = c.id AND r.state IN ('sent', 'unknown')) AS unanswered,
            (SELECT count(*) FROM billing.payment p WHERE p.club_id = c.id AND (p.look IS NOT NULL OR {COLLECTS_UNTIL} <= now())) AS look,
            (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = c.id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop')) AS decide,
+           (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = c.id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop')
+              AND f.answer_by > now() AND f.answer_by < now() + interval '3 days' AND {TO_ANSWER}) AS answer_soon,
            (SELECT count(*) FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
               WHERE v.club_id = c.id AND l.problem IS NOT NULL AND l.settled_by IS NULL) + (SELECT count(*) FROM billing.deposit WHERE club_id = c.id AND state = 'waiting') AS unmatched,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line

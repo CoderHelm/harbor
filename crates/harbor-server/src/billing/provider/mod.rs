@@ -349,6 +349,9 @@ pub enum About {
         reason: Option<String>,
         #[serde(default)]
         code: Option<String>,
+        /// Until when the provider takes an answer, if it says so.
+        #[serde(default)]
+        answer_by: Option<DateTime<Utc>>,
     },
     /// The payer or the bank questions a payment, and no money has left yet.
     Warned {

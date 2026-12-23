@@ -421,34 +421,7 @@ impl Stripe<'_> {
                 (Answer::Refund(outcome), Some(provider_ref)) => About::Refund { reference: our(object, "harbor_refund"), provider_ref, outcome },
                 _ => About::Unknown,
             },
-            "charge.dispute.created" | "charge.dispute.closed" => {
-                let state = match text(object, "/status").as_deref() {
-                    Some("won" | "warning_closed" | "prevented") => "won",
-                    Some("lost") => "lost",
-                    // A warning takes no money yet.
-                    Some("warning_needs_response" | "warning_under_review") => {
-                        let answer_by = object.pointer("/evidence_details/due_by").and_then(Value::as_i64).and_then(|t| chrono::DateTime::from_timestamp(t, 0));
-                        return Ok(text(object, "/payment_intent").map_or(About::Unknown, |payment_ref| About::Warned {
-                            payment_ref,
-                            kind: "inquiry".into(),
-                            code: text(object, "/reason"),
-                            answer_by,
-                        }));
-                    }
-                    _ => "open",
-                };
-                match (text(object, "/payment_intent"), text(object, "/id"), object.get("amount").and_then(Value::as_i64)) {
-                    (Some(payment_ref), Some(provider_ref), Some(amount_minor)) => About::Dispute {
-                        payment_ref,
-                        provider_ref,
-                        amount_minor,
-                        state: state.into(),
-                        reason: text(object, "/reason").map(|r| r.replace('_', " ")),
-                        code: text(object, "/reason"),
-                    },
-                    _ => About::Unknown,
-                }
-            }
+            "charge.dispute.created" | "charge.dispute.updated" | "charge.dispute.closed" => dispute(object),
             "checkout.session.completed" if text(object, "/mode").as_deref() == Some("setup") => self.stored(object).await?,
             "payout.paid" => About::PayoutReady,
             // Each of these comes beside one that Harbor reads, or moves no money.
@@ -459,7 +432,6 @@ impl Stripe<'_> {
             | "charge.updated"
             | "charge.refunded"
             | "charge.refund.updated"
-            | "charge.dispute.updated"
             | "charge.dispute.funds_withdrawn"
             | "charge.dispute.funds_reinstated"
             | "payment_intent.created"
@@ -471,6 +443,26 @@ impl Stripe<'_> {
             _ if ["checkout.session.", "setup_intent.", "customer."].iter().any(|k| kind.starts_with(k)) => About::Other,
             _ => About::Unknown,
         })
+    }
+}
+
+fn dispute(object: &Value) -> About {
+    let Some(payment_ref) = text(object, "/payment_intent") else { return About::Unknown };
+    // Stripe writes 0 when the bank takes no answer.
+    let answer_by = object.pointer("/evidence_details/due_by").and_then(Value::as_i64).filter(|t| *t > 0).and_then(|t| DateTime::from_timestamp(t, 0));
+    let code = text(object, "/reason");
+    let state = match text(object, "/status").as_deref() {
+        Some("won" | "warning_closed" | "prevented") => "won",
+        Some("lost") => "lost",
+        // A warning takes no money yet.
+        Some("warning_needs_response" | "warning_under_review") => return About::Warned { payment_ref, kind: "inquiry".into(), code, answer_by },
+        _ => "open",
+    };
+    match (text(object, "/id"), object.get("amount").and_then(Value::as_i64)) {
+        (Some(provider_ref), Some(amount_minor)) => {
+            About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason: code.as_ref().map(|r| r.replace('_', " ")), code, answer_by }
+        }
+        _ => About::Unknown,
     }
 }
 
@@ -700,6 +692,21 @@ mod tests {
         assert!(!signed(&header, body, "whsec_x", 1_700_000_400));
         assert!(!signed(&header, body, "", 1_700_000_100));
         assert!(!signed("", body, "whsec_x", 1_700_000_100));
+    }
+
+    #[tokio::test]
+    async fn a_dispute_says_until_when_it_can_be_answered() {
+        let files = Files::Folder(std::env::temp_dir());
+        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files };
+        let object = |status: &str, due_by: Value| json!({ "id": "du_1", "payment_intent": "pi_1", "amount": 1000, "reason": "general", "status": status, "evidence_details": { "due_by": due_by, "submission_count": 0 } });
+        for kind in ["charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed"] {
+            for (due_by, day) in [(json!(1_682_294_399), DateTime::from_timestamp(1_682_294_399, 0)), (json!(0), None), (Value::Null, None)] {
+                let heard = stripe.about(kind, &object("needs_response", due_by.clone())).await.unwrap();
+                assert!(matches!(&heard, About::Dispute { state, answer_by, .. } if state == "open" && *answer_by == day), "{kind} {due_by}: {heard:?}");
+                let asked = stripe.about(kind, &object("warning_needs_response", due_by.clone())).await.unwrap();
+                assert!(matches!(&asked, About::Warned { answer_by, .. } if *answer_by == day), "{kind} {due_by}: {asked:?}");
+            }
+        }
     }
 
     #[test]

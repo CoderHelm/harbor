@@ -6,6 +6,7 @@ mod common;
 
 use axum::http::StatusCode;
 use billing_help::{THE_PAYMENT, World, dispute, month, paid, payer_first, world};
+use chrono::{DateTime, Duration, Utc};
 use common::app;
 use harbor::billing::provider::{About, NOT_COLLECTED, Outcome, Payout, PayoutLine, RefundOutcome};
 use harbor::billing::{self, debts, failures, matching};
@@ -23,7 +24,7 @@ fn no(payment: Uuid, code: &str) -> About {
 
 fn returned(payment: Uuid, code: &str) -> About {
     let About::Dispute { payment_ref, provider_ref, amount_minor, reason, .. } = dispute(payment, PRICE, "lost") else { unreachable!() };
-    About::Dispute { payment_ref, provider_ref, amount_minor, state: "lost".into(), reason, code: Some(code.into()) }
+    About::Dispute { payment_ref, provider_ref, amount_minor, state: "lost".into(), reason, code: Some(code.into()), answer_by: None }
 }
 
 /// Lets days go by for every open debt, and does the daily work twice.
@@ -386,6 +387,94 @@ async fn nothing_is_charged_by_itself_from_the_moment_a_payment_is_questioned(po
         assert_eq!(tries(&w, 0).await, if state == "won" { 2 } else { 1 }, "{state}");
         w.sound().await;
     }
+}
+
+/// A dispute that can be answered until `days` from now, if the provider says so.
+fn until(payment: Uuid, state: &str, days: Option<i64>) -> About {
+    let About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code, .. } = dispute(payment, PRICE, state) else { unreachable!() };
+    About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code, answer_by: days.map(in_days) }
+}
+
+/// Whole seconds, as providers write it.
+fn in_days(days: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp((Utc::now() + Duration::days(days)).timestamp(), 0).unwrap()
+}
+
+/// Until when a payment can be answered, whether the bank waits for it, and how many must be answered soon.
+async fn answer(w: &World, payment: Uuid) -> (Option<i64>, bool, i64) {
+    let list = w.get(&format!("/v1/billing/failures?payment_id={payment}")).await;
+    let days = list[0]["answer_by"].as_str().map(|t| (t.parse::<DateTime<Utc>>().unwrap() - Utc::now() + Duration::hours(1)).num_days());
+    let soon = w.get(&format!("/v1/billing?club_id={}", w.club)).await["answer_soon"].as_i64().unwrap();
+    assert_eq!(w.get("/v1/billing/clubs").await[0]["answer_soon"], soon);
+    (days, list[0]["to_answer"].as_bool().unwrap(), soon)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_last_day_to_answer_a_dispute_is_shown_and_counted_when_it_is_near(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let payment = w.last(0).await.0;
+    // What came, and what is known after it.
+    for (n, (state, days, known)) in [
+        ("open", Some(9), (Some(9), true, 0)),
+        ("open", None, (Some(9), true, 0)),
+        ("open", Some(2), (Some(2), true, 1)),
+        ("open", Some(12), (Some(12), true, 0)),
+        ("open", Some(1), (Some(1), true, 1)),
+        ("lost", None, (None, false, 0)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(w.notice(until(payment, state, days), &format!("{n}")).await, StatusCode::OK);
+        assert_eq!(answer(&w, payment).await, known, "{n}");
+    }
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_hourly_work_reads_the_last_day_to_answer_a_dispute(pool: PgPool) {
+    let w = no_answer(pool, 2).await;
+    let provider = w.provider().await.0;
+    for (n, days) in [(0, Some(2)), (1, None)] {
+        let payment = w.last(n).await.0;
+        assert_eq!(w.notice(paid(payment, PRICE), &format!("paid {n}")).await, StatusCode::OK);
+        let mut about = serde_json::to_value(until(payment, "open", days)).unwrap();
+        // An earlier version kept notices without the day.
+        if days.is_none() {
+            about.as_object_mut().unwrap().values_mut().next().unwrap().as_object_mut().unwrap().remove("answer_by").unwrap();
+        }
+        sqlx::query("INSERT INTO billing.provider_notice (provider_account_id, notice_id, kind, outcome, about) VALUES ($1, $2, 'test', 'waiting', $3)")
+            .bind(provider)
+            .bind(format!("left {n}"))
+            .bind(about)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    billing::daily(&w.app).await;
+    assert_eq!(answer(&w, w.last(0).await.0).await, (Some(2), true, 1));
+    assert_eq!(answer(&w, w.last(1).await.0).await, (None, true, 1));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_day_of_a_question_holds_for_the_dispute_that_follows_unless_it_is_over(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    w.billed().await;
+    for (n, asked, known) in [(0, 2, Some(2)), (1, -1, None)] {
+        let payment = w.last(n).await.0;
+        let ask =
+            |days: i64| About::Warned { payment_ref: format!("demo_{}", payment.simple()), kind: "inquiry".into(), code: None, answer_by: Some(in_days(days)) };
+        assert_eq!(w.notice(ask(8), &format!("asked {n}")).await, StatusCode::OK);
+        assert_eq!(answer(&w, payment).await.0, Some(8));
+        assert_eq!(w.notice(ask(asked), &format!("changed {n}")).await, StatusCode::OK);
+        assert_eq!(w.text("SELECT action FROM platform.audit_log WHERE action = 'payment.questioned' AND $1::uuid IS NOT NULL").await.len(), n + 1);
+        assert_eq!(w.notice(until(payment, "open", None), &format!("disputed {n}")).await, StatusCode::OK);
+        let (day, waits, _) = answer(&w, payment).await;
+        assert_eq!((day, waits), (known, true));
+    }
+    w.sound().await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -816,8 +905,15 @@ async fn a_dispute_about_an_old_payment_takes_the_payer_first(pool: PgPool) {
     .fetch_one(&w.pool)
     .await
     .unwrap();
-    let about =
-        About::Dispute { payment_ref: "old_1".into(), provider_ref: "dp_old".into(), amount_minor: PRICE, state: "open".into(), reason: None, code: None };
+    let about = About::Dispute {
+        payment_ref: "old_1".into(),
+        provider_ref: "dp_old".into(),
+        amount_minor: PRICE,
+        state: "open".into(),
+        reason: None,
+        code: None,
+        answer_by: None,
+    };
     let the_old_one = "SELECT 1 FROM billing.old_payment WHERE id = $1 FOR UPDATE NOWAIT";
     assert_eq!(payer_first(&w.pool, w.accounts[0], the_old_one, old, w.notice(about, "disputed")).await, StatusCode::OK);
     assert_eq!(w.text("SELECT d.state FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.club_id = $1").await, ["open"]);
@@ -836,10 +932,11 @@ fn news(payment: Uuid, what: &str, by_our_name: bool) -> About {
             state: "open".into(),
             reason: None,
             code: Some("capture_failed".into()),
+            answer_by: None,
         },
         _ => {
-            let About::Dispute { provider_ref, amount_minor, state, reason, code, .. } = dispute(payment, PRICE, "open") else { unreachable!() };
-            About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code }
+            let About::Dispute { provider_ref, amount_minor, state, reason, code, answer_by, .. } = dispute(payment, PRICE, "open") else { unreachable!() };
+            About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code, answer_by }
         }
     }
 }
@@ -951,8 +1048,15 @@ async fn the_daily_work_hears_what_was_left_waiting_and_counts_it_once(pool: PgP
     assert_eq!(w.notice(news(open, "disputed", false), "early").await, StatusCode::OK);
     // This one names only the dispute it goes on with.
     let dispute_ref = format!("dp_{}", w.last(1).await.0.simple());
-    let won =
-        About::Dispute { payment_ref: dispute_ref.clone(), provider_ref: dispute_ref, amount_minor: PRICE, state: "won".into(), reason: None, code: None };
+    let won = About::Dispute {
+        payment_ref: dispute_ref.clone(),
+        provider_ref: dispute_ref,
+        amount_minor: PRICE,
+        state: "won".into(),
+        reason: None,
+        code: None,
+        answer_by: None,
+    };
     sqlx::query(keep).bind(provider).bind("won").bind(serde_json::to_value(won).unwrap()).execute(&w.pool).await.unwrap();
     // An earlier system took this one, and may have settled it since. A person decides.
     let theirs = w.last(4).await.0;

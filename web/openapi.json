@@ -23660,6 +23660,7 @@
           "code",
           "cause",
           "next",
+          "to_answer",
           "happened_at",
           "held",
           "to_say"
@@ -23748,6 +23749,10 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "to_answer": {
+            "type": "boolean",
+            "description": "Whether the bank waits for an answer. Without `answer_by`, the provider has not said until when."
           },
           "to_say": {
             "type": "string",
@@ -39524,11 +39529,17 @@
           "unanswered",
           "look",
           "decide",
+          "answer_soon",
           "unmatched",
           "collected_minor",
           "on_the_way_minor"
         ],
         "properties": {
+          "answer_soon": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of these, the ones the bank takes an answer for during less than three more days."
+          },
           "collected_minor": {
             "type": "integer",
             "format": "int64",

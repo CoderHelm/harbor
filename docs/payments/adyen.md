@@ -84,7 +84,7 @@ A notice Harbor does not know is kept. It is listed under **Billing**, **Owed**,
 | **Refund** | Adyen first says only that it has the request. The refund counts once the `REFUND` notice arrives |
 | **Notices** | The signature is checked over Adyen's eight fields before anything is read. A copy counts once, and any order works |
 | **Payments that fail** | [What follows from each reason](when-a-payment-fails.md) is the same for every provider |
-| **Disputes** | A chargeback on a card opens a dispute. A bank debit that the bank takes back is final |
+| **Disputes** | A chargeback on a card opens a dispute. A bank debit that the bank takes back is final. The last day to answer is read from `defensePeriodEndsAt`, in the chargeback or in the announcement before it. When neither has it, Harbor says that the day was not reported |
 | **Replaced cards** | When a card network sends new details, Harbor reads the stored card at Adyen again and keeps it as the same card. When it says that the card was closed, Harbor charges it no more |
 | **New bank details** | Harbor asks for the account to be added again. The new number in the notice is not kept |
 | **Payouts** | The settlement details report is fetched when its notice arrives, from Adyen's report address and for your account only. Each batch is one payout |
@@ -123,6 +123,7 @@ Adyen's documentation does not answer these. Harbor assumes the worst in each ca
 | Pay by bank debit on a link, and see when it goes from `paymentPending` to `completed` | It can take days, and nothing else is charged meanwhile |
 | Ask for a link that ends within minutes | The shortest time is not known, so Harbor asks for the usual 24 hours and closes the link itself |
 | Make a link with the key you use for charges | The key may need one more role |
+| Dispute a test payment, with and without an announcement before it, and look for `defensePeriodEndsAt` in the notices | It can be missing. The payment then says that the last day was not reported |
 | Ask for a charge with a wrong key, a wrong merchant account and a removed card, and look under Transactions each time | The answers 400, 401, 403, 404 and 422 mean that no money moved, except with the error code 704 or the header `transient-error: true`. After any other error nobody knows |
 | Send a second charge with the same `idempotency-key` and another amount | Adyen's pages do not say what it answers. The error code 704 means that an earlier request with this key arrived, so nobody knows what became of it |
 | End a payment at a reader with a refused card, a cancel and a pulled plug, and look under Transactions each time | The result `Failure` for the payment means that it was not approved and no money moved |

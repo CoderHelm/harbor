@@ -962,7 +962,15 @@ async fn a_refund_of_what_was_taken_back_is_only_looked_for(pool: PgPool) {
         b.files().remove(&key).await.unwrap();
         let payment_ref: String =
             sqlx::query_scalar("SELECT provider_ref FROM billing.payment WHERE id = $1").bind(payment).fetch_one(&b.w.pool).await.unwrap();
-        let about = About::Dispute { payment_ref, provider_ref: format!("dp_{n}"), amount_minor: OWED, state: "lost".into(), reason: None, code: None };
+        let about = About::Dispute {
+            payment_ref,
+            provider_ref: format!("dp_{n}"),
+            amount_minor: OWED,
+            state: "lost".into(),
+            reason: None,
+            code: None,
+            answer_by: None,
+        };
         let notice = Notice { id: format!("evt_{n}"), kind: "charge.dispute.closed".into(), about, seen: Default::default() };
         let ask = Ask { what: What::Notice { headers: HashMap::new(), body: String::new() }, ..question(&b, "charge").await };
         heard(&b.w.app, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
@@ -1477,7 +1485,15 @@ impl Crossing {
                 let (payment, _, key) = b.refunded().await;
                 let state = if matches!(news, News::TakenBack) { "lost" } else { "open" };
                 let payment_ref = b.fake.taken().remove(0).psp;
-                let about = About::Dispute { payment_ref, provider_ref: "DIS1".into(), amount_minor: OWED, state: state.into(), reason: None, code: None };
+                let about = About::Dispute {
+                    payment_ref,
+                    provider_ref: "DIS1".into(),
+                    amount_minor: OWED,
+                    state: state.into(),
+                    reason: None,
+                    code: None,
+                    answer_by: None,
+                };
                 (payment, key, about)
             }
             News::Questioned => {

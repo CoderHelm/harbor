@@ -1201,6 +1201,7 @@ async fn a_payout_alone_tells_what_did_not_come(pool: PgPool) {
                 state: "open".into(),
                 reason: None,
                 code: Some("capture_failed".into()),
+                answer_by: None,
             };
             assert_eq!(w.notice(not_come, "not come").await, StatusCode::OK);
             let outcome = RefundOutcome::Failed { provider_ref: None, why: "The card is closed.".into() };
