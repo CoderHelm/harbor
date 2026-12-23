@@ -2,7 +2,7 @@
 
 Harbor is one program. You can install it in your own AWS account, or have your organization on a server that somebody else runs. Both do the same work, and you can move from one to the other.
 
-> **Hosted Harbor is not open yet.** This page says how it works, so that you can check it before it is.
+If you want your club on our servers, [tell us on GitHub](https://github.com/CoderHelm/harbor/issues/new?title=Hosting). That page is public, so write no names of members.
 
 | | Hosted | In your own account |
 | --- | --- | --- |
