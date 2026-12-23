@@ -94,8 +94,8 @@ export const weekdayDate = (text: string) => `${weekday.format(day(text))}, ${da
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 export const clock = (text: string) => time.format(new Date(text));
 
-/** Today where this device is, as 2030-01-31. A club's own day comes from the server. */
-export const today = () => dayOf(new Date().toISOString());
+/** Today as 2030-01-31, in a club's time zone, or without one where this device is. */
+export const today = (timeZone?: string) => (timeZone ? new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone }).format(new Date()) : dayOf(new Date().toISOString()));
 /** The day a moment falls on, on this device. */
 export const dayOf = (moment: string) => {
   const d = new Date(moment);
