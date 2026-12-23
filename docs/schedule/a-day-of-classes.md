@@ -5,7 +5,7 @@ who: Any role that can see the schedule. To change it, one such as Schedule mana
 also: timetable calendar class session move cancel drag week
 ---
 
-# See and change a day of classes
+# Manage a day of classes
 
 **Schedule** opens on today. Each line is a class, with its coach, its room and how many places are taken.
 
@@ -38,6 +38,6 @@ In the week you can also drag a class to another time. If people are booked, Har
 
 Everybody loses their place, and sessions used from a pack come back. **Harbor sends no message.** Call or write to the people yourself.
 
-## What can go wrong
+## Troubleshooting
 
 A room cannot hold two classes at one time, and a coach cannot be in two places. If you try, Harbor names the other class and saves nothing. Choose another time, room or coach.

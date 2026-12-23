@@ -115,7 +115,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
       <Decision payment={p.id} />
       <Wrong error={again.error ?? looked.error} />
       {madeOf.length > 0 && p.state === "paid" && <div className="part"><h3>What it paid</h3><Sum lines={madeOf} total={["Total", money(p.taken_minor ?? 0, c)]} /></div>}
-      {p.refunds.length > 0 && <div className="part"><h3>Given back</h3><Facts rows={p.refunds.map((r) => [date(dayOf(r.created_at)), <>{money(r.amount_minor, c)}{r.state === "failed" ? <small className="problem">{r.failure ?? "It did not go through"}</small> : r.state !== "done" && <small>On its way</small>}<small>{r.reason}{r.by && `, ${r.by}`}</small></>])} /></div>}
+      {p.refunds.length > 0 && <div className="part"><h3>Given back</h3><Facts rows={p.refunds.map((r) => [date(dayOf(r.created_at)), <>{money(r.amount_minor, c)}{r.state === "failed" || r.failure ? <small className="problem">{r.failure ?? "It did not go through"}</small> : r.state !== "done" && <small>On its way</small>}<small>{r.reason}{r.by && `, ${r.by}`}</small></>])} /></div>}
       {p.disputes.length > 0 && <div className="part"><h3>{p.collects_until ? "Not collected so far" : "Disputed"}</h3><Facts rows={p.disputes.map((d) => [date(dayOf(d.created_at)), <>{money(d.amount_minor, c)}<small>{{ open: p.collects_until ? "Nobody knows yet" : "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
       {lettingGo && open && <LetGo payment={p} onClose={() => setLettingGo(false)} />}
       {refunding && writes && p.state === "paid" && left > 0 && <Refund payment={p} left={left} first={refund} onClose={() => setRefunding(false)} />}
@@ -138,7 +138,7 @@ function LetGo({ payment: p, onClose }: { payment: Payment; onClose: () => void 
           <Choose label="At the provider" value={there ? "there" : "gone"} onChange={(e) => setThere(e.target.value === "there")}><option value="gone">It is not there</option><option value="there">I found it</option></Choose>
         </>}
         {there ? !p.found_ref && <Field label="The provider's number for it" value={number} onChange={(e) => setNumber(e.target.value)} error={wrong(found.error, "provider_ref")} hint="Harbor waits for the provider's notice and charges nothing else until then." /> : <>
-          {!took && <p className="quiet">If {sum} was paid there and you let go, {payer} can be charged a second time. Harbor charges {payer} nothing by itself until somebody allows it.</p>}
+          {!took && <p className="quiet">If {sum} was paid there and you let go, {payer} can be charged a second time. Harbor charges {payer} nothing by itself until somebody allows it. If the provider still sends its notice later, the payment counts.</p>}
           <Tick label={took ? "I gave it back at the provider" : "I looked at the provider, and it was not paid"} checked={looked} onChange={(e) => setLooked(e.target.checked)} />
           {(silent || anyway) && <><p className="problem">{silent ?? "The card reader gave no answer."}</p><Tick label="Let go without an answer from the card reader" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} /></>}
         </>}

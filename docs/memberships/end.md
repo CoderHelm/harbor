@@ -18,7 +18,7 @@ The membership ends on the day you choose. Harbor fills in the first day the ter
 
 Until the last day comes, press **Undo** beside it on the person's page to take it back.
 
-## If the member agreed to stay longer
+## End a membership early
 
 Under **How** there are more ways when they apply:
 
@@ -27,7 +27,7 @@ Under **How** there are more ways when they apply:
 
 A membership that has not started yet can be called off. Nothing is owed.
 
-## What can go wrong
+## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |

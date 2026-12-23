@@ -1,18 +1,5 @@
-// The site works without this file. It adds the theme button, copy buttons, search and where you are on the page.
-const root = document.documentElement, dark = matchMedia("(prefers-color-scheme: dark)");
+// The site works without this file. It adds copy buttons, search and where you are on the page.
 const make = (tag, props = {}, ...inside) => { const el = Object.assign(document.createElement(tag), props); el.append(...inside); return el; };
-
-const button = document.querySelector(".theme");
-const isDark = () => (root.dataset.theme ? root.dataset.theme === "dark" : dark.matches);
-const say = () => (button.textContent = isDark() ? "Light" : "Dark");
-button.hidden = false;
-say();
-dark.addEventListener("change", say);
-button.addEventListener("click", () => {
-  root.dataset.theme = isDark() ? "light" : "dark";
-  try { localStorage.setItem("theme", root.dataset.theme); } catch { /* storage can be off */ }
-  say();
-});
 
 for (const box of document.querySelectorAll("[data-copy]")) {
   const copy = make("button", { type: "button", className: "copy", textContent: "Copy" });
@@ -64,7 +51,7 @@ try { const kept = localStorage.getItem("tab"); if (kept) choose(kept); } catch 
 // A picture opens larger. Without this script it is a link to the picture.
 const shots = document.querySelectorAll("a.shot");
 if (shots.length) {
-  const large = make("img", {}), larger = make("dialog", { className: "larger" }, make("button", { type: "button", className: "pill", textContent: "Close" }), large);
+  const large = make("img", {}), larger = make("dialog", { className: "larger" }, make("button", { type: "button", className: "button", textContent: "Close" }), large);
   larger.setAttribute("aria-label", "Picture");
   larger.addEventListener("click", () => larger.close());
   document.body.append(larger);
@@ -112,12 +99,16 @@ if (links.size) {
   follow();
 }
 
+// A link to the reference as it was, such as /docs/api/people/#addPerson, leads to the page of that route.
+const part = decodeURIComponent(location.hash.slice(1));
+if (part && location.pathname.startsWith("/docs/api/") && !document.getElementById(part)) fetch("__MOVED__").then((r) => r.json()).then((all) => all[part] && location.replace(all[part]), () => {});
+
 const finds = [...document.querySelectorAll(".find")], box = document.querySelector("dialog.search");
 if (box) {
   const input = box.querySelector("input"), list = box.querySelector("ul"), count = box.querySelector(".count");
   let pages, same = [], at = -1;
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-  for (const f of finds) { f.hidden = false; f.querySelector("kbd").textContent = mac ? "⌘ K" : "Ctrl K"; }
+  for (const f of finds) { f.hidden = false; const key = f.querySelector("kbd"); if (key) key.textContent = mac ? "⌘ K" : "Ctrl K"; }
 
   const open = async () => {
     if (!box.open) box.showModal();
@@ -127,7 +118,9 @@ if (box) {
   };
   /** The word itself, and at a lower price what other people call the same thing. */
   const also = (word) => [word, ...new Set(same.filter((set) => set.some((w) => w === word || (word.length > 3 && (w.startsWith(word) || word.startsWith(w) && word.length - w.length < 4)))).flat())].filter((w, n) => !n || w !== word);
-  const score = ([, page, heading, text, more], wanted) => {
+  /** The guides and the reference tell of the same things. The side one reads now comes first. */
+  const inApi = (path) => path.startsWith("/docs/api/"), other = (href) => (inApi(href) === inApi(location.pathname) ? 1 : 0.5);
+  const score = ([href, page, heading, text, more], wanted) => {
     let total = 0;
     const p = page.toLowerCase(), h = heading.toLowerCase(), t = text.toLowerCase(), m = more.toLowerCase();
     for (const words of wanted) {
@@ -140,7 +133,7 @@ if (box) {
       if (!best) return 0;
       total += best;
     }
-    return total;
+    return total * other(href);
   };
   const marked = (text, words) => {
     const out = [], rule = new RegExp(`\\b(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
