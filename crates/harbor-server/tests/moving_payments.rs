@@ -2208,13 +2208,13 @@ impl FirstCards {
         let desk = common::with_person(&queue, billing_help::EVERYTHING).await;
         let payer: Uuid = sqlx::query_scalar("SELECT account_id FROM billing.payment_method").fetch_one(&m.pool).await.unwrap();
         let bill = json!({ "account_id": payer, "lines": [{ "description": "Locker", "amount_minor": 5_000 }] });
-        assert_eq!(desk.send("POST", "/v1/invoices", Some(bill)).await.status, StatusCode::CREATED);
+        assert_eq!(billing_help::send(&desk, "POST", "/v1/invoices", bill, None).await.status, StatusCode::CREATED);
         let pay = json!({ "account_id": payer, "amount_minor": 5_000, "how": "stored" });
         Self { m, queue, desk, pay }
     }
 
     async fn is_asked_for(&self) -> String {
-        let made = self.desk.send("POST", "/v1/payments", Some(self.pay.clone())).await;
+        let made = billing_help::send(&self.desk, "POST", "/v1/payments", self.pay.clone(), None).await;
         assert_eq!((made.status, made.body["state"].as_str()), (StatusCode::CREATED, Some("sent")), "{}", made.body);
         self.queue.files.list("payments/asks").await.unwrap().remove(0)
     }
@@ -2255,7 +2255,7 @@ async fn a_charge_is_not_repeated_once_cards_of_another_system_arrive(pool: PgPo
 async fn nothing_is_asked_for_after_cards_of_another_system_arrived(pool: PgPool) {
     let c = FirstCards::new(pool).await;
     c.cards_arrive().await;
-    let made = c.desk.send("POST", "/v1/payments", Some(c.pay.clone())).await;
+    let made = billing_help::send(&c.desk, "POST", "/v1/payments", c.pay.clone(), None).await;
     assert!(!made.status.is_success(), "{}", made.body);
     assert!(c.queue.files.list("payments/asks").await.unwrap().is_empty());
 }

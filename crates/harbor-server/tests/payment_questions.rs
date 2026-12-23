@@ -1353,6 +1353,8 @@ async fn regular_work_that_is_tried_again_charges_once(pool: PgPool) {
         (taken.len(), b.w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1").await)
     };
     common::age_bills(&b.w.pool, b.w.club, 40).await;
+    assert_eq!((harbor::billing::daily(&b.w.app).await, charges().await), (vec![], (0, 0)));
+    run(&b, "UPDATE billing.debt_case SET opened_on = opened_on - 3").await;
     // Nothing can be saved, so nothing is asked for in any of the three tries.
     run(&b, "CREATE FUNCTION no() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the disk is full'; END $$").await;
     run(&b, "CREATE CONSTRAINT TRIGGER no AFTER INSERT ON billing.payment DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION no()").await;
