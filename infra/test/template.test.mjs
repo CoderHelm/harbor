@@ -123,7 +123,7 @@ test("the limits AWS sets for policies are kept in every kind of install", () =>
 
 test("the web function can put a file in every folder it hands work over in", () => {
   const may = statements(t.Resources.ApiRole).filter((s) => [s.Action].flat().includes("s3:PutObject")).flatMap((s) => [s.Resource].flat()).map(text);
-  for (const folder of ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"]) assert.ok(may.some((r) => r.includes(`/${folder}/*`)), folder);
+  for (const folder of ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "payments/asks"]) assert.ok(may.some((r) => r.includes(`/${folder}/*`)), folder);
 });
 
 test("the worker can send the payments of a monthly run and take in the answers", () => {

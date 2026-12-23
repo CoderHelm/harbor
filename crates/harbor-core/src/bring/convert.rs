@@ -157,6 +157,7 @@ pub fn convert(tables: &[Table], recipe: &Recipe, today: NaiveDate) -> Converted
         Subject::Payers,
         Subject::PriceChanges,
         Subject::Freezes,
+        Subject::Payers,
         Subject::PaymentMethods,
         Subject::Balances,
         Subject::Invoices,

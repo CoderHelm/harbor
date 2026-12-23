@@ -205,11 +205,15 @@ enum Import {
     },
 }
 
+/// Reads other systems. `local` lets it reach a database on this machine or in its network.
+fn reader_of(store: &Store, local: bool) -> Outside {
+    Outside::new(Keep::Folder(store.files.join("secrets/connections")), store.files.join("reading/work"), local)
+}
+
 async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
     let pool = db::connect(store.database_url.parse().context("DATABASE_URL is not a PostgreSQL address")?, 10).await?;
     // Secrets stay beside the files, and never among what can be downloaded.
     let directory = Directory::new(Keep::Folder(store.files.join("secrets")), Accounts::None, None, true)?;
-    let reader = Outside::new(Keep::Folder(store.files.join("secrets/connections")), store.files.join("reading/work"), true);
     let sign_in = Install { links: true, ..Install::default() };
     Ok(App {
         pool,
@@ -218,7 +222,7 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
         secure_cookie: false,
         sign_in: Arc::new(sign_in),
         directory: Some(Arc::new(directory)),
-        reader: Some(Arc::new(reader)),
+        reader: Some(Arc::new(reader_of(store, true))),
         reads_from: None,
         may_call: Arc::default(),
         address: None,
@@ -268,11 +272,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 return serve_teams(app, &store, &base, sign_up, &listen).await;
             }
             // A load cut off by a stop carries on where it was.
-            let left: Vec<(uuid::Uuid, String)> =
-                sqlx::query_as("SELECT id, state FROM platform.import_batch WHERE state IN ('checking', 'loading')").fetch_all(&app.pool).await?;
-            for (id, state) in left {
-                app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
-            }
+            harbor::imports::take_up(&app, std::time::Duration::ZERO).await?;
             let turns: Vec<uuid::Uuid> =
                 sqlx::query_scalar("SELECT id FROM platform.move_turn WHERE state IN ('switching', 'returning')").fetch_all(&app.pool).await?;
             for id in turns {
@@ -426,7 +426,9 @@ async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn teams_of(app: App, store: &Store, base: &str, terms: Option<String>) -> anyhow::Result<Arc<Teams>> {
+fn teams_of(mut app: App, store: &Store, base: &str, terms: Option<String>) -> anyhow::Result<Arc<Teams>> {
+    // Whoever makes a team may not reach what is on this machine or in its network.
+    app.reader = Some(Arc::new(reader_of(store, false)));
     // What the passwords of the teams' database users are worked out from. Only this server can read it.
     let (folder, kept) = (store.files.join("secrets"), store.files.join("secrets/team-logins"));
     if !kept.exists() {
@@ -456,6 +458,7 @@ fn teams_of(app: App, store: &Store, base: &str, terms: Option<String>) -> anyho
 }
 
 async fn serve_teams(app: App, store: &Store, base: &str, terms: Option<String>, listen: &str) -> anyhow::Result<()> {
+    reader_of(store, false).clean()?;
     let teams = teams_of(app, store, base, terms)?;
     teams.update_all(&db::MIGRATIONS, None, true).await?;
     teams.keep().await?;

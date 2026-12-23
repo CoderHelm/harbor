@@ -85,8 +85,9 @@ enum Went {
 }
 
 impl Asked<'_> {
-    /// Reads and says what was found, or that there is more. With a source, what came is left as a delivery of it.
-    pub async fn answer(&self, files: &Files, key: &Secret, source: Option<&str>) -> anyhow::Result<Result<(Option<AppFound>, bool), Stop>> {
+    /// Reads and says what was found, or that there is more. With a source, what came is left as a delivery of it,
+    /// and its files are named.
+    pub async fn answer(&self, files: &Files, key: &Secret, source: Option<&str>) -> anyhow::Result<Result<(Option<AppFound>, bool, Vec<String>), Stop>> {
         let recorded = recorded(&self.it.about().code)?;
         let mut wire = match way(self.it, self.settings, key, &recorded) {
             Ok(wire) => wire,
@@ -94,7 +95,7 @@ impl Asked<'_> {
         };
         let (at, whole, so_far) = match self.read(files, &mut *wire).await? {
             Ok(Went::Done { at, whole, so_far }) => (at, whole, so_far),
-            Ok(Went::More) => return Ok(Ok((None, true))),
+            Ok(Went::More) => return Ok(Ok((None, true, Vec::new()))),
             Err(stop) => return Ok(Err(stop)),
         };
         let rows = so_far.counts();
@@ -103,10 +104,11 @@ impl Asked<'_> {
             Err(stop) => return Ok(Err(stop)),
         };
         let found = found(at, whole, &folder, rows)?;
-        if let Some(source) = source {
-            deliver(files, source, at, whole, folder).await?;
-        }
-        Ok(Ok((Some(found), false)))
+        let left = match source {
+            Some(source) => deliver(files, source, at, whole, folder).await?,
+            None => Vec::new(),
+        };
+        Ok(Ok((Some(found), false, left)))
     }
 
     async fn read(&self, files: &Files, wire: &mut dyn Wire) -> anyhow::Result<Result<Went, Stop>> {
@@ -177,13 +179,16 @@ fn in_words(p: &Problem) -> String {
     format!("{what}: {}", if no_day { "The app does not say until which day this is paid." } else { &p.message })
 }
 
-async fn deliver(files: &Files, source: &str, at: DateTime<Utc>, whole: bool, folder: Folder) -> anyhow::Result<()> {
+async fn deliver(files: &Files, source: &str, at: DateTime<Utc>, whole: bool, folder: Folder) -> anyhow::Result<Vec<String>> {
     let name = format!("{}-{}", at.format("%Y%m%dT%H%M%S%3fZ"), Uuid::new_v4().simple());
-    let names: Vec<String> = folder.keys().cloned().collect();
+    let mut left = Vec::new();
     for (file, bytes) in folder {
-        files.put(&feeds::key(source, &name, &file), bytes).await?;
+        let key = feeds::key(source, &name, &file);
+        files.put(&key, bytes).await?;
+        left.push(key);
     }
-    feeds::ready(files, source, &name, names, &Ready { whole, taken_at: Some(at), refreshed: false }).await
+    left.push(feeds::ready(files, source, &name, &Ready { whole, taken_at: Some(at), refreshed: false }).await?);
+    Ok(left)
 }
 
 /// What is left for pages, when a read has `time` for everything.

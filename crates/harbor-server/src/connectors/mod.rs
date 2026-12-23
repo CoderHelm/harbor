@@ -228,7 +228,8 @@ pub async fn settle(app: &App) -> Result<bool> {
         let mut tx = app.pool.begin().await?;
         let was: Option<(bool, bool)> = sqlx::query_as(
             "UPDATE platform.app_connection SET asked = NULL, asked_at = NULL, problem = $3, keeps = keeps AND NOT $4,
-               found = CASE WHEN trial AND NOT $6 THEN $5 ELSE found END, read_at = CASE WHEN trial OR $6 THEN read_at ELSE now() END
+               found = CASE WHEN trial AND NOT $6 THEN $5 ELSE found END, read_at = CASE WHEN trial OR $6 THEN read_at ELSE now() END,
+               brought = CASE WHEN $8 THEN brought || $7 ELSE brought END
              WHERE id = $1 AND asked = $2 RETURNING trial, keeps",
         )
         .bind(id)
@@ -237,6 +238,8 @@ pub async fn settle(app: &App) -> Result<bool> {
         .bind(pause)
         .bind(answer.in_app.as_ref().map(|f| json!(f)))
         .bind(more)
+        .bind(&answer.left)
+        .bind(app.team.is_some())
         .fetch_optional(&mut *tx)
         .await?;
         let next = match was {

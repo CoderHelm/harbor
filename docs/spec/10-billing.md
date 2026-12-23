@@ -309,5 +309,5 @@ Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Who
 ## Limits
 
 - The price of leaving early is not a day. When it was billed and is called off afterwards, a person gives it back.
-- The import and export files hold balances, stored ways to pay, companies and who shares a bill. Invoices and payments from before come in to be looked at and change no balance. The files do not hold gift cards or credit given in Harbor.
+- The import and export files hold balances and stored ways to pay. They hold companies and who shares a bill. Invoices and payments from before come in to be looked at and change no balance. The files do not hold gift cards or credit given in Harbor.
 - Tax is worked out from the club's own rates. There is no link to a tax service.

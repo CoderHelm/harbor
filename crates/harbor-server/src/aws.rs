@@ -116,7 +116,7 @@ fn may_write(kind: &str) -> bool {
 
 fn only_its_own(bucket: &str, team: uuid::Uuid) -> Value {
     let place = |kind: &str| match kind {
-        "directory/public" => format!("arn:aws:s3:::{bucket}/{kind}/{team}.json"),
+        "directory/public" | "reading/public" => format!("arn:aws:s3:::{bucket}/{kind}/{team}.json"),
         _ => format!("arn:aws:s3:::{bucket}/{kind}/{team}/*"),
     };
     // The directory function and the reader write the answers, and nobody else may answer for them. Each place

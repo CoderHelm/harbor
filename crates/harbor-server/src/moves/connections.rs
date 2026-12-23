@@ -20,7 +20,7 @@ use crate::change::{Answer, audit, begin_change, expected_version};
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::providers::when_ready;
-use crate::reader::outside::{self, FoundThere, Place, Question};
+use crate::reader::outside::{self, Place, Question, WhatWasRead};
 
 /// Written by the updater function.
 const STATUS: &str = "updates/status.json";
@@ -43,7 +43,7 @@ pub struct Connection {
     pub proposed: Option<String>,
     /// What the last trial found. Nothing of it was kept.
     #[sqlx(json(nullable))]
-    pub found: Option<FoundThere>,
+    pub found: Option<WhatWasRead>,
     /// The user could change data there, though Harbor only reads. Null when Harbor could not tell.
     pub may_write: Option<bool>,
     /// `trying`, `reading` or `quiet`.
@@ -133,7 +133,8 @@ pub async fn settle(app: &App) -> Result<bool> {
         let trial: Option<bool> = sqlx::query_scalar(
             "UPDATE platform.connection SET asked = NULL, asked_at = NULL, problem = $3, keeps = keeps AND NOT $4, proposed = coalesce($5, proposed),
                found = CASE WHEN trial THEN $6 ELSE found END, read_at = CASE WHEN trial THEN read_at ELSE now() END,
-               may_write = CASE WHEN trial AND $3::text IS NULL THEN $7 ELSE coalesce($7, may_write) END WHERE id = $1 AND asked = $2 RETURNING trial",
+               may_write = CASE WHEN trial AND $3::text IS NULL THEN $7 ELSE coalesce($7, may_write) END,
+               brought = CASE WHEN $9 THEN brought || $8 ELSE brought END WHERE id = $1 AND asked = $2 RETURNING trial",
         )
         .bind(id)
         .bind(asked)
@@ -142,6 +143,8 @@ pub async fn settle(app: &App) -> Result<bool> {
         .bind(answer.proposed)
         .bind(answer.found.as_ref().map(|f| json!(f)))
         .bind(answer.may_write)
+        .bind(&answer.left)
+        .bind(app.team.is_some())
         .fetch_optional(&app.pool)
         .await?;
         arrived |= trial == Some(false) && answer.found.is_some();
@@ -216,7 +219,8 @@ async fn want_address(app: &App, on: bool, by: &Value) -> Result<()> {
 
 /// The address costs money every hour, so it goes when no connection has used it for two weeks.
 async fn release_address(app: &App) -> Result<()> {
-    if app.reads_from.is_none() {
+    // Many teams share the address of their server, and whoever runs it decides.
+    if app.reads_from.is_none() || app.team.is_some() {
         return Ok(());
     }
     let needed: bool = sqlx::query_scalar(
@@ -553,7 +557,7 @@ pub struct ReaderAddress {
 async fn address_now(app: &App) -> Result<ReaderAddress> {
     let can = app.work == Work::Queue && app.place.is_none() && app.team.is_none();
     if !can {
-        return Ok(ReaderAddress { can, address: None, changing: false, problem: None });
+        return Ok(ReaderAddress { can, address: app.reads_from.clone(), changing: false, problem: None });
     }
     let last = asked(app).await?;
     let differs = !last.want.is_empty() && (last.want == "on") != app.reads_from.is_some();

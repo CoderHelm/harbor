@@ -23411,36 +23411,6 @@
           }
         }
       },
-      "DatabaseFound": {
-        "type": "object",
-        "description": "What a read found there.",
-        "required": [
-          "at",
-          "refreshed",
-          "whole",
-          "files"
-        ],
-        "properties": {
-          "at": {
-            "type": "string",
-            "format": "date-time",
-            "description": "The moment the data is from."
-          },
-          "files": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/FoundFile"
-            }
-          },
-          "refreshed": {
-            "type": "boolean",
-            "description": "The other system said so itself. Otherwise `at` is only when it was read."
-          },
-          "whole": {
-            "type": "boolean"
-          }
-        }
-      },
       "DateOrder": {
         "type": "string",
         "description": "The order a date such as 03/04/2030 is written in.",
@@ -39075,7 +39045,7 @@
           "found": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/DatabaseFound",
+                "$ref": "#/components/schemas/WhatWasRead",
                 "description": "What the last trial found. Nothing of it was kept."
               },
               {
@@ -41646,6 +41616,36 @@
           },
           "reason": {
             "type": "string"
+          }
+        }
+      },
+      "WhatWasRead": {
+        "type": "object",
+        "description": "What a read found there.",
+        "required": [
+          "at",
+          "refreshed",
+          "whole",
+          "files"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The moment the data is from."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FoundFile"
+            }
+          },
+          "refreshed": {
+            "type": "boolean",
+            "description": "The other system said so itself. Otherwise `at` is only when it was read."
+          },
+          "whole": {
+            "type": "boolean"
           }
         }
       },

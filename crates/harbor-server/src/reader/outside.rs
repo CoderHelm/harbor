@@ -72,7 +72,7 @@ pub enum Question {
 pub struct Answer {
     pub trouble: Option<Trouble>,
     /// Nothing when the data there is no newer than what Harbor has.
-    pub found: Option<FoundThere>,
+    pub found: Option<WhatWasRead>,
     /// A first recipe, when none was sent.
     pub proposed: Option<String>,
     /// What a read of an app found.
@@ -84,6 +84,9 @@ pub struct Answer {
     /// The user could change data there. Nothing when the server did not say.
     #[serde(default)]
     pub may_write: Option<bool>,
+    /// The files a read left as a delivery. A team cannot look through its own folder, so it is told.
+    #[serde(default)]
+    pub left: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -96,8 +99,7 @@ pub struct Trouble {
 
 /// What a read found there.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-#[schema(as = DatabaseFound)]
-pub struct FoundThere {
+pub struct WhatWasRead {
     /// The moment the data is from.
     pub at: DateTime<Utc>,
     /// The other system said so itself. Otherwise `at` is only when it was read.
@@ -112,7 +114,7 @@ pub struct FoundFile {
     pub rows: u64,
 }
 
-impl From<Taken> for FoundThere {
+impl From<Taken> for WhatWasRead {
     fn from(t: Taken) -> Self {
         Self { at: t.at, refreshed: t.refreshed, whole: t.whole, files: t.rows.into_iter().map(|(file, rows)| FoundFile { file, rows }).collect() }
     }
@@ -208,13 +210,13 @@ impl Outside {
                     let kept = serde_json::to_string(&Kept { place, password }).map_err(anyhow::Error::from)?;
                     self.keep.put(&connection.to_string(), &kept, true).await?;
                 }
-                (answer.in_app, answer.more) = went.map_err(|s| stopped(&s, &key))?;
+                (answer.in_app, answer.more, answer.left) = went.map_err(|s| stopped(&s, &key))?;
             }
             Question::ReadApp { connection, source, connector, settings, since, go_on } => {
                 let (it, place) = app_at(&connector, &settings)?;
                 let key = self.key(connection, &place, None).await?;
                 let asked = Asked { connection, it: &*it, settings: &settings, place, since, go_on, until };
-                (answer.in_app, answer.more) = asked.answer(files, &key, Some(&source)).await?.map_err(|s| stopped(&s, &key))?;
+                (answer.in_app, answer.more, answer.left) = asked.answer(files, &key, Some(&source)).await?.map_err(|s| stopped(&s, &key))?;
             }
             Question::Look { connection, place, password, source, time_zone, recipe } => {
                 let sent = match password {
@@ -253,7 +255,7 @@ impl Outside {
                 let ask = since.map_or(Ask::Everything, Ask::Since);
                 if let Some(taken) = reader.read(&recipe, ask, seen, folder.at()).await.map_err(|f| said(f, &to))? {
                     drop(reader);
-                    deliver(files, &recipe.source, &taken, folder.at()).await?;
+                    answer.left = deliver(files, &recipe.source, &taken, folder.at()).await?;
                     answer.found = Some(taken.into());
                 }
             }
@@ -321,7 +323,8 @@ impl Outside {
         files.put(&reply(id), serde_json::to_vec(&answer)?).await
     }
 
-    /// Does what a question file asks. Queues may deliver a notice twice, and everything here can be done twice.
+    /// Does what a question file asks. Queues may deliver a notice twice, and everything here can be done twice. On a
+    /// server with many teams the file is `reading/requests/<team>/<id>.json`, and only the team itself can write there.
     pub async fn act_on_file(&self, files: &Files, key: &str, time: Duration) -> anyhow::Result<()> {
         if let Some((team, name)) = key.strip_prefix("reading/requests/").and_then(|k| k.split_once('/')) {
             let team: Uuid = team.parse()?;
@@ -350,8 +353,8 @@ pub async fn act_in_the_demo(files: &Files, id: Uuid, question: Question) -> any
     let read = async {
         let (it, place) = app_at(&connector, &settings)?;
         let asked = Asked { connection, it: &*it, settings: &settings, place, since, go_on: false, until: None };
-        let (in_app, more) = asked.answer(files, &key, source.as_deref()).await?.map_err(|s| stopped(&s, &key))?;
-        Told::Ok(Answer { in_app, more, ..Answer::default() })
+        let (in_app, more, left) = asked.answer(files, &key, source.as_deref()).await?.map_err(|s| stopped(&s, &key))?;
+        Told::Ok(Answer { in_app, more, left, ..Answer::default() })
     };
     let answer = read.await.unwrap_or_else(|t| Answer { trouble: Some(t), ..Answer::default() });
     files.put(&reply(id), serde_json::to_vec(&answer)?).await?;
@@ -395,18 +398,21 @@ fn said(failure: Failure, to: &Connection) -> Trouble {
     Trouble { text: if password.is_empty() { text } else { text.replace(password, "(hidden)") }, pause: matches!(failure, Failure::Password | Failure::SignIn) }
 }
 
-async fn deliver(files: &Files, source: &str, taken: &Taken, folder: &Path) -> anyhow::Result<()> {
+/// Leaves what was read as a delivery, and says which files it is.
+async fn deliver(files: &Files, source: &str, taken: &Taken, folder: &Path) -> anyhow::Result<Vec<String>> {
     // Two reads of one moment must not write into each other's folder.
     let name = format!("{}-{}", taken.at.format("%Y%m%dT%H%M%S%3fZ"), Uuid::new_v4().simple());
-    let mut names = Vec::new();
+    let mut left = Vec::new();
     let mut entries = tokio::fs::read_dir(folder).await?;
     while let Some(entry) = entries.next_entry().await? {
         let file = entry.file_name();
         let file = file.to_str().context("a file has an odd name")?;
-        files.put(&feeds::key(source, &name, file), tokio::fs::read(entry.path()).await?).await?;
-        names.push(file.to_string());
+        let key = feeds::key(source, &name, file);
+        files.put(&key, tokio::fs::read(entry.path()).await?).await?;
+        left.push(key);
     }
-    feeds::ready(files, source, &name, names, &Ready { whole: taken.whole, taken_at: Some(taken.at), refreshed: taken.refreshed }).await
+    left.push(feeds::ready(files, source, &name, &Ready { whole: taken.whole, taken_at: Some(taken.at), refreshed: taken.refreshed }).await?);
+    Ok(left)
 }
 
 fn request(id: Uuid) -> String {

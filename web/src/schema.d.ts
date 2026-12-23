@@ -7292,18 +7292,6 @@ export interface components {
             /** Format: int64 */
             total_minor: number;
         };
-        /** @description What a read found there. */
-        DatabaseFound: {
-            /**
-             * Format: date-time
-             * @description The moment the data is from.
-             */
-            at: string;
-            files: components["schemas"]["FoundFile"][];
-            /** @description The other system said so itself. Otherwise `at` is only when it was read. */
-            refreshed: boolean;
-            whole: boolean;
-        };
         /**
          * @description The order a date such as 03/04/2030 is written in.
          * @enum {string}
@@ -12489,7 +12477,7 @@ export interface components {
             doing: string;
             /** @description `postgres` or `mysql`. */
             engine: string;
-            found?: components["schemas"]["DatabaseFound"] | null;
+            found?: components["schemas"]["WhatWasRead"] | null;
             host: string;
             /** @description Harbor reads there again and again by itself. */
             keeps: boolean;
@@ -13335,6 +13323,18 @@ export interface components {
              */
             days: components["schemas"]["PaidDays"][];
             reason: string;
+        };
+        /** @description What a read found there. */
+        WhatWasRead: {
+            /**
+             * Format: date-time
+             * @description The moment the data is from.
+             */
+            at: string;
+            files: components["schemas"]["FoundFile"][];
+            /** @description The other system said so itself. Otherwise `at` is only when it was read. */
+            refreshed: boolean;
+            whole: boolean;
         };
         /** @description Which people to move before the rest of their club. */
         WhichPeople: {

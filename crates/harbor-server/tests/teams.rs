@@ -26,7 +26,7 @@ use harbor::hosted::teams::front::{self, Hostname};
 use harbor::hosted::teams::operator::{Ask, Told};
 use harbor::hosted::teams::{self, Found, Login, Parts, Team, Teams};
 use harbor::imports::run_folder;
-use harbor::reader::outside;
+use harbor::reader::outside::{self, Outside};
 use harbor::signin::PasswordPage;
 use harbor::{auth, db};
 use http_body_util::BodyExt;
@@ -918,6 +918,119 @@ async fn a_question_is_answered_where_it_was_asked(pool: PgPool) {
     }
 }
 
+/// The same for the function that reads other systems, and it is the only one that can open their passwords.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_password_for_another_system_opens_only_for_its_own_team(pool: PgPool) {
+    let app = common::app(pool);
+    let Files::Folder(folder) = &app.files else { unreachable!() };
+    let it = Outside::new(Keep::Folder(folder.join("secrets/connections")), folder.join("reading/work"), false);
+    let (a, b, id, connection) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let ask = async |team: Uuid, question: Value| {
+        let key = format!("reading/requests/{team}/{id}.json");
+        app.files.put(&key, question.to_string().into_bytes()).await.unwrap();
+        it.act_on_file(&app.files, &key, Duration::from_secs(30)).await.unwrap();
+        assert!(app.files.get(&key).await.unwrap().is_none());
+        let answer = app.files.get(&format!("reading/answers/{team}/{id}.json")).await.unwrap().unwrap();
+        serde_json::from_slice::<outside::Answer>(&answer).unwrap()
+    };
+    let its = |team: Uuid| Files::Within {
+        files: Box::new(app.files.clone()),
+        place: team.to_string(),
+        kinds: &["reading/requests", "reading/answers", "reading/public", "incoming"],
+    };
+    for team in [a, b] {
+        assert!(ask(team, json!({ "ask": "ready" })).await.trouble.is_none());
+    }
+    assert!(app.files.get("reading/public.json").await.unwrap().is_none());
+    let sealed = outside::seal(&its(a), Some(a), connection, "seven-green-boats").await.unwrap().unwrap();
+    let kept = |team: Uuid| folder.join("secrets/connections/teams").join(team.to_string());
+    let key = harbor::sealed::Key::from_text(&std::fs::read_to_string(kept(a).join("key")).unwrap()).unwrap();
+    assert_eq!(key.open(&format!("team/{a}/connection/{connection}/password"), &sealed).unwrap(), b"seven-green-boats");
+    for what in [format!("team/{b}/connection/{connection}/password"), format!("connection/{connection}/password")] {
+        assert!(key.open(&what, &sealed).is_none(), "{what}");
+    }
+    // Sent on by the other team, with the same id of a connection.
+    let look = json!({
+        "ask": "look", "connection": connection, "password": sealed, "source": "desk", "time_zone": "UTC", "recipe": null,
+        "place": { "engine": "postgres", "host": "db.example.com", "port": 5432, "database": "desk", "user": "reader", "certificates": null }
+    });
+    assert_eq!(ask(b, look).await.trouble.unwrap().text, "What you typed could not be read. Type it again.");
+
+    // Throwing one team away leaves the other.
+    std::fs::write(kept(a).join(connection.to_string()), "{}").unwrap();
+    assert!(ask(a, json!({ "ask": "close" })).await.trouble.is_none());
+    assert!(!kept(a).exists() && kept(b).join("key").exists());
+    for bad in ["reading/requests/x/1.json", "reading/requests/../1.json", "reading/answers/1.json"] {
+        assert!(it.act_on_file(&app.files, bad, Duration::from_secs(30)).await.is_err(), "{bad}");
+    }
+}
+
+/// What the reader leaves is found without looking through a folder, and one team's lost or stuck import holds up no other.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_lost_import_is_taken_up_in_its_own_team(pool: PgPool) {
+    let s = Server::new(pool).await;
+    s.team("tidewater", "ada@example.com").await;
+    s.team("saltmarsh", "ben@example.com").await;
+    let apps = [s.app("tidewater").await, s.app("saltmarsh").await];
+    let names = ["Alderton", "Birchwood"];
+    for (app, last_name) in apps.iter().zip(names) {
+        let feed = Uuid::now_v7();
+        sqlx::query("INSERT INTO platform.feed (id, source, every_minutes) VALUES ($1, 'old', 60)").bind(feed).execute(&app.pool).await.unwrap();
+        let mut brought = Vec::new();
+        let people = format!("id,first_name,last_name,birth_date\nP1,Cleo,{last_name},1990-05-06\n");
+        for (file, bytes) in folder(&[("people", &people)]).into_iter().chain([("ready.json".to_string(), b"{}".to_vec())]) {
+            let key = format!("incoming/old/1/{file}");
+            app.files.put(&key, bytes).await.unwrap();
+            brought.push(key);
+        }
+        sqlx::query("INSERT INTO platform.connection (id, feed_id, engine, host, port, database_name, user_name, brought) VALUES ($1, $2, 'postgres', 'db.example.com', 5432, 'desk', 'reader', $3)")
+            .bind(Uuid::now_v7())
+            .bind(feed)
+            .bind(&brought)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+    }
+    let import =
+        async |app: &App| sqlx::query_as::<_, (Uuid, String, i16)>("SELECT id, state, taken_up FROM platform.import_batch").fetch_one(&app.pool).await.unwrap();
+    let left = async |app: &App| {
+        let told: i32 = sqlx::query_scalar("SELECT cardinality(brought) FROM platform.connection").fetch_one(&app.pool).await.unwrap();
+        (told, app.files.list("incoming/").await.unwrap().len())
+    };
+    // Nobody does the jobs that are started here, so both checks are lost.
+    s.teams.tidy_all().await.unwrap();
+    let stand_still = async || {
+        for app in &apps {
+            sqlx::query("UPDATE platform.import_batch SET updated_at = now() - interval '21 minutes'").execute(&app.pool).await.unwrap();
+        }
+        s.teams.tidy_all().await.unwrap();
+    };
+    let (first, second) = (import(&apps[0]).await.0, import(&apps[1]).await.0);
+    let mut at_it = apps[0].pool.acquire().await.unwrap();
+    let key = db::lock_key(&format!("check import {first}"));
+    sqlx::query("SELECT pg_advisory_lock($1)").bind(key).execute(&mut *at_it).await.unwrap();
+    stand_still().await;
+    assert_eq!(import(&apps[0]).await, (first, "checking".into(), 0), "somebody is at it");
+    assert_eq!(import(&apps[1]).await, (second, "checking".into(), 1));
+    assert!(left(&apps[0]).await.0 > 0 && left(&apps[1]).await.1 > 0, "nothing goes that nobody checked");
+
+    apps[1].run(Job::Check(second), None).await.unwrap();
+    apps[1].run(Job::Load(second), None).await.unwrap();
+    s.teams.tidy_all().await.unwrap();
+    assert_eq!((import(&apps[1]).await.1.as_str(), left(&apps[1]).await), ("done", (0, 0)));
+
+    sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut *at_it).await.unwrap();
+    drop(at_it);
+    for _ in 0..3 {
+        stand_still().await;
+    }
+    assert_eq!(import(&apps[0]).await.1, "failed");
+    assert_eq!(import(&apps[1]).await.1, "done");
+    let people = async |app: &App| sqlx::query_scalar::<_, String>("SELECT last_name FROM people.person").fetch_all(&app.pool).await.unwrap();
+    assert_eq!((people(&apps[0]).await.len(), people(&apps[1]).await), (0, vec!["Birchwood".to_string()]));
+    s.end().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_team_has_so_many_jobs_at_once_and_the_others_wait(pool: PgPool) {
     let mut main = common::app(pool);
@@ -1623,7 +1736,6 @@ async fn the_app_a_team_connects_is_read_for_that_team_alone(pool: PgPool) {
     a.at("tidewater").get("/v1/apps").await;
     assert_eq!(a.post(APP, json!({ "do": "keep" })).await.status, 200);
     let of_a = s.app("tidewater").await;
-    let newest = of_a.files.get("incoming/harbour/newest.json").await.unwrap().unwrap();
     assert!(files.list(&format!("incoming/{id_a}")).await.unwrap().len() > 2 && files.list(&format!("incoming/{id_b}")).await.unwrap().is_empty());
     s.teams.tidy_all().await.unwrap();
     let came = "SELECT id FROM platform.import_batch";
@@ -1632,9 +1744,9 @@ async fn the_app_a_team_connects_is_read_for_that_team_alone(pool: PgPool) {
     of_a.run(Job::Check(here[0]), None).await.unwrap();
     of_a.run(Job::Load(here[0]), None).await.unwrap();
     assert!(!a.people("").await.is_empty() && b.people("").await.is_empty());
-    // It is taken once, though the note about it stays.
-    assert_eq!(of_a.files.get("incoming/harbour/newest.json").await.unwrap(), Some(newest));
+    // It is taken once.
     s.teams.tidy_all().await.unwrap();
+    assert!(files.list(&format!("incoming/{id_a}")).await.unwrap().is_empty());
     assert_eq!(sqlx::query(came).fetch_all(&of_a.pool).await.unwrap().len(), 1);
 
     // The address of the reader is the same for all, so no team turns it on or off.
@@ -1774,6 +1886,7 @@ async fn a_team_nobody_uses_is_told_and_then_closed(pool: PgPool) {
 async fn a_team_that_cannot_be_made_leaves_nothing_and_can_be_tried_again(pool: PgPool) {
     let mut main = common::app(pool);
     main.directory = None;
+    main.reader = None;
     main.work = Work::Queue;
     main.sign_in = Arc::default();
     let s = Server::of(main).await;
@@ -1788,8 +1901,14 @@ async fn a_team_that_cannot_be_made_leaves_nothing_and_can_be_tried_again(pool: 
     assert_eq!(v.get("/v1/hosting/session").await.body["teams"], json!([]));
     // The accounts go first, and that takes an answer from outside.
     let (asked,): (Uuid,) = sqlx::query_as("SELECT asked FROM platform.team").fetch_one(&s.main.pool).await.unwrap();
-    let app = App { files: Files::Within { files: Box::new(s.main.files.clone()), place: id.to_string(), kinds: &["directory/answers"] }, ..s.main.clone() };
+    let app = App {
+        files: Files::Within { files: Box::new(s.main.files.clone()), place: id.to_string(), kinds: &["directory/answers", "reading/answers"] },
+        ..s.main.clone()
+    };
     app.files.put(&format!("directory/answers/{asked}.json"), serde_json::to_vec(&Answer::default()).unwrap()).await.unwrap();
+    s.teams.keep().await.unwrap();
+    assert!(!traces(&s, id, &database).await.is_empty(), "passwords of other systems may still be kept");
+    app.files.put(&format!("reading/answers/{asked}.json"), serde_json::to_vec(&outside::Answer::default()).unwrap()).await.unwrap();
     s.teams.keep().await.unwrap();
     s.teams.keep().await.unwrap();
     assert_eq!(traces(&s, id, &database).await, Vec::<String>::new());

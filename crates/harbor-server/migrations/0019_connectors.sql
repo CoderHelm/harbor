@@ -19,6 +19,8 @@ CREATE TABLE platform.app_connection (
   trial       boolean NOT NULL DEFAULT true,
   problem     text,
   read_at     timestamptz,
+  -- the files of deliveries a team was left, until they are taken
+  brought     text[] NOT NULL DEFAULT '{}',
   version     int NOT NULL DEFAULT 1,
   created_at  timestamptz NOT NULL DEFAULT now(),
   updated_at  timestamptz NOT NULL DEFAULT now(),

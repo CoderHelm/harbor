@@ -229,7 +229,6 @@ impl Teams {
             sign_in: Arc::new(team.sign_in.clone()),
             directory,
             reader,
-            reads_from: None,
             address: Some(team.origin.as_str().into()),
             place: None,
             team: Some(team),

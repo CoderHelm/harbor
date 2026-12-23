@@ -26,7 +26,7 @@ export function SharedBills({ import: i }: { import: Schemas["Import"] }) {
       ) : (
         <>
           <p>Your files do not say if a bill is shared, for example between two parents or with an employer. If some are, send {file}. If none are, write it here. A club can only switch once this is known.</p>
-          <Button onClick={() => setSaying(true)}>Nobody shares a bill</Button>
+          <div className="actions"><Button onClick={() => setSaying(true)}>Nobody shares a bill</Button></div>
         </>
       )}
       {saying && <Say id={i.id} onClose={() => setSaying(false)} />}

@@ -212,16 +212,16 @@ impl Teams {
                 app.read(asked, outside::Question::Close).await?;
                 return Ok(true);
             };
-            let answers = (directory::answer_to(&app.files, asked).await?, outside::answer_to(&app.files, asked).await?);
-            let (Some(accounts), Some(keys)) = answers else {
+            let answers = directory::answer_to(&app.files, asked).await?.zip(outside::answer_to(&app.files, asked).await?);
+            let Some((directory, reader)) = answers else {
                 if row.asked_at.is_some_and(|t| t < Utc::now() - chrono::Duration::minutes(5)) {
                     sqlx::query("UPDATE platform.team SET asked = NULL WHERE id = $1").bind(id).execute(&mut *tx).await?;
                     tx.commit().await?;
                 }
                 return Ok(false);
             };
-            if let Some(why) = accounts.trouble.map(|t| t.text).or(keys.trouble.map(|t| t.text)) {
-                return Err(Error::Broken(anyhow::anyhow!(why)));
+            if let Some(trouble) = directory.trouble.map(|t| t.text).or(reader.trouble.map(|t| t.text)) {
+                return Err(Error::Broken(anyhow::anyhow!(trouble)));
             }
         }
 

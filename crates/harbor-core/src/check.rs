@@ -170,8 +170,7 @@ pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
     let mut seen = Seen::default();
     for spec in FILES {
         let Some(bytes) = folder.get(&format!("{}.csv", spec.name)) else { continue };
-        let mut reader = FileCheck { spec, own, accepted: &accepted, known, problems: &mut problems, seen: &mut seen, doubled: Vec::new() };
-        let checked = reader.read(bytes);
+        let checked = FileCheck { spec, own, accepted: &accepted, known, problems: &mut problems, seen: &mut seen, doubled: Vec::new() }.read(bytes);
         accepted.insert(spec.name, checked.rows.iter().map(|r| r.id.clone()).collect());
         files.push(checked);
     }

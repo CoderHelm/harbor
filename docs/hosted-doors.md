@@ -40,11 +40,12 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Regular work on payments | Part of that one job for each team, in its own database: pages payers have open, card readers, and cards that are looked up before a switch | `the_regular_work_on_payments_is_done_for_each_team` |
 | Link to pay or to add a card | Its secret is in the team's own database, and it leads to that team's own address, whoever asks for it | `a_link_leads_to_the_address_of_its_own_team` |
 | Event | Written to the team's own table, and says the team when it leaves | `links_files_jobs_events_and_exports_stay_in_their_team` |
-| Moving a club here | The move, the files it brings and the picture of the club from before the switch are in that team's database and files. Deliveries come through the API of the team, or from the reader below. Nobody can leave one in the bucket | `links_files_jobs_events_and_exports_stay_in_their_team` |
-| Key of an app or password of a database that a team connected | Kept by the reader under the team, sealed with a key of that team and with its id, and read only for a question under that team's name | `the_app_a_team_connects_is_read_for_that_team_alone` |
+| Moving a club here | The move, the files it brings and the picture of the club from before the switch are in that team's database and files. Deliveries come through the API of the team, or from the reader. The folder `incoming` that an install for one organization has is not looked through: the reader says which files it left. A check or load that was lost is begun again in the regular work of that team alone | `links_files_jobs_events_and_exports_stay_in_their_team`, `a_lost_import_is_taken_up_in_its_own_team` |
+| Password for the database of another system | Sealed with the team in it, kept with the team's own secrets, and only the reader can open it. The reader knows the team from the place of the question. The password goes when the team goes | `a_password_for_another_system_opens_only_for_its_own_team` |
+| Key of an app that a team connected | Kept by the reader under the team, sealed with a key of that team and with its id, and read only for a question under that team's name | `the_app_a_team_connects_is_read_for_that_team_alone` |
 | What the reader brings | Put under the name of the team that asked, where only the reader writes. The team's own regular work takes it from there | The same test, and in `aws.rs` `the_credentials_of_a_team_name_only_its_own_files` |
 | Address the reader calls from | One for the whole server. No team can turn it on or off | `the_app_a_team_connects_is_read_for_that_team_alone` |
-| Export and copy | Made from one database, into that team's files | The same test |
+| Export and copy | Made from one database, into that team's files | `links_files_jobs_events_and_exports_stay_in_their_team` |
 | Direct way into the database | `CONNECT` on a team's database is for its own user only | `the_database_user_of_a_team_can_enter_no_other_database` |
 | A connection used again | Asked which database it is in at every checkout | `a_connection_to_another_database_is_never_handed_out`, in `hosted/teams/mod.rs` |
 | Sealed secret | The team is part of what it is sealed with | `a_sealed_secret_opens_only_for_its_own_team` |
@@ -102,7 +103,7 @@ Payments and member sign in stay switched off on such a server until each has ha
 - **On a person's own machine** the walls for files are only in the program. `serve --teams` is for trying it out.
 - **The address check** on the sign up page tells anybody whether a team has an address. Going to that address says the same.
 - **Any function that may ask the directory function a question** can ask it to throw a team's accounts away. It is the same right that lets a team sign in, and the program asks only for a team that is being deleted.
-- **The reader** opens a password or a key of whichever team a question comes from, in the same process. It holds no list of teams, and is told of one only by the name of the file with the question.
+- **One reader for all.** Every team's database is read by the same function, from the same address. A firewall that lets that address in lets in Harbor, and the password says for which team.
 - **Password accounts** of teams are not removed yet when the whole stack is deleted.
 
 ## Trying to break it
