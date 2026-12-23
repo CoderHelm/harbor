@@ -4,10 +4,12 @@
 mod billing_help;
 mod common;
 
+use std::collections::HashMap;
+
 use axum::http::StatusCode;
 use billing_help::{dispute, month, paid, send, world};
 use common::{actor, app, folder, with_key, with_person};
-use harbor::billing::provider::{About, Outcome, Payout, PayoutLine, RefundOutcome};
+use harbor::billing::provider::{self, About, Outcome, Payout, PayoutLine, RefundOutcome};
 use harbor::billing::{debts, payments, runs, stops};
 use harbor::imports::run_folder;
 use serde_json::{Value, json};
@@ -859,7 +861,10 @@ async fn may_be_charged(pool: &PgPool, yes: bool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_charge_asks_again_whether_it_may_be_sent(pool: PgPool) {
     let app = app(pool);
-    let w = world(app.clone(), &["good", "good"]).await;
+    let w = world(app.clone(), &["good"; 3]).await;
+    for n in 0..3 {
+        invoice(&w, n, 5_000).await;
+    }
     let mut asks = Vec::new();
     for account in &w.accounts {
         let mut tx = w.pool.begin().await.unwrap();
@@ -871,11 +876,32 @@ async fn a_charge_asks_again_whether_it_may_be_sent(pool: PgPool) {
         asks.push(*ask);
     }
     may_be_charged(&w.pool, false).await;
-    // One is about to leave for the first time. The other never left, and is tried again later.
+    // One is about to leave for the first time. The questions of the others may still be on their way.
     payments::send(&app, asks.remove(0)).await.unwrap();
     payments::loose_ends(&app, w.club, None).await.unwrap();
+    assert_eq!((w.last(0).await.1.as_str(), w.last(1).await.1.as_str(), w.last(2).await.1.as_str()), ("missed", "unknown", "unknown"));
     assert_eq!(w.provider_took().await, 0);
-    assert_eq!(w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state = 'missed'").await, 2);
+    may_be_charged(&w.pool, true).await;
+    let once_more = async |n: usize| {
+        let pay = json!({ "account_id": w.accounts[n], "amount_minor": 5_000, "how": "stored", "again": true });
+        w.ask("POST", "/v1/payments", pay).await.status
+    };
+    assert_eq!((once_more(1).await, once_more(2).await), (StatusCode::CONFLICT, StatusCode::CONFLICT));
+
+    // The question of the last one arrives between two rounds. That of the other never left.
+    may_be_charged(&w.pool, false).await;
+    let ask = asks.pop().unwrap();
+    let said = provider::answer(&app.files, &HashMap::new(), &ask).await;
+    payments::heard(&app, &payments::Heard { ask, said }).await.unwrap();
+    for _ in 0..2 {
+        payments::loose_ends(&app, w.club, None).await.unwrap();
+        assert_eq!((w.last(1).await.1.as_str(), w.owes(1).await), ("missed", 5_000));
+        assert_eq!((w.last(2).await.1.as_str(), w.owes(2).await), ("paid", 0));
+        assert_eq!(w.provider_took().await, 5_000);
+    }
+    may_be_charged(&w.pool, true).await;
+    assert_eq!(once_more(1).await, StatusCode::CREATED);
+    assert_eq!((w.owes(1).await, w.provider_took().await), (0, 10_000));
     w.sound().await;
 }
 

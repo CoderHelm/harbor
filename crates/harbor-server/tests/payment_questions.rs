@@ -22,6 +22,7 @@ use harbor::billing::provider::{Answer, Ask, AtDesk, Charge, Keys, Outcome, Refu
 use harbor::files::Files;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 const OWED: i64 = 5_000;
@@ -212,6 +213,51 @@ async fn a_refund_whose_answer_was_lost_is_never_given_twice(pool: PgPool) {
     b.w.sound().await;
 }
 
+/// A payment is refunded, and the bank takes it back before the question of the refund is answered.
+async fn taken_back_meanwhile(pool: PgPool, still_waits: bool) {
+    let b = bucket(pool).await;
+    let (payment, refund, key) = b.refunded().await;
+    let question = b.files().get(&key).await.unwrap().unwrap();
+    b.files().remove(&key).await.unwrap();
+    let psp = b.fake.taken().remove(0).psp;
+    let lost = json!({ "additionalData": { "disputeStatus": "Lost" } });
+    b.notice(item("CHARGEBACK", "DIS1", &psp, &payment.to_string(), OWED, true, lost)).await;
+    let given = || b.fake.books.lock().unwrap().refunds.len();
+    b.regular_work(&HashMap::new()).await;
+    assert_eq!((b.refund_state().await, given(), b.w.owes(0).await), (("unknown".into(), false), 0, OWED));
+    assert_eq!(b.refund(payment).await, StatusCode::CONFLICT);
+    let open = b.look(payment).await.unwrap();
+    assert!(open.contains("may still go out"), "{open}");
+    if still_waits {
+        // Nothing calls back a question that is in the bucket already.
+        b.files().put(&key, question).await.unwrap();
+        b.tell(&key).await;
+        b.record().await;
+        assert_eq!((b.refund_state().await, given()), (("sent".into(), true), 1));
+    } else {
+        b.after(50).await;
+        b.regular_work(&HashMap::new()).await;
+        assert_eq!((b.refund_state().await, given()), (("unknown".into(), false), 0));
+    }
+    assert_eq!((b.look(payment).await, b.w.owes(0).await), (Some(open), OWED));
+
+    b.notice(item("REFUND", "REF1", &psp, &refund.to_string(), OWED, true, json!({}))).await;
+    assert_eq!((b.refund_state().await.0.as_str(), b.w.owes(0).await), ("done", OWED * 2));
+    let look = b.look(payment).await.unwrap();
+    assert!(look.contains("refunded and also taken back"), "{look}");
+    b.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refund_is_not_begun_once_the_payment_was_taken_back(pool: PgPool) {
+    taken_back_meanwhile(pool, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refund_that_waits_in_the_bucket_can_still_go_out_and_is_seen(pool: PgPool) {
+    taken_back_meanwhile(pool, true).await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_was_refused_for_good_is_not_asked_for_by_a_late_delivery(pool: PgPool) {
     let b = bucket(pool).await;
@@ -256,10 +302,19 @@ async fn a_refusal_is_not_certain_while_a_second_delivery_asks(pool: PgPool) {
 async fn two_deliveries_at_one_moment_take_it_once(pool: PgPool) {
     let b = bucket(pool).await;
     let (payment, key) = b.charge().await;
-    let ways = HashMap::new();
-    let (one, two) = tokio::join!(tell(b.files(), &ways, &key), tell(b.files(), &ways, &key));
-    one.unwrap();
-    two.unwrap();
+    let wait = Arc::new(<(Notify, Notify)>::default());
+    b.fake.books.lock().unwrap().wait = Some(wait.clone());
+    // While Adyen has the first and has not taken anything yet, the second is refused.
+    let second = async {
+        wait.0.notified().await;
+        b.keys_are_refused(&key).await;
+        b.tell(&key).await;
+        b.record().await;
+        assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("unknown", 0));
+        b.payer_is_held().await;
+        wait.1.notify_one();
+    };
+    tokio::join!(b.tell(&key), second);
     b.record().await;
     assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len(), b.w.owes(0).await), ("paid", 1, 0));
     b.w.sound().await;

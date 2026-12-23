@@ -20,6 +20,7 @@ use harbor_core::check::Folder;
 use hmac::{KeyInit, Mac};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::billing_help::{EVERYTHING, month, send};
@@ -67,6 +68,8 @@ pub struct Books {
     pub looks: HashMap<String, usize>,
     pub report: String,
     pub down: bool,
+    /// The next charge says that it arrived, and waits here before anything is taken.
+    pub wait: Option<Arc<(Notify, Notify)>>,
     /// No charge gets an answer, and none is made.
     pub mute: bool,
     pub terminal: HashMap<String, Value>,
@@ -107,6 +110,11 @@ fn may_at(headers: &HeaderMap, account: &Value) -> Result<(), Said> {
 }
 
 async fn payments(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
+    let wait = books.lock().unwrap().wait.take();
+    if let Some(wait) = wait {
+        wait.0.notify_one();
+        wait.1.notified().await;
+    }
     may_at(&headers, &body["merchantAccount"])?;
     let key = headers["idempotency-key"].to_str().unwrap();
     assert!(key.len() <= 64);

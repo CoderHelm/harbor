@@ -1642,7 +1642,7 @@ async fn a_charge_that_hangs(pool: PgPool, state: &str, days: i32, waits_for: &s
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_charge_that_was_never_answered_can_be_let_go(pool: PgPool) {
-    a_charge_that_hangs(pool, "sent", 3, "two days").await;
+    a_charge_that_hangs(pool, "sent", 3, "20 hours").await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

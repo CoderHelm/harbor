@@ -160,6 +160,20 @@ async fn no_longer(db: &mut PgConnection, id: Uuid, first: bool) -> Result<Optio
     Ok(Some(SETTLED))
 }
 
+/// Whether sending this question could begin a refund of a payment that was taken back. Asking about a young refund sends it
+/// once more. One the provider has already, or an old one, is only looked up.
+async fn would_give_twice(db: &mut PgConnection, refund: Uuid, first: bool) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.refund r JOIN billing.dispute d ON d.payment_id = r.payment_id AND d.state = 'lost'
+           WHERE r.id = $1 AND ($2 OR (r.provider_ref IS NULL AND r.created_at >= $3)))",
+    )
+    .bind(refund)
+    .bind(first)
+    .bind(Utc::now() - NO_ANSWER)
+    .fetch_one(db)
+    .await?)
+}
+
 /// Asks. Here the answer is recorded before this returns. On AWS the question goes to the
 /// function that can reach the provider, and the answer comes back as a job.
 ///
@@ -178,6 +192,15 @@ pub async fn send(app: &App, ask: Ask) -> Result<()> {
                 record(app.clone(), Heard { ask, said }).await?;
                 return Ok(());
             }
+        }
+    }
+    if let What::Refund(refund) | What::RefundState(refund) = &ask.what {
+        let first = matches!(ask.what, What::Refund(_));
+        if would_give_twice(&mut *app.pool.acquire().await?, refund.reference, first).await? {
+            let why = "The payment was taken back before this refund was sent.".into();
+            let said = if first { Said::Refused { why } } else { Said::Unknown { why } };
+            record(app.clone(), Heard { ask, said }).await?;
+            return Ok(());
         }
     }
     match app.work {
@@ -1064,8 +1087,10 @@ struct Back {
 /// What a provider says of a payment that was stopped before any money moved.
 const CANCELLED: &str = "cancelled";
 
-/// Why Harbor gave up on a refund that had not gone out yet.
-const BANK_WAS_FIRST: &str = "The bank took the payment back first, so nothing was refunded.";
+/// What is said of a refund without an end once the payment itself was taken back.
+const MAY_BE_TWICE: &str = "This payment was taken back while a refund was on its way. The refund may still go out, and then the payer has the money twice. The provider's notice decides. Do not give it back again.";
+
+const IS_TWICE: &str = "This was refunded and also taken back by the bank, so the payer may have the money twice.";
 
 /// Records what a provider said about a refund.
 async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()> {
@@ -1082,7 +1107,7 @@ async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
     let (provider_ref, why) = match said {
         Said::Refund(RefundOutcome::Done { provider_ref }) => {
             // Harbor gave this one up, and it went out after all. One the provider itself called failed came back.
-            let crossed = back.state == "failed" && (back.provider_ref.is_none() || back.failure.as_deref() == Some(BANK_WAS_FIRST));
+            let crossed = back.state == "failed" && back.provider_ref.is_none();
             if open || crossed {
                 sqlx::query(
                     "UPDATE billing.refund SET state = 'done', failure = NULL, provider_ref = $2, settled_at = now(), version = version + 1 WHERE id = $1",
@@ -1095,12 +1120,12 @@ async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
                 if let Some(account) = pay.provider_account_id {
                     matching::learned(tx, account, provider_ref).await?;
                 }
-                if crossed {
-                    let look = if back.failure.as_deref() == Some(BANK_WAS_FIRST) {
-                        "This was refunded and also taken back by the bank, so the payer may have the money twice."
-                    } else {
-                        "A refund that was given up went out after all. Look whether the payer got it twice."
-                    };
+                let look = if taken_back(tx, pay.id).await? {
+                    Some(IS_TWICE)
+                } else {
+                    crossed.then_some("A refund that was given up went out after all. Look whether the payer got it twice.")
+                };
+                if let Some(look) = look {
                     sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1").bind(pay.id).bind(look).execute(&mut *tx).await?;
                 }
             }
@@ -1109,9 +1134,10 @@ async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
         Said::Refund(RefundOutcome::Accepted { provider_ref }) => {
             // It counts once the provider says that it went through.
             if open {
-                sqlx::query("UPDATE billing.refund SET state = 'sent', provider_ref = $2, failure = NULL, version = version + 1 WHERE id = $1 AND (state, provider_ref) IS DISTINCT FROM ('sent', $2)")
+                sqlx::query("UPDATE billing.refund SET state = 'sent', provider_ref = $2, failure = CASE WHEN failure = $3 THEN $3 END, version = version + 1 WHERE id = $1 AND (state, provider_ref) IS DISTINCT FROM ('sent', $2)")
                     .bind(id)
                     .bind(provider_ref)
+                    .bind(MAY_BE_TWICE)
                     .execute(tx)
                     .await?;
             }
@@ -1155,6 +1181,13 @@ async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
         sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1")
             .bind(pay.id)
             .bind(format!("A refund came back and is kept as account credit. {why}"))
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1 AND look = $3")
+            .bind(pay.id)
+            .bind(format!("This payment was taken back. The refund did not go out: {why}"))
+            .bind(MAY_BE_TWICE)
             .execute(&mut *tx)
             .await?;
     }
@@ -1674,10 +1707,9 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
         owed_again = true;
         look = Some("This payment was taken back.".into());
     }
-    let refunded = state == "lost" && both_ways(tx, pay.id).await?;
-    let look = look.or_else(|| {
+    let refund = both_ways(tx, pay.id).await?.filter(|_| state == "lost");
+    let look = look.or_else(|| refund.map(String::from)).or_else(|| {
         let words = match state {
-            _ if refunded => "This was refunded and also taken back by the bank, so the payer may have the money twice.",
             "won" => return None,
             "open" if provider_ref.starts_with("capture:") => failures::NOT_COLLECTED,
             "open" => "The card holder disputes this payment.",
@@ -1812,23 +1844,30 @@ async fn there_after_all(tx: &mut PgConnection, club: &Club, payer: &Payer, pay:
     Ok(say)
 }
 
-/// A return stops a refund that has not gone out. True when one had gone out already.
-async fn both_ways(tx: &mut PgConnection, payment: Uuid) -> Result<bool> {
-    let stopped: Vec<(Uuid, i64, String, Option<Uuid>)> = sqlx::query_as(
-        "UPDATE billing.refund r SET state = 'failed', failure = $2, settled_at = now(), version = r.version + 1 FROM billing.payment p
-         WHERE r.payment_id = $1 AND p.id = r.payment_id AND p.how = 'bank' AND r.state IN ('sent', 'unknown')
-         RETURNING r.id, r.amount_minor, r.currency::text, (SELECT person_id FROM billing.account WHERE id = p.account_id)",
+async fn taken_back(tx: &mut PgConnection, payment: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.dispute WHERE payment_id = $1 AND state = 'lost')").bind(payment).fetch_one(tx).await?)
+}
+
+/// What to say when a payment was refunded and taken back as well. Only the provider knows whether a refund on its way
+/// still goes out, so it stays open.
+async fn both_ways(tx: &mut PgConnection, payment: Uuid) -> Result<Option<&'static str>> {
+    let lost = taken_back(tx, payment).await?;
+    let open = sqlx::query(
+        "UPDATE billing.refund SET failure = CASE WHEN $2 THEN $3 END, version = version + 1 WHERE payment_id = $1 AND state IN ('sent', 'unknown') AND ($2 OR failure = $3)",
     )
     .bind(payment)
-    .bind(BANK_WAS_FIRST)
-    .fetch_all(&mut *tx)
-    .await?;
-    let actor = harbor();
-    for (refund, amount_minor, currency, person) in stopped {
-        let about = json!({ "amount_minor": amount_minor, "currency": currency, "why": BANK_WAS_FIRST, "with_id": refund });
-        audit(tx, &actor, "refund.failed", ("payment", payment), person, None, Some(about)).await?;
-    }
-    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.refund WHERE payment_id = $1 AND state = 'done')").bind(payment).fetch_one(tx).await?)
+    .bind(lost)
+    .bind(MAY_BE_TWICE)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let done: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.refund WHERE payment_id = $1 AND state = 'done')").bind(payment).fetch_one(tx).await?;
+    Ok(match (lost, done, open) {
+        (true, true, _) => Some(IS_TWICE),
+        (true, false, 1..) => Some(MAY_BE_TWICE),
+        _ => None,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

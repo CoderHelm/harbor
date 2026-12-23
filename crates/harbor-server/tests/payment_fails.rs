@@ -425,9 +425,9 @@ async fn an_account_that_is_finished_is_finished_for_everybody_who_pays_with_it(
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_refund_and_a_return_that_cross_are_never_both_hidden(pool: PgPool) {
-    // The refund waits at the provider, and the return comes first.
-    let w = waiting(pool, 2, "bank").await;
-    for n in 0..2 {
+    let w = waiting(pool, 4, "bank").await;
+    let words = async |payment: Uuid| w.get(&format!("/v1/payments/{payment}")).await["look"].as_str().unwrap_or_default().to_string();
+    for n in 0..4 {
         let payment = w.last(n).await.0;
         w.notice(paid(payment, PRICE), &format!("paid {n}")).await;
         let refund = Uuid::now_v7();
@@ -442,20 +442,39 @@ async fn a_refund_and_a_return_that_cross_are_never_both_hidden(pool: PgPool) {
         .execute(&w.pool)
         .await
         .unwrap();
-        w.notice(returned(payment, "R01"), &format!("back {n}")).await;
         let state = async || sqlx::query_scalar::<_, String>("SELECT state FROM billing.refund WHERE id = $1").bind(refund).fetch_one(&w.pool).await.unwrap();
-        assert_eq!((state().await.as_str(), w.owes(n).await), ("failed", PRICE));
+        let provider_ref = format!("re_{refund}");
+        let says = async |outcome: RefundOutcome, name: &str| {
+            let about = About::Refund { reference: Some(refund), provider_ref: provider_ref.clone(), outcome };
+            assert_eq!(w.notice(about, &format!("{name} {n}")).await, StatusCode::OK);
+        };
+        let done = || RefundOutcome::Done { provider_ref: provider_ref.clone() };
+        if n == 3 {
+            // The refund went out first.
+            says(done(), "out").await;
+            assert_eq!((state().await.as_str(), w.owes(n).await), ("done", PRICE));
+        }
+        w.notice(returned(payment, "R01"), &format!("back {n}")).await;
+        if n < 3 {
+            // Nobody knows yet whether the refund goes out as well.
+            assert_eq!((state().await.as_str(), w.owes(n).await), ("sent", PRICE));
+            assert!(words(payment).await.contains("may still go out"));
+            says(RefundOutcome::Accepted { provider_ref: provider_ref.clone() }, "taken").await;
+            let kept = w.get(&format!("/v1/payments/{payment}")).await["refunds"][0]["failure"].to_string();
+            assert!(kept.contains("Do not give it back again"), "{kept}");
+        }
         if n == 1 {
-            // It had gone out after all: the payer has the money twice, and somebody has to see that.
-            let out = About::Refund {
-                reference: Some(refund),
-                provider_ref: format!("re_{refund}"),
-                outcome: RefundOutcome::Done { provider_ref: format!("re_{refund}") },
-            };
-            w.notice(out, "out").await;
+            says(RefundOutcome::Failed { provider_ref: None, why: "The payment was returned.".into() }, "not out").await;
+            assert_eq!((state().await.as_str(), w.owes(n).await), ("failed", PRICE));
+            assert!(words(payment).await.contains("The refund did not go out"));
+        }
+        if n == 2 {
+            says(done(), "out").await;
+        }
+        if n >= 2 {
+            // The payer has the money twice, and somebody has to see that.
             assert_eq!((state().await.as_str(), w.owes(n).await), ("done", PRICE * 2));
-            let look = w.get(&format!("/v1/payments/{payment}")).await["look"].as_str().unwrap().to_string();
-            assert!(look.contains("twice"), "{look}");
+            assert!(words(payment).await.contains("refunded and also taken back"));
         }
     }
     w.sound().await;

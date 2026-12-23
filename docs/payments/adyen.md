@@ -108,6 +108,10 @@ Adyen's documentation does not answer these. Harbor assumes the worst in each ca
 | Pay by bank debit on a link, and see when it goes from `paymentPending` to `completed` | It can take days, and nothing else is charged meanwhile |
 | Ask for a link that ends within minutes | The shortest time is not known, so Harbor asks for the usual 24 hours and closes the link itself |
 | Make a link with the key you use for charges | The key may need one more role |
+| Ask for a charge with a wrong key, a wrong merchant account and a removed card, and look under Transactions each time | The answers 400, 401, 403, 404 and 422 mean that no money moved, except with the error code 704 or the header `transient-error: true`. After any other error nobody knows |
+| End a payment at a reader with a refused card, a cancel and a pulled plug, and look under Transactions each time | The result `Failure` for the payment means that it was not approved and no money moved |
+
+The last two decide whether Harbor may charge again. Try them before any club takes real payments.
 
 ## Going live
 
