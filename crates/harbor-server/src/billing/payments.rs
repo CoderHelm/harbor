@@ -430,10 +430,14 @@ pub(super) const ON_ITS_WAY_AT_MOST: chrono::TimeDelta = chrono::TimeDelta::days
 pub(super) const READER_LOST_IT: &str = "The card reader does not know this payment. It may never have begun, or the reader was reset or exchanged since. Look for it at the provider, and let go of it if it is not there. Until then, nothing else is charged.";
 
 /// The same at Adyen, which cannot be asked for a payment by its reference once it may have forgotten the key.
-pub(super) const ADYEN_CANNOT_SAY: &str = "Adyen gave no answer and cannot be asked any more. In Adyen, look under Transactions, Payments for the merchant reference {id}. If it is there, note its PSP reference here. If it is not, let go of it. Until then, nothing else is charged.";
+pub(super) const ADYEN_CANNOT_SAY: &str = "Adyen gave no answer and cannot be asked any more. In Adyen, open the merchant account {account} and look under Transactions, Payments for the merchant reference {id}. If it is there, note its PSP reference here. If it is not, let go of it. A notice can still come after that, and then the payment counts. Until then, nothing else is charged.";
 
 pub(super) const NOBODY_KNOWS: &str =
     "Nobody knows whether this was taken. Look for it at the provider, and let go of it if it is not there. Until then, nothing else is charged.";
+
+/// The merchant account a payment or refund was asked for at, as SQL, with the id of the thing in place of `{id}`.
+pub(super) const ASKED_AT: &str =
+    "coalesce((SELECT k.body -> 'settings' ->> 'merchant_account' FROM billing.provider_ask k WHERE k.subject_id = {id} ORDER BY k.id LIMIT 1), 'of the club')";
 
 /// How long Harbor asks a provider what became of a charge before a person looks for it.
 pub(super) fn asks_for(provider: Option<&str>, at_reader: bool) -> chrono::TimeDelta {
@@ -2534,7 +2538,7 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .await?;
     let ask = match through {
         Some((account, payment_ref)) => {
-            let account = provider_account(tx, account).await?;
+            let account = where_it_was_asked(tx, account, id).await?;
             let what = What::Refund(RefundAsk { reference: refund, payment_ref, amount_minor: amount, currency: pay.currency.clone(), asked_at });
             Some(question(tx, &account, "refund", refund, what).await?)
         }

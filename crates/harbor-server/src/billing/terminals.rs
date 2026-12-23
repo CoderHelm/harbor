@@ -215,7 +215,7 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let (true, Some(account)) = (matches!(pay.state.as_str(), "sent" | "unknown"), pay.provider_account_id) else {
         return Err(Error::conflict("Only a payment without an answer can be stopped. Refund this one instead."));
     };
-    let account = provider_account(&mut tx, account).await?;
+    let account = payments::where_it_was_asked(&mut tx, account, id).await?;
     let charge = Charge {
         reference: pay.id,
         token: String::new(),

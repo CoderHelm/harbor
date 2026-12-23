@@ -39,6 +39,9 @@ pub fn refused(app: &App, provider: &str) -> Option<&'static str> {
     }
 }
 
+/// The setting that holds the merchant accounts used before, with commas between them. Harbor writes it by itself.
+pub const EARLIER: &str = "/earlier_accounts";
+
 /// Where a question that brings a notice of the pretend provider has the key to check it with.
 pub const PRETEND_KEY: &str = "pretend_key";
 

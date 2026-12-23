@@ -8,7 +8,7 @@ mod common;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use adyen_help::{ACCOUNT, Fake, item};
+use adyen_help::{ACCOUNT, Fake, OTHER_ACCOUNT, OTHER_KEY, item};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
@@ -18,7 +18,7 @@ use chrono::{TimeDelta, Utc};
 use common::{app, with_person};
 use harbor::app::{App, Work};
 use harbor::billing::payments::{self, Heard, heard, heard_file, tell};
-use harbor::billing::provider::{Answer, Ask, AtDesk, Charge, Outcome, Refund, RefundOutcome, What, answer};
+use harbor::billing::provider::{Answer, Ask, AtDesk, Charge, Keys, Outcome, Refund, RefundOutcome, What, answer};
 use harbor::files::Files;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -86,6 +86,8 @@ impl Bucket {
 
     /// The function stops after Adyen has done what it was asked, and before its answer is stored. The question comes back.
     async fn stops_before_it_says(&self, key: &str) {
+        let Files::Folder(root) = self.files() else { unreachable!() };
+        let _ = std::fs::remove_dir(root.join("payments/answers"));
         self.files().put("payments/answers", Vec::new()).await.unwrap();
         assert!(tell(self.files(), &HashMap::new(), key).await.is_err());
         self.files().remove("payments/answers").await.unwrap();
@@ -203,7 +205,8 @@ async fn a_refund_whose_answer_was_lost_is_never_given_twice(pool: PgPool) {
     assert_eq!(b.look(payment).await, None, "a person is told once");
     assert!(!b.refund(payment).await.is_success());
 
-    b.notice(item("REFUND", "REF1", &b.fake.taken()[0].psp, &refund.to_string(), OWED, true, json!({}))).await;
+    let psp = b.fake.taken().remove(0).psp;
+    b.notice(item("REFUND", "REF1", &psp, &refund.to_string(), OWED, true, json!({}))).await;
     assert_eq!(b.refund_state().await.0, "done");
     assert_eq!(b.fake.books.lock().unwrap().refunds.len(), 1);
     b.w.sound().await;
@@ -356,6 +359,98 @@ async fn a_payment_adyen_cannot_be_asked_about_is_let_go_after_twenty_hours(pool
     b.tell(&key).await;
     b.record().await;
     assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("missed", 0));
+}
+
+impl Bucket {
+    /// Staff write down another merchant account for the same provider account.
+    async fn moves_to_another_account(&self) {
+        let (id, mut settings): (Uuid, Value) =
+            sqlx::query_as("SELECT id, settings FROM billing.provider_account WHERE state = 'on'").fetch_one(&self.w.pool).await.unwrap();
+        self.fake.holds(OTHER_ACCOUNT, "SHOP1", "TOK1", "1001");
+        settings["merchant_account"] = json!(OTHER_ACCOUNT);
+        self.w.set(json!({ "provider": { "id": id, "provider": "adyen", "key_name": "pretend", "settings": settings, "on": true } })).await;
+    }
+
+    /// The regular work comes, and everything it asks is answered with these keys.
+    async fn regular_work(&self, keys: &HashMap<String, Keys>) {
+        sqlx::query("UPDATE billing.payment SET created_at = created_at - interval '11 minutes'").execute(&self.w.pool).await.unwrap();
+        sqlx::query("UPDATE billing.refund SET created_at = created_at - interval '11 minutes'").execute(&self.w.pool).await.unwrap();
+        payments::loose_ends(&self.w.app, self.w.club, None).await.unwrap();
+        for key in self.files().list("payments/asks").await.unwrap() {
+            tell(self.files(), keys, &key).await.unwrap();
+        }
+        self.record().await;
+    }
+}
+
+fn of_the_other_company() -> HashMap<String, Keys> {
+    HashMap::from([("pretend".into(), Keys { api_key: OTHER_KEY.into(), ..Keys::default() })])
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_is_never_repeated_at_another_merchant_account(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.stops_before_it_says(&key).await;
+    b.moves_to_another_account().await;
+    b.regular_work(&of_the_other_company()).await;
+    assert_eq!(b.state(payment).await, "unknown");
+    b.payer_is_held().await;
+    b.after(21).await;
+    let look = b.look(payment).await.unwrap();
+    assert!(look.contains(ACCOUNT) && !look.contains(OTHER_ACCOUNT), "{look}");
+    let taken = b.fake.taken();
+    assert_eq!((taken.len(), taken[0].account.as_str()), (1, ACCOUNT), "one charge in both books together");
+
+    // The old account still says what became of it.
+    b.notice(item("AUTHORISATION", &taken[0].psp, "", &payment.to_string(), OWED, true, json!({}))).await;
+    assert_eq!((b.state(payment).await.as_str(), b.w.owes(0).await, b.fake.taken().len()), ("paid", 0, 1));
+    b.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_was_charged_at_the_old_merchant_account_is_settled_there(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.stops_before_it_says(&key).await;
+    b.moves_to_another_account().await;
+    b.w.done("POST", &format!("/v1/payments/{payment}/cancel"), json!({})).await;
+    // A key that still opens the old account finds the first charge there.
+    b.regular_work(&HashMap::new()).await;
+    assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len(), b.fake.books.lock().unwrap().cancels.len()), ("paid", 1, 1));
+
+    assert_eq!(b.refund(payment).await, StatusCode::CREATED);
+    b.stops_before_it_says(&b.waiting().await).await;
+    b.regular_work(&of_the_other_company()).await;
+    assert_eq!(b.refund_state().await, ("unknown".into(), false));
+    b.regular_work(&HashMap::new()).await;
+    assert_eq!((b.refund_state().await, b.fake.books.lock().unwrap().refunds.len()), (("sent".into(), true), 1));
+    let next = b.w.done("POST", "/v1/invoices", json!({ "account_id": b.w.accounts[0], "lines": [{ "description": "Towel", "amount_minor": OWED }] }));
+    next.await;
+    let (_, key) = b.charge().await;
+    b.tell(&key).await;
+    assert_eq!(b.fake.taken()[1].account, OTHER_ACCOUNT, "what is new goes to the new account");
+}
+
+/// The bucket has thrown the marks away, and a question from the holding queue comes after that.
+#[tokio::test]
+async fn a_mark_that_is_gone_lets_no_old_question_ask_for_money() {
+    let fake = Fake::start().await;
+    fake.holds(ACCOUNT, "SHOP1", "TOK1", "1001");
+    let files = Files::Folder(tempfile::tempdir().unwrap().keep());
+    let ago = Utc::now() - TimeDelta::days(15);
+    let back = Refund { reference: Uuid::now_v7(), payment_ref: "PSP1".into(), amount_minor: OWED, currency: "USD".into(), asked_at: ago };
+    for what in [What::Charge(charge(ago)), What::Refund(back), What::DeskCharge(AtDesk { device: "READER1".into(), charge: charge(ago) })] {
+        for key in ["test-key", "taken-back"] {
+            let mut ask = adyen(&fake, what.clone()).await;
+            ask.settings["test_keys"]["api_key"] = json!(key);
+            assert!(files.list("payments/begun").await.unwrap().iter().all(|k| !k.contains(&ask.id.to_string())));
+            let (_, said) = told(&files, &ask).await;
+            assert!(matches!(said, Answer::Unknown { .. } | Answer::Charge(Outcome::NotKnown)), "{said:?}");
+        }
+    }
+    let books = fake.books.lock().unwrap();
+    assert_eq!((books.taken.len(), books.refunds.len(), books.terminal.len()), (0, 0, 0));
 }
 
 async fn adyen(fake: &Fake, what: What) -> Ask {

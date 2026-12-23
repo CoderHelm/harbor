@@ -630,17 +630,24 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
             if *on && taken.is_some() {
                 return Err(Error::conflict("Another account with this provider takes these payments already. Change that one, or switch it off first."));
             }
-            // An account keeps its provider, since payments that went through it refer to it.
+            let mut settings = settings.clone();
+            if let Some(settings) = settings.as_object_mut() {
+                settings.remove("earlier_accounts");
+            }
+            // An account keeps its provider, since payments that went through it refer to it. It also keeps the names of
+            // the merchant accounts it had, whose notices still say what became of those payments.
             let saved = sqlx::query(
                 "INSERT INTO billing.provider_account AS p (id, club_id, provider, key_name, settings, state, kinds, name) VALUES ($1, $2, $3, $4, $5, $6, $7, nullif(trim($8), ''))
-                 ON CONFLICT (id) DO UPDATE SET key_name = excluded.key_name, settings = excluded.settings, state = excluded.state, kinds = excluded.kinds, name = excluded.name,
+                 ON CONFLICT (id) DO UPDATE SET key_name = excluded.key_name, settings = excluded.settings || CASE
+                   WHEN p.settings ->> 'merchant_account' <> excluded.settings ->> 'merchant_account' THEN jsonb_build_object('earlier_accounts', concat_ws(',', p.settings ->> 'earlier_accounts', p.settings ->> 'merchant_account'))
+                   WHEN p.settings ? 'earlier_accounts' THEN jsonb_build_object('earlier_accounts', p.settings ->> 'earlier_accounts') ELSE '{}' END, state = excluded.state, kinds = excluded.kinds, name = excluded.name,
                    version = p.version + 1, updated_at = now() WHERE p.club_id = excluded.club_id AND p.provider = excluded.provider",
             )
             .bind(new)
             .bind(id)
             .bind(provider)
             .bind(if key_name.is_empty() { provider } else { key_name })
-            .bind(if settings.is_object() { settings.clone() } else { json!({}) })
+            .bind(if settings.is_object() { settings } else { json!({}) })
             .bind(if *on { "on" } else { "off" })
             .bind(&kinds)
             .bind(name)
