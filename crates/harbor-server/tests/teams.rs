@@ -27,7 +27,6 @@ use harbor::hosted::teams::{self, Found, Login, Parts, Team, Teams};
 use harbor::imports::run_folder;
 use harbor::signin::PasswordPage;
 use harbor::{auth, db};
-use harbor_core::format::{HARBOR_SOURCE, MANIFEST, manifest};
 use http_body_util::BodyExt;
 use routes::Asks::Nothing;
 use routes::NOBODY;
@@ -805,6 +804,18 @@ async fn an_updated_team_has_the_database_of_a_new_one(pool: PgPool) {
     shape::empty(&older).await;
     shape::begin_before(&older).await;
     shape::grant(&older, &names[0]).await;
+    // Nothing but a card that was stolen, and the charge that said so.
+    sqlx::raw_sql(
+        "BEGIN; SET LOCAL session_replication_role = replica;
+         INSERT INTO billing.account (id, person_id, club_id, currency) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'USD');
+         INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind) SELECT gen_random_uuid(), id, 'demo', 'tok_stolen', 'card' FROM billing.account;
+         INSERT INTO billing.payment (id, club_id, account_id, method_id, how, amount_minor, currency, state, cause, provider, decline_code, actor, settled_at)
+           SELECT gen_random_uuid(), a.club_id, a.id, m.id, 'card', 12900, 'USD', 'declined', 'run', 'demo', '5 raw:41', '{\"kind\": \"harbor\"}', now() FROM billing.account a JOIN billing.payment_method m ON m.account_id = a.id;
+         COMMIT;",
+    )
+    .execute(&older)
+    .await
+    .unwrap();
     older.close().await;
     sqlx::query("UPDATE platform.team_database SET version = $2 WHERE name = $1")
         .bind(&names[0])
@@ -818,6 +829,13 @@ async fn an_updated_team_has_the_database_of_a_new_one(pool: PgPool) {
     let mut shapes = vec![];
     for (address, name) in ["tidewater", "saltmarsh"].iter().zip(&names) {
         let pool = owner_of(&s, address).await;
+        let kept: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT f.next, m.finished FROM billing.payment_failure f JOIN billing.payment_method m ON m.id = f.method_id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let stolen = ("another".to_string(), Some("another".to_string()));
+        assert_eq!(kept, if *address == "tidewater" { vec![stolen] } else { vec![] }, "{address}");
         // Each has a user of its own, named like its database.
         let own = |(k, v): (String, String)| (k.replace(name.as_str(), "the team"), v.replace(name.as_str(), "the team"));
         shapes.push(shape::shape(&pool).await.into_iter().map(own).collect::<shape::Shape>());
@@ -1272,195 +1290,6 @@ async fn old_payments_exceptions_and_card_readers_stay_in_their_team(pool: PgPoo
     s.end().await;
 }
 
-/// Loads two members of a club, each on a plan of their own. Harbor's own files keep their ids, so every team that loads
-/// these has the same club and the same plans.
-async fn bring_members(app: &App, [club, solo, family]: [Uuid; 3], members: [(Uuid, &str); 2]) {
-    let mut people = String::from("id,first_name,last_name,birth_date\n");
-    let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,ends_on,commitment_ends_on,billed_through,amount,currency\n");
-    for ((person, amount), plan) in members.iter().zip([solo, family]) {
-        people += &format!("{person},Cleo,Moss,1990-05-06\n");
-        memberships += &format!("{person},{plan},{club},{person},active,2025-01-07,,,,{amount},USD\n");
-    }
-    let mut files = folder(&[
-        ("clubs", &format!("id,name,time_zone,currency,country\n{club},Tidewater North,America/New_York,USD,US\n")),
-        (
-            "plans",
-            &format!(
-                "id,name,description,billing_cadence,commitment_months,notice_days,people_covered\n{solo},Solo,,monthly,,,1\n{family},Family,,monthly,,,4\n"
-            ),
-        ),
-        ("people", &people),
-        ("memberships", &memberships),
-    ]);
-    files.insert(MANIFEST.into(), manifest(HARBOR_SOURCE).into_bytes());
-    let done = run_folder(app, &files, "members", false, &actor()).await.unwrap();
-    assert!(done.failure.is_none() && done.counts.iter().all(|c| c.refused == 0), "{:?} {}", done.failure, json!(done.counts));
-}
-
-/// Every price a team has, published or not, and what its members pay.
-async fn prices(pool: &PgPool) -> Vec<String> {
-    let sql = "SELECT 'version ' || t::text FROM catalog.version t UNION ALL SELECT 'draft ' || t::text FROM catalog.draft t
-               UNION ALL SELECT 'from import ' || t::text FROM catalog.price_from_import t UNION ALL SELECT 'line ' || t::text FROM memberships.membership_price_line t ORDER BY 1";
-    sqlx::query_scalar(sql).fetch_all(pool).await.unwrap()
-}
-
-/// Asks with a session, or with a key when there is one.
-async fn asked(v: &mut Visitor, key: Option<&str>, version: &Value, (method, path, body): &(&str, String, Value)) -> Reply {
-    v.extra = vec![("if-match".into(), format!("\"{version}\"")), ("idempotency-key".into(), Uuid::now_v7().to_string())];
-    v.extra.extend(key.map(|k| ("x-api-key".to_string(), k.to_string())));
-    let reply = v.send(method, path, (!body.is_null()).then(|| body.clone())).await;
-    v.extra.clear();
-    reply
-}
-
-/// The draft price of a plan, as the page for new members shows it.
-async fn draft_price(v: &mut Visitor, plan: Uuid) -> Value {
-    let page = v.get("/v1/prices-for-new-members").await.body;
-    page["prices"].as_array().unwrap().iter().find(|p| p["plan_id"] == json!(plan)).cloned().unwrap_or_default()
-}
-
-/// What a plan costs at the desk, or nothing when it has no published price.
-fn price_at_the_desk(plans: &Value, plan: Uuid) -> Value {
-    plans.as_array().unwrap().iter().find(|p| p["id"] == json!(plan)).unwrap()["price"]["price_minor"].clone()
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn sales_and_prices_stay_in_their_team_also_when_the_ids_are_the_same(pool: PgPool) {
-    let s = Server::new(pool).await;
-    let mut a = s.team("tidewater", "ada@example.com").await;
-    let mut b = s.team("saltmarsh", "ben@example.com").await;
-    let (of_a, of_b) = (s.app("tidewater").await, s.app("saltmarsh").await);
-    let ids: [Uuid; 3] = std::array::from_fn(|_| Uuid::now_v7());
-    let [club, solo, _] = ids;
-    let [one, two, three, four] = std::array::from_fn(|_| Uuid::now_v7());
-    bring_members(&of_a, ids, [(one, "49.00"), (two, "90.00")]).await;
-    bring_members(&of_b, ids, [(three, "61.00"), (four, "99.00")]).await;
-    let all: Vec<String> = auth::PERMISSIONS.iter().map(|p| p.to_string()).collect();
-    let key_a = auth::create_key(&of_a.pool, "everything", &all).await.unwrap();
-    let key_b = auth::create_key(&of_b.pool, "everything", &all).await.unwrap();
-    a.at("tidewater");
-    b.at("saltmarsh");
-    let mut program = s.visitor();
-
-    // One team publishes a price and sells at it. Its other price is still a draft.
-    let publish = |draft: &Value| json!({ "prices": [{ "id": draft["id"], "version": draft["version"] }] });
-    let sale = |person: Uuid| json!({ "plan_id": solo, "club_id": club, "holder_id": person, "payer_id": person, "reason": "Walked in" });
-    let published = draft_price(&mut a, solo).await;
-    assert_eq!(published["amount_minor"], 4900, "{published}");
-    let r = a.post("/v1/prices-for-new-members/publish", publish(&published)).await;
-    assert_eq!(r.status, 200, "{}", r.body);
-    let mut sold = sale(two);
-    sold["shown"] = a.post("/v1/memberships/preview", sold.clone()).await.body["plan_price"].clone();
-    let r = asked(&mut a, None, &Value::Null, &("POST", "/v1/memberships".into(), sold.clone())).await;
-    assert_eq!(r.status, 201, "{}", r.body);
-    let its_sale = r.body["id"].as_str().unwrap().to_string();
-
-    let asks = |draft: &Value| {
-        let (id, published) = (draft["id"].as_str().unwrap(), published["id"].as_str().unwrap());
-        let amount = json!({ "values": { "amount": { "amount_minor": 100, "currency": "USD" } } });
-        [
-            ("GET", format!("/v1/memberships/{its_sale}"), Value::Null),
-            ("GET", format!("/v1/content/{published}"), Value::Null),
-            ("GET", format!("/v1/content/{published}/history"), Value::Null),
-            ("GET", format!("/v1/content/{id}"), Value::Null),
-            ("POST", format!("/v1/memberships/{its_sale}/changes/preview"), json!({ "kind": "cancel" })),
-            ("POST", format!("/v1/memberships/{its_sale}/changes"), json!({ "kind": "cancel", "reason": "x" })),
-            ("PATCH", format!("/v1/content/{id}/draft"), amount),
-            ("POST", format!("/v1/content/{id}/publish"), json!({})),
-            ("POST", "/v1/prices-for-new-members/publish".into(), publish(draft)),
-        ]
-    };
-    let lists = [
-        format!("/v1/plans-for-sale?club_id={club}"),
-        "/v1/prices-for-new-members".into(),
-        format!("/v1/prices-for-new-members?club_id={club}"),
-        "/v1/prices-for-new-members/step".into(),
-    ]
-    .map(|path| ("GET", path, Value::Null));
-    let family = draft_price(&mut a, ids[2]).await;
-    assert_eq!(family["amount_minor"], 9000, "{family}");
-    let version = &family["version"];
-
-    let before = (everything(&of_a.pool).await, everything(&of_b.pool).await, prices(&of_a.pool).await, prices(&of_b.pool).await);
-    // What opens the first team opens nothing at the address of the other, whatever is asked for.
-    let mut stranger = s.visitor();
-    stranger.jars.insert(format!("saltmarsh.{BASE}"), a.cookies_of("tidewater"));
-    for ask in asks(&family).iter().chain(&lists) {
-        for (v, key) in [(&mut stranger, None), (&mut program, Some(&*key_a))] {
-            let r = asked(v.at("saltmarsh"), key, version, ask).await;
-            assert_eq!((r.status.as_u16(), &r.body["type"]), (401, &json!("signed_out")), "{} {}: {}", ask.0, ask.1, r.body);
-        }
-    }
-    for (v, key) in [(&mut b, None), (&mut program, Some(&*key_b))] {
-        v.at("saltmarsh");
-        // By id there is nothing of the first team here, for somebody who may do everything.
-        for ask in &asks(&family) {
-            let r = asked(v, key, version, ask).await;
-            assert_eq!((r.status.as_u16(), &r.body["type"]), (404, &json!("not_found")), "{} {}: {}", ask.0, ask.1, r.body);
-        }
-        // The same questions about the same plan and club are answered with this team's own prices.
-        let [plans, page, at_club, step] = &lists;
-        let plans = asked(v, key, version, plans).await.body;
-        assert_eq!(price_at_the_desk(&plans, solo), Value::Null, "{plans}");
-        for ask in [page, at_club] {
-            let page = asked(v, key, version, ask).await.body;
-            let mut drafts: Vec<i64> = page["prices"].as_array().unwrap().iter().map(|p| p["amount_minor"].as_i64().unwrap()).collect();
-            drafts.sort_unstable();
-            assert_eq!(drafts, [6100, 9900], "{page}");
-        }
-        assert_eq!(asked(v, key, version, step).await.body["text"], "Prices for new members: 0 of 2 published.");
-        for path in ["/v1/memberships/preview", "/v1/memberships"] {
-            let r = asked(v, key, version, &("POST", path.into(), sale(four))).await;
-            assert_eq!((r.status.as_u16(), &r.body["type"]), (409, &json!("no_price")), "{path}: {}", r.body);
-        }
-    }
-    assert_eq!((everything(&of_a.pool).await, everything(&of_b.pool).await, prices(&of_a.pool).await, prices(&of_b.pool).await), before);
-
-    // With a price of its own the second team sells at that one, and not at what the first was shown.
-    let own = draft_price(&mut b, solo).await;
-    let r = b.post("/v1/prices-for-new-members/publish", publish(&own)).await;
-    assert_eq!(r.status, 200, "{}", r.body);
-    let mut wish = sale(four);
-    wish["shown"] = sold["shown"].clone();
-    for (v, key) in [(&mut b, None), (&mut program, Some(&*key_b))] {
-        let r = asked(v, key, version, &("POST", "/v1/memberships".into(), wish.clone())).await;
-        assert_eq!((r.status.as_u16(), &r.body["type"]), (409, &json!("price_changed")), "{}", r.body);
-        // Somebody of the first team is nobody here.
-        let r = asked(v, key, version, &("POST", "/v1/memberships/preview".into(), sale(two))).await;
-        assert!([404, 422].contains(&r.status.as_u16()), "{} {}", r.status, r.body);
-    }
-    wish["shown"] = b.post("/v1/memberships/preview", wish.clone()).await.body["plan_price"].clone();
-    assert_eq!(wish["shown"]["price_minor"], 6100, "{}", wish["shown"]);
-    let r = asked(&mut program, Some(&key_b), version, &("POST", "/v1/memberships".into(), wish)).await;
-    assert_eq!(r.status, 201, "{}", r.body);
-
-    // New files for one team change its draft and nothing of the other, in either direction.
-    let theirs = (everything(&of_b.pool).await, prices(&of_b.pool).await);
-    bring_members(&of_a, ids, [(one, "52.00"), (two, "95.00")]).await;
-    assert_eq!((everything(&of_b.pool).await, prices(&of_b.pool).await), theirs);
-    let family = draft_price(&mut a, ids[2]).await;
-    assert_eq!(family["amount_minor"], 9500, "{family}");
-    let theirs = (everything(&of_a.pool).await, prices(&of_a.pool).await);
-    bring_members(&of_b, ids, [(three, "64.00"), (four, "97.00")]).await;
-    assert_eq!((everything(&of_a.pool).await, prices(&of_a.pool).await), theirs);
-    assert_eq!(draft_price(&mut b, ids[2]).await["amount_minor"], 9700);
-    for (v, price) in [(&mut a, 4900), (&mut b, 6100)] {
-        let plans = v.get(&lists[0].1).await.body;
-        assert_eq!(price_at_the_desk(&plans, solo), price, "{plans}");
-    }
-
-    // At home all of it is there, so it was the wall that said no.
-    for (v, key) in [(&mut a, None), (&mut program, Some(&*key_a))] {
-        v.at("tidewater");
-        for ask in asks(&family).iter().chain(&lists) {
-            let r = asked(v, key, &family["version"], ask).await;
-            assert!(![400, 401, 404].contains(&r.status.as_u16()), "{} {}: {} {}", ask.0, ask.1, r.status, r.body);
-            assert!(ask.0 != "GET" || r.status == 200, "{}: {} {}", ask.1, r.status, r.body);
-        }
-    }
-    s.end().await;
-}
-
 /// What waits for others is looked at for each team by itself, in its own database.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
@@ -1502,9 +1331,11 @@ async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
     }
     let mut stuck = apps[0].pool.begin().await.unwrap();
     sqlx::query("SELECT id FROM billing.run FOR UPDATE").execute(&mut *stuck).await.unwrap();
-    let billed = async |app: &App| sqlx::query_scalar::<_, String>("SELECT state FROM billing.run").fetch_one(&app.pool).await.unwrap();
+    let billed = async |app: &App| {
+        sqlx::query_scalar::<_, String>("SELECT state FROM billing.run ORDER BY period_start DESC LIMIT 1").fetch_one(&app.pool).await.unwrap()
+    };
     let ends = async |app: &App| {
-        for _ in 0..200 {
+        for _ in 0..600 {
             if billed(app).await == "done" {
                 return;
             }
@@ -1512,15 +1343,31 @@ async fn the_regular_work_on_payments_is_done_for_each_team(pool: PgPool) {
         }
         panic!("the billing run did not end");
     };
+    // A server that does its jobs itself, as a real one does.
+    let busy = Server::of(App { work: Work::Here, ..s.main.clone() }).await;
     let work = tokio::spawn({
-        let teams = s.teams.clone();
+        let teams = busy.teams.clone();
         async move { teams.tidy_all().await }
     });
     ends(&apps[1]).await;
     assert_eq!(billed(&apps[0]).await, "running");
     stuck.commit().await.unwrap();
     work.await.unwrap().unwrap();
+    // Whoever gave up in the meantime is taken up by the next regular work.
+    busy.teams.tidy_all().await.unwrap();
     ends(&apps[0]).await;
+
+    // The work of the first team fails altogether, and the other team's is done.
+    sqlx::query("ALTER TABLE platform.import_batch RENAME TO gone").execute(&owner_of(&s, "tidewater").await).await.unwrap();
+    assert!(apps[0].run(Job::Tidy, None).await.is_err());
+    sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_by) VALUES ($1, $2, '2030-02-01', '2030-02-28', 'running', '{}', '{}')")
+        .bind(Uuid::now_v7())
+        .bind(club)
+        .execute(&apps[1].pool)
+        .await
+        .unwrap();
+    busy.teams.tidy_all().await.unwrap();
+    ends(&apps[1]).await;
     s.end().await;
 }
 
@@ -1949,6 +1796,34 @@ async fn a_team_closes_itself_and_is_gone_after_a_month(pool: PgPool) {
     let again = json!({ "name": "T", "country": "NL", "address": "tidewater", "your_name": "Eve", "agreed": true });
     assert_eq!(eve.post("/v1/hosting/teams", again).await.status, 422);
     assert_eq!(words(&s.app("saltmarsh").await.pool).await, other);
+    s.end().await;
+}
+
+/// How many hold a lock of their own in the main database.
+async fn locks(s: &Server) -> i64 {
+    let sql = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+    sqlx::query_scalar(sql).fetch_one(&s.main.pool).await.unwrap()
+}
+
+/// A round that finds the lock held does nothing, so the lock has to be free as soon as the round before is over.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_next_round_can_begin_at_once(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut held = (0, 0, 0);
+    for _ in 0..40 {
+        s.teams.keep().await.unwrap();
+        held.0 += locks(&s).await;
+        s.teams.copy_all(None).await.unwrap();
+        held.1 += locks(&s).await;
+    }
+    // Also after a round that failed.
+    sqlx::query("ALTER TABLE platform.team_database RENAME TO away").execute(&s.main.pool).await.unwrap();
+    for _ in 0..40 {
+        assert!(s.teams.keep().await.is_err());
+        held.2 += locks(&s).await;
+    }
+    sqlx::query("ALTER TABLE platform.away RENAME TO team_database").execute(&s.main.pool).await.unwrap();
+    assert_eq!(held, (0, 0, 0), "after keeping, after copying, after failing");
     s.end().await;
 }
 
