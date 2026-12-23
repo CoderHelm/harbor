@@ -37,7 +37,7 @@ export function Programs() {
             {s.offerings.length ? <List label={s.name} first="Program" rows={s.offerings} id={(o) => o.id} to={(o) => `/programs/${o.id}`} name={(o) => o.name} sub={(o) => <>{ages(o)}<span className="on-phone">{when(o)}</span></>} columns={[
               { name: "When", cell: (o) => when(o) },
               { name: "Coach", cell: (o) => [...new Set(o.meets.map((m) => m.instructor).filter(Boolean))].join(", ") },
-              { name: "Enrolled", phone: true, cell: (o) => <>{o.state === "cancelled" ? "Cancelled" : `${o.taken} of ${o.capacity}`}{o.waiting > 0 && <small>{o.waiting} waiting</small>}</> },
+              { name: "Enrolled", phone: true, right: true, cell: (o) => <>{o.state === "cancelled" ? "Cancelled" : `${o.taken} of ${o.capacity}`}{o.waiting > 0 && <small>{o.waiting} waiting</small>}</> },
             ]} /> : <p className="quiet">Nothing runs in it yet.</p>}
           </Section>
         ))}</div>

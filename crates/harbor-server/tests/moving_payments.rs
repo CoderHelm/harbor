@@ -2147,6 +2147,21 @@ async fn what_is_taken_on_for_one_group_is_asked_again_for_the_next_and_for_the_
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_part_of_a_bill_is_not_taken_twice_at_a_reader(pool: PgPool) {
+    let (m, account) = owes_a_locker(pool).await;
+    let bill = m.texts("SELECT id::text FROM billing.invoice ORDER BY id DESC LIMIT 1").await.remove(0);
+    let made = m.done("POST", &m.at("terminals"), json!({ "provider_account_id": m.provider, "device": "V400m-324688179", "name": "Desk" })).await;
+    let reader = format!("/v1/terminals/{}/payments", made["id"].as_str().unwrap());
+    let ask = |again: bool| json!({ "account_id": account, "amount_minor": 1_000, "invoice_id": bill, "again": again });
+    assert_eq!(m.done("POST", &reader, ask(false)).await["state"], "paid");
+    let told = m.ask("POST", &reader, ask(false)).await;
+    assert_eq!((told.status, told.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("again")), "{}", told.body);
+    assert_eq!(m.fake.books.lock().unwrap().terminal.len(), 1);
+    assert_eq!(m.done("POST", &reader, ask(true)).await["state"], "paid");
+    assert_eq!(m.fake.books.lock().unwrap().terminal.len(), 2);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_reader_that_took_the_money_is_believed_once_it_can_be_written_down(pool: PgPool) {
     let (m, account) = owes_a_locker(pool).await;
     let made = m.done("POST", &m.at("terminals"), json!({ "provider_account_id": m.provider, "device": "V400m-324688179", "name": "Desk" })).await;

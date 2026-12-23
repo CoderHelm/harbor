@@ -365,6 +365,8 @@ impl Listed {
             found.refused.insert(d.number.clone(), ("id", message));
             found.waiting.push(d);
         }
+        // In the order of the file.
+        found.waiting.sort_by_key(|d| brief(&d.number).map(|b| b.at));
         Ok(found)
     }
 

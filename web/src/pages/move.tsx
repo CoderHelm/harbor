@@ -185,21 +185,19 @@ function Waiting({ import: i }: { import: Import }) {
       )}
       <List
         label="New memberships Harbor would charge for" first="Member" rows={rows.slice(0, most)} id={(d) => d.number} name={(d) => d.person} sub={(d) => d.plan}
+        short={(d) => <>{money(d.amount_minor, d.currency)} {cadences[d.cadence]}{d.other && <><br />May be {d.other}</>}{!d.billed_through && <><br />No last billed day</>}</>}
         columns={[
           { name: "Number", cell: (d) => <><span className="code">{d.number}</span><small>From {date(d.starts_on)}</small></> },
           { name: "Billed up to", cell: (d) => (d.billed_through ? date(d.billed_through) : "Not in the files") },
           { name: "May be the same as", cell: (d) => d.other && <><span className="code">{d.other}</span>{d.other_starts_on && <small>From {date(d.other_starts_on)}</small>}</> },
           { name: "Price", right: true, cell: (d) => <>{money(d.amount_minor, d.currency)}<small>{cadences[d.cadence]}</small></> },
-          { name: "Your answer", phone: true, right: true, cell: (d) => <>
-            <small className="fact">{money(d.amount_minor, d.currency)} {cadences[d.cadence]}</small>
-            {d.other && <small className="fact">May be {d.other}</small>}
-            {!d.billed_through && <small className="fact">No last billed day</small>}
+          { name: "Your answer", phone: true, right: true, cell: (d) => (
             <select aria-label={`Membership ${d.number} of ${d.person}`} value={said[d.number] ?? ""} onChange={(e) => setSaid({ ...said, [d.number]: e.target.value })}>
               <option value="">Leave out</option>
               {d.other && <option value="same">The same membership</option>}
               <option value="charge">{d.other ? "A second one, charge both" : "Charge for it"}</option>
             </select>
-          </> },
+          ) },
         ]}
       />
       {rows.length > most && <More busy={false} load={() => setMost(most + 100)} />}
@@ -225,15 +223,16 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
       </div>
       {r.money.length > 0 && (
         <Section title="Money, in your files and in Harbor">
-          <div className="scroll"><table className="headed">
+          <div className="scroll"><table className="headed agree">
             <thead><tr><th scope="col">Club</th><th scope="col" className="right">Your files</th><th scope="col" className="right">Harbor</th><th scope="col"><span className="hidden">Result</span></th></tr></thead>
             <tbody>
-              {r.money.map((m, n) => (
-                <Fragment key={m.file + m.club + m.currency}>
+              {r.money.map((m, n) => {
+                const result = m.files_minor === m.harbor_minor ? "Agrees" : <Problem>Off by {money(Math.abs(m.files_minor - m.harbor_minor), m.currency)}</Problem>;
+                return <Fragment key={m.file + m.club + m.currency}>
                   {m.file !== r.money[n - 1]?.file && <tr className="group"><th scope="rowgroup" colSpan={4}>{m.file === "balances" ? "Balances owed" : "Membership prices"}</th></tr>}
-                  <tr><th scope="row">{m.club}</th><td className="right">{money(m.files_minor, m.currency)}</td><td className="right">{money(m.harbor_minor, m.currency)}</td><td>{m.files_minor === m.harbor_minor ? "Agrees" : <Problem>Off by {money(Math.abs(m.files_minor - m.harbor_minor), m.currency)}</Problem>}</td></tr>
-                </Fragment>
-              ))}
+                  <tr><th scope="row">{m.club}<small className="only-small">{result}</small></th><td className="right">{money(m.files_minor, m.currency)}</td><td className="right">{money(m.harbor_minor, m.currency)}</td><td>{result}</td></tr>
+                </Fragment>;
+              })}
             </tbody>
           </table></div>
         </Section>
