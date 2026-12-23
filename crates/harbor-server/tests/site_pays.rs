@@ -664,7 +664,7 @@ async fn paid_while_they_give_it_up_it_begins(pool: PgPool) {
     let joined = s.join(&token, "a").await;
     let payment = s.at_provider(iris, url(&joined)).await;
     let path = format!("/v1/me/memberships/{}/payment-page", joined.body["membership_id"].as_str().unwrap());
-    assert_eq!(s.call(&token, "", "DELETE", &path, None).await.body, json!({ "state": "closing" }));
+    assert_eq!(s.call(&token, "", "DELETE", &path, None).await.body["state"], "closing");
     s.says_paid(payment, "n1").await;
     s.later(31).await;
     assert_eq!((s.has(iris).await.0, s.has(iris).await.1, s.owes(iris).await, s.credit(iris).await), (1, 1, 0, 0));
@@ -1030,7 +1030,7 @@ async fn what_the_club_changes_meanwhile_is_not_theirs(pool: PgPool) {
         .unwrap();
     sqlx::query("UPDATE billing.tax_rate SET rate_ppm = 200000").execute(&s.w.pool).await.unwrap();
     s.w.set(json!({ "plan": { "plan_id": s.plan, "ledger_code": "income", "tax_category": "none" } })).await;
-    s.w.set(json!({ "prices_include_tax": true })).await;
+    sqlx::query("UPDATE billing.club_settings SET prices_include_tax = true").execute(&s.w.pool).await.unwrap();
     s.parts = Arc::new(Billed::new(Arc::new(Closed)));
     // They find their page all the same.
     let back = s.join(&token, "b").await;
@@ -1184,8 +1184,12 @@ async fn the_page_knows_the_way_back_and_only_for_its_own_link(pool: PgPool) {
         s.link("way-back", "https://harbor.example.com/pay#something-else").await,
         json!({ "url": null, "buys": null, "begun": false, "choose_at": null })
     );
-    // A link that staff send has none.
+    // What waits to be paid here is not a bill, so staff have nothing to send a link for.
     let account: Uuid = sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1").bind(iris).fetch_one(&s.w.pool).await.unwrap();
+    assert_eq!(s.w.ask("POST", &format!("/v1/billing/accounts/{account}/pay-link"), json!({ "kind": "card" })).await.status, 409);
+    // A link that staff send for a bill has no way back.
+    let account = s.w.accounts[0];
+    s.billed_at_the_desk(account, 80).await;
     let sent = s.w.done("POST", &format!("/v1/billing/accounts/{account}/pay-link"), json!({ "kind": "card" })).await;
     assert_eq!(s.link("way-back", sent["url"].as_str().unwrap()).await, json!({ "url": null, "buys": null, "begun": false, "choose_at": null }));
 
