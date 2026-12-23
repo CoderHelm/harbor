@@ -25,6 +25,7 @@ fn spec() -> Vec<(String, String, String)> {
         for (method, about) in methods.as_object().unwrap() {
             let filled = path.split('/').map(|part| match part {
                 "{day}" => "2030-01-07",
+                "{width}" => "320",
                 part if part.starts_with('{') && part.ends_with('}') => NOBODY,
                 part => part,
             });
@@ -154,21 +155,23 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             assert_eq!(refused, !passes, "{name} with {p} at one club: {} {}", r.status, r.body);
         }
     }
-    // The one route for staff that is not in the description: a file sent straight to a local server.
-    let upload = format!("/v1/imports/{NOBODY}/files/0");
-    assert_eq!(guest.send("PUT", &upload, None, None).await.status, 401);
-    assert_eq!(people["imports.run"].0.send("PUT", &upload, None, None).await.status, 403);
+    // The routes for staff that are not in the description: files sent straight to a local server.
+    for (upload, needs) in [(format!("/v1/imports/{NOBODY}/files/0"), "imports.run"), (format!("/v1/content/images/{NOBODY}/file"), "content.write")] {
+        assert_eq!(guest.send("PUT", &upload, None, None).await.status, 401);
+        assert_eq!(people[needs].0.send("PUT", &upload, None, None).await.status, 403);
+    }
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 14] = [
+const BESIDE: [&str; 15] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
     "/v1/demo/old-system.zip",
     // The same as the described one, without a look at the database.
     "/v1/health",
-    // A file for a local server. The test above asks for it as well.
+    // Files for a local server. The test above asks for them as well.
+    "/v1/content/images/{id}/file",
     "/v1/imports/{id}/files/{n}",
     // Payment providers call it. They have no key and sign what they send.
     "/v1/payments/notices/{id}",

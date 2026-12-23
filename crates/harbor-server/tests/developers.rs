@@ -1606,6 +1606,78 @@ async fn a_member_moves_no_money_without_a_key_and_none_twice(pool: PgPool) {
     assert_eq!(joined, 1);
 }
 
+/// Publishes a version of a record, and gives back the record and the version.
+async fn publish(w: &World, item: Option<Uuid>, kind: &str, starts_on: Option<chrono::NaiveDate>, body: Value) -> (Uuid, Uuid) {
+    let (item, version) = (item.unwrap_or_else(Uuid::now_v7), Uuid::now_v7());
+    sqlx::query("INSERT INTO catalog.item (id, kind) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING").bind(item).bind(kind).execute(&w.app.pool).await.unwrap();
+    let clubs: Vec<Uuid> = body["clubs"].as_array().into_iter().flatten().map(|c| c.as_str().unwrap().parse().unwrap()).collect();
+    sqlx::query(
+        "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, starts_on, origin, written_by, published_by)
+         VALUES ($1, $2, coalesce((SELECT max(number) FROM catalog.version WHERE item_id = $2), 0) + 1, 'Title', $3, $4, $5, 'import', '[]', '{}')",
+    )
+    .bind(version)
+    .bind(item)
+    .bind(body)
+    .bind(clubs)
+    .bind(starts_on)
+    .execute(&w.app.pool)
+    .await
+    .unwrap();
+    (item, version)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_plans_are_the_ones_published(pool: PgPool) {
+    let mut w = World::new(pool).await;
+    let path = format!("/v1/public/plans?club_id={}", w.club);
+    let family: Uuid = sqlx::query_scalar("SELECT id FROM catalog.plan WHERE name = 'Family'").fetch_one(&w.app.pool).await.unwrap();
+    let imported: Uuid = sqlx::query_scalar("SELECT content_version_id FROM catalog.plan WHERE id = $1").bind(family).fetch_one(&w.app.pool).await.unwrap();
+    let mut db = w.app.pool.acquire().await.unwrap();
+    let today = harbor::db::today(&mut db, Some(w.club)).await.unwrap();
+    let find = |all: &Value, id: Uuid| all.as_array().unwrap().iter().find(|p| p["id"] == json!(id)).cloned();
+    w.parts = Arc::new(harbor::developer::shelf::Shown);
+
+    // Without a price it is shown, and nobody is told one.
+    let all = w.public(&path).await;
+    assert_eq!((all.status, all.body.as_array().unwrap().len()), (200, 2), "{}", all.text);
+    let one = find(&all.body, family).unwrap();
+    assert_eq!((&one["version_id"], &one["price"], &one["can_join"]), (&json!(imported), &Value::Null, &json!(false)));
+    assert_eq!((&one["name"], &one["people_covered"], &one["commitment_months"], &one["notice_days"]), (&json!("Family"), &json!(5), &json!(12), &json!(30)));
+
+    let usd = |n: i64| json!({ "amount_minor": n, "currency": "USD" });
+    publish(&w, None, "price", None, json!({ "product": family, "amount": usd(30_000) })).await;
+    publish(&w, None, "price", None, json!({ "product": family, "amount": usd(28_900), "clubs": [w.club] })).await;
+    publish(&w, None, "offer", None, json!({ "name": "For older people", "change": "percent", "percent": 50, "min_age": 65 })).await;
+    publish(&w, None, "entitlement", None, json!({ "name": "Pool and gym, any time", "products": [family], "allows": "enter" })).await;
+    let terms = json!({ "name": "Whole family", "billing_cadence": "monthly", "people_covered": 6, "join_online": true, "staff_note": "SECRET NOTE" });
+    let (_, later) = publish(&w, Some(family), "plan", Some(today + chrono::Days::new(1)), terms.clone()).await;
+    let far =
+        publish(&w, None, "plan", None, json!({ "name": "Elsewhere", "billing_cadence": "monthly", "people_covered": 1, "clubs": [Uuid::now_v7()] })).await.0;
+
+    // What begins tomorrow, and what is sold at another club, is not there today.
+    let all = w.public(&path).await;
+    let one = find(&all.body, family).unwrap();
+    assert_eq!((&one["version_id"], &one["price"], &one["includes"]), (&json!(imported), &usd(28_900), &json!(["Pool and gym, any time"])));
+    assert!(find(&all.body, far).is_none());
+    assert_eq!(one["can_join"], false, "joining is not answered here");
+
+    let on_sale = async |db: &mut sqlx::PgConnection, on| serde_json::to_value(harbor::developer::shelf::on_sale(db, w.club, on).await.unwrap()).unwrap();
+    assert_eq!(find(&on_sale(&mut db, today).await, family).unwrap()["can_join"], true);
+    let next = on_sale(&mut db, today + chrono::Days::new(1)).await;
+    let one = find(&next, family).unwrap();
+    assert_eq!(
+        (&one["version_id"], &one["name"], &one["people_covered"], &one["commitment_months"]),
+        (&json!(later), &json!("Whole family"), &json!(6), &Value::Null)
+    );
+    no_secrets(&next.to_string());
+
+    // The club takes it off its website for joining from the day after.
+    let mut desk_only = terms;
+    desk_only["join_online"] = json!(false);
+    publish(&w, Some(family), "plan", Some(today + chrono::Days::new(2)), desk_only).await;
+    assert_eq!(find(&on_sale(&mut db, today + chrono::Days::new(2)).await, family).unwrap()["can_join"], false);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_is_not_joined_yet_says_so(pool: PgPool) {
     let mut w = World::new(pool).await;

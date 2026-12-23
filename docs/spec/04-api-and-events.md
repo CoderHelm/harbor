@@ -23,6 +23,9 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | Permission | Allows |
 | --- | --- |
 | `people.read`, `people.write` | Reading and changing people, households and notes |
+| `content.read` | Reading what is published. For staff, also the drafts |
+| `content.write` | Writing drafts and adding images. What every club shows takes it at every club |
+| `content.publish` | Approving, publishing and calling off, at every club the record is for |
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
 | `memberships.read`, `memberships.write` | Reading memberships and what is planned, and selling, changing and undoing |
 | `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
@@ -72,6 +75,16 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 - A version of an event only gains optional fields.
 - An import writes one `import.finished` event, and not one per row. A reader that needs the rows asks for an export or reads the API.
 
+- `content.published` says that a version was published and from which date. `content.in_effect` says, once for each club, that its day has come there. A website that keeps its own copy listens for the second.
+
+### Published content
+
+`GET /v1/published` answers what a club sells and says today, for its website and apps. A key with only `content.read` can call it and sees nothing that is not published. Prices come with it when one club is asked about. Codes, accounts and notes for staff never do.
+
+- Running text comes as blocks and again as safe HTML.
+- Each answer has an `ETag`. Send it back in `If-None-Match` and an answer with nothing new is an empty `304`.
+- An answer may be kept for a minute, and never past midnight at the club, when another version may start.
+- `GET /v1/published/images/{id}/{width}` is open to anyone, so a page can point at it. It knows only images that something published shows.
 ### Events about memberships and people
 
 | Type | When |

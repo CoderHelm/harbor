@@ -131,13 +131,16 @@ The routes here hold the rules about who may do what. What a class, a price or a
 
 | Function | Answered by |
 | --- | --- |
-| `plans`, `quote`, `join` | catalog and memberships |
+| `plans` | the published plans, in `developer/shelf.rs`. `version_id` says which version somebody saw |
+| `quote`, `join` | memberships and billing |
 | `timetable`, `bookings`, `book`, `cancel_booking` | schedule |
 | `options`, `preview_change`, `change` | memberships |
 | `papers`, `sign_link` | documents |
 | `receipts`, `payment_page` | billing |
 
 Sending the code by email is one function, `send_code` in `developer/mail.rs`. A server on your own machine writes the message into its folder of files.
+
+The plans are the ones published and in effect at the club that day. The price is the one everybody gets: an offer that is only for some people shows when they join, not here. Nobody can join a plan that has no price yet.
 
 Where no module answers, the routes return `501` with the type `not_ready`. For trying the elements, `harbor serve --sample-parts` answers with invented classes, prices and bills.
 

@@ -269,17 +269,18 @@ fn paid(return_url: &str) -> String {
 impl Parts for Sample {
     fn plans<'a>(&'a self, db: &'a mut PgConnection, _club: Uuid, _on: NaiveDate) -> Later<'a, Read<Vec<PublicPlan>>> {
         Box::pin(async move {
-            let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
-                "SELECT id, description FROM catalog.plan p WHERE EXISTS (SELECT 1 FROM memberships.membership WHERE plan_id = p.id) ORDER BY created_at, id",
+            let rows: Vec<(Uuid, Uuid, Option<String>)> = sqlx::query_as(
+                "SELECT id, content_version_id, description FROM catalog.plan p WHERE EXISTS (SELECT 1 FROM memberships.membership WHERE plan_id = p.id) ORDER BY created_at, id",
             )
             .fetch_all(&mut *db)
             .await?;
             let mut all = Vec::new();
-            for (id, description) in rows {
+            for (id, version_id, description) in rows {
                 let (name, billing_cadence, commitment_months, notice_days, people_covered, amount_minor, currency) = plan(db, id).await?;
                 let price = Some(Money { amount_minor, currency });
                 all.push(PublicPlan {
                     id,
+                    version_id,
                     name,
                     description,
                     billing_cadence,

@@ -37,7 +37,14 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Members, Coming changes | What is about to happen, by day, with a way to stop it | built |
 | Members, Companies | Agreements, and the people a company says it employs | built |
 | Plans, Price increases | A new price for everybody on a plan, looked at and corrected before it is planned | built |
-| Plans | What is sold and how many hold it | built |
+| Plans, What you sell | Plans, packs, services, fees, shop items and what they allow, with price, members and status | built |
+| Plans, Prices | Prices, price rules and offers, accounting | built |
+| Plans, Rules | Freezes, cancellations, unpaid balances, bookings | built |
+| Plans, Paperwork | Documents, forms, who signs what, messages | built |
+| Plans, Changes | What waits for a second person, releases, and a calendar of what goes out when | built |
+| Website, Pages and news | Pages, news, clubs and hours | built |
+| Website, Images | The image library, each image with words for people who cannot see it | built |
+| One record | One form for every kind, beside what somebody would see and pay at a club, on a day. What changed, every version, publish now or from a day | built |
 | Settings, Move data | Bring files, check, preview, load, reconcile, take data out | built |
 | Settings, Activity | The audit log in words | built |
 | Settings, Updates | The running version and the next one | built |

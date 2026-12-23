@@ -49,7 +49,7 @@ They come in as the invented general manager, and can become a club manager, som
 - Use a copy from another website or app. The publishable key a visitor sees there opens nothing, no member can sign in, and no code is sent.
 - Send anything out. No event, message or call leaves a copy.
 - Move real money. The next section says what billing does.
-- Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, and a copy takes 10 imports, 10 exports and 10 files to compare a billing run with.
+- Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, one image up to 5 MB, and a copy takes 10 imports, 10 exports, 10 images and 10 files to compare a billing run with.
 
 An address is kept only as a hash, until its copy ends. The firewall limits how often one address may call. Visitors are told on every page that it is a demo, and at the upload box never to send real members.
 
