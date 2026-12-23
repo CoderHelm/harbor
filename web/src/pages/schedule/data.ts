@@ -1,6 +1,6 @@
 import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, useSyncExternalStore } from "react";
-import api, { ask as plainAsk, Failure, once, type Schemas } from "../../api";
+import api, { ask as plainAsk, Failure, once, spent, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { local } from "../../format";
 import { toast } from "../../ui";
@@ -74,8 +74,8 @@ export function useChange<A, T>(send: (its: A, key: Key) => Promise<T>, done?: (
       if (typeof said === "string") toast(said);
       else if (said) toast(said.says, said.undo && (async () => { await said.undo!(); fresh(client); }));
     },
-    // Refused: the next press is a new request. With no answer the same one goes again, as it may have arrived.
-    onError: (e) => { if (e instanceof Failure && e.status >= 400 && e.status < 500) Object.assign(key, once()); },
+    // With no answer the same one goes again, as it may have arrived.
+    onError: (e) => { if (spent(e)) Object.assign(key, once()); },
   });
 }
 

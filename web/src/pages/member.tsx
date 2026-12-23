@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useParams } from "react-router";
-import api, { ask, Failure, once, type Schemas } from "../api";
+import api, { ask, Failure, once, spent, type Schemas } from "../api";
 import { age, date, local, money, month, phone } from "../format";
 import { everywhere, may, useSession } from "../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, Problem, TextButton, toast, Views } from "../ui";
@@ -138,7 +138,7 @@ function Note({ person: p, onClose }: { person: Person; onClose: () => void }) {
   const add = useMutation({
     mutationFn: (body: string) => ask(api.POST("/v1/people/{id}/notes", { params: { path: { id: p.id } }, headers: key, body: { body } })),
     onSuccess: () => { for (const k of ["person", "audit", "timeline"]) client.invalidateQueries({ queryKey: [k] }); toast("Note saved."); onClose(); },
-    onError: () => Object.assign(key, once()),
+    onError: (e) => { if (spent(e)) Object.assign(key, once()); },
   });
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); if (!add.isPending) add.mutate(String(new FormData(e.currentTarget).get("body") ?? "")); };
   return (

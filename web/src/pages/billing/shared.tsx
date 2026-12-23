@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import api, { ask, Failure, once, type Schemas } from "../../api";
+import api, { ask, Failure, once, spent, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { local, money } from "../../format";
 import { useSession } from "../../session";
@@ -25,7 +25,7 @@ export function useDo<A, R>(act: (what: A, key: Key) => Promise<R>, done?: (resu
       await Promise.all(["billing", "person", "people", "audit"].map((k) => client.invalidateQueries({ queryKey: [k] })));
       done?.(result);
     },
-    onError: (e) => { if (e instanceof Failure && e.status >= 400 && e.status < 500) setKey(once()); },
+    onError: (e) => { if (spent(e)) setKey(once()); },
   });
 }
 

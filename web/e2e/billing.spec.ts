@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "./sign-in";
 
 type Run = { id: string; club_id: string; state: string };
-type Debt = { id: string; payer: string; person_id: string | null; due_minor: number; in_flight: boolean };
+type Debt = { id: string; payer: string; person_id: string | null; account_id: string; due_minor: number; in_flight: boolean };
 const get = async <T>(page: Page, path: string) => {
   const answer = await page.request.get(path);
   if (!answer.ok()) throw new Error(`${path} was answered ${answer.status()}: ${await answer.text()}`);
@@ -85,6 +85,47 @@ test("somebody who owes pays at the desk, and it can be given back", async ({ pa
   await page.getByRole("dialog").getByRole("button", { name: /^Refund / }).click();
   await expect(page.getByText(/^Owes /).first()).toBeVisible();
 });
+
+// The first press reaches Harbor and its answer is lost on the way. The second one is turned away before
+// Harbor looks at the payment: by AWS, with too many at once or an address its firewall does not like, or by Harbor because of a role that changed.
+// Each takes another amount, because Harbor asks first before it takes the same one again within ten minutes.
+for (const [who, cents, turned] of [
+  ["the gateway", 137, { status: 429, contentType: "application/json", body: '{"message":"Too Many Requests"}' }],
+  ["the firewall", 138, { status: 403, contentType: "text/html", body: "<html><h1>403 Forbidden</h1></html>" }],
+  ["Harbor", 139, { status: 403, contentType: "application/problem+json", body: '{"type":"forbidden","status":403,"detail":"Your role does not allow this."}' }],
+] as const) {
+  test(`a payment whose answer was lost is taken once, also when ${who} turned the second press away`, async ({ page }) => {
+    const debt = (await debts(page)).findLast((d) => d.person_id && !d.in_flight && d.due_minor > 1000)!;
+    const taken = async () => (await get<{ payments: { id: string; amount_minor: number }[] }>(page, `/v1/payments?account_id=${debt.account_id}&limit=100`)).payments.filter((p) => p.amount_minor === cents).length;
+    const before = await taken(), keys: (string | undefined)[] = [];
+    await page.route("**/v1/payments", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      keys.push(route.request().headers()["idempotency-key"]);
+      if (keys.length === 1) {
+        expect((await route.fetch()).ok()).toBe(true);
+        return route.fulfill({ status: 504, body: "" });
+      }
+      return keys.length === 2 ? route.fulfill(turned) : route.fallback();
+    });
+    await page.goto(`/members/${debt.person_id}/payments`);
+    await page.getByRole("button", { name: "Take payment" }).click();
+    const dialog = page.getByRole("dialog"), record = dialog.getByRole("button", { name: /^Record / });
+    await dialog.getByLabel("How").selectOption("cash");
+    await dialog.getByLabel("Amount").fill(String(cents / 100));
+    for (const press of [1, 2]) {
+      await record.click();
+      await expect.poll(() => keys.length).toBe(press);
+      await expect(record).toBeEnabled();
+      await expect(dialog.getByRole("alert")).toBeVisible();
+    }
+    // Harbor knows the key, and answers with the payment it has already taken.
+    await record.click();
+    await expect(dialog).toBeHidden();
+    expect(await taken()).toBe(before + 1);
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(1);
+  });
+}
 
 test("a total opens to what it is made of", async ({ page }) => {
   await page.goto(`/billing/${(await billed(page)).id}`);
