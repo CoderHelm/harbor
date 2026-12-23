@@ -33,7 +33,6 @@ export const AREAS = [
       { slug: "taking-data-out", file: "docs/taking-data-out.md", name: "Take your data out", about: "Everything Harbor holds, as plain files, whenever you ask." },
       { slug: "import-format", file: "docs/import-format-v1.md", name: "Import format", about: "Every file and every column, version 1." },
       { slug: "recipes", file: "docs/recipe.md", name: "Recipes", about: "How Harbor reads the database of another system." },
-      { slug: "recipes", file: "docs/recipe.md", name: "Recipes", about: "How Harbor reads the database of another system." },
     ] },
   ] },
   { name: "Run Harbor", sections: [
