@@ -135,18 +135,24 @@ async fn why_a_payment_failed_is_there_after_an_update(pool: PgPool) {
     w.notice(paid(w.last(1).await.0, 12_900), "paid").await;
     w.notice(dispute(w.last(1).await.0, 12_900, "open"), "disputed").await;
 
+    // This one was brought over and Harbor has never billed it.
+    let other = billing_help::club(app(new.clone()), "b", &["good"]).await;
+
     shape::begin_before(updated).await;
     shape::pour(new, updated).await;
     db::migrate(updated).await.unwrap();
     for sql in [
         "SELECT concat_ws(' ', payment_id, method_id, kind, code, cause, next, created_at, lifted_at) FROM billing.payment_failure WHERE $1::uuid IS NOT NULL ORDER BY payment_id",
-        "SELECT concat_ws(' ', id, finished, finished_cause) FROM billing.payment_method WHERE $1::uuid IS NOT NULL ORDER BY id",
+        "SELECT concat_ws(' ', id, finished, finished_cause) FROM billing.payment_method WHERE account_id IN (SELECT id FROM billing.account WHERE club_id = $1) ORDER BY id",
         "SELECT concat_ws(' ', id, state, tried_on, retry_of) FROM billing.payment WHERE club_id = $1 ORDER BY id",
     ] {
         let one: Vec<String> = sqlx::query_scalar(sql).bind(w.club).fetch_all(new).await.unwrap();
         let other: Vec<String> = sqlx::query_scalar(sql).bind(w.club).fetch_all(updated).await.unwrap();
         assert_eq!((one.len(), &one), (3, &other), "{sql}");
     }
+
+    let there: Vec<(Uuid, String)> = sqlx::query_as("SELECT club_id, runner FROM platform.run_by WHERE area = 'payments'").fetch_all(updated).await.unwrap();
+    assert_eq!(there, [(other.club, "there".to_string())], "its old system charges it until somebody confirms that it stopped");
 
     // The steps of the debts come due. Only what may be tried again is tried, and not twice on one day.
     let after = app(updated.clone());

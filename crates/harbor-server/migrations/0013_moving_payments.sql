@@ -7,19 +7,28 @@ $$;
 
 -- Memberships and stored cards that come from another system are still charged there, also when
 -- nobody has planned a move. A club that Harbor bills already goes on being billed by it.
-CREATE FUNCTION billing.brought_over() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
+CREATE FUNCTION billing.still_charged_there(memberships uuid[], methods uuid[]) RETURNS void LANGUAGE sql AS $$
   INSERT INTO platform.run_by (id, club_id, area, runner)
     SELECT gen_random_uuid(), c.club_id, 'payments', 'there'
     FROM (
-      SELECT m.club_id FROM added n JOIN memberships.membership m ON m.id = n.target_id WHERE n.file = 'memberships' AND n.source <> 'harbor'
-      UNION SELECT a.club_id FROM added n JOIN billing.payment_method p ON p.id = n.target_id JOIN billing.account a ON a.id = p.account_id WHERE n.file = 'payment_methods' AND n.source <> 'harbor'
+      SELECT m.club_id FROM memberships.membership m WHERE m.id = ANY(memberships)
+      UNION SELECT a.club_id FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id WHERE p.id = ANY(methods)
     ) c
     WHERE NOT EXISTS (SELECT 1 FROM billing.run r WHERE r.club_id = c.club_id AND r.kind = 'bill' AND r.state IN ('running', 'paused', 'done'))
-    ON CONFLICT DO NOTHING;
+    ON CONFLICT DO NOTHING
+$$;
+CREATE FUNCTION billing.brought_over() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM billing.still_charged_there(
+    (SELECT array_agg(target_id) FROM added WHERE file = 'memberships' AND source <> 'harbor'),
+    (SELECT array_agg(target_id) FROM added WHERE file = 'payment_methods' AND source <> 'harbor'));
   RETURN NULL;
 END $$;
 CREATE TRIGGER brought_over AFTER INSERT ON platform.import_record REFERENCING NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION billing.brought_over();
+-- the same for what was brought over before
+SELECT billing.still_charged_there(
+  (SELECT array_agg(target_id) FROM platform.import_record WHERE file = 'memberships' AND source <> 'harbor'),
+  (SELECT array_agg(target_id) FROM platform.import_record WHERE file = 'payment_methods' AND source <> 'harbor'));
 
 ALTER TABLE billing.payment_method
   ADD COLUMN last_four text CHECK (last_four ~ '^[0-9]{4}$'),
