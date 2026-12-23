@@ -116,7 +116,8 @@ test("files are checked before anything is saved, and every row is accounted for
   await expect(page.getByRole("heading", { name: /1 is refused/ })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("people.csv, line 3")).toBeVisible();
   await page.getByRole("button", { name: "Load 2 rows" }).click();
-  await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "1 row was refused" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Every other row is accounted for.")).toBeVisible();
 });
 
 test("another system's files are matched, answered and loaded", async () => {

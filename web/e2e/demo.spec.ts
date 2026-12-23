@@ -221,7 +221,8 @@ test("the invented export is moved in, from its own headings to its members", as
   await expect(page.getByText("20233").first()).toBeVisible();
   await works("checked");
   await page.getByRole("button", { name: /^Load [\d,]+ rows$/ }).click();
-  await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "2 memberships did not come in" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Every other row is accounted for, and its money agrees.")).toBeVisible();
 });
 
 test("a visitor can become another of the invented staff", async () => {
