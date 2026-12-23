@@ -35,6 +35,9 @@ import { Today } from "./pages/today";
 import { Updates } from "./pages/updates";
 import { may, type Session } from "./session";
 
+/** This Harbor does not answer a club's own site or app, so it does not offer to let one in. */
+const NO_APPS = "noApps" in document.documentElement.dataset;
+
 /** The words of the black bar, in this order. One without a page is not shown. */
 const order = ["Today", "Schedule", "Members", "Billing", "Plans", "Website", "Settings"] as const;
 
@@ -51,7 +54,7 @@ export type Place = {
 };
 
 /** Every page of Harbor. A new one adds its line here: the two bars, the menu of a phone, the search and the address all read this list. */
-export const places: Place[] = [
+const all: Place[] = [
   { area: "Today", name: "Today", to: "/", page: Today, needs: ["people.read"], also: "overview home start" },
   { area: "Today", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], also: "coach teach own classes" },
   { area: "Schedule", name: "Classes", to: "/schedule", page: Classes, needs: ["schedule.read"], also: "timetable calendar week check in" },
@@ -81,6 +84,8 @@ export const places: Place[] = [
   { area: "Settings", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   { area: "Settings", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
 ];
+
+export const places = all.filter((p) => !(NO_APPS && p.to === "/developers"));
 
 /** The areas and pages somebody may use. */
 export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && may(session, p.needs)) })).filter((a) => a.pages.length > 0);
