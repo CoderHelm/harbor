@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useParams } from "react-router";
 import api, { Failure, type Schemas } from "../../api";
-import { useClub } from "../../club";
-import { date, money, today as todayHere } from "../../format";
+import { useClub, useToday } from "../../club";
+import { date, money } from "../../format";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, Problem, Section, TextButton, Tick } from "../../ui";
 import { ask, longDay, loose, match, useChange, useSetup, weekdayName, wrong } from "./data";
 import { places } from "./grid";
@@ -18,7 +18,7 @@ export function Coach() {
   const { clubs } = useClub();
   const q = useQuery({ queryKey: ["schedule", "instructor", id], queryFn: () => ask(api.GET("/v1/instructors/{id}", { params: { path: { id } } })) });
   const [doing, setDoing] = useState<"edit" | "holds" | "hours" | "away" | "rate">();
-  const today = useMemo(todayHere, []);
+  const today = useToday(q.data?.club_ids[0]);
   const drop = useChange((held: string, key) => ask(api.POST("/v1/instructor-qualifications/{id}/end", { params: { path: { id: held } }, headers: key })), () => "Qualification removed.");
   const back = useChange((away: string, key) => ask(api.POST("/v1/instructor-away/{id}/end", { params: { path: { id: away } }, headers: key })), () => "Time away taken back.");
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such coach" action={<LinkButton to="/coaches">Go to coaches</LinkButton>} /></Page>;

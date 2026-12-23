@@ -1,7 +1,9 @@
 use anyhow::Context;
-use sqlx::PgPool;
+use chrono::NaiveDate;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
 
 pub static MIGRATIONS: Migrator = sqlx::migrate!();
 
@@ -29,6 +31,11 @@ pub async fn grant(pool: &PgPool) -> anyhow::Result<()> {
         sqlx::raw_sql(include_str!("grants.sql")).execute(pool).await.context("the program's user could not be let in")?;
     }
     Ok(())
+}
+
+/// The day it is at a club, by its own clock. Without one it is the earliest day at any club.
+pub async fn today(db: &mut PgConnection, club: Option<Uuid>) -> sqlx::Result<NaiveDate> {
+    sqlx::query_scalar("SELECT platform.today($1)").bind(club).fetch_one(db).await
 }
 
 /// The advisory lock that keeps two loads from one source apart.

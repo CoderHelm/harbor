@@ -124,15 +124,15 @@ pub(super) async fn told(db: &mut PgConnection, about: &MoveRow, turn: &Turn) ->
              true, false, false, s.share_ppm, s.amount_minor, s.created_at, s.id, s.starts_on, s.ends_on
            FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id AND m.account_id = s.account_id JOIN billing.account a ON a.id = s.account_id
            LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
-           WHERE m.club_id = $1 AND NOT (s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)))
+           WHERE m.club_id = $1 AND NOT (s.starts_on <= (SELECT platform.today($1)) AND (s.ends_on IS NULL OR s.ends_on >= (SELECT platform.today($1)))))
          SELECT * FROM (
            SELECT w.membership_id, c.name AS plan, w.payer, w.person_id, w.name, w.own, w.sorted_by, w.company_share, w.rest, w.made_at, w.split_id, w.share_ppm, w.fixed_minor, w.starts_on, w.ends_on,
              (SELECT source_key FROM platform.import_record r WHERE r.source = $3 AND r.file = 'people' AND r.target_id = w.person_id LIMIT 1) AS old_id,
-             coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= current_date AND (l.ends_on IS NULL OR l.ends_on >= current_date)), 0)::bigint AS whole,
-             o.currency::text AS currency, current_date AS today, count(*) OVER (PARTITION BY m.id) > 1 AS shared, lower(p.last_name || ' ' || p.first_name) AS member
+             coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= (SELECT platform.today($1)) AND (l.ends_on IS NULL OR l.ends_on >= (SELECT platform.today($1)))), 0)::bigint AS whole,
+             o.currency::text AS currency, (SELECT platform.today($1)) AS today, count(*) OVER (PARTITION BY m.id) > 1 AS shared, lower(p.last_name || ' ' || p.first_name) AS member
            FROM w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id JOIN catalog.plan c ON c.id = m.plan_id
            LEFT JOIN people.person p ON p.id = o.person_id
-           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= least(current_date, $4::timestamptz::date))
+           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= least((SELECT platform.today($1)), ($4::timestamptz AT TIME ZONE (SELECT time_zone FROM platform.club WHERE id = $1))::date))
              AND CASE WHEN $2 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id = o.person_id)
                ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = o.person_id AND h.club_id = $1 AND h.ended_at IS NULL) END) x
          WHERE shared ORDER BY member, membership_id, own DESC, sorted_by, payer, starts_on",

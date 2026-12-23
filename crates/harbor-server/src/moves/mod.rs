@@ -32,7 +32,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
-use crate::db::{fixed, lock_key};
+use crate::db::{fixed, lock_key, today};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::zip_up;
 
@@ -228,7 +228,8 @@ fn size(text: &str) -> Size {
 
 pub(crate) async fn whole(db: &mut PgConnection, about: MoveRow) -> Result<Move> {
     let (steps, gates) = steps::now(db, &about).await?;
-    let (dates, notes) = moving::plan(size(&about.size), about.switch_on, about.billing_day.unsigned_abs(), Utc::now().date_naive());
+    let day = today(db, about.club_id).await?;
+    let (dates, notes) = moving::plan(size(&about.size), about.switch_on, about.billing_day.unsigned_abs(), day);
     let next = steps.iter().find(|s| s.state != "done").map(|s| s.key.clone());
     let turns = turn::of(db, about.id).await?;
     Ok(Move { steps, next, gates, dates, notes, turns, about })
@@ -617,8 +618,9 @@ pub async fn plan_file(State(app): State<App>, caller: Caller, Path(id): Path<Uu
 
 /// Invented exports of an old system, dated today, to try a whole move with.
 #[utoipa::path(get, path = "/v1/moves/example.zip", operation_id = "moveExample", tag = "Moving data", responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
-pub async fn example_file(caller: Caller) -> Result<Response> {
+pub async fn example_file(State(app): State<App>, caller: Caller) -> Result<Response> {
     caller.need("imports.run")?;
-    let files = zip_up(&moving::example(Utc::now().date_naive()))?;
+    let day = today(&mut *app.pool.acquire().await?, None).await?;
+    let files = zip_up(&moving::example(day))?;
     Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"exports-to-try.zip\"")], files).into_response())
 }

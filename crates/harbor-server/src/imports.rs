@@ -28,6 +28,7 @@ use crate::db::fixed;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::files::Upload;
 use crate::hosted;
+use crate::memberships::today_in;
 use crate::moves::choose::Chosen;
 use crate::moves::classes;
 use crate::moves::handback::{Merge, Open, entered};
@@ -99,9 +100,10 @@ pub fn read_folder(path: &std::path::Path) -> anyhow::Result<Folder> {
 pub fn read_own(path: &std::path::Path) -> anyhow::Result<(Folder, Vec<String>)> {
     let mut folder = read_folder(path)?;
     let Some(recipe) = folder.get(bring::RECIPE_FILE).filter(|_| !folder.contains_key(format::MANIFEST)) else { return Ok((folder, Vec::new())) };
-    let recipe = serde_json::from_slice(recipe).with_context(|| format!("{} could not be read", bring::RECIPE_FILE))?;
+    let recipe: bring::Recipe = serde_json::from_slice(recipe).with_context(|| format!("{} could not be read", bring::RECIPE_FILE))?;
+    let day = today_in(&recipe.defaults.time_zone, Utc::now());
     let own = bring::own(&mut folder);
-    let mut made = bring::convert(&bring::read(&folder)?, &recipe, Utc::now().date_naive());
+    let mut made = bring::convert(&bring::read(&folder)?, &recipe, day);
     made.folder.extend(own);
     let told = made.left.iter().chain(&made.differing).map(|((file, line), why)| format!("{file} line {line}: warning: {why}")).collect();
     Ok((made.folder, told))
@@ -201,8 +203,8 @@ impl Links {
         .await?;
         out.insert(check::REMOVED, removed.into_iter().collect());
         let shared: Vec<(String, Uuid)> = sqlx::query_as(
-            "WITH m AS (SELECT membership_id AS id FROM billing.split WHERE ends_on IS NULL OR ends_on >= current_date
-               UNION SELECT membership_id FROM memberships.membership_share WHERE ends_on IS NULL OR ends_on >= current_date)
+            "WITH m AS (SELECT membership_id AS id FROM billing.split WHERE ends_on IS NULL OR ends_on >= platform.today(NULL)
+               UNION SELECT membership_id FROM memberships.membership_share WHERE ends_on IS NULL OR ends_on >= platform.today(NULL))
              SELECT id::text, id FROM m WHERE $1 = $2
              UNION ALL SELECT r.source_key, m.id FROM platform.import_record r JOIN m ON m.id = r.target_id WHERE r.source = $1 AND r.file = 'memberships' AND $1 <> $2",
         )
@@ -586,7 +588,7 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             "SELECT m.id, m.version FROM memberships.membership m JOIN jsonb_to_recordset($1) r(id uuid) ON r.id = m.id",
         ],
         "membership_payers" => &[
-            "UPDATE memberships.membership m SET next_on = least(m.next_on, current_date) FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
+            "UPDATE memberships.membership m SET next_on = least(m.next_on, platform.today(m.club_id)) FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
             "INSERT INTO billing.account (id, person_id, company_id, club_id, currency, collect)
              SELECT gen_random_uuid(), x.* FROM (SELECT DISTINCT r.person_id, r.company_id, m.club_id, a.currency, CASE WHEN r.company_id IS NULL THEN 'charge' ELSE 'invoice' END
                FROM jsonb_to_recordset($1) r(membership_id uuid, person_id uuid, company_id uuid) JOIN memberships.membership m ON m.id = r.membership_id
@@ -621,7 +623,7 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             ON CONFLICT (id) DO UPDATE SET membership_id = excluded.membership_id, person_id = excluded.person_id, role = excluded.role, starts_on = excluded.starts_on,
               ends_on = excluded.ends_on, version = t.version + 1, updated_at = now() RETURNING id, version"],
         "freezes" => &[
-            "UPDATE memberships.membership m SET next_on = least(m.next_on, current_date) FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
+            "UPDATE memberships.membership m SET next_on = least(m.next_on, platform.today(m.club_id)) FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
             "DELETE FROM memberships.membership_freeze f USING jsonb_to_recordset($1) r(membership_id uuid) WHERE f.membership_id = r.membership_id AND f.undated",
             "INSERT INTO memberships.membership_freeze AS t (id, membership_id, starts_on, ends_on, reason)
             SELECT id, membership_id, starts_on, ends_on, reason FROM jsonb_to_recordset($1) r(id uuid, membership_id uuid, starts_on date, ends_on date, reason text)
@@ -1254,11 +1256,8 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let mut origin = Origin::default();
     if !folder.contains_key(format::MANIFEST) {
         let beside = bring::own(&mut folder);
-        let (recipe, day): (Option<Value>, chrono::NaiveDate) =
-            sqlx::query_as("SELECT recipe, (created_at AT TIME ZONE 'UTC')::date FROM platform.import_batch WHERE id = $1")
-                .bind(batch)
-                .fetch_one(&app.pool)
-                .await?;
+        let (recipe, made_at): (Option<Value>, DateTime<Utc>) =
+            sqlx::query_as("SELECT recipe, created_at FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&app.pool).await?;
         let recipe: Option<bring::Recipe> = match (recipe, folder.get(bring::RECIPE_FILE)) {
             (Some(r), _) => Some(serde_json::from_value(r)?),
             (None, Some(file)) => {
@@ -1270,7 +1269,10 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
         let made = tokio::task::spawn_blocking(move || {
             let tables = bring::read(&folder)?;
             Ok(match recipe {
-                Some(r) => Ok(bring::convert(&tables, &r, day)),
+                Some(r) => {
+                    let day = today_in(&r.defaults.time_zone, made_at);
+                    Ok(bring::convert(&tables, &r, day))
+                }
                 None => Err(tables.iter().map(bring::sketch).collect()),
             })
         });
