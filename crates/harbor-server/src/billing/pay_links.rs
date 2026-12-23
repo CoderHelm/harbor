@@ -589,7 +589,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 "The card reader gives no answer at the moment, so only the provider's own records can say whether this was paid. Ask again later, or confirm that you looked there.",
             ));
         }
-        if payments::stop(&app, id).await? {
+        if payments::stop_unless_it_hangs(&app, id).await? {
             return Err(Error::conflict(
                 "Harbor is asking the provider about this at this moment, or is still working on the answer, so it can have been taken. Try again in five minutes, and look at the provider again before that.",
             ));

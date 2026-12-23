@@ -430,7 +430,7 @@ mod s3 {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_bucket_that_cannot_say_who_was_first_stops_the_question(pool: PgPool) {
     let b = bucket(pool).await;
-    let (_, key) = b.charge().await;
+    let (payment, key) = b.charge().await;
     let question = b.files().get(&key).await.unwrap().unwrap();
     let (files, kept) = s3::start().await;
     files.put(&key, question.clone()).await.unwrap();
@@ -447,7 +447,10 @@ async fn a_bucket_that_cannot_say_who_was_first_stops_the_question(pool: PgPool)
 
     kept.lock().unwrap().conflict = false;
     tell(&files, &HashMap::new(), &key).await.unwrap();
-    assert_eq!((b.fake.taken().len(), names()), (1, ["jobs", "payments/answers", "payments/begun"].map(String::from).to_vec()));
+    assert_eq!(
+        (b.fake.taken().len(), names()),
+        (1, ["jobs", "payments/answers", &format!("payments/asking/{payment}"), "payments/begun"].map(String::from).to_vec())
+    );
 
     // Announced once more, the mark is there, and Adyen is only asked what became of it.
     files.put(&key, question).await.unwrap();
@@ -530,10 +533,16 @@ async fn a_payment_adyen_cannot_be_asked_about_is_let_go_after_twenty_hours(pool
     assert_eq!((b.look(payment).await, b.w.ask("POST", &path, go.clone()).await.status), (None, StatusCode::CONFLICT));
     b.after(2).await;
     assert!(b.look(payment).await.is_some());
-    assert_eq!(b.w.done("POST", &path, go).await["state"], "missed");
-    // The question that still waits is too old to ask for money.
+    assert_eq!(b.w.ask("POST", &path, go.clone()).await.status, StatusCode::CONFLICT, "the question that hangs comes first");
+    // It is too old to ask for money.
     b.rewrite(&key, |v| v["what"]["charge"]["asked_at"] = json!(Utc::now() - TimeDelta::hours(21))).await;
     b.fake.books.lock().unwrap().taken.clear();
+    let question = b.files().get(&key).await.unwrap().unwrap();
+    b.tell(&key).await;
+    b.record().await;
+    common::marks_are_old(b.files());
+    assert_eq!(b.w.done("POST", &path, go).await["state"], "missed");
+    b.files().put(&key, question).await.unwrap();
     b.tell(&key).await;
     b.record().await;
     assert_eq!((b.state(payment).await.as_str(), b.fake.taken().len()), ("missed", 0));
@@ -1412,7 +1421,8 @@ async fn what_went_through_counts_once(pool: PgPool, news: News) {
     c.b.record().await;
     c.b.regular_work(&HashMap::new()).await;
     assert_eq!(c.moved_now(), c.moved + 1, "{news:?}");
-    assert!(c.b.look(c.payment).await.is_some(), "{news:?}: it stays listed");
+    assert!(!matches!(news, News::TakenBack) || c.b.look(c.payment).await.unwrap().contains("still go out"), "{news:?}: it stays listed");
+    assert!(matches!(news, News::TakenBack) || c.b.state(c.payment).await == "paid", "{news:?}: it was owed");
     c.b.w.sound().await;
 }
 

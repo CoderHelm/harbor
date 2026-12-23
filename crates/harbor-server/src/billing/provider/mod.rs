@@ -745,6 +745,17 @@ impl<'a> Gate<'a> {
     }
 }
 
+/// Whether a question about a payment or refund that may have moved money has not come back, or its answer is not recorded.
+pub(super) async fn hangs(files: &Files, of: Uuid) -> anyhow::Result<bool> {
+    for asking in files.list(&format!("payments/asking/{of}")).await? {
+        let names = String::from_utf8(files.get(&asking).await?.unwrap_or_default())?;
+        if !names.is_empty() && files.stored_at(&names).await?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Stops every question about a payment or refund for good, also those that wait somewhere. After this only its end is
 /// looked for. Says whether one is being asked at this moment, or has an answer that is not recorded yet.
 pub(super) async fn stop(files: &Files, of: Uuid) -> anyhow::Result<bool> {

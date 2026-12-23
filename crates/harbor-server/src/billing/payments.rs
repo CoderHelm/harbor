@@ -276,6 +276,17 @@ pub(super) async fn stop(app: &App, of: Uuid) -> Result<bool> {
     })
 }
 
+/// The same for a person who lets go, which has to wait while a question hangs. That one is not stopped, so that it can
+/// still bring the answer.
+pub(super) async fn stop_unless_it_hangs(app: &App, of: Uuid) -> Result<bool> {
+    let hangs = leaves(app)
+        && provider::hangs(&app.files, of).await.map_err(|e| {
+            tracing::error!(%of, error = %e, "the marks of a payment could not be read");
+            Error::because(503, "not_stopped", NOT_STOPPED)
+        })?;
+    if hangs { Ok(true) } else { stop(app, of).await }
+}
+
 /// Stops the charges and refunds without an answer that are wrong because of what was done in this transaction, for one
 /// payer or for everybody. Gives back whether one of them is being asked for at this moment.
 ///
