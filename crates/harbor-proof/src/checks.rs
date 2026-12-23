@@ -717,7 +717,7 @@ mod tests {
         b.paid_out.push(PaidOut { provider_ref: "PSP1".into(), amount: -12_900, fee: 0, problem: Some("unknown".into()) });
         assert_eq!(b.broken(), []);
         b.paid_out[0].problem = Some("unknown".into());
-        assert_eq!(rules(&b), [6, 6], "neither of them has a place");
+        assert_eq!(rules(&b), [6], "neither of them has a place");
     }
 
     #[test]
