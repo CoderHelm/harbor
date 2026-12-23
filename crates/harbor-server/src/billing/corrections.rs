@@ -29,10 +29,11 @@ use crate::error::{Error, Problem, Result};
 use crate::memberships::{Known, known};
 
 /// The first day of each membership that a correction may look at. Every place that asks which billed
-/// days Harbor may work out again asks here. A stretch of days that begins before it is left alone.
+/// days Harbor may work out again asks here. A stretch of days that begins before it is left alone, and
+/// so is all that was billed before the membership was given back to another system.
 pub async fn first_day(db: &mut PgConnection, memberships: &[Uuid]) -> Result<HashMap<Uuid, NaiveDate>> {
     let rows: Vec<(Uuid, NaiveDate)> =
-        sqlx::query_as("SELECT membership_id, min(first_day) FROM billing.billed_days WHERE membership_id = ANY($1) AND billed_by = 'harbor' GROUP BY 1")
+        sqlx::query_as("SELECT membership_id, min(first_day) FROM billing.days_to_settle WHERE membership_id = ANY($1) GROUP BY 1")
             .bind(memberships)
             .fetch_all(db)
             .await?;
@@ -163,7 +164,7 @@ pub struct Corrections {
 /// What is to be corrected for the memberships a club has billed. `only` narrows it to some of them.
 pub async fn work_out(db: &mut PgConnection, club: &Club, only: Option<&[Uuid]>) -> Result<Corrections> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT membership_id FROM billing.billed_days WHERE club_id = $1 AND billed_by = 'harbor' AND ($2::uuid[] IS NULL OR membership_id = ANY($2)) ORDER BY 1",
+        "SELECT DISTINCT membership_id FROM billing.days_to_settle WHERE club_id = $1 AND ($2::uuid[] IS NULL OR membership_id = ANY($2)) ORDER BY 1",
     )
     .bind(club.id)
     .bind(only)
@@ -197,7 +198,7 @@ pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Cor
     let mut days: Vec<Again> = sqlx::query_as(
         "SELECT d.id, d.membership_id, d.addon_id, d.first_day, d.last_day, d.tax_rates, d.prices_include_tax, d.created_at,
            coalesce((SELECT c.made_of FROM billing.correction c WHERE c.billed_days_id = d.id ORDER BY c.id DESC LIMIT 1), d.made_of) AS made_of
-         FROM billing.billed_days d WHERE d.membership_id = ANY($1) AND d.club_id = $2 AND d.billed_by = 'harbor' ORDER BY d.membership_id, d.first_day, d.id",
+         FROM billing.days_to_settle d WHERE d.membership_id = ANY($1) AND d.club_id = $2 ORDER BY d.membership_id, d.first_day, d.id",
     )
     .bind(&ids)
     .bind(club.id)
@@ -439,8 +440,8 @@ struct Credit {
 const CREDITS: &str = "WITH off AS (
     SELECT n.id, n.account_id, n.credits_id AS invoice_id, n.total_minor, n.issued_on AS given_on, n.created_at, n.reason FROM billing.invoice n WHERE n.kind = 'credit_note' AND n.credits_id IS NOT NULL AND n.account_id = ANY($1)
     UNION ALL
-    SELECT w.id, i.account_id, i.id, sum(s.amount_minor)::bigint, min(s.created_at)::date, min(s.created_at), w.reason
-    FROM billing.write_off w JOIN billing.settlement s ON s.source_id = w.id AND s.kind = 'write_off' JOIN billing.invoice i ON i.id = s.invoice_id WHERE i.account_id = ANY($1) GROUP BY w.id, i.account_id, i.id
+    SELECT w.id, i.account_id, i.id, sum(s.amount_minor)::bigint, (min(s.created_at) AT TIME ZONE c.time_zone)::date, min(s.created_at), w.reason
+    FROM billing.write_off w JOIN billing.settlement s ON s.source_id = w.id AND s.kind = 'write_off' JOIN billing.invoice i ON i.id = s.invoice_id JOIN billing.account a ON a.id = i.account_id JOIN platform.club c ON c.id = a.club_id WHERE i.account_id = ANY($1) GROUP BY w.id, i.account_id, i.id, c.time_zone
   ), gone AS (
     SELECT invoice_id, sum(total_minor) AS gone FROM off GROUP BY 1
   ), on_it AS (

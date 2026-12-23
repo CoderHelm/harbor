@@ -77,7 +77,7 @@ More can come, so show `detail` for one you do not know.
 
 ## 429
 
-`too_many`: too many requests from one visitor, one member or one key. Wait for the seconds in `Retry-After`. [The limits](limits.md).
+`too_many`: too many requests from one visitor, one member or one key. Wait for the seconds in `Retry-After`. `RateLimit` says with every answer how many are left. [The limits](limits.md).
 
 ## 500
 

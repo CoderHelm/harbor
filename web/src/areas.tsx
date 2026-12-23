@@ -17,6 +17,7 @@ import { Companies, CompanyPage } from "./pages/memberships/companies";
 import { Increase, Increases } from "./pages/memberships/increases";
 import { Join } from "./pages/memberships/join";
 import { Import, MoveData } from "./pages/move";
+import { MoveOf } from "./pages/moving";
 import { Plans } from "./pages/plans";
 import { Classes } from "./pages/schedule/classes";
 import { Closures } from "./pages/schedule/closures";
@@ -35,6 +36,9 @@ import { Today } from "./pages/today";
 import { Updates } from "./pages/updates";
 import { may, type Session } from "./session";
 
+/** This Harbor does not answer a club's own site or app, so it does not offer to let one in. */
+const NO_APPS = "noApps" in document.documentElement.dataset;
+
 /** The words of the black bar, in this order. One without a page is not shown. */
 const order = ["Today", "Schedule", "Members", "Billing", "Plans", "Website", "Settings"] as const;
 
@@ -51,7 +55,7 @@ export type Place = {
 };
 
 /** Every page of Harbor. A new one adds its line here: the two bars, the menu of a phone, the search and the address all read this list. */
-export const places: Place[] = [
+const all: Place[] = [
   { area: "Today", name: "Today", to: "/", page: Today, needs: ["people.read"], also: "overview home start" },
   { area: "Today", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], also: "coach teach own classes" },
   { area: "Schedule", name: "Classes", to: "/schedule", page: Classes, needs: ["schedule.read"], also: "timetable calendar week check in" },
@@ -76,11 +80,13 @@ export const places: Place[] = [
   { area: "Settings", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", name: "Sign-in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
   { area: "Settings", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs" },
-  { area: "Settings", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import }, also: "import export files copy download" },
+  { area: "Settings", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import, "club/:id/*": MoveOf }, also: "import export files copy download" },
   { area: "Settings", name: "Developers", to: "/developers", page: Developers, needs: ["settings.manage"], inner: { ":id": DeveloperApp }, also: "api website app keys react" },
   { area: "Settings", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   { area: "Settings", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
 ];
+
+export const places = all.filter((p) => !(NO_APPS && p.to === "/developers"));
 
 /** The areas and pages somebody may use. */
 export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && may(session, p.needs)) })).filter((a) => a.pages.length > 0);

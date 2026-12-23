@@ -77,10 +77,10 @@ pub async fn list(State(app): State<App>, Extension(parts): Extension<Shared>, m
     let as_of = parts.as_of(&mut db, Copied::Memberships, &people).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT m.id, pl.name AS plan, m.club_id, c.name AS club, m.state, m.starts_on, m.ends_on, a.person_id = $1 AS pays, a.currency::text AS currency, pl.billing_cadence,
-           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= greatest(m.starts_on, current_date)
-             AND (l.ends_on IS NULL OR l.ends_on >= current_date)), 0)::bigint AS amount_minor, m.commitment_ends_on, pl.notice_days
+           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= greatest(m.starts_on, platform.today(m.club_id))
+             AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id))), 0)::bigint AS amount_minor, m.commitment_ends_on, pl.notice_days
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN platform.club c ON c.id = m.club_id JOIN billing.account a ON a.id = m.account_id
-         WHERE a.person_id = $1 OR EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.membership_id = m.id AND mp.person_id = ANY($2) AND (mp.ends_on IS NULL OR mp.ends_on >= current_date))
+         WHERE a.person_id = $1 OR EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.membership_id = m.id AND mp.person_id = ANY($2) AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id)))
          ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], m.state), m.starts_on DESC, m.id",
     )
     .bind(me.id)
@@ -89,17 +89,20 @@ pub async fn list(State(app): State<App>, Extension(parts): Extension<Shared>, m
     .await?;
     let mut all = Vec::with_capacity(rows.len());
     for r in rows {
-        let freeze = sqlx::query_as("SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = $1 AND (ends_on IS NULL OR ends_on >= current_date) ORDER BY starts_on LIMIT 1")
+        let today = crate::db::today(&mut db, Some(r.club_id)).await?;
+        let freeze = sqlx::query_as("SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = $1 AND (ends_on IS NULL OR ends_on >= $2) ORDER BY starts_on LIMIT 1")
             .bind(r.id)
+            .bind(today)
             .fetch_optional(&mut *db)
             .await?;
         let covers = sqlx::query_scalar(
             "SELECT p.first_name FROM memberships.membership_person mp JOIN people.person p ON p.id = mp.person_id
-             WHERE mp.membership_id = $1 AND (mp.ends_on IS NULL OR mp.ends_on >= current_date) AND ($2 OR p.id = ANY($3)) ORDER BY mp.role DESC, p.birth_date, p.id",
+             WHERE mp.membership_id = $1 AND (mp.ends_on IS NULL OR mp.ends_on >= $4) AND ($2 OR p.id = ANY($3)) ORDER BY mp.role DESC, p.birth_date, p.id",
         )
         .bind(r.id)
         .bind(r.pays)
         .bind(&people)
+        .bind(today)
         .fetch_all(&mut *db)
         .await?;
         all.push(MyMembership {

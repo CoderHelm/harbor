@@ -67,7 +67,7 @@ const PATTERN: &str = "SELECT p.id, p.activity_id, a.group_id, coalesce(o.name, 
      coalesce((SELECT jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', s.role, 'reason', s.reason) ORDER BY s.role = 'assistant', i.name)
        FROM bookings.pattern_staff s JOIN bookings.instructor i ON i.id = s.instructor_id WHERE s.pattern_id = p.id AND s.live), '[]') AS staff,
      coalesce((SELECT jsonb_agg(jsonb_build_object('on_date', g.on_date, 'why', g.why) ORDER BY g.on_date) FROM bookings.pattern_gap g
-       WHERE g.pattern_id = p.id AND g.on_date >= current_date AND (p.ends_on IS NULL OR g.on_date <= p.ends_on)
+       WHERE g.pattern_id = p.id AND g.on_date >= platform.today(p.club_id) AND (p.ends_on IS NULL OR g.on_date <= p.ends_on)
          AND NOT EXISTS (SELECT 1 FROM bookings.session s WHERE s.pattern_id = p.id AND s.pattern_date = g.on_date
            AND (s.state = 'cancelled' OR EXISTS (SELECT 1 FROM bookings.session_staff WHERE session_id = s.id AND removed_at IS NULL)))), '[]') AS gaps
    FROM bookings.pattern p JOIN bookings.activity a ON a.id = p.activity_id LEFT JOIN bookings.space sp ON sp.id = p.space_id LEFT JOIN bookings.offering o ON o.id = p.offering_id";
@@ -86,7 +86,7 @@ pub struct PatternFind {
 #[utoipa::path(get, path = "/v1/schedule/patterns", operation_id = "listPatterns", tag = "Schedule", params(PatternFind), responses((status = 200, body = [Pattern])))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<PatternFind>) -> Result<Json<Vec<Pattern>>> {
     caller.need_at("schedule.read", q.club_id)?;
-    let sql = format!("{PATTERN} WHERE p.club_id = $1 AND (p.ends_on IS NULL OR p.ends_on >= current_date) ORDER BY p.weekdays, p.at_time, p.id");
+    let sql = format!("{PATTERN} WHERE p.club_id = $1 AND (p.ends_on IS NULL OR p.ends_on >= platform.today(p.club_id)) ORDER BY p.weekdays, p.at_time, p.id");
     Ok(Json(sqlx::query_as(fixed(sql)).bind(q.club_id).fetch_all(&app.pool).await?))
 }
 
@@ -147,6 +147,7 @@ pub async fn of_offering(db: &mut PgConnection, offering: Uuid) -> Result<Vec<Pa
 /// Saves a pattern and makes its first sessions. The caller holds the club's schedule.
 /// `strict` refuses someone not qualified. Without it they are left off and the dates are listed.
 pub async fn add(tx: &mut PgConnection, actor: &By, site: &Site, n: &NewPattern, strict: bool) -> Result<(Uuid, Vec<NaiveDate>, Vec<Gap>)> {
+    sessions::may_write(tx, actor, site.id, n.activity_id, None).await?;
     let id = save(tx, site, n).await?;
     // Someone not qualified on the first day needs a reason now, and not a gap on every date.
     for a in &n.staff {
@@ -301,8 +302,8 @@ pub async fn extend(tx: &mut PgConnection, actor: &By, site: &Site, id: Uuid) ->
 pub async fn extend_all(app: &App, deadline: Option<Instant>) -> Result<bool> {
     let actor = By::from(json!({ "kind": "system", "name": "Harbor" }));
     let all: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT id, club_id FROM bookings.pattern WHERE makes AND (ends_on IS NULL OR (ends_on >= current_date - 1 AND made_through IS DISTINCT FROM ends_on)
-           OR EXISTS (SELECT 1 FROM bookings.pattern_gap g WHERE g.pattern_id = pattern.id AND g.on_date >= current_date))
+        "SELECT id, club_id FROM bookings.pattern WHERE makes AND (ends_on IS NULL OR (ends_on >= platform.today(club_id) AND made_through IS DISTINCT FROM ends_on)
+           OR EXISTS (SELECT 1 FROM bookings.pattern_gap g WHERE g.pattern_id = pattern.id AND g.on_date >= platform.today(pattern.club_id)))
          ORDER BY made_through NULLS FIRST, id",
     )
     .fetch_all(&app.pool)
@@ -369,14 +370,14 @@ pub struct PatternChange {
 }
 
 async fn held(tx: &mut PgConnection, caller: &Caller, id: Uuid, staff: Option<&[Assign]>) -> Result<(Site, Pattern)> {
-    let (club,): (Uuid,) = sqlx::query_as("SELECT club_id FROM bookings.pattern WHERE id = $1")
+    let (club, activity): (Uuid, Uuid) = sqlx::query_as("SELECT club_id, activity_id FROM bookings.pattern WHERE id = $1")
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| Error::not_found("pattern"))?;
     caller.need_of("schedule.write", club, "pattern")?;
     lock_schedule(tx, club).await?;
-    sessions::may_write(tx, &By::from(caller.actor()), Some(id)).await?;
+    sessions::may_write(tx, &By::from(caller.actor()), club, activity, Some(id)).await?;
     let p = one(tx, id).await?;
     let ids: Vec<Uuid> = p.staff.iter().map(|s| s.instructor_id).chain(staff.into_iter().flatten().map(|a| a.instructor_id)).collect();
     lock_instructors(tx, &ids).await?;

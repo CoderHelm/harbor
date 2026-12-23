@@ -6,7 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { groupOf } from "../config.mjs";
-import { esc, slug } from "./html.mjs";
+import { esc, noTags, slug } from "./html.mjs";
 import { codeBlock } from "./markdown.mjs";
 import { ROOT, SPEC as spec } from "./pages.mjs";
 
@@ -139,7 +139,7 @@ export function api(tags) {
 /** The same as Markdown, with the request in curl. */
 export const plainRoutes = (tags) => routesOf(tags).map((r) => {
   const e = EXAMPLES[r.id];
-  return `## ${r.title}\n\n\`${r.method} ${r.path}\`\n\n${[r.op.summary, r.op.description].filter(Boolean).join(" ").replace(/\n/g, " ")}\n\n${asks(r.id).replace(/<[^>]+>/g, "")}\n\n\`\`\`sh\n${samples(request(r)).curl}\n\`\`\`${e?.answer === undefined ? "" : `\n\nAnswer, ${e.status}:\n\n\`\`\`json\n${typeof e.answer === "string" ? e.answer : JSON.stringify(e.answer, null, 2)}\n\`\`\``}`;
+  return `## ${r.title}\n\n\`${r.method} ${r.path}\`\n\n${[r.op.summary, r.op.description].filter(Boolean).join(" ").replace(/\n/g, " ")}\n\n${noTags(asks(r.id), "")}\n\n\`\`\`sh\n${samples(request(r)).curl}\n\`\`\`${e?.answer === undefined ? "" : `\n\nAnswer, ${e.status}:\n\n\`\`\`json\n${typeof e.answer === "string" ? e.answer : JSON.stringify(e.answer, null, 2)}\n\`\`\``}`;
 }).join("\n\n");
 /** Which routes have an example that was really asked. */
 export const recorded = (id) => id in EXAMPLES;

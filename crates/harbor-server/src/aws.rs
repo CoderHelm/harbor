@@ -155,7 +155,7 @@ async fn api() -> Result<(), lambda_http::Error> {
     lambda_http::run(service).await
 }
 
-/// Runs the jobs whose files woke it, or the hourly tidy when it is called by the schedule.
+/// Runs the jobs whose files woke it, or what a clock asked for. The hourly clock names no job and means the tidy.
 async fn worker() -> Result<(), lambda_runtime::Error> {
     let (database, app) = open(4).await?;
     let demo = is_demo().then(|| Demo::new(app.clone(), Limits::default(), 4, 1));
@@ -165,7 +165,8 @@ async fn worker() -> Result<(), lambda_runtime::Error> {
         let time = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default().saturating_sub(RESERVE);
         let keys = keys(&event.payload)?;
         if event.payload.get("Records").is_none() {
-            app.run(Job::Tidy, Some(time)).await.map_err(anyhow::Error::from)?;
+            let job = event.payload.get("job").cloned().map(serde_json::from_value).transpose()?.unwrap_or(Job::Tidy);
+            app.run(job, Some(time)).await.map_err(anyhow::Error::from)?;
         }
         for key in keys {
             // No file means the job was already done, and this is a second notice of it.

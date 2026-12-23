@@ -219,3 +219,85 @@ Notes staff wrote about a person.
 | `body` | Yes | The note | Text, up to 10000 characters |
 | `author` |  | Who wrote it | Text, up to 200 characters |
 | `written_at` | Yes | Such as `2030-01-15T14:02:11Z` | Time with its zone |
+
+## class_types.csv
+
+Each kind of class. Harbor uses this once, to find the class with the same name or to make it. From then on its name and page are written in Harbor.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `name` | Yes | What members see | Text, up to 200 characters |
+| `description` |  | What it is | Text, up to 5000 characters |
+| `minutes` | Yes | How long it usually is, from 5 to 1440 | Whole number |
+| `capacity` | Yes | How many places it usually has | Whole number |
+
+## rooms.csv
+
+Where classes are. Found by its name at the club, or made, once.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `club_id` | Yes | The club it is in | An `id` in `clubs.csv` |
+| `name` | Yes | Such as `Studio 2` | Text, up to 200 characters |
+| `holds` |  | How many people fit | Whole number |
+
+## coaches.csv
+
+Who teaches. Found by name, or made, once.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `name` | Yes | First and last name | Text, up to 200 characters |
+
+## class_series.csv
+
+Classes that repeat every week. Harbor makes nothing from a series until it runs that kind of class.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `class_type_id` | Yes | The kind of class. It stays the same for a series | An `id` in `class_types.csv` |
+| `club_id` | Yes | The club. It stays the same for a series | An `id` in `clubs.csv` |
+| `weekdays` | Yes | Separated by spaces | Any of `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun` |
+| `at_time` | Yes | When it starts on the club's own clock, such as `18:30` | Text, up to 5 characters |
+| `minutes` |  | How long it is, when it is not as usual | Whole number |
+| `capacity` |  | How many places, when it is not as usual | Whole number |
+| `room_id` |  | Where | An `id` in `rooms.csv` |
+| `coach_id` |  | Who usually teaches it | An `id` in `coaches.csv` |
+| `starts_on` | Yes | First day | Date, `YYYY-MM-DD` |
+| `ends_on` |  | Last day. Empty when it goes on | Date, `YYYY-MM-DD` |
+
+## class_sessions.csv
+
+Each class on its day. Send at least every one ahead that people can book.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `class_type_id` | Yes | The kind of class | An `id` in `class_types.csv` |
+| `club_id` | Yes | The club | An `id` in `clubs.csv` |
+| `series_id` |  | The series it belongs to | An `id` in `class_series.csv` |
+| `series_date` |  | The day it stands for in its series, when it was moved to another day | Date, `YYYY-MM-DD` |
+| `starts_at` | Yes | Such as `2030-01-15T18:30:00-05:00` | Time with its zone |
+| `minutes` |  | How long it is, when it is not as usual | Whole number |
+| `capacity` |  | How many places, when it is not as usual | Whole number |
+| `room_id` |  | Where | An `id` in `rooms.csv` |
+| `coach_id` |  | Who teaches it that day | An `id` in `coaches.csv` |
+| `state` |  | `open` when left empty | One of `open`, `cancelled` |
+| `cancel_reason` |  | What members were told | Text, up to 500 characters |
+
+## class_bookings.csv
+
+Everyone booked into a class or waiting for it. Nobody is charged and no pack is used for these.
+
+| Column | Needed | What goes in it | Format |
+| --- | --- | --- | --- |
+| `id` | Yes | The row's key in the old system. Unique in this file and the same in every export | Text, up to 200 characters |
+| `session_id` | Yes | The class on its day | An `id` in `class_sessions.csv` |
+| `person_id` | Yes | Who goes | An `id` in `people.csv` |
+| `state` | Yes | Where it stands | One of `booked`, `waiting`, `attended`, `no_show`, `cancelled` |
+| `late` |  | Cancelled too late | `true` or `false` |
+| `booked_at` | Yes | When it was made. This is also the place in the waiting list | Time with its zone |

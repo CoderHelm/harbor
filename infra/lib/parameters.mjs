@@ -21,8 +21,8 @@ export const parameters = {
     Description: "Your own certificate for Hostname, from AWS Certificate Manager in us-east-1. Empty when HostedZone is filled in.",
   },
   DatabaseMin: {
-    Type: "String", Default: "0", AllowedValues: ["0", "0.5", "1", "2", "4", "8"],
-    Description: "The least the database runs at. 0 lets it sleep when nobody uses Harbor, and the first page after that takes about 15 seconds. Use 0.5 or more for a club that is open.",
+    Type: "String", Default: "0.5", AllowedValues: ["0", "0.5", "1", "2", "4", "8"],
+    Description: "The least the database runs at. From 0.5 it is always awake. 0 is only for trying Harbor out: the database sleeps after 30 minutes without use, and then the first person, also one at the door, waits 15 seconds or more.",
   },
   DatabaseMax: {
     Type: "Number", Default: 8, MinValue: 1, MaxValue: 128,

@@ -21,7 +21,7 @@ use crate::error::{Error, Problem, Result};
 use crate::imports::zip_up;
 
 /// One query for each file. Every column comes back as text under its name in the format.
-fn query(file: &str) -> &'static str {
+pub(crate) fn query(file: &str) -> &'static str {
     match file {
         "clubs" => "SELECT id::text, name, time_zone, currency::text, country::text FROM platform.club ORDER BY platform.club.id",
         "people" => "SELECT id::text, first_name, last_name, preferred_name, birth_date::text, adult_said::text, category, home_club_id::text, status, joined_on::text FROM people.person ORDER BY person.id",
@@ -41,6 +41,21 @@ fn query(file: &str) -> &'static str {
         "balances" => "SELECT o.id::text, a.person_id::text, a.club_id::text, coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::text AS amount,
             a.currency::text, o.as_of::text FROM billing.opening_balance o JOIN billing.account a ON a.id = o.account_id ORDER BY o.id",
         "notes" => "SELECT id::text, person_id::text, body, author, to_char(written_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS written_at FROM people.person_note ORDER BY person_note.id",
+        "class_types" => "SELECT id::text, name, description, minutes::text, capacity::text FROM bookings.activity WHERE kind IN (SELECT code FROM bookings.activity_kind WHERE books = 'place') ORDER BY activity.id",
+        "rooms" => "SELECT id::text, club_id::text, name, holds::text FROM bookings.space ORDER BY space.id",
+        "coaches" => "SELECT id::text, name FROM bookings.instructor ORDER BY instructor.id",
+        "class_series" => "SELECT p.id::text, p.activity_id::text AS class_type_id, p.club_id::text,
+            (SELECT string_agg((ARRAY['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'])[d], ' ' ORDER BY d) FROM unnest(p.weekdays) d) AS weekdays, to_char(p.at_time, 'HH24:MI') AS at_time,
+            p.minutes::text, p.capacity::text, p.space_id::text AS room_id,
+            (SELECT instructor_id::text FROM bookings.pattern_staff WHERE pattern_id = p.id AND live ORDER BY role = 'assistant', instructor_id LIMIT 1) AS coach_id, p.starts_on::text, p.ends_on::text
+            FROM bookings.pattern p WHERE p.offering_id IS NULL ORDER BY p.id",
+        "class_sessions" => "SELECT s.id::text, s.activity_id::text AS class_type_id, s.club_id::text, s.pattern_id::text AS series_id, s.pattern_date::text AS series_date,
+            to_char(s.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS starts_at, (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int::text AS minutes, s.capacity::text, s.space_id::text AS room_id,
+            (SELECT instructor_id::text FROM bookings.session_staff WHERE session_id = s.id AND removed_at IS NULL ORDER BY role = 'assistant', created_at, id LIMIT 1) AS coach_id,
+            CASE WHEN s.state = 'cancelled' THEN 'cancelled' ELSE 'open' END AS state, s.cancel_reason
+            FROM bookings.session s WHERE s.offering_id IS NULL AND s.state <> 'planned' AND s.activity_id IN (SELECT a.id FROM bookings.activity a JOIN bookings.activity_kind k ON k.code = a.kind WHERE k.books = 'place') ORDER BY s.id",
+        "class_bookings" => "SELECT b.id::text, b.session_id::text, b.person_id::text, b.state, b.late::text, to_char(coalesce(b.waiting_since, b.created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS booked_at
+            FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id WHERE s.offering_id IS NULL AND s.state <> 'planned' AND s.activity_id IN (SELECT a.id FROM bookings.activity a JOIN bookings.activity_kind k ON k.code = a.kind WHERE k.books = 'place') ORDER BY b.id",
         other => unreachable!("{other} is not in the format"),
     }
 }

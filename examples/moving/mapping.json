@@ -1,0 +1,114 @@
+{
+  "source": "old-system",
+  "defaults": {
+    "club": "",
+    "time_zone": "America/New_York",
+    "currency": "USD",
+    "country": "US",
+    "cadence": "monthly",
+    "balance_means": "owed"
+  },
+  "tables": [
+    {
+      "name": "Aged Receivables.csv",
+      "subject": "balances",
+      "columns": {
+        "As Of": "as_of",
+        "Balance Due": "balance",
+        "Location": "club",
+        "Member No": "person_id"
+      },
+      "dates": "month_first"
+    },
+    {
+      "name": "Agreements.csv",
+      "subject": "memberships",
+      "columns": {
+        "Agreement No": "membership_id",
+        "Agreement Status": "state",
+        "Billing Frequency": "cadence",
+        "Billing Member ID": "payer_id",
+        "Dues Amount": "price",
+        "End Date": "ends_on",
+        "Hold End": "frozen_to",
+        "Hold Start": "frozen_from",
+        "Location": "club",
+        "Member No": "person_id",
+        "Membership Type": "plan",
+        "Obligation Date": "commitment_ends_on",
+        "Paid Through": "billed_through",
+        "Start Date": "starts_on"
+      },
+      "dates": "month_first"
+    },
+    {
+      "name": "Locations.csv",
+      "subject": "clubs",
+      "columns": {
+        "Country": "country",
+        "Currency": "currency",
+        "Location ID": "club_id",
+        "Location Name": "name",
+        "Time Zone": "time_zone"
+      },
+      "dates": "month_first"
+    },
+    {
+      "name": "Member List.csv",
+      "subject": "people",
+      "columns": {
+        "Address": "line1",
+        "Cell Phone": "mobile",
+        "City": "city",
+        "Date of Birth": "birth_date",
+        "Email Address": "email",
+        "First Name": "first_name",
+        "Household No": "family_id",
+        "Key Tag": "card_number",
+        "Last Name": "last_name",
+        "Location": "club",
+        "Member No": "person_id",
+        "Member Since": "joined_on",
+        "Member Status": "status",
+        "Parent Member ID": "guardian_id",
+        "Relationship": "family_role",
+        "State": "region",
+        "Zip": "postal_code"
+      },
+      "dates": "month_first"
+    },
+    {
+      "name": "Member Notes.csv",
+      "subject": "notes",
+      "columns": {
+        "Entered By": "author",
+        "Entered On": "written_at",
+        "Member No": "person_id",
+        "Note": "body",
+        "Note ID": "note_id"
+      },
+      "dates": "month_first"
+    },
+    {
+      "name": "Products.csv",
+      "subject": "plans",
+      "columns": {
+        "Billing Frequency": "cadence",
+        "Description": "description",
+        "Max Members": "people_covered",
+        "Membership Type": "name",
+        "Minimum Months": "commitment_months",
+        "Notice Days": "notice_days"
+      },
+      "dates": "month_first"
+    }
+  ],
+  "values": {
+    "state": {
+      "winding down": "active"
+    },
+    "status": {
+      "prospect": "skip"
+    }
+  }
+}

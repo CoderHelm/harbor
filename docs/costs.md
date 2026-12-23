@@ -16,10 +16,14 @@ Aurora Serverless is billed by capacity units and by the hour. A unit is [$0.12 
 
 | `DatabaseMin` | What happens when nobody is there | The least it costs in a month |
 | --- | --- | --- |
-| `0.5` | It stays awake at half a unit | 0.5 × $0.12 × 730 hours = **$43.80** |
+| `0.5`, which you get when you change nothing | It stays awake at half a unit | 0.5 × $0.12 × 730 hours = **$43.80** |
 | `1` | It stays awake at one unit | 1 × $0.12 × 730 hours = **$87.60** |
 
-`0` is only for trying Harbor out. The database then sleeps after 30 minutes without use, and the first person after that waits 15 seconds or more. In a club that is open, that is somebody standing at the door in the morning, so do not use it there.
+The database never sleeps unless you ask for it. To try Harbor out for less, set `DatabaseMin` to `0`. The database then sleeps after 30 minutes without use, and AWS charges [nothing for capacity while it sleeps](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html). What is left is storage, and about half an hour awake each day for tidying up.
+
+The first person after that waits about 15 seconds, or 30 and more after a whole day. In a club that is open, that is somebody standing at the door in the morning, so do not use it there.
+
+An update keeps the choice an install was made with. To change an older one, set `DatabaseMin` when you update the stack.
 
 It grows with use, up to `DatabaseMax`, and you pay for the hours it does. `Standby` keeps a second copy, which costs as much again.
 
@@ -31,6 +35,8 @@ It grows with use, up to `DatabaseMax`, and you pay for the hours it does. `Stan
 | Two secrets, AWS Secrets Manager | [$0.40 each](https://aws.amazon.com/secrets-manager/pricing/), so $0.80 | The database password, which AWS makes and no person has, and a place for the keys of your payment provider |
 
 The $53 a month is $43.80 for the database at half a unit, $8.00 for the firewall and $0.80 for the secrets.
+
+What the database stores, and the hours it runs at more than half a unit, come on top.
 
 Alarms, logs and stored files are billed by [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) and [S3](https://aws.amazon.com/s3/pricing/) by how much there is.
 

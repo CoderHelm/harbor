@@ -1,5 +1,7 @@
 //! Memberships as staff see them: how each one stands, what is ahead, and everything that was done.
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -134,6 +136,61 @@ pub struct HeldMembership {
     pub shares: Vec<HeldShare>,
     /// What is planned, soonest first.
     pub ahead: Vec<MembershipEntry>,
+}
+
+pub struct Beyond {
+    pub holder: Option<Uuid>,
+    pub entry: MembershipEntry,
+    /// It has to be made once more when Harbor runs this membership again and no other system has it.
+    pub again: bool,
+}
+
+/// Changes made in Harbor that no row of an export shows: what is planned, extras, shared bills, free
+/// days, prices for a while, fees, and a sale taken back.
+pub async fn beyond_the_rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Beyond>> {
+    let mut out = Vec::new();
+    let billed: HashSet<String> = sqlx::query_scalar(
+        "SELECT l.once_key FROM billing.invoice_line l JOIN memberships.membership_change c ON l.once_key = 'once:' || c.id WHERE c.membership_id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?
+    .into_iter()
+    .collect();
+    for r in store::load(db, ids, Utc::now()).await? {
+        let names = Names::load(db, std::slice::from_ref(&r)).await?;
+        let person = super::changes::holder(&r, &r.built()?.life);
+        let hidden: Vec<Uuid> = r
+            .changes
+            .iter()
+            .filter(|c| {
+                let apart = matches!(
+                    c.details.0,
+                    What::BuyOut { .. }
+                        | What::CoolOff
+                        | What::Freeze { fee_minor: 1.., .. }
+                        | What::FreeDays { .. }
+                        | What::Price { until: Some(_), .. }
+                        | What::AddAddon { .. }
+                        | What::EndAddon { .. }
+                        | What::StartShare { .. }
+                        | What::EndShare
+                );
+                c.state == "scheduled" || c.state == "done" && apart
+            })
+            .map(|c| c.id)
+            .collect();
+        out.extend(entries(&r, &names)?.into_iter().filter(|e| hidden.contains(&e.id)).map(|mut e| {
+            let mut again = e.state == "scheduled" || !matches!(e.kind.as_str(), "cool_off" | "freeze" | "end_addon" | "end_share");
+            if e.kind == "buy_out" {
+                let done = billed.contains(&format!("once:{}", e.id));
+                e.text = format!("{} {}", e.text, if done { "Harbor has billed this." } else { "Nobody has billed this yet." });
+                again = !done;
+            }
+            Beyond { holder: person, entry: e, again }
+        }));
+    }
+    Ok(out)
 }
 
 fn entries(r: &Record, names: &Names) -> Result<Vec<MembershipEntry>> {
@@ -426,17 +483,33 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         ahead.extend(later);
         past.extend(before);
     }
+    let given_back = store::given_back(&mut db, &records).await?;
+    let names = Names::load(&mut db, &given_back).await?;
+    for r in &given_back {
+        past.extend(entries(r, &names)?.into_iter().filter(|e| e.kind != "start").map(|mut e| {
+            if matches!(e.state.as_str(), "scheduled" | "passed_over") {
+                e.state = "passed_over".into();
+                e.why_not = e.why_not.or(Some("It was given back to the other system before.".into()));
+            }
+            MembershipEntry { version: None, can_undo: false, ..e }
+        }));
+    }
+    // One that was sold here began that way, whatever is known of it since.
+    let joined: HashSet<Uuid> = past.iter().filter(|e| e.kind == "join").map(|e| e.id).collect();
+    past.retain(|e| e.kind != "start" || !joined.contains(&e.id));
     #[derive(FromRow)]
     struct Logged {
         id: Uuid,
         occurred_at: DateTime<Utc>,
+        on: NaiveDate,
         actor: Value,
         action: String,
         before: Option<Value>,
         after: Option<Value>,
     }
     let logged: Vec<Logged> = sqlx::query_as(
-        "SELECT l.id, l.occurred_at, l.actor, l.action, l.before, l.after FROM platform.audit_log l
+        "SELECT l.id, l.occurred_at, (l.occurred_at AT TIME ZONE coalesce(c.time_zone, 'UTC'))::date AS on, l.actor, l.action, l.before, l.after
+         FROM platform.audit_log l LEFT JOIN platform.club c ON c.id = (SELECT home_club_id FROM people.person WHERE id = $1)
          WHERE l.person_id IN (SELECT id FROM people.person WHERE id = $1 OR merged_into = $1)
            AND (split_part(l.action, '.', 1) IN ('household', 'relationship', 'person', 'block', 'company') OR (l.action = 'member.signed_out' AND l.subject_type = 'person')) ORDER BY l.occurred_at DESC, l.id DESC LIMIT 200",
     )
@@ -469,7 +542,7 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
             membership_id: None,
             version: None,
             kind: l.action.split('.').next().unwrap_or_default().into(),
-            on: l.occurred_at.date_naive(),
+            on: l.on,
             title: title.into(),
             text,
             reason: after["reason"].as_str().map(Into::into),
