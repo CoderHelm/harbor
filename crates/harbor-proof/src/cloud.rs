@@ -87,7 +87,7 @@ pub struct Cloud {
     /// How to stop each function that runs, by the name it signs its requests with.
     fallible: Mutex<HashMap<String, Arc<Notify>>>,
     /// How many of the next answers are not saved, because the function stops right there.
-    falls: AtomicUsize,
+    falls: Mutex<usize>,
     fell: AtomicUsize,
     /// Messages a function failed on are not handed over again for now.
     kept_away: watch::Sender<bool>,
@@ -304,7 +304,7 @@ impl Cloud {
             functions,
             post: Mutex::default(),
             fallible: Mutex::default(),
-            falls: AtomicUsize::new(0),
+            falls: Mutex::default(),
             fell: AtomicUsize::new(0),
             kept_away: watch::Sender::new(false),
             holding: Mutex::default(),
@@ -462,7 +462,7 @@ impl Cloud {
     /// With `keep_away` nobody gets its message until `hand_on`, as when a person takes it out of the holding
     /// queue later.
     pub fn stop_before_saving(&self, answers: usize, keep_away: bool) {
-        self.falls.store(answers, Ordering::SeqCst);
+        *hold(&self.falls) = answers;
         self.kept_away.send_replace(keep_away);
     }
 
@@ -484,8 +484,12 @@ impl Cloud {
         let signed = headers.get("authorization").and_then(|a| a.to_str().ok()).unwrap_or_default();
         let name = signed.split_once("Credential=").and_then(|(_, rest)| rest.split('/').next()).unwrap_or_default();
         let Some(falls) = hold(&self.fallible).get(name).cloned() else { return false };
-        if self.falls.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_err() {
-            return false;
+        {
+            let mut left = hold(&self.falls);
+            if *left == 0 {
+                return false;
+            }
+            *left -= 1;
         }
         self.fell.fetch_add(1, Ordering::SeqCst);
         falls.notify_one();
