@@ -1,15 +1,21 @@
 ---
-title: Who did it?
-menu: Who did it?
+menu: See who changed something
 description: Find who changed something, when, and why.
-order: 9
+order: 40
+who: Any role that can see activity, such as Administrator, Club manager or Finance
+also: audit log activity history undo mistake cancelled changed
 ---
 
-# Who did it?
+# See who changed something
 
-Harbor writes down every change with the person who made it, the day and the time. Nobody can change or delete these lines, also not an administrator.
+Harbor writes down every change with who made it, the day and the time. Nobody can change or delete these lines, not even an administrator.
 
-1. Open **Settings**, then **Activity**.
-2. Look for the change. The newest is first.
+**For one member's membership:** open the person and choose **History**. It has what was done, by whom and why.
 
-You need the right to read the activity, which administrators have. [Roles](../sign-in.md) says how to give it to somebody.
+**For everything else:** open **Settings**, **Activity**. The newest is first.
+
+![Activity: when, what was done and by whom. A changed name shows what it was before](../images/activity-light.webp)
+
+If a program made the change, the line has the name of its key.
+
+If you do not see **Activity**, your role does not include it. [What each role can do](../staff/roles.md) says who can give it to you.
