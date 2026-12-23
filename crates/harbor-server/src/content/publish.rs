@@ -4,6 +4,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::NaiveDate;
+use harbor_core::content::Values;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -11,7 +12,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::check::{first_day, look, pass};
-use super::{Going, ItemAnswer, Stored, by_code, covers, hold, item, reach, said, who};
+use super::{Going, ItemAnswer, Stored, by_code, covers, differs, hold, ids_in, item, kind_of, names, reach, said, who};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
@@ -24,8 +25,18 @@ pub(super) async fn go(tx: &mut PgConnection, caller: &Caller, set: &[Stored], a
     let kinds = by_code(tx).await?;
     pass(&look(tx, caller, &kinds, set, on).await?)?;
     let actor = caller.actor();
+    // One line stands for a release of several, and each of them has its own under it.
+    let part = release.filter(|_| set.len() > 1);
     for d in set {
         let (version, number) = (Uuid::now_v7(), d.newest.unwrap_or(0) + 1);
+        let was: Option<Value> = sqlx::query_scalar("SELECT body FROM catalog.standing_version WHERE item_id = $1 ORDER BY number DESC LIMIT 1")
+            .bind(d.item_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let changed = match was.as_ref().and_then(Value::as_object) {
+            Some(was) => differs(kind_of(&kinds, &d.kind)?, was, &d.body, &names(tx, &[ids_in(was), ids_in(&d.body)].concat()).await?),
+            None => Value::Null,
+        };
         let clubs = d.clubs();
         sqlx::query(
             "INSERT INTO catalog.version (id, item_id, number, title, body, clubs, retires, starts_on, origin, restored_from, written_by, approval_id, published_by, release_id)
@@ -56,7 +67,7 @@ pub(super) async fn go(tx: &mut PgConnection, caller: &Caller, set: &[Stored], a
         .await?;
         sqlx::query("DELETE FROM catalog.draft WHERE item_id = $1").bind(d.item_id).execute(&mut *tx).await?;
         let what = if d.retires { "content.taken_away" } else { "content.published" };
-        let more = json!({ "number": number, "starts_on": on, "part_of": release, "count": release.map(|_| set.len()) });
+        let more = json!({ "number": number, "starts_on": on, "part_of": part, "changed": changed });
         audit(tx, &actor, what, ("content", d.item_id), None, None, Some(said(&d.kind, &d.title, &d.body, more))).await?;
         event(
             tx,
@@ -68,7 +79,7 @@ pub(super) async fn go(tx: &mut PgConnection, caller: &Caller, set: &[Stored], a
         )
         .await?;
     }
-    arrived(tx).await?;
+    arrived(tx, true).await?;
     Ok(on)
 }
 
@@ -78,8 +89,9 @@ pub(super) async fn alone(tx: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
-/// Notes every version whose day has come at a club: once for each club, with an event.
-pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
+/// Notes every version whose day has come at a club: once for each club, with an event. With `tell`, one that was
+/// published before and waited for its day gets a line in the log.
+pub(super) async fn arrived(tx: &mut PgConnection, tell: bool) -> Result<usize> {
     // The row goes with the event in one transaction, so nobody else can say it again.
     let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "DELETE FROM catalog.due d USING platform.club c WHERE c.id = d.club_id AND d.starts_on <= (now() AT TIME ZONE c.time_zone)::date RETURNING d.version_id, d.club_id",
@@ -95,12 +107,16 @@ pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
         item_id: Uuid,
         kind: String,
         number: i32,
+        title: String,
+        #[sqlx(json)]
+        body: Values,
         retires: bool,
         published_by: Value,
+        waited: bool,
     }
     let ids: Vec<Uuid> = rows.iter().map(|r| r.0).collect();
     let come: Vec<Come> =
-        sqlx::query_as("SELECT id, item_id, kind, number, retires, published_by FROM catalog.standing_version WHERE id = ANY($1) ORDER BY starts_on, number")
+        sqlx::query_as("SELECT id, item_id, kind, number, title, body, retires, published_by, published_at < now() AS waited FROM catalog.standing_version WHERE id = ANY($1) ORDER BY starts_on, number")
             .bind(&ids)
             .fetch_all(&mut *tx)
             .await?;
@@ -108,6 +124,16 @@ pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
         for (_, club) in rows.iter().filter(|r| r.0 == v.id) {
             let data = json!({ "kind": v.kind, "version_id": v.id, "number": v.number, "club_id": club, "retires": v.retires });
             event(tx, &v.published_by, "content.in_effect", ("content", v.item_id), v.number, data).await?;
+        }
+        if tell && v.waited {
+            let clubs: Vec<Uuid> = rows.iter().filter(|r| r.0 == v.id).map(|r| r.1).collect();
+            let at: Vec<String> =
+                sqlx::query_scalar("SELECT name FROM platform.club WHERE id = ANY($1) ORDER BY name").bind(&clubs).fetch_all(&mut *tx).await?;
+            let at = if at.len() > 3 { format!("{} clubs", at.len()) } else { at.join(", ") };
+            let club = if let [club] = clubs[..] { Some(club) } else { None };
+            let more = json!({ "number": v.number, "at": at, "club_id": club, "state": v.retires.then_some("gone") });
+            let actor = json!({ "kind": "harbor", "name": "Harbor", "started_by": v.published_by });
+            audit(tx, &actor, "content.in_effect", ("content", v.item_id), None, None, Some(said(&v.kind, &v.title, &v.body, more))).await?;
         }
         if v.kind == "plan" && !v.retires {
             // Memberships, imports and exports read this copy.
@@ -212,5 +238,8 @@ pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     }
     let made = item(tx, &caller, id).await?;
     let answer = Answer::unversioned(StatusCode::OK, &made)?;
+    if fresh.rows_affected() == 0 {
+        change.nothing_new();
+    }
     change.finish(&app, answer).await
 }

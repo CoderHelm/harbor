@@ -365,7 +365,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let s = sessions::held(tx, &actor, body.session_id).await?;
     let id = book(tx, &actor, &s, &body).await?;
     let made = place(tx, id).await?;
-    let about = json!({ "name": s.name, "starts_local": s.starts_local, "state": made.state, "reason": made.reason });
+    let about = about(&s, json!({ "state": made.state, "reason": made.reason }));
     audit(tx, &actor, "booking.made", ("booking", id), Some(body.person_id), None, Some(about)).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await
@@ -392,16 +392,26 @@ pub async fn promote(tx: &mut PgConnection, actor: &By, session: Uuid) -> Result
         if asked.refusals.iter().any(|r| !(r.staff_may && w.reason.is_some())) {
             continue;
         }
-        move_up(tx, actor, &s, &w, asked.cover).await?;
+        move_up(tx, actor, &actor.harbor(), &s, &w, asked.cover).await?;
         s.taken += 1;
         moved += 1;
     }
     Ok(moved)
 }
 
-async fn move_up(tx: &mut PgConnection, actor: &By, s: &Session, w: &Place, cover: Option<Cover>) -> Result<()> {
+/// What a line in the audit log says about a booking.
+fn about(s: &Session, more: Value) -> Value {
+    let mut all = json!({ "name": s.name, "starts_local": s.starts_local, "with_id": s.id });
+    if let (Some(all), Value::Object(more)) = (all.as_object_mut(), more) {
+        all.extend(more.into_iter().filter(|(_, v)| !v.is_null()));
+    }
+    all
+}
+
+async fn move_up(tx: &mut PgConnection, actor: &By, who: &Value, s: &Session, w: &Place, cover: Option<Cover>) -> Result<()> {
     seat(tx, w.id, s, cover, None).await?;
     sqlx::query("UPDATE bookings.booking SET promoted_at = now(), version = version + 1 WHERE id = $1").bind(w.id).execute(&mut *tx).await?;
+    audit(tx, who, "booking.promoted", ("booking", w.id), Some(w.person_id), None, Some(about(s, json!({})))).await?;
     event(tx, actor, "booking.promoted", ("booking", w.id), w.version + 1, json!({ "session_id": s.id, "person_id": w.person_id })).await
 }
 
@@ -426,10 +436,8 @@ pub async fn promote_one(State(app): State<App>, caller: Caller, Path(id): Path<
     if let Some(stop) = asked.refusals.iter().find(|r| !r.staff_may) {
         return Err(Error::conflict(stop.text.clone()));
     }
-    move_up(tx, &actor, &s, &w, asked.cover).await?;
+    move_up(tx, &actor, &actor, &s, &w, asked.cover).await?;
     let after = place(tx, id).await?;
-    let about = json!({ "name": s.name, "starts_local": s.starts_local });
-    audit(tx, &actor, "booking.promoted", ("booking", id), Some(w.person_id), None, Some(about)).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
 }
@@ -493,7 +501,13 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let after = place(tx, id).await?;
     let data = json!({ "session_id": s.id, "person_id": b.person_id, "late": late, "penalty": after.penalty, "fee_minor": after.fee_minor });
     event(tx, &actor, "booking.cancelled", ("booking", id), after.version, data).await?;
-    let about = json!({ "name": s.name, "starts_local": s.starts_local, "late": late, "penalty": after.penalty, "reason": waive });
+    let cost = match cost {
+        "lose_session" => "Late, so the session is used",
+        "fee" => "Late, so there is a fee",
+        _ if late => "Late",
+        _ => "In time",
+    };
+    let about = about(&s, json!({ "late": late, "penalty": after.penalty, "reason": waive, "late_says": cost }));
     audit(tx, &actor, "booking.cancelled", ("booking", id), Some(b.person_id), None, Some(about)).await?;
     promote(tx, &actor, s.id).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
@@ -501,7 +515,8 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 }
 
 /// Cancels everyone in a session the club called off. Nobody pays for that. Answers how many were told.
-pub async fn release(tx: &mut PgConnection, actor: &By, session: Uuid) -> Result<usize> {
+pub async fn release(tx: &mut PgConnection, actor: &By, s: &Session, reason: &str, part_of: Uuid) -> Result<usize> {
+    let session = s.id;
     let all: Vec<(Uuid, Uuid, i32)> =
         sqlx::query_as("SELECT id, person_id, version FROM bookings.booking WHERE session_id = $1 AND state <> 'cancelled' ORDER BY id")
             .bind(session)
@@ -514,6 +529,10 @@ pub async fn release(tx: &mut PgConnection, actor: &By, session: Uuid) -> Result
             .execute(&mut *tx)
             .await?;
         event(tx, actor, "booking.cancelled", ("booking", *id), version + 1, json!({ "session_id": session, "person_id": person, "by_club": true })).await?;
+        if !actor.quiet {
+            let about = about(s, json!({ "reason": reason, "part_of": part_of }));
+            audit(tx, actor, "booking.called_off", ("booking", *id), Some(*person), None, Some(about)).await?;
+        }
     }
     Ok(all.len())
 }
@@ -580,7 +599,11 @@ pub async fn choose_spot(State(app): State<App>, caller: Caller, Path(id): Path<
             .await
             .said()?;
         event(tx, &actor, "booking.spot_changed", ("booking", id), b.version + 1, json!({ "session_id": s.id, "person_id": b.person_id })).await?;
+        audit(tx, &actor, "booking.spot_changed", ("booking", id), Some(b.person_id), None, Some(about(&s, json!({})))).await?;
+    } else {
+        change.nothing_new();
     }
+    let tx = &mut change.tx;
     let after = place(tx, id).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
@@ -612,6 +635,8 @@ pub async fn attendance(State(app): State<App>, caller: Caller, Path(id): Path<U
         return Err(Error::conflict("Only a published session can be checked in."));
     }
     let terms = rules::terms(tx, s.activity_id, s.club_id).await?;
+    let part_of = (body.marks.len() > 1).then(Uuid::now_v7);
+    let mut marked = 0;
     for m in &body.marks {
         if !["attended", "no_show", "booked"].contains(&m.state.as_str()) {
             return Err(Error::invalid("state", "Mark them as attended, no_show or booked."));
@@ -655,8 +680,18 @@ pub async fn attendance(State(app): State<App>, caller: Caller, Path(id): Path<U
         };
         let data = json!({ "session_id": id, "person_id": b.person_id, "penalty": Some(cost).filter(|c| *c != "none") });
         event(tx, &actor, kind, ("booking", b.id), b.version + 1, data).await?;
-        audit(tx, &actor, kind, ("booking", b.id), Some(b.person_id), None, Some(json!({ "name": s.name, "starts_local": s.starts_local }))).await?;
+        audit(tx, &actor, kind, ("booking", b.id), Some(b.person_id), None, Some(about(&s, json!({ "part_of": part_of })))).await?;
+        marked += 1;
     }
+    match part_of {
+        _ if marked == 0 => change.nothing_new(),
+        Some(all) => {
+            let about = about(&s, json!({ "part_of": all, "count": marked }));
+            audit(tx, &actor, "attendance.marked", ("session", id), None, None, Some(about)).await?;
+        }
+        None => {}
+    }
+    let tx = &mut change.tx;
     let (roster, _) = places(tx, &s).await?;
     let answer = Answer::new(StatusCode::OK, s.version, &roster)?;
     change.finish(&app, answer).await
@@ -892,7 +927,7 @@ pub async fn book_appointment(State(app): State<App>, caller: Caller, headers: H
     let ask = NewBooking { session_id: session, person_id: body.person_id, booked_by_id: body.booked_by_id, spot_id: None, or_wait: false, reason };
     let id = book(tx, &actor, &s, &ask).await?;
     let made = place(tx, id).await?;
-    let about = json!({ "name": s.name, "starts_local": s.starts_local, "state": made.state, "reason": made.reason });
+    let about = about(&s, json!({ "state": made.state, "reason": made.reason }));
     audit(tx, &actor, "booking.made", ("booking", id), Some(body.person_id), None, Some(about)).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await

@@ -3,8 +3,9 @@ import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask, Failure, once, type Schemas, sure } from "../../api";
 import { moment } from "../../format";
-import { useSession } from "../../session";
-import { Button, Choose, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Section, TextButton, toast } from "../../ui";
+import { useMay, useSession } from "../../session";
+import { Button, Choose, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Section, SidePanel, TextButton, toast } from "../../ui";
+import { History } from "../history";
 import { ClubPicker, Copy, RightsPicker, useClubs, when } from "./parts";
 import { clubNames, rightOfKey, sensitive } from "./rights";
 
@@ -17,7 +18,8 @@ export function Keys() {
   const client = useQueryClient();
   const keys = useQuery({ queryKey: ["keys"], queryFn: () => ask(api.GET("/v1/keys")), refetchOnMount: "always" });
   const clubs = useClubs();
-  const [ending, setEnding] = useState<Key>();
+  const [ending, setEnding] = useState<Key>(), [looking, setLooking] = useState<Key>();
+  const reads = useMay("audit.read");
   const revoke = useMutation({
     mutationFn: (k: Key) => { const key = once(); return sure(() => api.DELETE("/v1/keys/{id}", { params: { path: { id: k.id } }, headers: key })); },
     onSuccess: (_, k) => { setEnding(undefined); toast(`${k.name} is turned off.`); for (const key of ["keys", "audit"]) client.invalidateQueries({ queryKey: [key] }); },
@@ -26,7 +28,7 @@ export function Keys() {
   const old = keys.data?.filter(gone) ?? [];
   const list = (label: string, rows: Key[], off?: boolean) => (
     <List
-      label={label} rows={rows} id={(k) => k.id} name={(k) => k.name} sub={(k) => <><span className="code">{k.key_prefix}…</span> made by {String((k.made_by as { name?: string } | null)?.name ?? "the command line")}</>}
+      label={label} rows={rows} id={(k) => k.id} open={reads ? setLooking : undefined} current={looking?.id} name={(k) => k.name} sub={(k) => <><span className="code">{k.key_prefix}…</span> made by {String((k.made_by as { name?: string } | null)?.name ?? "the command line")}</>}
       columns={[
         { name: "Can do", cell: (k) => k.permissions.map((p) => <span key={p} className="own-line">{rightOfKey(p)}{sensitive.includes(p) && <small>Sensitive</small>}</span>) },
         { name: "Clubs", cell: (k) => clubNames(k.clubs, clubs.data ?? []) },
@@ -43,6 +45,12 @@ export function Keys() {
           <div className="section tidy">{working.length ? list("Keys that work", working) : <Empty title="No keys yet" />}</div>
           {old.length > 0 && <Section title="No longer working">{list("Keys that no longer work", old, true)}</Section>}
         </>
+      )}
+      {looking && (
+        <SidePanel title={looking.name} about={clubNames(looking.clubs, clubs.data ?? [])} onClose={() => setLooking(undefined)}>
+          <Section title="The key itself"><History find={{ subject_type: "api_key", subject_id: looking.id }} here={looking.id} /></Section>
+          <Section title="What it did"><History find={{ by: looking.id }} empty="Nothing yet." /></Section>
+        </SidePanel>
       )}
       {ending && (
         <Dialog title={`Turn off ${ending.name}?`} onClose={() => setEnding(undefined)}>

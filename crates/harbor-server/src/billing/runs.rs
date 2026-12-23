@@ -1232,7 +1232,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         .bind(!body.compare && (body.needs_approval || club.settings.approve_runs))
         .execute(&mut **tx)
         .await?;
-    audit(tx, &actor, "billing_run.previewed", ("billing_run", id), None, None, Some(json!({ "month": first }))).await?;
+    audit(tx, &actor, "billing_run.previewed", ("billing_run", id), None, None, Some(json!({ "month": first.format("%Y-%m").to_string() }))).await?;
     let run = one(tx, id).await?;
     let answer = Answer::new(StatusCode::ACCEPTED, run.row.version, &run)?;
     let answer = change.finish(&app, answer).await?;
@@ -1387,12 +1387,13 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id} {expected}"));
     let tx = &mut change.tx;
-    let row: Option<(Uuid, String, String, i32, Value, bool)> =
-        sqlx::query_as("SELECT club_id, kind, state, version, created_by, needs_approval AND approved_by IS NULL FROM billing.run WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut **tx)
-            .await?;
-    let (club, kind, state, version, created_by, waits) = row.ok_or_else(|| Error::not_found("billing run"))?;
+    let row: Option<(Uuid, String, String, i32, Value, bool, NaiveDate)> = sqlx::query_as(
+        "SELECT club_id, kind, state, version, created_by, needs_approval AND approved_by IS NULL, period_start FROM billing.run WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let (club, kind, state, version, created_by, waits, month) = row.ok_or_else(|| Error::not_found("billing run"))?;
     caller.need_of("billing.write", club, "billing run")?;
     if version != expected {
         return Err(Error::stale());
@@ -1446,8 +1447,17 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     .bind(&actor)
     .execute(&mut **tx)
     .await?;
-    let detail = few.then(|| json!({ "first": body.first, "first_accounts": body.first_accounts }));
-    audit(tx, &actor, done, ("billing_run", id), None, None, detail).await?;
+    let mut about = json!({ "month": month.format("%Y-%m").to_string() });
+    if done == "billing_run.started" {
+        // The bills and payments that follow are parts of this.
+        let sql = "SELECT count(*) FROM billing.run_item WHERE run_id = $1 AND total_minor > 0 AND (first OR NOT $2)";
+        let count: i64 = sqlx::query_scalar(sql).bind(id).bind(few).fetch_one(&mut **tx).await?;
+        (about["part_of"], about["count"]) = (json!(id), json!(count));
+        if few {
+            (about["first"], about["first_accounts"]) = (json!(body.first), json!(body.first_accounts));
+        }
+    }
+    audit(tx, &actor, done, ("billing_run", id), None, None, Some(about)).await?;
     event(tx, &actor, done, ("billing_run", id), version + 1, json!({})).await?;
     let run = one(tx, id).await?;
     let answer = Answer::new(StatusCode::OK, run.row.version, &run)?;

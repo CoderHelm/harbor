@@ -157,6 +157,18 @@ fn said(kind: &str, title: &str, values: &Values, more: Value) -> Value {
     after
 }
 
+/// What differs, as lines for the log. A long text is only named, since its versions show every word.
+fn differs(kind: &Kind, before: &Values, after: &Values, names: &Names) -> Value {
+    let short = |t: &str| t.chars().take(120).collect::<String>().replace(" | ", " / ");
+    let one = |c: content::Change| match (c.before, c.after) {
+        _ if c.long => format!("{}: written anew", c.label),
+        (None, Some(now)) => format!("{}: {}", c.label, short(&now)),
+        (was, now) => format!("{}: {}, now {}", c.label, short(was.as_deref().unwrap_or("empty")), short(now.as_deref().unwrap_or("empty"))),
+    };
+    let all: Vec<String> = content::changes(kind, Some(before), after, names).into_iter().map(one).collect();
+    if all.is_empty() { Value::Null } else { all.join(" | ").into() }
+}
+
 /// The few words kept about somebody beside what they did.
 fn who(actor: &Value) -> By {
     By {
@@ -328,7 +340,7 @@ struct OpenClub {
 /// on a local server. What is answered never waits for it: a version counts from its date.
 pub async fn arrive(app: &App) -> Result<usize> {
     let mut tx = app.pool.begin().await?;
-    let n = publish::arrived(&mut tx).await?;
+    let n = publish::arrived(&mut tx, true).await?;
     tx.commit().await?;
     Ok(n)
 }

@@ -300,12 +300,15 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     may_see(&mut db, &caller, id, "memberships.read").await?;
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
     let rows = sqlx::query_as(
-        "SELECT i.membership_id, p.id AS person_id, p.first_name || ' ' || p.last_name AS person, c.name AS club, i.effective_on, i.from_minor, i.to_minor, i.currency::text AS currency, i.state, i.why, i.by_hand
+        "WITH everyone AS (SELECT i.membership_id, p.id AS person_id, p.first_name || ' ' || p.last_name AS person, c.name AS club, i.effective_on, i.from_minor, i.to_minor, i.currency::text AS currency, i.state, i.why, i.by_hand,
+           ROW(coalesce(lower(p.last_name), ''), coalesce(lower(p.first_name), ''), i.membership_id) AS place
          FROM memberships.price_increase_item i JOIN memberships.membership m ON m.id = i.membership_id JOIN platform.club c ON c.id = m.club_id
          LEFT JOIN LATERAL (SELECT person_id FROM memberships.membership_person WHERE membership_id = m.id ORDER BY (role = 'holder') DESC, starts_on DESC, id LIMIT 1) h ON true
          LEFT JOIN people.person p ON p.id = h.person_id
-         WHERE i.increase_id = $1 AND ($2::text IS NULL OR i.state = $2) AND ($3::uuid IS NULL OR i.membership_id > $3)
-           AND ($4::text IS NULL OR strpos(lower(p.first_name || ' ' || p.last_name), $4) > 0) ORDER BY i.membership_id LIMIT $5",
+         WHERE i.increase_id = $1)
+         SELECT membership_id, person_id, person, club, effective_on, from_minor, to_minor, currency, state, why, by_hand FROM everyone
+         WHERE ($2::text IS NULL OR state = $2) AND ($3::uuid IS NULL OR place > (SELECT place FROM everyone WHERE membership_id = $3))
+           AND ($4::text IS NULL OR strpos(lower(person), $4) > 0) ORDER BY place LIMIT $5",
     )
     .bind(id)
     .bind(&q.state)
@@ -367,7 +370,23 @@ pub async fn leave_out(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     }
     sqlx::query("UPDATE memberships.price_increase SET version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
     let action = if body.left_out { "price_increase.left_out" } else { "price_increase.put_back" };
-    audit(tx, &caller.actor(), action, ("price_increase", id), None, None, Some(json!({ "membership_id": body.membership_id, "why": why }))).await?;
+    let (person, plan): (Option<Uuid>, String) = sqlx::query_as(
+        "SELECT (SELECT person_id FROM memberships.membership_person WHERE membership_id = m.id ORDER BY role = 'holder' DESC, starts_on DESC, id LIMIT 1), p.name
+         FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.id = $1",
+    )
+    .bind(body.membership_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    audit(
+        tx,
+        &caller.actor(),
+        action,
+        ("price_increase", id),
+        person,
+        None,
+        Some(json!({ "with_id": body.membership_id, "plan": plan, "why": body.left_out.then_some(why) })),
+    )
+    .await?;
     let answer = Answer::new(StatusCode::OK, expected + 1, &show(tx, id).await?)?;
     change.finish(&app, answer).await
 }
@@ -409,7 +428,7 @@ async fn settle_draft(app: &App, caller: &Caller, id: Uuid, headers: &HeaderMap,
     }
     let actor = caller.actor();
     let action = if go { "price_increase.committed" } else { "price_increase.dropped" };
-    let about = json!({ "plan": shown.about.plan, "on": shown.about.effective_on, "count": shown.about.waiting });
+    let about = json!({ "plan": shown.about.plan, "on": shown.about.effective_on, "count": shown.about.waiting, "part_of": go.then_some(id) });
     audit(tx, &actor, action, ("price_increase", id), None, None, Some(about)).await?;
     event(tx, &actor, action, ("price_increase", id), expected + 1, json!({ "effective_on": shown.about.effective_on, "count": shown.about.waiting })).await?;
     let answer = Answer::new(StatusCode::ACCEPTED, expected + 1, &shown)?;

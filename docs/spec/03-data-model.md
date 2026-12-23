@@ -135,7 +135,9 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `club` | A location, with its time zone and currency | built |
 | `staff_user`, `staff_session`, `sign_in_link` | A staff member, a signed in browser, a link that works once | built |
 | `api_key` | A key a system calls with, stored as a hash | built |
-| `audit_log` | Who did what, with before and after | built |
+| `audit_log` | Who did what, to whom and at which club, with before and after | built |
+| `audit_private` | What a line says about a person. The line holds a print of it, so it can be proven, and it goes when the person is erased | built |
+| `refusal` | How often the same was refused to the same caller within an hour | built |
 | `outbox_event` | An event, saved with its change | built |
 | `request_key` | A change request already seen, with its answer | built |
 | `import_batch`, `import_file`, `import_record`, `import_problem` | A load, its files, what each row became, and each refused row | built |

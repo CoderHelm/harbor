@@ -1,4 +1,4 @@
-import { type ReactNode, useRef } from "react";
+import { Children, isValidElement, type ReactNode, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Button } from "./button";
 import { useKeys } from "./keys";
@@ -52,9 +52,28 @@ export function List<T>({ label, rows, id, name, sub, to, open, current, first =
 
 export const More = ({ busy, load }: { busy: boolean; load: () => void }) => <p className="more"><Button busy={busy} onClick={load}>Show more</Button></p>;
 
-/** The row above a list: a field to search it, and selects that read as what they show, such as Any status. */
-export function Search({ label, hint, value, onChange, children }: { label: string; hint: string; value: string; onChange: (value: string) => void; children?: ReactNode }) {
+/**
+ * The row directly above a list: selects that read as what they show, such as Any status, and how many were found.
+ * On a phone the selects wait behind one button that says how many are on. `first` always shows.
+ */
+export function Filters({ first, results, children, role }: { first?: ReactNode; results?: ReactNode; children?: ReactNode; role?: "search" }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const on = Children.toArray(children).filter((c) => isValidElement<{ value?: unknown }>(c) && c.props.value).length;
+  const any = Children.count(children) > 0;
+  return (
+    <div className="search" role={role}>
+      {first}
+      {any && <button type="button" className="button filter" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>Filter{on > 0 && ` ${on}`}</button>}
+      {any && <div className="filters" id={id} data-open={open || undefined}>{children}</div>}
+      {results && <p className="results">{results}</p>}
+    </div>
+  );
+}
+
+/** The same row with a field to search in. */
+export function Search({ label, hint, value, onChange, results, children }: { label: string; hint: string; value: string; onChange: (value: string) => void; results?: ReactNode; children?: ReactNode }) {
   const field = useRef<HTMLInputElement>(null);
   useKeys([{ key: "/", says: "Search this list", run: () => field.current?.focus() }]);
-  return <div className="search" role="search"><input ref={field} type="search" aria-label={label} placeholder={hint} value={value} onChange={(e) => onChange(e.target.value)} autoComplete="off" spellCheck={false} />{children}</div>;
+  return <Filters role="search" results={results} first={<input ref={field} type="search" aria-label={label} placeholder={hint} value={value} onChange={(e) => onChange(e.target.value)} autoComplete="off" spellCheck={false} />}>{children}</Filters>;
 }

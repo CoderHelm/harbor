@@ -18,7 +18,7 @@ export type Block =
   | { type: "image"; image: string; caption?: string }
   | { type: "line" };
 
-export const useKinds = () => useQuery({ queryKey: ["content-kinds"], queryFn: () => ask(api.GET("/v1/content/kinds")), staleTime: Infinity });
+export const useKinds = (on = true) => useQuery({ queryKey: ["content-kinds"], queryFn: () => ask(api.GET("/v1/content/kinds")), staleTime: Infinity, enabled: on });
 export const useItems = (kind: string | undefined, on = true) =>
   useQuery({ queryKey: ["content", "all", kind], queryFn: () => ask(api.GET("/v1/content", { params: { query: { kind, limit: 500 } } })), enabled: on, staleTime: 30_000 });
 
@@ -29,8 +29,8 @@ const pages: Record<string, string> = { sell: "/plans", rules: "/rules", paperwo
 export const pageOf = (kind: Kind) => (prices.includes(kind.code) ? "/prices" : pages[kind.section] ?? "/website");
 
 /** Where a record is opened. */
-export function useAddress() {
-  const kinds = useKinds().data;
+export function useAddress(on = true) {
+  const kinds = useKinds(on).data;
   return (kind: string, id: string, view = "") => {
     const k = kinds?.find((x) => x.code === kind);
     return `${k ? pageOf(k) : "/plans"}/${kind}/${id}${view && `/${view}`}`;

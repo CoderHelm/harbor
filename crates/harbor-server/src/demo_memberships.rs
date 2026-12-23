@@ -2,7 +2,7 @@
 //! It goes through the same steps as the desk, so nothing here could not have happened.
 
 use chrono::{DateTime, Days, Duration, NaiveDate, Utc};
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -10,6 +10,7 @@ use crate::app::App;
 use crate::auth::ensure_staff;
 use crate::change::audit;
 use crate::demo::DESK;
+use crate::demo_staff::who;
 use crate::error::{Error, Result};
 use crate::memberships::{changes, increases, settle};
 
@@ -34,10 +35,6 @@ pub async fn more(app: &App) -> Result<()> {
     increase(&app.pool).await
 }
 
-fn who(name: &str) -> Value {
-    json!({ "kind": "staff", "name": name })
-}
-
 /// Live memberships in a fixed order, so the same people have the same story every time.
 async fn on_plan(db: &PgPool, plan: &str, state: &str, most: i64) -> Result<Vec<Uuid>> {
     let rows: Vec<(Uuid,)> = sqlx::query_as(
@@ -60,7 +57,7 @@ struct Ask {
     reason: &'static str,
     /// Days from the day it was asked.
     on: u64,
-    change: Value,
+    change: serde_json::Value,
 }
 
 /// One that no longer fits is left out. Which ones fit depends on the day the clubs are invented.
@@ -359,7 +356,7 @@ async fn blocked(db: &PgPool) -> Result<()> {
             .execute(db)
             .await?;
         let mut db = db.acquire().await?;
-        audit(&mut db, &who("Maya Lund"), "block.added", ("block", id), Some(person), None, Some(json!({ "title": "Blocked", "says": reason }))).await?;
+        audit(&mut db, &who("Maya Lund"), "block.added", ("block", id), Some(person), None, Some(json!({ "says": reason }))).await?;
     }
     Ok(())
 }

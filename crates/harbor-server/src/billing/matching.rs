@@ -415,7 +415,16 @@ pub async fn settle_line(State(app): State<App>, caller: Caller, Path(id): Path<
     sqlx::query("UPDATE billing.payout_line SET settled_note = $2, settled_by = $3 WHERE id = $1").bind(id).bind(note).bind(&actor).execute(&mut **tx).await?;
     let p = Post { club: club.id, kind: "payout_line", source: id, on: club.today, currency: &currency, memo: note, actor: &actor };
     post(tx, p, &[("unmatched", None, held), (&body.to, None, -held)]).await?;
-    audit(tx, &actor, "payout_line.settled", ("payout_line", id), None, None, Some(json!({ "to": body.to, "amount_minor": held, "note": note }))).await?;
+    audit(
+        tx,
+        &actor,
+        "payout_line.settled",
+        ("payout_line", id),
+        None,
+        None,
+        Some(json!({ "to": body.to, "amount_minor": held, "currency": currency, "note": note })),
+    )
+    .await?;
     let sql = lines("l.id = $1");
     let line: PayoutLine = sqlx::query_as(fixed(sql)).bind(id).fetch_one(&mut **tx).await?;
     let answer = Answer::new(StatusCode::OK, 1, &line)?;
@@ -519,7 +528,7 @@ pub async fn deposit(State(app): State<App>, caller: Caller, headers: HeaderMap,
         ("deposit", id),
         None,
         None,
-        Some(json!({ "amount_minor": body.amount_minor, "payments": ids.len(), "difference_minor": difference, "reason": why })),
+        Some(json!({ "amount_minor": body.amount_minor, "currency": club.currency, "payments": ids.len(), "difference_minor": (difference != 0).then_some(difference), "reason": why })),
     )
     .await?;
     event(tx, &actor, "deposit.recorded", ("deposit", id), 1, json!({})).await?;

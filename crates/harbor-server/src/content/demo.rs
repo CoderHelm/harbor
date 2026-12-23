@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{Kinds, arrive, by_code, hold, ids_in, image, kind_of, names, photos, title};
+use super::{Kinds, by_code, hold, ids_in, image, kind_of, names, photos, title};
 use crate::app::App;
 use crate::auth::ensure_staff;
 use crate::error::{Error, Result};
@@ -211,7 +211,9 @@ pub async fn tidewater(app: &App) -> Result<()> {
     Box::pin(words(&mut d)).await?;
     Box::pin(under_way(&mut d)).await?;
     tx.commit().await?;
-    arrive(app).await?;
+    let mut tx = app.pool.begin().await?;
+    super::publish::arrived(&mut tx, false).await?;
+    tx.commit().await?;
     Ok(())
 }
 

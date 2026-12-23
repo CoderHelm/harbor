@@ -134,7 +134,7 @@ pub async fn not_qualified(db: &mut PgConnection, who: Uuid, activity: Uuid, clu
 
 /// Announces each qualification that runs out within 30 days, once.
 pub async fn warn_of_expiry(app: &App) -> Result<()> {
-    let actor = By::from(json!({ "kind": "system", "name": "Harbor" }));
+    let actor = By::from(json!({ "kind": "harbor", "name": "Harbor" }));
     let mut tx = app.pool.begin().await?;
     let soon: Vec<(Uuid, Uuid, NaiveDate)> = sqlx::query_as(
         "UPDATE bookings.instructor_qualification SET warned_at = now() WHERE warned_at IS NULL AND ended_at IS NULL AND expires_on <= current_date + 30
@@ -678,6 +678,8 @@ pub async fn payroll(State(app): State<App>, caller: Caller, Query(q): Query<Per
 pub async fn payroll_file(State(app): State<App>, caller: Caller, Query(q): Query<Period>) -> Result<Response> {
     caller.need_at("schedule.write", q.club_id)?;
     let rows = taught(&mut *app.pool.acquire().await?, &q).await?;
+    let about = json!({ "from": q.from, "to": q.to });
+    crate::history::looked(&app, &caller.actor(), "payroll.downloaded", ("club", q.club_id), None, Some(about)).await?;
     let mut out = csv::Writer::from_writer(Vec::new());
     let broken = |e: csv::Error| Error::Broken(e.into());
     out.write_record([

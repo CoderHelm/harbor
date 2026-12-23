@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::app::{App, Job};
 use crate::auth::Caller;
+use crate::change::audit;
 use crate::error::{Error, Problem, Result};
 use crate::imports::{Import, fetch};
 use crate::memberships::today_in;
@@ -166,17 +167,20 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     if let Some(need) = look(&seen.tables, &recipe, made_at).needs.into_iter().find(|n| n.must) {
         return Err(Error::invalid("mapping", need.message));
     }
+    let mut tx = app.pool.begin().await?;
     let saved = sqlx::query(
         "UPDATE platform.import_batch SET state = 'checking', recipe = $2, failure = NULL, updated_at = now()
          WHERE id = $1 AND (state IN ('mapping', 'ready') OR state = 'failed' AND rows_done = 0)",
     )
     .bind(id)
     .bind(json!(recipe))
-    .execute(&app.pool)
+    .execute(&mut *tx)
     .await?;
     if saved.rows_affected() == 0 {
         return Err(Error::conflict("This import has moved on, so its columns cannot be changed now."));
     }
+    audit(&mut tx, &caller.actor(), "import.mapped", ("import", id), None, None, None).await?;
+    tx.commit().await?;
     let now = fetch(&app, id).await?;
     app.start(Job::Check(id)).await?;
     Ok((StatusCode::ACCEPTED, Json(now)))

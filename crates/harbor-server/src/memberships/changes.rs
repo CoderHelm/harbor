@@ -697,7 +697,32 @@ pub(super) fn holder(r: &Record, life: &Life) -> Option<Uuid> {
 
 fn facts(r: &Record, life: &Life, day: NaiveDate) -> Value {
     let day = day.max(life.starts_on);
-    json!({ "state": life.state_on(day).text(), "plan": life.term_on(day).plan, "ends_on": life.ends_on, "price_minor": life.price_on(day), "currency": r.row.currency })
+    json!({ "state": life.state_on(day).text(), "plan": life.term_on(day).plan, "ends_on": life.ends_on, "price_minor": life.price_on(day), "currency": r.row.currency, "cadence": life.term_on(day).cadence.text() })
+}
+
+/// The action in the audit log, which has a sentence for each.
+fn action(kind: &str) -> &'static str {
+    match kind {
+        "freeze" => "membership.frozen",
+        "unfreeze" => "membership.unfrozen",
+        "cancel" => "membership.cancelled",
+        "buy_out" => "membership.bought_out",
+        "cool_off" => "membership.taken_back",
+        "change_plan" => "membership.plan_changed",
+        "transfer_club" => "membership.moved",
+        "transfer_person" => "membership.handed_over",
+        "change_payer" => "membership.payer_changed",
+        "extend" => "membership.extended",
+        "free_days" => "membership.days_given",
+        "price" => "membership.price_changed",
+        "add_person" => "membership.person_added",
+        "remove_person" => "membership.person_removed",
+        "add_addon" => "membership.addon_added",
+        "end_addon" => "membership.addon_ended",
+        "start_share" => "membership.share_started",
+        "end_share" => "membership.share_ended",
+        _ => "membership.changed",
+    }
 }
 
 /// Writes a prepared change with its rows, its audit entry and its event.
@@ -733,7 +758,9 @@ pub(super) async fn save(tx: &mut PgConnection, actor: &Value, p: &Prepared, inc
     after["on"] = json!(on);
     after["reason"] = json!(stored.reason);
     after["says"] = json!(text);
-    audit(tx, actor, "membership.changed", ("membership", r.row.id), person, Some(facts(r, &p.before.life, on)), Some(after)).await?;
+    after["change_id"] = json!(p.id);
+    after["part_of"] = json!(increase);
+    audit(tx, actor, action(kind), ("membership", r.row.id), person, Some(facts(r, &p.before.life, on)), Some(after)).await?;
     event(
         tx,
         actor,
@@ -819,7 +846,8 @@ pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let mut now = facts(&r, &after.life, undone.effective_on);
     now["change"] = json!(kind);
     now["on"] = json!(undone.effective_on);
-    now["says"] = json!(text);
+    now["undone"] = json!(title);
+    now["change_id"] = json!(id);
     audit(
         tx,
         &actor,

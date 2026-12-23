@@ -332,7 +332,7 @@ pub async fn change_release(
         .execute(&mut **tx)
         .await?;
     let (was, is) = (
-        json!({ "title": before.name, "starts_on": before.starts_on }),
+        json!({ "title": (title != before.name).then_some(&before.name), "starts_on": before.starts_on.filter(|_| starts_on != before.starts_on) }),
         json!({ "title": title, "starts_on": starts_on, "added": body.add.len(), "removed": body.remove.len() }),
     );
     audit(tx, &caller.actor(), "release.changed", ("release", id), None, Some(was), Some(is)).await?;
@@ -392,7 +392,11 @@ pub async fn publish_release(State(app): State<App>, caller: Caller, Path(id): P
         .bind(json!(super::who(&actor)))
         .execute(&mut **tx)
         .await?;
-    audit(tx, &actor, "release.published", ("release", id), None, None, Some(json!({ "title": before.name, "count": set.len(), "starts_on": on }))).await?;
+    let first = set[0].clubs();
+    let club = first.first().filter(|_| first.len() == 1 && set.iter().all(|d| d.clubs() == first));
+    let part = (set.len() > 1).then_some(id);
+    let after = json!({ "title": before.name, "count": set.len(), "starts_on": on, "part_of": part, "club_id": club });
+    audit(tx, &actor, "release.published", ("release", id), None, None, Some(after)).await?;
     event(
         tx,
         &actor,

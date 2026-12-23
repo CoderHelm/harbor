@@ -172,13 +172,18 @@ async fn full_name(db: &mut PgConnection, id: Uuid) -> Result<String> {
 }
 
 /// Puts one entry on the record of each person it is about, and one event.
-async fn told(db: &mut PgConnection, caller: &Caller, action: &str, home: &Home, people: &[Uuid], title: &str, says: String) -> Result<()> {
+async fn told(db: &mut PgConnection, caller: &Caller, action: &str, home: &Home, people: &[Uuid], before: Option<Value>, mut about: Value) -> Result<()> {
     let actor = caller.actor();
     let mut seen: Vec<Uuid> = Vec::new();
+    about["household"] = json!(home.name);
+    about["part_of"] = json!(Uuid::now_v7());
+    // The first line stands for all of them on a list of everything.
+    about["count"] = json!(1);
     for p in people {
         if !seen.contains(p) {
             seen.push(*p);
-            audit(db, &actor, action, ("household", home.id), Some(*p), None, Some(json!({ "title": title, "says": says }))).await?;
+            audit(db, &actor, action, ("household", home.id), Some(*p), before.clone(), Some(about.clone())).await?;
+            about["count"] = Value::Null;
         }
     }
     event(db, &actor, "household.changed", ("household", home.id), home.version, json!({ "people": seen })).await
@@ -233,7 +238,7 @@ async fn depart(db: &mut PgConnection, caller: &Caller, place: Uuid, name: &str)
     let left = home(db, household).await?;
     let mut about: Vec<Uuid> = vec![person];
     about.extend(left.people.iter().map(|p| p.person_id));
-    told(db, caller, "household.left", &left, &about, "Left the household", format!("{name} left {}.", left.name)).await?;
+    told(db, caller, "household.left", &left, &about, None, json!({ "with_id": person, "other": name })).await?;
     Ok(left)
 }
 
@@ -295,7 +300,7 @@ pub async fn start(State(app): State<App>, caller: Caller, headers: HeaderMap, J
         .execute(&mut **tx)
         .await?;
     let made = home(tx, id).await?;
-    told(tx, &caller, "household.started", &made, &[body.person_id], "Household started", format!("{who} started {name}.")).await?;
+    told(tx, &caller, "household.started", &made, &[body.person_id], None, json!({})).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -350,7 +355,7 @@ pub async fn rename(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .await?;
     let made = home(tx, id).await?;
     let everyone: Vec<Uuid> = made.people.iter().map(|p| p.person_id).collect();
-    told(tx, &caller, "household.renamed", &made, &everyone, "Household renamed", format!("From {} to {name}.", before.name)).await?;
+    told(tx, &caller, "household.renamed", &made, &everyone, Some(json!({ "household": before.name })), json!({})).await?;
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -406,7 +411,7 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     let made = home(tx, id).await?;
     let everyone: Vec<Uuid> = made.people.iter().map(|p| p.person_id).collect();
-    told(tx, &caller, "household.joined", &made, &everyone, "Joined the household", format!("{name} joined {}.", made.name)).await?;
+    told(tx, &caller, "household.joined", &made, &everyone, None, json!({ "with_id": body.person_id, "other": name })).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -462,7 +467,7 @@ pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<
     }
     let made = home(tx, household).await?;
     let word = if new == "primary" { "main contact" } else { new };
-    told(tx, &caller, "household.role_changed", &made, &[person], "Role in the household", format!("{name} is now {word} in {}.", made.name)).await?;
+    told(tx, &caller, "household.role_changed", &made, &[person], None, json!({ "role": word })).await?;
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -554,9 +559,10 @@ async fn our_tie(db: &mut PgConnection, t: &TieMade, clubs: &Option<Vec<Uuid>>) 
     if is { Ok(()) } else { Err(Error::not_found("tie")) }
 }
 
-async fn tie_told(db: &mut PgConnection, caller: &Caller, action: &str, t: &TieMade, before: Option<Value>, title: &str, says: String) -> Result<()> {
+async fn tie_told(db: &mut PgConnection, caller: &Caller, action: &str, t: &TieMade, before: Option<Value>, says: String) -> Result<()> {
     let actor = caller.actor();
-    for p in [t.from_person_id, t.to_person_id] {
+    let part_of = Uuid::now_v7();
+    for (n, (p, with)) in [(t.from_person_id, t.to_person_id), (t.to_person_id, t.from_person_id)].into_iter().enumerate() {
         audit(
             db,
             &actor,
@@ -564,7 +570,7 @@ async fn tie_told(db: &mut PgConnection, caller: &Caller, action: &str, t: &TieM
             ("relationship", t.id),
             Some(p),
             before.clone(),
-            Some(json!({ "title": title, "says": says, "rights": t.rights, "ends_on": t.ends_on })),
+            Some(json!({ "says": says, "rights": t.rights, "ends_on": t.ends_on, "with_id": with, "part_of": part_of, "count": (n == 0).then_some(1) })),
         )
         .await?;
     }
@@ -640,7 +646,7 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
     .execute(&mut **tx)
     .await?;
     let made = tie(tx, id).await?;
-    tie_told(tx, &caller, "relationship.added", &made, None, "Rights given", format!("{kind}: {from} can {} {to}.", in_words(&given))).await?;
+    tie_told(tx, &caller, "relationship.added", &made, None, format!("{kind}: {from} can {} {to}.", in_words(&given))).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -673,7 +679,7 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
     let made = tie(tx, id).await?;
     let until = made.ends_on.map_or(String::new(), |d| format!(", until {d}"));
     let was = json!({ "rights": before.rights, "ends_on": before.ends_on });
-    tie_told(tx, &caller, "relationship.changed", &made, Some(was), "Rights changed", format!("{from} can {} {to}{until}.", in_words(&given))).await?;
+    tie_told(tx, &caller, "relationship.changed", &made, Some(was), format!("{from} can {} {to}{until}.", in_words(&given))).await?;
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -702,7 +708,7 @@ pub async fn end_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let made = tie(tx, id).await?;
     let (from, to) = (full_name(tx, made.from_person_id).await?, full_name(tx, made.to_person_id).await?);
     let was = json!({ "rights": before.rights, "ends_on": before.ends_on });
-    tie_told(tx, &caller, "relationship.ended", &made, Some(was), "Rights ended", format!("{from} can no longer {} {to}.", in_words(&before.rights))).await?;
+    tie_told(tx, &caller, "relationship.ended", &made, Some(was), format!("{from} can no longer {} {to}.", in_words(&before.rights))).await?;
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
     change.finish(&app, answer).await
 }

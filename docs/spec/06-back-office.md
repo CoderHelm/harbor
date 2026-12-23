@@ -46,7 +46,8 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Website, Images | The image library, each image with words for people who cannot see it | built |
 | One record | One form for every kind, beside what somebody would see and pay at a club, on a day. What changed, every version, publish now or from a day | built |
 | Settings, Move data | Bring files, check, preview, load, reconcile, take data out | built |
-| Settings, Activity | The audit log in words | built |
+| Settings, Activity | Who did what, in sentences. It takes a question, answers it, and shows what it understood as filters | built |
+| History | The same lines about one thing, on the page of a member, a membership, a class, a user, a role and a key | built |
 | Settings, Updates | The running version and the next one | built |
 | Front desk | Scan, see, sell, let in | |
 | Schedule, Classes | The day and the week, moving classes, rosters and check in | built |

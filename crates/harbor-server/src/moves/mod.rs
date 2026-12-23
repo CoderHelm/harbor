@@ -355,8 +355,8 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .bind(before.switch_on)
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.changed", ("move", id), None, Some(json!(before)), Some(json!(body))).await?;
     let about = one(tx, &caller, "imports.run", id).await?;
+    audit(tx, &caller.actor(), "move.changed", ("move", id), None, Some(json!(before)), Some(json!(about))).await?;
     let answer = Answer::new(StatusCode::OK, about.version, &whole(tx, about).await?)?;
     change.finish(&app, answer).await
 }
@@ -489,9 +489,7 @@ pub async fn save_ask(
 ) -> Result<Answer> {
     caller.need("imports.run")?;
     let Json(body) = body?;
-    if moving::ask(&kind).is_none() {
-        return Err(Error::not_found("kind of data"));
-    }
+    let label = moving::ask(&kind).ok_or_else(|| Error::not_found("kind of data"))?.label;
     if !matches!(body.state.as_str(), "asked" | "here" | "none") {
         return Err(Error::invalid("state", "Say asked, here or none."));
     }
@@ -512,7 +510,8 @@ pub async fn save_ask(
     .bind(caller.actor())
     .execute(&mut **tx)
     .await?;
-    audit(tx, &caller.actor(), "move.asked", ("move", id), None, None, Some(json!({ "kind": kind, "state": body.state }))).await?;
+    audit(tx, &caller.actor(), "move.asked", ("move", id), None, None, Some(json!({ "kind": kind, "label": label, "state": body.state, "reason": body.note })))
+        .await?;
     let answer = Answer::new(StatusCode::OK, 1, &body)?;
     change.finish(&app, answer).await
 }
@@ -559,7 +558,14 @@ pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<U
         .bind(caller.actor())
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.explained", ("move", id), None, None, Some(json!(body))).await?;
+    let payer: Option<Uuid> = body.key.parse().ok().filter(|_| body.about == "payer");
+    let (person, company): (Option<Uuid>, Option<String>) =
+        sqlx::query_as("SELECT (SELECT id FROM people.person WHERE id = $1), (SELECT name FROM people.company WHERE id = $1)")
+            .bind(payer)
+            .fetch_one(&mut **tx)
+            .await?;
+    let why = json!({ "about": body.about, "key": body.key, "reason": body.reason.trim(), "company": company });
+    audit(tx, &caller.actor(), "move.explained", ("move", id), person, None, Some(why)).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &body)?;
     change.finish(&app, answer).await
 }

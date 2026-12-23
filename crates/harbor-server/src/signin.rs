@@ -23,6 +23,7 @@ use crate::change::audit;
 use crate::directory::{self, Answer, PASSWORD, Question, TroubleKind, Who};
 use crate::error::{Error, Problem, Result};
 use crate::providers;
+use crate::staff;
 
 /// When the directory is asked again about someone who is signed in, and when an old answer no longer counts.
 const ASK_AFTER: Duration = Duration::minutes(40);
@@ -583,6 +584,11 @@ async fn newcomer(app: &App, db: &mut PgConnection, way: &str, who: &Who) -> Res
 }
 
 async fn keep_identity(db: &mut PgConnection, staff: Uuid, provider: Option<Uuid>, who: &Who, sealed: Option<String>) -> Result<Uuid> {
+    let before: Option<Vec<String>> = sqlx::query_scalar("SELECT groups FROM platform.staff_identity WHERE issuer = $1 AND subject = $2")
+        .bind(&who.issuer)
+        .bind(&who.subject)
+        .fetch_optional(&mut *db)
+        .await?;
     let (id,): (Uuid,) = sqlx::query_as(
         "INSERT INTO platform.staff_identity (id, staff_user_id, provider_id, issuer, subject, email, groups, sealed) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (issuer, subject) DO UPDATE SET provider_id = excluded.provider_id, email = excluded.email, groups = excluded.groups,
@@ -598,8 +604,9 @@ async fn keep_identity(db: &mut PgConnection, staff: Uuid, provider: Option<Uuid
     .bind(&who.email)
     .bind(&who.groups)
     .bind(sealed)
-    .fetch_one(db)
+    .fetch_one(&mut *db)
     .await?;
+    staff::groups_told(db, staff, provider, &before.unwrap_or_default(), &who.groups).await?;
     Ok(id)
 }
 
@@ -693,6 +700,7 @@ struct Row {
     name: String,
     email: String,
     proved_at: DateTime<Utc>,
+    device: String,
     last_seen_at: DateTime<Utc>,
     locked_at: Option<DateTime<Utc>>,
     idle_minutes: i32,
@@ -703,7 +711,7 @@ struct Row {
 
 async fn row(db: &mut PgConnection, token: &str) -> Result<Row> {
     sqlx::query_as(
-        "SELECT s.id, s.staff_user_id, s.identity_id, i.provider_id, u.name, u.email, s.proved_at, s.last_seen_at, s.locked_at, c.idle_minutes,
+        "SELECT s.id, s.staff_user_id, s.identity_id, i.provider_id, u.name, u.email, s.proved_at, coalesce(s.device, '') AS device, s.last_seen_at, s.locked_at, c.idle_minutes,
            i.checked_at, i.asked, p.groups_claim
          FROM platform.staff_session s JOIN platform.staff_user u ON u.id = s.staff_user_id CROSS JOIN platform.sign_in_setting c
          LEFT JOIN platform.staff_identity i ON i.id = s.identity_id LEFT JOIN platform.sign_in_provider p ON p.id = i.provider_id
@@ -738,6 +746,7 @@ pub struct Live {
     pub name: String,
     pub email: String,
     pub proved_at: DateTime<Utc>,
+    pub device: String,
 }
 
 fn locked() -> Error {
@@ -785,7 +794,7 @@ pub async fn live(app: &App, token: &str) -> Result<Live> {
             return Err(Error::because(401, "checking", "Harbor is checking with your directory. This takes a moment."));
         }
     }
-    Ok(Live { id: r.id, staff: r.staff_user_id, identity: r.identity_id, name: r.name, email: r.email, proved_at: r.proved_at })
+    Ok(Live { id: r.id, staff: r.staff_user_id, identity: r.identity_id, name: r.name, email: r.email, proved_at: r.proved_at, device: r.device })
 }
 
 /// Asks whether the directory still knows this person. Nothing when it was asked just now, or cannot be asked.
@@ -812,6 +821,9 @@ async fn settle(app: &App, identity: Uuid, asked: Uuid, answer: Answer) -> Resul
     let gone = answer.trouble.as_ref().is_some_and(|t| matches!(t.kind, TroubleKind::Gone));
     let good = answer.trouble.is_none();
     let refused = answer.trouble.as_ref().is_some_and(|t| t.kind == TroubleKind::Refused);
+    let before: Option<(Option<Uuid>, Vec<String>)> =
+        sqlx::query_as("SELECT provider_id, groups FROM platform.staff_identity WHERE id = $1 FOR UPDATE").bind(identity).fetch_optional(&mut *tx).await?;
+    let groups = answer.who.map(|w| w.groups);
     let row: Option<(Uuid, String)> = sqlx::query_as(
         "UPDATE platform.staff_identity i SET asked = NULL, checked_at = CASE WHEN $3 THEN now() ELSE checked_at END,
            sealed = CASE WHEN $6 THEN NULL ELSE COALESCE($4, sealed) END, groups = COALESCE($5, groups)
@@ -821,11 +833,14 @@ async fn settle(app: &App, identity: Uuid, asked: Uuid, answer: Answer) -> Resul
     .bind(asked)
     .bind(good)
     .bind(answer.sealed)
-    .bind(answer.who.map(|w| w.groups))
+    .bind(&groups)
     // A pass that no longer works is thrown away, and the person signs in again.
     .bind(gone || refused)
     .fetch_optional(&mut *tx)
     .await?;
+    if let (Some((staff, _)), Some((provider, before)), Some(now)) = (&row, before, &groups) {
+        staff::groups_told(&mut tx, *staff, provider, &before, now).await?;
+    }
     if let (Some((staff, name)), true) = (&row, gone) {
         let ended = sqlx::query("UPDATE platform.staff_session SET ended_at = now() WHERE identity_id = $1 AND ended_at IS NULL")
             .bind(identity)

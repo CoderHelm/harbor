@@ -224,6 +224,8 @@ pub async fn add_image(State(app): State<App>, caller: Caller, headers: HeaderMa
         Upload::Here => format!("/v1/content/images/{id}/file"),
     };
     let answer = Answer::new(StatusCode::CREATED, 1, &Sending { id, url: Some(Secret(url)) })?;
+    // There is an image once the file is here, and that has its line.
+    change.nothing_new();
     change.finish(&app, answer).await
 }
 
@@ -318,14 +320,14 @@ pub async fn change_image(State(app): State<App>, caller: Caller, Path(id): Path
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let before: Option<(String, i32)> =
-        sqlx::query_as("SELECT alt, version FROM catalog.image WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
-    let (was, version) = before.ok_or_else(|| Error::not_found("image"))?;
+    let before: Option<(String, i32, String)> =
+        sqlx::query_as("SELECT alt, version, name FROM catalog.image WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
+    let (was, version, name) = before.ok_or_else(|| Error::not_found("image"))?;
     if version != expected {
         return Err(Error::stale());
     }
     sqlx::query("UPDATE catalog.image SET alt = $2, version = version + 1, updated_at = now() WHERE id = $1").bind(id).bind(alt).execute(&mut **tx).await?;
-    audit(tx, &caller.actor(), "image.described", ("image", id), None, Some(json!({ "alt": was })), Some(json!({ "alt": alt }))).await?;
+    audit(tx, &caller.actor(), "image.described", ("image", id), None, Some(json!({ "alt": was })), Some(json!({ "title": name, "alt": alt }))).await?;
     event(tx, &caller.actor(), "image.described", ("image", id), expected + 1, json!({})).await?;
     let row: ImageRow = sqlx::query_as(crate::db::fixed(format!("{ROW} WHERE m.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
     let answer = Answer::new(StatusCode::OK, expected + 1, &row)?;

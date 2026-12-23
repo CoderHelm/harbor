@@ -591,7 +591,7 @@ async fn every_change_is_in_the_activity_list(pool: PgPool) {
     let steps = [
         ("PUT", trainer.clone(), Some(1), Some(more), "role.changed"),
         ("DELETE", trainer, None, None, "role.removed"),
-        ("PATCH", path.clone(), Some(1), Some(json!({ "roles": [{ "role_id": club, "clubs": null }] })), "staff.changed"),
+        ("PATCH", path.clone(), Some(1), Some(json!({ "roles": [{ "role_id": club, "clubs": null }] })), "staff.roles_changed"),
         ("DELETE", format!("{path}/sessions"), None, None, "staff.signed_out"),
         ("PATCH", path.clone(), Some(2), Some(json!({ "off": true })), "staff.off"),
         ("PATCH", path, Some(3), Some(json!({ "off": false })), "staff.on"),

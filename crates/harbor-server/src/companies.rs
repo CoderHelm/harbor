@@ -188,8 +188,11 @@ fn taken(e: sqlx::Error) -> Error {
     }
 }
 
-async fn told(db: &mut PgConnection, actor: &Value, action: &str, company: Uuid, person: Option<Uuid>, title: &str, says: String) -> Result<()> {
-    audit(db, actor, action, ("company", company), person, None, Some(json!({ "title": title, "says": says }))).await
+/// Writes a line with the company's name in it.
+async fn told(db: &mut PgConnection, actor: &Value, action: &str, id: Uuid, person: Option<Uuid>, mut about: Value) -> Result<()> {
+    let name: String = sqlx::query_scalar("SELECT name FROM people.company WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
+    about["company"] = json!(name);
+    audit(db, actor, action, ("company", id), person, None, Some(about)).await
 }
 
 async fn changed(db: &mut PgConnection, actor: &Value, id: Uuid, data: Value) -> Result<i32> {
@@ -220,7 +223,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         .execute(&mut **tx)
         .await
         .map_err(taken)?;
-    told(tx, &actor, "company.added", id, None, "Company added", c.name).await?;
+    told(tx, &actor, "company.added", id, None, json!({})).await?;
     event(tx, &actor, "company.added", ("company", id), 1, json!({})).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &show(tx, id, &None).await?)?;
     change.finish(&app, answer).await
@@ -257,7 +260,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .await
         .map_err(taken)?;
     let actor = caller.actor();
-    told(tx, &actor, "company.changed", id, None, "Company changed", c.name).await?;
+    told(tx, &actor, "company.changed", id, None, json!({})).await?;
     let version = changed(tx, &actor, id, json!({})).await?;
     let answer = Answer::new(StatusCode::OK, version, &show(tx, id, &None).await?)?;
     change.finish(&app, answer).await
@@ -316,7 +319,7 @@ pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     .bind(body.ends_on)
     .execute(&mut **tx)
     .await?;
-    told(tx, &actor, "company.agreed", id, None, "Agreement added", name).await?;
+    told(tx, &actor, "company.agreed", id, None, json!({ "agreement": name, "starts_on": body.starts_on, "ends_on": body.ends_on })).await?;
     let version = changed(tx, &actor, id, json!({ "agreement_id": agreement })).await?;
     let answer = Answer::new(StatusCode::CREATED, version, &show(tx, id, &None).await?)?;
     change.finish(&app, answer).await
@@ -395,8 +398,7 @@ pub async fn change_agreement(
             changes::end_share(tx, &actor, membership, end + Duration::days(1), &format!("The agreement with {company_name} ends")).await?;
         }
     }
-    let until = body.ends_on.map_or("with no end date".to_string(), |d| format!("until {d}"));
-    told(tx, &actor, "company.agreement_changed", company, None, "Agreement changed", format!("{name}, {until}.")).await?;
+    told(tx, &actor, "company.agreement_changed", company, None, json!({ "agreement": name, "ends_on": body.ends_on })).await?;
     let version = changed(tx, &actor, company, json!({ "agreement_id": id })).await?;
     let answer = Answer::new(StatusCode::OK, version, &show(tx, company, &None).await?)?;
     change.finish(&app, answer).await
@@ -442,6 +444,7 @@ pub async fn add_people(State(app): State<App>, caller: Caller, Path(id): Path<U
     locked(tx, id, None).await?;
     let actor = caller.actor();
     let (mut added, mut matched, mut already) = (0, 0, 0);
+    let together = Uuid::now_v7();
     for (n, p) in body.people.iter().enumerate() {
         let line = n + 1;
         let email = optional(&p.email)
@@ -496,12 +499,11 @@ pub async fn add_people(State(app): State<App>, caller: Caller, Path(id): Path<U
         added += 1;
         if let Some(person) = person {
             matched += 1;
-            let (company,): (String,) = sqlx::query_as("SELECT name FROM people.company WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
-            told(tx, &actor, "company.person_added", id, Some(person), "On a company's list", format!("Works for {company}.")).await?;
+            told(tx, &actor, "company.person_added", id, Some(person), json!({ "part_of": together })).await?;
         }
     }
     let version = changed(tx, &actor, id, json!({ "people_added": added })).await?;
-    told(tx, &actor, "company.list_added", id, None, "People added to the list", format!("{added} added, {already} there already.")).await?;
+    told(tx, &actor, "company.list_added", id, None, json!({ "part_of": together, "count": added, "already": (already > 0).then_some(already) })).await?;
     let answer = Answer::new(StatusCode::OK, version, &ListAdded { company: show(tx, id, &None).await?, added, matched, already })?;
     change.finish(&app, answer).await
 }
@@ -561,7 +563,7 @@ pub async fn remove_person(State(app): State<App>, caller: Caller, Path(id): Pat
             }
         }
     }
-    told(tx, &actor, "company.person_removed", company, person, "Off a company's list", format!("No longer with {name}.")).await?;
+    told(tx, &actor, if person.is_some() { "company.person_removed" } else { "company.someone_removed" }, company, person, json!({})).await?;
     let version = changed(tx, &actor, company, json!({ "employee_id": id })).await?;
     let answer = Answer::new(StatusCode::OK, version, &show(tx, company, &None).await?)?;
     change.finish(&app, answer).await

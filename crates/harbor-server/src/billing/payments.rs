@@ -397,6 +397,11 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
     Ok(Began::Asked(id, Box::new(ask)))
 }
 
+/// The billing run a payment came from.
+async fn run_of(tx: &mut PgConnection, pay: &Pay) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar("SELECT run_id FROM billing.run_item WHERE id = $1").bind(pay.run_item_id).fetch_optional(tx).await?)
+}
+
 /// Holds the payer and then the payment, always in that order.
 async fn held(tx: &mut PgConnection, id: Uuid) -> Result<(Payer, Pay)> {
     let account: Option<Uuid> = sqlx::query_scalar("SELECT account_id FROM billing.payment WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?;
@@ -473,8 +478,8 @@ async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
             stops::here().await;
             took(tx, &club, &payer, &pay, *amount_minor, &actor).await?;
             item_said(tx, &pay, "paid", None).await?;
-            audit(tx, &actor, "payment.paid", ("payment", id), payer.person_id, None, Some(json!({ "amount_minor": amount_minor, "currency": pay.currency })))
-                .await?;
+            let about = json!({ "amount_minor": amount_minor, "currency": pay.currency, "part_of": run_of(tx, &pay).await? });
+            audit(tx, &actor, "payment.paid", ("payment", id), payer.person_id, None, Some(about)).await?;
             event(tx, &actor, "payment.paid", ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
             if let Some(account) = pay.provider_account_id {
                 waiting(tx, account, provider_ref).await?;
@@ -514,7 +519,8 @@ async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
             .execute(&mut *tx)
             .await?;
             item_said(tx, &pay, "declined", Some(text)).await?;
-            audit(tx, &actor, "payment.declined", ("payment", id), payer.person_id, None, Some(json!({ "code": code }))).await?;
+            let about = json!({ "amount_minor": pay.amount_minor, "currency": pay.currency, "code": code });
+            audit(tx, &actor, "payment.declined", ("payment", id), payer.person_id, None, Some(about)).await?;
             event(tx, &actor, "payment.declined", ("payment", id), pay.version + 1, json!({ "account_id": payer.id, "code": code })).await?;
             debts::look(tx, &club, payer.id).await
         }
@@ -880,7 +886,16 @@ async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay, provider_
         .bind(if state == "won" { None } else { Some(look) })
         .execute(&mut *tx)
         .await?;
-    audit(tx, &actor, &format!("dispute.{state}"), ("payment", pay.id), payer.person_id, None, Some(json!({ "amount_minor": amount, "reason": why }))).await?;
+    audit(
+        tx,
+        &actor,
+        &format!("dispute.{state}"),
+        ("payment", pay.id),
+        payer.person_id,
+        None,
+        Some(json!({ "amount_minor": amount, "currency": pay.currency, "reason": why })),
+    )
+    .await?;
     event(tx, &actor, &format!("dispute.{state}"), ("payment", pay.id), pay.version + 1, json!({ "account_id": payer.id })).await?;
     if state == "lost" { debts::open(tx, &club, payer.id).await } else { Ok(()) }
 }
@@ -1218,6 +1233,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             None,
         )
     };
+    let how = if body.how == "stored" { "the way to pay on file" } else { &body.how };
     audit(
         tx,
         &actor,
@@ -1225,7 +1241,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         ("payment", id),
         payer.person_id,
         None,
-        Some(json!({ "amount_minor": body.amount_minor, "currency": payer.currency, "how": body.how })),
+        Some(json!({ "amount_minor": body.amount_minor, "currency": payer.currency, "how": body.how, "how_says": how, "state": if ask.is_some() { "asked" } else { "paid" } })),
     )
     .await?;
     let payment = one(tx, id).await?;
@@ -1306,6 +1322,10 @@ pub async fn ask_again(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let payment = one(&mut *app.pool.acquire().await?, id).await?;
     caller.need_of("billing.write", payment.row.club_id, "payment")?;
     let open = |state: &str| matches!(state, "sent" | "unknown" | "pending");
+    if open(&payment.row.state) || payment.refunds.iter().any(|r| open(&r.state)) {
+        let mut db = app.pool.acquire().await?;
+        audit(&mut db, &caller.actor(), "payment.asked_again", ("payment", id), payment.row.person_id, None, None).await?;
+    }
     if open(&payment.row.state) {
         again(&app, id, false).await?;
     }

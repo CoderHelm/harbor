@@ -78,8 +78,8 @@ test("a membership is sold, frozen, seen ahead and the freeze is undone", async 
   await page.getByRole("button", { name: "Undo", exact: true }).first().click();
   await expect(page.getByText(/^Active since/)).toBeVisible();
   await page.getByRole("link", { name: "History" }).click();
-  await expect(page.getByText("Reason: Broken wrist")).toBeVisible();
-  await expect(page.getByText(/^Undone by Grace Lin/)).toBeVisible();
+  await expect(page.getByText("Reason: Broken wrist").first()).toBeVisible();
+  await expect(page.getByRole("row", { name: /Took back a planned change/ })).toContainText("Grace Lin");
 });
 
 test("the terms are said before somebody leaves early", async ({ page }) => {

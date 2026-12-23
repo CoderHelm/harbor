@@ -13,8 +13,8 @@ const refuse = (day: string, { min, max, why }: Limits) => (min && day < min ? `
  * A day, typed the way people say it, or picked from a calendar. In a form, `name` sends it as 2030-01-31.
  * `known` is for days people know by heart, such as a birth date: no calendar, and it lies in the past.
  */
-export function DateField({ label, hint, error, optional, name, value, start, onChange, known, quick = [], from: given, ...limits }: Limits & {
-  label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; name?: string; value?: string | null; /** What it holds at first, in a form that keeps its own values. */ start?: string | null;
+export function DateField({ label, hint, error, optional, quiet, name, value, start, onChange, known, quick = [], from: given, ...limits }: Limits & {
+  label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; /** In a row of filters the label is only said, and this stands in the empty field. */ quiet?: string; name?: string; value?: string | null; /** What it holds at first, in a form that keeps its own values. */ start?: string | null;
   onChange?: (day: string | null) => void; known?: boolean; quick?: { name: string; day: string }[]; /** Today at the club it is about, when that is another than the one chosen at the top. */ from?: string;
 }) {
   const here = useToday(), from = given ?? here;
@@ -29,15 +29,15 @@ export function DateField({ label, hint, error, optional, name, value, start, on
   const set = (next: string | null) => { setOwn(next); if (next !== day) onChange?.(next); };
   const write = (t: string) => { setTyped(true); setText(t); const read = readDate(t, from, known); set(read && !refuse(read, limits) ? read : null); };
   const read = text.trim() ? readDate(text, from, known) : undefined;
-  const wrong = !text.trim() || !typed || !left ? undefined : !read ? "Write a day, such as 3 Jan 2030." : refuse(read, limits);
+  const wrong = !text.trim() || !typed || !left ? undefined : !read ? `Write a day, such as ${date("2030-01-03")}.` : refuse(read, limits);
   const choose = (next: string) => { setTyped(false); setLeft(false); setText(date(next)); set(next); };
   return (
-    <Labelled label={label} optional={optional} error={error ?? wrong} hint={typed && !left && read && !refuse(read, limits) ? weekdayDate(read) : hint ?? (known ? "Such as 3 Jan 1990." : undefined)}>
+    <Labelled label={label} optional={optional} quiet={quiet !== undefined} error={error ?? wrong} hint={typed && !left && read && !refuse(read, limits) ? weekdayDate(read) : hint ?? (known ? `Such as ${date("1990-01-03")}.` : undefined)}>
       {(its) => (
         <>
           <span className="date-field" ref={wrap}>
             <input
-              {...its} value={text} autoComplete="off" spellCheck={false} onChange={(e) => write(e.target.value)}
+              {...its} placeholder={quiet} value={text} autoComplete="off" spellCheck={false} onChange={(e) => write(e.target.value)}
               onBlur={() => { setLeft(true); if (read && !refuse(read, limits)) { setTyped(false); setText(date(read)); } }}
               onFocus={() => setLeft(false)}
               onKeyDown={(e) => { if (e.key === "ArrowDown" && e.altKey && !known) { e.preventDefault(); setOpen(true); } }}

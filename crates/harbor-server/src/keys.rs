@@ -120,6 +120,8 @@ pub async fn revoke(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         sqlx::query("UPDATE platform.api_key SET revoked_at = now() WHERE id = $1").bind(id).execute(&mut *c.tx).await?;
         audit(&mut c.tx, &caller.actor(), "key.revoked", ("api_key", id), None, None, Some(json!({ "name": was.name }))).await?;
         event(&mut c.tx, &caller.actor(), "key.revoked", ("api_key", id), 2, json!({})).await?;
+    } else {
+        c.nothing_new();
     }
     let now = one(&mut c.tx, id).await?;
     let answer = Answer::unversioned(StatusCode::OK, &now)?;

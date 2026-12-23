@@ -145,10 +145,18 @@ async fn the_log_says_who_did_what_to_a_price_and_why(pool: PgPool) {
     ok(c.publish(&one, None).await);
 
     let log = ok(c.ada.get("/v1/audit-log?limit=200").await);
+    // The two stand under the line of their release.
+    let parts = ok(c.ada.get(&format!("/v1/audit-log?part_of={id}")).await);
+    let both: Vec<&Value> = log["entries"].as_array().unwrap().iter().chain(parts["entries"].as_array().unwrap()).collect();
     let last = |action: &str, about: &str| {
-        let entry = log["entries"].as_array().unwrap().iter().find(|e| e["action"] == action && e["subject_id"] == about);
-        entry.unwrap_or_else(|| panic!("no {action}")).clone()
+        let entry = both.iter().find(|e| e["action"] == action && e["subject_id"] == about);
+        (*entry.unwrap_or_else(|| panic!("no {action}"))).clone()
     };
+    let published = last("content.published", &c.price);
+    assert_eq!(published["title"], "Published the price of One Club");
+    assert_eq!(published["details"][1], "Price: 100.00 USD, now 110.00 USD");
+    assert_eq!(last("release.published", id)["title"], "Published the release Spring");
+    assert_eq!(last("content.taken_away", &one)["title"], "Published that the news One goes away");
     for (action, by, amount, reason) in [
         ("content.review_asked", "Ada", 12_000, json!("For the new pool.")),
         ("content.sent_back", "Ben", 12_000, json!("Too much at once.")),
@@ -163,9 +171,9 @@ async fn the_log_says_who_did_what_to_a_price_and_why(pool: PgPool) {
     }
     for news in [&one, &two] {
         let after = &last("content.published", news)["after"];
-        assert_eq!((&after["part_of"], &after["count"], &after["amount_minor"]), (&json!(id), &json!(2), &Value::Null));
+        assert_eq!((&after["part_of"], &after["count"], &after["amount_minor"]), (&json!(id), &Value::Null, &Value::Null));
     }
-    assert_eq!(last("release.published", id)["after"]["count"], 2);
+    assert_eq!((&last("release.published", id)["after"]["count"], &last("release.published", id)["after"]["part_of"]), (&json!(2), &json!(id)));
     assert_eq!(last("content.taken_away", &one)["after"]["title"], "One");
 }
 

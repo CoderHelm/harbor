@@ -1,15 +1,14 @@
 use axum::Json;
 use axum::extract::{Query, State};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sqlx::FromRow;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Totals {
@@ -42,7 +41,9 @@ pub struct Month {
 
 #[derive(Serialize, ToSchema)]
 pub struct Attention {
+    /// The `standing` that finds these people.
     pub code: String,
+    /// How many people it finds, counted up to 1,000.
     pub count: i64,
 }
 
@@ -55,9 +56,16 @@ pub struct Overview {
     pub attention: Vec<Attention>,
 }
 
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Stand {
+    /// Counts what needs someone at this club only. The rest stays about every club.
+    pub club_id: Option<Uuid>,
+}
+
 /// How the clubs stand today.
-#[utoipa::path(get, path = "/v1/overview", operation_id = "readOverview", tag = "Overview", responses((status = 200, body = Overview)))]
-pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Overview>> {
+#[utoipa::path(get, path = "/v1/overview", operation_id = "readOverview", tag = "Overview", params(Stand), responses((status = 200, body = Overview)))]
+pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<Stand>) -> Result<Json<Overview>> {
     let mine = caller.clubs("people.read")?;
     let totals: Totals = sqlx::query_as(
         "SELECT (SELECT count(*) FROM people.person p WHERE status = 'active' AND people.at_clubs(p.id, $1)) AS people,
@@ -87,86 +95,7 @@ pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Ove
            (SELECT count(*) FROM memberships.membership WHERE state = 'ended' AND ends_on >= month AND ends_on < month + interval '1 month' AND ($1::uuid[] IS NULL OR club_id = ANY($1))) AS ended
          FROM generate_series(date_trunc('month', current_date) - interval '11 months', date_trunc('month', current_date), interval '1 month') month ORDER BY month",
     ).bind(&mine).fetch_all(&app.pool).await?;
-    let counts: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT 'owes', count(*) FROM (SELECT a.id FROM billing.account a JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE $1::uuid[] IS NULL OR a.club_id = ANY($1) GROUP BY a.id HAVING sum(l.amount_minor) > 0) x
-         UNION ALL SELECT 'no_payment_method', count(DISTINCT m.account_id) FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id
-           WHERE m.state = 'active' AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND p.billing_cadence <> 'once' AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = m.account_id AND is_default)
-             AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0)
-         UNION ALL SELECT 'nobody_covered', count(*) FROM memberships.membership m WHERE m.state IN ('active', 'frozen') AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND NOT EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id)
-         UNION ALL SELECT 'no_guardian', count(*) FROM people.person p WHERE p.status = 'active' AND people.at_clubs(p.id, $1) AND p.birth_date > current_date - interval '18 years'
-           AND NOT EXISTS (SELECT 1 FROM people.relationship WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= current_date))
-         UNION ALL SELECT 'endless_freeze', count(DISTINCT person_id) FROM memberships.endless_freeze WHERE $1::uuid[] IS NULL OR club_id = ANY($1)
-         UNION ALL SELECT 'ending_soon', count(*) FROM memberships.membership WHERE state = 'active' AND ends_on BETWEEN current_date AND current_date + 30 AND ($1::uuid[] IS NULL OR club_id = ANY($1))",
-    ).bind(&mine).fetch_all(&app.pool).await?;
+    let counts = crate::people::count_each(&app.pool, q.club_id, &mine).await?;
     let attention = counts.into_iter().filter(|c| c.1 > 0).map(|(code, count)| Attention { code, count }).collect();
     Ok(Json(Overview { totals, clubs, months, attention }))
-}
-
-#[derive(Serialize, FromRow, ToSchema)]
-pub struct AuditEntry {
-    pub id: Uuid,
-    pub occurred_at: DateTime<Utc>,
-    #[schema(value_type = Object)]
-    pub actor: Value,
-    pub action: String,
-    pub subject_type: String,
-    pub subject_id: Uuid,
-    /// The name of the member of staff, role, key or provider it is about.
-    pub subject_name: Option<String>,
-    pub person_id: Option<Uuid>,
-    pub person_name: Option<String>,
-    #[schema(value_type = Option<Object>)]
-    pub before: Option<Value>,
-    #[schema(value_type = Option<Object>)]
-    pub after: Option<Value>,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct AuditPage {
-    pub entries: Vec<AuditEntry>,
-    pub next: Option<Uuid>,
-}
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct AuditFind {
-    pub person_id: Option<Uuid>,
-    /// The id of the last entry you have.
-    pub after: Option<Uuid>,
-    pub limit: Option<i64>,
-}
-
-/// Who did what, newest first.
-#[utoipa::path(get, path = "/v1/audit-log", operation_id = "readAuditLog", tag = "Audit", params(AuditFind), responses((status = 200, body = AuditPage)))]
-pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<AuditFind>) -> Result<Json<AuditPage>> {
-    // Someone at some clubs sees what was done to people there. The rest reaches every club.
-    let mine = caller.clubs("audit.read")?;
-    let limit = q.limit.unwrap_or(50).clamp(1, 200);
-    if let Some(after) = q.after {
-        let known: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM platform.audit_log WHERE id = $1").bind(after).fetch_optional(&app.pool).await?;
-        known.ok_or_else(|| Error::invalid("after", "Start from the first page again."))?;
-    }
-    let mut entries: Vec<AuditEntry> = sqlx::query_as(
-        "SELECT a.id, a.occurred_at, a.actor, a.action, a.subject_type, a.subject_id,
-           COALESCE(CASE a.subject_type
-             WHEN 'staff_user' THEN (SELECT name FROM platform.staff_user WHERE id = a.subject_id)
-             WHEN 'role' THEN (SELECT name FROM platform.role WHERE id = a.subject_id)
-             WHEN 'sign_in_provider' THEN (SELECT name FROM platform.sign_in_provider WHERE id = a.subject_id)
-             WHEN 'api_key' THEN (SELECT name FROM platform.api_key WHERE id = a.subject_id) END, a.after->>'name', a.before->>'name') AS subject_name, a.person_id,
-           (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id) AS person_name, a.before, a.after
-         FROM platform.audit_log a
-         WHERE ($1::uuid IS NULL OR a.person_id = $1) AND ($4::uuid[] IS NULL OR people.at_clubs(a.person_id, $4))
-           AND ($2::uuid IS NULL OR (a.occurred_at, a.id) < (SELECT occurred_at, id FROM platform.audit_log WHERE id = $2))
-         ORDER BY a.occurred_at DESC, a.id DESC LIMIT $3",
-    )
-    .bind(q.person_id)
-    .bind(q.after)
-    .bind(limit + 1)
-    .bind(mine)
-    .fetch_all(&app.pool)
-    .await?;
-    let more = entries.len() as i64 > limit;
-    entries.truncate(limit as usize);
-    let next = entries.last().filter(|_| more).map(|e| e.id);
-    Ok(Json(AuditPage { entries, next }))
 }

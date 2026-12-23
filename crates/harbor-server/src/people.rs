@@ -16,6 +16,7 @@ use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::history::looked;
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct PersonRow {
@@ -101,6 +102,21 @@ const MATCHES: &str = "
     OR ($5 IN ('active', 'frozen', 'pending', 'ended') AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
         WHERE mp.person_id = p.id AND m.state = $5)))";
 
+/// What needs someone, in the order it is read.
+const NEEDS: &[&str] = &["owes", "no_payment_method", "nobody_covered", "no_guardian", "endless_freeze", "ending_soon"];
+
+/// How many people the list finds for each of `NEEDS`, so that a number and the list behind it are one count.
+/// Each standing is written into its own part, so the database leaves out what the others ask.
+pub async fn count_each(pool: &sqlx::PgPool, club: Option<Uuid>, mine: &Option<Vec<Uuid>>) -> Result<Vec<(String, i64)>> {
+    let part = |code: &&str| {
+        let matches = MATCHES.replace("$5", &format!("'{code}'::text")).replace("$6", "$5");
+        format!("SELECT '{code}', count(*) FROM (SELECT 1 FROM people.person p WHERE {matches} LIMIT 1000) x")
+    };
+    let sql = NEEDS.iter().map(part).collect::<Vec<_>>().join(" UNION ALL ");
+    let none = None::<String>;
+    Ok(sqlx::query_as(fixed(sql)).bind(&none).bind(&none).bind(&none).bind(club).bind(mine).fetch_all(pool).await?)
+}
+
 /// Find people.
 #[utoipa::path(get, path = "/v1/people", operation_id = "findPeople", tag = "People", params(Find), responses((status = 200, body = PersonPage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>) -> Result<Json<PersonPage>> {
@@ -124,6 +140,9 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
         Some((l, f, i)) => (Some(l), Some(f), Some(i)),
         None => (None, None, None),
     };
+    if id.is_some() && search.is_none() {
+        looked(&app, &caller.actor(), "people.listed", ("people", caller.id()), None, None).await?;
+    }
     let pattern = search.as_deref().map(like);
     let phone = digits.as_deref().map(like);
     let sql = format!(
@@ -669,6 +688,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if new.is_empty() {
         // Nothing was different, so the version stays as it was.
         sqlx::query("UPDATE people.person SET version = $2 WHERE id = $1").bind(id).bind(before.version).execute(&mut **tx).await?;
+        change.nothing_new();
         let answer = Answer::new(StatusCode::OK, before.version, &before)?;
         return change.finish(&app, answer).await;
     }

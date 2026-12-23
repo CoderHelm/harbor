@@ -22,8 +22,8 @@ use crate::hosted::Place;
 use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
 use crate::signin::{self, Install};
 use crate::{
-    billing, blocks, change, companies, content, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers,
-    schedule, staff, updates, web,
+    billing, blocks, change, companies, content, events, export, family, history, imports, keys, mapping, memberships, merge, overview, people, plans,
+    providers, schedule, staff, updates, web,
 };
 
 #[derive(Clone)]
@@ -351,7 +351,11 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::create))
         .routes(routes!(export::read))
         .routes(routes!(export::download))
-        .routes(routes!(overview::audit_log))
+        .routes(routes!(history::reading::read))
+        .routes(routes!(history::ask::ask))
+        .routes(routes!(history::reading::filters))
+        .routes(routes!(history::reading::gaps))
+        .routes(routes!(history::reading::download))
         .routes(routes!(updates::read, updates::start))
         .routes(routes!(content::list_kinds))
         .routes(routes!(content::list_items, content::add))
@@ -482,7 +486,10 @@ pub(crate) fn routes() -> Router<App> {
 
 /// The routes on one database, with what stands before each of them.
 pub(crate) fn on(routes: Router<App>, app: App) -> Router {
-    routes.route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key)).with_state(app)
+    routes
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key))
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), history::refused::watch))
+        .with_state(app)
 }
 
 /// What every answer carries, whoever gives it.

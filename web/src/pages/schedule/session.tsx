@@ -6,6 +6,7 @@ import { useClub } from "../../club";
 import { count, many } from "../../format";
 import { useMay } from "../../session";
 import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, SidePanel, type Someone, TextButton, toast } from "../../ui";
+import { History } from "../history";
 import { ChangeForm } from "./class-form";
 import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, wrong } from "./data";
 import { dayOf, span } from "./plan";
@@ -37,6 +38,7 @@ export function SessionPanel({ id, own, onClose }: { id: string; /** It is taugh
         ["Note", s.note],
       ]} />
       {live && <People s={s} own={own} over={over} zone={zone} />}
+      {looks && <Section title="History"><History find={{ subject_type: "session", subject_id: s.id }} here={s.id} /></Section>}
       {doing === "change" && <ChangeForm s={s} onClose={() => setDoing(undefined)} />}
       {doing === "cancel" && <CancelForm s={s} onClose={() => setDoing(undefined)} />}
       {doing === "cover" && <CoverForm s={s} onClose={() => setDoing(undefined)} />}

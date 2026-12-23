@@ -70,7 +70,7 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 
 - Delivery is at least once. A reader ignores an `id` it has handled.
 - Order is not promised. A reader keeps the highest `sequence` it has applied for a subject and drops anything older.
-- An event carries ids and the names of fields that changed. It carries no name, email, address or card detail. A reader that needs more asks the API with its own key.
+- An event carries ids and the names of fields that changed. It carries no name, email, address or card detail. Of the actor it has the kind and the id, and for a key the id of whoever made it as `made_by`. The database takes out everything else as the row is written. A reader that needs more asks the API with its own key.
 - A version of an event only gains optional fields.
 - An import writes one `import.finished` event, and not one per row. A reader that needs the rows asks for an export or reads the API.
 
@@ -125,3 +125,7 @@ A reader that keeps its own copy of members needs `person.merged`.
 | `rental.asked`, `rental.answered` | Somebody asks for a room, and gets an answer |
 
 Harbor sends no messages itself. A rule on the event bus can start one from these events.
+
+### Changes of access
+
+`access.changed` is written with every line of the audit log about access: roles, keys, ways to sign in, and who was let in or kept out. Its subject is the line, and `data.action` says what was done.

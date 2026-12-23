@@ -11,6 +11,7 @@ import { IntoRelease, New, Note, Publish, Sure } from "./dialogs";
 import { Form } from "./fields";
 import { Preview } from "./preview";
 import { act, type Clash, useDraft } from "./saving";
+import { History } from "../history";
 import "../content.css";
 
 const small = window.matchMedia("(max-width: 820px)");
@@ -122,7 +123,7 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
       {draft?.outdated && <Now label="Changed by an import" title="An import changed this after the draft was begun" action={<Button busy={seen.isPending} onClick={() => seen.mutate()}>Keep the draft as it is</Button>}><p>What changed shows how the draft differs from what is live now.</p></Now>}
       {draft?.retires && <Now label="Taken away" title="This draft takes it away" action={item.may.write && <Button onClick={() => void d.save({ retires: false })}>Keep offering it</Button>}><p>Once published, nobody can buy or see it. People who have it keep it.</p></Now>}
       <Views label={item.title} items={tabs} />
-      {view === "history" ? <History item={item} kind={kind} onBack={(next) => { fresh(next); void go(base); }} onChange={fresh} />
+      {view === "history" ? <><Versions item={item} kind={kind} onBack={(next) => { fresh(next); void go(base); }} onChange={fresh} /><div className="last"><Section title="Who did what"><History find={{ subject_type: "content", subject_id: item.id }} here={item.id} /></Section></div></>
         : view === "changes" ? draft && <Changes changes={draft.changes} back={item.may.write ? (c) => { const old = (item.live ?? item.later[0])?.values as { [f: string]: unknown } | undefined; d.set(c.field, old?.[c.field]); toast(`${c.label} is as it was.`); } : undefined} />
         : view === "preview" ? preview
         : view ? <Empty title="There is nothing at this address" /> : (
@@ -238,7 +239,7 @@ function Differs({ change: c }: { change: Change }): ReactNode {
 
 const whens: Record<Version["when"], string> = { in_effect: "In effect", later: "To come", before: "Earlier", called_off: "Called off" };
 
-function History({ item, kind, onBack, onChange }: { item: Item; kind: Kind; onBack: (item: Item) => void; onChange: (item: Item) => void }) {
+function Versions({ item, kind, onBack, onChange }: { item: Item; kind: Kind; onBack: (item: Item) => void; onChange: (item: Item) => void }) {
   const q = useQuery({ queryKey: ["content", "history", item.id, item.live?.version_id, item.later.length], queryFn: () => ask(api.GET("/v1/content/{id}/history", { params: { path: { id: item.id } } })) });
   const [asked, setAsked] = useState<{ back?: Version; off?: Version }>({});
   const close = () => setAsked({}), phone = useSmall();

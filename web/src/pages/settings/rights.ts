@@ -43,7 +43,7 @@ export const shortClubs = (at: Clubs, clubs: Club[]) => (at && at.length > 2 ? `
 
 export type Reason = { role: string; at: Clubs; group: boolean };
 /** Every role that lets this person do this, at this club or at any. */
-export function why(who: Schemas["StaffMember"], roles: Schemas["Role"][], permission: string, club?: string): Reason[] {
+export function why(who: Pick<Schemas["StaffMember"], "group_roles"> & { roles: Schemas["Grant"][] }, roles: Schemas["Role"][], permission: string, club?: string): Reason[] {
   const held = [...who.roles.map((g) => ({ ...g, group: false })), ...who.group_roles.map((g) => ({ ...g, group: true }))];
   return held.flatMap((g) => {
     const role = roles.find((r) => r.id === g.role_id);

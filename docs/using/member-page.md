@@ -28,6 +28,6 @@ Look at the top first. **If something is wrong, it is there in red**, above the 
 - **Household** is where you [change the family](../members/households.md) and who may do what.
 - **Bookings** has what is coming and what was, and whether the person came.
 - **Payments** has the bills, the payments and how the person pays. You see it if your role includes billing.
-- **History** has every change to the membership, when it was made and by whom, and what is planned.
+- **History** has every change to the membership, when it was made and by whom, and what is planned. To ask in your own words, see [who changed something](who-did-it.md).
 
 A parent who only pays, or somebody who was a member once, has a page as well.

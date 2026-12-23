@@ -360,9 +360,17 @@ async fn tell(tx: &mut PgConnection, caller: &Caller, held: &Held, action: &str,
     let sql = "SELECT coalesce((SELECT person_id FROM billing.account WHERE id = $1),
                  (SELECT person_id FROM memberships.membership_person WHERE membership_id = $2 ORDER BY role = 'holder' DESC, starts_on, id LIMIT 1))";
     let person: Option<Uuid> = sqlx::query_scalar(sql).bind(held.own).bind(held.id).fetch_one(&mut *tx).await?;
-    let account = after.as_ref().or(before.as_ref()).map(|v| v["account_id"].clone());
+    let account = after.as_ref().or(before.as_ref()).and_then(|v| v["account_id"].as_str()).and_then(|a| a.parse::<Uuid>().ok());
+    let sql = format!("SELECT {PAYER}, a.company_id IS NOT NULL FROM billing.account a WHERE a.id = $1");
+    let payer: Option<(Option<String>, bool)> = sqlx::query_as(fixed(sql)).bind(account).fetch_optional(&mut *tx).await?;
     let actor = caller.actor();
-    audit(tx, &actor, action, ("membership", held.id), person, before, after).await?;
+    let mut about = after.unwrap_or(json!({}));
+    about["currency"] = json!(held.club.currency);
+    if let Some((name, company)) = payer {
+        // A company is not a person who can be erased, so its name may stay in the line.
+        about[if company { "company" } else { "other" }] = json!(name);
+    }
+    audit(tx, &actor, action, ("membership", held.id), person, before, Some(about)).await?;
     event(tx, &actor, action, ("membership", held.id), 1, json!({ "account_id": account })).await
 }
 
@@ -562,8 +570,8 @@ async fn changes(db: &mut PgConnection, k: &Known) -> Result<Vec<ShareChange>> {
         "SELECT l.occurred_at AS at, l.actor ->> 'name' AS by,
            CASE l.action WHEN 'bill.split' THEN 'added' WHEN 'bill.split_changed' THEN 'changed' WHEN 'bill.split_ended' THEN 'ended' ELSE 'removed' END AS what,
            {PAYER} AS payer, (x.v ->> 'share_ppm')::int AS share_ppm, (x.v ->> 'amount_minor')::bigint AS amount_minor,
-           (x.v ->> 'starts_on')::date AS starts_on, (x.v ->> 'ends_on')::date AS ends_on, x.v ->> 'note' AS note
-         FROM platform.audit_log l CROSS JOIN LATERAL (SELECT coalesce(l.after, l.before) AS v) x LEFT JOIN billing.account a ON a.id = (x.v ->> 'account_id')::uuid
+           (x.v ->> 'starts_on')::date AS starts_on, (x.v ->> 'ends_on')::date AS ends_on, coalesce(x.v ->> 'note', p.after ->> 'note', p.before ->> 'note') AS note
+         FROM platform.audit_log l LEFT JOIN platform.audit_private p ON p.line_id = l.id CROSS JOIN LATERAL (SELECT CASE WHEN l.after ? 'account_id' THEN l.after ELSE l.before END AS v) x LEFT JOIN billing.account a ON a.id = (x.v ->> 'account_id')::uuid
          WHERE l.person_id IN (SELECT unnest($2::uuid[]) UNION SELECT person_id FROM billing.account WHERE id = ANY($3)) AND l.subject_type = 'membership' AND l.subject_id = $1
            AND l.action IN ('bill.split', 'bill.split_changed', 'bill.split_ended', 'bill.split_removed') ORDER BY l.occurred_at DESC, l.id DESC LIMIT 50"
     );

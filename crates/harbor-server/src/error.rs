@@ -1,11 +1,13 @@
 //! Every failure a caller sees, as problem details (RFC 9457).
 
-use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+use crate::history::refused::Refusal;
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Problem {
@@ -137,6 +139,7 @@ impl IntoResponse for Error {
             }
         };
         let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        (status, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response()
+        let kind = Extension(Refusal(problem.kind.clone()));
+        (status, kind, [(header::CONTENT_TYPE, "application/problem+json")], Json(problem)).into_response()
     }
 }

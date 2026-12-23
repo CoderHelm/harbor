@@ -129,6 +129,8 @@ pub async fn publish(State(app): State<App>, caller: Caller, mut headers: Header
     if !ids.is_empty() {
         let about = json!({ "sessions": ids.len(), "from": body.from, "to": body.to });
         audit(tx, &actor, "schedule.published", ("club", body.club_id), None, None, Some(about)).await?;
+    } else {
+        change.nothing_new();
     }
     let answer = Answer::new(StatusCode::OK, 0, &Review { items, seen, published: true })?;
     change.finish(&app, answer).await

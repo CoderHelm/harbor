@@ -57,6 +57,9 @@ An event has ids and says which fields changed. It has no name, email, address o
 | Programs | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` |
 | Cover | `cover.asked`, `cover.taken`, `cover.withdrawn` |
 | Bills and payments | `invoice.issued`, `invoice.credited`, `payment.paid`, `payment.declined`, `payment.refunded`, `debt.opened` |
+| Access | `access.changed` |
 | Moving in | `import.finished` |
+
+To keep a record of access outside Harbor, listen for `access.changed`. It goes out when a role, a key, a way to sign in or anything else that lets somebody in is given or taken away. `data.action` says what was done, such as `staff.roles_given`. Its subject is a line of the activity log: `GET /v1/audit-log` says who did it, to whom and what it was before.
 
 If you keep your own copy of members, listen for `person.merged` too. [API and events](spec/04-api-and-events.md#events) says what is in `data` for each, and names the rarer ones.

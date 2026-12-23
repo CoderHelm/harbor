@@ -454,7 +454,7 @@ pub async fn promise(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
         ("account", payer.id),
         payer.person_id,
         None,
-        Some(json!({ "on": body.on, "amount_minor": body.on.map(|_| amount), "note": body.note })),
+        Some(json!({ "on": body.on, "amount_minor": body.on.map(|_| amount), "currency": payer.currency, "note": body.note })),
     )
     .await?;
     event(tx, &actor, "debt.promised", ("account", payer.id), 1, json!({ "debt_id": id })).await?;
@@ -472,10 +472,12 @@ pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let (payer, club) = held(tx, &caller, id, "billing.write", "debt").await?;
     let amount = overdue(tx, payer.id, club.today + Days::new(1)).await?;
     let actor = caller.actor();
-    let ask = match begin_charge(tx, &payer, Want { amount, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor }).await? {
-        Began::Asked(_, ask) => ask,
+    let (payment, ask) = match begin_charge(tx, &payer, Want { amount, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor }).await? {
+        Began::Asked(id, ask) => (id, ask),
         Began::No(why) => return Err(Error::conflict(why)),
     };
+    let about = json!({ "amount_minor": amount, "currency": payer.currency, "state": "asked" });
+    audit(tx, &actor, "payment.taken", ("payment", payment), payer.person_id, None, Some(about)).await?;
     let before = answer(tx, payer.id).await?;
     change.finish(&app, before).await?;
     send(&app, *ask).await?;
@@ -517,7 +519,16 @@ pub async fn write_off(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     if made == 0 {
         return Err(Error::conflict("Somebody asked for this already, and it is waiting for approval."));
     }
-    audit(tx, &actor, "write_off.asked", ("account", payer.id), payer.person_id, None, Some(json!({ "amount_minor": amount, "reason": why }))).await?;
+    audit(
+        tx,
+        &actor,
+        "write_off.asked",
+        ("account", payer.id),
+        payer.person_id,
+        None,
+        Some(json!({ "amount_minor": amount, "currency": payer.currency, "reason": why })),
+    )
+    .await?;
     event(tx, &actor, "write_off.asked", ("account", payer.id), 1, json!({ "debt_id": id })).await?;
     let answer = answer(tx, payer.id).await?;
     change.finish(&app, answer).await
@@ -569,7 +580,8 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         }
     }
     let done = if body.approve { "write_off.approved" } else { "write_off.refused" };
-    audit(tx, &actor, done, ("account", payer.id), payer.person_id, None, Some(json!({ "amount_minor": amount, "reason": why }))).await?;
+    audit(tx, &actor, done, ("account", payer.id), payer.person_id, None, Some(json!({ "amount_minor": amount, "currency": payer.currency, "reason": why })))
+        .await?;
     event(tx, &actor, done, ("account", payer.id), 1, json!({ "debt_id": case })).await?;
     let answer = answer(tx, payer.id).await?;
     change.finish(&app, answer).await

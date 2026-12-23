@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{By, ItemAnswer, Kinds, Stored, by_code, covers, hold, ids_in, item, kind_of, known_links, names, reach, said, stored, title, who};
+use super::{By, ItemAnswer, Kinds, Stored, by_code, covers, differs, hold, ids_in, item, kind_of, known_links, names, reach, said, stored, title, who};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
@@ -89,7 +89,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     if let Some(with) = body.goes_with {
         super::release::join(tx, &caller, with, id).await?;
     }
-    audit(tx, &actor, "content.started", ("content", id), None, None, Some(json!({ "kind": kind.code, "title": title }))).await?;
+    audit(tx, &actor, "content.started", ("content", id), None, None, Some(said(&kind.code, &title, &values, Value::Null))).await?;
     event(tx, &actor, "content.started", ("content", id), 1, json!({ "kind": kind.code })).await?;
     let made = item(tx, &caller, id).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &made)?;
@@ -108,6 +108,7 @@ pub async fn begin_draft(State(app): State<App>, caller: Caller, Path(id): Path<
     };
     let tx = &mut change.tx;
     reach(tx, &caller, "content.write", id).await?;
+    let mut begun = false;
     match stored(tx, id, false).await? {
         // It may never have been published, and then there is nothing else to begin from.
         Some(_) => {}
@@ -115,14 +116,18 @@ pub async fn begin_draft(State(app): State<App>, caller: Caller, Path(id): Path<
             let from = newest(tx, id).await?;
             let actor = caller.actor();
             // Somebody else may begin at the same moment. Then theirs is the one.
-            if insert(tx, id, &from.title, &from.values, false, Some(from.newest), None, &actor).await? {
-                audit(tx, &actor, "content.draft_started", ("content", id), None, None, Some(json!({ "kind": from.kind, "title": from.title }))).await?;
+            begun = insert(tx, id, &from.title, &from.values, false, Some(from.newest), None, &actor).await?;
+            if begun {
+                audit(tx, &actor, "content.draft_started", ("content", id), None, None, Some(said(&from.kind, &from.title, &from.values, Value::Null))).await?;
             }
         }
     }
     let made = item(tx, &caller, id).await?;
     let version = made.draft.as_ref().map_or(1, |d| d.version);
     let answer = Answer::new(StatusCode::OK, version, &made)?;
+    if !begun {
+        change.nothing_new();
+    }
     change.finish(&app, answer).await
 }
 
@@ -197,20 +202,27 @@ pub async fn save_draft(State(app): State<App>, caller: Caller, Path(id): Path<U
     let mut version = before.version;
     // Saving the same again changes nothing, so an approval stays good. Saving after an import
     // changed the record says that the person has seen it.
+    let mut told = false;
     if values != before.body || retires != before.retires || before.outdated() {
         version += 1;
-        write(tx, &kinds, &before, &values, retires, &caller.actor()).await?;
+        told = write(tx, &kinds, &before, &values, retires, &caller.actor()).await?;
     }
     let made = item(tx, &caller, id).await?;
     let answer = Answer::new(StatusCode::OK, version, &made)?;
+    if !told {
+        change.nothing_new();
+    }
     change.finish(&app, answer).await
 }
 
-async fn write(tx: &mut PgConnection, kinds: &Kinds, before: &Stored, values: &Values, retires: bool, actor: &Value) -> Result<()> {
+/// Whether it left a line. Within one sitting the first line stands for what follows.
+async fn write(tx: &mut PgConnection, kinds: &Kinds, before: &Stored, values: &Values, retires: bool, actor: &Value) -> Result<bool> {
     let me = who(actor);
     let same_sitting = before.writers.last() == Some(&me) && Utc::now() - before.updated_at < chrono::Duration::minutes(10);
     let writers: Vec<&By> = before.writers.iter().filter(|w| w.id != me.id).chain([&me]).collect();
-    let title = title(kind_of(kinds, &before.kind)?, values, &names(tx, &ids_in(values)).await?);
+    let kind = kind_of(kinds, &before.kind)?;
+    let known = names(tx, &[ids_in(values), ids_in(&before.body)].concat()).await?;
+    let title = title(kind, values, &known);
     sqlx::query(
         "UPDATE catalog.draft SET title = $2, body = $3, retires = $4, writers = $5, based_on = $6, restored_from = NULL, version = version + 1, updated_at = now() WHERE item_id = $1",
     )
@@ -224,9 +236,10 @@ async fn write(tx: &mut PgConnection, kinds: &Kinds, before: &Stored, values: &V
     .await?;
     // A form saves itself every few words. One entry for a sitting says as much as fifty.
     if !same_sitting {
-        audit(tx, actor, "content.draft_changed", ("content", before.item_id), None, None, Some(json!({ "kind": before.kind, "title": title }))).await?;
+        let more = json!({ "changed": differs(kind, &before.body, values, &known) });
+        audit(tx, actor, "content.draft_changed", ("content", before.item_id), None, None, Some(said(&before.kind, &title, values, more))).await?;
     }
-    Ok(())
+    Ok(!same_sitting)
 }
 
 /// Throw a draft away. What is published stays as it is.
@@ -251,7 +264,7 @@ pub async fn drop_draft(State(app): State<App>, caller: Caller, Path(id): Path<U
         ("content", id),
         None,
         Some(json!({ "kind": draft.kind, "title": draft.title, "values": draft.body })),
-        None,
+        Some(said(&draft.kind, &draft.title, &draft.body, Value::Null)),
     )
     .await?;
     let answer = Answer::unversioned(StatusCode::OK, &Dropped { published: draft.newest.is_some() })?;

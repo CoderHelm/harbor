@@ -300,4 +300,16 @@ async fn every_change_is_kept_with_a_name(pool: PgPool) {
     // What other programs are told holds no name.
     let told: Vec<String> = sqlx::query_scalar("SELECT data::text FROM platform.outbox_event WHERE type LIKE 'bill.split%'").fetch_all(&w.pool).await.unwrap();
     assert!(told.len() == 3 && !told.iter().any(|t| t.contains("Reed") || t.contains("aunt")), "{told:?}");
+
+    // The parent pays the rest, and it is still the membership of the child.
+    let child = person(&w, "Ivy", w.club).await;
+    sqlx::query("UPDATE memberships.membership_person SET person_id = $1 WHERE membership_id = $2").bind(child).bind(m).execute(&w.pool).await.unwrap();
+    let lines = desk.get("/v1/audit-log?what=company").await;
+    let titles: Vec<_> = lines.body["entries"].as_array().unwrap().iter().filter_map(|e| e["title"].as_str()).filter(|t| t.contains("Ben Reed")).collect();
+    let expected = [
+        "Ben Reed stops paying part of the membership of Ivy Reed",
+        "Changed what Ben Reed pays of the membership of Ivy Reed",
+        "Agreed that Ben Reed pays part of the membership of Ivy Reed",
+    ];
+    assert_eq!(titles, expected, "{}", lines.body);
 }

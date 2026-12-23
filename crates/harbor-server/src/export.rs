@@ -18,6 +18,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit};
 use crate::error::{Error, Problem, Result};
+use crate::history::looked;
 use crate::imports::zip_up;
 
 /// One query for each file. Every column comes back as text under its name in the format.
@@ -178,6 +179,7 @@ pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         .fetch_optional(&app.pool)
         .await?;
     let (key,) = key.ok_or_else(|| Error::not_found("export"))?;
+    looked(&app, &caller.actor(), "export.downloaded", ("export", id), None, None).await?;
     let name = format!("harbor-export-{}.zip", Utc::now().format("%Y-%m-%d"));
     if let Some(url) = app.files.link(&key, &name).await? {
         return Ok((StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response());
