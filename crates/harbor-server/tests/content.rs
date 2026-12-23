@@ -592,6 +592,13 @@ async fn an_image_is_looked_at_and_shown_only_once_published(pool: PgPool) {
     // An image that never arrived cannot be published.
     let odd = c.write("news", json!({ "title": "Cat", "summary": "Meow.", "image": bad["id"] })).await;
     refused(&c.publish(&odd, None).await, 409, "This image did not arrive");
+    // Where to send it is told once.
+    let twice = Client { app: c.app.clone(), headers: c.ada.headers.clone() }.with("idempotency-key", "one image");
+    let ask = json!({ "name": "twice.png", "size": 100, "alt": "The pool" });
+    let (first, repeat) =
+        (ok(twice.send("POST", "/v1/content/images", Some(ask.clone())).await), ok(twice.send("POST", "/v1/content/images", Some(ask)).await));
+    assert!(first["url"].is_string());
+    assert_eq!((&repeat["id"], &repeat["url"], &repeat["shown_once"]), (&first["id"], &Value::Null, &json!(true)));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

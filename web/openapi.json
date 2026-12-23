@@ -16099,8 +16099,7 @@
       "ContentSending": {
         "type": "object",
         "required": [
-          "id",
-          "url"
+          "id"
         ],
         "properties": {
           "id": {
@@ -16108,8 +16107,15 @@
             "format": "uuid"
           },
           "url": {
-            "type": "string",
-            "description": "Where to PUT the file."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret",
+                "description": "Send the file here with PUT. None when the request is repeated: announce the image again then."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

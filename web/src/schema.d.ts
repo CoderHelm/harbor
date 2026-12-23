@@ -4991,8 +4991,7 @@ export interface components {
         ContentSending: {
             /** Format: uuid */
             id: string;
-            /** @description Where to PUT the file. */
-            url: string;
+            url?: components["schemas"]["Secret"] | null;
         };
         /** @description Shown only while another field has one of these values. */
         ContentShowWhen: {
