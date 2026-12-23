@@ -48,10 +48,10 @@ const ofLastRun = ["no_last_run", "missed", "one_too_many", "other_method", "oth
 
 export function MovingPayments() {
   const { view = "" } = useParams();
-  const { clubs, club, choose } = useClub();
+  const { clubs, club } = useClub();
   const only = club ?? (clubs.length === 1 ? clubs[0] : undefined);
   const title = "Moving payments";
-  if (!only) return <Page title={title}>{!clubs.length ? <Loading rows={3} /> : <List label="Clubs" first="Choose a club" rows={clubs} id={(c) => c.id} name={(c) => c.name} open={(c) => choose(c.id)} columns={[{ name: "Currency", right: true, phone: true, cell: (c) => c.currency }]} />}</Page>;
+  if (!only) return <Page title={title}>{!clubs.length ? <Loading rows={3} /> : <Empty title="Choose a club at the top">Payments move one club at a time.</Empty>}</Page>;
   const Its = { cards: Cards, "last-run": LastRun, open: OpenOnes, "new-cards": NewCards, payments: OldPayments, provider: Provider }[view] ?? Overview;
   return (
     <Page title={title} about={`From the system ${only.name} used before, without charging anybody twice.`}>

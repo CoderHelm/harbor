@@ -18,7 +18,7 @@ export function EntryList({ query, person }: { query: ReturnType<typeof useEntri
   const rows = query.data?.pages.flatMap((p) => p.entries) ?? [];
   if (query.error) return <Failed error={query.error} again={() => query.refetch()} />;
   if (!query.data) return <Loading />;
-  if (!rows.length) return <Empty title="Nobody here yet" />;
+  if (!rows.length) return <Empty title={person ? "No visits yet" : "Nobody here yet"} />;
   const answer = (e: Schemas["EntryRow"]) => (e.undone ? <span className="quiet">Taken back</span> : <>{e.let_in ? "Came in" : <Problem>Not let in</Problem>}{(e.note ?? (!e.let_in && e.words)) && <small>{e.note ?? e.words}</small>}</>);
   return (
     <List

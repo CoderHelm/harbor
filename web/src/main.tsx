@@ -1,4 +1,4 @@
-import "@fontsource-variable/figtree";
+import "./fonts/inter.css";
 import "./styles.css";
 import "./pages/settings.css";
 import { QueryClientProvider } from "@tanstack/react-query";
