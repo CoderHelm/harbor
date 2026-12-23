@@ -3266,6 +3266,13 @@ async fn nobody_is_billed_while_their_last_payment_there_is_open(pool: PgPool) {
     assert_eq!(said, 3);
 }
 
+/// Somebody found this month's bill in the other system after all, so Harbor's first one is for the next.
+async fn this_month_was_billed_there(boss: &Client, path: &str, membership: Uuid) {
+    let theirs = json!({ "memberships": [membership], "through": month(1) - chrono::Days::new(1), "reason": "Report 13 has it" });
+    let said = boss.send("PUT", &format!("{path}/unbilled"), Some(theirs)).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+}
+
 /// The same file with another price for m4.
 fn priced(minor: &str) -> Folder {
     export("fay", month(0), minor)
@@ -3283,12 +3290,17 @@ async fn a_price_that_changed_there_since_stops_the_first_charge_until_it_is_rig
     assert_eq!((open.len(), &open[0]["says"], &open[0]["import_minor"], &open[0]["harbor_minor"]), (1, &json!("price"), &json!(9_500), &json!(8_000)));
 
     let m4 = id(&pool, "memberships", "m4").await;
-    let price = |minor: i64, on: Option<chrono::NaiveDate>| json!({ "kind": "price", "price_minor": minor, "price_reason": "staff_override", "reason": "As in the other system", "on": on });
-    alter(&pool, &boss, m4, price(9_500, Some(month(0)))).await;
+    let price = json!({ "kind": "price", "price_minor": 9_500, "price_reason": "staff_override", "reason": "As in the other system", "on": month(1) });
+    alter(&pool, &boss, m4, price).await;
+    // No price begins before today, so days that Harbor still has to bill at the old one stay a question.
+    assert!(not_confirmed(&boss, &path, 2).await.contains("Harbor has Fay Lund 80.00 USD"));
+    assert_eq!(who_pays(&boss, &north).await[0]["from"], json!(month(0)));
+
+    this_month_was_billed_there(&boss, &path, m4).await;
     assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
     let yes = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
     assert_eq!(yes.status, 200, "{}", yes.body);
-    bill_month(&app, id(&pool, "clubs", "N").await, month(0)).await;
+    bill_month(&app, id(&pool, "clubs", "N").await, month(1)).await;
     assert_eq!(bills(&pool).await, [("Fay".to_string(), "invoice".to_string(), 9_500, 0)]);
 }
 
@@ -3355,7 +3367,7 @@ async fn rows_with_one_cause_are_answered_together_and_each_is_kept_by_itself(po
 async fn what_has_ended_here_is_no_question_and_the_list_names_its_import(pool: PgPool) {
     let app = app(pool.clone());
     let boss = someone(&app, ALL).await;
-    let (north, _) = before_confirming(&app, &boss).await;
+    let (north, path) = before_confirming(&app, &boss).await;
     let last = load(&app, &priced("95.00")).await;
     let list = async || boss.get(&format!("/v1/moves/{north}/who-pays")).await.body;
     let before = list().await;
@@ -3377,9 +3389,10 @@ async fn what_has_ended_here_is_no_question_and_the_list_names_its_import(pool: 
     assert_eq!(now["memberships"].as_array().unwrap().len(), 1);
 
     let m4 = id(&pool, "memberships", "m4").await;
-    let mut tx = pool.begin().await.unwrap();
-    sqlx::query("SET LOCAL harbor.follows = 'on'").execute(&mut *tx).await.unwrap();
-    sqlx::query("UPDATE memberships.membership SET ends_on = $2 WHERE id = $1").bind(m4).bind(month(0) - chrono::Days::new(1)).execute(&mut *tx).await.unwrap();
-    tx.commit().await.unwrap();
+    this_month_was_billed_there(&boss, &path, m4).await;
+    let open = who_pays(&boss, &north).await;
+    assert_eq!((open.len(), &open[0]["from"]), (1, &json!(month(1))), "the next bill would still differ");
+    let last_day = month(1) - chrono::Days::new(1);
+    alter(&pool, &boss, m4, json!({ "kind": "cancel", "last_day": last_day, "waive": true, "reason": "Moves away" })).await;
     assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
 }

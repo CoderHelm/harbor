@@ -29,7 +29,7 @@ flowchart LR
 1. Open the move, then **Files**, and press **Connect the database**.
 2. If your provider only lets in known addresses, press **Get an address** first and send them the one that appears. More on [what it costs](#an-address-of-your-own) below.
 3. Type in the server, the port, the name, the user and the password. Paste [a recipe](../recipe.md) if somebody gave you one. Harbor asks you to sign in again, because a password is being saved.
-4. **What we found.** Harbor tries it at once and loads nothing. Without a recipe it looks at the tables and writes a first one, which you read, correct and save. With one it counts every file. Compare the numbers with what your current system says.
+4. **What Harbor found.** It tries the connection at once and loads nothing. Without a recipe it looks at the tables and writes a first one, which you read, correct and save. With one it counts every file. Compare the numbers with what your current system says.
 5. Press **Start reading**. Harbor brings everything, and then only what changed. **Change the updates** under Files says how often.
 
 ### The password

@@ -23,7 +23,7 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
   return (
     <>
       <Now
-        label="Where it stands" title={`${t.rehearsal ? "Rehearsal" : what}: ${turnWords[t.state]?.toLowerCase()}`} problem={bills && !t.confirmed_at}
+        label="Where it stands" title={`${t.rehearsal ? "Rehearsal" : what}: ${turnWords[t.state]?.replace(/^./, (first) => first.toLowerCase())}`} problem={bills && !t.confirmed_at}
         action={live && <Button onClick={() => setBack(true)}>Go back</Button>}
       >
         <p role={busy ? "status" : undefined}>
@@ -91,7 +91,7 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
             { name: "Pays for", phone: true, wraps: true, cell: (p) => p.plans }, { name: "Goes on there", cell: (p) => p.stays && <Problem>{p.stays}</Problem> },
           ]} />
           {q.data.length > most && <More busy={false} load={() => setMost(most + 100)} />}
-          <p><Button kind="blue" onClick={() => setAsking(true)}>They are all off</Button></p>
+          <div className="actions"><Button kind="blue" onClick={() => setAsking(true)}>They are all off</Button></div>
           {asking && (
             <Dialog title="Your current system bills none of them" onClose={() => setAsking(false)}>
               <Effect><p>Harbor may charge these {many(q.data.length, "payer")} from now on.</p><p><Problem>If your current system still bills one of them, that person pays twice.</Problem></p></Effect>

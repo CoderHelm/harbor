@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { date, many, money } from "../../format";
+import { date, many, moment, money } from "../../format";
 import { Button, Failed, List, Problem, Section, TextButton, Tick } from "../../ui";
 import { type Move, useDo } from "./use";
 import { Why } from "./why";
@@ -34,9 +34,9 @@ export function WhoPays({ move: m, turn }: { move: Move; turn?: string }) {
   return (
     <Section title="Who pays how much is not the same">
       <p>{open ? <Problem>Harbor and the last complete import do not agree on {many(open, "membership")}.</Problem> : "Somebody has given a reason for each of these."} {open > 0 && "Set each right in Harbor, or say why Harbor is right. Nobody is charged before that."}</p>
-      {last && <p>Compared with <Link className="link" to={`/move/${last.id}`}>{last.name}</Link>, made on {date(last.taken_at)}.</p>}
+      {last && <p>Compared with <Link className="link" to={`/move/${last.id}`}>{last.name}</Link>, from {moment(last.taken_at)}.</p>}
       {newer.map((n) => (
-        <p key={n.id}><Problem><Link className="link" to={`/move/${n.id}`}>{n.name}</Link> of {date(n.taken_at)} is newer and is not compared. {n.why === "changes" ? "It holds only what changed. Send a complete export to compare it." : "It was not loaded. Load it to compare it."}</Problem></p>
+        <p key={n.id}><Problem><Link className="link" to={`/move/${n.id}`}>{n.name}</Link> from {moment(n.taken_at)} is newer and is not compared. {n.why === "changes" ? "It holds only what changed. Send a complete export to compare it." : "It was not loaded. Load it to compare it."}</Problem></p>
       ))}
       {nobody.length > 0 && <p><Problem>{many(nobody.length, "membership")} of these would be billed by nobody.</Problem> Your current system is paid for {nobody.length === 1 ? "it, and its rows were" : "them, and their rows were"} refused, so Harbor does not have {nobody.length === 1 ? "it" : "them"}. Correct the files and load them again. What should stay out needs a reason for each membership.</p>}
       {shared.slice(0, 5).map(([what, of]) => <p key={what}><Problem>{of.length} have one cause: {what}</Problem> That is most likely one thing to correct in your current system or in the files, and not {of.length}.</p>)}
@@ -61,10 +61,10 @@ export function WhoPays({ move: m, turn }: { move: Move; turn?: string }) {
         ) },
       ]} more={rows.length > most ? { busy: false, load: () => setMost(most + 100) } : undefined} />
       {picked.length > 0 && cause !== "nobody" && (
-        <p role="group" aria-label="Chosen memberships">
-          <Button onClick={() => { say.reset(); setWhy(true); }}>Say why Harbor is right about {many(picked.length, "membership")}</Button>{" "}
+        <div className="actions" role="group" aria-label="Chosen memberships">
+          <Button onClick={() => { say.reset(); setWhy(true); }}>Say why Harbor is right about {many(picked.length, "membership")}</Button>
           {same.length > picked.length && <TextButton onClick={() => setKeys(same.slice(0, 1000).map((a) => a.key))}>Choose all {Math.min(same.length, 1000)} with the same cause</TextButton>}
-        </p>
+        </div>
       )}
       {why && picked.length > 0 && (
         <Why title={cause === "nobody" ? "Nobody pays for this one" : "Harbor is right"} does={cause === "nobody" ? "Nobody pays" : "Harbor is right"} busy={say.isPending} error={say.error} hint="It is kept for each membership with your name, and counts until either side changes." onClose={() => { setWhy(false); if (cause === "nobody") setKeys([]); }} onSay={(reason) => say.mutate(reason, { onError: () => { q.refetch(); } })}>
