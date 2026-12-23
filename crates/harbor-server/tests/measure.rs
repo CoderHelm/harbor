@@ -4477,11 +4477,6 @@ async fn measure(pool: PgPool, members: usize) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_5000(pool: PgPool) {
-    Box::pin(measure(pool, 5_000)).await;
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_20000(pool: PgPool) {
-    Box::pin(measure(pool, 20_000)).await;
+async fn a_100000(pool: PgPool) {
+    Box::pin(measure(pool, 100_000)).await;
 }
