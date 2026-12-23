@@ -17,8 +17,10 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut asked = 0;
     for (path, methods) in spec["paths"].as_object().unwrap() {
-        let path = path.replace("{id}", "0190a000-0000-7000-8000-000000000000").replace("{rule}", "0190a000-0000-7000-8000-000000000000");
+        let path =
+            path.replace("{id}", "0190a000-0000-7000-8000-000000000000").replace("{rule}", "0190a000-0000-7000-8000-000000000000").replace("{width}", "320");
         for method in methods.as_object().unwrap().keys() {
+            // Images a website shows are open, and only once something published shows them.
             let open = matches!(
                 (method.as_str(), path.as_str()),
                 ("get", "/v1/health" | "/v1/session/options")
@@ -32,7 +34,7 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
                             | "/v1/method-links/back"
                     )
                     | ("delete", "/v1/session")
-            );
+            ) || path.starts_with("/v1/published/images/");
             if open {
                 continue;
             }

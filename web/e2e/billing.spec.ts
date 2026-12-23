@@ -265,3 +265,45 @@ for (const width of [1440, 390]) {
     expect(after.bills).toEqual(before.bills);
   });
 }
+
+test("the same amount taken twice in a row is asked about, and only then taken again", async ({ page }) => {
+  const debt = (await debts(page)).filter((d) => d.person_id && !d.in_flight).at(-2)!;
+  // An amount of its own, so that a second round of the tests is not asked about the first.
+  const minor = 100 + (Date.now() % 899), sum = (minor / 100).toFixed(2);
+  await page.goto(`/members/${debt.person_id}/payments`);
+  const cash = async () => {
+    await page.getByRole("button", { name: "Take payment", exact: true }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Amount").fill(sum);
+    await dialog.getByLabel("How").selectOption("cash");
+    await dialog.getByRole("button", { name: `Record $${sum}` }).click();
+  };
+  const taken = async () => (await get<{ payments: { amount_minor: number }[] }>(page, "/v1/payments?limit=50")).payments.filter((p) => p.amount_minor === minor).length;
+  const before = await taken();
+  await cash();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await cash();
+  await expect(page.getByRole("heading", { name: "Taken a moment ago" })).toBeVisible();
+  expect(await taken()).toBe(before + 1);
+  await sound(page, "billing taken a moment ago");
+  await page.getByRole("button", { name: `Take $${sum} once more` }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await taken()).toBe(before + 2);
+});
+
+test("a payment without an answer is let go only by whoever looked at the provider", async ({ page }) => {
+  const { payments } = await get<{ payments: { id: string }[] }>(page, "/v1/payments?state=paid&limit=1");
+  const id = payments[0]!.id, paid = await get<object>(page, `/v1/payments/${id}`);
+  const look = "The card reader no longer knows this payment. Look for it at the provider.";
+  await page.route(`**/v1/payments/${id}`, (route) => route.fulfill({ json: { ...paid, state: "unknown", taken_minor: null, paid: [], look } }));
+  await page.goto(`/payments?open=${id}`);
+  await page.getByRole("button", { name: "What became of it" }).click();
+  const dialog = page.getByRole("dialog").last(), go = dialog.getByRole("button", { name: "Let go" });
+  await expect(go).toBeDisabled();
+  await sound(page, "billing what became of it");
+  await dialog.getByLabel("I looked at the provider, and it was not paid").check();
+  await expect(go).toBeEnabled();
+  await dialog.getByLabel("At the provider", { exact: true }).selectOption("there");
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+  await page.screenshot({ path: "shots/billing-found-at-the-provider.png" });
+});

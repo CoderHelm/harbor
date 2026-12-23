@@ -10,7 +10,8 @@ use sqlx::PgPool;
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
-use crate::{billing, demo_memberships, demo_staff, schedule};
+use crate::memberships::today_in;
+use crate::{billing, content, demo_memberships, demo_staff, schedule};
 
 /// What the invented files say they come from.
 const SOURCE: &str = "tidewater-old";
@@ -88,18 +89,22 @@ const NOTES: &[&str] = &[
 
 /// Puts all of Tidewater into this database.
 pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
-    let folder = tidewater(people, mistakes, chrono::Utc::now().date_naive());
-    let done = imports::run_folder(app, &folder, "Tidewater demo", false, &json!({ "kind": "command", "name": "Command line" })).await?;
-    if done.state == "done" {
+    let folder = tidewater_now(people, mistakes);
+    // Each step is on the heap, so whoever waits for all of them does not carry the largest on the stack.
+    let actor = json!({ "kind": "command", "name": "Command line" });
+    let import = Box::pin(imports::run_folder(app, &folder, "Tidewater demo", false, &actor)).await?;
+    if import.state == "done" {
         demo_staff::load(&app.pool).await?;
         if !mistakes {
-            demo_memberships::more(app).await?;
+            Box::pin(demo_memberships::more(app)).await?;
         }
-        billing::demo::fill(app).await?;
-        schedule::demo::seed(app).await?;
+        Box::pin(billing::demo::fill(app)).await?;
+        Box::pin(schedule::demo::seed(app)).await?;
         demo_staff::coach(&app.pool).await?;
+        // The editor and the approver in it are staff that were loaded above.
+        Box::pin(content::demo::tidewater(app)).await?;
     }
-    Ok(done)
+    Ok(import)
 }
 
 /// Refuses a database that holds a club or a person who is not Tidewater's, so an install
@@ -181,6 +186,16 @@ struct Person {
 }
 
 pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
+    written(people, mistakes, |_| today)
+}
+
+/// The same as of this moment, where each club has its own day.
+pub fn tidewater_now(people: usize, mistakes: bool) -> Folder {
+    let now = chrono::Utc::now();
+    written(people, mistakes, |zone| today_in(zone, now))
+}
+
+fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) -> Folder {
     let mut d = Dice(4_600);
     let mut f = Files::new();
     let clubs: Vec<String> = CLUBS.iter().map(|(name, zone)| f.add("clubs", "C", &[name, zone, "USD", "US"])).collect();
@@ -203,7 +218,8 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
     let mut homes = 0;
     while made < people {
         homes += 1;
-        let club = &clubs[[0, 0, 0, 1, 1, 2, 2, 3][d.roll(8)]];
+        let home = [0, 0, 0, 1, 1, 2, 2, 3][d.roll(8)];
+        let (club, today) = (&clubs[home], today_at(CLUBS[home].1));
         let last = d.pick(LAST);
         // More people joined lately than long ago, as in a club that is growing.
         let ago = d.roll(60).min(d.roll(60)) as u32;
@@ -423,6 +439,19 @@ mod tests {
         let checked = check(&folder, &Known::new()).unwrap();
         assert_eq!(checked.problems, []);
         assert_eq!(checked.files.len(), FILES.len());
+    }
+
+    #[test]
+    fn what_somebody_owes_is_dated_by_the_day_at_their_club() {
+        let now = "2030-04-01T05:30:00Z".parse().unwrap();
+        let folder = written(1_200, false, |zone| today_in(zone, now));
+        let mut days = std::collections::BTreeSet::new();
+        for row in csv::Reader::from_reader(&folder["balances.csv"][..]).deserialize::<std::collections::BTreeMap<String, String>>() {
+            let row = row.unwrap();
+            days.insert((row["club_id"].clone(), row["as_of"].clone()));
+        }
+        let days: Vec<_> = days.iter().map(|(club, day)| (&**club, &**day)).collect();
+        assert_eq!(days, [("C-00001", "2030-04-01"), ("C-00002", "2030-04-01"), ("C-00003", "2030-04-01"), ("C-00004", "2030-03-31")]);
     }
 
     #[test]

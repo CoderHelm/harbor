@@ -12,8 +12,10 @@ pub mod auth;
 #[cfg(feature = "aws")]
 pub mod aws;
 pub mod blocks;
+pub mod catalog;
 pub mod change;
 pub mod companies;
+pub mod content;
 pub mod db;
 pub mod demo;
 pub mod demo_memberships;
