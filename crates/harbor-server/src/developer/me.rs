@@ -16,6 +16,7 @@ use super::door::{Member, home};
 use super::oauth::{self, SignedIn};
 use super::parts::{Asker, MemberBooking, NewBookingAsk, Page, Paper, PaymentPurpose, Receipt, Shared, When};
 use super::public::club_today;
+use super::waiting;
 use crate::app::App;
 use crate::change::{self, Answer, Begin, audit, event, expected_version};
 use crate::error::{Error, Problem, Result};
@@ -509,12 +510,15 @@ pub async fn payment_page(
 ) -> Result<Answer> {
     me.asks("billing")?;
     back_to(&me, &body.return_url)?;
-    let mut change = begun!(app, me, headers, &body, "POST /v1/me/payment-pages");
+    let mut change = match change::begin_for(&app, me.key(), &headers, &body, "POST /v1/me/payment-pages").await? {
+        Begin::New(change) => change,
+        Begin::Repeat(answer) => return waiting::again(&app, &me, &headers, answer, "url").await,
+    };
     let tx = &mut change.tx;
     club_today(tx, &me.site, body.club_id).await?;
     let (actor, harbor) = (me.actor(), home(&app, &headers));
     let page = parts.payment_page(tx, Asker { person: me.id, actor: &actor, harbor: harbor.as_deref() }, body.club_id, body.purpose, &body.return_url).await?;
-    change.finish(&app, Answer::unversioned(StatusCode::CREATED, &page)?).await
+    change.finish(&app, waiting::kept(Answer::unversioned(StatusCode::CREATED, &page)?, "url", Some(&page.url), page.link)).await
 }
 
 /// Refuses to send a member anywhere the app does not own.

@@ -13,7 +13,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::parts::*;
-use crate::change::{audit, event};
+use crate::change::{Secret, audit, event};
 use crate::error::{Error, Result};
 
 /// Time, minutes, name, group, coach, room, places, and how many others are booked.
@@ -313,7 +313,7 @@ impl Parts for Sample {
             }
             audit(tx, by.actor, "membership.joined", ("membership", id), Some(by.person), None, Some(json!({ "plan": q.plan, "on": q.starts_on }))).await?;
             event(tx, by.actor, "membership.joined", ("membership", id), 1, json!({ "club_id": ask.club_id, "plan_id": ask.plan_id })).await?;
-            Ok(JoinedPlan { membership_id: id, state: state.into(), starts_on: q.starts_on, pay_url: Some(paid(return_url)) })
+            Ok(JoinedPlan { membership_id: id, state: state.into(), starts_on: q.starts_on, pay_url: Some(Secret(paid(return_url))), link: None })
         })
     }
 
@@ -448,7 +448,7 @@ impl Parts for Sample {
     fn sign_link<'a>(&'a self, _tx: &'a mut PgConnection, _by: Asker<'a>, person: Uuid) -> Later<'a, Page> {
         Box::pin(async move {
             open(&self.signed).push(person);
-            Ok(Page { url: "https://harbor.example.com/sign#sample".into() })
+            Ok(Page { url: Secret("https://harbor.example.com/sign#sample".into()), link: None })
         })
     }
 
@@ -484,6 +484,6 @@ impl Parts for Sample {
     }
 
     fn payment_page<'a>(&'a self, _tx: &'a mut PgConnection, _by: Asker<'a>, _club: Uuid, _purpose: PaymentPurpose, return_url: &'a str) -> Later<'a, Page> {
-        Box::pin(async move { Ok(Page { url: paid(return_url) }) })
+        Box::pin(async move { Ok(Page { url: Secret(paid(return_url)), link: None }) })
     }
 }

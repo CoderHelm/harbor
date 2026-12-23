@@ -17,6 +17,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::door::refuse;
+use crate::change::Secret;
 use crate::error::Result;
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
@@ -158,11 +159,17 @@ pub struct JoinQuote {
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct JoinedPlan {
     pub membership_id: Uuid,
-    /// `active`, or `pending` until its first day or its first payment.
+    /// `active`, or `pending` until its first day. `waiting` while its first payment has not arrived: it has not begun, and
+    /// ends by itself when nothing is paid. `ended` in the answer to a repeat, when that has happened since.
     pub state: String,
     pub starts_on: NaiveDate,
     /// The page to send the member to, to pay at the club's payment provider. Null when there is nothing to pay now.
-    pub pay_url: Option<String>,
+    /// Joining the same plan again before it is paid leads back to the same page.
+    #[schema(value_type = Option<String>)]
+    pub pay_url: Option<Secret>,
+    /// Kept in place of the address, for a repeat of the request.
+    #[serde(skip)]
+    pub link: Option<Uuid>,
 }
 
 /// What a member may change about a membership by themselves.
@@ -236,7 +243,11 @@ pub struct Receipt {
 /// An address on Harbor's or the payment provider's own site to send the member to.
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct Page {
-    pub url: String,
+    #[schema(value_type = String)]
+    pub url: Secret,
+    /// Kept in place of the address, for a repeat of the request.
+    #[serde(skip)]
+    pub link: Option<Uuid>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

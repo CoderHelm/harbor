@@ -11,6 +11,7 @@ import { BlockDialog, Blocked } from "./memberships/blocks";
 import { History } from "./memberships/history";
 import { Household } from "./memberships/household";
 import { Memberships } from "./memberships/membership";
+import { Waiting } from "./memberships/waiting";
 import { Merge } from "./memberships/merge";
 import { RunBy } from "./moving/run-by";
 import { MemberBookings } from "./schedule/member";
@@ -48,7 +49,8 @@ export function Member() {
         <Columns aside={<Beside person={p} />}>
           <Blocked person={p.id} />
           <Attention person={p} />
-          {sees && <Memberships person={p.id} />}
+          {sees && <Waiting of={p.waiting} person={p.id} />}
+        {sees && <Memberships person={p.id} />}
         </Columns>
       )}
       {doing === "edit" && <Edit person={p} onClose={() => setDoing(undefined)} />}

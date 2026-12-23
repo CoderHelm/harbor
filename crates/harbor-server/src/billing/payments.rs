@@ -29,6 +29,7 @@ use crate::app::{App, Job, Work};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
 use crate::db::fixed;
+use crate::developer::waiting;
 use crate::error::{Error, Problem, Result};
 use crate::moving_payments::{history, proving};
 
@@ -673,7 +674,10 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                     .await?;
                 return item_said(tx, &pay, "unknown", None).await;
             }
-            let look = if *amount_minor != pay.amount_minor {
+            let first = Box::pin(waiting::paid(tx, &payer, id, *amount_minor)).await?;
+            let look = if first.look.is_some() {
+                first.look
+            } else if *amount_minor != pay.amount_minor {
                 Some(format!(
                     "The provider took {} and was asked for {}.",
                     harbor_core::money::format(*amount_minor, currency),
@@ -695,6 +699,7 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 .execute(&mut *tx)
                 .await?;
             stops::here().await;
+            let pay = Pay { invoice_id: first.bill.or(pay.invoice_id), ..pay };
             took(tx, &club, &payer, &pay, *amount_minor, &actor).await?;
             failures::over(tx, id, "The payment was taken after all.").await?;
             item_said(tx, &pay, "paid", None).await?;

@@ -145,10 +145,16 @@ Sending the code by email is one function, `send_code` in `developer/mail.rs`, w
 
 `Billed` in `developer/billed.rs` answers `quote`, `join`, `receipts` and `payment_page` with the club's own memberships and bills.
 
-- Joining writes the membership, its first bill and the link to pay it with in one transaction. Whatever is cut off, there is never one without the others.
-- The first bill is made by the functions of the monthly run and saves the days it is for, so a run never bills them again. What begins in a later month is billed by the run of that month.
+- A membership that somebody buys online begins when its first payment has arrived. Until then it is a row in `members.waiting_membership` and no membership. So there is no entry, no booking, no bill, no debt and no count of members to keep it out of. Staff see it on the member's page as "Waiting for the first payment", and `/v1/me/memberships` gives it the state `waiting`.
+- The membership, its first bill and the payment are written in one transaction, when the provider's word arrives. Whatever is cut off, there is never one without the others.
+- It begins on the chosen day, or on the day the payment arrives when that is later, so nobody pays for days spent waiting for a bank. The price is the one they were shown. Paid too much, the rest is their credit.
+- What costs nothing now begins at once: a free start, credit that covers it, or a first day in a later month, which that month's run bills. So does every sale by staff.
+- When the page to pay has ended without a payment, the purchase is taken back and nobody owes anything. The rules for that are the ones for [every page to pay](10-billing.md#a-link-to-pay): silence never ends it, and neither does a payment on its way. A link that nobody opened ends after a day.
+- Money that arrives after that is recorded as credit and listed for a person the same day. The same happens when the membership can no longer begin, because the person was blocked or bought the plan at the desk meanwhile.
+- Joining the same plan again leads back to the page they have. Another plan takes its place only while no page is open. One account has one purchase that waits.
+- The first bill is made by the functions of the monthly run and saves the days it is for, so a run never bills them again.
 - A quote does the same work and undoes it, so it says exactly what joining costs.
-- The membership begins before its bill is paid. A browser that is closed leaves a bill that is open, which the member finds in their account and which goes through the club's steps for debts.
+- Harbor keeps no address that opens a page to pay. With the `Idempotency-Key` it keeps the id of the link, and a repeat gets a new link to the same page.
 - Joining is refused, and nothing is saved, when Harbor may not charge the payer, when something else is owed or on its way, when somebody has the plan already, and when the club has no provider to pay with.
 - Paying goes over the page behind a link, the same as a link that staff send. One payer has one open page at a time, whatever the number of links.
 - That page shows a way back to the address the app gave, which was checked against the app's own addresses when the link was made.

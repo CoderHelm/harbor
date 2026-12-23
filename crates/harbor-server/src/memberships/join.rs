@@ -77,6 +77,14 @@ pub(crate) struct Ready {
     pub(crate) quote: Quote,
 }
 
+impl Ready {
+    /// Holds on to a price somebody was shown before.
+    pub(crate) fn keep_price(&mut self, minor: i64) {
+        self.life.prices.iter_mut().for_each(|p| p.amount_minor = minor);
+        self.quote.price_minor = minor;
+    }
+}
+
 async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) -> Result<Ready> {
     named(db, caller, "holder_id", ask.holder_id).await?;
     named(db, caller, "payer_id", ask.payer_id).await?;
@@ -263,13 +271,13 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     if caller.person().is_err() && body.payer_id != body.holder_id && !pays_for(tx, body.payer_id, body.holder_id).await? {
         return Err(Error::forbidden("They do not pay for this person yet, so a person has to decide it. A key cannot."));
     }
-    let joined = save(tx, &caller.actor(), ready, &body).await?;
+    let joined = save(tx, &caller.actor(), Uuid::now_v7(), ready, &body).await?;
     let answer = Answer::new(StatusCode::CREATED, joined.version, &joined)?;
     change.finish(&app, answer).await
 }
 
-pub(crate) async fn save(tx: &mut PgConnection, actor: &Value, ready: Ready, body: &NewMembership) -> Result<Joined> {
-    let (life, id) = (ready.life, Uuid::now_v7());
+pub(crate) async fn save(tx: &mut PgConnection, actor: &Value, id: Uuid, ready: Ready, body: &NewMembership) -> Result<Joined> {
+    let life = ready.life;
     let state = life.state_on(ready.today).text();
     sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, commitment_ends_on, version) VALUES ($1, $2, $3, $4, $5, $6, $7, 0)")
         .bind(id)

@@ -1,7 +1,41 @@
--- The page of the club's own site that a payer came from, for the way back from Harbor's page to pay on.
--- It was checked against the app's addresses when the link was made.
+-- A membership somebody buys by themselves on the club's own site, until its first payment has arrived.
+-- Nothing else in Harbor knows of it before that: it is no membership, and nobody owes anything for it.
+CREATE TABLE members.waiting_membership (
+  -- the id the membership has once it begins
+  id            uuid PRIMARY KEY,
+  account_id    uuid NOT NULL REFERENCES billing.account (id),
+  club_id       uuid NOT NULL REFERENCES platform.club (id),
+  plan_id       uuid NOT NULL REFERENCES catalog.plan (id),
+  -- the children it covers beside the one who pays
+  children      uuid[] NOT NULL DEFAULT '{}',
+  starts_on     date NOT NULL,
+  -- what they were shown: the price of a period, and what is paid now with tax and less their credit
+  price_minor   bigint NOT NULL CHECK (price_minor >= 0),
+  due_minor     bigint NOT NULL CHECK (due_minor > 0),
+  currency      char(3) NOT NULL,
+  -- begun: the first payment arrived and there is a membership. ended: it was taken back
+  state         text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'begun', 'ended')),
+  -- the only payment asked for it. Null until somebody opens the page to pay
+  payment_id    uuid UNIQUE REFERENCES billing.payment (id),
+  why_ended     text,
+  made_by       jsonb NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  -- until when the page to pay can be opened
+  expires_at    timestamptz NOT NULL DEFAULT now() + interval '1 day',
+  settled_at    timestamptz,
+  CHECK ((state = 'waiting') = (settled_at IS NULL)),
+  CHECK (state <> 'begun' OR payment_id IS NOT NULL)
+);
+-- One payer never has two of them to pay for.
+CREATE UNIQUE INDEX waiting_membership_once ON members.waiting_membership (account_id) WHERE state = 'waiting';
+
+-- What Harbor remembers of a link to pay that was made on the club's own site.
 CREATE TABLE members.way_back (
   link_id     uuid PRIMARY KEY REFERENCES billing.method_link (id),
+  -- the page the payer came from. It was checked against the app's addresses when the link was made
   url         text NOT NULL CHECK (url <> ''),
+  -- what is bought with it, when it is not for what they owe
+  waiting_id  uuid REFERENCES members.waiting_membership (id),
   created_at  timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX way_back_waiting ON members.way_back (waiting_id) WHERE waiting_id IS NOT NULL;

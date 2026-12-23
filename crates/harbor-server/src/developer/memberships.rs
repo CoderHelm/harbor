@@ -13,6 +13,7 @@ use super::door::{Member, home, refuse};
 use super::me::{acts_for, back_to, begun, may};
 use super::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, JoinAsk, JoinQuote, JoinedPlan, Money, Shared};
 use super::public::club_today;
+use super::waiting;
 use crate::app::App;
 use crate::change::{self, Answer, Begin};
 use crate::error::{Error, Problem, Result};
@@ -25,7 +26,8 @@ pub struct MyMembership {
     pub plan: String,
     pub club_id: Uuid,
     pub club: String,
-    /// `pending`, `active`, `frozen` or `ended`.
+    /// `pending`, `active`, `frozen` or `ended`. `waiting` for one that was bought here and whose first payment has not arrived: it has
+    /// not begun, and joining the same plan again leads back to its page to pay.
     pub state: String,
     pub starts_on: NaiveDate,
     pub ends_on: Option<NaiveDate>,
@@ -86,7 +88,27 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
     .bind(&people)
     .fetch_all(&mut *db)
     .await?;
-    let mut all = Vec::with_capacity(rows.len());
+    let bought = waiting::of_person(&mut db, me.id, None).await?;
+    let mut all: Vec<MyMembership> = bought
+        .into_iter()
+        .filter(|w| w.payer_id == me.id)
+        .map(|w| MyMembership {
+            id: w.id,
+            plan: w.plan,
+            club_id: w.club_id,
+            club: w.club,
+            state: "waiting".into(),
+            starts_on: w.starts_on,
+            ends_on: None,
+            freeze: None,
+            covers: w.covers,
+            pays: true,
+            price: Some(Money { amount_minor: w.price_minor, currency: w.currency }),
+            billing_cadence: w.billing_cadence,
+            commitment_ends_on: None,
+            notice_days: None,
+        })
+        .collect();
     for r in rows {
         let freeze = sqlx::query_as("SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = $1 AND (ends_on IS NULL OR ends_on >= current_date) ORDER BY starts_on LIMIT 1")
             .bind(r.id)
@@ -171,19 +193,23 @@ pub async fn quote(State(app): State<App>, Extension(parts): Extension<Shared>, 
     Ok(Json(parts.quote(&mut tx, Asker { person: me.id, actor: &actor, harbor: app.address.as_deref() }, &body).await?))
 }
 
-/// Join. When there is something to pay, send the member to `pay_url`.
+/// Join. When there is something to pay, send the member to `pay_url`. The membership begins when that payment has arrived, and
+/// until then its `state` is `waiting`. When the page is over without a payment, it is taken back and nothing is owed.
 #[utoipa::path(post, path = "/v1/me/memberships", operation_id = "joinPlan", tag = "Me", request_body = NewJoin,
     responses((status = 201, body = JoinedPlan), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn join(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, headers: HeaderMap, Json(body): Json<NewJoin>) -> Result<Answer> {
     me.asks("membership")?;
     back_to(&me, &body.return_url)?;
     may_join(&mut *app.pool.acquire().await?, &me, &body.ask).await?;
-    let mut change = begun!(app, me, headers, &body, "POST /v1/me/memberships");
+    let mut change = match change::begin_for(&app, me.key(), &headers, &body, "POST /v1/me/memberships").await? {
+        Begin::New(change) => change,
+        Begin::Repeat(answer) => return waiting::again(&app, &me, &headers, answer, "pay_url").await,
+    };
     let tx = &mut change.tx;
     may_join(tx, &me, &body.ask).await?;
     let (actor, harbor) = (me.actor(), home(&app, &headers));
     let made = parts.join(tx, Asker { person: me.id, actor: &actor, harbor: harbor.as_deref() }, &body.ask, &body.return_url).await?;
-    change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
+    change.finish(&app, waiting::kept(Answer::unversioned(StatusCode::CREATED, &made)?, "pay_url", made.pay_url.as_ref(), made.link)).await
 }
 
 // -------------------------------------------------------------------- changing

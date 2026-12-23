@@ -20,6 +20,7 @@ use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
 use crate::db::not_long;
+use crate::developer::waiting;
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -97,6 +98,14 @@ async fn due(db: &mut PgConnection, payer: &Payer) -> Result<i64> {
     Ok(sqlx::query_scalar(sql).bind(payer.id).bind(club.today).fetch_one(db).await?)
 }
 
+/// What this link asks for: a membership that waits for its first payment, or else what is due.
+async fn asks(db: &mut PgConnection, link: Uuid, payer: &Payer) -> Result<i64> {
+    match waiting::asks(db, link).await? {
+        Some(minor) => Ok(minor),
+        None => due(db, payer).await,
+    }
+}
+
 /// How long a payer has for a page. Nothing else is charged meanwhile.
 const OPEN_FOR: TimeDelta = TimeDelta::hours(1);
 /// Between the first time a provider says that a page is closed and the second. A payment begun
@@ -166,7 +175,7 @@ pub(crate) async fn shown(db: &mut PgConnection, link: Uuid, payer: &Payer) -> R
             .bind(link)
             .fetch_optional(&mut *db)
             .await?;
-    let amount_minor = due(db, payer).await?;
+    let amount_minor = asks(db, link, payer).await?;
     let state = match last {
         Some((state, _)) if state == "paid" && amount_minor <= 0 => "done",
         _ if amount_minor <= 0 => "settled",
@@ -193,7 +202,7 @@ pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind
     if stopped {
         return Err(Error::conflict("The club takes no payments here right now. Try again later, or ask your club how to pay."));
     }
-    let amount_minor = due(tx, payer).await?;
+    let amount_minor = asks(tx, link, payer).await?;
     if amount_minor <= 0 {
         return Ok(None);
     }
@@ -223,6 +232,7 @@ pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind
     .bind(id)
     .execute(&mut *tx)
     .await?;
+    waiting::opened(tx, link, id).await?;
     let page = PayPage {
         reference: id,
         amount_minor,
@@ -426,14 +436,14 @@ pub(super) async fn heard(tx: &mut PgConnection, payment: Uuid, said: &Said) -> 
 
 /// Lets go of a payer nobody took money from.
 async fn over(tx: &mut PgConnection, payment: Uuid, why: &str) -> Result<()> {
-    sqlx::query(
+    let let_go = sqlx::query(
         "UPDATE billing.payment SET state = 'missed', decline_text = $2, look = NULL, settled_at = now(), version = version + 1 WHERE id = $1 AND state IN ('sent', 'unknown', 'pending')",
     )
     .bind(payment)
     .bind(why)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    if let_go.rows_affected() > 0 { Box::pin(waiting::gone(tx, payment)).await } else { Ok(()) }
 }
 
 /// A second payment on one page. It counts, so that the money can be given back.

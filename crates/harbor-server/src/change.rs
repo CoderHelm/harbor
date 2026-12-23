@@ -145,6 +145,14 @@ impl Answer {
     pub fn unversioned(status: StatusCode, body: &impl Serialize) -> Result<Self> {
         Ok(Self { version: None, ..Self::new(status, 0, body)? })
     }
+
+    /// Keeps something for a repeat that the first answer does not show.
+    pub fn keeping(mut self, name: &str, value: Value) -> Self {
+        if let Some(kept) = self.kept.as_object_mut() {
+            kept.insert(name.into(), value);
+        }
+        self
+    }
 }
 
 impl IntoResponse for Answer {

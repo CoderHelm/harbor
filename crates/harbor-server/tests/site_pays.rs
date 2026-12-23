@@ -1,5 +1,6 @@
-//! A member joins and pays on the club's own site. Whatever is cut off on the way, there is never a
-//! membership without its bill or a bill without its membership, and nothing is paid twice.
+//! A member joins and pays on the club's own site. The membership begins when its first payment has
+//! arrived. Whatever is cut off on the way, there is never a membership without its bill or a bill
+//! without its membership, nobody owes anything before, and nothing is paid twice or lost.
 #![allow(clippy::unwrap_used)]
 
 mod billing_help;
@@ -13,9 +14,10 @@ use billing_help::{World, month, paid, world};
 use chrono::{Months, NaiveDate};
 use harbor::app::{App, router_with};
 use harbor::auth;
-use harbor::billing::stops;
+use harbor::billing::{pay_links, stops};
 use harbor::developer::billed::{Billed, Shelf};
 use harbor::developer::parts::{Later, Money, NotYet, PublicPlan, Shared};
+use harbor::developer::waiting;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -153,6 +155,61 @@ impl Site {
         r.body
     }
 
+    /// Opens the page of the provider from a link, and says which payment waits there and for how much.
+    async fn at_provider(&self, person: Uuid, url: &str) -> (Uuid, i64) {
+        let page = self.link("open", url).await;
+        assert_eq!(page["state"], "ready", "{page}");
+        self.payment(person).await
+    }
+
+    /// The provider says that it was paid.
+    async fn says_paid(&self, payment: (Uuid, i64), notice: &str) {
+        assert!(self.w.notice(paid(payment.0, payment.1), notice).await.is_success());
+    }
+
+    /// Lets time go by for the open pages, and does what Harbor does every few minutes.
+    async fn later(&self, minutes: i32) {
+        self.time_goes_by(minutes).await;
+        pay_links::follow(&self.w.app).await.unwrap();
+        waiting::sweep(&self.w.app).await.unwrap();
+    }
+
+    async fn time_goes_by(&self, minutes: i32) {
+        for sql in [
+            "UPDATE billing.payment SET created_at = created_at - make_interval(mins => $1) WHERE cause = 'link'",
+            "UPDATE billing.method_link SET asked_at = asked_at - make_interval(mins => $1), closing_at = closing_at - make_interval(mins => $1), gone_at = gone_at - make_interval(mins => $1),
+               expires_at = expires_at - make_interval(mins => $1)",
+            "UPDATE members.waiting_membership SET expires_at = expires_at - make_interval(mins => $1)",
+        ] {
+            sqlx::query(sql).bind(minutes).execute(&self.w.pool).await.unwrap();
+        }
+    }
+
+    /// What is written of a kind about whoever is meant, in the audit log.
+    async fn written(&self, person: Uuid, action: &str) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE person_id = $1 AND action = $2")
+            .bind(person)
+            .bind(action)
+            .fetch_one(&self.w.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn waits(&self, person: Uuid) -> i64 {
+        self.number(WAITING, person).await
+    }
+
+    async fn credit(&self, person: Uuid) -> i64 {
+        self.number(CREDIT, person).await
+    }
+
+    /// Nobody is a member, owes anything or is billed by a run for what is not paid yet.
+    async fn nothing_began(&self, person: Uuid) {
+        let (memberships, bills, _) = self.has(person).await;
+        assert_eq!((memberships, bills, self.owes(person).await), (0, 0, 0));
+        assert_eq!(self.written(person, "membership.joined").await, 0);
+    }
+
     /// How many memberships this person pays for, how many bills they have, and how many links to pay.
     async fn has(&self, person: Uuid) -> (i64, i64, i64) {
         sqlx::query_as(
@@ -184,9 +241,61 @@ impl Site {
 }
 
 const TRIES: &str = "SELECT count(*) FROM billing.payment p JOIN billing.account a ON a.id = p.account_id WHERE a.person_id = $1";
+const WAITING: &str =
+    "SELECT count(*) FROM members.waiting_membership w JOIN billing.account a ON a.id = w.account_id WHERE a.person_id = $1 AND w.state = 'waiting'";
+const CREDIT: &str = "SELECT coalesce(-sum(e.amount_minor), 0)::bigint FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id WHERE a.person_id = $1 AND e.ledger_code = 'credit'";
+
+fn url(reply: &Reply) -> &str {
+    reply.body["pay_url"].as_str().unwrap_or_else(|| panic!("no page to pay: {}", reply.body))
+}
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn cut_off_anywhere_there_is_a_membership_with_its_bill_or_neither(pool: PgPool) {
+async fn a_membership_begins_when_its_first_payment_has_arrived(pool: PgPool) {
+    let s = Site::new(pool).await;
+    let (iris, token) = s.member("Iris").await;
+    let joined = s.join(&token, "a").await;
+    assert_eq!((joined.status, joined.body["state"].as_str()), (201, Some("waiting")), "{}", joined.body);
+    s.nothing_began(iris).await;
+    assert_eq!((s.waits(iris).await, s.written(iris, "membership.waiting").await), (1, 1));
+
+    // Staff see it for what it is, the member too, and it counts nowhere.
+    let person = s.w.get(&format!("/v1/people/{iris}")).await;
+    assert_eq!((person["waiting"][0]["id"].clone(), person["waiting"][0]["opened"].as_bool()), (joined.body["membership_id"].clone(), Some(false)), "{person}");
+    assert_eq!((&person["memberships"], &person["waiting"][0]["plan"]), (&json!([]), &json!("One Club")));
+    let mine = s.call(&token, "", "GET", "/v1/me/memberships", None).await.body;
+    assert_eq!((mine[0]["state"].as_str(), mine[0]["id"].clone()), (Some("waiting"), joined.body["membership_id"].clone()), "{mine}");
+    for path in ["options", "changes/preview"] {
+        let (method, body) = if path == "options" { ("GET", None) } else { ("POST", Some(json!({ "kind": "cancel" }))) };
+        let path = format!("/v1/me/memberships/{}/{path}", joined.body["membership_id"].as_str().unwrap());
+        assert_eq!(s.call(&token, "x", method, &path, body).await.status, 404, "there is nothing to change yet");
+    }
+    // A run has nothing to bill, and nobody has a debt.
+    s.w.billed().await;
+    harbor::billing::debts::daily(&s.w.app, s.w.club).await.unwrap();
+    s.nothing_began(iris).await;
+
+    let payment = s.at_provider(iris, url(&joined)).await;
+    s.nothing_began(iris).await;
+    s.says_paid(payment, "n1").await;
+    let (memberships, bills, _) = s.has(iris).await;
+    assert_eq!((memberships, bills, s.owes(iris).await, s.credit(iris).await, s.waits(iris).await), (1, 1, 0, 0, 0));
+    let mine = s.call(&token, "", "GET", "/v1/me/memberships", None).await.body;
+    assert_eq!(
+        (mine[0]["state"].as_str(), mine[0]["id"].clone(), mine[1].clone()),
+        (Some("active"), joined.body["membership_id"].clone(), Value::Null),
+        "it kept its id: {mine}"
+    );
+    assert_eq!(s.written(iris, "membership.joined").await, 1);
+    // The payment is for this bill, and the next run bills none of its days again.
+    let settled = "SELECT count(*) FROM billing.payment p JOIN billing.invoice i ON i.id = p.invoice_id JOIN billing.account a ON a.id = p.account_id WHERE a.person_id = $1 AND i.total_minor = p.taken_minor";
+    assert_eq!(s.number(settled, iris).await, 1);
+    s.w.billed().await;
+    assert_eq!((s.has(iris).await.1, s.owes(iris).await), (1, 0));
+    s.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn cut_off_while_joining_it_waits_with_its_page_or_was_never_asked_for(pool: PgPool) {
     let s = Site::new(pool).await;
     let (iris, token) = s.member("Iris").await;
     let mut stopped = 0;
@@ -194,17 +303,86 @@ async fn cut_off_anywhere_there_is_a_membership_with_its_bill_or_neither(pool: P
         let done = stops::run(stopped + 1, s.join(&token, "one-press")).await;
         match done {
             Some(reply) => break reply,
-            None => assert_eq!(s.has(iris).await, (0, 0, 0), "stopped at place {}", stopped + 1),
+            None => assert_eq!((s.has(iris).await, s.waits(iris).await), ((0, 0, 0), 0), "stopped at place {}", stopped + 1),
         }
         stopped += 1;
         assert!(stopped < 50);
     };
-    assert!(stopped >= 4, "it was stopped after the membership, its days, its bill and its link: {stopped}");
-    assert_eq!((joined.status, s.has(iris).await), (201, (1, 1, 1)), "{}", joined.body);
+    assert!(stopped >= 6, "it was stopped while it worked the price out, and before and after its page: {stopped}");
+    assert_eq!((joined.status, s.has(iris).await, s.waits(iris).await), (201, (0, 0, 1), 1), "{}", joined.body);
 
     // The answer never arrived, so the site asks once more with the same key.
     let again = s.join(&token, "one-press").await;
-    assert_eq!((again.status, &again.body, s.has(iris).await), (201, &joined.body, (1, 1, 1)));
+    assert_eq!(
+        (again.status, &again.body["membership_id"], &again.body["state"]),
+        (201, &joined.body["membership_id"], &joined.body["state"]),
+        "{}",
+        again.body
+    );
+    assert_eq!((s.waits(iris).await, again.body.get("link_id"), again.body.get("shown_once")), (1, None, None));
+    // Both open the one page, and Harbor keeps what opens neither of them.
+    let first = s.at_provider(iris, url(&joined)).await;
+    assert_eq!((s.at_provider(iris, url(&again)).await, s.number(TRIES, iris).await), (first, 1));
+    let kept: Vec<String> = sqlx::query_scalar("SELECT to_jsonb(k)::text FROM platform.request_key k UNION ALL SELECT to_jsonb(l)::text FROM billing.method_link l UNION ALL SELECT to_jsonb(b)::text FROM members.way_back b UNION ALL SELECT to_jsonb(a)::text FROM platform.audit_log a UNION ALL SELECT to_jsonb(o)::text FROM platform.outbox_event o")
+        .fetch_all(&s.w.pool)
+        .await
+        .unwrap();
+    for made in [&joined, &again] {
+        let secret = url(made).split_once('#').unwrap().1;
+        assert!(kept.iter().all(|k| !k.contains(secret)), "a link is in the database");
+    }
+    // Paid by now, the same request says so and leads nowhere.
+    s.says_paid(first, "n1").await;
+    let last = s.join(&token, "one-press").await;
+    assert_eq!((last.body["state"].as_str(), &last.body["pay_url"]), (Some("active"), &Value::Null), "{}", last.body);
+    s.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn cut_off_while_the_payment_arrives_there_is_all_of_it_or_nothing(pool: PgPool) {
+    let s = Site::new(pool).await;
+    let (iris, token) = s.member("Iris").await;
+    let joined = s.join(&token, "a").await;
+    let (payment, due) = s.at_provider(iris, url(&joined)).await;
+    let mut stopped = 0;
+    while stops::run(stopped + 1, s.w.notice(paid(payment, due), "n1")).await.is_none() {
+        stopped += 1;
+        assert!(stopped < 60);
+        let state: String = sqlx::query_scalar("SELECT state FROM billing.payment WHERE id = $1").bind(payment).fetch_one(&s.w.pool).await.unwrap();
+        let (memberships, bills, _) = s.has(iris).await;
+        let all = (state.as_str(), memberships, bills, s.waits(iris).await, s.owes(iris).await);
+        assert!(all == ("sent", 0, 0, 1, 0) || all == ("paid", 1, 1, 0, 0), "stopped at place {stopped}: {all:?}");
+    }
+    assert!(stopped >= 6, "it was stopped after the membership, its days, its bill and the payment: {stopped}");
+    // The provider sends it again, under the same name and under another.
+    s.says_paid((payment, due), "n1").await;
+    s.says_paid((payment, due), "n2").await;
+    let (memberships, bills, _) = s.has(iris).await;
+    assert_eq!((memberships, bills, s.owes(iris).await, s.credit(iris).await, s.number(TRIES, iris).await), (1, 1, 0, 0, 1));
+    assert_eq!(s.written(iris, "membership.joined").await, 1);
+    s.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn cut_off_while_the_page_ends_it_still_waits_or_was_taken_back(pool: PgPool) {
+    let s = Site::new(pool).await;
+    let (iris, token) = s.member("Iris").await;
+    let joined = s.join(&token, "a").await;
+    s.at_provider(iris, url(&joined)).await;
+    s.later(61).await;
+    assert_eq!(s.waits(iris).await, 1, "said once is not enough");
+    s.time_goes_by(31).await;
+    let mut stopped = 0;
+    while stops::run(stopped + 1, pay_links::follow(&s.w.app)).await.is_none() {
+        stopped += 1;
+        assert!(stopped < 60);
+        let (waits, back) = (s.waits(iris).await, s.written(iris, "membership.taken_back").await);
+        assert!((waits, back) == (1, 0) || (waits, back) == (0, 1), "stopped at place {stopped}: {waits} {back}");
+        s.nothing_began(iris).await;
+        s.time_goes_by(5).await;
+    }
+    assert!(stopped >= 2, "{stopped}");
+    assert_eq!((s.waits(iris).await, s.written(iris, "membership.taken_back").await), (0, 1));
     s.w.sound().await;
 }
 
@@ -213,34 +391,31 @@ async fn a_browser_closed_while_paying_leaves_one_membership_one_bill_and_one_pa
     let s = Site::new(pool).await;
     let (iris, token) = s.member("Iris").await;
     let joined = s.join(&token, "a").await;
-    let url = joined.body["pay_url"].as_str().unwrap();
-    let due = s.owes(iris).await;
-    assert!(due > 0 && due <= PRICE, "{due}");
-    // Closed before the page of the provider opened.
-    assert_eq!((s.link("read", url).await["amount_minor"].as_i64(), s.number(TRIES, iris).await), (Some(due), 0));
-    // A run bills the days of nobody twice.
-    s.w.billed().await;
-    assert_eq!((s.has(iris).await, s.owes(iris).await), ((1, 1, 1), due));
-
-    // They are back another day, from their account, and in two tabs.
-    let (one, two) = tokio::join!(s.to_pay(&token, "b"), s.to_pay(&token, "c"));
-    let (one, two) = (one.body["url"].as_str().unwrap().to_string(), two.body["url"].as_str().unwrap().to_string());
-    let (first, second) = tokio::join!(s.link("open", &one), s.link("open", &two));
-    let page = s.link("open", url).await;
-    assert_eq!((page["state"].as_str(), page["amount_minor"].as_i64(), s.number(TRIES, iris).await), (Some("ready"), Some(due), 1), "{first} {second} {page}");
+    // Closed before the page of the provider opened. They are back later, in two tabs.
+    let (one, two) = tokio::join!(s.join(&token, "b"), s.join(&token, "c"));
+    for led in [&one, &two] {
+        assert_eq!((led.status, &led.body["membership_id"]), (201, &joined.body["membership_id"]), "{}", led.body);
+    }
+    let (first, second) = tokio::join!(s.link("open", url(&one)), s.link("open", url(&two)));
+    let page = s.link("open", url(&joined)).await;
+    assert_eq!((page["state"].as_str(), s.number(TRIES, iris).await), (Some("ready"), 1), "{first} {second} {page}");
+    // Back once more while the page is open.
+    let open = s.join(&token, "d").await;
+    assert_eq!((s.link("read", url(&open)).await["url"].clone(), s.number(TRIES, iris).await), (page["url"].clone(), 1));
 
     // They pay and close the browser. Only the provider says so, and says it twice.
-    let (payment, amount) = s.payment(iris).await;
-    assert_eq!(amount, due);
+    let (payment, due) = s.payment(iris).await;
+    assert_eq!(page["amount_minor"].as_i64(), Some(due));
     for id in ["n1", "n2"] {
-        assert!(s.w.notice(paid(payment, due), id).await.is_success());
+        s.says_paid((payment, due), id).await;
     }
-    assert_eq!(s.owes(iris).await, 0);
-    for (url, key) in [(url, "d"), (one.as_str(), "e"), (two.as_str(), "f")] {
-        assert!(["done", "settled"].contains(&s.link("open", url).await["state"].as_str().unwrap()));
-        assert_eq!(s.to_pay(&token, key).await.status, 409, "nothing is due");
+    for link in [&joined, &one, &two, &open] {
+        assert!(["done", "settled"].contains(&s.link("open", url(link)).await["state"].as_str().unwrap()));
     }
-    assert_eq!((s.number(TRIES, iris).await, s.has(iris).await), (1, (1, 1, 3)));
+    assert_eq!(s.join(&token, "e").await.status, 409, "they have it by now");
+    assert_eq!(s.to_pay(&token, "f").await.status, 409, "nothing is due");
+    let (memberships, bills, _) = s.has(iris).await;
+    assert_eq!((memberships, bills, s.number(TRIES, iris).await, s.owes(iris).await, s.credit(iris).await), (1, 1, 1, 0, 0));
     let receipts = s.call(&token, "", "GET", "/v1/me/receipts", None).await.body;
     assert_eq!((receipts["receipts"].as_array().unwrap().len(), &receipts["receipts"][0]["state"]), (1, &json!("paid")), "{receipts}");
     assert_eq!(receipts["receipts"][0]["total"]["amount_minor"], due);
@@ -248,14 +423,278 @@ async fn a_browser_closed_while_paying_leaves_one_membership_one_bill_and_one_pa
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn two_tabs_join_once(pool: PgPool) {
+async fn two_browsers_at_once_buy_it_once(pool: PgPool) {
     let s = Site::new(pool).await;
     let (iris, token) = s.member("Iris").await;
-    let (one, two) = tokio::join!(s.join(&token, "a"), s.join(&token, "b"));
-    let mut status = [one.status, two.status];
-    status.sort();
-    assert_eq!((status, s.has(iris).await), ([201, 409], (1, 1, 1)), "{} {}", one.body, two.body);
+    let other = s.signed_in(iris).await;
+    let (one, two) = tokio::join!(s.join(&token, "a"), s.join(&other, "b"));
+    assert_eq!((one.status, two.status), (201, 201), "{} {}", one.body, two.body);
+    assert_eq!((&one.body["membership_id"], s.waits(iris).await), (&two.body["membership_id"], 1));
+    let (_, _) = tokio::join!(s.link("open", url(&one)), s.link("open", url(&two)));
+    let first = s.at_provider(iris, url(&one)).await;
+    assert_eq!((s.at_provider(iris, url(&two)).await, s.number(TRIES, iris).await), (first, 1));
+
+    // One of them says it was paid in the moment in which the other joins once more.
+    let (_, third) = tokio::join!(s.says_paid(first, "n1"), s.join(&other, "c"));
+    assert!([201, 409].contains(&third.status), "{}", third.body);
+    let (memberships, bills, _) = s.has(iris).await;
+    assert_eq!((memberships, bills, s.waits(iris).await, s.owes(iris).await, s.number(TRIES, iris).await), (1, 1, 0, 0, 1));
+    // Should the provider take it twice on its page all the same, the second is theirs and a person sees it.
+    let twice = harbor::billing::provider::About::Charge {
+        reference: Some(first.0),
+        provider_ref: "second".into(),
+        outcome: harbor::billing::provider::Outcome::Paid { provider_ref: "second".into(), amount_minor: first.1, currency: "USD".into() },
+    };
+    assert!(s.w.notice(twice, "n2").await.is_success());
+    assert_eq!((s.has(iris).await.0, s.has(iris).await.1, s.credit(iris).await), (1, 1, first.1));
+    s.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_page_that_ended_takes_it_back_and_money_that_comes_later_is_not_lost(pool: PgPool) {
+    let s = Site::new(pool).await;
+    let (iris, token) = s.member("Iris").await;
+    let joined = s.join(&token, "a").await;
+    let (payment, due) = s.at_provider(iris, url(&joined)).await;
+    s.later(30).await;
+    assert_eq!(s.link("read", url(&joined)).await["state"], "ready");
+    s.later(31).await;
+    s.later(20).await;
+    assert_eq!((s.link("read", url(&joined)).await["state"].clone(), s.waits(iris).await), (json!("closing"), 1), "it may still have been paid");
+    s.later(11).await;
+    s.nothing_began(iris).await;
+    assert_eq!((s.waits(iris).await, s.written(iris, "membership.taken_back").await), (0, 1));
+    assert_eq!(s.call(&token, "", "GET", "/v1/me/memberships", None).await.body, json!([]));
+    assert_eq!(s.w.get(&format!("/v1/people/{iris}")).await["waiting"], json!([]));
+    let secret = url(&joined).split_once('#').unwrap().1;
+    assert_eq!(s.call("", "", "POST", "/v1/method-links/open", Some(json!({ "secret": secret }))).await.status, 404);
+    assert_eq!(s.link("way-back", url(&joined)).await, json!({ "url": BACK, "buys": "One Club" }));
+    let repeat = s.join(&token, "a").await;
+    assert_eq!((repeat.body["state"].as_str(), &repeat.body["pay_url"]), (Some("ended"), &Value::Null), "{}", repeat.body);
+
+    // The notice comes after all. Nothing begins behind anybody's back, and a person hears of it now.
+    s.says_paid((payment, due), "late").await;
+    s.says_paid((payment, due), "late again").await;
+    assert_eq!((s.has(iris).await.0, s.has(iris).await.1, s.owes(iris).await, s.credit(iris).await), (0, 0, 0, due));
+    let told = s.w.get(&format!("/v1/payments/{payment}")).await;
+    assert!(told["state"] == "paid" && told["look"].as_str().unwrap().contains("has not begun"), "{told}");
+
+    // It is their credit, so joining again asks for nothing more and begins at once.
+    let next = s.join(&token, "b").await;
+    assert_eq!((next.status, next.body["state"].as_str(), &next.body["pay_url"]), (201, Some("active"), &Value::Null), "{}", next.body);
+    assert_ne!(next.body["membership_id"], joined.body["membership_id"]);
+    assert_eq!((s.has(iris).await.0, s.has(iris).await.1, s.owes(iris).await, s.credit(iris).await), (1, 1, 0, 0));
+    s.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn silence_ends_nothing_and_a_page_nobody_opened_ends_after_a_day(pool: PgPool) {
+    let s = Site::new(pool).await;
+    let (iris, token) = s.member("Iris").await;
+    let joined = s.join(&token, "a").await;
+    s.at_provider(iris, url(&joined)).await;
+    // The provider can no longer be asked.
+    sqlx::query("UPDATE billing.payment SET state = 'pending'").execute(&s.w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.method_link SET page_state = 'done'").execute(&s.w.pool).await.unwrap();
+    for _ in 0..5 {
+        s.later(12 * 60).await;
+    }
+    assert_eq!((s.waits(iris).await, s.written(iris, "membership.taken_back").await), (1, 0), "a payment on its way may arrive");
+    // Joining it again leads back also when the first link is too old.
+    let back = s.join(&token, "b").await;
+    assert_eq!((back.status, &back.body["membership_id"]), (201, &joined.body["membership_id"]), "{}", back.body);
+    assert_eq!(s.link("read", url(&back)).await["state"], "on_its_way");
+
+    let (eve, token) = s.member("Eve").await;
+    let joined = s.join(&token, "a").await;
+    s.later(23 * 60).await;
+    assert_eq!(s.waits(eve).await, 1);
+    s.later(61).await;
+    assert_eq!((s.waits(eve).await, s.number(TRIES, eve).await, s.written(eve, "membership.taken_back").await), (0, 0, 1));
+    s.nothing_began(eve).await;
+    let again = s.join(&token, "b").await;
+    assert_ne!(again.body["membership_id"], joined.body["membership_id"]);
+    s.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn without_a_page_from_the_provider_they_try_again_with_the_same_link(pool: PgPool) {
+    let s = Site::new(pool).await;
+    let (iris, token) = s.member("Iris").await;
+    let joined = s.join(&token, "a").await;
+    let first = s.at_provider(iris, url(&joined)).await;
+    // As if the provider had never made one, and a person looked there and let go.
+    sqlx::query("UPDATE billing.method_link SET url = NULL, page_ref = NULL, page_state = 'no_answer', listed_at = now()").execute(&s.w.pool).await.unwrap();
+    s.w.done("POST", &format!("/v1/payments/{}/let-go", first.0), json!({ "looked_there": true, "reason": "Not in their list" })).await;
+    assert_eq!((s.waits(iris).await, s.written(iris, "membership.taken_back").await), (1, 0));
+    let second = s.at_provider(iris, url(&joined)).await;
+    assert!(second.0 != first.0 && second.1 == first.1);
+    // Both are paid after all: the first is their credit and listed, the second begins the membership.
+    s.says_paid(first, "n1").await;
+    let told = s.w.get(&format!("/v1/payments/{}", first.0)).await;
+    assert!(told["look"].is_string(), "{told}");
+    s.says_paid(second, "n2").await;
+    assert_eq!((s.has(iris).await.0, s.has(iris).await.1, s.owes(iris).await, s.credit(iris).await), (1, 1, 0, first.1));
+    s.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn another_choice_replaces_what_was_not_opened_and_waits_for_what_was(pool: PgPool) {
+    let s = Site::new(pool).await;
+    let (iris, token) = s.member("Iris").await;
+    // The price of a plan is what somebody on it pays.
+    let other: Uuid = Uuid::now_v7();
+    sqlx::query("INSERT INTO catalog.plan (id, name, billing_cadence) VALUES ($1, 'Swim', 'monthly')").bind(other).execute(&s.w.pool).await.unwrap();
+    let swimmer = s.w.accounts[0];
+    let copy = "WITH m AS (INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on) SELECT gen_random_uuid(), account_id, $1, club_id, state, starts_on FROM memberships.membership WHERE account_id = $2 RETURNING id)
+      INSERT INTO memberships.membership_price_line (id, membership_id, amount_minor, currency, reason, starts_on) SELECT gen_random_uuid(), id, $3, 'USD', 'imported', '2020-01-01' FROM m";
+    sqlx::query(copy).bind(other).bind(swimmer).bind(PRICE).execute(&s.w.pool).await.unwrap();
+    let ask = |plan: Uuid| json!({ "plan_id": plan, "club_id": s.w.club, "return_url": BACK });
+
+    let first = s.join(&token, "a").await;
+    let second = s.call(&token, "b", "POST", "/v1/me/memberships", Some(ask(other))).await;
+    assert_eq!((second.status, s.waits(iris).await, s.written(iris, "membership.taken_back").await), (201, 1, 1), "{}", second.body);
+    assert_ne!(first.body["membership_id"], second.body["membership_id"]);
+    s.at_provider(iris, url(&second)).await;
+    let no = s.join(&token, "c").await;
+    assert!(no.status == 409 && no.body["detail"].as_str().unwrap().contains("Swim"), "{}", no.body);
+    assert_eq!((s.waits(iris).await, s.number(TRIES, iris).await), (1, 1));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_parent_pays_and_the_child_is_covered_once_that_has_arrived(pool: PgPool) {
+    let s = Site::new(pool).await;
+    sqlx::query("UPDATE catalog.plan SET people_covered = 2").execute(&s.w.pool).await.unwrap();
+    let (iris, token) = s.member("Iris").await;
+    let fin = s.person("Fin", "2016-05-06").await;
+    sqlx::query("INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) VALUES (gen_random_uuid(), $1, $2, 'guardian', '{view,book_for,pay_for,sign_for}')")
+        .bind(iris)
+        .bind(fin)
+        .execute(&s.w.pool)
+        .await
+        .unwrap();
+    let mut ask = s.ask();
+    ask["children"] = json!([fin]);
+    let joined = s.call(&token, "a", "POST", "/v1/me/memberships", Some(ask)).await;
+    assert_eq!(joined.status, 201, "{}", joined.body);
+    let covered = "SELECT count(*) FROM memberships.membership_person WHERE person_id = $1";
+    assert_eq!((s.number(covered, fin).await, s.number(covered, iris).await), (0, 0));
+    let waits = s.w.get(&format!("/v1/people/{fin}")).await["waiting"][0].clone();
+    assert_eq!((waits["covers"].clone(), waits["payer_id"].as_str()), (json!(["Iris", "Fin"]), Some(iris.to_string().as_str())), "{waits}");
+    // The same plan for the parent alone is another purchase.
+    let payment = s.at_provider(iris, url(&joined)).await;
+    assert_eq!(s.join(&token, "b").await.status, 409);
+
+    s.says_paid(payment, "n1").await;
+    assert_eq!((s.number(covered, fin).await, s.number(covered, iris).await, s.owes(iris).await), (1, 1, 0));
+    let bills = "SELECT count(*) FROM billing.account WHERE person_id = $1";
+    assert_eq!((s.number(bills, fin).await, s.number(bills, iris).await), (0, 1), "the parent has the bill");
     assert_eq!(s.join(&token, "c").await.status, 409);
+    s.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_first_bill_has_its_tax_and_uses_their_credit(pool: PgPool) {
+    let s = Site::new(pool).await;
+    let bare = s.member("Iris").await;
+    let quote = async |token: &str| {
+        let ask = json!({ "plan_id": s.plan, "club_id": s.w.club });
+        s.call(token, "", "POST", "/v1/me/memberships/quote", Some(ask)).await.body["due_now"]["amount_minor"].as_i64().unwrap()
+    };
+    let without = quote(&bare.1).await;
+    s.w.set(json!({ "tax_category": { "code": "sales", "name": "Sales tax" } })).await;
+    s.w.set(json!({ "tax_rate": { "category": "sales", "name": "State", "rate_ppm": 100_000, "starts_on": "2020-01-01" } })).await;
+    s.w.set(json!({ "plan": { "plan_id": s.plan, "ledger_code": "income", "tax_category": "sales" } })).await;
+    let (iris, token) = bare;
+    let due = quote(&token).await;
+    assert!((due - without - without / 10).abs() <= 1, "{due} {without}");
+    let joined = s.join(&token, "a").await;
+    let payment = s.at_provider(iris, url(&joined)).await;
+    assert_eq!(payment.1, due);
+    s.says_paid(payment, "n1").await;
+    let (total, tax): (i64, i64) =
+        sqlx::query_as("SELECT i.total_minor, i.tax_minor FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id WHERE a.person_id = $1")
+            .bind(iris)
+            .fetch_one(&s.w.pool)
+            .await
+            .unwrap();
+    assert_eq!((total, tax, s.owes(iris).await, s.credit(iris).await), (due, due - without, 0, 0));
+
+    // Somebody with some credit pays the rest, and somebody with enough pays nothing and begins at once.
+    for (name, credit, left) in [("Eve", due - 100, 100), ("Gus", due, 0), ("Kai", due + 50, 0)] {
+        let (person, token) = s.member(name).await;
+        let account = Uuid::now_v7();
+        sqlx::query("INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ($1, $2, $3, 'USD')")
+            .bind(account)
+            .bind(person)
+            .bind(s.w.club)
+            .execute(&s.w.pool)
+            .await
+            .unwrap();
+        s.w.done("POST", &format!("/v1/billing/accounts/{account}/credit"), json!({ "amount_minor": credit, "reason": "Sorry", "something_else": true })).await;
+        assert_eq!(quote(&token).await, left, "{name}");
+        let joined = s.join(&token, "a").await;
+        if left > 0 {
+            s.nothing_began(person).await;
+            assert_eq!(s.credit(person).await, credit, "it is still theirs");
+            let payment = s.at_provider(person, url(&joined)).await;
+            assert_eq!(payment.1, left);
+            s.says_paid(payment, "eve").await;
+        } else {
+            assert_eq!((joined.body["state"].as_str(), &joined.body["pay_url"]), (Some("active"), &Value::Null), "{}", joined.body);
+        }
+        assert_eq!((s.has(person).await.0, s.has(person).await.1, s.owes(person).await, s.credit(person).await), (1, 1, 0, (credit - due).max(0)), "{name}");
+    }
+    s.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_can_no_longer_begin_is_put_before_a_person_with_its_money(pool: PgPool) {
+    let s = Site::new(pool).await;
+    // Blocked meanwhile, and sold the same plan at the desk meanwhile.
+    for name in ["Iris", "Eve"] {
+        let (person, token) = s.member(name).await;
+        let joined = s.join(&token, "a").await;
+        let payment = s.at_provider(person, url(&joined)).await;
+        let mut had = 0;
+        if name == "Iris" {
+            let block = "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES (gen_random_uuid(), $1, '{buy}', 'Threw a chair', current_date - 1, '{}')";
+            sqlx::query(block).bind(person).execute(&s.w.pool).await.unwrap();
+        } else {
+            let desk = common::with_person(&s.w.app, harbor::auth::PERMISSIONS).await;
+            let sale = json!({ "plan_id": s.plan, "club_id": s.w.club, "holder_id": person, "payer_id": person, "reason": "At the desk" });
+            let sold = billing_help::send(&desk, "POST", "/v1/memberships", sale, None).await;
+            assert_eq!((sold.status.as_u16(), sold.body["state"].as_str()), (201, Some("active")), "a sale at the desk begins at once: {}", sold.body);
+            had = 1;
+        }
+        s.says_paid(payment, name).await;
+        assert_eq!((s.has(person).await.0, s.has(person).await.1, s.waits(person).await, s.credit(person).await), (had, 0, 0, payment.1), "{name}");
+        let told = s.w.get(&format!("/v1/payments/{}", payment.0)).await;
+        assert!(told["state"] == "paid" && told["look"].as_str().unwrap().contains("has not begun"), "{told}");
+        assert_eq!(s.written(person, "membership.taken_back").await, 1);
+    }
+    s.w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn money_that_takes_days_pays_for_no_day_before_it_arrived(pool: PgPool) {
+    let s = Site::new(pool).await;
+    let (iris, token) = s.member("Iris").await;
+    let joined = s.join(&token, "a").await;
+    let payment = s.at_provider(iris, url(&joined)).await;
+    sqlx::query("UPDATE members.waiting_membership SET starts_on = starts_on - 4").execute(&s.w.pool).await.unwrap();
+    // The plan costs more by now. They pay what they were shown.
+    sqlx::query("UPDATE memberships.membership_price_line SET amount_minor = amount_minor + 1000").execute(&s.w.pool).await.unwrap();
+    s.says_paid(payment, "n1").await;
+    let today = harbor::billing::settings::today("America/New_York");
+    let (starts_on, price): (NaiveDate, i64) = sqlx::query_as(
+        "SELECT m.starts_on, l.amount_minor FROM memberships.membership m JOIN memberships.membership_price_line l ON l.membership_id = m.id JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = $1",
+    )
+    .bind(iris)
+    .fetch_one(&s.w.pool)
+    .await
+    .unwrap();
+    assert_eq!((starts_on, price, s.owes(iris).await), (today, PRICE, 0));
     s.w.sound().await;
 }
 
@@ -273,14 +712,23 @@ async fn a_quote_is_what_joining_costs_and_saves_nothing(pool: PgPool) {
     let later = s.call(&token, "", "POST", "/v1/me/memberships/quote", Some(quote(Some(next)))).await;
     assert_eq!((&later.body["due_now"]["amount_minor"], &later.body["starts_on"]), (&json!(0), &json!(next)), "{}", later.body);
 
-    assert_eq!(s.join(&token, "a").await.status, 201);
-    assert_eq!(now.body["due_now"]["amount_minor"].as_i64(), Some(s.owes(iris).await));
+    let joined = s.join(&token, "a").await;
+    let payment = s.at_provider(iris, url(&joined)).await;
+    assert_eq!(now.body["due_now"]["amount_minor"].as_i64(), Some(payment.1));
+    // Somebody who looks again meanwhile is shown the same.
+    let again = s.call(&token, "", "POST", "/v1/me/memberships/quote", Some(quote(None))).await;
+    assert_eq!((again.status, &again.body["due_now"], s.waits(iris).await), (200, &now.body["due_now"], 1), "{}", again.body);
 
     let (eve, token) = s.member("Eve").await;
     let mut ask = s.ask();
     ask["starts_on"] = json!(next);
     let joined = s.call(&token, "a", "POST", "/v1/me/memberships", Some(ask)).await;
-    assert_eq!((joined.status, &joined.body["pay_url"], s.has(eve).await), (201, &Value::Null, (1, 0, 0)), "{}", joined.body);
+    assert_eq!(
+        (joined.status, joined.body["state"].as_str(), &joined.body["pay_url"], s.has(eve).await),
+        (201, Some("pending"), &Value::Null, (1, 0, 0)),
+        "{}",
+        joined.body
+    );
     s.w.sound().await;
 }
 
@@ -354,12 +802,12 @@ async fn the_page_knows_the_way_back_and_only_for_its_own_link(pool: PgPool) {
     let (iris, token) = s.member("Iris").await;
     let joined = s.join(&token, "a").await;
     let url = joined.body["pay_url"].as_str().unwrap();
-    assert_eq!(s.link("way-back", url).await, json!({ "url": BACK }));
-    assert_eq!(s.link("way-back", "https://harbor.example.com/pay#something-else").await, json!({ "url": null }));
+    assert_eq!(s.link("way-back", url).await, json!({ "url": BACK, "buys": "One Club" }));
+    assert_eq!(s.link("way-back", "https://harbor.example.com/pay#something-else").await, json!({ "url": null, "buys": null }));
     // A link that staff send has none.
     let account: Uuid = sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1").bind(iris).fetch_one(&s.w.pool).await.unwrap();
     let sent = s.w.done("POST", &format!("/v1/billing/accounts/{account}/pay-link"), json!({ "kind": "card" })).await;
-    assert_eq!(s.link("way-back", sent["url"].as_str().unwrap()).await, json!({ "url": null }));
+    assert_eq!(s.link("way-back", sent["url"].as_str().unwrap()).await, json!({ "url": null, "buys": null }));
 
     let store = json!({ "club_id": s.w.club, "purpose": "store_method", "return_url": BACK });
     let store = s.call(&token, "b", "POST", "/v1/me/payment-pages", Some(store)).await;

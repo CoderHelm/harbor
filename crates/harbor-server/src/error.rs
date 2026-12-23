@@ -27,6 +27,8 @@ pub enum Error {
     Broken(anyhow::Error),
 }
 
+const BUSY: &str = "Somebody is working on this right now. Nothing was changed. Try again in a moment.";
+
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// What came with a request, for handlers that look at the caller's permission before they say what is wrong with it.
@@ -74,6 +76,10 @@ impl Error {
             None,
         )
     }
+    /// Nothing is wrong with what was asked. The same may work in a moment.
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Error::Told(p) if p.detail == BUSY)
+    }
     pub fn key_reused() -> Self {
         told(StatusCode::UNPROCESSABLE_ENTITY, "key_reused", "This Idempotency-Key was used for a different request.", None)
     }
@@ -93,7 +99,7 @@ impl From<sqlx::Error> for Error {
         // The database's own guard, whichever change ran into it.
         match e.as_database_error().and_then(|d| d.code()).as_deref() {
             Some("HB001") => return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first."),
-            Some("55P03") => return Error::conflict("Somebody is working on this right now. Nothing was changed. Try again in a moment."),
+            Some("55P03") => return Error::conflict(BUSY),
             _ => {}
         }
         match e.as_database_error().and_then(|d| d.constraint()) {

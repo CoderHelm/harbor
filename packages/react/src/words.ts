@@ -80,7 +80,7 @@ export const english = {
   price: (amount: string, every: string) => `${amount} ${every}`,
   coversLabel: "Covers",
   state: "Standing",
-  states: { active: "Active", frozen: "Frozen", pending: "Not started", ended: "Ended" } as Record<string, string>,
+  states: { active: "Active", frozen: "Frozen", pending: "Not started", waiting: "Waiting for the first payment", ended: "Ended" } as Record<string, string>,
   since: (day: string) => `Since ${day}`,
   starts: (day: string) => `Starts ${day}`,
   ends: (day: string) => `Ends ${day}`,

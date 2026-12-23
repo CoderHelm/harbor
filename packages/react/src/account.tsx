@@ -187,7 +187,7 @@ function Memberships() {
 
 function One({ m }: { m: Schemas["MyMembership"] }) {
   const { words, write, parts } = useInside();
-  const options = useMembershipOptions(m.pays ? m.id : undefined).data;
+  const options = useMembershipOptions(m.pays && m.state !== "waiting" ? m.id : undefined).data;
   const [open, setOpen] = useState<"freeze" | "cancel" | null>(null);
   const [saved, setSaved] = useState(false);
   const close = (done = false) => (setOpen(null), setSaved(done));
@@ -206,8 +206,8 @@ function One({ m }: { m: Schemas["MyMembership"] }) {
           [words.plan, m.price ? `${m.plan}, ${words.price(write.money(m.price), words.cadence(m.billing_cadence))}` : m.plan],
           [words.club, m.club],
           m.covers.length > 1 && [words.coversLabel, write.list(m.covers)],
-          [words.state, <>{standing}<Quiet>{m.state === "pending" ? words.starts(write.day(m.starts_on)) : words.since(write.day(m.starts_on))}</Quiet></>],
-          m.pays && [words.commitmentUntil, <>{m.commitment_ends_on && Date.parse(m.commitment_ends_on) > Date.now() ? words.until(write.day(m.commitment_ends_on)) : words.noCommitment}{m.notice_days != null && <Quiet>{words.notice(m.notice_days)}</Quiet>}</>],
+          [words.state, <>{standing}<Quiet>{m.state === "pending" || m.state === "waiting" ? words.starts(write.day(m.starts_on)) : words.since(write.day(m.starts_on))}</Quiet></>],
+          m.pays && m.state !== "waiting" && [words.commitmentUntil, <>{m.commitment_ends_on && Date.parse(m.commitment_ends_on) > Date.now() ? words.until(write.day(m.commitment_ends_on)) : words.noCommitment}{m.notice_days != null && <Quiet>{words.notice(m.notice_days)}</Quiet>}</>],
           options?.note && [words.leave, options.note],
         ]}
       />

@@ -15,6 +15,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
+use crate::developer::waiting::{self, WaitingMembership};
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -321,6 +322,8 @@ pub struct Person {
     pub household: Vec<HouseholdPerson>,
     pub relationships: Vec<Relation>,
     pub memberships: Vec<Membership>,
+    /// Bought online and not paid yet, so not begun. None of them counts as a membership.
+    pub waiting: Vec<WaitingMembership>,
     pub accounts: Vec<Account>,
     pub notes: Vec<Note>,
     pub old_ids: Vec<OldId>,
@@ -443,8 +446,9 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let old_ids: Vec<OldId> =
         sqlx::query_as("SELECT system, value FROM people.person_external_ref WHERE person_id = $1 ORDER BY system, value").bind(id).fetch_all(&mut *db).await?;
     let flags = flags(&profile, &memberships, &accounts, &relationships, Utc::now().date_naive());
+    let waiting = waiting::of_person(&mut db, id, mine.as_deref()).await?;
     let version = profile.version;
-    let person = Person { profile, flags, contacts, household, relationships, memberships, accounts, notes, old_ids };
+    let person = Person { profile, flags, contacts, household, relationships, memberships, waiting, accounts, notes, old_ids };
     Ok(([(header::ETAG, change::etag(version)?)], Json(person)).into_response())
 }
 

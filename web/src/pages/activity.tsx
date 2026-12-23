@@ -27,6 +27,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "export.started": return "Took a copy of everything";
     case "update.asked": return `Asked for the update to ${after.version}`;
     case "membership.joined": return `Sold ${after.plan ?? "a membership"} to`;
+    case "membership.waiting": return own ? `Began to buy ${after.plan} online` : `Began to sell ${after.plan} online to`;
+    case "membership.taken_back": return own ? `Took back ${after.plan}, which was not paid` : `Took back an unpaid ${after.plan} of`;
     case "membership.changed": return "Changed the membership of";
     case "membership.change_undone": return "Took back a change for";
     case "membership.state_changed": return `Membership ${String(after.state) === "frozen" ? "frozen" : after.state === "ended" ? "ended" : "active"} for`;

@@ -17,6 +17,7 @@ pub mod parts;
 pub mod public;
 pub mod sample;
 pub mod signed_in;
+pub mod waiting;
 
 use sqlx::PgPool;
 use utoipa_axum::router::OpenApiRouter;

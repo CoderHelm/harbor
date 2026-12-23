@@ -77,7 +77,9 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 
 | Type | When |
 | --- | --- |
-| `membership.joined` | One was sold |
+| `membership.waiting` | Somebody bought one online, and its first payment has not arrived. There is no membership yet. `subject` has the id it will have |
+| `membership.taken_back` | Its page to pay was over without a payment, or it could not begin |
+| `membership.joined` | One was sold, or the first payment of one that was bought online has arrived |
 | `membership.change_made` | A change was made or planned. `data` has its `kind` and `effective_on` |
 | `membership.change_applied` | Its day came |
 | `membership.change_undone`, `membership.change_passed_over` | It was undone, or the membership had ended by then |

@@ -1,7 +1,8 @@
 //! Joining and paying on a club's own site, with the club's own memberships and bills.
 //!
-//! Joining writes the membership, its first bill and the link to pay it with in one transaction, so
-//! there is never one without the others. The bill is made by the functions of the monthly run and
+//! What costs something now begins when that is paid, as `waiting` says. What costs nothing now
+//! begins at once. Either way the membership and its first bill are written in one transaction, so
+//! there is never one without the other. The bill is made by the functions of the monthly run and
 //! saves the days it is for, so a run never bills them again. Paying goes over the same page as a
 //! link that staff send. See `billing::pay_links` for why nobody pays there twice.
 
@@ -9,22 +10,24 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
-use chrono::NaiveDate;
+use chrono::{NaiveDate, Utc};
 use serde::Serialize;
-use serde_json::json;
-use sqlx::{FromRow, PgConnection};
+use serde_json::{Value, json};
+use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::parts::{Asker, JoinAsk, JoinQuote, JoinedPlan, Later, Money, Page, Parts, PaymentPurpose, PublicPlan, Receipt, not_ready};
+use super::waiting::{self, Waiting};
 use crate::app::App;
 use crate::auth;
 use crate::billing::invoices::{self, Line, New, Payer, hold};
 use crate::billing::owed::{self, Since, month_of};
+use crate::billing::settings::Club;
 use crate::billing::{pay_links, payments, runs, settings, stops};
-use crate::change::{audit, event};
+use crate::change::{Secret, audit, event};
 use crate::error::{Error, Result};
-use crate::memberships::join::{self, NewMembership, Quote};
+use crate::memberships::join::{self, NewMembership, Quote, Ready};
 use crate::moving_payments::links::LinkSecret;
 
 /// What a club sells to people who are not at the desk. Only the club decides that, plan by plan.
@@ -49,8 +52,8 @@ impl Billed {
         Self { shelf }
     }
 
-    /// Writes the membership and its first bill. A quote does the same and undoes it, so it always says what joining costs.
-    async fn sell(&self, tx: &mut PgConnection, by: &Asker<'_>, ask: &JoinAsk) -> Result<Sold> {
+    /// Works out what somebody buys. The payer and the people are held from here on, so that two tabs cannot buy it twice.
+    async fn order(&self, tx: &mut PgConnection, by: &Asker<'_>, ask: &JoinAsk) -> Result<Order> {
         let club = settings::club(tx, ask.club_id).await?;
         let starts_on = ask.starts_on.unwrap_or(club.today);
         let plans = self.shelf.on_sale(tx, club.id, starts_on).await?;
@@ -76,41 +79,57 @@ impl Billed {
             return Err(Error::conflict("The price of this plan has just changed. Look at it again before you join."));
         }
         let payer = hold(tx, ready.account_id).await?;
-        // Held until the end, so that two tabs cannot join the same person twice.
-        sqlx::query("SELECT 1 FROM people.person WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE").bind(&people).execute(&mut *tx).await?;
+        let led_back = waiting::same(tx, &payer, ask).await?;
         no_other(tx, ask.plan_id, &people, starts_on).await?;
-        may_pay(tx, &payer).await?;
-
-        let quote = ready.quote.clone();
-        let joined = Box::pin(join::save(tx, by.actor, ready, &new)).await?;
-        stops::here().await;
-        let month = month_of(starts_on).0;
-        let rates = settings::rates(tx, club.id, month).await?;
-        let owed = Box::pin(owed::owed(tx, club.id, month, Since::LastBilled, Some(&[joined.id]))).await?;
-        let parts = Box::pin(runs::parts(tx, &club, &owed)).await?;
-        if parts.iter().any(|(account, _)| *account != payer.id) {
-            return Err(Error::conflict("This plan cannot be joined online. Ask the club."));
+        if led_back.is_none() {
+            may_pay(tx, &payer).await?;
         }
-        let lines: Vec<Line> = parts.into_iter().map(|p| p.1).collect();
-        let with_tax = club.settings.prices_include_tax;
-        let then = lines.first().map_or(quote.price_minor, |l| invoices::price(&[(quote.price_minor, l.tax_category.as_str())], &rates, with_tax).total());
-        let mut due = 0;
-        // A run bills what begins in a later month.
-        if month <= month_of(club.today).0 {
-            for o in &owed {
-                owed::billed(tx, o, &club, &rates).await?;
-            }
-            stops::here().await;
-            if invoices::priced(&lines, &rates, with_tax).total() != 0 {
-                let days = lines.iter().filter_map(|l| l.period);
-                let period = days.clone().map(|d| d.0).min().zip(days.map(|d| d.1).max());
-                let bill = New { lines, due_on: Some(club.today), period, run_id: None, taxed_on: month, actor: by.actor };
-                due = Box::pin(invoices::issue(tx, &club, &payer, bill)).await?.open;
-                stops::here().await;
-            }
-        }
-        Ok(Sold { membership: joined.id, state: joined.state, quote, payer, due, then })
+        Ok(Order { club, new, ready, payer, led_back })
     }
+}
+
+/// What somebody buys, before anything is written.
+struct Order {
+    club: Club,
+    new: NewMembership,
+    ready: Ready,
+    payer: Payer,
+    /// The same purchase, begun before and not paid yet.
+    led_back: Option<Waiting>,
+}
+
+/// Writes the membership under this id, and its first bill. A quote does the same and undoes it, so it always says what joining costs.
+pub(super) async fn write(tx: &mut PgConnection, actor: &Value, id: Uuid, club: &Club, payer: &Payer, ready: Ready, new: &NewMembership) -> Result<Sold> {
+    let quote = ready.quote.clone();
+    let joined = Box::pin(join::save(tx, actor, id, ready, new)).await?;
+    stops::here().await;
+    let month = month_of(quote.starts_on).0;
+    let rates = settings::rates(tx, club.id, month).await?;
+    let owed = Box::pin(owed::owed(tx, club.id, month, Since::LastBilled, Some(&[id]))).await?;
+    let parts = Box::pin(runs::parts(tx, club, &owed)).await?;
+    if parts.iter().any(|(account, _)| *account != payer.id) {
+        return Err(Error::conflict("This plan cannot be joined online. Ask the club."));
+    }
+    let lines: Vec<Line> = parts.into_iter().map(|p| p.1).collect();
+    let with_tax = club.settings.prices_include_tax;
+    let then = lines.first().map_or(quote.price_minor, |l| invoices::price(&[(quote.price_minor, l.tax_category.as_str())], &rates, with_tax).total());
+    let (mut due, mut bill) = (0, None);
+    // A run bills what begins in a later month.
+    if month <= month_of(club.today).0 {
+        for o in &owed {
+            owed::billed(tx, o, club, &rates).await?;
+        }
+        stops::here().await;
+        if invoices::priced(&lines, &rates, with_tax).total() != 0 {
+            let days = lines.iter().filter_map(|l| l.period);
+            let period = days.clone().map(|d| d.0).min().zip(days.map(|d| d.1).max());
+            let new = New { lines, due_on: Some(club.today), period, run_id: None, taxed_on: month, actor };
+            let made = Box::pin(invoices::issue(tx, club, payer, new)).await?;
+            (due, bill) = (made.open, Some(made.id));
+            stops::here().await;
+        }
+    }
+    Ok(Sold { state: joined.state, quote, bill, due, then })
 }
 
 impl Default for Billed {
@@ -119,11 +138,10 @@ impl Default for Billed {
     }
 }
 
-struct Sold {
-    membership: Uuid,
+pub(super) struct Sold {
     state: String,
     quote: Quote,
-    payer: Payer,
+    pub(super) bill: Option<Uuid>,
     /// What is left to pay of the first bill, with tax and less the credit they had.
     due: i64,
     /// What a whole period costs, with tax.
@@ -132,19 +150,24 @@ struct Sold {
 
 /// Staff wrote down why somebody is blocked, and that is not for the member's eyes.
 async fn may_buy(db: &mut PgConnection, club: Uuid, people: &[Uuid]) -> Result<()> {
-    let blocked: bool = sqlx::query_scalar(
+    if blocked(db, club, people).await? { Err(Error::conflict("Please talk to the club before you join.")) } else { Ok(()) }
+}
+
+pub(super) async fn blocked(db: &mut PgConnection, club: Uuid, people: &[Uuid]) -> Result<bool> {
+    Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM people.block b JOIN platform.club c ON c.id = $2 WHERE b.person_id = ANY($1) AND 'buy' = ANY(b.scope) AND b.lifted_at IS NULL
            AND (b.club_id IS NULL OR b.club_id = c.id) AND b.starts_on <= (now() AT TIME ZONE c.time_zone)::date AND (b.ends_on IS NULL OR b.ends_on >= (now() AT TIME ZONE c.time_zone)::date))",
     )
     .bind(people)
     .bind(club)
     .fetch_one(db)
-    .await?;
-    if blocked { Err(Error::conflict("Please talk to the club before you join.")) } else { Ok(()) }
+    .await?)
 }
 
 /// The same plan twice would be paid twice.
-async fn no_other(db: &mut PgConnection, plan: Uuid, people: &[Uuid], on: NaiveDate) -> Result<()> {
+pub(super) async fn no_other(db: &mut PgConnection, plan: Uuid, people: &[Uuid], on: NaiveDate) -> Result<()> {
+    // Held until the end, whoever pays for them.
+    sqlx::query("SELECT 1 FROM people.person WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE").bind(people).execute(&mut *db).await?;
     let name: Option<String> = sqlx::query_scalar(
         "SELECT p.first_name FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN people.person p ON p.id = mp.person_id
          WHERE mp.person_id = ANY($1) AND m.plan_id = $2 AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= $3) AND (mp.ends_on IS NULL OR mp.ends_on >= $3)
@@ -175,8 +198,8 @@ async fn may_pay(tx: &mut PgConnection, payer: &Payer) -> Result<()> {
 }
 
 /// Makes a link to Harbor's own page to pay or to store a way to pay, and remembers where the payer came from.
-async fn page(tx: &mut PgConnection, by: &Asker<'_>, payer: &Payer, purpose: PaymentPurpose, return_url: &str) -> Result<Page> {
-    let harbor = by.harbor.ok_or_else(|| Error::conflict("This Harbor was not told its own address, so it cannot send you to a page to pay on."))?;
+async fn page(tx: &mut PgConnection, by: &Asker<'_>, payer: &Payer, purpose: PaymentPurpose, return_url: &str, buys: Option<Uuid>) -> Result<Page> {
+    let harbor = at_home(by)?;
     let stopped: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.club_settings WHERE club_id = $1 AND pages_stopped_until > now())")
         .bind(payer.club_id)
         .fetch_one(&mut *tx)
@@ -206,7 +229,7 @@ async fn page(tx: &mut PgConnection, by: &Asker<'_>, payer: &Payer, purpose: Pay
     .bind(by.actor)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO members.way_back (link_id, url) VALUES ($1, $2)").bind(id).bind(return_url).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO members.way_back (link_id, url, waiting_id) VALUES ($1, $2, $3)").bind(id).bind(return_url).bind(buys).execute(&mut *tx).await?;
     let mut after = json!({ "kind": kind });
     if purpose == PaymentPurpose::Pay {
         after["amount_minor"] = json!(pay_links::shown(tx, id, payer).await?.amount_minor);
@@ -214,7 +237,25 @@ async fn page(tx: &mut PgConnection, by: &Asker<'_>, payer: &Payer, purpose: Pay
     }
     audit(tx, by.actor, action, ("account", payer.id), payer.person_id, None, Some(after)).await?;
     event(tx, by.actor, action, ("account", payer.id), 1, json!({})).await?;
-    Ok(Page { url: format!("{harbor}/pay#{secret}") })
+    Ok(Page { url: Secret(format!("{harbor}/pay#{secret}")), link: Some(id) })
+}
+
+fn at_home<'a>(by: &Asker<'a>) -> Result<&'a str> {
+    by.harbor.ok_or_else(|| Error::conflict("This Harbor was not told its own address, so it cannot send you to a page to pay on."))
+}
+
+/// Leads whoever begins the same purchase again to the page they have already.
+async fn lead_back(tx: &mut PgConnection, by: &Asker<'_>, w: &Waiting, return_url: &str) -> Result<JoinedPlan> {
+    let link = waiting::link_of(tx, w.id).await?;
+    let url = waiting::link_again(tx, by.person, link, at_home(by)?, Some(return_url)).await?;
+    Ok(JoinedPlan { membership_id: w.id, state: w.state.clone(), starts_on: w.starts_on, pay_url: Some(url), link: Some(link) })
+}
+
+/// The account somebody pays a club with, when they have one already.
+async fn account_at(db: &mut PgConnection, person: Uuid, club: Uuid) -> Result<Option<Uuid>> {
+    let sql =
+        "SELECT a.id FROM billing.account a JOIN platform.club c ON c.id = a.club_id AND c.currency = a.currency WHERE a.person_id = $1 AND a.club_id = $2";
+    Ok(sqlx::query_scalar(sql).bind(person).bind(club).fetch_optional(db).await?)
 }
 
 #[derive(FromRow)]
@@ -241,7 +282,8 @@ impl Parts for Billed {
 
     fn quote<'a>(&'a self, db: &'a mut PgConnection, by: Asker<'a>, ask: &'a JoinAsk) -> Later<'a, JoinQuote> {
         Box::pin(async move {
-            let Sold { quote: q, due, then, .. } = self.sell(db, &by, ask).await?;
+            let o = self.order(db, &by, ask).await?;
+            let Sold { quote: q, due, then, .. } = write(db, by.actor, Uuid::now_v7(), &o.club, &o.payer, o.ready, &o.new).await?;
             let money = |amount_minor| Money { amount_minor, currency: q.currency.clone() };
             Ok(JoinQuote {
                 due_now: money(due),
@@ -258,10 +300,49 @@ impl Parts for Billed {
 
     fn join<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, ask: &'a JoinAsk, return_url: &'a str) -> Later<'a, JoinedPlan> {
         Box::pin(async move {
-            let sold = self.sell(tx, &by, ask).await?;
-            let pay_url = if sold.due > 0 { Some(page(tx, &by, &sold.payer, PaymentPurpose::Pay, return_url).await?.url) } else { None };
+            // Somebody who is back finds the page they have, also when the club has changed the plan since.
+            if let Some(account) = account_at(tx, by.person, ask.club_id).await? {
+                let payer = hold(tx, account).await?;
+                if let Some(w) = waiting::same(tx, &payer, ask).await? {
+                    return lead_back(tx, &by, &w, return_url).await;
+                }
+            }
+            let o = self.order(tx, &by, ask).await?;
+            if let Some(w) = &o.led_back {
+                return lead_back(tx, &by, w, return_url).await;
+            }
+            let id = Uuid::now_v7();
+            let mut inner = tx.begin().await?;
+            let sold = write(&mut inner, by.actor, id, &o.club, &o.payer, o.ready, &o.new).await?;
+            if sold.due <= 0 {
+                inner.commit().await?;
+                stops::here().await;
+                return Ok(JoinedPlan { membership_id: id, state: sold.state, starts_on: sold.quote.starts_on, pay_url: None, link: None });
+            }
+            // It showed what is due. Nothing of it stays before that is paid.
+            inner.rollback().await?;
             stops::here().await;
-            Ok(JoinedPlan { membership_id: sold.membership, state: sold.state, starts_on: sold.quote.starts_on, pay_url })
+            let w = Waiting {
+                id,
+                account_id: o.payer.id,
+                club_id: ask.club_id,
+                plan_id: ask.plan_id,
+                plan: sold.quote.plan,
+                children: ask.children.clone(),
+                starts_on: sold.quote.starts_on,
+                price_minor: sold.quote.price_minor,
+                due_minor: sold.due,
+                currency: sold.quote.currency,
+                state: "waiting".into(),
+                payment_id: None,
+                made_by: by.actor.clone(),
+                expires_at: Utc::now(),
+            };
+            waiting::begin(tx, &o.payer, &w).await?;
+            stops::here().await;
+            let page = page(tx, &by, &o.payer, PaymentPurpose::Pay, return_url, Some(id)).await?;
+            stops::here().await;
+            Ok(JoinedPlan { membership_id: id, state: w.state, starts_on: w.starts_on, pay_url: Some(page.url), link: page.link })
         })
     }
 
@@ -294,14 +375,7 @@ impl Parts for Billed {
 
     fn payment_page<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, club: Uuid, purpose: PaymentPurpose, return_url: &'a str) -> Later<'a, Page> {
         Box::pin(async move {
-            let account: Option<Uuid> = sqlx::query_scalar(
-                "SELECT a.id FROM billing.account a JOIN platform.club c ON c.id = a.club_id AND c.currency = a.currency WHERE a.person_id = $1 AND a.club_id = $2",
-            )
-            .bind(by.person)
-            .bind(club)
-            .fetch_optional(&mut *tx)
-            .await?;
-            let account = account.ok_or_else(|| Error::conflict("You pay for nothing at this club."))?;
+            let account = account_at(tx, by.person, club).await?.ok_or_else(|| Error::conflict("You pay for nothing at this club."))?;
             let payer = hold(tx, account).await?;
             if purpose == PaymentPurpose::Pay {
                 if !payments::may_charge(tx, account).await? {
@@ -311,7 +385,7 @@ impl Parts for Billed {
                     return Err(Error::conflict("Nothing is due, so there is nothing to pay."));
                 }
             }
-            page(tx, &by, &payer, purpose, return_url).await
+            page(tx, &by, &payer, purpose, return_url, None).await
         })
     }
 }
@@ -322,14 +396,20 @@ pub struct WayBack {
     /// The page of the club's own site. Null for a link that staff sent, and for one that does not work.
     #[schema(example = "https://www.example.com/account")]
     pub url: Option<String>,
+    /// The plan that is bought with the link. Null for a link to pay what is owed.
+    pub buys: Option<String>,
 }
 
 /// Read where to send a payer after the page behind a link. Whoever has the link needs no sign in.
 #[utoipa::path(post, path = "/v1/method-links/way-back", operation_id = "readWayBack", tag = "Moving payments", request_body = LinkSecret, responses((status = 200, body = WayBack)))]
 pub async fn way_back(State(app): State<App>, Json(body): Json<LinkSecret>) -> Result<Json<WayBack>> {
-    let url = sqlx::query_scalar("SELECT w.url FROM members.way_back w JOIN billing.method_link l ON l.id = w.link_id WHERE l.secret_hash = $1")
+    let found: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT b.url, p.name FROM members.way_back b JOIN billing.method_link l ON l.id = b.link_id LEFT JOIN members.waiting_membership w ON w.id = b.waiting_id
+         LEFT JOIN catalog.plan p ON p.id = w.plan_id WHERE l.secret_hash = $1",
+    )
         .bind(auth::hash(&body.secret))
         .fetch_optional(&app.pool)
         .await?;
-    Ok(Json(WayBack { url }))
+    let (url, buys) = found.unzip();
+    Ok(Json(WayBack { url, buys: buys.flatten() }))
 }

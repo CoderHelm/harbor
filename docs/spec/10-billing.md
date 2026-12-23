@@ -292,6 +292,7 @@ Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Who
 - Before a club or some of its payers go to another system, every page is closed and none is opened for two hours. They cannot go while one is not certain to have ended.
 - Staff who take cash or a gift card while a page is open are told so, and Harbor closes the page first. They can say that the money is taken as well.
 - Should a notice still come after the page was given up, it counts. The part that is not owed any more becomes credit, and it is listed that day. The same is true when one page is paid twice: the second payment is recorded on its own and listed to be given back.
+- A link that somebody got by joining online asks for the first payment of that membership and for nothing else. The membership begins with the payment, and is taken back when the page has ended without one. See [Joining and paying](11-developers.md#joining-and-paying).
 - A link opened after everything is paid says so and starts nothing.
 - No link is made for a payer whom another system still charges.
 

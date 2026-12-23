@@ -195,7 +195,7 @@ const FREE: &[&str] = &[
 /// Names that sound like a secret and are none: codes a club gives its own accounts and taxes, and addresses that need signing in.
 const NO_SECRET: &[(&str, &str)] = &[
     ("Export", "url"),
-    // Where a member pays. A repeat gets the same page again, so nobody pays on two.
+    // Where a member pays. Harbor keeps only the id of the link, and a repeat gets another one to the same page.
     ("JoinedPlan", "pay_url"),
     ("Page", "url"),
     // The answer with a member's tokens is never kept.

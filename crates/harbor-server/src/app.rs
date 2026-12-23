@@ -152,6 +152,9 @@ impl App {
                 if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
                     tracing::error!(error = %e, "could not follow the pages payers have open");
                 }
+                if let Err(e) = Box::pin(developer::waiting::sweep(self)).await {
+                    tracing::error!(error = %e, "could not take back what nobody paid for");
+                }
                 Box::pin(feeds::look(self)).await?
             }
             Job::Memberships => {

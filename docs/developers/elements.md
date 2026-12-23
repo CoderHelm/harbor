@@ -35,14 +35,14 @@ Every element also takes `className`.
 
 ## Plans
 
-`<Plans />` lists the plans with prices. Join opens the terms and what is due now, and then goes to the payment provider's own page. Card details are never typed in your site or in Harbor.
+`<Plans />` lists the plans with prices. Join opens the terms and what is due now, and then goes to the payment provider's own page. Card details are never typed in your site or in Harbor. The membership begins when the payment has arrived. Until then `<Account />` shows it as waiting for the first payment, and joining again leads back to the same page. Without a payment it is taken back, and nothing is owed.
 
 | Option | |
 |---|---|
 | `level` | The heading level of the names: 2 or 3 |
 | `returnUrl` | Where to come back to after paying, on one of your origins. This page when left out |
 | `choose` | Your own order or choice: `choose={(plans) => plans.slice(0, 3)}` |
-| `onJoined` | Told when somebody has joined |
+| `onJoined` | Told when somebody has joined. The `state` is `waiting` when a payment is still to come |
 
 `<JoinButton planId="..." />` joins one plan, and takes `returnUrl` and `onJoined` too.
 
