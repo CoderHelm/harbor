@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { date, month, today, weekdayDate } from "../format";
+import { useToday } from "../club";
+import { date, month, weekdayDate } from "../format";
 import { IconButton } from "./button";
 import { addDays, addMonths, readDate, weekdayOf } from "./dates";
 import { Labelled } from "./field";
@@ -12,10 +13,11 @@ const refuse = (day: string, { min, max, why }: Limits) => (min && day < min ? `
  * A day, typed the way people say it, or picked from a calendar. In a form, `name` sends it as 2030-01-31.
  * `known` is for days people know by heart, such as a birth date: no calendar, and it lies in the past.
  */
-export function DateField({ label, hint, error, optional, name, value, start, onChange, known, quick = [], from = today(), ...limits }: Limits & {
+export function DateField({ label, hint, error, optional, name, value, start, onChange, known, quick = [], from: given, ...limits }: Limits & {
   label: ReactNode; hint?: ReactNode; error?: string; optional?: boolean; name?: string; value?: string | null; /** What it holds at first, in a form that keeps its own values. */ start?: string | null;
-  onChange?: (day: string | null) => void; known?: boolean; quick?: { name: string; day: string }[]; /** The club's today. */ from?: string;
+  onChange?: (day: string | null) => void; known?: boolean; quick?: { name: string; day: string }[]; /** Today at the club it is about, when that is another than the one chosen at the top. */ from?: string;
 }) {
+  const here = useToday(), from = given ?? here;
   const [own, setOwn] = useState<string | null>(start ?? null);
   const day = value === undefined ? own : value;
   const [text, setText] = useState(day ? date(day) : "");

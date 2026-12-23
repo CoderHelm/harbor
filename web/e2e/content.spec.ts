@@ -30,6 +30,19 @@ test("a page is written beside its preview, published, changed and brought back"
   await text.pressSequentially("Lanes by lamplight until ten.");
   await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("Lanes by lamplight until ten.");
   await saved();
+
+  // Only a link that leads to a page is taken.
+  await page.getByRole("button", { name: "Link", exact: true }).click();
+  const linking = page.getByRole("dialog");
+  for (const bad of ["javascript:alert(1)", "//example.com", "/\\example.com"]) {
+    await linking.getByLabel("Address").fill(bad);
+    await linking.getByRole("button", { name: "Add link" }).click();
+    await expect(linking).toContainText("Write a web address");
+  }
+  await linking.getByLabel("Address").fill("example.com/lanes");
+  await linking.getByRole("button", { name: "Add link" }).click();
+  await expect(text.getByRole("link", { name: "example.com/lanes" })).toHaveAttribute("href", "https://example.com/lanes");
+  await saved();
   await page.getByRole("button", { name: "Publish" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
   await expect(page.locator(".top")).toContainText("live");
@@ -143,6 +156,8 @@ test("an image is described before it is added", async () => {
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAEklEQVR4nGP4z8CAB+GTG8HSALfKY52fTcuYAAAAAElFTkSuQmCC", "base64");
   await page.locator("input[type=file]").setInputFiles({ name: "IMG_2041.png", mimeType: "image/png", buffer: png });
   const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("canvas.sending")).toBeVisible();
+  expect(await dialog.locator("canvas.sending").evaluate((c: HTMLCanvasElement) => [c.width, c.height, c.getContext("2d")!.getImageData(5, 5, 1, 1).data[3]])).toEqual([10, 10, 255]);
   await dialog.getByRole("button", { name: "Add image" }).click();
   await expect(dialog).toContainText("Say in a few words what it shows.");
   await dialog.getByLabel("What it shows").fill("A red lane marker");

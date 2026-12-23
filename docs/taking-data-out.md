@@ -1,3 +1,8 @@
+---
+who: Administrator, or a role that may take a copy of everything
+also: export download copy leave csv zip lock in
+---
+
 # Taking your data out
 
 Harbor writes your clubs, people, families, plans, memberships, balances and notes into the same plain files it reads. There is no form to fill in and nobody to ask.

@@ -22,6 +22,7 @@ use crate::change::{self, Answer, Begin, audit, event, expected_version};
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::{self, Counts, Delivery, Import, LoadChoice};
+use crate::memberships::today_in;
 
 /// Where a club's own programs put deliveries: `incoming/<source>/<any name>/`, with `ready.json` last.
 const INCOMING: &str = "incoming/";
@@ -59,7 +60,7 @@ pub async fn recipe(app: &App, batch: Uuid, folder: &Folder) -> Result<Option<br
     let tables = bring::read(folder).map_err(|e| Error::invalid("files", e.0))?;
     let sketches: Vec<bring::Sketch> = tables.iter().map(bring::sketch).collect();
     let Some(recipe) = bring::reuse(&settled, bring::guess(&sketches), &sketches) else { return Ok(None) };
-    let review = bring::review(&sketches, &recipe, Utc::now().date_naive());
+    let review = bring::review(&sketches, &recipe, today_in(&recipe.defaults.time_zone, Utc::now()));
     // A heading or a word nobody has seen before is a question for a person.
     if review.needs.iter().any(|n| n.must) || !review.unknown.is_empty() {
         return Ok(None);

@@ -45,7 +45,7 @@
 .with-pictures tbody th { min-width: 300px; } .with-pictures td:has(> img) { width: 1%; } .whole-name { white-space: nowrap; } .with-pictures td > img { display: block; width: 104px; height: 68px; border-radius: 6px; object-fit: cover; }
 .pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 32px 24px; } .pictures button { display: block; width: 100%; text-align: left; } .pictures img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 8px; background: var(--soft); } .pictures span { display: block; margin-top: 10px; } .pictures button:hover span, .pictures [aria-current] span { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; } .pictures button:focus-visible { outline-offset: 4px; border-radius: 8px; }
 .pictures.small { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; min-height: 120px; } .library { min-height: 50vh; } .aimed { outline: 2px dashed var(--edge); outline-offset: 10px; border-radius: 4px; }
-.whole, .sending { display: block; width: 100%; border-radius: 8px; margin-bottom: 20px; } .sending { max-height: 280px; object-fit: contain; margin: 0; background: var(--soft); } .drawer form + .facts { margin-top: 24px; }
+.whole, .sending:not([hidden]) { display: block; width: 100%; border-radius: 8px; margin-bottom: 20px; } .sending { max-height: 280px; object-fit: contain; margin: 0; background: var(--soft); } .drawer form + .facts { margin-top: 24px; }
 
 /* Publishing */
 .when { display: grid; gap: 2px; min-width: 0; padding: 0; border: 0; } .when legend { padding: 0; color: var(--ink); font-weight: 600; } .when .field { padding: 4px 0 0 28px; }

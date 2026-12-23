@@ -1,8 +1,12 @@
-# Try it on your machine
+---
+time: Most of it is waiting for the first build
+needs: Docker, [Rust](https://rustup.rs) and Node.js 22 or newer
+also: local docker laptop self host developer sandbox dev
+---
 
-Run Harbor with Tidewater, an invented group of clubs, and look around. Nothing leaves your machine.
+# Run it on your machine
 
-You need Docker, [Rust](https://rustup.rs) and Node.js 22 or newer.
+At the end Harbor runs on your own computer with Tidewater, an invented group of clubs, in it. Nothing leaves your machine. To look around without installing anything, use [the demo](start/look-around.md).
 
 ```sh
 git clone https://github.com/CoderHelm/harbor && cd harbor
@@ -25,12 +29,7 @@ export DATABASE_URL=postgres://harbor:harbor@127.0.0.1:54330/harbor
 
 Stop Harbor with `Ctrl C`. Run `./dev` again and what you changed is still there. `./dev reset` throws the local database away and starts fresh.
 
-## Things to try
-
-- Press `Ctrl K` or `Cmd K` and type part of a name.
-- Open a child, and look at who may book, pay and sign for them.
-- Change a birth date, then open **Settings**, then **Activity**, to see who changed what.
-- Under **Settings**, **Move data**, choose **Make a copy** and look inside the zip.
+[Look around the demo](start/look-around.md) is a tour that works here as well, from its second step.
 
 ## Try a move with mistakes in it
 

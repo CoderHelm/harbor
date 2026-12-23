@@ -1,14 +1,19 @@
+---
+also: delete remove stop leave aws
+---
+
 # Uninstalling
 
-[Take a copy](taking-data-out.md) first if you are moving on.
+At the end Harbor is gone from your AWS account, and a last copy of the database is kept, so you can still change your mind.
 
-Then delete the stack, in the CloudFormation console or from a terminal:
+1. [Take a copy of everything](taking-data-out.md) first if you are moving on.
+2. Delete the stack, in the CloudFormation console or from a terminal:
 
-```sh
-npx -y github:CoderHelm/harbor uninstall
-```
+   ```sh
+   npx -y github:CoderHelm/harbor uninstall
+   ```
 
-It asks you to type the name of the install, and does so even with `--yes`.
+The command asks you to type the name of the install, and does so even with `--yes`.
 
 ## What is left
 
