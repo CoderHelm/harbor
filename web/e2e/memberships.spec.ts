@@ -4,7 +4,14 @@ import { test } from "./sign-in";
 
 type Row = { id: string; first_name: string; last_name: string };
 const read = async <T>(page: Page, path: string) => (await page.request.get(path)).json() as Promise<T>;
-const accessible = async (page: Page) => expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+async function accessible(page: Page) {
+  // Right after going somewhere there is nothing on the page yet.
+  await expect(page.locator("main h1").first()).toBeVisible();
+  await expect(page.locator(".loading")).toHaveCount(0);
+  // A list is paler while it is read again.
+  await expect(page.locator(".old")).toHaveCount(0);
+  expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+}
 
 /** Adds something, or fails with what Harbor answered. */
 async function add<T>(page: Page, path: string, data: object) {
@@ -175,8 +182,10 @@ test("a price increase is looked at, one member is left out, and it is planned",
   await box.getByLabel("Reason").fill("Costs went up");
   await box.getByRole("button", { name: "See who it is for" }).click();
   await expect(page.getByRole("heading", { name: "Who pays what" })).toBeVisible();
+  const sum = page.getByText(/will pay more from their next payment/), before = (await sum.textContent())!;
   await page.getByRole("button", { name: /^Leave out/ }).first().click();
   await expect(page.getByRole("button", { name: /^Put back/ })).toHaveCount(1);
+  await expect(sum).not.toHaveText(before);
   await accessible(page);
   await page.getByRole("button", { name: "Plan the increase" }).click();
   await expect(page.getByText(/^Planned, from/)).toBeVisible({ timeout: 30_000 });

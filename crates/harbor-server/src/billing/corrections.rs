@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::invoices::{Fixed, Line, hold};
 use super::owed::{self, Owed};
-use super::runs::{books, dues, payers};
+use super::runs::{Ways, books, dues, payers};
 use super::settings::{Club, Rates};
 use super::stops;
 use crate::app::App;
@@ -213,7 +213,7 @@ pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Cor
     let lives: HashMap<Uuid, &Known> = all.iter().map(|k| (k.membership_id, k)).collect();
     let now: Vec<Owed> = days.iter().filter_map(|d| Some(owed::again(lives.get(&d.membership_id)?, d, &names))).collect();
     let mut costs: HashMap<Uuid, BTreeMap<Key, (i64, Uuid)>> = HashMap::new();
-    for (account, due) in dues(&now, &payers(db, club, &now).await?, &books(db, club.id).await?, club) {
+    for ((account, _), due) in dues(&now, &payers(db, club, &now).await?, &books(db, club.id).await?, &Ways::default(), club) {
         for (_, l) in due.lines {
             let (Some(d), Some(plan)) = (l.days, l.plan_id) else { continue };
             // Booked and taxed the way it was, unless the plan was not on the bill.
@@ -440,8 +440,8 @@ struct Credit {
 const CREDITS: &str = "WITH off AS (
     SELECT n.id, n.account_id, n.credits_id AS invoice_id, n.total_minor, n.issued_on AS given_on, n.created_at, n.reason FROM billing.invoice n WHERE n.kind = 'credit_note' AND n.credits_id IS NOT NULL AND n.account_id = ANY($1)
     UNION ALL
-    SELECT w.id, i.account_id, i.id, sum(s.amount_minor)::bigint, min(s.created_at)::date, min(s.created_at), w.reason
-    FROM billing.write_off w JOIN billing.settlement s ON s.source_id = w.id AND s.kind = 'write_off' JOIN billing.invoice i ON i.id = s.invoice_id WHERE i.account_id = ANY($1) GROUP BY w.id, i.account_id, i.id
+    SELECT w.id, i.account_id, i.id, sum(s.amount_minor)::bigint, (min(s.created_at) AT TIME ZONE c.time_zone)::date, min(s.created_at), w.reason
+    FROM billing.write_off w JOIN billing.settlement s ON s.source_id = w.id AND s.kind = 'write_off' JOIN billing.invoice i ON i.id = s.invoice_id JOIN billing.account a ON a.id = i.account_id JOIN platform.club c ON c.id = a.club_id WHERE i.account_id = ANY($1) GROUP BY w.id, i.account_id, i.id, c.time_zone
   ), gone AS (
     SELECT invoice_id, sum(total_minor) AS gone FROM off GROUP BY 1
   ), on_it AS (

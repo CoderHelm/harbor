@@ -49,7 +49,7 @@ A bill that falls due around the switch may be made by both systems, or by neith
 | **Desk staff are trained and signed in** | Everyone on the list is marked as trained and has signed in |
 | **Going back was rehearsed** | A rehearsal went there and back |
 
-Somebody who may manage settings can press **Go without** and write why. It stays in the activity log. Do not go without the question about payers when real cards are behind it: a card that Harbor has not looked up may not be charged.
+Somebody who may manage settings can press **Go without** and write why. It stays in the activity log. Going without the question about payers does not let Harbor charge anybody: when you press **They are all off**, Harbor looks at every payer again, and refuses until each open one is settled or taken on by name. [Moving payments](payments.md) says how.
 
 ## In the evening
 
@@ -62,6 +62,7 @@ Sit down together and decide to stay or to go back. The list of changes is short
 | This club cannot switch yet. | The page names the question that says no. |
 | The regular imports for this club still run. | Press **Stop the regular updates**. |
 | Harbor and the files do not agree. | Stop, and find out why. You can switch tomorrow. |
+| 3 things about their payments are still to be looked at. | Press **See them**, and [settle each](payments.md#proving-it). |
 | There are 212 payers on the list now, not 210. | Somebody was added. Open the list again, and go through what is new. |
 
 If one member is wrong after the switch, correct them in Harbor. If everybody is wrong in the same way, go back.

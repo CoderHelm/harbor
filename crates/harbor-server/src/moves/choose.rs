@@ -130,7 +130,7 @@ pub fn narrow(checked: &Checked, chosen: &Chosen, out: &mut HashMap<&'static str
                     plans.extend(r.text("plan_id"));
                     clubs.extend(r.text("club_id"));
                 }
-                "payment_methods" if has(&comes, r.text("payer_person_id")) => clubs.extend(r.text("club_id")),
+                "payment_methods" | "invoices" | "payments" if has(&comes, r.text("payer_person_id")) => clubs.extend(r.text("club_id")),
                 "balances" if has(&comes, r.text("person_id")) => clubs.extend(r.text("club_id")),
                 _ => {}
             }
@@ -147,8 +147,8 @@ pub fn narrow(checked: &Checked, chosen: &Chosen, out: &mut HashMap<&'static str
                 "household_members" => has(&households, r.text("household_id")) && has(&comes, r.text("person_id")),
                 "relationships" => has(&comes, r.text("from_person_id")) && has(&comes, r.text("to_person_id")),
                 "memberships" => memberships.contains(r.id.as_str()),
-                "membership_people" | "freezes" => has(&memberships, r.text("membership_id")),
-                "payment_methods" => has(&comes, r.text("payer_person_id")),
+                "membership_people" | "freezes" | "price_changes" => has(&memberships, r.text("membership_id")),
+                "payment_methods" | "invoices" | "payments" => has(&comes, r.text("payer_person_id")),
                 // Classes come for a whole club, never for some of its members.
                 name if classes::kind(name).is_some() => false,
                 _ => has(&comes, r.text("person_id")),
@@ -170,7 +170,8 @@ pub async fn in_harbor(
     leave_out: &[Uuid],
 ) -> Result<std::result::Result<Vec<Comes>, Split>> {
     let ties: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-        "WITH pays AS (SELECT id AS membership_id, account_id FROM memberships.membership UNION SELECT membership_id, account_id FROM billing.split WHERE ends_on IS NULL OR ends_on >= current_date)
+        "WITH pays AS (SELECT id AS membership_id, account_id FROM memberships.membership UNION SELECT s.membership_id, s.account_id FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id
+           WHERE s.ends_on IS NULL OR s.ends_on >= platform.today(m.club_id))
          SELECT p.person_id, a.person_id, 'paid_by' FROM memberships.membership_person p JOIN memberships.membership m ON m.id = p.membership_id
            JOIN pays s ON s.membership_id = m.id JOIN billing.account a ON a.id = s.account_id WHERE a.person_id <> p.person_id AND m.state <> 'ended' AND p.ends_on IS NULL
          UNION SELECT a.person_id, p.person_id, 'pays_for' FROM memberships.membership_person p JOIN memberships.membership m ON m.id = p.membership_id
@@ -179,8 +180,9 @@ pub async fn in_harbor(
            JOIN memberships.membership m ON m.id = membership_id WHERE x.person_id <> y.person_id AND m.state <> 'ended' AND x.ends_on IS NULL AND y.ends_on IS NULL
          UNION SELECT x.person_id, y.person_id, 'same_household' FROM people.household_member x JOIN people.household_member y USING (household_id)
            WHERE x.person_id <> y.person_id AND x.left_on IS NULL AND y.left_on IS NULL
-         UNION SELECT to_person_id, from_person_id, 'looked_after_by' FROM people.relationship WHERE kind IN ('guardian', 'payer') AND (ends_on IS NULL OR ends_on >= current_date)",
+         UNION SELECT to_person_id, from_person_id, 'looked_after_by' FROM people.relationship WHERE kind IN ('guardian', 'payer') AND (ends_on IS NULL OR ends_on >= (SELECT platform.today($1)))",
     )
+    .bind(club)
     .fetch_all(&mut *db)
     .await?;
     let mut links = Vec::with_capacity(ties.len());

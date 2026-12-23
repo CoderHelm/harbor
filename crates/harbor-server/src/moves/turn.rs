@@ -20,8 +20,10 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::{debts, invoices, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
+use crate::db::not_long;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::zip_up;
+use crate::moving_payments::ready::{payers_of, payments_ready};
 use crate::schedule::lock_schedule;
 
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
@@ -199,6 +201,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns"));
     let tx = &mut change.tx;
+    not_long(tx).await?;
     alone(tx, false).await?;
     let about = hold(tx, &caller, "imports.run", id).await?;
     about.preparing()?;
@@ -538,6 +541,7 @@ pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
     let why = super::Why { reason: body.reason.clone() }.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/back"));
     let tx = &mut change.tx;
+    not_long(tx).await?;
     alone(tx, false).await?;
     let about = hold(tx, &caller, "imports.run", id).await?;
     let now = turn(tx, id, at).await?;
@@ -565,6 +569,7 @@ pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
             "Payments are still on their way for {names}{more}. Ask again under Billing, and go back when each has an answer."
         )));
     }
+    joins::forget_due(tx, id, about.club()?, at, now.what == "people").await?;
     let shares = shares::were_told(tx, &about, &now, body.shares.as_deref()).await?;
     // Nobody can change them in Harbor from here on, so the list of changes is complete.
     sqlx::query("UPDATE platform.run_by SET runner = 'there', since = now(), charge_from = NULL, version = version + 1 WHERE id = ANY(SELECT unnest(took) FROM platform.move_turn WHERE id = $1)")
@@ -605,7 +610,7 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
         "WITH ours AS (
            SELECT w.payer, w.person_id, w.name, w.sorted_by, string_agg(DISTINCT CASE WHEN w.own THEN c.name ELSE 'a part of ' || c.name END, ', ') AS plans
            FROM platform.who_pays($2) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id JOIN billing.account own ON own.id = m.account_id
-           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date)
+           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= (SELECT platform.today($2)))
              AND CASE WHEN $4 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $1 AND h.person_id = w.person_id)
                -- Somebody who came earlier may pay a part for a member who comes only now.
                ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = w.person_id AND h.club_id = $2 AND h.ended_at IS NULL)
@@ -614,7 +619,7 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
          elsewhere AS (
            SELECT w.payer, string_agg(DISTINCT CASE WHEN w.own THEN '' ELSE 'a part of ' END || c.name || ' at ' || b.name, ', ') AS stays
            FROM platform.club b CROSS JOIN LATERAL platform.who_pays(b.id) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
-           WHERE b.id <> $2 AND m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND w.payer IN (SELECT payer FROM ours)
+           WHERE b.id <> $2 AND m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= platform.today(b.id)) AND w.payer IN (SELECT payer FROM ours)
              AND platform.runner(b.id, 'payments', w.person_id) = 'there'
            GROUP BY 1)
          SELECT o.payer AS id, o.person_id, (SELECT source_key FROM platform.import_record r WHERE r.source = $3 AND r.file = 'people' AND r.target_id = o.person_id LIMIT 1) AS old_id,
@@ -665,6 +670,7 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
     let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
     let tx = &mut change.tx;
+    not_long(tx).await?;
     alone(tx, false).await?;
     let about = hold(tx, &caller, "billing.write", id).await?;
     let now = turn(tx, id, at).await?;
@@ -693,6 +699,8 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
                 format!("There are {listed} payers on the list now, not {}. Open the list again and go through what is new.", body.payers),
             ));
         }
+        let payers = payers_of(tx, at).await?;
+        payments_ready(tx, about.club()?, payers.as_deref()).await?.or_refuse()?;
         sqlx::query("UPDATE platform.move_turn SET confirmed_by = $2, confirmed_at = now() WHERE id = $1")
             .bind(at)
             .bind(caller.actor())

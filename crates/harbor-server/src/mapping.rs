@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use chrono::NaiveDate;
+use chrono::{DateTime, Utc};
 use harbor_core::bring::{self, FieldKind, Recipe, Review, SUBJECTS, Sketch, Subject};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,6 +18,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::error::{Error, Problem, Result};
 use crate::imports::{Import, fetch};
+use crate::memberships::today_in;
 
 /// What was seen in the files, and whether an earlier answer fits them.
 #[derive(Serialize, Deserialize)]
@@ -95,8 +96,8 @@ pub struct Mapping {
     pub words: BTreeMap<String, Vec<WordChoice>>,
 }
 
-async fn stored(app: &App, id: Uuid) -> Result<(Seen, Recipe, NaiveDate)> {
-    let row = sqlx::query("SELECT sketch, recipe, (created_at AT TIME ZONE 'UTC')::date AS day FROM platform.import_batch WHERE id = $1")
+async fn stored(app: &App, id: Uuid) -> Result<(Seen, Recipe, DateTime<Utc>)> {
+    let row = sqlx::query("SELECT sketch, recipe, created_at FROM platform.import_batch WHERE id = $1")
         .bind(id)
         .fetch_optional(&app.pool)
         .await?
@@ -104,14 +105,19 @@ async fn stored(app: &App, id: Uuid) -> Result<(Seen, Recipe, NaiveDate)> {
     let (Some(sketch), Some(recipe)) = (row.get::<Option<Value>, _>("sketch"), row.get::<Option<Value>, _>("recipe")) else {
         return Err(Error::not_found("mapping"));
     };
-    Ok((serde_json::from_value(sketch)?, serde_json::from_value(recipe)?, row.get("day")))
+    Ok((serde_json::from_value(sketch)?, serde_json::from_value(recipe)?, row.get("created_at")))
+}
+
+/// The files have no day of their own, so it is the day the import was made, where the club is.
+fn look(tables: &[Sketch], recipe: &Recipe, made_at: DateTime<Utc>) -> Review {
+    bring::review(tables, recipe, today_in(&recipe.defaults.time_zone, made_at))
 }
 
 /// What the files hold and what Harbor takes each column to be.
 #[utoipa::path(get, path = "/v1/imports/{id}/mapping", operation_id = "readMapping", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Mapping), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Mapping>> {
     caller.need("imports.run")?;
-    let (seen, recipe, day) = stored(&app, id).await?;
+    let (seen, recipe, made_at) = stored(&app, id).await?;
     let kinds = SUBJECTS.iter().map(|s| TableKind {
         subject: s.subject,
         label: s.label.into(),
@@ -120,7 +126,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     });
     let words = ["status", "state", "cadence", "family_role"]
         .map(|f| (f.to_string(), bring::choices(f).iter().map(|c| WordChoice { value: c.0.into(), label: c.1.into() }).collect()));
-    let review = bring::review(&seen.tables, &recipe, day);
+    let review = look(&seen.tables, &recipe, made_at);
     Ok(Json(Mapping { recipe, remembered: seen.remembered, review, kinds: kinds.collect(), words: words.into(), tables: seen.tables }))
 }
 
@@ -146,18 +152,18 @@ fn sound(recipe: &Recipe, tables: &[Sketch]) -> Result<()> {
 #[utoipa::path(post, path = "/v1/imports/{id}/mapping/try", operation_id = "tryMapping", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Recipe, responses((status = 200, body = Review), (status = 422, body = Problem)))]
 pub async fn attempt(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(recipe): Json<Recipe>) -> Result<Json<Review>> {
     caller.need("imports.run")?;
-    let (seen, _, day) = stored(&app, id).await?;
+    let (seen, _, made_at) = stored(&app, id).await?;
     sound(&recipe, &seen.tables)?;
-    Ok(Json(bring::review(&seen.tables, &recipe, day)))
+    Ok(Json(look(&seen.tables, &recipe, made_at)))
 }
 
 /// Save what the files are and check every row. Read the import again until it is `ready`.
 #[utoipa::path(put, path = "/v1/imports/{id}/mapping", operation_id = "saveMapping", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Recipe, responses((status = 202, body = Import), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(recipe): Json<Recipe>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
-    let (seen, _, day) = stored(&app, id).await?;
+    let (seen, _, made_at) = stored(&app, id).await?;
     sound(&recipe, &seen.tables)?;
-    if let Some(need) = bring::review(&seen.tables, &recipe, day).needs.into_iter().find(|n| n.must) {
+    if let Some(need) = look(&seen.tables, &recipe, made_at).needs.into_iter().find(|n| n.must) {
         return Err(Error::invalid("mapping", need.message));
     }
     let saved = sqlx::query(

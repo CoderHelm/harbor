@@ -18,6 +18,7 @@ use super::{Known, store, terms};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ahead;
+use crate::billing::elsewhere::{self, Payer};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
 
@@ -164,6 +165,9 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
             _ => vec![],
         },
     };
+    for s in &shares {
+        elsewhere::refuse(db, ask.club_id, account_id, Payer::Company(s.company_id)).await?;
+    }
     let commitment = terms.commitment_from(starts_on);
     let life = Life {
         starts_on,
@@ -226,8 +230,8 @@ pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<Ne
 
 async fn pays_for(db: &mut PgConnection, payer: Uuid, holder: Uuid) -> Result<bool> {
     let sql = "SELECT EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN memberships.membership_person mp ON mp.membership_id = m.id
-               WHERE a.person_id = $1 AND mp.person_id = $2 AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= current_date)
-                 AND (mp.ends_on IS NULL OR mp.ends_on >= current_date))";
+               WHERE a.person_id = $1 AND mp.person_id = $2 AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= platform.today(m.club_id))
+                 AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id)))";
     Ok(sqlx::query_scalar(sql).bind(payer).bind(holder).fetch_one(db).await?)
 }
 

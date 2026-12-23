@@ -74,7 +74,7 @@ const SIDE: &str = "SELECT p.id, p.version, p.first_name, p.last_name, p.preferr
     (SELECT count(DISTINCT m.id) FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
       WHERE m.state <> 'ended' AND (a.person_id = p.id OR EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id AND person_id = p.id))) AS live_memberships,
     (SELECT h.name FROM people.household_member m JOIN people.household h ON h.id = m.household_id WHERE m.person_id = p.id AND m.left_on IS NULL ORDER BY m.id LIMIT 1) AS household,
-    (SELECT count(*) FROM people.relationship WHERE p.id IN (from_person_id, to_person_id) AND (ends_on IS NULL OR ends_on >= current_date)) AS ties,
+    (SELECT count(*) FROM people.relationship WHERE p.id IN (from_person_id, to_person_id) AND (ends_on IS NULL OR ends_on >= platform.today(NULL))) AS ties,
     (SELECT count(*) FROM people.person_note WHERE person_id = p.id) AS notes, (SELECT count(*) FROM people.person_external_ref WHERE person_id = p.id) AS old_ids
   FROM people.person p LEFT JOIN platform.club c ON c.id = p.home_club_id WHERE p.id = $1";
 
@@ -95,7 +95,7 @@ async fn pair(db: &mut PgConnection, keep: Uuid, other: Uuid) -> Result<Pair> {
     let both: Vec<(String,)> = sqlx::query_as(
         "SELECT DISTINCT pl.name FROM memberships.membership_person a JOIN memberships.membership_person b ON b.membership_id = a.membership_id
          JOIN memberships.membership m ON m.id = a.membership_id JOIN catalog.plan pl ON pl.id = m.plan_id
-         WHERE a.person_id = $1 AND b.person_id = $2 AND m.state <> 'ended' AND (a.ends_on IS NULL OR a.ends_on >= current_date) AND (b.ends_on IS NULL OR b.ends_on >= current_date)",
+         WHERE a.person_id = $1 AND b.person_id = $2 AND m.state <> 'ended' AND (a.ends_on IS NULL OR a.ends_on >= platform.today(m.club_id)) AND (b.ends_on IS NULL OR b.ends_on >= platform.today(m.club_id))",
     )
     .bind(keep.id)
     .bind(other.id)
@@ -234,6 +234,8 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     };
     let tx = &mut change.tx;
     let gone = body.other_id;
+    // Whoever moves money holds the account first and then looks at the person, so the accounts come first here too.
+    sqlx::query("SELECT id FROM billing.account WHERE person_id = ANY($1) ORDER BY id FOR UPDATE").bind(vec![id, gone]).execute(&mut **tx).await?;
     joining::hold(tx, id, gone).await?;
     // Always locked in one order, so two merges of the same people wait and never lock up.
     let locked: Vec<(Uuid, i32)> =
@@ -254,7 +256,7 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     homes(tx, &mut moved, id, gone).await?;
     ties(tx, &mut moved, id, gone).await?;
     sqlx::query(
-        "UPDATE people.company_employee e SET left_on = greatest(current_date, added_on), version = version + 1, updated_at = now() WHERE person_id = $2 AND left_on IS NULL
+        "UPDATE people.company_employee e SET left_on = greatest(platform.today(NULL), added_on), version = version + 1, updated_at = now() WHERE person_id = $2 AND left_on IS NULL
          AND EXISTS (SELECT 1 FROM people.company_employee WHERE company_id = e.company_id AND person_id = $1 AND left_on IS NULL)",
     )
     .bind(id)
@@ -367,7 +369,7 @@ async fn contacts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, id: 
 async fn homes(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, id: Uuid, gone: Uuid) -> Result<()> {
     // In one household twice is in it once.
     sqlx::query(
-        "UPDATE people.household_member g SET left_on = greatest(current_date, joined_on), version = version + 1, updated_at = now() WHERE person_id = $2 AND left_on IS NULL
+        "UPDATE people.household_member g SET left_on = greatest(platform.today(NULL), joined_on), version = version + 1, updated_at = now() WHERE person_id = $2 AND left_on IS NULL
          AND EXISTS (SELECT 1 FROM people.household_member WHERE household_id = g.household_id AND person_id = $1 AND left_on IS NULL)",
     )
     .bind(id)
@@ -388,7 +390,7 @@ async fn homes(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, id: Uui
 
 async fn ties(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, id: Uuid, gone: Uuid) -> Result<()> {
     // A tie between the two is a tie with oneself. It stays with the old record and holds nothing.
-    sqlx::query("UPDATE people.relationship SET rights = '{}', ends_on = greatest(current_date - 1, starts_on), version = version + 1, updated_at = now() WHERE $1 IN (from_person_id, to_person_id) AND $2 IN (from_person_id, to_person_id)")
+    sqlx::query("UPDATE people.relationship SET rights = '{}', ends_on = greatest(platform.today(NULL) - 1, starts_on), version = version + 1, updated_at = now() WHERE $1 IN (from_person_id, to_person_id) AND $2 IN (from_person_id, to_person_id)")
         .bind(id)
         .bind(gone)
         .execute(&mut *db)
@@ -399,10 +401,10 @@ async fn ties(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, id: Uuid
             "UPDATE people.relationship k SET rights = (SELECT array_agg(DISTINCT x) FROM unnest(k.rights || g.rights) x), ends_on = CASE WHEN k.ends_on IS NULL OR g.ends_on IS NULL THEN NULL ELSE greatest(k.ends_on, g.ends_on) END,
                version = k.version + 1, updated_at = now() FROM people.relationship g
              WHERE k.{mine} = $1 AND g.{mine} = $2 AND g.{theirs} = k.{theirs} AND g.kind = k.kind AND g.{theirs} <> $1
-               AND (k.ends_on IS NULL OR k.ends_on >= current_date) AND (g.ends_on IS NULL OR g.ends_on >= current_date) RETURNING g.id"
+               AND (k.ends_on IS NULL OR k.ends_on >= platform.today(NULL)) AND (g.ends_on IS NULL OR g.ends_on >= platform.today(NULL)) RETURNING g.id"
         );
         let double: Vec<(Uuid,)> = sqlx::query_as(fixed(join)).bind(id).bind(gone).fetch_all(&mut *db).await?;
-        sqlx::query("UPDATE people.relationship SET rights = '{}', ends_on = greatest(current_date - 1, starts_on), version = version + 1, updated_at = now() WHERE id = ANY($1)")
+        sqlx::query("UPDATE people.relationship SET rights = '{}', ends_on = greatest(platform.today(NULL) - 1, starts_on), version = version + 1, updated_at = now() WHERE id = ANY($1)")
             .bind(double.into_iter().map(|d| d.0).collect::<Vec<_>>())
             .execute(&mut *db)
             .await?;
@@ -450,7 +452,7 @@ async fn accounts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, acto
         let txn = Uuid::now_v7();
         for (code, currency, amount) in owed {
             for (account, amount) in [(old, -amount), (kept, amount)] {
-                sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, memo, actor) VALUES ($1, $2, current_date, $3, $4, $5, $6, 'Two records of one person made one', $7)")
+                sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, memo, actor) VALUES ($1, $2, (SELECT platform.today(club_id) FROM billing.account WHERE id = $4), $3, $4, $5, $6, 'Two records of one person made one', $7)")
                     .bind(Uuid::now_v7())
                     .bind(txn)
                     .bind(&code)
