@@ -362,6 +362,10 @@ Resources:
               - { "Fn::Sub": "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_owner" }
           - { Effect: Allow, Action: "rds-data:ExecuteStatement", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:harbor-demo" }] }
           - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-migrate" }] }
+          - { Effect: Allow, Action: "lambda:GetAccountSettings", Resource: ["*"] }
+          - Effect: Allow
+            Action: ["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"]
+            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-api" }]
           - Effect: Allow
             Action: ["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"]
             Resource:
@@ -625,6 +629,10 @@ Resources:
               - { "Fn::Sub": "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_owner" }
           - { Effect: Allow, Action: "rds-data:ExecuteStatement", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:cluster:harbor-hosted" }] }
           - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-migrate" }] }
+          - { Effect: Allow, Action: "lambda:GetAccountSettings", Resource: ["*"] }
+          - Effect: Allow
+            Action: ["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"]
+            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-api" }]
           - Effect: Allow
             Action: ["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"]
             Resource:

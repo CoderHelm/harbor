@@ -60,6 +60,20 @@ def may_make(props):
     return ["ALTER ROLE harbor_owner NOCREATEDB", "REVOKE harbor_app FROM harbor_owner"]
 
 
+def ask(props, sql, tries=40):
+    for attempt in range(tries):
+        try:
+            return data.execute_statement(resourceArn=props["Cluster"], secretArn=props["Secret"], database="harbor", sql=sql)
+        except Exception as error:  # a new or sleeping database takes a while to answer
+            if attempt == tries - 1 or code(error) not in ("DatabaseResumingException", "DatabaseUnavailableException", "ServiceUnavailableError", "DatabaseNotFoundException", "HttpEndpointNotEnabledException"):
+                raise
+            time.sleep(10)
+
+
+def code(error):
+    return getattr(error, "response", {}).get("Error", {}).get("Code", "")
+
+
 def database_users(props):
     """Makes the two database users. Both sign in with AWS roles and have no password."""
     for sql in (
@@ -69,15 +83,7 @@ def database_users(props):
         "GRANT CREATE ON SCHEMA public TO harbor_owner",
         *may_make(props),
     ):
-        for attempt in range(40):
-            try:
-                data.execute_statement(resourceArn=props["Cluster"], secretArn=props["Secret"], database="harbor", sql=sql)
-                break
-            except Exception as error:  # a new or sleeping database takes a while to answer
-                code = getattr(error, "response", {}).get("Error", {}).get("Code", "")
-                if attempt == 39 or code not in ("DatabaseResumingException", "DatabaseUnavailableException", "ServiceUnavailableError", "DatabaseNotFoundException", "HttpEndpointNotEnabledException"):
-                    raise
-                time.sleep(10)
+        ask(props, sql)
 
 
 def migrate(_props):
@@ -89,7 +95,7 @@ def migrate(_props):
             return bool((answer or {}).get("more"))
         why = str(answer.get("errorMessage", "unknown"))
         # A database that is just waking or a role that is just made is worth another try.
-        if attempt == 5 or not re.search(r"could not (connect|list|read|store|remove)|timed out|PAM|pool", why):
+        if attempt == 5 or not re.search(r"could not (connect|list|read|store|remove)|timed out|PAM|pool|doing a lot", why):
             raise RuntimeError(f"The database changes did not apply: {why[:600]}")
         time.sleep(15)
 
@@ -109,8 +115,100 @@ def forget_secrets(path):
             ssm.delete_parameters(Names=names)
 
 
+# What AWS leaves free in an account whatever is asked for.
+LEFT_FREE = 100
+# More has no use: at a tenth of a second for each, it is more than the gateway lets through.
+ENOUGH = 100
+# Fewer would hold up a club on a busy evening, so then there is no limit.
+TOO_FEW = 20
+# What a server with many teams needs, as the template sets it.
+MANY = 60
+
+
+def allowed(props):
+    """About how many connections AWS allows at this DatabaseMax: 189 at 1, 823 at 4, 1,669 at 8 and 3,360 at 16.
+    https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.setting-capacity.html#aurora-serverless-v2.max-connections"""
+    return min(2000 if float(props["Min"]) < 1 else 5000, 189 + (int(props["Max"]) - 1) * 211)
+
+
+def fits(connections):
+    """20 stay free for AWS and for whoever looks after the database, and 45 for nine workers with 5 each.
+    A request holds up to 2, and during an update the functions from before are there as well."""
+    return min(ENOUGH, (connections - 20 - 45) // 4)
+
+
+def kept():
+    """What the web function has kept for itself, or nothing when it is not made yet."""
+    try:
+        return functions.get_function_concurrency(FunctionName=f"{os.environ['NAME']}-api").get("ReservedConcurrentExecutions", 0)
+    except Exception as error:
+        if code(error) == "ResourceNotFoundException":
+            return None
+        raise
+
+
+def spare(own):
+    return functions.get_account_settings()["AccountLimit"]["UnreservedConcurrentExecutions"] + own - LEFT_FREE
+
+
+def limit(props, connections):
+    """Sets how many requests are answered at once, and says so. Never more than the account has to spare."""
+    api, wanted = f"{os.environ['NAME']}-api", props["Wanted"]
+    own = kept() or 0
+    free = spare(own)
+    most = int(wanted) if wanted != "auto" else 24 if props["Demo"] == "on" else fits(connections)
+    if wanted == "0":
+        said = "No limit on requests at once, as RequestsAtOnce says."
+    elif free < min(most, TOO_FEW):
+        most, said = 0, "No limit on requests at once, because this account has too few of Lambda's concurrent executions to spare."
+    elif free < most:
+        most, said = free, f"At most {free} requests at once. {most} would fit the database, but this account has no more of Lambda's concurrent executions to spare."
+    else:
+        said = f"At most {most} requests at once."
+    if most and most != own:
+        functions.put_function_concurrency(FunctionName=api, ReservedConcurrentExecutions=most)
+    elif own and not most:
+        functions.delete_function_concurrency(FunctionName=api)
+    return said
+
+
+def room(props):
+    """Fits Harbor into its database and its account. An install or an update never fails for it."""
+    expected, now, says = allowed(props), None, []
+    if props["Demo"] != "on":  # a demo may sleep, and is not woken for this
+        try:
+            now = int(ask(props, "SHOW max_connections", 12)["records"][0][0]["stringValue"])
+        except Exception as error:
+            print(json.dumps({"unknown": "connections", "why": str(error)}))
+    if props["Hosting"] != "many":
+        try:
+            says.append(limit(props, now or expected))
+        except Exception as error:
+            print(json.dumps({"unknown": "room", "why": str(error)}))
+            says.append("The limit on requests at once could not be set. The log of the function helper says why.")
+    if now:
+        says.append(f"The database allows {now} connections.")
+        # A database reads this from its size when it starts, and a new DatabaseMax does not start it again.
+        if abs(expected - now) > 0.2 * max(expected, now):
+            says.append(f"DatabaseMax allows about {expected}, but only after a restart of the database. Reboot {os.environ['NAME']}-1 in the RDS console when the club is closed.")
+    return {"Says": " ".join(says)}
+
+
+def enough():
+    """Before a server with many teams gets its database: whether this account has room for its requests."""
+    try:
+        if kept() is not None:
+            return  # it runs already
+        free = spare(0)
+    except Exception as error:
+        print(json.dumps({"unknown": "room", "why": str(error)}))
+        return
+    if free < MANY:
+        raise ValueError(f"This account has {max(free, 0)} of Lambda's concurrent executions to spare in this region, and a server with many teams needs {MANY}. Ask AWS for more under Service Quotas, Lambda, Concurrent executions. The database was not made.")
+
+
 def act(event):
-    """Says whether it has to be called once more for the same thing."""
+    """Answers with True when it has to be called once more for the same thing, or with what the stack may read."""
     props, kind, deleting = event["ResourceProperties"], event["ResourceProperties"]["Kind"], event["RequestType"] == "Delete"
     if kind == "release":
         if deleting:
@@ -121,6 +219,11 @@ def act(event):
         database_users(props)
     elif kind == "migrate" and not deleting:
         return migrate(props)
+    elif kind == "room":
+        # What was set goes with the function.
+        return {"Says": ""} if deleting else room(props)
+    elif kind == "enough" and event["RequestType"] == "Create":
+        enough()
     elif kind == "secrets" and deleting:
         forget_secrets(props["Path"])
     elif kind == "files" and deleting and props.get("Keep") == "false":
@@ -130,9 +233,13 @@ def act(event):
 
 
 def handler(event, context):
-    status, reason = "SUCCESS", ""
+    if "RequestType" not in event:  # the clock, since an account may be given more
+        print(json.dumps(room(event)))
+        return
+    status, reason, answer = "SUCCESS", "", None
     try:
-        if act(event):
+        answer = act(event)
+        if answer is True:
             # AWS stops a function after 15 minutes, so a server with many teams takes several.
             functions.invoke(FunctionName=context.function_name, InvocationType="Event", Payload=json.dumps(event).encode())
             return
@@ -144,6 +251,7 @@ def handler(event, context):
     body = json.dumps({
         "Status": status, "Reason": reason or f"See the log {context.log_group_name}", "StackId": event["StackId"], "RequestId": event["RequestId"],
         "LogicalResourceId": event["LogicalResourceId"], "PhysicalResourceId": event.get("PhysicalResourceId") or f"harbor-{event['LogicalResourceId']}",
+        "Data": answer or {},
     }).encode()
     request = urllib.request.Request(event["ResponseURL"], data=body, method="PUT", headers={"content-type": ""})
     urllib.request.urlopen(request, timeout=30).close()

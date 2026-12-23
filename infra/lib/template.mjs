@@ -165,7 +165,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ServerlessV2ScalingConfiguration: { MinCapacity: ref("DatabaseMin"), MaxCapacity: ref("DatabaseMax"), SecondsUntilAutoPause: when("Sleeps", when("IsDemo", 600, 1800)) },
     DBSubnetGroupName: ref("DatabaseSubnets"), VpcSecurityGroupIds: [att("DatabaseGroup", "GroupId")],
     BackupRetentionPeriod: 35, DeletionProtection: when("HoldsMany", true), CopyTagsToSnapshot: true, EnableCloudwatchLogsExports: ["postgresql"], Tags: tags,
-  }, { DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
+  }, { DependsOn: "Enough", DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
   const instance = (id, name, rest = {}) => add(id, "AWS::RDS::DBInstance", {
     DBInstanceIdentifier: sub(`${NAME}-${name}`), DBClusterIdentifier: ref("Database"), DBInstanceClass: "db.serverless", Engine: "aurora-postgresql", PubliclyAccessible: false, PromotionTier: 1, Tags: tags,
   }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete", ...rest });
@@ -239,15 +239,23 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow(["s3:DeleteBucket"], s3("files")),
       allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
       allow("rds-data:ExecuteStatement", arn("rds", `cluster:${NAME}`)),
-      allow("secretsmanager:GetSecretValue", att("Database", "MasterUserSecret.SecretArn")),
+      allow("lambda:GetAccountSettings", "*"),
+      allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
       allow(["ssm:GetParametersByPath", "ssm:DeleteParameters"], [secrets, `${secrets}/*`]),
     ],
     forMany: [allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))],
   });
+  // Apart from the rest, so that the helper can already work before there is a database.
+  add("HelperSecret", "AWS::IAM::RolePolicy", { RoleName: ref("HelperRole"), PolicyName: "database", PolicyDocument: policy(allow("secretsmanager:GetSecretValue", att("Database", "MasterUserSecret.SecretArn"))) });
   const custom = (id, properties, rest = {}) => add(id, `Custom::Harbor${id}`, { ServiceToken: att("Helper"), ServiceTimeout: 890, ...properties }, rest);
   // The release's files, fetched into this account and refused unless each matches its fingerprint here.
   custom("Release", { Kind: "release", Version: version, Source: source, Files: Object.entries(files).map(([name, sha256]) => ({ name, sha256 })) }, { DependsOn: ["ReleaseBucket", "HelperRole"] });
-  custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo"), Hosting: ref("Hosting") }, { DependsOn: "DatabaseWriter" });
+  custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo"), Hosting: ref("Hosting") }, { DependsOn: ["DatabaseWriter", "HelperSecret"] });
+  // Before anything that takes long or costs money.
+  custom("Enough", { Kind: "enough" }, { ...manyOnly, DependsOn: "HelperRole" });
+  // How many requests fit the database and the account. Looked at again with each release and each day.
+  const fit = { Kind: "room", Wanted: ref("RequestsAtOnce"), Hosting: ref("Hosting"), Demo: ref("Demo"), Min: ref("DatabaseMin"), Max: ref("DatabaseMax"), Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn") };
+  custom("Room", { ...fit, Version: version }, { DependsOn: ["Api", "DatabaseUsers"] });
   custom("FilesEnd", { Kind: "files", Keep: ref("KeepFilesOnDelete") }, { DependsOn: ["Files", "HelperRole"] });
   custom("DirectoryEnd", { Kind: "secrets", Path: sub(`/${NAME}/directory`) }, { DependsOn: "HelperRole" });
 
@@ -264,6 +272,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   fn("Api", "api", {
     ...rust("api", {
       ...database("harbor_app"),
+      // Seconds a page waits for a connection. A database that sleeps needs longer to wake.
+      HARBOR_PATIENCE: when("Sleeps", "25", "4"),
       HARBOR_EDGE_KEY: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] },
       HARBOR_SIGN_UP: when("HoldsMany", ref("SignUp")), HARBOR_TERMS: when("HoldsMany", ref("Terms")),
       HARBOR_MAY_CALL: sub(`https://${bucketName("files")}.s3.\${AWS::Region}.amazonaws.com`),
@@ -272,8 +282,10 @@ export function template({ version, files, source, helper, updater, mailer }) {
         + `"sign_out_url":"${signInPage}/logout?client_id=\${SignInClient}&logout_uri=https%3A%2F%2F\${Address}%2Fsign-in",`
         + `"add_passkey_url":"${signInPage}/passkeys/add?client_id=\${SignInClient}&redirect_uri=https%3A%2F%2F\${Address}%2Fsign-in"},"first_admin":"\${AdminEmail}"}`)),
     }),
-    // Each holds a few connections for each of the teams it served last. This many can never use up what the database allows.
-    ReservedConcurrentExecutions: when("HoldsMany", 60),
+    // With many teams each holds 2 connections to the main database and 2 for each of the 8 teams it served last.
+    // 60 of them take 1,080 of the 1,669 that the database allows.
+    // For one organization the helper sets it, because AWS refuses a limit in an account that has too little to spare.
+    ReservedConcurrentExecutions: when("LimitsRequests", ref("RequestsAtOnce"), when("HoldsMany", 60)),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
     statements: [connect("harbor_app"), canTellMissing],
@@ -373,8 +385,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   feed("UpdaterFeed", "Updater", "UpdateRequests", 1, 2);
   feed("KeeperFeed", "Keeper", "Hosted", 10, 2, makesDatabases);
   feed("MailerFeed", "Mailer", "Mail", 1, 5, manyOnly);
-  const clock = (id, name, target, schedule, { State = "ENABLED", job, rest = {} } = {}) => {
-    const it = { Id: "it", Arn: att(target), ...(job ? { Input: JSON.stringify({ job }) } : {}) };
+  const clock = (id, name, target, schedule, { State = "ENABLED", job, input, rest = {} } = {}) => {
+    const it = { Id: "it", Arn: att(target), ...(job ? { Input: JSON.stringify({ job }) } : {}), ...(input ? { Input: input } : {}) };
     add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, State, Targets: [it] }, rest);
     add(`${id}Allowed`, "AWS::Lambda::Permission", { FunctionName: ref(target), Action: "lambda:InvokeFunction", Principal: "events.amazonaws.com", SourceArn: att(id) }, rest);
   };
@@ -384,6 +396,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   clock("Tidy", "tidy", "Worker", "cron(4 * * * ? *)", { State });
   // On a server with many teams nobody can leave a delivery in the bucket, and the hourly clock looks at the rest.
   clock("Follow", "follow", "Worker", "rate(5 minutes)", { State: when("HoldsMany", "DISABLED", State), job: "follow" });
+  clock("RoomCheck", "room", "Helper", "rate(1 day)", { input: { "Fn::Sub": ['{"Wanted":"${RequestsAtOnce}","Hosting":"${Hosting}","Demo":"${Demo}","Min":"${DatabaseMin}","Max":"${DatabaseMax}","Cluster":"${Cluster}","Secret":"${Secret}"}', { Cluster: fit.Cluster, Secret: fit.Secret }] } });
   clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", { State: when("UpdatesItself", State, "DISABLED") });
   clock("Keep", "keep", "Keeper", when("IsDemo", "rate(15 minutes)", "rate(1 minute)"), { rest: makesDatabases });
 
@@ -528,6 +541,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       Version: { Value: version },
       EventBus: { Description: "Every change is an event here.", Value: ref("Bus") },
       FailingAlarm: { Value: att("Failing") },
+      Room: { Description: "How much Harbor does at once, and whether the database needs a restart for a new DatabaseMax.", Value: att("Room", "Says") },
     },
   };
 }

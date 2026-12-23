@@ -30,7 +30,7 @@ test("every role of a function carries the boundary, and every function keeps it
 });
 
 test("a role reaches everything only where AWS allows no narrower choice", () => {
-  const open = { "ec2:CreateNetworkInterface": 1, "cloudformation:GetTemplateSummary": 1, "cognito-idp:CreateUserPool": 1, "cognito-idp:ListUserPools": 1 };
+  const open = { "ec2:CreateNetworkInterface": 1, "cloudformation:GetTemplateSummary": 1, "cognito-idp:CreateUserPool": 1, "cognito-idp:ListUserPools": 1, "lambda:GetAccountSettings": 1 };
   for (const [id, role] of of("AWS::IAM::Role")) {
     if (id === "DeployRole") continue;
     for (const s of statements(role)) {
@@ -342,4 +342,46 @@ test("a question for a payment provider is not picked up again while it is still
   const longest = t.Resources.Teller.Properties.Timeout;
   assert.ok(longest >= 180, "a member at a card reader is given time");
   assert.ok(t.Resources.Payments.Properties.VisibilityTimeout > longest);
+});
+
+test("an install fits its requests to its account by itself, and never fails for it", () => {
+  const { Api, Room, RoomCheck, Enough, Database } = t.Resources;
+  assert.equal(t.Parameters.RequestsAtOnce.Default, "auto");
+  // CloudFormation would stop where the account has no room, so for one organization only the helper sets a limit.
+  assert.equal(where(Api.Properties, "HoldsOne").ReservedConcurrentExecutions, undefined);
+  assert.equal(where(Api.Properties, "HoldsMany").ReservedConcurrentExecutions, 60);
+  assert.deepEqual(where(Api.Properties, "HoldsMany", "LimitsRequests").ReservedConcurrentExecutions, { Ref: "RequestsAtOnce" });
+  assert.ok(Room.DependsOn.includes("Api"));
+  assert.ok(Room.Properties.Version, "looked at again with each release");
+  // The clock says the same as the stack.
+  const [said, more] = RoomCheck.Properties.Targets[0].Input["Fn::Sub"];
+  const read = JSON.parse(said), known = Object.keys(more);
+  for (const [key, value] of Object.entries(read)) {
+    const name = value.match(/^\$\{(\w+)\}$/)[1];
+    assert.deepEqual(known.includes(name) ? more[name] : { Ref: name }, Room.Properties[key], key);
+  }
+  assert.deepEqual(Object.keys(read).toSorted(), Object.keys(Room.Properties).filter((k) => !["Kind", "Version", "ServiceToken", "ServiceTimeout"].includes(k)).toSorted());
+  // With many teams the account is asked before there is a database, so the helper cannot wait for one.
+  assert.equal(Enough.Condition, "HoldsMany");
+  assert.equal(Database.DependsOn, "Enough");
+  for (const id of ["Helper", "HelperRole", "HelperLog", "Enough"]) assert.ok(!JSON.stringify(t.Resources[id]).includes('["Database",'), id);
+});
+
+test("the helper may limit the web function and no other", () => {
+  const set = statements(t.Resources.HelperRole).filter((s) => [s.Action].flat().some((a) => /Concurrency$/.test(a)));
+  assert.ok(set.length);
+  for (const s of set) assert.deepEqual([s.Resource].flat(), [{ "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-${Stage}-api" }]);
+});
+
+test("a page waits seconds for a full database, and longer only for one that may be asleep", () => {
+  const patience = (...yes) => Number(where(t.Resources.Api.Properties, ...yes).Environment.Variables.HARBOR_PATIENCE);
+  assert.equal(patience("HoldsOne"), 4);
+  assert.equal(patience("HoldsMany"), 4);
+  assert.ok(patience("Sleeps") > 15 && patience("Sleeps") < t.Resources.Api.Properties.Timeout);
+});
+
+test("a server with many teams has a database that allows its connections", () => {
+  const small = t.Rules.ManyTeamsNeed.Assertions.find((a) => JSON.stringify(a.Assert).includes("DatabaseMax")).Assert["Fn::Not"][0]["Fn::Contains"];
+  assert.deepEqual(small, [["1", "2", "3", "4", "5", "6", "7"], { Ref: "DatabaseMax" }]);
+  assert.ok(t.Parameters.DatabaseMax.Default >= 8);
 });

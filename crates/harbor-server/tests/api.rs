@@ -206,3 +206,25 @@ async fn files_that_are_not_an_import_say_so(pool: PgPool) {
         (Some("failed"), Some("The zip could not be read. Make it again and send it once more."))
     );
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn when_every_connection_is_taken_a_request_is_told_soon_when_to_come_back(pool: PgPool) {
+    let small = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_millis(300))
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+        .unwrap();
+    let app = app(small.clone());
+    let staff = with_key(&app, ALL).await;
+    let person = json!({ "first_name": "Ada", "last_name": "Moss" });
+    let taken = small.acquire().await.unwrap();
+    let begun = std::time::Instant::now();
+    for reply in [staff.get("/v1/people").await, staff.send("POST", "/v1/people", Some(person.clone())).await] {
+        assert_eq!((reply.status.as_u16(), reply.body["type"].as_str()), (503, Some("busy")));
+        assert_eq!(reply.headers["retry-after"], "3");
+    }
+    assert!(begun.elapsed().as_secs() < 5);
+    drop(taken);
+    assert_eq!(staff.send("POST", "/v1/people", Some(person)).await.status, 201);
+}
