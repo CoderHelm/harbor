@@ -8,8 +8,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    About, Answer, Charge, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage, hmac_sha256, same,
-    send, text,
+    About, Answer, Charge, Forget, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage, hmac_sha256,
+    same, send, text,
 };
 
 const VERSION: &str = "2026-12-16.endive";
@@ -419,6 +419,20 @@ impl Provider for Stripe {
             let _ = self.post(&format!("/checkout/sessions/{page}/expire"), &Vec::new(), format!("close-{}", Uuid::now_v7())).await;
         }
         self.pay_page_state(p).await
+    }
+
+    /// Asked again, Stripe refuses since nobody holds it any more. So a refusal is looked into.
+    async fn forget(&self, f: &Forget) -> Answer {
+        let path = format!("/payment_methods/{}", f.token);
+        let free = |r: &Reply| r.status == 200 && r.body.get("customer").is_some_and(Value::is_null);
+        match self.post(&format!("{path}/detach"), &Vec::new(), format!("forget-{}", f.token)).await {
+            Ok(reply) if free(&reply) => Answer::Forgotten,
+            Ok(reply) => match self.get(&path, &[]).await {
+                Ok(now) if free(&now) => Answer::Forgotten,
+                _ => trouble(&reply),
+            },
+            Err(answer) => answer,
+        }
     }
 
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer {

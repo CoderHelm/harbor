@@ -51,7 +51,7 @@ pub fn written() -> String {
         let _ = writeln!(out, "| {} | {place} | {} | {} |", s.what, s.kept, s.erased);
     }
     out.push_str(
-        "\n## Staff, companies and teams\n\nThese name people who are no members. Erasing a member leaves them alone.\n\n| What | Table | Columns that name somebody |\n| --- | --- | --- |\n",
+        "\n## Staff, companies and teams\n\nThese name people who are not members. Erasing a member leaves them alone.\n\n| What | Table | Columns with names |\n| --- | --- | --- |\n",
     );
     for h in all().filter(|h| !h.is_about_a_person() && !h.others.is_empty()) {
         let _ = writeln!(out, "| {} | `{}` | {} |", h.what, h.table, h.others.replace(' ', ", "));

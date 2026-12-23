@@ -38,10 +38,10 @@ pub const HELD: &[Held] = &[
     held("platform.role", "Roles", Club).plain("name about permissions"),
     held("platform.role_grant", "Who has which role", Staff),
     held("platform.group_rule", "Which group of a directory gets which role", Club).plain("group_value label"),
-    held("platform.help_grant", "Help from whoever runs the server, let in for a while", Staff).staff("made_by").plain("permissions"),
+    held("platform.help_grant", "Access for the operator of the server, for a limited time", Staff).staff("made_by").plain("permissions"),
     held("platform.place", "A visitor's copy of the demo, for a day", Teams).secret("token_hash address_hash").plain("name state staff"),
-    held("platform.front_link", "Links sent to somebody who starts a team, for an hour", Teams).others("email").secret("token_hash code_hash address_hash"),
-    held("platform.front_session", "Somebody who starts or looks for a team", Teams).others("email").secret("token_hash"),
+    held("platform.front_link", "Links for starting a team, valid for an hour", Teams).others("email").secret("token_hash code_hash address_hash"),
+    held("platform.front_session", "Sign-in of a person who starts or looks for a team", Teams).others("email").secret("token_hash"),
     held("platform.team", "Teams of the server, and who owns each", Teams)
         .others("owner_email owner_name")
         .plain("name address looks_like database state sign_in problem terms made_from ended_by"),
@@ -72,10 +72,10 @@ pub const HELD: &[Held] = &[
         .plain("counts"),
     held("privacy.elsewhere", "What staff do in other systems for it", Privacy)
         .of("erasure_id IN (SELECT id FROM privacy.erasure WHERE person_id = ANY($1))")
-        .end(End::Stays("It names the other system and no person"))
+        .end(End::Stays("It names the other system, and until it is done how that system calls the person"))
         .staff("done_by")
-        .plain("what"),
-    held("privacy.print", "Prints of old numbers, email addresses, phone numbers and names, to stop an import that brings somebody back", Privacy)
+        .plain("what note"),
+    held("privacy.print", "Prints of old numbers, email addresses, phone numbers and names, to stop an import that brings a person back", Privacy)
         .of("erasure_id IN (SELECT id FROM privacy.erasure WHERE person_id = ANY($1))")
         .end(End::Stays("Without it an old system brings the person back unseen. It goes after the time the club sets"))
         .secret("print")

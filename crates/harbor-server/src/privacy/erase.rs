@@ -15,6 +15,8 @@ use super::held::{self, End};
 use super::{ids, prints};
 use crate::app::{App, Job};
 use crate::auth::Caller;
+use crate::billing::payments;
+use crate::billing::provider::{self, Answer as Answered, Ask, Forget, What};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
@@ -56,6 +58,8 @@ pub struct ErasureStays {
 pub struct ErasureTask {
     pub id: Uuid,
     pub what: String,
+    /// How that system calls them, and why it did not work when Harbor asked it.
+    pub note: Option<String>,
     pub done_by: Option<String>,
     pub done_at: Option<DateTime<Utc>>,
 }
@@ -132,7 +136,7 @@ async fn look(db: &mut PgConnection, person: Uuid) -> Result<Erasing> {
         match h.end {
             End::Goes => goes.push(ErasurePart { what, rows }),
             End::Loose(_) => stay("It stays without their name, for the numbers in reports."),
-            End::Books(..) => stay("The club keeps it for its books. Nobody can use it for anything else."),
+            End::Books(..) => stay("The club keeps it for its books. It cannot be used for anything else."),
             End::Log => stay("The lines stay. What they say about the person goes."),
             End::Stays(why) => stay(why),
             End::Papers | End::Shell | End::NotAPerson => {}
@@ -155,7 +159,7 @@ async fn look(db: &mut PgConnection, person: Uuid) -> Result<Erasing> {
         }
     }
     let elsewhere = sqlx::query_as(
-        "SELECT w.id, w.what, w.done_by->>'name' AS done_by, w.done_at FROM privacy.elsewhere w JOIN privacy.erasure e ON e.id = w.erasure_id WHERE e.person_id = ANY($1) ORDER BY w.id",
+        "SELECT w.id, w.what, w.note, w.done_by->>'name' AS done_by, w.done_at FROM privacy.elsewhere w JOIN privacy.erasure e ON e.id = w.erasure_id WHERE e.person_id = ANY($1) ORDER BY w.id",
     )
     .bind(&ids)
     .fetch_all(&mut *db)
@@ -221,7 +225,7 @@ pub async fn ask(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     .execute(&mut **tx)
     .await?;
     if new.rows_affected() == 0 {
-        return Err(Error::conflict("Somebody asked for this already."));
+        return Err(Error::conflict("This was requested already."));
     }
     audit(tx, &actor, "erasure.asked", ("person", person), Some(person), None, Some(json!({ "reason": why }))).await?;
     event(tx, &actor, "erasure.asked", ("erasure", erasure), 1, json!({ "person_id": person })).await?;
@@ -248,10 +252,10 @@ pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let asked: Option<ErasureAsked> = sqlx::query_as(fixed(BY.into())).bind(person).fetch_optional(&mut **tx).await?;
     let asked = asked.ok_or_else(|| Error::not_found("request"))?;
     if asked.agreed_at.is_some() {
-        return Err(Error::conflict("Somebody agreed to this already."));
+        return Err(Error::conflict("This was approved already."));
     }
     if asked.others_may_agree && asked.asked_by_id == Some(staff) {
-        return Err(Error::conflict("You asked for this yourself. Somebody else has to agree."));
+        return Err(Error::conflict("You asked for this yourself, so another person has to approve."));
     }
     // Harbor waits for the other system by itself, so that one can be agreed to before.
     let stops: Vec<ErasureStop> = stops(tx, &ids).await?.into_iter().filter(|s| s.code != "there").collect();
@@ -320,7 +324,7 @@ pub async fn done(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/erasure-tasks/{id}/done"));
     let tx = &mut change.tx;
     let actor = caller.actor();
-    let done = sqlx::query("UPDATE privacy.elsewhere SET done_by = $2, done_at = now() WHERE id = $1 AND done_at IS NULL")
+    let done = sqlx::query("UPDATE privacy.elsewhere SET done_by = $2, done_at = now(), note = NULL WHERE id = $1 AND done_at IS NULL")
         .bind(id)
         .bind(&actor)
         .execute(&mut **tx)
@@ -336,8 +340,7 @@ pub async fn done(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
 async fn other_systems(db: &mut PgConnection, erasure: Uuid, ids: &[Uuid]) -> sqlx::Result<()> {
     let list: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT what FROM (
-           SELECT 'Payment provider: remove the stored card or account at ' || m.provider AS what FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = ANY($1)
-           UNION ALL SELECT 'The system before, ' || r.system || ': erase them there if it still has them' FROM people.person_external_ref r WHERE r.person_id = ANY($1)
+           SELECT 'The system before, ' || r.system || ': erase them there if it still has them' AS what FROM people.person_external_ref r WHERE r.person_id = ANY($1)
            UNION ALL SELECT 'Connected program ' || w.name || ': check that it erased them too' FROM platform.webhook_endpoint w WHERE w.switched_off_at IS NULL
            UNION ALL SELECT 'Sender of messages ' || a.name || ': check how long it keeps what it sent' FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id WHERE m.person_id = ANY($1) AND m.sent_at IS NOT NULL) x ORDER BY 1",
     )
@@ -353,6 +356,92 @@ async fn other_systems(db: &mut PgConnection, erasure: Uuid, ids: &[Uuid]) -> sq
             .await?;
     }
     Ok(())
+}
+
+#[derive(FromRow)]
+struct Stored {
+    provider: String,
+    token_ref: String,
+    payer_ref: Option<String>,
+    provider_account_id: Option<Uuid>,
+}
+
+/// Saves the questions that take their cards and bank accounts away at the payment provider. They are asked once the
+/// erasing is saved. Whatever a provider does not do is left for staff, with the number it knows the payer by.
+async fn stored_cards(tx: &mut PgConnection, erasure: Uuid, ids: &[Uuid]) -> Result<Vec<Ask>> {
+    let methods: Vec<Stored> = sqlx::query_as(
+        "SELECT m.provider, m.token_ref, m.payer_ref,
+           (SELECT v.id FROM billing.provider_account v WHERE v.club_id = a.club_id AND v.provider = m.provider ORDER BY (v.state = 'on') DESC, (m.kind = ANY(v.kinds)) DESC, v.id LIMIT 1) AS provider_account_id
+         FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = ANY($1) ORDER BY m.id",
+    )
+    .bind(ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut asks = Vec::new();
+    for m in methods {
+        let ask = match m.provider_account_id {
+            Some(id) => {
+                let account = payments::provider_account(tx, id).await?;
+                let what = What::Forget(Forget { token: m.token_ref, payer: m.payer_ref.clone() });
+                Some(payments::question(tx, &account, "forget", erasure, what).await?)
+            }
+            None => None,
+        };
+        sqlx::query("INSERT INTO privacy.elsewhere (id, erasure_id, what, note, ask_id) VALUES ($1, $2, $3, $4, $5)")
+            .bind(Uuid::now_v7())
+            .bind(erasure)
+            .bind(format!("Payment provider: remove the stored card or account at {}", provider::name(&m.provider)))
+            .bind(m.payer_ref.map(|p| format!("The payer there: {p}")))
+            .bind(ask.as_ref().map(|a| a.id))
+            .execute(&mut *tx)
+            .await?;
+        asks.extend(ask);
+    }
+    Ok(asks)
+}
+
+/// What a provider said about taking a card away. Only a clear yes counts as done.
+pub async fn card_gone(tx: &mut PgConnection, ask: Uuid, said: &Answered) -> Result<()> {
+    match said {
+        Answered::Forgotten => {
+            sqlx::query("UPDATE privacy.elsewhere SET done_by = $2, done_at = now(), note = NULL WHERE ask_id = $1 AND done_at IS NULL")
+                .bind(ask)
+                .bind(json!({ "kind": "clock", "name": "Harbor" }))
+                .execute(&mut *tx)
+                .await?;
+        }
+        Answered::Refused { why } => {
+            sqlx::query("UPDATE privacy.elsewhere SET note = concat_ws('. ', note, $2) WHERE ask_id = $1 AND done_at IS NULL")
+                .bind(ask)
+                .bind(format!("It was not removed: {why}"))
+                .execute(&mut *tx)
+                .await?;
+        }
+        // Nobody knows yet, so it is asked again each day.
+        _ => return Ok(()),
+    }
+    // The question named the card.
+    sqlx::query("UPDATE billing.provider_ask SET body = '{}' WHERE id = $1").bind(ask).execute(tx).await?;
+    Ok(())
+}
+
+/// Puts the questions about stored cards that have no clear answer yet.
+async fn ask_again(app: &App) -> Result<()> {
+    let open: Vec<Value> = sqlx::query_scalar(
+        "SELECT body FROM billing.provider_ask WHERE what = 'forget' AND body <> '{}' AND created_at < now() - interval '10 minutes' ORDER BY id LIMIT 500",
+    )
+    .fetch_all(&app.pool)
+    .await?;
+    for body in open {
+        send(app, serde_json::from_value(body)?).await;
+    }
+    Ok(())
+}
+
+async fn send(app: &App, ask: Ask) {
+    if let Err(e) = payments::send(app, ask).await {
+        tracing::error!(error = %e, "a payment provider could not be asked to remove a stored card, and is asked again");
+    }
 }
 
 /// Erases one person that a second member of staff agreed to, and then lets go of the files.
@@ -382,6 +471,7 @@ async fn now(app: &App, erasure: Uuid) -> Result<()> {
             return Ok(());
         }
         prints::keep(&mut tx, erasure, &ids).await?;
+        let asks = stored_cards(&mut tx, erasure, &ids).await?;
         other_systems(&mut tx, erasure, &ids).await?;
         let told: Value = sqlx::query_scalar("SELECT privacy.erase($1)").bind(erasure).fetch_one(&mut *tx).await?;
         audit(&mut tx, &actor, "person.erased", ("person", person), Some(person), None, Some(json!({ "rows": told["counts"] }))).await?;
@@ -391,6 +481,9 @@ async fn now(app: &App, erasure: Uuid) -> Result<()> {
             event(&mut tx, &actor, "person.erased", ("person", id), version, json!({ "person_id": id })).await?;
         }
         tx.commit().await?;
+        for ask in asks {
+            send(app, ask).await;
+        }
         for session in told["sessions"].as_array().into_iter().flatten().filter_map(|s| s.as_str()?.parse().ok()) {
             if let Err(e) = places(app, session).await {
                 tracing::error!(session = %session, error = %e, "nobody was moved up from the waitlist");
@@ -498,5 +591,6 @@ pub async fn daily(app: &App) -> Result<()> {
         run(app, erasure).await?;
     }
     sqlx::query("SELECT privacy.after_papers()").execute(&app.pool).await?;
+    ask_again(app).await?;
     finish(app).await
 }

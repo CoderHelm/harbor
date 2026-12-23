@@ -25,7 +25,7 @@ pub const HELD: &[Held] = &[
     held("bookings.instructor_qualification", "What an instructor may teach", Staff),
     held("bookings.instructor_use", "When an instructor is busy", Staff),
     held("bookings.pay_rate", "What an instructor is paid", Staff).plain("basis"),
-    held("bookings.cover_request", "Somebody else asked to teach", Staff).others("note").plain("state"),
+    held("bookings.cover_request", "Requests for another coach to teach", Staff).others("note").plain("state"),
     held("bookings.pattern_staff", "Who teaches a series", Staff).others("reason").plain("role"),
     held("bookings.session_staff", "Who teaches a class", Staff).others("reason").plain("role pay_basis"),
     held("bookings.activity", "What can be booked", Club).plain("kind name description entitlement document_needed state"),

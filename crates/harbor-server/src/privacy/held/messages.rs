@@ -19,7 +19,7 @@ pub const HELD: &[Held] = &[
         .them("address said")
         .staff("lifted_by")
         .plain("channel why"),
-    held("messages.reminded", "What somebody was reminded of, by its id", Club).plain("kind due"),
+    held("messages.reminded", "Reminders already sent, by id", Club).plain("kind due"),
     held("messages.adapter", "Ways a message can leave", Club).staff("links_by").secret("settings").plain("name kind channel"),
     held("messages.club_rule", "When a club writes", Club).plain("language postal phone"),
     held("messages.kind_rule", "Which messages are on", Club).plain("kind"),

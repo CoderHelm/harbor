@@ -20,7 +20,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{About, Answer, Charge, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, StorePage, hmac_sha256, same};
+use super::{
+    About, Answer, Charge, Forget, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, StorePage, hmac_sha256, same,
+};
 use crate::files::Files;
 
 pub struct Demo<'a> {
@@ -201,6 +203,10 @@ impl Provider for Demo<'_> {
     async fn pay_page_close(&self, page: &PayPage) -> Answer {
         told(self.files.put(&closed(page), Vec::new()).await.map(|()| Answer::PageNow(PageNow::Closed)))
     }
+    async fn forget(&self, f: &Forget) -> Answer {
+        if f.token.contains("silent") { silence() } else { Answer::Forgotten }
+    }
+
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer {
         match self.paid_out(since, until).await {
             Ok(payouts) => Answer::Payouts(payouts),

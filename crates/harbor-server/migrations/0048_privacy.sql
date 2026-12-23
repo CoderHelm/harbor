@@ -54,9 +54,14 @@ CREATE TABLE privacy.elsewhere (
   id          uuid PRIMARY KEY,
   erasure_id  uuid NOT NULL REFERENCES privacy.erasure (id),
   what        text NOT NULL CHECK (what <> ''),
+  -- how the other system calls them, and why it did not work. Empty once it is done
+  note        text,
+  -- what a payment provider was asked for this
+  ask_id      uuid UNIQUE REFERENCES billing.provider_ask (id),
   done_by     jsonb,
   done_at     timestamptz,
-  CHECK ((done_by IS NULL) = (done_at IS NULL))
+  CHECK ((done_by IS NULL) = (done_at IS NULL)),
+  CHECK (done_at IS NULL OR note IS NULL)
 );
 CREATE INDEX elsewhere_erasure ON privacy.elsewhere (erasure_id);
 

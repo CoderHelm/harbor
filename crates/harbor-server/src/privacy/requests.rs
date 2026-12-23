@@ -253,7 +253,7 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::invalid("proof_asked_on", "Choose a day between the day it came in and today."));
     }
     if was.person_id.is_some() && body.person_id.is_some() && was.person_id != body.person_id {
-        return Err(Error::conflict("This request is about somebody else."));
+        return Err(Error::conflict("This request is about another person."));
     }
     let person = match (was.person_id, body.person_id) {
         (None, Some(person)) => Some(crate::people::seen(tx, &caller, "people.write", person).await?),
@@ -265,7 +265,7 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             .fetch_one(&mut **tx)
             .await?;
         if !there {
-            return Err(Error::invalid("handled_by_id", "Choose somebody who works here."));
+            return Err(Error::invalid("handled_by_id", "Choose a member of staff."));
         }
     }
     sqlx::query(

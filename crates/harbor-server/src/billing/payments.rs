@@ -284,6 +284,7 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
         (What::PayPage(_) | What::PayPageState(_) | What::PayPageClose(_), said) => Box::pin(pay_links::heard(&mut tx, subject, said)).await?,
         (What::DeskCharge(_) | What::DeskState(_), said) => Box::pin(charge_said(&mut tx, subject, said)).await?,
         (What::Look(look), said) => proving::heard(&mut tx, subject, h.ask.id, look, said).await?,
+        (What::Forget(_), said) => crate::privacy::erase::card_gone(&mut tx, h.ask.id, said).await?,
         (What::Payouts { until, .. }, Said::Payouts(payouts)) => matching::arrived(&mut tx, h.ask.provider_account, payouts, Some(*until)).await?,
         _ => {}
     }
@@ -309,6 +310,7 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
         Said::Notices(_) => "notices",
         Said::Held(_) => "held",
         Said::Works { .. } => "works",
+        Said::Forgotten => "forgotten",
         Said::Refused { .. } => "refused",
         Said::Unknown { .. } => "unknown",
     };

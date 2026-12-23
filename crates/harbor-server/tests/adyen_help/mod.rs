@@ -141,6 +141,23 @@ async fn stored(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Quer
     Ok((StatusCode::OK, Json(json!({ "merchantAccount": account, "shopperReference": payer, "storedPaymentMethods": list }))))
 }
 
+async fn forget(
+    State(books): State<Arc<Mutex<Books>>>,
+    headers: HeaderMap,
+    Path(token): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<StatusCode, Said> {
+    may(&headers)?;
+    let mut b = books.lock().unwrap();
+    if b.down {
+        return Err(no(StatusCode::SERVICE_UNAVAILABLE, "905", "Down for a moment"));
+    }
+    let list = b.stored.entry((q["merchantAccount"].clone(), q["shopperReference"].clone())).or_default();
+    let before = list.len();
+    list.retain(|m| m["id"] != token.as_str());
+    if list.len() == before { Err(no(StatusCode::UNPROCESSABLE_ENTITY, "800", "Contract not found")) } else { Ok(StatusCode::NO_CONTENT) }
+}
+
 async fn refund(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Path(psp): Path<String>, Json(body): Json<Value>) -> Result<Said, Said> {
     may(&headers)?;
     let mut b = books.lock().unwrap();
@@ -279,6 +296,7 @@ impl Fake {
         let app = Router::new()
             .route("/checkout/v72/payments", post(payments))
             .route("/checkout/v72/storedPaymentMethods", get(stored))
+            .route("/checkout/v72/storedPaymentMethods/{token}", axum::routing::delete(forget))
             .route("/checkout/v72/payments/{psp}/refunds", post(refund))
             .route("/checkout/v72/cancels", post(cancel))
             .route("/checkout/v72/sessions", post(session))

@@ -75,11 +75,5 @@ pub const STORES: &[Store] = &[
         "Not changed. The person is erased again when a copy is put back",
     ),
     store("", "Technical logs of the functions and the front door, with network addresses", Log, "90 days", "Go by themselves. They hold ids and no names"),
-    store(
-        "",
-        "The log of the database at AWS",
-        Log,
-        "For good, until somebody sets a time at AWS",
-        "Not changed. A line about a refused change can hold a value",
-    ),
+    store("", "The log of the database at AWS", Log, "For good, until a time is set at AWS", "Not changed. A line about a refused change can hold a value"),
 ];

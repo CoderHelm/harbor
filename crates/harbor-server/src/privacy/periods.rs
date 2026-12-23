@@ -33,7 +33,7 @@ const KINDS: &[Kind] = &[
         title: "Former members",
         then: "They are erased, counted from their last membership, visit, booking or payment.",
         proposal: Some(36),
-        ask: "Ask your lawyer how long somebody can still make a claim.",
+        ask: "Ask your lawyer how long a claim is still possible.",
     },
     Kind {
         code: "leads",
@@ -54,7 +54,7 @@ const KINDS: &[Kind] = &[
         title: "Bookings",
         then: "The booking is deleted. The class keeps how many came.",
         proposal: Some(24),
-        ask: "Keep them as long as somebody can question a fee.",
+        ask: "Keep them as long as a fee can be questioned.",
     },
     Kind {
         code: "messages",

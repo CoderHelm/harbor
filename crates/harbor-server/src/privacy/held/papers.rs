@@ -45,7 +45,7 @@ pub const HELD: &[Held] = &[
         .see("person_id = ANY($1) OR link_id IN (SELECT id FROM documents.sign_link WHERE signer_person_id = ANY($1))")
         .goes()
         .plain("signed_as"),
-    held("documents.right_proof", "How staff know that somebody may sign for a child", Papers)
+    held("documents.right_proof", "Proof that a guardian may sign for a child", Papers)
         .of("relationship_id IN (SELECT id FROM people.relationship WHERE from_person_id = ANY($1) OR to_person_id = ANY($1))")
         .goes()
         .free("how")

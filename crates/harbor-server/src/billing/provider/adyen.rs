@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    About, Answer, AtDesk, Charge, Held, Keys, Look, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, Seen,
-    StorePage, account_print, hmac_sha256, same, send, text,
+    About, Answer, AtDesk, Charge, Forget, Held, Keys, Look, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply,
+    Seen, StorePage, account_print, hmac_sha256, same, send, text,
 };
 
 const VERSION: &str = "v72";
@@ -767,6 +767,27 @@ impl Provider for Adyen {
             }
         }
         Answer::Held(out)
+    }
+
+    async fn forget(&self, f: &Forget) -> Answer {
+        let Some(payer) = &f.payer else { return Answer::Refused { why: "Harbor does not know how Adyen calls this payer.".into() } };
+        let account = &self.place.merchant_account;
+        let url = format!(
+            "{}/storedPaymentMethods/{}?merchantAccount={}&shopperReference={}",
+            self.place.checkout,
+            escaped(&f.token),
+            escaped(account),
+            escaped(payer)
+        );
+        match send(self.http.delete(url).header("x-api-key", &self.keys.api_key)).await {
+            Ok(reply) if (200..300).contains(&reply.status) => Answer::Forgotten,
+            // It may be gone already. Only the list of what is held says so.
+            Ok(reply) => match self.held(account, payer).await {
+                Ok(methods) if methods.iter().all(|m| m.token != f.token) => Answer::Forgotten,
+                _ => trouble(&reply),
+            },
+            Err(answer) => answer,
+        }
     }
 
     async fn works(&self) -> Answer {

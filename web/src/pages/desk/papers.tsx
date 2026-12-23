@@ -76,9 +76,8 @@ export function Signers({ rows }: { rows: Schemas["Signer"][] }) {
 export function Keeping({ person: p, hold, forget: asked }: { person: Person; hold?: Schemas["PaperHold"] | null; forget?: Schemas["ForgetRequest"] | null }) {
   const [open, setOpen] = useState<"hold" | "forget" | "agree">();
   const [told, setTold] = useState<Schemas["Forgetting"]>();
-  const [zip, setZip] = useState<string>();
   const settings = useEverywhere("settings.manage"), holds = useMay("settings.manage");
-  const reads = [useEverywhere("export.read"), useEverywhere("health.read")].every(Boolean), deletes = [settings, useEverywhere("documents.write")].every(Boolean);
+  const deletes = [settings, useEverywhere("documents.write")].every(Boolean);
   const me = useSession().data?.id;
   const path = { params: { path: { id: p.id } } };
   const place = useChange((form: FormData, key) => ask(api.POST("/v1/people/{id}/hold", { ...path, headers: key, body: { why: String(form.get("why") ?? "").trim() } })), { fresh: ["papers"], done: () => { setOpen(undefined); toast("Their records are on hold."); } });
@@ -87,15 +86,13 @@ export function Keeping({ person: p, hold, forget: asked }: { person: Person; ho
   const forget = useChange((form: FormData, key) => ask(api.POST("/v1/people/{id}/papers/forget", { ...path, headers: key, body: { why: String(form.get("why") ?? "").trim() } })), { fresh: ["papers"], done: seen });
   const agree = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/papers/forget/agree", { ...path, headers: key })), { fresh: ["papers"], done: seen });
   const stop = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/papers/forget/stop", { ...path, headers: key })), { fresh: ["papers"], done: () => toast("Deletion stopped.") });
-  const write = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/export", { ...path, headers: key })), { done: (e) => setZip(e.id) });
-  const error = end.error ?? write.error ?? stop.error;
+  const error = end.error ?? stop.error;
   const mine = Boolean(asked && asked.others_may_agree && asked.asked_by_id === me);
-  if (!reads && !holds && !deletes && !hold && !asked) return null;
+  if (!holds && !deletes && !hold && !asked) return null;
   return (
-    <Section title="Their data">
+    <Section title="Keeping and deleting">
       {error && <Failed error={error} />}
       <ul className="lines">
-        {reads && <li><span><strong>Export their data</strong><small>Everything Harbor has about them, with their signed papers, in one zip file</small></span>{zip ? <Ready id={zip} /> : <Button small busy={write.busy} onClick={() => write.go()}>Prepare</Button>}</li>}
         {(hold || holds) && <li><span><strong>{hold ? "Records are on hold" : "Put records on hold"}</strong><small>{hold ? `${hold.why}. ${[hold.placed_by, date(dayOf(hold.placed_at))].filter(Boolean).join(", ")}` : "For a claim or a legal case. Nothing will be deleted"}</small></span>{hold ? settings && <Button small busy={end.busy} onClick={() => end.go()}>End the hold</Button> : <Button small onClick={() => { place.clear(); setOpen("hold"); }}>Hold</Button>}</li>}
         {(asked || deletes) && <li><span><strong>{asked ? (asked.approved_at ? "Their papers are being deleted" : "Delete their papers?") : "Delete their papers"}</strong><small>{asked ? `${asked.why}. ${asked.asked_by} asked on ${date(dayOf(asked.asked_at))}. ${asked.approved_at ? `${asked.approved_by} approved. The rest is deleted on its day` : mine ? "You asked, so another person has to approve" : asked.others_may_agree ? "Waiting for a second person" : "No one else here can approve, so one person can"}` : "When they ask for it. A second staff member has to approve"}</small></span>{!deletes ? null : asked ? <span className="pair"><Button small busy={stop.busy} onClick={() => stop.go()}>{mine && !asked.approved_at ? "Withdraw" : "Stop"}</Button>{!asked.approved_at && !mine && <Button small onClick={() => { agree.clear(); setOpen("agree"); }}>Approve</Button>}</span> : <Button small onClick={() => { forget.clear(); setOpen("forget"); }}>Delete</Button>}</li>}
       </ul>
@@ -128,12 +125,6 @@ export function Keeping({ person: p, hold, forget: asked }: { person: Person; ho
       )}
     </Section>
   );
-}
-
-function Ready({ id }: { id: string }) {
-  const q = useQuery({ queryKey: ["person-export", id], gcTime: 0, refetchInterval: (s) => (s.state.data?.state === "writing" || !s.state.data ? 1_500 : false), queryFn: () => ask(api.GET("/v1/exports/{id}", { params: { path: { id } } })) });
-  if (q.error || q.data?.state === "failed") return <span className="wrong">It did not work. Try again.</span>;
-  return q.data?.url ? <LinkButton small to={q.data.url} reloadDocument>Download</LinkButton> : <span className="quiet" role="status">Preparing</span>;
 }
 
 /** How someone signs at this club. */
@@ -186,7 +177,7 @@ export function KeepRules() {
     <Section title="How long papers are kept">
       <p className="quiet">Counted from the latest of these: the date of the paper, the day it expires, the end of the last membership, and the 18th birthday.</p>
       {rules.error ? <Failed error={rules.error} again={() => rules.refetch()} /> : !rules.data ? <Loading rows={4} /> : (
-        <ul className="lines">{rules.data.map((r) => <li key={r.kind}><span><strong>{kinds[r.kind] ?? r.kind}</strong><small>{years(r.years)}. {r.by_itself ? "Then deleted automatically" : "Then deleted when the person asks"}</small></span>{sets && <Button small onClick={() => { change.clear(); setOn(r); }}>Change</Button>}</li>)}</ul>
+        <ul className="lines">{rules.data.map((r) => <li key={r.kind}><span><strong>{kinds[r.kind] ?? r.kind}</strong><small>{r.kind === "health" && r.version === 1 ? <Problem>Not chosen yet</Problem> : <>{years(r.years)}. {r.by_itself ? "Then deleted automatically" : "Then deleted when the person asks"}</>}</small></span>{sets && <Button small onClick={() => { change.clear(); setOn(r); }}>Change</Button>}</li>)}</ul>
       )}
       {on && (
         <Dialog title={`${kinds[on.kind] ?? on.kind}: how long they are kept`} onClose={() => setOn(undefined)}>

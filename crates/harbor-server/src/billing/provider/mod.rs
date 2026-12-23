@@ -86,6 +86,8 @@ pub enum What {
     },
     /// Asks whether the provider can still stop a charge nobody heard back about.
     Cancel(Charge),
+    /// Takes a stored way to pay away for good, because the person it belongs to is erased.
+    Forget(Forget),
     /// Which ways to pay the provider holds for some payers. Charges nothing.
     Look(Look),
     /// Whether the keys and the account work. Charges nothing.
@@ -120,6 +122,13 @@ pub struct Charge {
 pub struct AtDesk {
     pub device: String,
     pub charge: Charge,
+}
+
+/// One stored way to pay, by what the provider calls it.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Forget {
+    pub token: String,
+    pub payer: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -208,6 +217,8 @@ pub enum Answer {
     Notices(Vec<Notice>),
     /// Payers that are not in here have not been looked up yet.
     Held(Vec<Held>),
+    /// The provider holds this way to pay no more.
+    Forgotten,
     Works {
         note: String,
     },
@@ -419,6 +430,10 @@ pub(crate) trait Provider {
     async fn look(&self, _: &Look) -> Answer {
         cannot()
     }
+    /// `Forgotten` only when the provider holds it no more, also when it was gone before.
+    async fn forget(&self, _: &Forget) -> Answer {
+        cannot()
+    }
     async fn works(&self) -> Answer {
         cannot()
     }
@@ -442,6 +457,7 @@ pub(crate) trait Provider {
             What::Payouts { since, until } => self.payouts(*since, *until).await,
             What::Cancel(c) => self.cancel(c).await,
             What::Look(l) => self.look(l).await,
+            What::Forget(f) => self.forget(f).await,
             What::Works => self.works().await,
             What::DeskCharge(d) => self.desk_charge(d).await,
             What::DeskState(d) => self.desk_state(d).await,

@@ -98,7 +98,7 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         return Err(Error::invalid("goes_on", "Choose billing, entry or classes."));
     }
     if !body.goes_on.is_empty() && agreed.is_none() {
-        return Err(Error::invalid("agreed_how", "Say how they agreed to what goes on."));
+        return Err(Error::invalid("agreed_how", "Say how they agreed to what continues."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/limits"));
     let tx = &mut change.tx;
@@ -109,7 +109,7 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         no_news(tx, &actor, id, &why).await?
     } else {
         if billed(tx, id).await? && !body.goes_on.iter().any(|g| g == "billing") {
-            return Err(Error::conflict("Harbor bills a membership of theirs. Agree with them that billing goes on, or end the membership first."));
+            return Err(Error::conflict("Harbor bills a membership of theirs. Agree with them that billing continues, or end the membership first."));
         }
         let made = Uuid::now_v7();
         let new = sqlx::query(

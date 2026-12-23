@@ -64,6 +64,8 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
   const [lines, setLines] = useState<Line[]>();
   const [agreed, setAgreed] = useState(false);
   const [may, setMay] = useState(false);
+  /** An answer about health was given, so it needs a yes of its own. */
+  const [health, setHealth] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const child = whose(paper);
   const sign = useChange((body: Schemas["Signature"], key) => ask(api.POST("/v1/sign", { params: { header }, headers: key, body })), { done: onSigned });
@@ -71,12 +73,14 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
   const [tried, setTried] = useState(0);
   // What needs fixing is shown to the person, and not left for them to find.
   useEffect(() => { if (sign.error || tried) form.current?.querySelector("[aria-invalid], [role=alert]")?.scrollIntoView({ block: "center" }); }, [sign.error, tried]);
+  const toldHealth = (data: FormData) => paper.questions.some((q) => q.health && String(data.get(`q-${q.key}`) ?? "").trim());
   /** Everything that is still to do, so that nobody has to press once for each. The server looks again. */
   const missing = (at: HTMLFormElement) => {
     const data = new FormData(at), out: Record<string, string> = {};
     for (const q of paper.questions) if (q.needed && !String(data.get(`q-${q.key}`) ?? "").trim()) out[q.key] = "Please answer this question.";
     if (!String(data.get("name") ?? "").trim()) out.name = "Enter your full name.";
     if (child && !data.has("may_sign")) out.may_sign = "Please confirm that you are the parent or guardian.";
+    if (paper.health_words && toldHealth(data) && !data.has("health_agreed")) out.health_agreed = "Please agree, or leave the health questions empty if you can.";
     if (!data.has("agreed")) out.agreed = "Please confirm that you have read this and agree.";
     return out;
   };
@@ -91,9 +95,9 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
       const v = String(data.get(`q-${q.key}`) ?? "").trim();
       if (v) answers[q.key] = q.type === "yes_no" ? v === "yes" : q.type === "number" ? Number(v.replace(",", ".")) : v;
     }
-    sign.go({ person_id: paper.person_id, template_version_id: paper.template_version_id, text_sha256: paper.text_sha256, name: name.trim(), drawn: lines?.length ? lines : undefined, answers: answers as Schemas["Signature"]["answers"], agreed, may_sign: may });
+    sign.go({ person_id: paper.person_id, template_version_id: paper.template_version_id, text_sha256: paper.text_sha256, name: name.trim(), drawn: lines?.length ? lines : undefined, answers: answers as Schemas["Signature"]["answers"], agreed, may_sign: may, health_agreed: paper.health_words && toldHealth(data) ? data.has("health_agreed") : undefined });
   };
-  const placed = ["name", "agreed", "may_sign", ...paper.questions.map((q) => q.key), ...paper.questions.map((q) => `answers.${q.key}`)].some(sign.wrong);
+  const placed = ["name", "agreed", "may_sign", "health_agreed", ...paper.questions.map((q) => q.key), ...paper.questions.map((q) => `answers.${q.key}`)].some(sign.wrong);
   return (
     <>
       {page.papers.length > 1 && <p className="quiet">{n} of {page.papers.length}</p>}
@@ -101,8 +105,9 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
       <p className="sign-for">{child ? `${page.signer}, you are signing this for ${paper.person}.` : `For ${paper.person}.`}</p>
       {paper.newer_since && <p className="quiet">The club has a newer text since {date(paper.newer_since)}. You are signing the version on this page.</p>}
       <Words text={paper.body} heading="h2" />
-      <form ref={form} onSubmit={submit} onChange={(e) => { if (Object.keys(gaps).length) setGaps(missing(e.currentTarget)); if (sign.error) sign.clear(); }} noValidate>
+      <form ref={form} onSubmit={submit} onChange={(e) => { setHealth(toldHealth(new FormData(e.currentTarget))); if (Object.keys(gaps).length) setGaps(missing(e.currentTarget)); if (sign.error) sign.clear(); }} noValidate>
         {paper.questions.map((q) => <Ask key={q.key} q={q} error={wrong(q.key) ?? sign.wrong(`answers.${q.key}`)} />)}
+        {paper.health_words && health && <div className="field"><Tick label={<span className="said">{paper.health_words}</span>} name="health_agreed" aria-invalid={wrong("health_agreed") ? true : undefined} />{wrong("health_agreed") && <p className="wrong">{wrong("health_agreed")}</p>}</div>}
         <Field label="Your full name" name="name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" autoCapitalize="words" error={wrong("name")} hint={lines ? undefined : "Typing your name counts as your signature."} />
         {lines ? <Draw lines={lines} onChange={setLines} onType={() => setLines(undefined)} /> : <TextButton onClick={() => setLines([])}>Draw your signature too</TextButton>}
         {paper.signed_as === "guardian" && <div className="field"><Tick label={`I am ${child}'s parent or guardian`} name="may_sign" checked={may} onChange={(e) => setMay(e.target.checked)} aria-invalid={wrong("may_sign") ? true : undefined} />{wrong("may_sign") && <p className="wrong">{wrong("may_sign")}</p>}</div>}

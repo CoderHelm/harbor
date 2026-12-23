@@ -4,7 +4,7 @@ import api, { ask, type Schemas } from "../api";
 import { useClub } from "../club";
 import { count, many, money, month } from "../format";
 import { HOSTED } from "../hosting";
-import { may, useSession } from "../session";
+import { may, useEverywhere, useMay, useSession } from "../session";
 import { Empty, Failed, LinkButton, List, Loading, Page, Section } from "../ui";
 import { Entries } from "./activity";
 import { NobodyCharges } from "./billing/nobody";
@@ -46,12 +46,21 @@ export function Today() {
 
 function Attention({ club }: { club: string }) {
   const all = useQueries({ queries: attention.map((standing) => counting(standing, club)) });
-  const failed = all.find((q) => q.error);
-  const rows = attention.map((standing, n) => ({ standing, n: all[n]?.data ?? 0 })).filter((r) => r.n > 0);
+  const manages = useEverywhere("settings.manage");
+  const requests = useQuery({ queryKey: ["privacy-requests", false], enabled: manages, queryFn: () => ask(api.GET("/v1/privacy-requests", { params: { query: { state: "open" } } })) });
+  const breaches = useQuery({ queryKey: ["breaches"], enabled: manages && useMay("audit.read"), queryFn: () => ask(api.GET("/v1/breaches")) });
+  const failed = all.find((q) => q.error) ?? [requests, breaches].find((q) => q.error);
+  const soon = Date.now() + 14 * 86_400_000, due = (requests.data ?? []).filter((r) => r.due_on && new Date(r.due_on).getTime() < soon), late = due.filter((r) => r.late).length;
+  const known = (breaches.data ?? []).filter((b) => !b.closed_at && !b.authority_told_at).length;
+  const rows = [
+    ...(known ? [{ id: "breach", name: `${many(known, "data breach", "data breaches")} open. The authority may have to know within 72 hours`, to: "/settings/privacy/breaches" }] : []),
+    ...(due.length ? [{ id: "privacy", name: `${many(due.length, "privacy request")} to answer${late ? `, ${late} overdue` : " within two weeks"}`, to: "/settings/privacy" }] : []),
+    ...attention.map((standing, n) => ({ id: standing, n: all[n]?.data ?? 0 })).filter((r) => r.n > 0).map((r) => ({ id: r.id, name: problemOf(r.id, r.n), to: `/members?standing=${r.id}` })),
+  ];
   return (
     <Section title="Needs attention">
-      {failed ? <Failed error={failed.error} again={() => all.forEach((q) => q.refetch())} /> : all.some((q) => q.isPending) ? <Loading rows={4} /> : !rows.length ? <p className="quiet">Nothing right now.</p> : (
-        <List label="Needs attention" rows={rows} id={(r) => r.standing} name={(r) => problemOf(r.standing, r.n)} to={(r) => `/members?standing=${r.standing}`} columns={[{ name: "Open", quiet: true, right: true, phone: true, cell: () => <span className="link" aria-hidden="true">View</span> }]} />
+      {failed ? <Failed error={failed.error} again={() => [...all, ...(manages ? [requests, breaches] : [])].forEach((q) => q.refetch())} /> : all.some((q) => q.isPending) ? <Loading rows={4} /> : !rows.length ? <p className="quiet">Nothing right now.</p> : (
+        <List label="Needs attention" rows={rows} id={(r) => r.id} name={(r) => r.name} to={(r) => r.to} columns={[{ name: "Open", quiet: true, right: true, phone: true, cell: () => <span className="link" aria-hidden="true">View</span> }]} />
       )}
     </Section>
   );

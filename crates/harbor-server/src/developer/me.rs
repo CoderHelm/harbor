@@ -23,9 +23,9 @@ use crate::error::{Error, Problem, Result};
 /// Begins a change made by a member, or gives back the answer a repeat already got.
 macro_rules! begun {
     ($app:expr, $me:expr, $headers:expr, $body:expr, $route:expr) => {
-        match change::begin_for(&$app, $me.key(), &$headers, $body, $route).await? {
-            Begin::New(change) => change,
-            Begin::Repeat(answer) => return Ok(answer),
+        match $crate::change::begin_for(&$app, $me.key(), &$headers, $body, $route).await? {
+            $crate::change::Begin::New(change) => change,
+            $crate::change::Begin::Repeat(answer) => return Ok(answer),
         }
     };
 }

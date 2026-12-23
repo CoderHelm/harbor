@@ -23,7 +23,7 @@ Card numbers are typed into Adyen's own page and never reach Harbor. Harbor keep
 | --- | --- |
 | Checkout webservice role | Charge, refund and cancel |
 | Merchant Recurring role | Look stored methods up and store new ones |
-| API tokenise payment details | Store a method on Adyen's page |
+| API tokenise payment details | Store a method on Adyen's page, and remove it when a person is erased |
 | Merchant Report Download role | Fetch the settlement report. It can be a credential of its own |
 
 The credential has to have access to every merchant account you name. Leave out every role that is not in this table.

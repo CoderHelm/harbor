@@ -2,6 +2,8 @@
 //! whatever else happens at the same moment.
 #![allow(clippy::unwrap_used)]
 
+mod adyen_help;
+mod billing_help;
 mod common;
 
 use std::collections::BTreeSet;
@@ -190,7 +192,7 @@ async fn what_is_not_settled_stands_against_it(pool: PgPool) {
     let r = staff[0].post(&path, json!({ "why": "Asked at the desk" })).await;
     assert_eq!(r.status, 202, "{}", r.body);
     let own = staff[0].post(&format!("{path}/agree"), json!({})).await;
-    assert_eq!((own.status.as_u16(), own.body["detail"].as_str().unwrap()), (409, "You asked for this yourself. Somebody else has to agree."));
+    assert_eq!((own.status.as_u16(), own.body["detail"].as_str().unwrap()), (409, "You asked for this yourself, so another person has to approve."));
 
     let agree = async || staff[1].post(&format!("{path}/agree"), json!({})).await;
     let hold = Uuid::now_v7();
@@ -443,4 +445,48 @@ async fn somebody_another_system_runs_goes_there_first(pool: PgPool) {
     assert_eq!(r.status, 202, "{}", r.body);
     app_run(&p, erasure).await;
     assert_eq!(name_of(&p, p.ada).await, "Erased");
+}
+
+/// The provider is asked to take the card away. As long as it has not said yes, it is asked again, and staff see it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_stored_card_goes_at_the_provider_too(pool: PgPool) {
+    let p = place(pool).await;
+    let db = p.app.pool.clone();
+    held::write_down(&db).await.unwrap();
+    let fake = adyen_help::Fake::start().await;
+    fake.switch_on(&db, p.club, adyen_help::ACCOUNT, &["card", "bank"]).await;
+    let pays = account(&db, p.ada, p.club).await;
+    for n in ["1", "2"] {
+        fake.holds(adyen_help::ACCOUNT, "SHOP1", &format!("TOK{n}"), "1001");
+        sqlx::query("INSERT INTO billing.payment_method (id, account_id, provider, token_ref, payer_ref, kind, label) VALUES ($1, $2, 'adyen', $3, 'SHOP1', 'card', 'Visa ending 1001')")
+            .bind(Uuid::now_v7())
+            .bind(pays)
+            .bind(format!("TOK{n}"))
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    fake.holds(adyen_help::ACCOUNT, "SHOP2", "TOK3", "1003");
+    let held_there = |payer: &str| fake.books.lock().unwrap().stored.get(&(adyen_help::ACCOUNT.to_string(), payer.to_string())).map_or(0, Vec::len);
+    let left = async || -> (i64, i64) {
+        sqlx::query_as("SELECT (SELECT count(*) FROM privacy.elsewhere WHERE ask_id IS NOT NULL AND done_at IS NULL), (SELECT count(*) FROM billing.provider_ask WHERE body::text LIKE '%TOK%')")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    fake.books.lock().unwrap().down = true;
+    let erasure = ready(&p, p.ada).await;
+    app_run(&p, erasure).await;
+    assert_eq!(name_of(&p, p.ada).await, "Erased");
+    assert_eq!((held_there("SHOP1"), left().await), (2, (2, 2)), "nobody heard it, so nothing counts as done");
+
+    // One of them is gone there already, which Adyen answers with a refusal.
+    {
+        let mut books = fake.books.lock().unwrap();
+        books.down = false;
+        books.stored.get_mut(&(adyen_help::ACCOUNT.to_string(), "SHOP1".to_string())).unwrap().remove(0);
+    }
+    sqlx::query("UPDATE billing.provider_ask SET created_at = now() - interval '1 day' WHERE what = 'forget'").execute(&db).await.unwrap();
+    erase::daily(&p.app).await.unwrap();
+    assert_eq!((held_there("SHOP1"), held_there("SHOP2"), left().await), (0, 1, (0, 0)));
 }

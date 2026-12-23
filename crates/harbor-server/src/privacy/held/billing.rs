@@ -130,7 +130,7 @@ pub const HELD: &[Held] = &[
         .them("finding")
         .secret("payer_ref")
         .plain("state"),
-    held("billing.switch_exception", "A difference somebody accepted before a switch", Money)
+    held("billing.switch_exception", "A difference accepted before a switch", Money)
         .of("account_id IN (SELECT id FROM billing.account WHERE person_id = ANY($1)) OR membership_id IN (SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = ANY($1))")
         .goes()
         .them("said")
