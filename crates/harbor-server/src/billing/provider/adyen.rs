@@ -153,10 +153,9 @@ fn paid(v: &Value) -> Answer {
 /// A reply that is not a yes. Only one that says nothing was done may be taken as a no.
 fn trouble(reply: &Reply) -> Answer {
     let why = text(&reply.body, "/message").unwrap_or_else(|| format!("Adyen answered {}.", reply.status));
-    let code = text(&reply.body, "/errorCode").unwrap_or_default();
     match reply.status {
         // A request with this key was handled before, or still is.
-        _ if reply.retry || code == "704" => Answer::Unknown { why },
+        _ if reply.retry => Answer::Unknown { why },
         400 | 401 | 403 | 404 | 422 => Answer::Refused { why },
         _ => Answer::Unknown { why },
     }

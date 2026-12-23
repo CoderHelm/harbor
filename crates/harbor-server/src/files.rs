@@ -102,7 +102,7 @@ impl Files {
             #[cfg(feature = "aws")]
             Files::Bucket { client, bucket, .. } => match client.put_object().bucket(bucket).key(key).if_none_match("*").body(bytes.into()).send().await {
                 Ok(_) => Ok(true),
-                Err(e) if e.code() == Some("PreconditionFailed") => Ok(false),
+                Err(e) if matches!(e.code(), Some("PreconditionFailed" | "ConditionalRequestConflict")) => Ok(false),
                 Err(e) => Err(e).context("could not store a file"),
             },
         }

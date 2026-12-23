@@ -159,10 +159,7 @@ fn intent(v: &Value) -> Answer {
 fn trouble(reply: &Reply) -> Answer {
     let error = reply.body.get("error").unwrap_or(&Value::Null);
     let message = text(error, "/message").unwrap_or_else(|| format!("Stripe answered {}.", reply.status));
-    // An earlier request with this key reached Stripe, so this answer says nothing about what became of it.
-    let known = text(error, "/type").as_deref() == Some("idempotency_error") || text(error, "/code").as_deref() == Some("idempotency_key_in_use");
     match reply.status {
-        _ if known => Answer::Unknown { why: message },
         402 => Answer::Charge(declined(error, text(error, "/payment_intent/id"))),
         400 | 401 | 403 | 404 => Answer::Refused { why: message },
         _ => Answer::Unknown { why: message },
