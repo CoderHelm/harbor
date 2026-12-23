@@ -1,12 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, local, many, moment } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton } from "../../ui";
 import { send } from "../send";
-import { Connect } from "./connect";
-import { failure, match, type Move, other, useDo, viewOf } from "./use";
+import { failure, match, type Move, other, useDo } from "./use";
 import { Why } from "./why";
 
 type Feed = Schemas["Feed"];
@@ -59,7 +58,6 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
           ]} />
         </Section>
       )}
-      {!feed?.stopped_at && <Connect move={m} source={source} minutes={feed?.every_minutes} />}
       <Deliveries source={source} feed={feed} />
       <Refusals move={m} />
       {editing && <FeedForm source={source} feed={feed} onClose={() => setEditing(false)} />}
@@ -101,11 +99,9 @@ function Refusals({ move: m }: { move: Move }) {
   const q = useQuery({ queryKey: ["move", m.id, "refused"], queryFn: () => ask(api.GET("/v1/moves/{id}/refused", { params: { path: { id: m.id } } })) });
   const [about, setAbout] = useState<Refused>();
   const say = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "refused", key: about!.key, reason } })), () => setAbout(undefined));
-  const nobody = m.steps.find((s) => s.key === "check")?.in_the_way.find((w) => w.step === "switch");
   return (
     <Section title="Refused rows">
-      {nobody && <p><Problem>{nobody.message}</Problem> <Link className="link" to={viewOf(m.id, "switch")}>Go to Switch</Link></p>}
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.length ? <p className="quiet">{nobody ? "No other rows in the last complete import." : "None in the last complete import."}</p> : (
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.length ? <p className="quiet">None in the last complete import.</p> : (
         <List
           label="Refused rows" first="What is wrong" rows={q.data} id={(r) => r.key} name={(r) => r.message} sub={(r) => `${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`}
           columns={[

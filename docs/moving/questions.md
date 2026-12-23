@@ -36,10 +36,6 @@ Harbor is built so that it cannot do its part of that. It charges nobody until a
 
 Whoever charged that member at that moment. Harbor never bills a fee by itself from before it began to charge, not even from the morning of the same day, nor from a time it has given back. It lists such a fee on the page of the payer with the reason. Somebody then looks in the current system and either bills it once in Harbor or lets it go.
 
-### What if two parents, or a parent and an employer, share a bill?
-
-Each gets a bill for their own part. Your files have to say who pays how much, and Harbor compares the next bill of every payer with them. Once Harbor has billed a membership, no file changes who pays for it any more. Change it in Harbor. After a club went back to its old system, the files count again for what comes next, and what Harbor had billed stays as it was.
-
 ### Will somebody be forgotten?
 
 After the switch Harbor lists every day nobody billed. The move cannot close while that list is open, unless somebody writes why.

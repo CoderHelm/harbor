@@ -2,11 +2,8 @@
 
 pub mod bring;
 pub mod check;
-pub mod connect;
-pub mod connectors;
 pub mod format;
 pub mod membership;
 pub mod money;
 pub mod moving;
-pub mod shares;
 pub mod tax;

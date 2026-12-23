@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import api, { ask, Failure, once, type Schemas } from "../../api";
-import { clock, moment } from "../../format";
 
 export type Move = Schemas["Move"];
 export type Turn = Schemas["Turn"];
@@ -24,9 +23,6 @@ export function useDo<V = void, T = unknown>(run: (value: V, key: Key) => Promis
     onError: (e) => { if (e instanceof Failure && e.status > 0) key.current = once(); },
   });
 }
-
-/** A time of today needs no date. */
-export const when = (text: string) => (new Date(text).toDateString() === new Date().toDateString() ? `Today, ${clock(text)}` : moment(text));
 
 export const match = (version: number) => ({ "if-match": `"${version}"` });
 

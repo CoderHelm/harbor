@@ -4,11 +4,9 @@ import { Failure } from "../../api";
 import { date } from "../../format";
 import { Empty, Failed, LinkButton, Loading, Page, Views } from "../../ui";
 import { After } from "./after";
-import { Apps } from "./apps";
 import { Ask } from "./ask";
 import { Billing } from "./billing";
 import { Classes } from "./classes";
-import { Database } from "./database";
 import { Files } from "./files";
 import { MoveForm } from "./list";
 import { Look } from "./look";
@@ -25,9 +23,9 @@ export function MoveOf() {
   const q = useMove(id);
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such move" action={<LinkButton to="/move">Go to Move data</LinkButton>} /></Page>;
   if (!q.data) return <Page title="Move">{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={8} />}</Page>;
-  const m = q.data, to = `/move/club/${id}`, [view = "", inner, one] = rest.split("/");
+  const m = q.data, to = `/move/club/${id}`, [view = "", inner] = rest.split("/");
   const page = {
-    "": <Steps move={m} onEdit={() => setEditing(true)} />, ask: <Ask move={m} />, files: inner === "app" && m.source ? <Apps move={m} source={m.source} code={one} /> : inner === "database" && m.source ? <Database move={m} source={m.source} /> : <Files move={m} />, look: <Look move={m} />, billing: <Billing move={m} />, classes: <Classes move={m} />,
+    "": <Steps move={m} onEdit={() => setEditing(true)} />, ask: <Ask move={m} />, files: <Files move={m} />, look: <Look move={m} />, billing: <Billing move={m} />, classes: <Classes move={m} />,
     switch: inner ? <TurnView move={m} turn={inner} /> : <Switch move={m} />, after: <After move={m} />,
   }[view];
   return (

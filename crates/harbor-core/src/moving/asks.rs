@@ -62,14 +62,6 @@ pub const ASKS: &[Ask] = &[
         &["memberships"],
     )),
     ask_for(
-        "shares",
-        "Who shares a bill",
-        "Membership number, the member number or the company of everybody who pays a part, the amount or the percent each pays, and from when to when. If no bill is shared, please say so in writing.",
-        "Every payer gets a bill for their own part. When this is missing, the whole price goes to one of them.",
-        "Split billing, sponsored memberships, company accounts",
-        &["membership_payers"],
-    ),
-    ask_for(
         "freezes",
         "Freezes, with their dates",
         "Member number, first day, last day and reason, for current and coming freezes.",

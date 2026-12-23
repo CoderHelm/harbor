@@ -24,7 +24,7 @@ Use this to look at a small group closely, before you load thousands.
 2. Choose people or plans, and press **Who comes along?**
 3. Read the list. Harbor adds the family, the people who pay for them, and the people they pay for, and says why each one is on it.
 4. Take off family who should stay. Harbor lets you leave a sister behind. It refuses to leave a payer behind, because then two systems would charge for one membership.
-5. Press **Move them**. Harbor first has to know [who shares a bill](09-switch.md#before-you-start).
+5. Press **Move them**.
 6. Take the payers out of your current system's billing. Download the list, work through it there, and press **They are all off**.
 
 ![Who comes along, and why](images/people.png)

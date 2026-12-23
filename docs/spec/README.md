@@ -16,7 +16,6 @@ This folder says what Harbor is, and how it is built. When code and spec disagre
 | [9. Hosted clubs](09-hosted-clubs.md) | A plan for many clubs in one install, and what the demo already proves |
 | [10. Billing](10-billing.md) | The ledger, the monthly run, payments, debts and matching |
 | [12. Side by side](12-side-by-side.md) | A design, not built: two systems at once, and no payer charged by both |
-| [14. Connectors](14-connectors.md) | Picking the app a club uses today, what a connector reads and may never guess |
 
 The import file format is a contract with its own page: [Import format, version 1](../import-format-v1.md). It is generated from the code.
 
