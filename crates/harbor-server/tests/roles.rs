@@ -6,7 +6,7 @@ mod town;
 
 use std::collections::{BTreeSet, HashMap};
 
-use common::{Browser, Client, actor, app, folder};
+use common::{Browser, Client, Described, actor, app, described, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
 use routes::Asks::{Any, Both, ItsOwnKey, May, Nothing, PersonOnly, SignedIn};
