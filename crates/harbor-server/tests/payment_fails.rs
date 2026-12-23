@@ -680,11 +680,12 @@ async fn a_charge_the_database_did_not_save_says_so_and_is_made_once_it_can(pool
 async fn older_release_saves(w: &World, cause: &str) -> Option<Option<chrono::NaiveDate>> {
     sqlx::query_scalar(
         "INSERT INTO billing.payment (id, club_id, account_id, method_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor)
-         SELECT gen_random_uuid(), a.club_id, m.account_id, m.id, a.id, m.kind, 12900, 'USD', 'sent', $2, 'demo', '{}' FROM billing.payment_method m JOIN billing.account o ON o.id = m.account_id JOIN billing.provider_account a ON a.club_id = o.club_id
+         SELECT $3, a.club_id, m.account_id, m.id, a.id, m.kind, 12900, 'USD', 'sent', $2, 'demo', '{}' FROM billing.payment_method m JOIN billing.account o ON o.id = m.account_id JOIN billing.provider_account a ON a.club_id = o.club_id
          WHERE m.account_id = $1 ON CONFLICT DO NOTHING RETURNING tried_on",
     )
     .bind(w.accounts[0])
     .bind(cause)
+    .bind(Uuid::now_v7())
     .fetch_optional(&w.pool)
     .await
     .unwrap()

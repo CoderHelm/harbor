@@ -242,7 +242,8 @@ async fn taken_back_meanwhile(pool: PgPool, still_waits: bool) {
     assert_eq!((b.look(payment).await, b.w.owes(0).await), (Some(open), OWED));
 
     b.notice(item("REFUND", "REF1", &psp, &refund.to_string(), OWED, true, json!({}))).await;
-    assert_eq!((b.refund_state().await.0.as_str(), b.w.owes(0).await), ("done", OWED * 2));
+    // The refund took the bill away too, so what is owed is what the payer was given twice.
+    assert_eq!((b.refund_state().await.0.as_str(), b.w.owes(0).await), ("done", OWED));
     let look = b.look(payment).await.unwrap();
     assert!(look.contains("refunded and also taken back"), "{look}");
     b.w.sound().await;
