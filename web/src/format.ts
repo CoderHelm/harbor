@@ -44,8 +44,12 @@ export function stamp(text: string, zone: string, said?: string) {
   const day: Intl.DateTimeFormatOptions = dayIn(text, zone) === (said ?? dayIn(new Date().toISOString(), zone)) ? {} : { year: "numeric", month: "short", day: "numeric" };
   return inZone(zone, { ...day, hour: "numeric", minute: "2-digit" }).format(new Date(text));
 }
-/** What people call the clock of a zone in summer and winter, such as ET. */
-export const zoneName = (zone: string) => inZone(zone, { timeZoneName: "shortGeneric" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? zone;
+/** What people call the clock of a zone in summer and winter, such as ET. One without such a name has its short one, such as UTC. */
+export function zoneName(zone: string) {
+  const name = (timeZoneName: "short" | "shortGeneric") => new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? zone;
+  const all = name("shortGeneric");
+  return all.startsWith("GMT") ? name("short") : all;
+}
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 export function ago(text: string) {

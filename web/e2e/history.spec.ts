@@ -152,7 +152,7 @@ test.describe("late in the evening, far from the clubs", () => {
     await expect(page.getByRole("columnheader", { name: "When (PT)" })).toBeVisible();
     const at = await page.locator(".log time").first().getAttribute("datetime");
     const time = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" }).format(new Date(at!)).replace(/\s/g, ".");
-    await expect(page.getByRole("status", { name: "Answer" })).toHaveText(new RegExp(`at ${time}`));
+    await expect(page.getByRole("status", { name: "Answer" })).toHaveText(new RegExp(`at.${time}`));
     await expect(page.locator(".log time").first()).toHaveText(new RegExp(time));
   });
 });

@@ -88,7 +88,7 @@ function Answer({ got, choose }: { got: Schemas["AuditAnswer"]; choose: (to: Par
   if (!got.answer && !got.missed.length && !got.unsure.length) return null;
   return (
     <div className="answer" role="status" aria-label="Answer">
-      {got.answer && <h2>{local(got.answer)}</h2>}
+      {got.answer && <h2>{local(got.answer).replace(/ (?=\d)/g, "\u00a0")}</h2>}
       {got.missed.length > 0 && <p className="quiet">Not understood: {got.missed.map((w) => `“${w}”`).join(", ")}.</p>}
       {got.unsure.map((u) => <div key={u.word}><p>Who is “{u.word}”?</p><div className="links">{u.choices.map((c) => <TextButton key={c.value} onClick={() => pick(c)}>{c.label}</TextButton>)}</div></div>)}
     </div>
