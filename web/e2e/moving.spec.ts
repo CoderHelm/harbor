@@ -95,9 +95,8 @@ test("the exports are matched, checked and loaded, and the money agrees", async 
   await check.click();
   await expect(page.getByRole("heading", { name: /are refused/ })).toBeVisible({ timeout: 20_000 });
   await page.getByRole("button", { name: /^Load/ }).click();
-  await expect(page.getByText("Every row is accounted for and all money agrees")).toBeVisible({ timeout: 30_000 });
-  // What was refused is what somebody has to act on, so it comes first.
-  await expect(page.getByRole("heading", { name: /memberships? did not come in/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "2 memberships did not come in" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Every other row is accounted for, and its money agrees.")).toBeVisible();
   await fine("trial");
 });
 
@@ -119,7 +118,8 @@ test("the next delivery loads by itself", async () => {
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("heading", { name: "How the updates come" })).toBeVisible();
   await page.getByTestId("delivery").setInputFiles(exports());
-  await expect(page.getByText(/Every row is accounted for/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "2 memberships did not come in" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Every other row is accounted for, and its money agrees.")).toBeVisible();
   await page.goto(`${move}/files`);
   await expect(page.getByRole("table", { name: "Deliveries" }).getByRole("row", { name: /Loaded/ })).toHaveCount(1);
   await fine("files");
