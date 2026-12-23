@@ -64,6 +64,11 @@ async fn two_demos_give_the_same_people_the_same_cards(pool: PgPool) {
     other.close().await;
     sqlx::query(AssertSqlSafe(format!("DROP DATABASE {name} WITH (FORCE)"))).execute(&pool).await.unwrap();
 
+    for l in one.iter().filter(|l| {
+        !l.starts_with("card") && !l.starts_with("bill") && !l.starts_with("payout") && !l.contains(" paid ") || ["_silent", "_declined", "_stolen", "_expired", "_pending"].iter().any(|w| l.contains(w))
+    }) {
+        std::io::Write::write_all(&mut std::io::stderr(), format!("SAID {l}\n").as_bytes()).unwrap();
+    }
     let only = |a: &[String], b: &[String]| a.iter().filter(|l| !b.contains(l)).take(20).cloned().collect::<Vec<_>>();
     assert_eq!((only(&one, &two), only(&two, &one), one.len()), (vec![], vec![], two.len()));
 
