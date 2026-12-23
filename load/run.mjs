@@ -19,8 +19,10 @@ const { values: o } = parseArgs({ options: {
   json: { type: "boolean", default: false },
 } });
 const stop = (why) => { console.error(why); process.exit(2); };
-if (!o.link.length) stop("Give at least one --link. `harbor sign-in-link you@example.com` prints one.");
-const base = new URL(o.link[0]).origin;
+// On AWS nobody can print a link. There the cookies of a browser that is signed in do, one line for each person.
+const { HARBOR_URL: there, HARBOR_COOKIES: held } = process.env;
+if (!o.link.length && !(there && held)) stop("Give at least one --link. `harbor sign-in-link you@example.com` prints one. Or put the address in HARBOR_URL and a cookie in HARBOR_COOKIES.");
+const base = new URL(o.link[0] ?? there).origin;
 const [rate, seconds, most] = [o.rate, o.seconds, o.most].map(Number);
 if (![rate, seconds, most].every((n) => n > 0)) stop("--rate, --seconds and --most are numbers above zero.");
 // It books classes, checks people in and can start billing, and every request to a server costs its owner money.
@@ -29,7 +31,7 @@ if (!["127.0.0.1", "localhost"].includes(new URL(base).hostname) && o["i-may-loa
 
 const web = base.startsWith("https:") ? https : http;
 const agent = new web.Agent({ keepAlive: true, maxSockets: most });
-let cookies = [], turn = 0;
+let cookies = o.link.length ? [] : held.split("\n").map((c) => c.trim()).filter(Boolean), turn = 0;
 
 /** One request. It never throws: what went wrong is the status 0 with a reason. */
 const ask = (method, path, { body, headers = {}, cookie = cookies[turn++ % (cookies.length || 1)] } = {}) => new Promise((done) => {
