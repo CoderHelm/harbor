@@ -17,6 +17,11 @@ fn written(name: &str) -> Vec<(i64, String)> {
     for step in MIGRATIONS.iter() {
         let mut rest = step.sql.as_str();
         while let Some(at) = rest.find(&start) {
+            // A trigger only names it.
+            if !(rest[..at].ends_with("CREATE ") || rest[..at].ends_with("CREATE OR REPLACE ")) {
+                rest = &rest[at + start.len()..];
+                continue;
+            }
             let mut parts = rest[at..].splitn(3, "$$");
             let (_, body) = (parts.next().unwrap(), parts.next().unwrap());
             let lines: Vec<&str> = body.lines().map(|l| l.split("--").next().unwrap()).collect();
