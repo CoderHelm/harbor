@@ -5,11 +5,11 @@ who: Any role that can edit members, such as Front desk
 also: new member create edit change address birthday name note comment register
 ---
 
-# Add or correct somebody
+# Add or edit a member
 
-A first and a last name are enough to add a person. The rest can wait.
+A first and a last name are enough to add a member. Everything else can wait.
 
-## Add somebody
+## Add a member
 
 1. Search for them first, so that nobody is in Harbor twice.
 2. Open **Members** and press **Add a member**.
@@ -18,7 +18,7 @@ A first and a last name are enough to add a person. The rest can wait.
 
 This makes a record and sells nothing. To sell, see [Sell a membership](../memberships/sell.md).
 
-## Correct something
+## Edit a member
 
 1. Open the person and press **Edit details**.
 2. Change the name, the name they go by, the birth date or the home club.
@@ -28,11 +28,11 @@ This makes a record and sells nothing. To sell, see [Sell a membership](../membe
 
 An email and a phone number are given when somebody is added.
 
-## Write a note
+## Add a note
 
 Press **Add a note** on the person's page, write it and press **Save note**. Your colleagues see it with your name and the date.
 
-## What can go wrong
+## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |

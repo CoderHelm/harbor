@@ -7,7 +7,7 @@ also: revert take back mistake planned upcoming scheduled coming changes
 
 # Undo a planned change
 
-A change with a day ahead takes effect by itself on that day. Until then you can take it back, and nothing is left of it but a line in the history.
+A planned change takes effect by itself on its day. Until then you can undo it, and only a line in the history remains.
 
 **For one member:** open the person. What is ahead stands with the membership. Press **Undo** beside it.
 
@@ -17,7 +17,7 @@ A change with a day ahead takes effect by itself on that day. Until then you can
 
 If a line says **Will not happen**, something changed since it was planned. The reason stands beside it.
 
-## What can go wrong
+## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |
