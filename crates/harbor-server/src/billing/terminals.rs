@@ -207,7 +207,7 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
 
 /// Ask the provider to stop a payment nobody has an answer for. It says later whether that worked.
 #[utoipa::path(post, path = "/v1/payments/{id}/cancel", operation_id = "cancelPayment", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Payment), (status = 409, body = Problem)))]
-pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Payment>> {
+pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     let mut tx = app.pool.begin().await?;
     let (payer, pay) = payments::held(&mut tx, id).await?;
@@ -237,7 +237,9 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         Some(json!({ "amount_minor": pay.amount_minor, "currency": pay.currency })),
     )
     .await?;
+    let shown = payments::one(&mut tx, id).await?;
+    let answer = Answer::new(StatusCode::OK, shown.row.version, &shown)?;
     tx.commit().await?;
     send_saved(&app, ask).await;
-    Ok(Json(payments::one(&mut *app.pool.acquire().await?, id).await?))
+    fresh(&app, answer).await
 }

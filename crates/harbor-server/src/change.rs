@@ -101,11 +101,11 @@ pub(crate) fn something_left() {
 /// Larger ones are files.
 const BODY_KEPT: usize = 256 * 1024;
 
-/// Does a request again, once, that met a connection from before a change of the database. Only one that reads or has a key,
-/// and never after something was asked outside.
-pub async fn once_more(request: Request, next: Next) -> Response {
+/// Does a request again, once, that met a connection from before a change of the database. Only one that reads, or one of
+/// [`NEEDS_KEY`], which are known by their key when what they did was saved. Never after something was asked outside.
+pub async fn once_more(path: MatchedPath, request: Request, next: Next) -> Response {
     let small = request.body().size_hint().upper().is_some_and(|size| size <= BODY_KEPT as u64);
-    if !small || (request.method() != Method::GET && sent_key(request.headers()).is_none()) {
+    if !small || (request.method() != Method::GET && !NEEDS_KEY.contains(&(request.method().as_str(), path.as_str()))) {
         return next.run(request).await;
     }
     let (parts, body) = request.into_parts();

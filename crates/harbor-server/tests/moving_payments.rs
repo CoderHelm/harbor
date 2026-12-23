@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use adyen_help::{ACCOUNT, Fake, bring, files, into_folder, item, moved};
 use axum::http::StatusCode;
-use billing_help::month;
+use billing_help::{away_after_the_answer, back_again, month};
 use chrono::{Days, Months};
 use common::{Browser, actor, app};
 use harbor::app::Job;
@@ -2169,4 +2169,16 @@ async fn a_reader_that_took_the_money_is_believed_once_it_can_be_written_down(po
     assert_eq!(m.texts("SELECT state FROM billing.payment WHERE terminal_id IS NOT NULL").await, ["paid"]);
     assert_eq!(m.number("SELECT count(*) FROM billing.payment WHERE terminal_id IS NOT NULL").await, 1);
     assert_eq!(m.fake.taken().iter().map(|t| t.amount).sum::<i64>(), LOCKER);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn stopping_a_payment_is_never_called_nothing(pool: PgPool) {
+    let at = no_answer_from_the_reader(pool).await;
+    let (payment, ..) = at.at_reader().await;
+    away_after_the_answer(&at.m.pool, "payment").await;
+    let said = at.m.ask("POST", &format!("/v1/payments/{payment}/cancel"), json!({})).await;
+    back_again(&at.m.pool, "payment").await;
+    assert_eq!((said.status, said.body["state"].as_str()), (StatusCode::OK, Some("unknown")), "{}", said.body);
+    assert_eq!(at.m.fake.books.lock().unwrap().cancels.len(), 1);
+    at.takes_nothing_else().await;
 }
