@@ -168,6 +168,8 @@ const website = policy(
   allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], bucket("harbor-site-${AWS::AccountId}/*")),
   allow(["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation", "cloudfront:GetDistribution", "cloudfront:GetDistributionConfig", "cloudfront:UpdateDistribution", "cloudfront:ListTagsForResource"], cloudfront("distribution/${SiteDistribution}")),
   allow(["cloudfront:DescribeFunction", "cloudfront:GetFunction", "cloudfront:UpdateFunction", "cloudfront:PublishFunction", "cloudfront:ListTagsForResource"], cloudfront("function/harbor-site-*")),
+  // To change the distribution, CloudFormation first reads what it refers to.
+  allow(["cloudfront:GetOriginAccessControl", "cloudfront:GetResponseHeadersPolicy"], "*"),
 );
 
 export function deploys() {

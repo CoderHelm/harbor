@@ -118,6 +118,7 @@ Resources:
               - Effect: Allow
                 Action: ["cloudfront:DescribeFunction", "cloudfront:GetFunction", "cloudfront:UpdateFunction", "cloudfront:PublishFunction", "cloudfront:ListTagsForResource"]
                 Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:function/harbor-site-*" }]
+              - { Effect: Allow, Action: ["cloudfront:GetOriginAccessControl", "cloudfront:GetResponseHeadersPolicy"], Resource: ["*"] }
       Tags: [{ Key: Name, Value: "harbor-deploys-website-github" }]
   Demo:
     Type: "AWS::IAM::Role"
