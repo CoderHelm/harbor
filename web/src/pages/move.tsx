@@ -166,7 +166,7 @@ function Waiting({ import: i }: { import: Import }) {
     mutationFn: (choices: Schemas["ArrivalChoice"][]) => sure(() => api.POST("/v1/imports/{id}/arrivals", { params: { path: { id: i.id } }, body: { choices } })),
     onSuccess: (saved) => { setSaid({}); client.setQueryData(["import", i.id], saved); client.invalidateQueries({ queryKey: ["problems", i.id] }); },
   });
-  const rows = (i.preview ?? []).flatMap((c) => c.waiting ?? []);
+  const rows = (i.state === "done" ? i.counts : i.preview ?? []).flatMap((c) => c.waiting ?? []);
   if (!rows.length) return null;
   // Only what is plain can be answered with one press: nobody has the same plan already, and the files say how far it is billed.
   const plain = rows.filter((d) => !d.other && d.billed_through), sums = new Map<string, { minor: number; currency: string; cadence: string }>();

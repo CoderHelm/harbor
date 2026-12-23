@@ -461,7 +461,7 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let Some(source) = import.source.clone().filter(|_| ["ready", "done", "failed"].contains(&import.state.as_str())) else {
         return Err(Error::conflict("Check the files first."));
     };
-    let asked: Vec<Arrival> = import.preview.iter().flatten().flat_map(|c: &Counts| c.waiting.clone()).collect();
+    let asked: Vec<Arrival> = import.counts.iter().chain(import.preview.iter().flatten()).flat_map(|c: &Counts| c.waiting.clone()).collect();
     if body.choices.is_empty() {
         return Err(Error::invalid("choices", "Say it for one membership at least."));
     }

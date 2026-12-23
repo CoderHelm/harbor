@@ -848,6 +848,7 @@ async fn load_chunk(
         sqlx::query("SELECT platform.steady()").execute(&mut *db).await?;
         let rows: Vec<_> = ready.iter().map(|(what, r)| (r.row.id.as_str(), (!matches!(what, Fate::New)).then_some(r.target))).collect();
         let mut found = around.listed.look(db, w.source, Some(w.batch), links, &rows).await?;
+        counts.waiting.append(&mut found.waiting);
         ready.retain_mut(|(_, r)| {
             if let Some((column, message)) = found.refused.remove(&r.row.id) {
                 refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some(column), message });
