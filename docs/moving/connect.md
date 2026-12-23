@@ -6,7 +6,7 @@
 
 **You need:** permission to read the database, or a copy of it that is kept for reports. [What to ask for](what-to-ask-for.md#the-best-answer-let-us-read-it) has a letter for that. If the answer is no, [files](06-current.md) work just as well. They are only more work.
 
-> **Honest first.** This is new and has not been proven with any database yet, not with PostgreSQL and not with MySQL or MariaDB. Databases that only speak the PostgreSQL language, such as older ones made for large reports, may need changes. Try yours with `--write` first, and tell us what it said.
+> **Honest first.** This is new, and no club has moved with it yet. It has been tried with PostgreSQL 16, MariaDB 11.8 and MySQL 8.4, on databases made up for the test. Databases that only speak the PostgreSQL language, such as older ones made for large reports, have not been tried and may need changes. Try yours with `--write` first, and tell us what it said.
 
 ## Two ways
 
