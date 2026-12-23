@@ -168,12 +168,10 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
     }
     let days = (club.today - opened_on).num_days() as i32;
     let mut due: Vec<(Option<Uuid>, String, Option<String>)> = sqlx::query_as(
-        "SELECT id, action, message FROM billing.debt_step s WHERE club_id = $1 AND ended_at IS NULL AND after_days <= $2
-           AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done WHERE case_id = $3 AND step_id = s.id) ORDER BY after_days, id",
+        "SELECT s.id, s.action, s.message FROM billing.debt_case d CROSS JOIN LATERAL billing.steps_left(d) s WHERE d.id = $1 AND s.after_days <= $2 ORDER BY s.after_days, s.place, s.id",
     )
-    .bind(club.id)
-    .bind(days)
     .bind(case)
+    .bind(days)
     .fetch_all(&mut *tx)
     .await?;
     // Whoever may be paying, or is about to be charged by a run, is not told, listed or kept out.
@@ -369,8 +367,7 @@ fn rows() -> String {
          LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL
          LEFT JOIN LATERAL (SELECT state, decline_text, created_at FROM billing.payment WHERE account_id = a.id AND how IN ('card', 'bank') AND cause <> 'history' ORDER BY id DESC LIMIT 1) l ON true
          LEFT JOIN LATERAL (SELECT (billing.last_failure(a.id, d.created_at)).cause, billing.try_allowed(a.id) AS allowed) w ON true
-         LEFT JOIN LATERAL (SELECT action, after_days FROM billing.debt_step s WHERE s.club_id = d.club_id AND s.ended_at IS NULL
-           AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done WHERE case_id = d.id AND step_id = s.id) ORDER BY after_days, id LIMIT 1) n ON true
+         LEFT JOIN LATERAL (SELECT s.action, s.after_days FROM billing.steps_left(d) s ORDER BY s.after_days, s.place, s.id LIMIT 1) n ON true
          WHERE d.state = 'open'"
     )
 }
